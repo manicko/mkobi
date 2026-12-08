@@ -162,7 +162,7 @@ requires recreating the service, not restarting or rebuilding it.
 | `DATA__MANAGED_QUERY_TEARDOWN_GRACE_SECONDS` | `data.managed_query_teardown_grace_seconds` | 3.0 | `app` | managed-query teardown grace |
 | `UPLOAD__ALLOWED_EXTENSIONS` | `upload.allowed_extensions` | `["csv.gz", "csv"]` | `app` | legacy upload admission |
 | `UPLOAD__LAZY_THRESHOLD_MB` | `upload.lazy_threshold_mb` | 10.0 | `rq-worker` | CSV loader builder selection |
-| `UPLOAD__DATA_VOLUME_RESERVE_BYTES` | `upload.data_volume_reserve_bytes` | 4294967296 | `app` | upload free-space preflight (`utils/staging_capacity.py`); `0` disables the reserve |
+| `UPLOAD__DATA_VOLUME_RESERVE_BYTES` | `upload.data_volume_reserve_bytes` | 4294967296 | `app` | upload free-space preflight (`utils/staging_capacity.py`); a guarded tier refuses `0`, which only a non-guarded tier such as `ENV=test` may use |
 
 No service receives all host environment variables: a value crosses the boundary
 only through these explicit `${KEY:-default}` entries. The `migrate` service keeps
@@ -438,8 +438,8 @@ Before a full data run, confirm **at least 4 GiB free** on the disk-backed
 budget; it is a pre-run check on the *sizing*, not the only guard.
 
 Admission itself is enforced. When `UPLOAD__DATA_VOLUME_RESERVE_BYTES`
-(`upload.data_volume_reserve_bytes`, default `4294967296`, i.e. 4 GiB; `0`
-disables it) is positive, the staging writers refuse work the volume cannot hold
+(`upload.data_volume_reserve_bytes`, default `4294967296`, i.e. 4 GiB; a deployed
+tier refuses `0`) is positive, the staging writers refuse work the volume cannot hold
 while leaving that reserve free: the legacy upload route before its partial
 exists, every managed member before its own partial, and the managed worker
 before it prepares intermediates. A refusal is the retryable `503`

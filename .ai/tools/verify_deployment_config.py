@@ -321,7 +321,10 @@ _GUARDED_SYNTHETIC_CREDENTIALS: Mapping[str, str] = {
     "DATABASE__PASSWORD": "G7nQ4wR2tY9uI5oP1aS8dF",
     "DATABASE__ADMIN_PASSWORD": "H3jK6lZ9xC2vB5nM8qW1",
     "JWT__SECRET_KEY": "guarded-verify-jwt-secret-0123456789abcdefABCDEF",
-    "ADMIN_USERNAME": "guarded-verify@mkobi.invalid",
+    # ``EmailStr`` rejects the ``.invalid`` special-use domain, so the synthetic
+    # administrator address uses ``.example``: the guarded validators require a
+    # real-looking address, not merely a parseable string.
+    "ADMIN_USERNAME": "guarded-verify@mkobi.example",
     "ADMIN_PASSWORD": "T5yU8iO2pA6sD9fG3hJ7",
 }
 
@@ -330,6 +333,9 @@ _GUARDED_BASE_ENVIRONMENT: Mapping[str, str] = {
     "DEBUG": "false",
     "LOGGING__LEVEL": "WARNING",
     "LOGGING__JSON_LOGGING": "false",
+    # A positive reserve is the deployed default: a guarded tier refuses zero,
+    # so every accept case must supply one and the refusal cases overlay 0.
+    "UPLOAD__DATA_VOLUME_RESERVE_BYTES": "4294967296",
     **_GUARDED_SYNTHETIC_CREDENTIALS,
 }
 
@@ -587,13 +593,27 @@ class GuardedCase:
 # The matrix CI must prove for both guarded tiers. A positive case must be
 # accepted; each negative case must be refused. The empty-origin cases reach the
 # application factory (``Settings`` still accepts an empty list by design), so
-# they exercise the factory gate rather than only the model validators.
+# they exercise the factory gate rather than only the model validators. The
+# zero-reserve cases exist for task 294: ``Settings`` refuses a zero upload
+# reserve in a guarded tier, and the base environment supplies a positive one.
 _GUARDED_CASES: tuple[GuardedCase, ...] = (
     GuardedCase(
         "production.accept-explicit-origins", "production", GUARDED_ACCEPTED, {}
     ),
     GuardedCase(
         "staging.accept-explicit-origins", "staging", GUARDED_ACCEPTED, {}
+    ),
+    GuardedCase(
+        "production.refuse-zero-reserve",
+        "production",
+        GUARDED_REFUSED,
+        {"UPLOAD__DATA_VOLUME_RESERVE_BYTES": "0"},
+    ),
+    GuardedCase(
+        "staging.refuse-zero-reserve",
+        "staging",
+        GUARDED_REFUSED,
+        {"UPLOAD__DATA_VOLUME_RESERVE_BYTES": "0"},
     ),
     GuardedCase(
         "production.refuse-empty-origins",

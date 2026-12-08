@@ -1142,8 +1142,9 @@ class UploadSettings(BaseModel):
     # problem (plus ``Retry-After``) when free space falls below this floor. The
     # 4 GiB default is the documented B07 approved
     # ``minimum_free_bytes_before_live_run``; the final production number is
-    # gated on plans 06 and 11. ``0`` disables the reserve, which is what the
-    # hermetic test harness uses so the suite does not depend on host free space.
+    # gated on plans 06 and 11. ``0`` keeps the reserve switched off for the
+    # hermetic test harness, which must not depend on host free space; a guarded
+    # tier (production or staging) refuses that value at startup.
     data_volume_reserve_bytes: int = Field(
         default=DEFAULT_DATA_VOLUME_RESERVE_BYTES,
         ge=0,
@@ -1156,13 +1157,15 @@ class UploadSettings(BaseModel):
                 "api/routes/upload.py",
                 "services/ingestion_batch_service.py",
             ),
-            # The positive lower bound is a deployed-tier policy owned by task
-            # 294, so this field's own constraint stays ``ge=0`` and the range
-            # states the split instead of pretending the field refuses zero.
+            # The positive lower bound is a deployed-tier policy: this field's
+            # own constraint stays ``ge=0`` so the hermetic ``ENV=test`` harness
+            # can switch the reserve off, and a Settings-level validator refuses
+            # zero in the guarded tiers.
             "valid_range": (
-                ">= 0; plan 06 requires a positive reserve in a deployed tier; "
-                "0 is a non-guarded-tier escape; task 294 owns the guarded "
-                "refusal"
+                "> 0 in the guarded tiers (production and staging); >= 0 "
+                "otherwise -- plan 06 requires a positive lower reserve in a "
+                "deployed tier, and 0 is allowed only in a non-guarded tier "
+                "such as ENV=test"
             ),
         }),
     )
@@ -2475,6 +2478,31 @@ class Settings(BaseSettings):
                     "JWT__SECRET_KEY is a known placeholder value. "
                     f"Generate a strong secret for {tier}."
                 )
+        return self
+
+    @model_validator(mode="after")
+    def validate_guarded_data_volume_reserve(self) -> "Settings":
+        """Refuse a zero upload reserve in a guarded tier.
+
+        Plan 06 requires a positive lower reserve before the staging writers
+        admit work. The field keeps ``ge=0`` because ``0`` is the documented
+        escape for the non-guarded hermetic tier (``ENV=test``); a guarded
+        deployment that exported an explicit zero would otherwise start with
+        the capacity guard switched off and look validated. The refusal names
+        the variable, the plan-06 rule and the escape, and the resolved tier,
+        so a staging operator is not told the rule is production-only.
+        """
+        if (
+            self.requires_production_guards
+            and self.upload.data_volume_reserve_bytes <= 0
+        ):
+            raise ValueError(
+                "UPLOAD__DATA_VOLUME_RESERVE_BYTES must be greater than 0 in "
+                f"{self.environment.value}: plan 06 requires a positive lower "
+                "reserve in a deployed tier. A zero reserve is allowed only in "
+                "a non-guarded tier (for example ENV=test, the hermetic harness "
+                "escape)."
+            )
         return self
 
     @field_validator("cors_origins")

@@ -237,6 +237,21 @@ are in the [Configuration Reference](../99-reference/configuration-reference.md)
 | `UPLOAD__TEMP_DIR` | `upload.temp_dir` | derived (see the configuration reference) | path | service | app, migrate, queue-metrics, rq-worker |
 <!-- END GENERATED: configuration-deployment-matrix -->
 
+### Upload reserve in a deployed tier
+
+`UPLOAD__DATA_VOLUME_RESERVE_BYTES` (`upload.data_volume_reserve_bytes`, default
+`4294967296`, i.e. 4 GiB) keeps a free-space floor on the data volume. Plan 06
+requires a **positive** lower reserve in a deployed tier, so a `Settings`
+constructed with `ENV=production` or `ENV=staging` and this value at `0` is
+refused at startup; the message names the variable, the plan-06 rule and the
+resolved tier. The field itself keeps `ge=0` because `0` is the documented escape
+for the hermetic harness, which runs under `ENV=test` (a non-guarded tier) and
+pins the reserve to `0` so the suite never depends on host free space. The
+non-guarded tiers (`development`, `test`) still accept `0`, and every tier
+accepts a positive value. `docker/docker-compose.yml` expands the key to the
+4 GiB default, so a deployment that does not override it is accepted; only an
+explicit `0` is refused in a guarded tier.
+
 ## Configuration and Contract Checks
 
 `.\Makefile.ps1 config-check` is a standalone drift check. It is deliberately
@@ -254,7 +269,7 @@ codes — lives in those host-runnable tools.
 | --- | --- | --- | --- |
 | Offline | `.\Makefile.ps1 config-check --offline` | Host only: no Docker, no services, no `.env`. Needs Python with the locked dependencies (the worktree `.venv`) and a full checkout. | Task 229's catalog/ENV-reference `--check`, the committed `.ai/context/openapi.json` (canonical form and projected bounds), the committed `constraints.ts` projection, generated-module headers, the `MANAGED_BATCH__*` consumer projection in `docker/docker-compose.yml`, the batch DTO member bound, and the known hardcoded upload limits. |
 | Contracts | `.\Makefile.ps1 config-check --contracts` | Docker engine plus the pinned `test-app` image; host Node 24 / npm 11 with the frontend dependencies installed (`.\Makefile.ps1 fe-install`). | `.ai/context/openapi.json` equals the live application (export check inside `test-app`), and `frontend/src/shared/api/generated/api.ts` plus `constraints.ts` equal what the committed document generates (`npm --prefix frontend run check`). The `test-app` image carries no Node runtime, so the export half runs in the image and the projection half runs on the host Node toolchain. |
-| Guarded | `.\Makefile.ps1 config-check --guarded` | A Python environment where the application imports, including its hard `libmagic` dependency (the `test-app` image in CI; the mode reports `2`, never a pass, when the dependency is absent). | The real `Settings` projection and the application factory decide the production and staging tiers: sanitized strong synthetic credentials and an explicit origin list are accepted, while empty origins, a weak database password and shipped placeholder secrets are refused. Each case runs in a clean subprocess with a temporary upload directory; no secret or resolved value is recorded. |
+| Guarded | `.\Makefile.ps1 config-check --guarded` | A Python environment where the application imports, including its hard `libmagic` dependency (the `test-app` image in CI; the mode reports `2`, never a pass, when the dependency is absent). | The real `Settings` projection and the application factory decide the production and staging tiers: sanitized strong synthetic credentials, an explicit origin list and a positive upload reserve are accepted, while empty origins, a weak database password, shipped placeholder secrets and a zero upload reserve are refused. Each case runs in a clean subprocess with a temporary upload directory; no secret or resolved value is recorded. |
 
 Guards are scoped to the policy copies and projections made configurable by
 tasks 217–235; there is no blanket numeric-literal ban. Documented exceptions:

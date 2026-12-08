@@ -452,7 +452,7 @@ cannot express: the disk-backed `app_data` volume needs **at least 4 GiB free**
 (`minimum_free_bytes_before_live_run = 4294967296`). That figure is the sizing
 target for the approved full import. What admission enforces is the staging
 reserve: with `UPLOAD__DATA_VOLUME_RESERVE_BYTES` (`upload.data_volume_reserve_bytes`,
-default `4294967296`, i.e. 4 GiB; `0` disables it) positive, the legacy upload
+default `4294967296`, i.e. 4 GiB; a deployed tier refuses `0`) positive, the legacy upload
 route, every managed member and the managed worker refuse any write that would
 consume the reserve, answering the retryable `503` `UPLOAD_STORAGE_UNAVAILABLE`
 problem with a finite `Retry-After` and leaving no partial, accepted row or

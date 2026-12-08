@@ -158,6 +158,20 @@ def _clear_ambient_settings_env(monkeypatch: pytest.MonkeyPatch) -> None:
             monkeypatch.delenv(key, raising=False)
 
 
+@pytest.fixture()
+def guarded_positive_reserve(monkeypatch: pytest.MonkeyPatch) -> int:
+    """Supply a positive upload reserve for a guarded-tier acceptance case.
+
+    ``tests/conftest.py`` pins ``UPLOAD__DATA_VOLUME_RESERVE_BYTES=0`` so the
+    suite never depends on host free space. That value is accepted only in a
+    non-guarded tier, so a production or staging construction must override it
+    or the guarded validator refuses it before the behaviour under test runs.
+    """
+    reserve = 4294967296
+    monkeypatch.setenv("UPLOAD__DATA_VOLUME_RESERVE_BYTES", str(reserve))
+    return reserve
+
+
 def _point_yaml_at(monkeypatch: pytest.MonkeyPatch, path: Path) -> None:
     """Route the packaged YAML source at ``path`` for the current test."""
     monkeypatch.setattr(config_module, "_packaged_settings_yaml_path", lambda: path)
@@ -247,7 +261,7 @@ class TestSettingsFromEnv(TestSettingsBase):
         settings = Settings()
         assert settings.upload.max_file_size_mb == 200
 
-    def test_load_environment_enum_from_env(self, monkeypatch):
+    def test_load_environment_enum_from_env(self, monkeypatch, guarded_positive_reserve):
         """Test loading ENV from environment variable."""
         monkeypatch.setenv("ENV", "production")
         monkeypatch.setenv("ADMIN_USERNAME", "testadmin@example.com")
@@ -926,6 +940,76 @@ class TestUploadSettings(TestSettingsBase):
             Settings(_env_file=None)
 
 
+class TestUploadReserveIsPositiveInGuardedTiers(TestSettingsBase):
+    """Plan 06: a deployed tier must supply a positive upload reserve.
+
+    ``UploadSettings`` keeps ``ge=0`` so the hermetic ``ENV=test`` harness can
+    switch the reserve off; the tier rule lives on ``Settings`` and refuses a
+    zero reserve in production and staging only.
+    """
+
+    _GUARDED_ENVIRONMENT = {
+        "DEBUG": "false",
+        "DATABASE__PASSWORD": "StrongDbP@ssw0rd123!",
+        "DATABASE__ADMIN_PASSWORD": "StrongAdminP@ss123!",
+        "JWT__SECRET_KEY": "strong-jwt-secret-key-32-characters-long!",
+        "ADMIN_USERNAME": "prodadmin@example.com",
+        "ADMIN_PASSWORD": "StrongP@ss1",
+        "CORS_ORIGINS": '["https://service.example.com"]',
+    }
+
+    def _guard(self, monkeypatch: pytest.MonkeyPatch, tier: str) -> None:
+        """Pin a guarded tier with credentials strong enough for every validator."""
+        monkeypatch.setenv("ENV", tier)
+        for name, value in self._GUARDED_ENVIRONMENT.items():
+            monkeypatch.setenv(name, value)
+
+    @pytest.mark.parametrize("tier", ["production", "staging"])
+    def test_zero_reserve_refused_with_the_named_rule(self, monkeypatch, tier):
+        """A guarded tier refuses zero and names the variable, rule and escape."""
+        from pydantic import ValidationError
+
+        self._guard(monkeypatch, tier)
+        monkeypatch.setenv("UPLOAD__DATA_VOLUME_RESERVE_BYTES", "0")
+
+        with pytest.raises(ValidationError) as raised:
+            Settings(_env_file=None)
+
+        message = _validation_msg(raised)
+        assert "UPLOAD__DATA_VOLUME_RESERVE_BYTES" in message
+        assert "greater than 0" in message
+        assert "plan 06" in message
+        assert "positive lower reserve" in message
+        assert tier in message
+        assert "ENV=test" in message
+        assert "non-guarded tier" in message
+
+    def test_test_tier_still_accepts_a_zero_reserve(self, monkeypatch):
+        """The hermetic harness escape is a non-guarded tier, so zero constructs."""
+        monkeypatch.setenv("ENV", "test")
+        monkeypatch.setenv("UPLOAD__DATA_VOLUME_RESERVE_BYTES", "0")
+
+        settings = Settings(_env_file=None)
+
+        assert settings.upload.data_volume_reserve_bytes == 0
+        assert settings.requires_production_guards is False
+
+    @pytest.mark.parametrize(
+        "tier", ["production", "staging", "development", "test"]
+    )
+    def test_a_positive_reserve_is_accepted_in_every_tier(self, monkeypatch, tier):
+        """The rule refuses only zero; a positive reserve passes in every tier."""
+        if tier in {"production", "staging"}:
+            self._guard(monkeypatch, tier)
+        else:
+            monkeypatch.setenv("ENV", tier)
+        monkeypatch.setenv("UPLOAD__DATA_VOLUME_RESERVE_BYTES", "536870912")
+
+        settings = Settings(_env_file=None)
+
+        assert settings.upload.data_volume_reserve_bytes == 536870912
+
+
 class TestSpoolDirMatchesTmpdir(TestSettingsBase):
     """The declared spool must be the directory Starlette actually writes to.
 
@@ -1464,7 +1548,7 @@ class TestWeakCredentialDetection(TestSettingsBase):
         with pytest.raises(ValueError, match="too common"):
             Settings()
 
-    def test_strong_credentials_accepted(self, monkeypatch):
+    def test_strong_credentials_accepted(self, monkeypatch, guarded_positive_reserve):
         """Verify strong credentials pass validation in production."""
         monkeypatch.setenv("ENV", "production")
         monkeypatch.setenv("ADMIN_USERNAME", "secure-admin@example.com")
@@ -1616,7 +1700,9 @@ class TestWeakCredentialDetection(TestSettingsBase):
         assert submitted_username not in message
         assert submitted_username[:3] not in message
 
-    def test_password_containing_weak_word_accepted_in_production(self, monkeypatch):
+    def test_password_containing_weak_word_accepted_in_production(
+        self, monkeypatch, guarded_positive_reserve
+    ):
         """Verify a legitimate password that merely contains a weak word is accepted.
 
         Regression guard for R2: the predicate must never fall back to substring
@@ -1777,7 +1863,7 @@ class TestDatabaseUrlPasswordValidation(TestSettingsBase):
         assert settings.DATABASE_URL is None
 
     def test_database_url_raises_error_without_password_in_production(
-        self, monkeypatch
+        self, monkeypatch, guarded_positive_reserve
     ):
         """Test DATABASE_URL raises ValueError when password is missing in production."""
         # Override password to empty string to simulate missing password
@@ -1943,7 +2029,9 @@ class TestDebugModeValidation(TestSettingsBase):
         with pytest.raises(ValueError, match="debug=True is not allowed in production"):
             Settings()
 
-    def test_debug_false_accepted_in_production(self, monkeypatch):
+    def test_debug_false_accepted_in_production(
+        self, monkeypatch, guarded_positive_reserve
+    ):
         """Verify debug=False is accepted in production environment."""
         monkeypatch.setenv("ENV", "production")
         monkeypatch.setenv("DEBUG", "false")
@@ -2056,7 +2144,9 @@ class TestStagingParityWithProduction(TestSettingsBase):
         ):
             Settings()
 
-    def test_database_url_requires_password_in_staging(self, monkeypatch):
+    def test_database_url_requires_password_in_staging(
+        self, monkeypatch, guarded_positive_reserve
+    ):
         """DATABASE_URL names staging when the guarded password is missing.
 
         CFG-112 parity: the predicate covers staging, so the refusal must not
@@ -2101,6 +2191,9 @@ class TestCreateAppCorsGuard(TestSettingsBase):
         "JWT__SECRET_KEY": "strong-jwt-secret-key-32-characters-long!",
         "ADMIN_USERNAME": "prodadmin@example.com",
         "ADMIN_PASSWORD": "StrongP@ss1",
+        # A guarded tier refuses a zero reserve; the harness pins zero, so the
+        # factory cases must supply the shipped positive default explicitly.
+        "UPLOAD__DATA_VOLUME_RESERVE_BYTES": "4294967296",
     }
 
     def _build_app(self, monkeypatch, environment: str, cors_origins: str):
@@ -2450,7 +2543,9 @@ class TestCorsOriginsPlaceholdersCoverTemplates(TestSettingsBase):
         ):
             Settings()
 
-    def test_strong_database_password_accepted_in_production(self, monkeypatch):
+    def test_strong_database_password_accepted_in_production(
+        self, monkeypatch, guarded_positive_reserve
+    ):
         """Verify strong database passwords pass validation in production."""
         monkeypatch.setenv("ENV", "production")
         monkeypatch.setenv("DATABASE__PASSWORD", "StrongDbP@ssw0rd123!")
@@ -2495,7 +2590,9 @@ class TestCorsOriginsPlaceholdersCoverTemplates(TestSettingsBase):
         ):
             Settings()
 
-    def test_strong_jwt_secret_accepted_in_production(self, monkeypatch):
+    def test_strong_jwt_secret_accepted_in_production(
+        self, monkeypatch, guarded_positive_reserve
+    ):
         """Verify strong JWT secrets pass validation in production."""
         monkeypatch.setenv("ENV", "production")
         monkeypatch.setenv("DATABASE__PASSWORD", "StrongDbP@ssw0rd123!")
@@ -2730,7 +2827,9 @@ class TestCorsOriginsPlaceholdersCoverTemplates(TestSettingsBase):
         with pytest.raises(ValueError, match="at least 8 characters"):
             Settings()
 
-    def test_strong_db_admin_password_accepted_in_production(self, monkeypatch):
+    def test_strong_db_admin_password_accepted_in_production(
+        self, monkeypatch, guarded_positive_reserve
+    ):
         """Negative control: a strong db admin password is still accepted.
 
         CFG-106 is the only change in the roadmap that can make a currently
@@ -2915,7 +3014,7 @@ class TestProductionServiceSettingsSurface(TestSettingsBase):
     """
 
     def test_production_settings_construct_with_service_shaped_environment(
-        self, monkeypatch
+        self, monkeypatch, guarded_positive_reserve
     ):
         """A production Settings with the migrate service's full surface constructs.
 
@@ -2942,7 +3041,9 @@ class TestProductionServiceSettingsSurface(TestSettingsBase):
         assert settings.environment == EnvironmentEnum.PRODUCTION
         assert settings.cors_origins == ["https://service.example.com"]
 
-    def test_production_settings_without_cors_origins_fail_closed(self, monkeypatch):
+    def test_production_settings_without_cors_origins_fail_closed(
+        self, monkeypatch, guarded_positive_reserve
+    ):
         """With no CORS_ORIGINS, production constructs with an empty origin list.
 
         CFG-109: the YAML layer contributes no CORS origins, so an absent

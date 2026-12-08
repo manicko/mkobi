@@ -1476,10 +1476,10 @@ class _GuardedRunner:
     """Answer the guarded probe from the sanitized per-case environment.
 
     It reproduces the contract of the real subprocess: a strong sanitized
-    environment is accepted; an empty origin list, a weak database password or a
-    shipped placeholder secret is refused. ``unavailable`` simulates the missing
-    libmagic import the host reports, so the unavailable path is exercised
-    without the dependency.
+    environment with a positive reserve is accepted; an empty origin list, a
+    weak database password, a shipped placeholder secret or a zero reserve is
+    refused. ``unavailable`` simulates the missing libmagic import the host
+    reports, so the unavailable path is exercised without the dependency.
     """
 
     def __init__(
@@ -1534,16 +1534,20 @@ class _GuardedRunner:
     def _accepted(environment: dict[str, str]) -> bool:
         jwt = str(environment.get("JWT__SECRET_KEY", "")).lower()
         admin = str(environment.get("ADMIN_PASSWORD", "")).lower()
+        reserve = str(environment.get("UPLOAD__DATA_VOLUME_RESERVE_BYTES", ""))
         return (
             environment.get("CORS_ORIGINS") != "[]"
             and environment.get("DATABASE__PASSWORD") != "postgres"
             and not jwt.startswith("change_me")
             and not admin.startswith("change_me")
+            and reserve not in {"", "0"}
         )
 
     @staticmethod
     def _stage(environment: dict[str, str]) -> str:
-        return "factory" if environment.get("CORS_ORIGINS") == "[]" else "settings"
+        if environment.get("CORS_ORIGINS") == "[]":
+            return "factory"
+        return "settings"
 
 
 def test_verifier_guarded_runs_the_matrix_in_clean_per_case_environments(
@@ -1561,6 +1565,8 @@ def test_verifier_guarded_runs_the_matrix_in_clean_per_case_environments(
     statuses = _statuses(report)
     assert statuses["guarded.production.accept-explicit-origins"] == "pass"
     assert statuses["guarded.staging.accept-explicit-origins"] == "pass"
+    assert statuses["guarded.production.refuse-zero-reserve"] == "pass"
+    assert statuses["guarded.staging.refuse-zero-reserve"] == "pass"
     assert statuses["guarded.production.refuse-empty-origins"] == "pass"
     assert statuses["guarded.staging.refuse-empty-origins"] == "pass"
     assert statuses["guarded.production.refuse-weak-database-password"] == "pass"
@@ -1576,6 +1582,42 @@ def test_verifier_guarded_runs_the_matrix_in_clean_per_case_environments(
         assert environment["ENV"] in {"production", "staging"}
         assert environment["UPLOAD__TEMP_DIR"] == str(directory / "uploads")
         assert set(environment) >= {"CORS_ORIGINS", "DEBUG"}
+
+
+def test_verifier_guarded_injects_the_upload_reserve_per_case(
+    verifier: types.ModuleType,
+) -> None:
+    """Accept cases carry a positive reserve; refusal cases overlay zero."""
+    runner = _GuardedRunner()
+
+    exit_code = verifier.main(["guarded"], process_runner=runner, repo_root=_REPO_ROOT)
+
+    assert exit_code == 0
+    ordered = [
+        environment
+        for arguments, environment in zip(runner.arguments, runner.calls, strict=True)
+        if arguments[0] == sys.executable
+    ]
+    assert len(ordered) == len(verifier._GUARDED_CASES)
+    by_id = dict(zip(verifier._GUARDED_CASE_IDS, ordered, strict=True))
+    assert (
+        by_id["production.accept-explicit-origins"][
+            "UPLOAD__DATA_VOLUME_RESERVE_BYTES"
+        ]
+        == "4294967296"
+    )
+    assert (
+        by_id["staging.accept-explicit-origins"]["UPLOAD__DATA_VOLUME_RESERVE_BYTES"]
+        == "4294967296"
+    )
+    assert (
+        by_id["production.refuse-zero-reserve"]["UPLOAD__DATA_VOLUME_RESERVE_BYTES"]
+        == "0"
+    )
+    assert (
+        by_id["staging.refuse-zero-reserve"]["UPLOAD__DATA_VOLUME_RESERVE_BYTES"]
+        == "0"
+    )
 
 
 def test_verifier_guarded_scrubs_ambient_configuration_and_secrets(
@@ -1640,6 +1682,31 @@ def test_verifier_guarded_a_wrongly_accepted_negative_case_is_a_finding(
         item
         for item in report["checks"]
         if item["id"] == "guarded.production.refuse-empty-origins"
+    )
+    assert check["status"] == "fail"
+    assert "required refused" in check["detail"]
+
+
+def test_verifier_guarded_a_wrongly_accepted_zero_reserve_is_a_finding(
+    verifier: types.ModuleType,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A zero-reserve negative case the factory accepts is a finding, not a pass."""
+    runner = _GuardedRunner(accept_everything=True)
+
+    exit_code = verifier.main(
+        ["guarded", "-Case", "staging.refuse-zero-reserve"],
+        process_runner=runner,
+        repo_root=_REPO_ROOT,
+    )
+
+    report = _report(capsys)
+    assert exit_code == 1
+    assert report["verdict"] == "findings"
+    check = next(
+        item
+        for item in report["checks"]
+        if item["id"] == "guarded.staging.refuse-zero-reserve"
     )
     assert check["status"] == "fail"
     assert "required refused" in check["detail"]

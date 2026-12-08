@@ -382,8 +382,10 @@ clock, with no separate size cap.
 
 Admission is bounded even though reclamation is not. When `UPLOAD__DATA_VOLUME_RESERVE_BYTES`
 (`upload.data_volume_reserve_bytes`) is positive, every staging writer refuses work the
-volume cannot hold while leaving that reserve free. `0` disables enforcement and
-reproduces the previous per-file-only behaviour; a positive value is the operations
+volume cannot hold while leaving that reserve free. A guarded tier (production or
+staging) refuses `0` at startup, so enforcement cannot be switched off there; the
+non-guarded tiers, including the hermetic `ENV=test` harness, still accept `0` and
+reproduce the previous per-file-only behaviour. A positive value is the operations
 reserve, and the number itself comes from the deployment budget (plan 10's volume
 budget, `C06-04`) rather than from this document.
 
