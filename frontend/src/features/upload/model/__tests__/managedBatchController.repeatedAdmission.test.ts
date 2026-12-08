@@ -1026,3 +1026,91 @@ describe('case 8: a lost or refused create is truthful and never A', () => {
     await expect(second).resolves.toMatchObject({ ok: true, batchId: BATCH_B })
   })
 })
+
+// ---------------------------------------------------------------------------
+// Queue pressure (PERF-204) — an answered 503 is definite but retryable
+// ---------------------------------------------------------------------------
+
+describe('queue pressure refusal', () => {
+  it('treats a refused finalize as definite: no uncertainty, intent retained', async () => {
+    const { lane, api } = createLane()
+    lane.setFiles([csv('a.csv')])
+    const command = lane.start(REVISION())
+    await flush()
+    api.creates[0].answer(admitted(BATCH_A, api.creates[0].inputs))
+    await flush()
+    api.uploads[0].answer(admitted(BATCH_A, api.creates[0].inputs, 1))
+    await flush()
+
+    api.finalizes[0].fail(serverFault(503, 'UPLOAD_QUEUE_UNAVAILABLE'))
+    const refused = expectFailure(await command)
+
+    expect(refused.reason).toBe('queue_unavailable')
+    // The producer promised no durable transition, so the lane must NOT be
+    // stranded as uncertain; a retry is allowed after the advertised interval.
+    expect(lane.getSnapshot().uncertain).toBe(false)
+    expect(lane.getSnapshot().fault).toBeNull()
+
+    // The draft and the acknowledged member are retained, and the persisted
+    // attempt still names the batch and its sent finalize: a retry is the same
+    // identity, never a second create or member PUT.
+    expect(lane.getSnapshot().draft).toHaveLength(1)
+    expect(lane.getSnapshot().batchId).toBe(BATCH_A)
+    expect(lane.getSnapshot().transfer[0].state).toBe('transferred')
+    const intent = storedIntent()
+    expect(intent.kind).toBe('current')
+    if (intent.kind === 'current') {
+      expect(intent.record.known.batchId).toBe(BATCH_A)
+      expect(intent.record.stages?.finalize).toBe('sent')
+    }
+    // Nothing was re-created and no member was re-PUT for this refusal.
+    expect(api.creates).toHaveLength(1)
+    expect(api.uploads).toHaveLength(1)
+  })
+
+  it('replays the same load tuple after a 503 instead of stranding the lane', async () => {
+    const { lane, api } = createLane()
+    const awaiting = (batchId: string): BatchStatus =>
+      admitted(batchId, [input('a.csv')], 1, {
+        status: IngestionBatchStatus.AWAITING_CONFIRMATION,
+        generation: 2,
+        warning_revision: 5,
+        incoming_dates: [WARNING_A],
+      })
+    api.setStatusFor((batchId) => awaiting(batchId))
+
+    await completeA(lane, api, IngestionBatchStatus.AWAITING_CONFIRMATION, {
+      generation: 2,
+      warning_revision: 5,
+      incoming_dates: [WARNING_A],
+    })
+    await flush()
+
+    const first = lane.loadObservedWarning(REVISION())
+    await flush()
+    expect(api.loads).toHaveLength(1)
+    api.loads[0].fail(serverFault(503, 'UPLOAD_QUEUE_UNAVAILABLE'))
+    const refused = expectFailure(await first)
+    expect(refused.reason).toBe('queue_unavailable')
+
+    // Not uncertain: the confirmation is still owed and the exact tuple can be
+    // replayed once the queue drains.
+    expect(lane.getSnapshot().uncertain).toBe(false)
+    expect(lane.getSnapshot().overlap?.loadOwed).toBe(true)
+
+    const second = lane.loadObservedWarning(REVISION())
+    await flush()
+    expect(api.loads).toHaveLength(2)
+    expect(api.calls[api.calls.length - 1]).toMatchObject({
+      op: 'load',
+      batchId: BATCH_A,
+      generation: 2,
+      warningRevision: 5,
+    })
+    api.loads[1].answer(admitted(BATCH_A, [input('a.csv')], 1, {
+      status: IngestionBatchStatus.COMPLETED,
+      generation: 3,
+    }))
+    await expect(second).resolves.toMatchObject({ ok: true })
+  })
+})

@@ -13,6 +13,8 @@ import os
 import subprocess
 import sys
 import textwrap
+import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from unittest.mock import MagicMock
 from uuid import uuid4
@@ -77,7 +79,12 @@ def coherent_config(monkeypatch):
     task_queue.get_rq_queue.cache_clear()
     yield
     clear_config_cache()
-    task_queue.get_rq_queue.cache_clear()
+    # A test that swapped ``get_rq_queue`` for a stand-in may already have had
+    # its monkeypatch undone by the time this teardown runs, so the reset is
+    # guarded rather than assuming the cached factory is still in place.
+    cache_clear = getattr(task_queue.get_rq_queue, "cache_clear", None)
+    if callable(cache_clear):
+        cache_clear()
 
 
 def _drain_owned_jobs(
@@ -1146,4 +1153,243 @@ class TestLegacyDeliveryClassification:
             )
 
         assert exc_info.value.original.code is ErrorCode.FILE_PROCESSING_ERROR
+
+
+# ---------------------------------------------------------------------------
+# Admission queue pressure (PERF-204)
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def admission_queue(coherent_config, monkeypatch):
+    """A dedicated real-Redis queue the gate reads, isolated from ``default``."""
+    name = _foreign_queue_name()
+    queue = _test_redis_connection(name)
+    monkeypatch.setattr(task_queue, "get_rq_queue", lambda: queue)
+    # Use the shipped waiting budget so the derived depth is the real four; the
+    # suite's global budget is deliberately huge to tolerate the shared queue's
+    # ambient residue.
+    monkeypatch.setenv("QUEUE__WAITING_BUDGET_SECONDS", "3600")
+    clear_config_cache()
+
+    permit_key = task_queue.admission_permit_key(name)
+    refusal_key = task_queue.admission_refusal_key(name)
+
+    def _clear() -> None:
+        queue.connection.delete(queue.key, permit_key, refusal_key)
+
+    _clear()
+    try:
+        yield queue
+    finally:
+        _clear()
+        queue.connection.close()
+
+
+def _admission_deadline() -> int:
+    """The depth the gate derives from the live settings."""
+    config = get_config()
+    return task_queue.admission_depth(
+        config.managed_batch.job_timeout_seconds,
+        config.queue.waiting_budget_seconds,
+    )
+
+
+def _fill_waiting(queue: rq.Queue, count: int) -> None:
+    """Push ``count`` opaque list members so ``LLEN`` reads the given depth."""
+    if count > 0:
+        queue.connection.rpush(
+            queue.key, *[f"admission-filler-{uuid4().hex}" for _ in range(count)]
+        )
+
+
+class TestAdmissionDepth:
+    """Depth is derived, floored and never zero."""
+
+    def test_rule_at_and_below_the_boundary(self):
+        assert task_queue.admission_depth(900, 3600) == 4
+        assert task_queue.admission_depth(900, 899) == 1
+        assert task_queue.admission_depth(600, 1800) == 3
+        assert task_queue.admission_depth(1800, 3600) == 2
+
+    def test_nonpositive_deadline_is_a_defect(self):
+        with pytest.raises(ValueError):
+            task_queue.admission_depth(0, 100)
+
+
+class TestAdmissionDecision:
+    """The one Lua decision prunes, reads, compares, then refuses or admits."""
+
+    async def test_nearly_full_grants_one_then_refuses(self, admission_queue):
+        queue = admission_queue
+        limit = _admission_deadline()
+        _fill_waiting(queue, limit - 1)
+        async with task_queue.admit_intake():
+            with pytest.raises(task_queue.AppException) as exc_info:
+                async with task_queue.admit_intake():
+                    pass
+        assert exc_info.value.code is ErrorCode.UPLOAD_QUEUE_UNAVAILABLE
+        assert exc_info.value.status_code == 503
+
+    async def test_exactly_full_refuses_without_minting_a_permit(
+        self, admission_queue
+    ):
+        queue = admission_queue
+        limit = _admission_deadline()
+        _fill_waiting(queue, limit)
+        permit_key = task_queue.admission_permit_key(queue.name)
+        refusal_key = task_queue.admission_refusal_key(queue.name)
+        with pytest.raises(task_queue.AppException) as exc_info:
+            async with task_queue.admit_intake():
+                pass
+        assert exc_info.value.code is ErrorCode.UPLOAD_QUEUE_UNAVAILABLE
+        assert queue.connection.zcard(permit_key) == 0
+        # Exactly one refusal was counted for this one decision.
+        assert int(queue.connection.get(refusal_key)) == 1
+
+    async def test_permit_tokens_are_distinct_and_release_by_token(
+        self, admission_queue
+    ):
+        queue = admission_queue
+        permit_key = task_queue.admission_permit_key(queue.name)
+        context_a = task_queue.admit_intake()
+        permit_a = await context_a.__aenter__()
+        try:
+            context_b = task_queue.admit_intake()
+            permit_b = await context_b.__aenter__()
+            try:
+                assert permit_a.token != permit_b.token
+                # Releasing A frees only A; B keeps its slot.
+                assert permit_a.release() is True
+                # A second release reports "not present" and never frees B.
+                assert permit_a.release() is False
+                assert queue.connection.zscore(permit_key, permit_b.token) is not None
+            finally:
+                await context_b.__aexit__(None, None, None)
+        finally:
+            await context_a.__aexit__(None, None, None)
+
+    async def test_expired_permit_is_pruned_by_the_next_admission(
+        self, admission_queue
+    ):
+        queue = admission_queue
+        limit = _admission_deadline()
+        permit_key = task_queue.admission_permit_key(queue.name)
+        _fill_waiting(queue, limit - 1)
+        context_a = task_queue.admit_intake()
+        permit_a = await context_a.__aenter__()
+        try:
+            # Simulate a crashed process: the permit is scored in the past and
+            # was never released. The next admission recovers the slot.
+            queue.connection.zadd(permit_key, {permit_a.token: 1})
+            async with task_queue.admit_intake() as permit_b:
+                assert permit_b.token != permit_a.token
+        finally:
+            await context_a.__aexit__(None, None, None)
+
+    async def test_late_release_after_prune_never_over_admits(self, admission_queue):
+        queue = admission_queue
+        limit = _admission_deadline()
+        permit_key = task_queue.admission_permit_key(queue.name)
+        _fill_waiting(queue, limit - 1)
+        context_a = task_queue.admit_intake()
+        permit_a = await context_a.__aenter__()
+        queue.connection.zadd(permit_key, {permit_a.token: 1})
+        context_b = task_queue.admit_intake()
+        await context_b.__aenter__()
+        await context_b.__aexit__(None, None, None)
+        # The late release of the already-pruned permit is a no-op.
+        await context_a.__aexit__(None, None, None)
+        assert queue.connection.zcard(permit_key) == 0
+        # The slot is still usable and permits never went negative.
+        async with task_queue.admit_intake():
+            pass
+
+    async def test_retry_after_is_configured_when_no_permit_is_near(
+        self, admission_queue
+    ):
+        queue = admission_queue
+        config = get_config()
+        _fill_waiting(queue, _admission_deadline())
+        with pytest.raises(task_queue.AppException) as exc_info:
+            async with task_queue.admit_intake():
+                pass
+        interval = int(exc_info.value.headers["Retry-After"])
+        assert interval == config.queue.retry_after_seconds
+        assert interval >= 1
+
+    async def test_retry_after_tracks_the_nearest_permit_deadline(
+        self, admission_queue
+    ):
+        queue = admission_queue
+        limit = _admission_deadline()
+        permit_key = task_queue.admission_permit_key(queue.name)
+        _fill_waiting(queue, limit - 1)
+        context = task_queue.admit_intake()
+        permit = await context.__aenter__()
+        try:
+            # A live permit deadline ~8 s away is nearer than the configured
+            # interval, so the header must track it.
+            queue.connection.zadd(
+                permit_key, {permit.token: int(time.time() * 1000) + 8000}
+            )
+            with pytest.raises(task_queue.AppException) as exc_info:
+                async with task_queue.admit_intake():
+                    pass
+            interval = int(exc_info.value.headers["Retry-After"])
+            assert 1 <= interval <= 8
+        finally:
+            await context.__aexit__(None, None, None)
+
+
+class TestAdmissionOneAnswer:
+    """The code, status and header are produced in exactly one place."""
+
+    def test_queue_unavailable_error_is_the_only_construction_site(self):
+        import inspect
+
+        module_source = inspect.getsource(task_queue)
+        assert module_source.count("ErrorCode.UPLOAD_QUEUE_UNAVAILABLE") == 1
+        constructor = inspect.getsource(task_queue.queue_unavailable_error)
+        assert "ErrorCode.UPLOAD_QUEUE_UNAVAILABLE" in constructor
+        error = task_queue.queue_unavailable_error(0, "the shared queue is at capacity")
+        assert error.status_code == 503
+        assert int(error.headers["Retry-After"]) >= 1
+
+
+class TestAdmissionBurstAcrossClients:
+    """Concurrent independent clients admit exactly the limit, never more."""
+
+    async def test_burst_admits_exactly_the_limit(self):
+        name = _foreign_queue_name()
+        limit = 3
+        observer = _test_redis_connection(name)
+        permit_key = task_queue.admission_permit_key(name)
+        refusal_key = task_queue.admission_refusal_key(name)
+        observer.connection.delete(observer.key, permit_key, refusal_key)
+
+        def attempt(index: int) -> bool:
+            queue = _test_redis_connection(name)
+            try:
+                decision = task_queue._decide_admission(
+                    queue, limit, 60_000, 30, f"burst-{index}-{uuid4().hex}"
+                )
+                return decision.admitted
+            finally:
+                queue.connection.close()
+
+        try:
+            with ThreadPoolExecutor(max_workers=12) as pool:
+                results = list(pool.map(attempt, range(12)))
+            assert sum(results) == limit
+            assert observer.connection.zcard(permit_key) == limit
+            # The envelope never exceeds the limit.
+            assert (
+                observer.connection.llen(observer.key)
+                + observer.connection.zcard(permit_key)
+                == limit
+            )
+        finally:
+            observer.connection.delete(observer.key, permit_key, refusal_key)
+            observer.connection.close()
 

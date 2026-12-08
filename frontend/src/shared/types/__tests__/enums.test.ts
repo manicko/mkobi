@@ -272,6 +272,8 @@ describe('identity classification vocabulary', () => {
   const TRANSIENT_BY_STATUS_ONLY: Record<string, string> = {
     UPLOAD_STORAGE_UNAVAILABLE:
       'staging capacity refusal raised on upload intake; the identity read and the refresh never receive it',
+    UPLOAD_QUEUE_UNAVAILABLE:
+      'admission queue-pressure refusal raised on upload/finalize/load; the identity read and the refresh never receive it',
   }
 
   it('parses the 503 family and both classifier sets from their sources', () => {

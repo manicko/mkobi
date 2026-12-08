@@ -24,7 +24,7 @@ from sqlalchemy import select
 
 import mkobi.core.task_queue as task_queue
 import mkobi.services.file_processing as file_processing
-from mkobi.config import get_config
+from mkobi.config import clear_config_cache, get_config
 from mkobi.db.models.processing_logs import ProcessingLog
 from mkobi.db.repositories.dashboard_repo import DashboardRepository
 from mkobi.db.repositories.graph_repo import GraphRepository
@@ -226,10 +226,7 @@ class TestDefiniteRefusalIsCompensated:
         acceptance_tree,
         monkeypatch,
     ) -> None:
-        """A conclusively absent job is compensated; the broker is never used."""
-
-        def broker_must_not_be_used():  # pragma: no cover - asserted by failure
-            raise AssertionError("a pre-write refusal must not open the broker")
+        """A conclusively absent job is compensated; the submission is never used."""
 
         async def unpublished_submission(*_args, **_kwargs) -> str:
             raise AppException(
@@ -240,7 +237,9 @@ class TestDefiniteRefusalIsCompensated:
         async def verified_absent(*_args, **_kwargs) -> str:
             return "absent"
 
-        monkeypatch.setattr(task_queue, "get_rq_queue", broker_must_not_be_used)
+        # The admission gate verifies the shared queue before acceptance, so the
+        # broker is legitimately opened there; only the submission seam must stay
+        # unused on a definite refusal.
         monkeypatch.setattr(file_processing, "enqueue_job", unpublished_submission)
         monkeypatch.setattr(
             file_processing, "inspect_legacy_delivery", verified_absent
@@ -501,6 +500,188 @@ class TestAmbiguousDeliveryIsRetained:
         assert admitted.exists()
 
 
+class TestAdmissionGateBeforeAcceptance:
+    """Intake is refused before anything durable, and the recovery path is free.
+
+    The gate reads a dedicated real queue (the same client the delivery seam
+    uses) so a full queue can be simulated without touching the shared default
+    queue other tests use.
+    """
+
+    @pytest.fixture
+    def gated_queue(self, monkeypatch):
+        from tests import test_task_queue as legacy_queue
+
+        name = f"mkobi_test_admit_{uuid4().hex[:8]}"
+        queue = legacy_queue._test_redis_connection(name)
+        # The dedicated queue stands in for the shared one for this test, so the
+        # legacy identity check (which pins ``origin`` to ``DEFAULT_QUEUE_NAME``)
+        # agrees with the queue the gate and the delivery seam read.
+        monkeypatch.setattr(task_queue, "DEFAULT_QUEUE_NAME", name)
+        monkeypatch.setattr(task_queue, "get_rq_queue", lambda: queue)
+        # The shipped waiting budget, so the derived depth is the real four; the
+        # suite's global budget is deliberately huge to tolerate the shared
+        # queue's ambient residue.
+        monkeypatch.setenv("QUEUE__WAITING_BUDGET_SECONDS", "3600")
+        clear_config_cache()
+        permit_key = task_queue.admission_permit_key(name)
+        refusal_key = task_queue.admission_refusal_key(name)
+        try:
+            yield queue
+        finally:
+            queue.connection.delete(queue.key, permit_key, refusal_key)
+            queue.connection.close()
+
+    @staticmethod
+    def _depth() -> int:
+        config = get_config()
+        return task_queue.admission_depth(
+            config.managed_batch.job_timeout_seconds,
+            config.queue.waiting_budget_seconds,
+        )
+
+    @staticmethod
+    def _fill(queue, count: int) -> None:
+        if count > 0:
+            queue.connection.rpush(
+                queue.key, *[f"admission-filler-{uuid4().hex}" for _ in range(count)]
+            )
+
+    async def test_full_queue_refuses_before_any_durable_row(
+        self,
+        async_db_session,
+        async_session_maker,
+        legacy_dashboard,
+        staged_csv,
+        acceptance_tree,
+        gated_queue,
+    ) -> None:
+        """A refusal leaves no log row, no QUEUED transition and no move."""
+        self._fill(gated_queue, self._depth())
+        user_id = uuid4()
+
+        with pytest.raises(AppException) as exc_info:
+            await _accept(
+                async_db_session,
+                staged=staged_csv,
+                dashboard_id=legacy_dashboard.id,
+                user_id=user_id,
+            )
+
+        assert exc_info.value.code is ErrorCode.UPLOAD_QUEUE_UNAVAILABLE
+        assert exc_info.value.status_code == 503
+        assert int(exc_info.value.headers["Retry-After"]) >= 1
+
+        rows = await _committed_rows(async_session_maker, legacy_dashboard.id)
+        assert rows == [], f"a refusal must leave no row, saw {rows}"
+        assert _admitted_files(acceptance_tree, user_id) == []
+        # The staged file is untouched and still owned by the route's cleanup.
+        assert staged_csv.exists()
+
+    async def test_retry_after_drain_succeeds_exactly_once(
+        self,
+        async_db_session,
+        async_session_maker,
+        legacy_dashboard,
+        staged_csv,
+        acceptance_tree,
+        gated_queue,
+    ) -> None:
+        """Draining the queue lets the same upload succeed against one identity."""
+        self._fill(gated_queue, self._depth())
+        user_id = uuid4()
+
+        with pytest.raises(AppException):
+            await _accept(
+                async_db_session,
+                staged=staged_csv,
+                dashboard_id=legacy_dashboard.id,
+                user_id=user_id,
+            )
+
+        # Drain exactly the fillers; the queue now has room.
+        gated_queue.connection.delete(gated_queue.key)
+
+        task_id = await _accept(
+            async_db_session,
+            staged=staged_csv,
+            dashboard_id=legacy_dashboard.id,
+            user_id=user_id,
+        )
+
+        rows = await _committed_rows(async_session_maker, legacy_dashboard.id)
+        assert len(rows) == 1, f"expected exactly one accepted row, saw {rows}"
+        assert rows[0]["status"] == ProcessingStatus.QUEUED
+        assert (acceptance_tree / str(user_id) / f"{task_id}.csv").exists()
+
+        job_id = task_queue.legacy_job_id(str(task_id))
+        try:
+            assert job_id in gated_queue.get_job_ids()
+        finally:
+            _drain_job(gated_queue, job_id)
+
+    async def test_unverifiable_broker_fails_closed(
+        self,
+        async_db_session,
+        async_session_maker,
+        legacy_dashboard,
+        staged_csv,
+        acceptance_tree,
+        gated_queue,
+        monkeypatch,
+    ) -> None:
+        """An unreachable broker is the same retryable 503, with no row."""
+        def unavailable(*_args, **_kwargs):
+            raise redis.exceptions.ConnectionError("broker unreachable")
+
+        monkeypatch.setattr(task_queue, "_decide_admission", unavailable)
+        user_id = uuid4()
+
+        with pytest.raises(AppException) as exc_info:
+            await _accept(
+                async_db_session,
+                staged=staged_csv,
+                dashboard_id=legacy_dashboard.id,
+                user_id=user_id,
+            )
+
+        assert exc_info.value.code is ErrorCode.UPLOAD_QUEUE_UNAVAILABLE
+        assert exc_info.value.status_code == 503
+        rows = await _committed_rows(async_session_maker, legacy_dashboard.id)
+        assert rows == []
+        assert _admitted_files(acceptance_tree, user_id) == []
+
+    async def test_delivery_and_inspection_paths_stay_ungated(
+        self, gated_queue
+    ) -> None:
+        """The delivery seam and the inspection seam never call the gate."""
+        self._fill(gated_queue, self._depth())
+        dashboard_id = uuid4()
+        task_id = uuid4()
+        job_id = task_queue.legacy_job_id(str(task_id))
+
+        try:
+            # The delivery seam used by the acceptance path and the settlement
+            # sweep still submits at a full queue.
+            submitted = await file_processing.enqueue_processing_job(
+                file_path="/tmp/ungated.csv",
+                dashboard_id=dashboard_id,
+                task_id=task_id,
+            )
+            assert submitted == job_id
+            assert job_id in gated_queue.get_job_ids()
+
+            # The inspection seam the sweep reads is also ungated.
+            progress = await task_queue.legacy_delivery_status(
+                job_id,
+                task_id=str(task_id),
+                dashboard_id=str(dashboard_id),
+            )
+            assert progress == "pending"
+        finally:
+            _drain_job(gated_queue, job_id)
+
+
 class TestRowLockDiscipline:
     """The post-commit window is serialized by a non-waiting row lock."""
 
@@ -534,16 +715,15 @@ class TestRowLockDiscipline:
                 **kwargs,
             )
 
-        def broker_must_not_be_used():  # pragma: no cover - asserted by failure
-            raise AssertionError("nothing may be submitted for a claimed row")
-
         async def submission_must_not_run(*_args, **_kwargs) -> str:
             raise AssertionError("nothing may be submitted for a claimed row")
 
         monkeypatch.setattr(
             ProcessingLogRepository, "update_status", advance_row_immediately
         )
-        monkeypatch.setattr(task_queue, "get_rq_queue", broker_must_not_be_used)
+        # The admission gate verifies the shared queue before acceptance, so the
+        # broker is opened there; the submission seam must still never run once
+        # the row has left QUEUED.
         monkeypatch.setattr(
             file_processing, "enqueue_job", submission_must_not_run
         )

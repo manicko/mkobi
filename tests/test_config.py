@@ -48,6 +48,7 @@ _SETTINGS_ENV_PREFIXES = (
     "EMAIL__",
     "CHARTS__",
     "MANAGED_BATCH__",
+    "QUEUE__",
 )
 _SETTINGS_ENV_NAMES = ("ENV", "DEBUG", "HOST", "PORT")
 
@@ -194,6 +195,7 @@ class TestSettingsBase:
                 "CORS_",
                 "APP_",
                 "MANAGED_BATCH__",
+                "QUEUE__",
                 "ENV",
                 "DEBUG",
                 "HOST",
@@ -212,6 +214,7 @@ class TestSettingsBase:
                 "CORS_",
                 "APP_",
                 "MANAGED_BATCH__",
+                "QUEUE__",
                 "ENV",
                 "DEBUG",
                 "HOST",
@@ -4222,6 +4225,68 @@ def test_managed_batch_timeouts_leave_live_lease_safety_margin(values):
     from mkobi.config import ManagedBatchSettings
     with pytest.raises(ValueError):
         ManagedBatchSettings(**values)
+
+
+class TestQueueSettings(TestSettingsBase):
+    """Admission-pressure controls for the single shared queue."""
+
+    def test_shipped_defaults_and_the_derived_relation(self, monkeypatch):
+        _clear_ambient_settings_env(monkeypatch)
+        settings = Settings(_env_file=None)
+
+        assert settings.queue.waiting_budget_seconds == 3600
+        assert settings.queue.permit_ttl_seconds == 60
+        assert settings.queue.retry_after_seconds == 30
+        # The derived depth the shipped defaults produce.
+        assert settings.managed_batch.job_timeout_seconds == 900
+        assert settings.queue.waiting_budget_seconds // (
+            settings.managed_batch.job_timeout_seconds
+        ) == 4
+        # The published retry interval leaves at least three retries inside the
+        # managed admission window (120 >= 3 * 30).
+        assert (
+            settings.managed_batch.admission_timeout_seconds
+            >= 3 * settings.queue.retry_after_seconds
+        )
+
+    def test_retry_after_beyond_the_admission_window_is_refused(self, monkeypatch):
+        _clear_ambient_settings_env(monkeypatch)
+        monkeypatch.setenv("QUEUE__RETRY_AFTER_SECONDS", "41")
+        with pytest.raises(ValueError):
+            Settings(_env_file=None)
+
+    @pytest.mark.parametrize(
+        "field", ["waiting_budget_seconds", "permit_ttl_seconds", "retry_after_seconds"]
+    )
+    @pytest.mark.parametrize("value", [0, -1, float("inf"), float("nan")])
+    def test_rejects_unbounded_or_nonpositive(self, field, value):
+        from mkobi.config import QueueSettings
+
+        with pytest.raises(ValueError):
+            QueueSettings(**{field: value})
+
+    def test_catalog_records_the_new_fields_with_truthful_consumers(self):
+        generator = _load_catalog_generator()
+        catalog = generator.build_catalog()
+        records = {item["concept"]: item for item in catalog["settings"]}
+
+        budget = records["queue.waiting_budget_seconds"]
+        assert budget["consumers"] == ["core/task_queue.py", "queue_exporter.py"]
+        assert budget["dependencies"] == ["managed_batch.job_timeout_seconds"]
+        assert set(budget["compose"]["services"]) == {
+            "app",
+            "rq-worker",
+            "queue-metrics",
+        }
+
+        permit = records["queue.permit_ttl_seconds"]
+        assert permit["consumers"] == ["core/task_queue.py"]
+        assert set(permit["compose"]["services"]) == {"app", "rq-worker"}
+
+        retry = records["queue.retry_after_seconds"]
+        assert retry["consumers"] == ["core/task_queue.py"]
+        assert retry["dependencies"] == ["managed_batch.admission_timeout_seconds"]
+        assert set(retry["compose"]["services"]) == {"app", "rq-worker"}
 
 
 class TestOperationalSettingValidation(TestSettingsBase):

@@ -3247,6 +3247,7 @@
           "INVALID_FILE_TYPE",
           "FILE_PROCESSING_ERROR",
           "UPLOAD_STORAGE_UNAVAILABLE",
+          "UPLOAD_QUEUE_UNAVAILABLE",
           "EMAIL_ALREADY_EXISTS",
           "FILTER_ALREADY_BOUND",
           "DUPLICATE_RESOURCE",
@@ -12083,6 +12084,25 @@
               }
             },
             "description": "Validation Error"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable - The shared queue is at its admission depth (UPLOAD_QUEUE_UNAVAILABLE); retry after the Retry-After interval",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying the upload",
+                "schema": {
+                  "minimum": 1,
+                  "type": "integer"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -12152,6 +12172,25 @@
               }
             },
             "description": "Validation Error"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable - The shared queue is at its admission depth (UPLOAD_QUEUE_UNAVAILABLE); retry after the Retry-After interval",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying the upload",
+                "schema": {
+                  "minimum": 1,
+                  "type": "integer"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -12240,7 +12279,7 @@
                 }
               }
             },
-            "description": "Service Unavailable - Upload storage cannot currently accept the requested bytes; retry after the Retry-After interval",
+            "description": "Service Unavailable - Upload capacity cannot currently accept the request (UPLOAD_STORAGE_UNAVAILABLE or UPLOAD_QUEUE_UNAVAILABLE); retry after the Retry-After interval",
             "headers": {
               "Retry-After": {
                 "description": "Seconds to wait before retrying the upload",
@@ -14311,7 +14350,7 @@
                 }
               }
             },
-            "description": "Service Unavailable - Upload storage cannot currently accept the requested bytes; retry after the Retry-After interval",
+            "description": "Service Unavailable - Upload capacity cannot currently accept the request (UPLOAD_STORAGE_UNAVAILABLE or UPLOAD_QUEUE_UNAVAILABLE); retry after the Retry-After interval",
             "headers": {
               "Retry-After": {
                 "description": "Seconds to wait before retrying the upload",

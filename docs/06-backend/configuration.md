@@ -207,7 +207,7 @@ are in the [Configuration Reference](../99-reference/configuration-reference.md)
 | `MANAGED_BATCH__DB_STATEMENT_TIMEOUT_SECONDS` | `managed_batch.db_statement_timeout_seconds` | `30` | seconds | service | app, rq-worker |
 | `MANAGED_BATCH__EXECUTION_LEASE_SECONDS` | `managed_batch.execution_lease_seconds` | `120` | seconds | service | app, rq-worker |
 | `MANAGED_BATCH__HEARTBEAT_SECONDS` | `managed_batch.heartbeat_seconds` | `20` | seconds | service | app, rq-worker |
-| `MANAGED_BATCH__JOB_TIMEOUT_SECONDS` | `managed_batch.job_timeout_seconds` | `900` | seconds | service | app, rq-worker |
+| `MANAGED_BATCH__JOB_TIMEOUT_SECONDS` | `managed_batch.job_timeout_seconds` | `900` | seconds | service | app, queue-metrics, rq-worker |
 | `MANAGED_BATCH__LEASE_SAFETY_MARGIN_SECONDS` | `managed_batch.lease_safety_margin_seconds` | `10` | seconds | service | app, rq-worker |
 | `MANAGED_BATCH__LIFETIME_SECONDS` | `managed_batch.lifetime_seconds` | `86400` | seconds | service | app, rq-worker |
 | `MANAGED_BATCH__MAX_AGGREGATE_ROWS` | `managed_batch.max_aggregate_rows` | `250000` | rows | service | app, rq-worker |
@@ -218,6 +218,9 @@ are in the [Configuration Reference](../99-reference/configuration-reference.md)
 | `MANAGED_BATCH__MAX_MEMBERS` | `managed_batch.max_members` | `64` | count | service | app, rq-worker |
 | `MANAGED_BATCH__MAX_TOTAL_COMPRESSED_BYTES` | `managed_batch.max_total_compressed_bytes` | `536870912` | bytes | service | app, rq-worker |
 | `MANAGED_BATCH__MAX_TOTAL_EXPANDED_BYTES` | `managed_batch.max_total_expanded_bytes` | `104857600` | bytes | service | app, rq-worker |
+| `QUEUE__PERMIT_TTL_SECONDS` | `queue.permit_ttl_seconds` | `60` | seconds | service | app, rq-worker |
+| `QUEUE__RETRY_AFTER_SECONDS` | `queue.retry_after_seconds` | `30` | seconds | service | app, rq-worker |
+| `QUEUE__WAITING_BUDGET_SECONDS` | `queue.waiting_budget_seconds` | `3600` | seconds | service | app, queue-metrics, rq-worker |
 | `RATE_LIMITER_FAIL_CLOSED` | `rate_limiter_fail_closed` | `true` | boolean | service | app, rq-worker |
 | `RECREATE_TEST_DB` | `recreate_test_db` | `false` | boolean | process | test-app |
 | `REDIS__DB` | `redis.db` | `0` | index | service | queue-metrics, rq-worker |

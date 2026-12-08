@@ -295,6 +295,11 @@ services:
       MANAGED_BATCH__DB_STATEMENT_TIMEOUT_SECONDS: "${MANAGED_BATCH__DB_STATEMENT_TIMEOUT_SECONDS:-30}"
       MANAGED_BATCH__DB_LOCK_TIMEOUT_SECONDS: "${MANAGED_BATCH__DB_LOCK_TIMEOUT_SECONDS:-5}"
       MANAGED_BATCH__LEASE_SAFETY_MARGIN_SECONDS: "${MANAGED_BATCH__LEASE_SAFETY_MARGIN_SECONDS:-10}"
+      # Admission-pressure envelope for the single shared queue, read by
+      # core/task_queue.py (the intake gate) and queue_exporter.py.
+      QUEUE__WAITING_BUDGET_SECONDS: "${QUEUE__WAITING_BUDGET_SECONDS:-3600}"
+      QUEUE__PERMIT_TTL_SECONDS: "${QUEUE__PERMIT_TTL_SECONDS:-60}"
+      QUEUE__RETRY_AFTER_SECONDS: "${QUEUE__RETRY_AFTER_SECONDS:-30}"
       # Managed-query read policy and the dashboard chart ceiling, read by
       # services/dashboard_query_service.py, api/routes/data.py,
       # services/graph_service.py and services/dashboard_package_service.py.
@@ -490,6 +495,11 @@ services:
       MANAGED_BATCH__DB_STATEMENT_TIMEOUT_SECONDS: "${MANAGED_BATCH__DB_STATEMENT_TIMEOUT_SECONDS:-30}"
       MANAGED_BATCH__DB_LOCK_TIMEOUT_SECONDS: "${MANAGED_BATCH__DB_LOCK_TIMEOUT_SECONDS:-5}"
       MANAGED_BATCH__LEASE_SAFETY_MARGIN_SECONDS: "${MANAGED_BATCH__LEASE_SAFETY_MARGIN_SECONDS:-10}"
+      # Admission-pressure envelope for the single shared queue, read by
+      # core/task_queue.py (the intake gate) on the delivery side.
+      QUEUE__WAITING_BUDGET_SECONDS: "${QUEUE__WAITING_BUDGET_SECONDS:-3600}"
+      QUEUE__PERMIT_TTL_SECONDS: "${QUEUE__PERMIT_TTL_SECONDS:-60}"
+      QUEUE__RETRY_AFTER_SECONDS: "${QUEUE__RETRY_AFTER_SECONDS:-30}"
       # Aggregate-rebuild and managed-preparation filter-value ceiling, read by
       # workers/data_worker.py and workers/ingestion_batch_worker.py.
       DATA__MAX_FILTER_DIM_VALUES: "${DATA__MAX_FILTER_DIM_VALUES:-10000}"
@@ -585,6 +595,10 @@ services:
       REDIS__HOST: redis
       REDIS__PORT: "6379"
       REDIS__DB: "0"
+      # The admission depth the exporter's limit series reports is derived from
+      # the same two keys the API gate uses, so keep them aligned.
+      MANAGED_BATCH__JOB_TIMEOUT_SECONDS: "${MANAGED_BATCH__JOB_TIMEOUT_SECONDS:-900}"
+      QUEUE__WAITING_BUDGET_SECONDS: "${QUEUE__WAITING_BUDGET_SECONDS:-3600}"
       LOGGING__LEVEL: ${LOGGING__LEVEL:-INFO}
       LOGGING__JSON_LOGGING: ${LOGGING__JSON_LOGGING:-true}
     # Container-network only. ``expose`` documents the scrape port; it is not a

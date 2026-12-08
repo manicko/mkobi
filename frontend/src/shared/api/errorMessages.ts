@@ -53,6 +53,8 @@ export const sharedErrorMessages: Record<ErrorCode, string> = {
   [ErrorCode.FILE_PROCESSING_ERROR]: 'File processing error',
   [ErrorCode.UPLOAD_STORAGE_UNAVAILABLE]:
     'Upload storage is temporarily unavailable; retry the upload later',
+  [ErrorCode.UPLOAD_QUEUE_UNAVAILABLE]:
+    'The upload queue is busy; wait a moment, then retry the upload',
   // Conflict errors
   [ErrorCode.EMAIL_ALREADY_EXISTS]: 'Email already in use',
   [ErrorCode.FILTER_ALREADY_BOUND]: 'Filter already bound',

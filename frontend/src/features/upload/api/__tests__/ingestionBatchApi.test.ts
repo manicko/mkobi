@@ -591,4 +591,26 @@ describe('classifyIngestionBatchError', () => {
     expect(ingestionBatchApi.classifyError(Object.assign(new Error('slow'), { code: 'ECONNABORTED' })).kind)
       .toBe('timeout')
   })
+
+  it('classifies the retryable queue 503 as queue_unavailable, not a generic failure', () => {
+    const queueBusy = new AxiosError('busy', undefined, undefined, undefined, {
+      config: {} as InternalAxiosRequestConfig,
+      status: 503,
+      statusText: '',
+      headers: { 'retry-after': '30' },
+      data: {
+        type: 'https://api.mkobi.com/errors/upload_queue_unavailable',
+        title: 'Upload queue unavailable',
+        status: 503,
+        detail: 'Upload queue cannot currently accept new work.',
+        code: 'UPLOAD_QUEUE_UNAVAILABLE',
+      },
+    })
+
+    expect(ingestionBatchApi.classifyError(queueBusy)).toMatchObject({
+      kind: 'queue_unavailable',
+      status: 503,
+      code: 'UPLOAD_QUEUE_UNAVAILABLE',
+    })
+  })
 })

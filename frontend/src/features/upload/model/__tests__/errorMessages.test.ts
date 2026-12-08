@@ -24,6 +24,9 @@ describe('uploadErrorMessages', () => {
     expect(uploadErrorMessages[ErrorCode.UPLOAD_STORAGE_UNAVAILABLE]).toBe(
       'Server storage is temporarily unavailable. Wait a moment, then retry the upload.',
     )
+    expect(uploadErrorMessages[ErrorCode.UPLOAD_QUEUE_UNAVAILABLE]).toBe(
+      'The server is busy processing uploads. Wait a moment, then retry the upload.',
+    )
   })
 
   it('claims no size limit of its own for FILE_TOO_LARGE', () => {

@@ -1424,6 +1424,23 @@ provision that scraper; nothing in this tree scrapes it.
 | `mkobi_rq_queue_depth{queue}` | Jobs waiting in the configured queue |
 | `mkobi_rq_queue_oldest_job_age_seconds{queue}` | Age of the oldest waiting job; absent when the queue is empty or the job hash is gone |
 | `mkobi_rq_queue_live_subscribers{queue}` | Workers in `rq:workers:<queue>` with a fresh heartbeat |
+| `mkobi_rq_queue_admission_permits{queue}` | Live admission permits (`ZCOUNT` from the scrape instant; an expired-but-unpruned permit is excluded) |
+| `mkobi_rq_queue_admission_limit{queue}` | The derived admission depth for the live config |
+| `mkobi_rq_queue_admission_refusals_total{queue}` | Cumulative intake refusals by the admission gate (monotone across restarts) |
+
+**Admission envelope.** Intake is bounded to
+`waiting (depth) + admission permits + at most 1 running job <= admission limit`,
+where the limit is derived as
+`max(1, floor(QUEUE__WAITING_BUDGET_SECONDS / MANAGED_BATCH__JOB_TIMEOUT_SECONDS))`
+(shipped defaults `3600 / 900 => 4`). `mkobi_rq_queue_depth` keeps its exact
+"jobs waiting" meaning: permits and the single running job are never folded into
+it, so the operator reads the envelope from the three series. Ungated recovery
+(the reconciler redelivering already-admitted work) can transiently exceed the
+envelope by one unit per recovering batch; the envelope is an intake bound, not a
+hard ceiling. A refused `finalize` is retryable only inside
+`MANAGED_BATCH__ADMISSION_TIMEOUT_SECONDS`, so the shipped relation keeps at
+least three retries in that window
+(`QUEUE__RETRY_AFTER_SECONDS * 3 <= MANAGED_BATCH__ADMISSION_TIMEOUT_SECONDS`).
 
 **Reading the series.** On a failed scrape the exporter emits
 `mkobi_metrics_scrape_up 0` and **no queue series**: an absent depth is not a

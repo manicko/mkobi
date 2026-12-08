@@ -101,10 +101,34 @@ error_503 = {
 # header the upload routes set on the wire, so a generated client can publish a
 # finite retry interval. It is deliberately distinct from ``error_503``: routes
 # that only report an unreachable dependency publish no retry interval.
+#
+# The legacy upload route answers this same 503 entry for either retryable
+# capacity refusal it can produce: ``UPLOAD_STORAGE_UNAVAILABLE`` (the staging
+# volume cannot hold the bytes) or ``UPLOAD_QUEUE_UNAVAILABLE`` (the shared RQ
+# queue is at its admission depth). FastAPI ``responses`` is keyed by status, so
+# one entry names both codes rather than a second ``503:`` key silently
+# overwriting it.
 error_503_storage_unavailable = {
     "description": (
-        "Service Unavailable - Upload storage cannot currently accept the "
-        "requested bytes; retry after the Retry-After interval"
+        "Service Unavailable - Upload capacity cannot currently accept the "
+        "request (UPLOAD_STORAGE_UNAVAILABLE or UPLOAD_QUEUE_UNAVAILABLE); "
+        "retry after the Retry-After interval"
+    ),
+    "model": ErrorResponse,
+    "headers": {
+        "Retry-After": {
+            "description": "Seconds to wait before retrying the upload",
+            "schema": {"type": "integer", "minimum": 1},
+        },
+    },
+}
+
+# The managed admission routes (finalize/load) answer the queue-pressure
+# refusal only. One shared entry keeps the retry surface identical on both.
+error_503_queue_unavailable = {
+    "description": (
+        "Service Unavailable - The shared queue is at its admission depth "
+        "(UPLOAD_QUEUE_UNAVAILABLE); retry after the Retry-After interval"
     ),
     "model": ErrorResponse,
     "headers": {
@@ -249,6 +273,7 @@ __all__ = [
     "error_404_access_grant",
     "error_422_invalid_role",
     "error_503_storage_unavailable",
+    "error_503_queue_unavailable",
     "auth_public_responses",
     "auth_protected_responses",
     "admin_responses",

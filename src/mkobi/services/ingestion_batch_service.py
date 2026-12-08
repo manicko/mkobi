@@ -15,7 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from mkobi.config import Settings, get_config
 from mkobi.core import redis_client
 from mkobi.core.security import AsyncRateLimiter
-from mkobi.core.task_queue import effective_deadline, ensure_batch_delivery
+from mkobi.core.task_queue import admit_intake, effective_deadline, ensure_batch_delivery
 from mkobi.db.models.dashboard import Dashboard
 from mkobi.db.models.graphs import Graph
 from mkobi.db.models.filters import Filter, dashboard_filters
@@ -795,12 +795,21 @@ class IngestionBatchService(IIngestionBatchService):
             batch = await self._batch(dashboard_id, batch_id, db)
             frozen = FrozenBatchContext.model_validate(batch.context)
             await self.managed_target(dashboard_id, db, frozen=frozen)
-            require_transition(await self.repo.accept_admission(batch_id, db))
-            await db.commit()
+            # The admission gate sits after ``managed_target`` (so
+            # authorization, existence, the 409 package state and the deadline
+            # keep precedence) and before the CAS that is the durable
+            # acceptance. A refusal therefore leaves the batch ADMITTING with
+            # every member UPLOADED, ``generation == 1`` and its job id and
+            # staged bytes untouched; the retried finalize is a first attempt
+            # against the same identity. The permit is held across the delivery
+            # and released in the context manager's ``finally``.
+            async with admit_intake():
+                require_transition(await self.repo.accept_admission(batch_id, db))
+                await db.commit()
+                return await self._deliver(dashboard_id, batch_id, db)
         except BaseException:
             await db.rollback()
             raise
-        return await self._deliver(dashboard_id, batch_id, db)
 
     async def load(
         self,
@@ -817,16 +826,21 @@ class IngestionBatchService(IIngestionBatchService):
                 db,
                 frozen=FrozenBatchContext.model_validate(batch.context),
             )
-            require_transition(
-                await self.repo.confirm_load(
-                    batch_id, request.generation, request.warning_revision, db
+            # ``confirm_load`` is a re-delivery seat: it mints a new queued unit
+            # (generation + 1, a new job id, invalidated outputs). Refusing
+            # before it preserves the exact (generation, warning_revision) tuple
+            # the client retries with and keeps prepared references intact.
+            async with admit_intake():
+                require_transition(
+                    await self.repo.confirm_load(
+                        batch_id, request.generation, request.warning_revision, db
+                    )
                 )
-            )
-            await db.commit()
+                await db.commit()
+                return await self._deliver(dashboard_id, batch_id, db)
         except BaseException:
             await db.rollback()
             raise
-        return await self._deliver(dashboard_id, batch_id, db)
 
     async def cancel(
         self, dashboard_id: UUID, batch_id: UUID, db: AsyncSession

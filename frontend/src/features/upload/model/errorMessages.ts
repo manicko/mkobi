@@ -23,6 +23,8 @@ export const uploadErrorMessages: Partial<Record<ErrorCode, string>> = {
   [ErrorCode.PROCESSING_IN_PROGRESS]: 'File is already being processed. Please wait for completion.',
   [ErrorCode.UPLOAD_STORAGE_UNAVAILABLE]:
     'Server storage is temporarily unavailable. Wait a moment, then retry the upload.',
+  [ErrorCode.UPLOAD_QUEUE_UNAVAILABLE]:
+    'The server is busy processing uploads. Wait a moment, then retry the upload.',
 }
 
 /**

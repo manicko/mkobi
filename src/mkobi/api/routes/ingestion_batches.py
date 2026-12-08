@@ -13,7 +13,10 @@ from mkobi.api.deps import (
     get_ingestion_batch_service,
     require_dashboard_write_access,
 )
-from mkobi.api.schemas.responses import error_503_storage_unavailable
+from mkobi.api.schemas.responses import (
+    error_503_queue_unavailable,
+    error_503_storage_unavailable,
+)
 from mkobi.config import get_config
 from mkobi.models.enums import ErrorCode
 from mkobi.models.ingestion_admission_limits import admission_json_budget
@@ -195,6 +198,7 @@ async def upload_member(
     "/ingestion-batches/{batch_id}/finalize",
     response_model=BatchStatus,
     status_code=202,
+    responses={503: error_503_queue_unavailable},
 )
 async def finalize_batch(
     dashboard_id: UUID,
@@ -206,7 +210,10 @@ async def finalize_batch(
 
 
 @router.post(
-    "/ingestion-batches/{batch_id}/load", response_model=BatchStatus, status_code=202
+    "/ingestion-batches/{batch_id}/load",
+    response_model=BatchStatus,
+    status_code=202,
+    responses={503: error_503_queue_unavailable},
 )
 async def load_batch(
     dashboard_id: UUID,

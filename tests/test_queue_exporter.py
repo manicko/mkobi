@@ -5,7 +5,8 @@ from datetime import UTC, datetime, timedelta
 import pytest
 from redis.exceptions import RedisError
 
-from mkobi.core.task_queue import DEFAULT_QUEUE_NAME
+from mkobi.config import get_config
+from mkobi.core.task_queue import DEFAULT_QUEUE_NAME, admission_depth
 from mkobi.queue_exporter import (
     QueueSnapshot,
     _handle_client,
@@ -34,12 +35,18 @@ class _FakeRedis:
         oldest_job_id: str | None = None,
         job_enqueued_at: str | None = None,
         worker_heartbeats: dict[str, str] | None = None,
+        permits: int = 0,
+        permit_scores: list[int] | None = None,
+        refusals: int | None = None,
         fail: bool = False,
     ) -> None:
         self.depth = depth
         self.oldest_job_id = oldest_job_id
         self.job_enqueued_at = job_enqueued_at
         self.worker_heartbeats = worker_heartbeats or {}
+        self.permits = permits
+        self.permit_scores = permit_scores
+        self.refusals = refusals
         self.fail = fail
 
     def _maybe_fail(self) -> None:
@@ -67,6 +74,17 @@ class _FakeRedis:
         self._maybe_fail()
         return set(self.worker_heartbeats)
 
+    async def zcount(self, key: str, minimum: object, maximum: object) -> int:
+        self._maybe_fail()
+        if self.permit_scores is None:
+            return self.permits
+        floor = None if minimum == "-inf" else int(minimum)  # type: ignore[arg-type]
+        return sum(1 for score in self.permit_scores if floor is None or score >= floor)
+
+    async def get(self, key: str) -> str | None:
+        self._maybe_fail()
+        return None if self.refusals is None else str(self.refusals)
+
 
 class TestCollectSnapshot:
     """A healthy empty queue is distinguishable from an unavailable source."""
@@ -74,6 +92,10 @@ class TestCollectSnapshot:
     async def test_healthy_empty_queue_is_zero_not_absent(self) -> None:
         snapshot = await collect_snapshot(_FakeRedis(depth=0), now=_NOW)
 
+        expected_limit = admission_depth(
+            get_config().managed_batch.job_timeout_seconds,
+            get_config().queue.waiting_budget_seconds,
+        )
         assert snapshot.redis_available is True
         assert snapshot.queues == (
             QueueSnapshot(
@@ -81,6 +103,9 @@ class TestCollectSnapshot:
                 depth=0,
                 oldest_job_age_seconds=None,
                 live_subscribers=0,
+                admission_permits=0,
+                admission_limit=expected_limit,
+                admission_refusals=0,
             ),
         )
         text = render_prometheus(snapshot, scrape_duration_seconds=0.01)
@@ -89,6 +114,18 @@ class TestCollectSnapshot:
         assert (
             f'mkobi_rq_queue_live_subscribers{{queue="{DEFAULT_QUEUE_NAME}"}} 0'
             in text
+        )
+        assert (
+            f'mkobi_rq_queue_admission_permits{{queue="{DEFAULT_QUEUE_NAME}"}} 0'
+            in text
+        )
+        assert (
+            f'mkobi_rq_queue_admission_limit{{queue="{DEFAULT_QUEUE_NAME}"}} '
+            f"{expected_limit}" in text
+        )
+        assert (
+            f'mkobi_rq_queue_admission_refusals_total'
+            f'{{queue="{DEFAULT_QUEUE_NAME}"}} 0' in text
         )
         # An empty queue has no oldest job, so the age family is absent rather
         # than a fabricated zero age.
@@ -143,6 +180,50 @@ class TestCollectSnapshot:
         assert "mkobi_rq_queue_oldest_job_age_seconds" not in text
 
 
+class TestAdmissionSeries:
+    """The admission series are additive and never redefine queue depth."""
+
+    async def test_permits_and_refusals_render_with_depth_unchanged(self) -> None:
+        snapshot = await collect_snapshot(
+            _FakeRedis(depth=0, permits=2, refusals=7), now=_NOW
+        )
+
+        queue = snapshot.queues[0]
+        # Depth keeps its exact "jobs waiting" meaning: permits never inflate it.
+        assert queue.depth == 0
+        assert queue.admission_permits == 2
+        assert queue.admission_refusals == 7
+
+        text = render_prometheus(snapshot, scrape_duration_seconds=0.01)
+        assert f'mkobi_rq_queue_depth{{queue="{DEFAULT_QUEUE_NAME}"}} 0' in text
+        assert (
+            f'mkobi_rq_queue_admission_permits{{queue="{DEFAULT_QUEUE_NAME}"}} 2'
+            in text
+        )
+        assert (
+            f'mkobi_rq_queue_admission_refusals_total'
+            f'{{queue="{DEFAULT_QUEUE_NAME}"}} 7' in text
+        )
+
+    async def test_expired_but_unpruned_permit_is_excluded_from_the_gauge(self) -> None:
+        now_ms = int(_NOW.timestamp() * 1000)
+        snapshot = await collect_snapshot(
+            _FakeRedis(
+                depth=0,
+                permit_scores=[now_ms - 5_000, now_ms + 5_000],
+            ),
+            now=_NOW,
+        )
+
+        # ZCOUNT now..+inf, so a permit whose deadline already passed (but which
+        # no admission has pruned yet) can never inflate the gauge.
+        assert snapshot.queues[0].admission_permits == 1
+
+    async def test_absent_refusal_key_renders_zero(self) -> None:
+        snapshot = await collect_snapshot(_FakeRedis(depth=0), now=_NOW)
+        assert snapshot.queues[0].admission_refusals == 0
+
+
 class TestUnavailableScrape:
     """A Redis failure is visible, not rendered as an idle queue."""
 
@@ -159,6 +240,11 @@ class TestUnavailableScrape:
         assert "mkobi_rq_queue_depth" not in text
         assert "mkobi_rq_queue_oldest_job_age_seconds" not in text
         assert "mkobi_rq_queue_live_subscribers" not in text
+        # The admission series follow the same rule: absent, never zero, when the
+        # scrape could not reach Redis.
+        assert "mkobi_rq_queue_admission_permits" not in text
+        assert "mkobi_rq_queue_admission_limit" not in text
+        assert "mkobi_rq_queue_admission_refusals_total" not in text
 
 
 class TestListener:

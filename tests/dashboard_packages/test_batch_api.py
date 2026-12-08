@@ -27,7 +27,8 @@ from mkobi.api.routes.upload import router as upload_router
 from mkobi.core.redis_client import (
     get_async_redis_client as _real_async_redis_client,
 )
-from mkobi.config import get_config
+from mkobi.core import task_queue
+from mkobi.config import clear_config_cache, get_config
 from mkobi.db.models.access import DashboardAccess
 from mkobi.db.models.dashboard import Dashboard
 from mkobi.db.models.ingestion_batch import IngestionBatch, IngestionBatchMember
@@ -49,6 +50,7 @@ from mkobi.utils.exceptions import AppException, add_exception_handlers
 from tests.dashboard_packages import test_batch_publication as publication
 from tests.dashboard_packages.test_batch_preparation import input_bytes
 from tests.dashboard_packages.test_theiss_preprocessing import source_row
+from tests import test_task_queue as legacy_queue
 
 managed_case = publication.managed_case
 package_env = publication.package_env
@@ -1879,3 +1881,159 @@ async def test_legacy_upload_succeeds_with_room_above_the_reserve(
     )
 
     assert accepted.status_code == 201, accepted.text
+
+
+# ---------------------------------------------------------------------------
+# Admission queue pressure (PERF-204)
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def admission_queue(monkeypatch):
+    """A dedicated real-Redis queue the admission gate reads."""
+    name = f"mkobi_test_batch_admit_{uuid4().hex[:8]}"
+    queue = legacy_queue._test_redis_connection(name)
+    monkeypatch.setattr(task_queue, "get_rq_queue", lambda: queue)
+    # The shipped waiting budget, so the derived depth is the real four; the
+    # suite's global budget is deliberately huge to tolerate the shared queue's
+    # ambient residue.
+    monkeypatch.setenv("QUEUE__WAITING_BUDGET_SECONDS", "3600")
+    clear_config_cache()
+    permit_key = task_queue.admission_permit_key(name)
+    refusal_key = task_queue.admission_refusal_key(name)
+
+    def _clear() -> None:
+        queue.connection.delete(queue.key, permit_key, refusal_key)
+
+    _clear()
+    try:
+        yield queue
+    finally:
+        _clear()
+        queue.connection.close()
+
+
+def _depth() -> int:
+    config = get_config()
+    return task_queue.admission_depth(
+        config.managed_batch.job_timeout_seconds,
+        config.queue.waiting_budget_seconds,
+    )
+
+
+def _fill(queue, count: int) -> None:
+    if count > 0:
+        queue.connection.rpush(
+            queue.key, *[f"admission-filler-{uuid4().hex}" for _ in range(count)]
+        )
+
+
+async def _upload_single_member(client, base):
+    created = await client.post(
+        base + "/ingestion-batches",
+        json={"members": [{"filename": "small.csv", "extension": "csv"}]},
+    )
+    assert created.status_code == 201, created.text
+    value = created.json()
+    batch = base + "/ingestion-batches/" + value["id"]
+    member = batch + "/members/" + value["members"][0]["id"]
+    uploaded = await client.put(
+        member,
+        files={"file": ("member.csv", input_bytes([source_row()]), "text/csv")},
+    )
+    assert uploaded.status_code == 200, uploaded.text
+    return batch, value["id"]
+
+
+async def test_refused_finalize_leaves_batch_admitting_and_staged_bytes_intact(
+    api_case, admission_queue
+):
+    """A full queue refuses finalize before the durable acceptance transition."""
+    client, base, case = api_case
+    maker, _, _, _ = case
+    batch, batch_id = await _upload_single_member(client, base)
+
+    _fill(admission_queue, _depth())
+    refused = await client.post(batch + "/finalize")
+
+    assert refused.status_code == 503, refused.text
+    assert int(refused.headers["Retry-After"]) >= 1
+    assert refused.json()["code"] == "UPLOAD_QUEUE_UNAVAILABLE"
+
+    status = (await client.get(batch)).json()
+    assert status["status"] == "admitting"
+    assert status["generation"] == 1
+    assert all(member["status"] == "uploaded" for member in status["members"])
+
+    # The staged bytes are still present, so a retry needs no re-upload.
+    async with maker() as db:
+        references = (
+            await db.scalars(
+                select(IngestionBatchMember.original_reference).where(
+                    IngestionBatchMember.batch_id == UUID(batch_id)
+                )
+            )
+        ).all()
+    assert references
+    for reference in references:
+        assert (
+            Path(case[3].upload.temp_dir) / "batches" / batch_id / reference
+        ).exists()
+
+    # Retry after drain succeeds exactly once against the same identity.
+    admission_queue.connection.delete(admission_queue.key)
+    retried = await client.post(batch + "/finalize")
+    assert retried.status_code == 202, retried.text
+    assert retried.json()["status"] == "queued"
+    assert retried.json()["generation"] == 1
+
+
+async def test_refused_load_keeps_generation_warning_and_prepared_references(
+    api_case, admission_queue
+):
+    """A full queue refuses load before confirm_load, preserving the retry tuple."""
+    client, base, case = api_case
+    maker, _, _, _ = case
+    await publication.run(
+        case, await publication.admit(case, [[source_row()]])
+    )
+    warning = await publication.run(
+        case,
+        await publication.admit(
+            case, [[source_row(targetAudience="Another", tvCompanyName="Another")]]
+        ),
+    )
+    assert warning.status == State.AWAITING_CONFIRMATION
+
+    _fill(admission_queue, _depth())
+    tuple_body = {
+        "generation": warning.generation,
+        "warning_revision": warning.warning_revision,
+    }
+    refused = await client.post(
+        base + f"/ingestion-batches/{warning.id}/load", json=tuple_body
+    )
+
+    assert refused.status_code == 503, refused.text
+    assert refused.json()["code"] == "UPLOAD_QUEUE_UNAVAILABLE"
+
+    after = (await client.get(base + f"/ingestion-batches/{warning.id}")).json()
+    assert after["status"] == "awaiting_confirmation"
+    assert after["generation"] == warning.generation
+    assert after["warning_revision"] == warning.warning_revision
+
+    async with maker() as db:
+        batch_row = await db.get(IngestionBatch, warning.id)
+    assert batch_row is not None
+    assert batch_row.status == State.AWAITING_CONFIRMATION
+    # Preparation is intact: a refused load destroyed neither the prepared
+    # references nor the worker's prepared member count.
+    assert after["prepared_members"] >= 1
+
+    # Retry after drain: the exact tuple is accepted and bumps the generation.
+    admission_queue.connection.delete(admission_queue.key)
+    loaded = await client.post(
+        base + f"/ingestion-batches/{warning.id}/load", json=tuple_body
+    )
+    assert loaded.status_code == 202, loaded.text
+    assert loaded.json()["generation"] == warning.generation + 1

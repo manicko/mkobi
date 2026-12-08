@@ -76,6 +76,27 @@ class TestGuardDetectsDrift:
             _assert_error_vocabulary_is_complete()
 
 
+class TestUploadQueueUnavailableContract:
+    """The admission-pressure refusal is a stable retryable problem code.
+
+    The gate publishes this contract before it refuses any intake, so the status
+    and title are pinned here: a silent re-mapping to 500 or a title change would
+    otherwise reach the wire and the generated client unnoticed.
+    """
+
+    def test_maps_to_503_service_unavailable(self):
+        assert (
+            _ERROR_CODE_STATUS_MAP[ErrorCode.UPLOAD_QUEUE_UNAVAILABLE]
+            == HTTP_503_SERVICE_UNAVAILABLE
+        )
+
+    def test_title_is_stable(self):
+        assert (
+            _ERROR_CODE_TITLE_MAP[ErrorCode.UPLOAD_QUEUE_UNAVAILABLE]
+            == "Upload queue unavailable"
+        )
+
+
 class TestUploadStorageUnavailableContract:
     """The staging-capacity refusal is a stable retryable problem code.
 

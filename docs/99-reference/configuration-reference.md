@@ -139,7 +139,7 @@ from this document.
 | `managed_batch.db_statement_timeout_seconds` | `MANAGED_BATCH__DB_STATEMENT_TIMEOUT_SECONDS` | operational | integer | seconds | `30` | > 0 | operator | service | app, rq-worker |
 | `managed_batch.execution_lease_seconds` | `MANAGED_BATCH__EXECUTION_LEASE_SECONDS` | operational | integer | seconds | `120` | > 0 | operator | service | app, rq-worker |
 | `managed_batch.heartbeat_seconds` | `MANAGED_BATCH__HEARTBEAT_SECONDS` | operational | integer | seconds | `20` | > 0 | operator | service | app, rq-worker |
-| `managed_batch.job_timeout_seconds` | `MANAGED_BATCH__JOB_TIMEOUT_SECONDS` | operational | integer | seconds | `900` | > 0 | operator | service | app, rq-worker |
+| `managed_batch.job_timeout_seconds` | `MANAGED_BATCH__JOB_TIMEOUT_SECONDS` | operational | integer | seconds | `900` | > 0 | operator | service | app, queue-metrics, rq-worker |
 | `managed_batch.lease_safety_margin_seconds` | `MANAGED_BATCH__LEASE_SAFETY_MARGIN_SECONDS` | operational | integer | seconds | `10` | > 0 | operator | service | app, rq-worker |
 | `managed_batch.lifetime_seconds` | `MANAGED_BATCH__LIFETIME_SECONDS` | operational | integer | seconds | `86400` | > 0 | operator | service | app, rq-worker |
 | `managed_batch.max_aggregate_rows` | `MANAGED_BATCH__MAX_AGGREGATE_ROWS` | operational | integer | rows | `250000` | > 0 | operator | service | app, rq-worker |
@@ -152,6 +152,9 @@ from this document.
 | `managed_batch.max_total_expanded_bytes` | `MANAGED_BATCH__MAX_TOTAL_EXPANDED_BYTES` | operational | integer | bytes | `104857600` | > 0 | operator | service | app, rq-worker |
 | `managed_batch.reconciliation_page_size` | `MANAGED_BATCH__RECONCILIATION_PAGE_SIZE` | internal | integer | count | `50` | > 0 | internal | process | — |
 | `managed_batch.recovery_candidates_per_tick` | `MANAGED_BATCH__RECOVERY_CANDIDATES_PER_TICK` | internal | integer | count | `100` | > 0 | internal | process | — |
+| `queue.permit_ttl_seconds` | `QUEUE__PERMIT_TTL_SECONDS` | operational | integer | seconds | `60` | > 0 | operator | service | app, rq-worker |
+| `queue.retry_after_seconds` | `QUEUE__RETRY_AFTER_SECONDS` | operational | integer | seconds | `30` | >= 1 | operator | service | app, rq-worker |
+| `queue.waiting_budget_seconds` | `QUEUE__WAITING_BUDGET_SECONDS` | operational | integer | seconds | `3600` | >= 1 | operator | service | app, queue-metrics, rq-worker |
 | `rate_limiter_fail_closed` | `RATE_LIMITER_FAIL_CLOSED` | operational | boolean | boolean | `true` | — | operator | service | app, rq-worker |
 | `recreate_test_db` | `RECREATE_TEST_DB` | internal | boolean | boolean | `false` | — | internal | process | test-app |
 | `redis.db` | `REDIS__DB` | infrastructure | integer | index | `0` | — | operator | service | queue-metrics, rq-worker |
@@ -248,6 +251,9 @@ relation so a reader does not have to find it.
 | `managed_batch.max_total_expanded_bytes` | — | `data/processing/package_batch.py`, `services/ingestion_batch_service.py`, `workers/ingestion_batch_worker.py` |
 | `managed_batch.reconciliation_page_size` | — | `services/ingestion_batch_reconciliation.py` |
 | `managed_batch.recovery_candidates_per_tick` | — | `services/ingestion_batch_reconciliation.py` |
+| `queue.permit_ttl_seconds` | `managed_batch.db_statement_timeout_seconds`, `managed_batch.db_lock_timeout_seconds`, `redis.socket_timeout_seconds`,… | `core/task_queue.py` |
+| `queue.retry_after_seconds` | `managed_batch.admission_timeout_seconds` | `core/task_queue.py` |
+| `queue.waiting_budget_seconds` | `managed_batch.job_timeout_seconds` | `core/task_queue.py`, `queue_exporter.py` |
 | `rate_limiter_fail_closed` | — | `api/routes/auth.py`, `api/routes/client_errors.py`, `api/routes/upload.py`, `services/ingestion_batch_service.py` |
 | `recreate_test_db` | — | `db/starter.py` |
 | `redis.db` | — | `core/redis_client.py`, `core/task_queue.py` |

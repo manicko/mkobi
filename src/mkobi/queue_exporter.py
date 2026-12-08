@@ -43,7 +43,12 @@ from mkobi.config import get_config
 from mkobi.core.logging_config import setup_logging
 from mkobi.core.redis_client import get_async_redis_client
 from mkobi.core.rq_registry import heartbeat_is_fresh, parse_rq_timestamp
-from mkobi.core.task_queue import DEFAULT_QUEUE_NAME
+from mkobi.core.task_queue import (
+    DEFAULT_QUEUE_NAME,
+    admission_depth,
+    admission_permit_key,
+    admission_refusal_key,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -75,12 +80,23 @@ MAX_SUBSCRIBERS_CHECKED: Final = 50
 
 @dataclass(frozen=True)
 class QueueSnapshot:
-    """One configured queue's observed state."""
+    """One configured queue's observed state.
+
+    ``admission_permits`` is read with ``ZCOUNT`` from the scrape's own reference
+    instant, so a permit that has expired but not yet been pruned never inflates
+    it. ``admission_limit`` is the derived depth for the queue's live config.
+    ``admission_refusals`` is the monotone counter the admission gate increments.
+    The ``depth`` field keeps its exact "jobs waiting" meaning: permits and the
+    single running job are never folded into it.
+    """
 
     name: str
     depth: int
     oldest_job_age_seconds: float | None
     live_subscribers: int
+    admission_permits: int
+    admission_limit: int
+    admission_refusals: int
 
 
 @dataclass(frozen=True)
@@ -132,12 +148,30 @@ async def _live_subscriber_count(
     return live
 
 
+def _admission_limit() -> int:
+    """Return the derived admission depth for the exporter's live config."""
+    config = get_config()
+    return admission_depth(
+        config.managed_batch.job_timeout_seconds,
+        config.queue.waiting_budget_seconds,
+    )
+
+
 async def _probe_queue(
-    client: aioredis.Redis, queue_name: str, now: datetime
+    client: aioredis.Redis,
+    queue_name: str,
+    now: datetime,
+    admission_limit: int,
 ) -> QueueSnapshot:
     """Collect one queue's bounded snapshot."""
     queue = rq.Queue(queue_name, connection=client)
     depth = int(await _bounded(client.llen(queue.key)))
+    now_ms = int(now.timestamp() * 1000)
+    admission_permits = int(
+        await _bounded(client.zcount(admission_permit_key(queue_name), now_ms, "+inf"))
+    )
+    raw_refusals = await _bounded(client.get(admission_refusal_key(queue_name)))
+    admission_refusals = int(raw_refusals) if raw_refusals is not None else 0
     oldest_job_age = await _oldest_job_age_seconds(client, queue, now)
     live_subscribers = await _live_subscriber_count(client, queue_name, now)
     return QueueSnapshot(
@@ -145,6 +179,9 @@ async def _probe_queue(
         depth=depth,
         oldest_job_age_seconds=oldest_job_age,
         live_subscribers=live_subscribers,
+        admission_permits=admission_permits,
+        admission_limit=admission_limit,
+        admission_refusals=admission_refusals,
     )
 
 
@@ -169,8 +206,12 @@ async def collect_snapshot(
         ScrapeSnapshot: One entry per configured queue.
     """
     reference = now or datetime.now(UTC)
+    admission_limit = _admission_limit()
     queues = tuple(
-        [await _probe_queue(client, name, reference) for name in queue_names]
+        [
+            await _probe_queue(client, name, reference, admission_limit)
+            for name in queue_names
+        ]
     )
     return ScrapeSnapshot(queues=queues, redis_available=True)
 
@@ -231,6 +272,39 @@ def render_prometheus(
     lines += [
         f'mkobi_rq_queue_live_subscribers{{queue="{queue.name}"}}'
         f" {queue.live_subscribers}"
+        for queue in snapshot.queues
+    ]
+
+    lines += [
+        "# HELP mkobi_rq_queue_admission_permits Live admission permits"
+        " (minted tokens that have not expired); excluded from queue depth.",
+        "# TYPE mkobi_rq_queue_admission_permits gauge",
+    ]
+    lines += [
+        f'mkobi_rq_queue_admission_permits{{queue="{queue.name}"}}'
+        f" {queue.admission_permits}"
+        for queue in snapshot.queues
+    ]
+
+    lines += [
+        "# HELP mkobi_rq_queue_admission_limit Derived admission depth"
+        " (waiting_job_timeout budget envelope) for the queue's live config.",
+        "# TYPE mkobi_rq_queue_admission_limit gauge",
+    ]
+    lines += [
+        f'mkobi_rq_queue_admission_limit{{queue="{queue.name}"}}'
+        f" {queue.admission_limit}"
+        for queue in snapshot.queues
+    ]
+
+    lines += [
+        "# HELP mkobi_rq_queue_admission_refusals_total Cumulative intake"
+        " refusals by the admission gate (monotone across restarts).",
+        "# TYPE mkobi_rq_queue_admission_refusals_total counter",
+    ]
+    lines += [
+        f'mkobi_rq_queue_admission_refusals_total{{queue="{queue.name}"}}'
+        f" {queue.admission_refusals}"
         for queue in snapshot.queues
     ]
     return "\n".join(lines) + "\n"

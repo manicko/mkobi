@@ -309,6 +309,7 @@ export function DashboardForm() {
 | `INVALID_FILE_TYPE` | 415 | Invalid file type |
 | `FILE_PROCESSING_ERROR` | 500 | File processing error |
 | `UPLOAD_STORAGE_UNAVAILABLE` | 503 | Upload storage is temporarily unavailable; retry after the finite `Retry-After` interval |
+| `UPLOAD_QUEUE_UNAVAILABLE` | 503 | Upload queue is at its admission depth; retry after the finite `Retry-After` interval |
 
 #### Retrying `UPLOAD_STORAGE_UNAVAILABLE`
 
@@ -332,6 +333,26 @@ request: the staging volume refused the bytes above its free-space reserve
 - **Do not retry a different `503`.** `SERVICE_UNAVAILABLE` (database or a Redis
   revocation read) is a dependency outage, and the request may need to wait for
   the dependency rather than for disk space.
+
+#### Retrying `UPLOAD_QUEUE_UNAVAILABLE`
+
+The shared RQ queue is at its admission depth, or the broker could not be
+verified (the gate fails closed). Like the storage refusal it is an *expected*
+`503` a client should retry without changing the request:
+
+- **Honour `Retry-After`.** The header carries a finite interval derived from the
+  nearest live permit deadline or the configured maximum; do not retry in a tight
+  loop.
+- **Nothing durable exists.** The refusal is raised before the processing log,
+  the `QUEUED` transition, the batch transition, the generation bump and the
+  artefact move, so a retry is a first attempt against the same identity. A
+  managed batch stays `ADMITTING` (finalize) or `AWAITING_CONFIRMATION` (load)
+  with its staged bytes and prepared references intact.
+- **Replay the same identity.** A retried `finalize` re-derives the same job id;
+  a retried `load` must send the same `(generation, warning_revision)` tuple.
+  Never re-`create` or re-`PUT` the members to escape the refusal.
+- **It is not terminal for the batch.** Treat it as retryable, not as a failed
+  upload and not as an ambiguous (unknown-outcome) write.
 
 ### Conflict Errors
 

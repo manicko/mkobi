@@ -180,6 +180,15 @@ def _apply_test_environment() -> None:
     os.environ.setdefault("REDIS__HOST", "localhost")
     os.environ.setdefault("REDIS__PORT", "6379")
     os.environ.setdefault("RECREATE_TEST_DB", "true")
+    # The admission gate reads the SHARED ``rq:queue:default`` list, which the
+    # harness itself never drains (a drain there could settle a concurrent run's
+    # job) and which therefore accumulates stale jobs across runs. Tests that are
+    # not about the gate must not be refused because of that ambient depth, so the
+    # test tier runs with a very large waiting budget: the derived depth is far
+    # above any residue and the gate admits. The refusal behaviour is proven
+    # explicitly with a dedicated queue and a realistic depth (see
+    # ``tests/test_task_queue.py`` and the gate cases in the legacy/batch suites).
+    os.environ.setdefault("QUEUE__WAITING_BUDGET_SECONDS", "36000000")
     # Redirect BOTH upload staging bases under this run's root; see the helper.
     _configure_upload_staging_isolation()
     # Assigned unconditionally - see docstring. Never setdefault.

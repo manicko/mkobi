@@ -31,7 +31,7 @@ import type { AxiosProgressEvent, AxiosRequestConfig } from 'axios'
 import axiosInstance from '../../../shared/api/axiosInstance'
 import { extractApiError } from '../../../shared/api/errorHandler'
 import { AuthSessionSupersededError, isAuthenticatedSessionCurrent } from '../../../shared/auth/tokenStore'
-import type { ErrorCode } from '../../../shared/types/enums'
+import { ErrorCode } from '../../../shared/types/enums'
 import type {
   BatchClearResult,
   BatchCreateRequest,
@@ -73,6 +73,12 @@ export type IngestionBatchFailureKind =
   | 'session_superseded'
   | 'timeout'
   | 'aborted'
+  /**
+   * The shared queue is at its admission depth. The producer answered with a
+   * documented, retryable ``UPLOAD_QUEUE_UNAVAILABLE`` 503 and committed
+   * nothing, so the same request may be retried once the queue drains.
+   */
+  | 'queue_unavailable'
   | 'unknown'
 
 /** A classified batch failure; ``status`` is ``null`` when no response arrived. */
@@ -319,6 +325,11 @@ export function classifyIngestionBatchError(error: unknown): IngestionBatchFailu
   if (status === 403) return { kind: 'forbidden', status, ...extracted }
   if (status === 409) return { kind: 'conflict', status, ...extracted }
   if (status === 422) return { kind: 'validation', status, ...extracted }
+  // The queue-pressure refusal is a documented 503 a client may retry: the
+  // producer promises no durable transition, so it is not a generic failure.
+  if (status === 503 && extracted.code === ErrorCode.UPLOAD_QUEUE_UNAVAILABLE) {
+    return { kind: 'queue_unavailable', status, ...extracted }
+  }
   if (hasErrorCode(error, 'ECONNABORTED') || status === 504) {
     return { kind: 'timeout', status, ...extracted }
   }

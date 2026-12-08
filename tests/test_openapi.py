@@ -474,6 +474,12 @@ class TestUploadStorageCapacityProblemContract:
         "/api/v1/dashboards/{dashboard_id}/ingestion-batches/{batch_id}"
         "/members/{member_id}"
     )
+    _FINALIZE_PATH = (
+        "/api/v1/dashboards/{dashboard_id}/ingestion-batches/{batch_id}/finalize"
+    )
+    _LOAD_PATH = (
+        "/api/v1/dashboards/{dashboard_id}/ingestion-batches/{batch_id}/load"
+    )
 
     def _declared_503(self, path: str, method: str) -> dict[str, Any]:
         from mkobi.main import app
@@ -500,6 +506,28 @@ class TestUploadStorageCapacityProblemContract:
             "$ref": "#/components/schemas/ErrorResponse"
         }
         assert "Retry-After" in response.get("headers", {})
+
+    def test_finalize_and_load_declare_one_shared_retryable_503(self) -> None:
+        for path in (self._FINALIZE_PATH, self._LOAD_PATH):
+            response = self._declared_503(path, "post")
+            content = response.get("content", {})
+            assert _PROBLEM_JSON in content
+            assert _PLAIN_JSON not in content
+            assert content[_PROBLEM_JSON]["schema"] == {
+                "$ref": "#/components/schemas/ErrorResponse"
+            }
+            assert "Retry-After" in response.get("headers", {})
+            # FastAPI keys ``responses`` by status, so a route must not carry a
+            # second 503 declaration; the shared entry names the queue code.
+            description = response.get("description", "")
+            assert "UPLOAD_QUEUE_UNAVAILABLE" in description
+
+    def test_generated_error_code_union_contains_the_queue_refusal(self) -> None:
+        from mkobi.main import app
+
+        enum = app.openapi()["components"]["schemas"]["ErrorCode"]["enum"]
+        assert "UPLOAD_QUEUE_UNAVAILABLE" in enum
+
 
     def test_committed_openapi_document_is_current(self) -> None:
         """The committed artifact must match the live application."""

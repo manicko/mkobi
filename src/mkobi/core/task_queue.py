@@ -8,10 +8,12 @@ only place the RQ enqueue is written, so service modules never import ``rq``.
 import asyncio
 import functools
 import logging
-from collections.abc import Callable
+from collections.abc import AsyncIterator, Callable
+from contextlib import asynccontextmanager
+from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Literal
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import redis
 import rq
@@ -291,6 +293,258 @@ def get_rq_queue() -> rq.Queue:
         retry=_NO_RETRY,
     )
     return rq.Queue(DEFAULT_QUEUE_NAME, connection=connection)
+
+
+# ---------------------------------------------------------------------------
+# Admission queue pressure (PERF-204)
+#
+# Intake is bounded by one atomic Redis decision over the real shared queue list
+# plus a short-lived permit set. The permit is the gate attempt itself: a token
+# is minted per call, released by token, and only expires when a process dies
+# between minting and release. Nothing here reads the depth a second way: the
+# exporter and the gate derive the same envelope from the same definition.
+# ---------------------------------------------------------------------------
+
+# Namespace for the queue's permit set and refusal counter. Deliberately outside
+# RQ's ``rq:queue:``/``rq:job:`` families so neither side can collide with the
+# other, while remaining derived from the one shared queue name.
+ADMISSION_KEY_PREFIX = "mkobi:admission"
+
+#: The one Lua decision. It prunes expired permits on the Redis server clock,
+#: reads the live queue length and permit count, compares their sum against the
+#: derived depth, then either increments the monotone refusal counter and returns
+#: a finite retry interval, or mints the caller's token with a deadline.
+#:
+#: ARGV: limit, permit_ttl_ms, retry_after_seconds, token. The decision uses the
+#: Redis server clock (``TIME``) so two API processes cannot disagree about what
+#: "now" means. Return: ``{admitted, retry_after_seconds, waiting, permits}``.
+QUEUE_ADMISSION_SCRIPT = """
+local queue_key = KEYS[1]
+local permit_key = KEYS[2]
+local refusal_key = KEYS[3]
+local limit = tonumber(ARGV[1])
+local permit_ttl_ms = tonumber(ARGV[2])
+local retry_after_seconds = tonumber(ARGV[3])
+local token = ARGV[4]
+
+local clock = redis.call('TIME')
+local now_ms = tonumber(clock[1]) * 1000 + math.floor(tonumber(clock[2]) / 1000)
+
+redis.call('ZREMRANGEBYSCORE', permit_key, '-inf', now_ms)
+
+local waiting = redis.call('LLEN', queue_key)
+local permits = redis.call('ZCARD', permit_key)
+
+if waiting + permits >= limit then
+  redis.call('INCR', refusal_key)
+  local wait = retry_after_seconds
+  local nearest = redis.call('ZRANGE', permit_key, 0, 0, 'WITHSCORES')
+  if nearest[2] then
+    local remaining = math.ceil((tonumber(nearest[2]) - now_ms) / 1000)
+    if remaining < wait then
+      wait = remaining
+    end
+  end
+  if wait < 1 then
+    wait = 1
+  end
+  return {0, wait, waiting, permits}
+end
+
+redis.call('ZADD', permit_key, now_ms + permit_ttl_ms, token)
+return {1, 0, waiting, permits}
+"""
+
+
+def admission_permit_key(queue_name: str) -> str:
+    """Return the sorted-set key holding one queue's live admission permits."""
+    return f"{ADMISSION_KEY_PREFIX}:permits:{queue_name}"
+
+
+def admission_refusal_key(queue_name: str) -> str:
+    """Return the monotone counter key recording one queue's admission refusals."""
+    return f"{ADMISSION_KEY_PREFIX}:refusals:{queue_name}"
+
+
+def admission_depth(job_timeout_seconds: int, waiting_budget_seconds: int) -> int:
+    """Return the derived admission depth for the single shared queue.
+
+    ``waiting_budget_seconds`` is the tolerated waiting time behind the one
+    active consumer and ``job_timeout_seconds`` the largest configured delivery
+    deadline, so the depth is how many worst-case executions fit in the budget.
+    The floor never reaches zero: a queue always admits one unit.
+
+    Args:
+        job_timeout_seconds: The configured managed delivery deadline.
+        waiting_budget_seconds: The configured tolerated waiting time.
+
+    Returns:
+        int: ``max(1, waiting_budget // job_timeout)``.
+
+    Raises:
+        ValueError: If ``job_timeout_seconds`` is not positive; the settings that
+            supply it already bound it, so a non-positive value is a defect.
+    """
+    if job_timeout_seconds <= 0:
+        raise ValueError("job_timeout_seconds must be positive")
+    return max(1, waiting_budget_seconds // job_timeout_seconds)
+
+
+@dataclass(frozen=True)
+class QueueAdmission:
+    """One admission decision and the inputs it read.
+
+    Carrying ``waiting`` and ``permits`` beside the verdict keeps telemetry from
+    inventing a second arithmetic: the numbers reported are the numbers the
+    decision used.
+    """
+
+    admitted: bool
+    retry_after_seconds: int
+    waiting: int
+    permits: int
+    token: str | None = None
+
+
+class AdmissionPermit:
+    """A minted gate permit, released by token only.
+
+    ``release`` is ``ZREM`` of this attempt's token, so a permit that already
+    expired (and was pruned by a later admission) releases as a no-op and can
+    never free another attempt's slot. No counter is decremented anywhere.
+    """
+
+    def __init__(self, token: str, queue: rq.Queue) -> None:
+        self.token = token
+        self._queue = queue
+        self._released = False
+
+    def release(self) -> bool:
+        """Release the permit; return whether the token was still present."""
+        if self._released:
+            return False
+        self._released = True
+        try:
+            removed = self._queue.connection.zrem(
+                admission_permit_key(self._queue.name), self.token
+            )
+        except Exception:
+            # A broker fault at release must never replace the caller's real
+            # outcome; the permit expires on its own ``permit_ttl`` instead.
+            logger.warning("Queue admission permit release failed", exc_info=True)
+            return False
+        return bool(removed)
+
+
+def queue_unavailable_error(retry_after_seconds: int, reason: str) -> AppException:
+    """Build the one retryable queue-pressure refusal.
+
+    This is the single construction site for the code, the HTTP status and the
+    finite ``Retry-After`` interval, mirroring
+    :func:`mkobi.utils.staging_capacity.storage_unavailable_error`. The detail is
+    path-free and content-free: it names the condition, never the queue depth,
+    the derived limit or the broker endpoint.
+
+    Args:
+        retry_after_seconds: Finite interval published in ``Retry-After``.
+        reason: A path-free, content-free sentence fragment naming the condition.
+
+    Returns:
+        AppException: ``UPLOAD_QUEUE_UNAVAILABLE`` (HTTP 503) with a
+            ``Retry-After`` header.
+    """
+    interval = max(1, int(retry_after_seconds))
+    return AppException(
+        code=ErrorCode.UPLOAD_QUEUE_UNAVAILABLE,
+        detail=(
+            "Upload queue cannot currently accept new work: "
+            f"{reason}. Retry after {interval} seconds."
+        ),
+        headers={"Retry-After": str(interval)},
+    )
+
+
+def _decide_admission(
+    queue: rq.Queue,
+    limit: int,
+    permit_ttl_ms: int,
+    retry_after_seconds: int,
+    token: str,
+) -> QueueAdmission:
+    """Run the one Lua decision over the real queue key and permit set."""
+    result = queue.connection.eval(
+        QUEUE_ADMISSION_SCRIPT,
+        3,
+        queue.key,
+        admission_permit_key(queue.name),
+        admission_refusal_key(queue.name),
+        limit,
+        permit_ttl_ms,
+        retry_after_seconds,
+        token,
+    )
+    admitted = bool(int(result[0]))
+    return QueueAdmission(
+        admitted=admitted,
+        retry_after_seconds=int(result[1]),
+        waiting=int(result[2]),
+        permits=int(result[3]),
+        token=token if admitted else None,
+    )
+
+
+@asynccontextmanager
+async def admit_intake() -> AsyncIterator[AdmissionPermit]:
+    """Admit one new intake, or refuse with a finite ``Retry-After``.
+
+    The decision runs over the real shared queue list from the cached
+    :class:`rq.Queue` (never a hand-written name) in a worker thread, exactly as
+    :func:`enqueue_job` does, so the event loop is never blocked and the pinned
+    ``RedisSettings`` socket bounds and ``_NO_RETRY`` policy apply. A failure to
+    verify the broker fails closed: an unreachable queue could not accept the
+    work anyway, so the caller gets the same retryable 503 rather than a
+    committed row with a failed enqueue.
+
+    Yields:
+        AdmissionPermit: The minted token, released in ``finally`` so every
+            ending (confirmed delivery, definite refusal, ambiguous delivery)
+            frees the permit.
+
+    Raises:
+        AppException: ``UPLOAD_QUEUE_UNAVAILABLE`` (HTTP 503) with ``Retry-After``
+            on a full or unverifiable queue; nothing is durable at this point.
+    """
+    config = get_config()
+    limit = admission_depth(
+        config.managed_batch.job_timeout_seconds,
+        config.queue.waiting_budget_seconds,
+    )
+    queue = get_rq_queue()
+    token = uuid4().hex
+    try:
+        decision = await asyncio.to_thread(
+            _decide_admission,
+            queue,
+            limit,
+            config.queue.permit_ttl_seconds * 1000,
+            config.queue.retry_after_seconds,
+            token,
+        )
+    except Exception as exc:
+        logger.warning("Queue admission decision failed; refusing intake", exc_info=True)
+        raise queue_unavailable_error(
+            config.queue.retry_after_seconds,
+            "the shared queue could not be verified",
+        ) from exc
+    if not decision.admitted:
+        raise queue_unavailable_error(
+            decision.retry_after_seconds, "the shared queue is at capacity"
+        )
+    permit = AdmissionPermit(token=decision.token or token, queue=queue)
+    try:
+        yield permit
+    finally:
+        await asyncio.to_thread(permit.release)
 
 
 def _legacy_identity_matches(job: Job, task_id: str, dashboard_id: str) -> bool:

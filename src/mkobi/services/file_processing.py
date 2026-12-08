@@ -17,6 +17,7 @@ from mkobi.config import get_config
 from mkobi.core.logging_config import get_logger
 from mkobi.core.task_queue import (
     ENQUEUE_FAILURE_DETAIL,
+    admit_intake,
     enqueue_job,
     inspect_legacy_delivery,
     legacy_job_id,
@@ -298,7 +299,10 @@ async def process_upload_with_session(
             ``INVALID_FILE_TYPE`` or ``FILE_TOO_LARGE``). A delivery refusal
             after the commit is reported with ``FILE_PROCESSING_ERROR``, and a
             final move refused because the staging volume is full is reported
-            with the retryable ``UPLOAD_STORAGE_UNAVAILABLE``.
+            with the retryable ``UPLOAD_STORAGE_UNAVAILABLE``. Intake refused
+            because the shared queue is at capacity (or could not be verified)
+            is reported with the retryable ``UPLOAD_QUEUE_UNAVAILABLE`` and a
+            finite ``Retry-After``; nothing durable exists at that point.
         OSError: If file cannot be moved to final location for any reason other
             than an exhausted staging volume.
     """
@@ -318,83 +322,93 @@ async def process_upload_with_session(
     # filename no longer determines the stored extension.
     file_ext = f".{detected_mime.extension.value}"
 
-    # Create processing log entry with STARTED status first
-    log = await log_repo.create_log(
-        db=db,
-        dashboard_id=dashboard_id,
-        status=ProcessingStatus.STARTED,
-        message=f"Upload started with mode={mode}",
-    )
-    await db.flush()
-
-    logger.info("File validated for processing: size=%d, mode=%s", file_size, mode)
-
-    # Update status to QUEUED after validation
-    await log_repo.update_status(
-        log_id=log.id,
-        status=ProcessingStatus.QUEUED,
-        message=f"File accepted, awaiting processing. mode={mode}",
-        db=db,
-    )
-
-    # Commit the accepting path BEFORE the move and the enqueue. The commit is
-    # the transaction boundary: a failure here must leave no job in RQ and no
-    # file at a final path, so both effects are ordered after it. A file move or
-    # an enqueue that raced ahead of the commit is irreversible and cannot be
-    # retracted by a rollback (RQ submission is out-of-process).
-    #
-    # The two residual directions after the commit are resolved explicitly:
-    #   - a DEFINITE refusal -- the move is refused (including because the
-    #     staging volume is full), or the broker conclusively never accepted the
-    #     job -- is compensated on its own session by a conditional
-    #     QUEUED -> FAILED transition, and the artefact left behind is removed
-    #     only when that transition was won;
-    #   - an UNVERIFIABLE delivery -- a present job, an unreachable broker, a
-    #     transport timeout, or a cancellation that may still publish -- keeps
-    #     both the row and the artefact, so the worker or the reconciler can
-    #     still settle it. Nothing here removes them.
-    await db.commit()
-
-    final_file_path = upload_dir / f"{log.id}{file_ext}"
-    queue_job_id: str | None = None
-    failure: BaseException | None = None
-    try:
-        queue_job_id = await _deliver_committed_upload(
-            file_path=file_path,
-            final_file_path=final_file_path,
-            task_id=cast(UUID, log.id),
+    # Admission pressure is decided BEFORE anything durable exists. The gate
+    # sits after validation (so a malformed or oversized input keeps its 415/413
+    # and an unauthorized caller its 403) and before the log row, the QUEUED
+    # transition and the commit. A refusal therefore leaves no processing log,
+    # no QUEUED row, no moved artefact and no submitted job -- the retry is a
+    # first attempt against an unchanged dashboard. The permit is held across
+    # the commit, the move and the delivery attempt and released in the context
+    # manager's ``finally``.
+    async with admit_intake():
+        # Create processing log entry with STARTED status first
+        log = await log_repo.create_log(
+            db=db,
             dashboard_id=dashboard_id,
-            mode=mode,
-            processing_config=processing_config,
-            log_repo=log_repo,
+            status=ProcessingStatus.STARTED,
+            message=f"Upload started with mode={mode}",
         )
-    except _AcceptanceRefused as refused:
-        await _compensate_refused_acceptance(refused, log_repo=log_repo)
-        failure = refused.original
-    except LegacyDeliveryAmbiguous as ambiguous:
-        logger.error(
-            "Delivery unverified; keeping the committed row and the artefact: "
-            "task_id=%s, path=%s",
+        await db.flush()
+
+        logger.info("File validated for processing: size=%d, mode=%s", file_size, mode)
+
+        # Update status to QUEUED after validation
+        await log_repo.update_status(
+            log_id=log.id,
+            status=ProcessingStatus.QUEUED,
+            message=f"File accepted, awaiting processing. mode={mode}",
+            db=db,
+        )
+
+        # Commit the accepting path BEFORE the move and the enqueue. The commit
+        # is the transaction boundary: a failure here must leave no job in RQ
+        # and no file at a final path, so both effects are ordered after it. A
+        # file move or an enqueue that raced ahead of the commit is irreversible
+        # and cannot be retracted by a rollback (RQ submission is out-of-process).
+        #
+        # The two residual directions after the commit are resolved explicitly:
+        #   - a DEFINITE refusal -- the move is refused (including because the
+        #     staging volume is full), or the broker conclusively never accepted
+        #     the job -- is compensated on its own session by a conditional
+        #     QUEUED -> FAILED transition, and the artefact left behind is
+        #     removed only when that transition was won;
+        #   - an UNVERIFIABLE delivery -- a present job, an unreachable broker, a
+        #     transport timeout, or a cancellation that may still publish --
+        #     keeps both the row and the artefact, so the worker or the
+        #     reconciler can still settle it. Nothing here removes them.
+        await db.commit()
+
+        final_file_path = upload_dir / f"{log.id}{file_ext}"
+        queue_job_id: str | None = None
+        failure: BaseException | None = None
+        try:
+            queue_job_id = await _deliver_committed_upload(
+                file_path=file_path,
+                final_file_path=final_file_path,
+                task_id=cast(UUID, log.id),
+                dashboard_id=dashboard_id,
+                mode=mode,
+                processing_config=processing_config,
+                log_repo=log_repo,
+            )
+        except _AcceptanceRefused as refused:
+            await _compensate_refused_acceptance(refused, log_repo=log_repo)
+            failure = refused.original
+        except LegacyDeliveryAmbiguous as ambiguous:
+            logger.error(
+                "Delivery unverified; keeping the committed row and the artefact: "
+                "task_id=%s, path=%s",
+                log.id,
+                final_file_path,
+            )
+            failure = ambiguous.original
+        # Re-raised outside the handler on purpose: the exception object is the
+        # one the submission seam raised, so its sanitized detail and its broker
+        # cause both survive instead of being replaced by a chain around this
+        # frame.
+        if failure is not None:
+            raise failure
+
+        logger.info(
+            "Task enqueued: queue_job_id=%s, task_id=%s, dashboard_id=%s, mode=%s, config=%s",
+            queue_job_id,
             log.id,
-            final_file_path,
+            dashboard_id,
+            mode,
+            "present" if processing_config else "none",
         )
-        failure = ambiguous.original
-    # Re-raised outside the handler on purpose: the exception object is the one
-    # the submission seam raised, so its sanitized detail and its broker cause
-    # both survive instead of being replaced by a chain around this frame.
-    if failure is not None:
-        raise failure
 
-    logger.info(
-        "Task enqueued: queue_job_id=%s, task_id=%s, dashboard_id=%s, mode=%s, config=%s",
-        queue_job_id,
-        log.id,
-        dashboard_id,
-        mode,
-        "present" if processing_config else "none",
-    )
-
-    return cast(UUID, log.id)
+        return cast(UUID, log.id)
 
 
 async def _deliver_committed_upload(

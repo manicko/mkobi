@@ -397,6 +397,11 @@ class ErrorCode(StrEnum):
     # cannot currently accept the declared bytes above the configured reserve.
     # Distinct from FILE_TOO_LARGE, which is a permanent refusal of the input.
     UPLOAD_STORAGE_UNAVAILABLE = "UPLOAD_STORAGE_UNAVAILABLE"
+    # Queue work pressure is a temporary, retryable condition: the shared RQ
+    # queue (waiting jobs plus outstanding admission permits) is at its derived
+    # depth, so new intake is refused before anything durable exists. Distinct
+    # from SERVICE_UNAVAILABLE, which carries no finite retry promise.
+    UPLOAD_QUEUE_UNAVAILABLE = "UPLOAD_QUEUE_UNAVAILABLE"
 
     # Conflict errors
     EMAIL_ALREADY_EXISTS = "EMAIL_ALREADY_EXISTS"

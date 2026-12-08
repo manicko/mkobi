@@ -2061,12 +2061,15 @@ export function createManagedBatchController(
   /**
    * Settle one dispatched write that did not answer.
    *
-   * A reviewed server refusal (an answer arrived, with a 4xx status) is a
-   * definite outcome: the admission stops, that exact member is marked failed
-   * and the draft is retained. Anything else — no answer, a timeout, a client
-   * abort after dispatch, an unexpected 5xx — is an UNCERTAIN write: it is never
-   * replayed, the sentinel is kept and the reconciliation budget is armed. The
-   * distinction is made on the HTTP status alone, exactly as plan 26 requires.
+   * A reviewed server refusal (an answer arrived with a 4xx status, or the
+   * documented retryable queue-pressure 503) is a definite outcome: the
+   * admission stops, that exact member is marked failed and the draft is
+   * retained. Anything else — no answer, a timeout, a client abort after
+   * dispatch, an unexpected 5xx — is an UNCERTAIN write: it is never replayed,
+   * the sentinel is kept and the reconciliation budget is armed. The queue 503
+   * is additive on purpose: the producer promises no durable transition, so
+   * treating it as uncertain would strand a lane whose only recovery is to
+   * retry after the advertised interval.
    */
   function settleWriteFailure(
     operationId: number,
@@ -2085,7 +2088,18 @@ export function createManagedBatchController(
 
   /** Whether the producer answered with a reviewed refusal, so nothing committed. */
   function isDefiniteRefusal(failure: ManagedBatchFailure): boolean {
+    if (isRetryableQueueRefusal(failure)) return true
     return failure.status !== null && failure.status >= 400 && failure.status < 500
+  }
+
+  /**
+   * Whether the failure is the documented retryable queue-pressure refusal.
+   *
+   * It is definite for the write fence (nothing was committed) yet retryable:
+   * the same identity may be replayed after the queue drains.
+   */
+  function isRetryableQueueRefusal(failure: ManagedBatchFailure): boolean {
+    return failure.kind === 'queue_unavailable'
   }
 
   /** Why one member response forbids continuing the transfer, if it does. */
@@ -2875,6 +2889,14 @@ export function createManagedBatchController(
         { sessionRevision: identity.sessionRevision, signal },
       ))
     if (!sent.ok) {
+      if (isRetryableQueueRefusal(sent.failure)) {
+        // A queue-pressure refusal is a definite answer (nothing was confirmed)
+        // that the caller may retry after the advertised interval. The tuple is
+        // deliberately NOT settled as refused and the persisted intent is kept,
+        // so the retry replays exactly this (generation, warning_revision)
+        // tuple rather than being stranded as uncertain.
+        return failOperation(operationId, sent.failure)
+      }
       if (isDefiniteRefusal(sent.failure)) {
         // A definite refusal proves nothing was confirmed, and it settles this
         // tuple: a repeat sends nothing.

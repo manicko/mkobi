@@ -165,6 +165,9 @@ export const ErrorCode = {
   FILE_PROCESSING_ERROR: 'FILE_PROCESSING_ERROR',
   // A temporary, retryable capacity refusal; distinct from a too-large input.
   UPLOAD_STORAGE_UNAVAILABLE: 'UPLOAD_STORAGE_UNAVAILABLE',
+  // A temporary, retryable queue-pressure refusal; distinct from a dependency
+  // outage, which carries no finite retry promise.
+  UPLOAD_QUEUE_UNAVAILABLE: 'UPLOAD_QUEUE_UNAVAILABLE',
   // Conflict errors
   EMAIL_ALREADY_EXISTS: 'EMAIL_ALREADY_EXISTS',
   FILTER_ALREADY_BOUND: 'FILTER_ALREADY_BOUND',

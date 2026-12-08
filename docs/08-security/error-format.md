@@ -186,6 +186,8 @@ error.
 | `FILE_TOO_LARGE` | 413 | File too large | File |
 | `INVALID_FILE_TYPE` | 415 | Invalid file type | File |
 | `FILE_PROCESSING_ERROR` | 500 | File processing error | File |
+| `UPLOAD_STORAGE_UNAVAILABLE` | 503 | Upload storage is temporarily unavailable; retry after the finite `Retry-After` interval | File |
+| `UPLOAD_QUEUE_UNAVAILABLE` | 503 | Upload queue is at its admission depth; retry after the finite `Retry-After` interval | File |
 | `EMAIL_ALREADY_EXISTS` | 409 | Email already exists | Conflict |
 | `FILTER_ALREADY_BOUND` | 409 | Filter already bound | Conflict |
 | `DUPLICATE_RESOURCE` | 409 | Duplicate resource | Conflict |
@@ -198,6 +200,12 @@ error.
 | `PROCESSING_EMPTY_SELECTION` | 500 | No aggregates produced | Processing |
 | `PROCESSING_IN_PROGRESS` | 500 | Processing in progress | Processing |
 | `INVALID_TRANSITION` | 400 | Invalid state transition | Processing |
+
+Two `503` codes are deliberately **retryable** and both carry a finite
+`Retry-After`: `UPLOAD_STORAGE_UNAVAILABLE` (the staging volume cannot hold the
+bytes) and `UPLOAD_QUEUE_UNAVAILABLE` (the shared RQ queue is at its admission
+depth). Neither leaves a durable transition. They are distinct from
+`SERVICE_UNAVAILABLE`, which is a dependency outage with no retry promise.
 
 ### Distinct 409 Conflicts: Package Generation vs Data Incompatibility
 

@@ -240,6 +240,29 @@ class TestQueueNameAgreement:
 
         assert wrapper.DEFAULT_QUEUE_NAME is DEFAULT_QUEUE_NAME
 
+    def test_admission_keys_are_derived_from_the_shared_queue(self):
+        """The gate, the queue and the exporter resolve the same key family."""
+        from mkobi.core import task_queue
+        from mkobi.queue_exporter import CONFIGURED_QUEUE_NAMES
+
+        task_queue.get_rq_queue.cache_clear()
+        queue = task_queue.get_rq_queue()
+
+        assert queue.name == task_queue.DEFAULT_QUEUE_NAME
+        assert queue.key == f"rq:queue:{task_queue.DEFAULT_QUEUE_NAME}"
+        assert CONFIGURED_QUEUE_NAMES == (task_queue.DEFAULT_QUEUE_NAME,)
+        # The permit and refusal keys are derived from the same queue name, so
+        # producer, consumer, exporter and gate cannot drift apart.
+        permit_key = task_queue.admission_permit_key(queue.name)
+        refusal_key = task_queue.admission_refusal_key(queue.name)
+        assert task_queue.DEFAULT_QUEUE_NAME in permit_key
+        assert task_queue.DEFAULT_QUEUE_NAME in refusal_key
+        assert permit_key != refusal_key
+        # The gate never hands in a hand-written queue key: the Lua script reads
+        # KEYS[1] (the real ``rq.Queue.key``).
+        assert "rq:queue:" not in task_queue.QUEUE_ADMISSION_SCRIPT
+        task_queue.get_rq_queue.cache_clear()
+
     def test_worker_subscribes_to_the_shared_queue_name(self, mocker, monkeypatch):
         """start_rq_worker builds its queue with the shared constant."""
         from mkobi.core.task_queue import DEFAULT_QUEUE_NAME

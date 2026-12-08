@@ -1654,6 +1654,65 @@ class ManagedBatchSettings(BaseModel):
             raise ValueError("Member expanded limit cannot exceed total")
         return self
 
+class QueueSettings(BaseModel):
+    """Admission-pressure controls for the single shared RQ queue.
+
+    The depth is derived, never enumerated: ``admission_depth`` in
+    ``core/task_queue.py`` divides the tolerated waiting budget by the managed
+    delivery deadline. These keys set the budget and the two permit intervals
+    that bound a gate attempt. They are projected into Compose for the API and
+    the exporter, so a changed value needs the service recreated.
+    """
+
+    waiting_budget_seconds: int = Field(
+        default=3600,
+        ge=1,
+        json_schema_extra=setting_field_metadata({
+            "unit": "seconds",
+            "restart": SettingRestart.SERVICE,
+            "dependencies": ("managed_batch.job_timeout_seconds",),
+            "consumers": ("core/task_queue.py", "queue_exporter.py"),
+        }),
+    )
+    # A leaked permit (a process death between minting and release) is the only
+    # admission recovery that has no release call, so this interval must exceed
+    # the bounded acceptance window -- one statement timeout, one lock timeout
+    # and the pinned socket bounds -- yet stay far below the per-unit service
+    # time.
+    permit_ttl_seconds: int = Field(
+        default=60,
+        gt=0,
+        json_schema_extra=setting_field_metadata({
+            "unit": "seconds",
+            "restart": SettingRestart.SERVICE,
+            "dependencies": (
+                "managed_batch.db_statement_timeout_seconds",
+                "managed_batch.db_lock_timeout_seconds",
+                "redis.socket_timeout_seconds",
+                "redis.socket_connect_timeout_seconds",
+            ),
+            "consumers": ("core/task_queue.py",),
+        }),
+    )
+    retry_after_seconds: int = Field(
+        default=30,
+        ge=1,
+        json_schema_extra=setting_field_metadata({
+            "unit": "seconds",
+            "restart": SettingRestart.SERVICE,
+            "dependencies": ("managed_batch.admission_timeout_seconds",),
+            "consumers": ("core/task_queue.py",),
+        }),
+    )
+
+    model_config = {
+        **setting_group_metadata({
+            "unit": "seconds",
+            "restart": SettingRestart.SERVICE,
+            "consumers": ("core/task_queue.py", "queue_exporter.py"),
+        }),
+    }
+
 class DataSettings(BaseModel):
     """Aggregate-read bounds for the dashboard response.
 
@@ -2049,6 +2108,7 @@ class Settings(BaseSettings):
     # --- Upload ---
     upload: UploadSettings = UploadSettings()
     managed_batch: ManagedBatchSettings = Field(default_factory=ManagedBatchSettings)
+    queue: QueueSettings = QueueSettings()
 
     # --- Data ---
     data: DataSettings = DataSettings()
@@ -2264,6 +2324,25 @@ class Settings(BaseSettings):
                     "set ADMIN_PASSWORD for production use",
                     self.environment.value,
                 )
+        return self
+
+    @model_validator(mode="after")
+    def validate_queue_admission_relation(self) -> "Settings":
+        """Keep several queue retries inside one managed admission window.
+
+        A refused ``finalize`` is only retryable inside
+        ``managed_batch.admission_timeout_seconds``; if the published
+        ``queue.retry_after_seconds`` were a large fraction of that window the
+        client would be told to retry into an expired batch. The shipped
+        defaults satisfy this relation (``120 >= 3 * 30``).
+        """
+        if self.queue.retry_after_seconds * 3 > self.managed_batch.admission_timeout_seconds:
+            raise ValueError(
+                "Queue retry interval must leave at least three retries inside "
+                "the managed admission window "
+                "(queue.retry_after_seconds * 3 <= "
+                "managed_batch.admission_timeout_seconds)"
+            )
         return self
 
     @model_validator(mode="after")
