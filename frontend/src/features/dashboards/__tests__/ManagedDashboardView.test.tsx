@@ -1209,7 +1209,9 @@ describe('ManagedDashboardView V2 request and authority integration', () => {
     // The filter panel precedes the analytical summary and chart cards.
     expect(panel.compareDocumentPosition(summary) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     expect(panel.compareDocumentPosition(screen.getByTestId('managed-chart-slot-annual')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
-    // Ancillary actions sit inside that same panel, on its trailing row, not before it.
+    // Ancillary actions sit inside that same panel: its secondary row now leads
+    // the panel, ahead of the first top filter, while Apply and Discard stay
+    // below the filter fields.
     expect(panel).toContainElement(screen.getByRole('button', { name: 'Dashboard action' }))
     expect(panel).toContainElement(screen.getByTestId('managed-dashboard-pdf-action'))
     expect(screen.getAllByRole('button', { name: 'Dashboard action' })).toHaveLength(1)
@@ -1229,6 +1231,10 @@ describe('ManagedDashboardView V2 request and authority integration', () => {
     expect(row.firstElementChild).toBe(actions)
     expect(row.lastElementChild).toContainElement(palette)
     expect(row.children).toHaveLength(2)
+    // The secondary row now leads the panel: it precedes the first top filter
+    // (audience is `top_filter_ids[0]`), and the filter fields precede Apply.
+    expect(row.compareDocumentPosition(audienceField) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(audienceField.compareDocumentPosition(screen.getByTestId('managed-apply')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     // The row keeps distributing its two children; the outer slot makes it span
     // the panel instead of being shrunk against the trailing edge.
     expect(row).toHaveStyle({ display: 'flex', justifyContent: 'space-between' })

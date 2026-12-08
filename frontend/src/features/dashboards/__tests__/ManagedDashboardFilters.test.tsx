@@ -892,6 +892,54 @@ describe('ManagedDashboardFilters V2 compact category and entity fields', () => 
 })
 
 /**
+ * Task 301: the Theiss V2 panel leads with its ancillary action row. jsdom has
+ * no layout, so the amended evidence is a DOM-order assertion executed at both
+ * declared layout widths instead of a visual capture. The responsive width only
+ * changes CSS: the action row stays outside the filter grid and ahead of it, and
+ * the shared Apply row stays below the fields at every width.
+ */
+describe('ManagedDashboardFilters V2 action row precedes the filters (task 301)', () => {
+  it.each([['narrow', 1024], ['desktop', 1366]])(
+    'keeps the action row above the filter grid and Apply at %s width (%ipx)',
+    (_label, width) => {
+      const originalMatchMedia = window.matchMedia
+      const originalWidth = window.innerWidth
+      window.matchMedia = ((query: string): MediaQueryList => ({
+        matches: false,
+        media: query,
+        onchange: null,
+        addListener: () => undefined,
+        removeListener: () => undefined,
+        addEventListener: () => undefined,
+        removeEventListener: () => undefined,
+        dispatchEvent: () => false,
+      }))
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: width })
+      try {
+        renderV2({
+          headerExtra: <div data-testid="managed-action-row">upload reset export palette</div>,
+          apply: { dirty: false, disabled: false, pending: false, onApply: vi.fn(), onDiscard: vi.fn() },
+        })
+
+        const actionRow = screen.getByTestId('managed-action-row')
+        const firstFilter = screen.getByRole('combobox', { name: 'Mode' })
+        const applyControl = screen.getByTestId('managed-apply')
+
+        // The whole action row precedes the first top filter ...
+        expect(actionRow.compareDocumentPosition(firstFilter) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+        // ... and the shared Apply row still follows the filter fields.
+        expect(firstFilter.compareDocumentPosition(applyControl) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+        // The row appears exactly once inside the panel.
+        expect(screen.getAllByTestId('managed-action-row')).toHaveLength(1)
+      } finally {
+        window.matchMedia = originalMatchMedia
+        Object.defineProperty(window, 'innerWidth', { configurable: true, value: originalWidth })
+      }
+    },
+  )
+})
+
+/**
  * Task 156 repair (revision 7dd97ca0): a selected value the current page no
  * longer carries must keep a meaningful label, whether the accepted label equals
  * the value (a row control's own text), differs from it, or was proven by

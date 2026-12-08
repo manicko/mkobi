@@ -187,6 +187,7 @@ export function ManagedDashboardFilters({
           {headerExtra}
         </Stack>
       )}
+      {entityScopeV2 && headerExtra && <Box sx={{ mb: 1, width: '100%' }}>{headerExtra}</Box>}
       <Stack
         direction={{ xs: 'column', md: 'row' }}
         spacing={entityScopeV2 ? 0 : 2}
@@ -263,7 +264,6 @@ export function ManagedDashboardFilters({
           )}
         </Stack>
       )}
-      {entityScopeV2 && headerExtra && <Box sx={{ mt: 1, width: '100%' }}>{headerExtra}</Box>}
     </Paper>
   )
 }
