@@ -995,8 +995,11 @@ BYTES_PER_MIB: Final[int] = 1024 * 1024
 # allowance is per slot, so it grows with the admitted concurrency.
 MULTIPART_PART_OVERHEAD_BYTES: Final[int] = BYTES_PER_MIB
 
-# Multipart parsers the production app admits concurrently. Plan 07 owns the
-# route-level guard that enforces this count; this setting only states the size.
+# Multipart parsers the production app admits concurrently. The declared bound is
+# enforced at admission by ``api/multipart_spool_slots.py``: one process-wide
+# limiter is acquired before the multipart body is read, so at most this many
+# admissions can hold a spooled part at once. ``spool_capacity_bytes`` remains
+# the startup sufficiency check that sizes the mount for exactly this count.
 DEFAULT_MULTIPART_PARSER_SLOTS: Final[int] = 2
 
 # Size of the production spool mount (256 MiB). It is the tmpfs size declared
