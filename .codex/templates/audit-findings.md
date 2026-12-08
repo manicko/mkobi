@@ -4,7 +4,7 @@ phase_name: "{phase-name}"
 id_prefix: "{PREFIX}"  # from the phase file's Report Output; no prefix list lives here
 mode: "problems-only"
 report_status: "draft"  # phase 99 sets "validated"
-severity_taxonomy: ".kilo/commands/audit/phases/{phase_file}#severity-taxonomy"  # {phase_file} = the exact phase filename (e.g. 07-audit-external-boundary.md, 16-chart-presentation-contract.md); that file must carry a `## Severity Taxonomy` heading
+severity_taxonomy: "{TASK_PATH}#severity-taxonomy"  # {TASK_PATH} = the phase file the auditor received: `.agents/audit-phases/{NN}-{name}.md` when it exists, else the legacy `.kilo/commands/audit/phases/{phase_file}` — a refined phase's Severity Taxonomy is authoritative; the resolved file must carry a `## Severity Taxonomy` heading
 code_ref: "{git short sha}"  # the tree this report describes; written once, never per finding
 ---
 

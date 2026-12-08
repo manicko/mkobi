@@ -22,17 +22,29 @@ original remains unchanged.
 - **Phase metadata comes from `.codex/audit-phases.md`** (the registry), not from this
   file. The report template is always **`.codex/templates/audit-findings.md`**; override
   any template path named inside a phase task.
-- Prefer a phase's migrated `skill` when it exists; otherwise use its `phase_task`.
-  Phase task files under `.kilo/` are read-only preserved originals: read them, never
-  edit them.
-- **Concurrency budget: at most 2 subagents at once** (see `.codex/config.toml`,
-  `max_concurrent_threads_per_session`). Wait for delegated results and resume an
-  existing session instead of duplicating it.
-- Never change source, tests, docs, `.kilo/`, `.agents/`, `.codex/`, or a raw findings
-  report. Findings go only under `.ai/audit/`.
-- If the registry, a phase task, the template, or the validation task is missing, run
-  the workflow's Preflight and ask the user how to proceed. Never invent phase
-  definitions or silently substitute.
+- Resolve a phase's `TASK_PATH` spec-first: `.agents/audit-phases/{NN}-{name}.md` when
+  that file exists, else the registry `phase_task`. A registry `Phase task` of `—` means
+  the phase exists only as a refined spec, so an absent spec is a preflight failure and
+  never a reason to invent a definition. Phase task files under `.kilo/` are read-only
+  preserved originals: read them, never edit them.
+- **A refinement must be committed before an audit run.** The pipeline audits committed
+  phase definitions: a spec that exists only in the working tree is not a resolved phase,
+  because no `code_ref` can pin it. Ask the user to commit the refinement, then proceed.
+- The findings front matter's `severity_taxonomy` resolves to the phase file the auditor
+  received as `TASK_PATH`: a refined spec's Severity Taxonomy is authoritative, and that
+  file must carry a `## Severity Taxonomy` heading.
+- **Concurrency** is the value of `agents.max_concurrent_threads_per_session` in
+  `.codex/config.toml`, resolved at run start and never a literal; `.ai/config.json`
+  governs the planner, not this skill. Wait for delegated results and resume an existing
+  session instead of duplicating it.
+- This run introduces no change to source, tests, docs, `.kilo/`, `.agents/`, or `.codex/`,
+  and never rewrites a raw findings report. Findings go only under `.ai/audit/`.
+  Working-tree changes already present from another skill — an unfinished refinement, for
+  example — are pre-existing context: disclose them, never attribute them to this run and
+  never revert them.
+- If the registry, a phase task, a refined spec, the template, or the validation task is
+  missing, run the workflow's Preflight and ask the user how to proceed. Never invent
+  phase definitions or silently substitute.
 - Static proof is admissible where the phase permits; label evidence type and never
   claim a runtime observation. Treat historical implementation statements as
   hypotheses to verify.
