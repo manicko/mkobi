@@ -14,7 +14,7 @@ related:
 
 ## Purpose
 
-- This file is the active, human-readable view of milestone state: what is in flight, what blocks it and where accepted work is frozen.
+- This file is the active, human-readable view of milestone state: what is in flight, what blocks it, and which milestones have been accepted. Accepted work leaves the active view: one row per milestone remains in the [2026 archive](roadmap/archive/2026.md), and the artifacts that produced it are deleted (see the [retention policy](00-overview/development-process.md)).
 - It is not a state store: it holds no task state and redefines no acceptance condition.
 - `.ai/roadmap.yaml` owns milestone state, `.ai/tasks/` owns task state, and the track files under `roadmap/` own the detail.
 
@@ -54,4 +54,4 @@ Legend: the dashed arrow is an external maintainer input that M03 depends on; th
 
 ## Archive
 
-Accepted milestones leave the active view and are frozen in [the 2026 archive](roadmap/archive/2026.md), one row each.
+Accepted milestones leave the active view and survive as one row each in [the 2026 archive](roadmap/archive/2026.md): the id, the title, the acceptance date where the source records one, and the commit that proves acceptance. Everything else the milestone produced — its plan, the research it cites, its `done/` tasks, its validation and lane reports, audit findings that exist only to justify it, and its scratch — is deleted in the same pass, and git history is the archive. The archive file is append-only for rows, not an archive of documents (see the [retention policy](00-overview/development-process.md)).

@@ -57,11 +57,13 @@ Confirmed measure labels and default: **TVR** = `RtgPerSum`; **TVR 20 seconds** 
 
 ## Research summary and current architecture
 
-Durable supporting reports:
+Supporting research and its surviving evidence:
 
-- [Architecture and implementation seams](../research/theiss-dashboard-architecture-research.md).
-- [PDF inventory, input structure, calculation examples](../research/theiss-dashboard-data-template-research.md).
-- [Incremental-period ingestion, overlap and data-only reset](../research/theiss-dashboard-incremental-ingestion-research.md), superseding early full-replacement-only proposals.
+- Architecture and implementation seams.
+- PDF inventory, input structure and calculation examples.
+- Incremental-period ingestion, overlap and data-only reset, superseding early full-replacement-only proposals.
+
+Those three research records were deleted when their milestone was accepted. Their surviving evidence is the `B01–B04` row in the [accepted milestone archive](../../docs/roadmap/archive/2026.md), which records the last revision of the accepting record at `d01a2e5a`.
 
 | Existing capability / gap | Verified production evidence | Development consequence |
 |---|---|---|

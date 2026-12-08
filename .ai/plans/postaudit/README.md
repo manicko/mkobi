@@ -2,17 +2,31 @@
 
 Use one branch and worktree per row. Plan numbers and filenames match the validated audit reports. Branch names below are proposed.
 
-**Archived 2026-12-08.** Nine of the plans below, plus `00-execution-plan.md`, `07a-execution-plan.md` and `14a-execution-plan.md`, moved to [`../archive/2026/`](../archive/2026/). Their links point there. An archived plan is history, not current authorization.
+**Status 2026-12-08.** Only the plans that still authorize work are linked. Seven plans this index once listed were consumed and their files were deleted by the retention pass; the table keeps them as plain text, and the consumed-plan list below names the commit that absorbed each one. A consumed plan is history, not current authorization.
 
 | Worktree folder | Branch | Plans | Implementation scope |
 | --- | --- | --- | --- |
-| Deployment and runtime | `postaudit/deployment-runtime` | [01](../archive/2026/01-process-architecture-remediation-plan.md), [02](../archive/2026/02-configuration-secrets-remediation-plan.md), [10](../archive/2026/10-production-ops-remediation-plan.md) | Production process model, settings guard and redaction, Compose and nginx, backups, and capacity. |
-| Identity and access | `postaudit/identity-access` | [03](../archive/2026/03-db-concurrency-remediation-plan.md), [04](identity-access/04-authentication-remediation-plan.md), [12](identity-access/12-authorization-remediation-plan.md), [15](../archive/2026/15-security-baseline-remediation-plan.md) | Shared database lock and auth session, account identity, authorization, credential delivery, and Redis authentication. |
+| Deployment and runtime | `postaudit/deployment-runtime` | 01, 02, 10 (consumed; see below) | Production process model, settings guard and redaction, Compose and nginx, backups, and capacity. |
+| Identity and access | `postaudit/identity-access` | [03](identity-access/03-db-concurrency-remediation-plan.md), [04](identity-access/04-authentication-remediation-plan.md), [12](identity-access/12-authorization-remediation-plan.md), [15](identity-access/15-security-baseline-remediation-plan.md) | Shared database lock and auth session, account identity, authorization, credential delivery, and Redis authentication. |
 | Ingestion and artifacts | `postaudit/ingestion-artifacts` | [05](ingestion-artifacts/05-data-pipeline-remediation-plan.md), [06](ingestion-artifacts/06-file-artifacts-remediation-plan.md) | Upload acceptance, queue delivery, staging, cleanup, and atomic publication. |
 | HTTP boundaries | `postaudit/http-boundaries` | [07](http-boundaries/07-external-boundary-remediation-plan.md) | Shared rate limiter and body admission. This branch owns the small-body policy and the shared admission machinery. |
-| Quality and verification | `postaudit/quality-verification` | [08](../archive/2026/08-code-quality-remediation-plan.md), [09](../archive/2026/09-test-coverage-remediation-plan.md) | DTO rules, worker cleanup work after the lifecycle changes, registry and tooling checks, and test fixtures. |
-| Dashboard, charts, and performance | `postaudit/dashboard-chart-performance` | [11](../archive/2026/11-performance-remediation-plan.md), [13](dashboard-chart-performance/13-client-tier-remediation-plan.md), [16](dashboard-chart-performance/16-chart-presentation-contract-remediation-plan.md) | Bounded dashboard reads, frontend contracts, filter bindings, chart rendering, and performance measurements. |
-| Schema migrations | `postaudit/schema-migrations` | [14](../archive/2026/14-schema-migrations-remediation-plan.md) | Reconciler index, migration-chain safeguards, and rehearsal. |
+| Quality and verification | `postaudit/quality-verification` | 08, 09 (consumed; see below) | DTO rules, worker cleanup work after the lifecycle changes, registry and tooling checks, and test fixtures. |
+| Dashboard, charts, and performance | `postaudit/dashboard-chart-performance` | 11 (consumed; see below), [13](dashboard-chart-performance/13-client-tier-remediation-plan.md), [16](dashboard-chart-performance/16-chart-presentation-contract-remediation-plan.md) | Bounded dashboard reads, frontend contracts, filter bindings, chart rendering, and performance measurements. |
+| Schema migrations | `postaudit/schema-migrations` | 14 (consumed; see below) | Reconciler index, migration-chain safeguards, and rehearsal. |
+
+### Consumed plans
+
+Each plan below was folded into the execution plan that owned its work, and its file was deleted with that work. The commit is the surviving record; recover the plan from git history at that commit if its detail is ever needed.
+
+| Plan | Subject | Absorbed by | Commit |
+| --- | --- | --- | --- |
+| 01 | Process architecture | Deployment and runtime execution plan | `06b60eec` |
+| 02 | Configuration and secrets | Deployment and runtime execution plan | `bed08d7b` |
+| 08 | Code quality | Quality and verification execution plan | `12582fcd` |
+| 09 | Test coverage | Quality and verification execution plan | `12582fcd` |
+| 10 | Production operations | Deployment and runtime execution plan | `eceb46c5` |
+| 11 | Performance | Dashboard chart performance execution plans 86 and 87 | `31fa74fa` |
+| 14 | Schema migrations | Schema migrations execution plan 14a | `d930452a` |
 
 ## Integration order
 

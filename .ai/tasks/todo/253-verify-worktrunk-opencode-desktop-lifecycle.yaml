@@ -7,7 +7,13 @@ status: pending
 validate_gate: pending
 priority: high
 depends_on: []
-verifies: ['245', '246']
+# Tasks 245 and 246 were deleted as history at acceptance, so this verification
+# targets the commits that shipped their subject instead of the task ids.
+# 39d548f7 integrated the Worktrunk lifecycle and the worktree-aware Makefile
+# (task 246). 72edee72 settled the manager split task 245 evaluated: Worktrunk
+# CLI for integration, native OpenCode for worktree creation and ownership.
+# The shipped workflow is documented in docs/11-guides/worktree-development.md.
+verifies: ['39d548f7', '72edee72']
 source_reference: .ai/research/247-worktree-development-validation.md
 source_section: Desktop and lifecycle
 
