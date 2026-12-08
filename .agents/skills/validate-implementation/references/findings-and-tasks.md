@@ -46,41 +46,9 @@ The owning milestone is the `.ai/roadmap.yaml` entry named by the task's `roadma
 
 After every acceptance, recompute readiness for the whole owning milestone set and dispatch the gates that just became ready in this session, each as a lane with its own report. A validation or research gate never waits for a later session and never waits for a sibling gate to finish; it waits only for the research or implementation work that is its real prerequisite. Keep the loop until no gate is ready, then list every remaining gate with its owner and the exact missing input.
 
-## Reopen first
+## Authoring handoff
 
-1. Search `.ai/tasks/todo/` and `.ai/tasks/done/` by path, symbol and title keyword.
-2. If an open task covers the finding, amend it: add the finding id, the evidence, and the extra acceptance criterion. Keep its id and dependencies.
-3. If a done task covers it, create a task that cites the done id and states why the delivered result is insufficient.
-4. Create a new task only when no task names the affected path or symbol.
-5. Never create two tasks for one finding, and never bundle unrelated findings in one task.
-
-## Task authoring
-
-Author from `.ai/tasks/templates/task_template.yaml` under `.ai/tasks/todo/`, with these fields always filled:
-
-- `id`, `title`, `status: pending`, and `priority` from the severity mapping below.
-- `roadmap_milestone` and the acceptance evidence the task contributes.
-- `source_reference` and `source_section` pointing at the validation report and the finding id.
-- `depends_on` from the rework graph, prerequisites included ahead of dependents.
-- `files` with symbol or module targets, never line numbers.
-- `acceptance_criteria` that state observable behavior and the evidence required to accept.
-- `tests_to_run` using the commands from `.ai/context/commands.md`.
-- `out_of_scope`, including the adjacent findings this task deliberately does not fix.
-- The documentation impact, named explicitly, whenever behavior, a contract or an operating step changes; the docs-specialist owns that part of the work.
-
-`source_reference` and `tests_to_run` already appear in almost every task in `.ai/tasks/todo/`; `out_of_scope` is a deliberate extension of the template, and the planner keeps it because it is what stops a rework task from absorbing the neighbouring findings. Do not add any other field the template does not have.
-
-Priority uses the repository vocabulary, not the severity words: `critical` → `high`, `major` → `high` when it touches a contract or behavior and `medium` otherwise, `minor` → `normal`. An `advisory` never becomes a task unless the user asks for it.
-
-A task whose acceptance cannot name its evidence is not ready to dispatch.
-
-## Design boundary check
-
-Run this before splitting design work into rework tasks.
-
-Trace one real path from its entry point across every boundary it crosses. Classify each assumption: product rule, fact owned by the source or adapter, or implementation choice. Test the proposed boundary against one plausible change: a new field, a new consumer, a second implementation. When the current pattern forces unnecessary coupling, compare it with the smallest viable alternative and state why the chosen one wins.
-
-Record the recommended design, its trade-off, the compatibility impact, and one acceptance check that proves the boundary holds. Add an interface only where it protects a real boundary or removes duplicated policy. Line numbers and file positions are never targets; use modules, services, functions, routes, protocols, settings keys, error codes and storage keys.
+Task authoring, reopen-before-create and every decomposition rule live in [plan-tasks](../../plan-tasks/SKILL.md) and [its rules](../../plan-tasks/references/decomposition-rules.md); this file keeps only findings, verdicts, gates, the report and the graph spec.
 
 ## Consolidated report
 
@@ -105,19 +73,21 @@ One Mermaid `flowchart LR` in the report and in the final response.
 - Solid arrows for task dependencies, dashed arrows for roadmap gates or external inputs that are not tasks.
 - Arrows always run prerequisite to dependent. Every node appears once.
 - Accepted units leave the active view and live in the closure ledger; do not draw them.
-- Highlight ready and blocked nodes with `classDef`, and keep the class names in a legend line under the diagram.
+- Mark readiness and blockers in the node label, and keep the class names in a legend line under the diagram, so the mandated task/gate contrast is never doubled by a second palette.
 
 ```mermaid
 flowchart LR
     A["276 · implementor · ready"] --> C["283 · implementor · pending"]
     B["279 · implementor · ready"] --> C
     G["G-CAPACITY · validator · blocked"] -.-> C
-    classDef ready fill:#dff5e1,stroke:#2e7d32
-    classDef blocked fill:#fde7e7,stroke:#b71c1c
-    class A,B ready
-    class G blocked
+    classDef task fill:#cfe8ff,stroke:#2f6f9f,stroke-width:1px,color:#000000
+    classDef gate fill:#ffffff,stroke:#2f6f9f,stroke-width:1px,stroke-dasharray:4 3,color:#000000
+    class A,B,C task
+    class G gate
 ```
+
+Legend: solid = task dependency, dashed = roadmap gate, filled = task, outlined = gate.
 
 ## Advisory-new
 
-An improvement that neither a plan nor a finding asked for is recorded as `ADVISORY-NEW` with a one-line cost and benefit. It never becomes a task without the user's decision, and it never blocks a verdict.
+An improvement that neither a plan nor a finding asked for is recorded as `ADVISORY-NEW` with a one-line cost and benefit, and it never blocks a verdict; whether it may become work is the user's decision, taken under [plan-tasks](../../plan-tasks/SKILL.md).

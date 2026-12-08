@@ -68,7 +68,7 @@ Every brief is self-contained; the lane starts with a fresh context. The Tech Le
 | Is this the right approach, or is a credible alternative better? | researcher |
 | Is the proof real: coverage, reliability, flakiness, execution evidence? | test-engineer |
 | Did the change invalidate a document, contract or operating step? | docs-specialist |
-| What should be done about it? | planner, at step 6, never as a lane |
+| What should be done about it? | planner, at the step 6 handoff to [plan-tasks](../../plan-tasks/SKILL.md), never as a lane |
 
 A finding's `impact` names the specialist that owns its rework task: `architecture` → auditor or researcher for design, `behavior` → implementor with test-engineer, `operability` → implementor, `docs` → docs-specialist.
 

@@ -1,13 +1,13 @@
 ---
 name: validate-implementation
-description: Review delivered plans, batches or tasks as a Tech Lead team, decide what is actually done, execute every gate the delivery unblocked, and produce the rework task graph. Use after implementation lands. Skip for designing new features, implementing tasks, or reviewing a branch diff alone.
+description: Review delivered plans, batches or tasks as a Tech Lead team, decide what is actually done, execute every gate the delivery unblocked, and hand every blocking finding to `plan-tasks` as the rework plan. Use after implementation lands. Skip for designing new features, implementing tasks, authoring tasks, or reviewing a branch diff alone.
 ---
 
 # Validate delivered implementation
 
 Act only as the Tech Lead. Coordinate auditor, researcher, validator and test-engineer lanes; a planner authors tasks. Read-only Git only: never edit source, tests, tasks, plans or documentation, and never run a Git mutation.
 
-Read [review design](references/review-design.md) before splitting a delivery into lanes and [findings and tasks](references/findings-and-tasks.md) before aggregating or authoring work. Both are procedure, not background.
+Read [review design](references/review-design.md) before splitting a delivery into lanes and [findings and tasks](references/findings-and-tasks.md) before aggregating findings. Both are procedure, not background.
 
 Planning, status and validation rules live in [the development process](../../../docs/00-overview/development-process.md); this skill adds only its own procedure.
 
@@ -47,17 +47,17 @@ Dispatch every ready gate as a lane with its own report path, `gate-<id>.md`; ne
 
 A gate may stay blocked only behind unfinished research or implementation, with a named owner and the exact missing input. After each acceptance, walk downstream dependencies and dispatch whatever just became ready. Repeat until no ready gate remains.
 
-## 6. Author the rework plan
+## 6. Hand off the rework plan
 
-Map every blocking finding to an existing task first: search `.ai/tasks/todo/` and `.ai/tasks/done/` by path, symbol and title, and reopen or amend an open task rather than duplicating it. A done task is superseded by the new task that cites it. Only an uncovered gap becomes a task, authored by a planner under `.ai/tasks/todo/` from `.ai/tasks/templates/task_template.yaml`, citing finding ids, the evidence it must produce, acceptance criteria and `depends_on`.
+Every blocking finding goes to [plan-tasks](../plan-tasks/SKILL.md), which owns task authoring: its planner authors each task from this report's findings table, using the disposition column. This skill never writes a task file and never designs the decomposition.
 
-Trace one real path across a boundary before splitting design work into tasks, per the [design boundary check](references/findings-and-tasks.md#design-boundary-check). A finding about a contradicted or missing ruling is reworked into a row or a superseding row in [the decision register](../../../docs/00-overview/decision-register.md), not only into a code change. Improvements that no plan or finding asked for are labeled `ADVISORY-NEW` and need the user's decision before they become tasks.
+A finding about a contradicted or missing ruling is reworked into a row or a superseding row in [the decision register](../../../docs/00-overview/decision-register.md), not only into a code change. An `ADVISORY-NEW` improvement needs the user's decision before it becomes work, and it never blocks a verdict.
 
 Each finding gets at most two rework rounds, where a round is dispatch, fix, revalidate, and only when the user authorized an implementor. A finding that fails twice goes to the user with its evidence and a recommendation.
 
 ## 7. Report and graph
 
-Write the consolidated report to `.ai/tasks/validation/<batch>-implementation-validation.md`. New reviews use this naming; the legacy `.kilo` validation command keeps its own `implementation_audit_<n>` scheme in its preserved original, and the two are reconciled when that command is retired. Record milestone `status` only in `.ai/roadmap.yaml` and task status only in the task file, for the acceptances you verified; never write a status table into a plan, a report or a lane note. A milestone is accepted only if its acceptance commit names the task and milestone ids and any policy or architecture choice it encodes has a decision record in [the register](../../../docs/00-overview/decision-register.md) or, when it needs a full argument, in `docs/90-adr/`, because once the acceptance pass deletes the plan and task files that commit is the only trace ([the development process](../../../docs/00-overview/development-process.md)). On acceptance, append the archive row under `docs/roadmap/archive/` and collapse or delete the plan from `.ai/plans/`, then update the owning Mermaid graph: one node per remaining task labeled with owner and status, solid arrows for task dependencies, dashed arrows for roadmap gates, accepted units removed from the active view and preserved in the report's closure ledger.
+Write the consolidated report to `.ai/tasks/validation/<batch>-implementation-validation.md`. New reviews use this naming; the legacy `.kilo` validation command keeps its own `implementation_audit_<n>` scheme in its preserved original, and the two are reconciled when that command is retired. Record milestone `status` only in `.ai/roadmap.yaml` and task status only in the task file, for the acceptances you verified; never write a status table into a plan, a report or a lane note. A milestone is accepted only if its acceptance commit names the task and milestone ids and any policy or architecture choice it encodes has a decision record in [the register](../../../docs/00-overview/decision-register.md) or, when it needs a full argument, in `docs/90-adr/`, because once the acceptance pass deletes the plan and task files that commit is the only trace ([the development process](../../../docs/00-overview/development-process.md)). On acceptance, append the archive row under `docs/roadmap/archive/` and collapse or delete the plan from `.ai/plans/`, then embed the graph [plan-tasks](../plan-tasks/SKILL.md) produced and re-render it after acceptance, because accepted units leave the active view: one node per remaining task, solid arrows for task dependencies, dashed arrows for roadmap gates, and the accepted units preserved only in the report's closure ledger.
 
 Return per-unit verdicts, findings by severity with evidence, gates executed and gates still blocked with owners, tasks reopened and created, the graph, and every check that was not run.
 

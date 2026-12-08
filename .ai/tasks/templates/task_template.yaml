@@ -11,7 +11,8 @@ roadmap_milestone:
 
 # ── Risk assessment (for potentially disruptive tasks) ──
 # If the task is capable of breaking existing behavior, set status to blocked
-# and create a prerequisite research task (Step 7.5 in plan-tasks.md):
+# and create a prerequisite research task (see `.agents/skills/plan-tasks/SKILL.md`,
+# step 5, risk and research gates):
 #   status: blocked
 #   blocked_by: TASK_XXX_research_<topic>
 # The implementation task depends on the research task:

@@ -47,6 +47,10 @@ FAIL (exit ``1``)
        ``docs/ROADMAP.md`` nor another roadmap file.
     9. A milestone's ``track`` has no entry in the registry's ``tracks:``
        mapping, or the document that entry names does not exist.
+    10. A relative link inside a Markdown file under ``.agents/skills/`` does
+        not resolve to an existing file or anchor. Skill references are part of
+        the product: a rule moved between skills must not leave a dangling link
+        behind it.
 
 WARN (printed, exit stays ``0``)
     1. A milestone's ``review_by`` is in the past (or is not a date).
@@ -86,6 +90,12 @@ Interpretation notes (deliberate, because the contract is silent):
 * links are read as Markdown ``[label](target)``; fenced blocks, inline code,
   URL schemes and root-absolute targets are not relative links. Reference-style
   links and raw HTML anchors are out of scope;
+* the skill-link check reuses that reader over every ``*.md`` file under
+  ``.agents/skills/`` (``SKILL.md`` and the ``references/`` files), resolving
+  each target from the file's own directory and validating anchors with the
+  same slug rule. It is a separate FAIL class from the roadmap-document link
+  check so a broken skill reference is never confused with a broken roadmap
+  link;
 * anchors are compared with the GitHub heading algorithm: strip emphasis and
   punctuation, lower-case, then one hyphen per space. Duplicate-heading
   suffixes (``-1``) are not modelled;
@@ -127,6 +137,11 @@ REGISTRY_PATH = Path(".ai/roadmap.yaml")
 STALE_REGISTRY_PATH = Path("docs/roadmap/roadmap.yaml")
 ROADMAP_DOC = Path("docs/ROADMAP.md")
 ROADMAP_DIR = Path("docs/roadmap")
+# Skill documents are product: their relative links are checked too, because a
+# rule moved between skills must not leave a dangling target behind it. The set
+# is discovered recursively, so ``SKILL.md`` and every ``references/`` file are
+# covered without listing them.
+SKILLS_DIR = Path(".agents/skills")
 # Task files live in the immediate subdirectories of ``.ai/tasks/``. That set is
 # discovered on disk rather than listed here, so a stale or reintroduced queue is
 # still scanned and a duplicate prefix in it still FAILs instead of being
@@ -716,6 +731,14 @@ def roadmap_documents(root: Path) -> list[Path]:
     return documents
 
 
+def skill_documents(root: Path) -> list[Path]:
+    """Return every Markdown file under ``.agents/skills/``, in stable order."""
+    directory = root / SKILLS_DIR
+    if not directory.is_dir():
+        return []
+    return sorted(path for path in directory.rglob("*.md") if path.is_file())
+
+
 def linked_paths(source: Path) -> set[Path]:
     """Return the resolved local paths a document links to."""
     try:
@@ -942,50 +965,68 @@ def _check_now_block(
     )
 
 
+def _check_document_links(
+    source: Path,
+    root: Path,
+    check: str,
+    findings: list[Finding],
+) -> None:
+    """Append one FAIL per relative link in ``source`` that does not resolve.
+
+    The check name is a parameter so the roadmap documents and the skill
+    documents report under their own FAIL class while sharing the reader, the
+    resolver and the anchor rule. A link target is resolved from the source
+    file's own directory; anchors are validated against the target's headings.
+    """
+    relative = source.relative_to(root).as_posix()
+    try:
+        text = source.read_text(encoding="utf-8")
+    except READ_ERRORS as exc:
+        findings.append(Finding(LEVEL_FAIL, check, f"{relative} cannot be read: {exc}"))
+        return
+    slugs: dict[Path, set[str]] = {}
+    for target in link_targets(text):
+        pair = relative_target(source, target)
+        if pair is None:
+            continue
+        resolved, anchor = pair
+        if not resolved.exists():
+            findings.append(
+                Finding(LEVEL_FAIL, check, f"{relative} links to missing {target!r}")
+            )
+            continue
+        if not anchor:
+            continue
+        if resolved not in slugs:
+            try:
+                slugs[resolved] = (
+                    heading_slugs(resolved.read_text(encoding="utf-8"))
+                    if resolved.is_file()
+                    else set()
+                )
+            except READ_ERRORS as exc:
+                logger.warning("cannot read %s: %s", resolved, exc)
+                slugs[resolved] = set()
+        if anchor not in slugs[resolved]:
+            findings.append(
+                Finding(
+                    LEVEL_FAIL,
+                    check,
+                    f"{relative} links to unknown anchor {target!r}",
+                )
+            )
+
+
 def _check_links(root: Path, findings: list[Finding]) -> None:
     """Check 7: every relative link in a roadmap document resolves."""
     for source in roadmap_documents(root):
-        relative = source.relative_to(root).as_posix()
-        try:
-            text = source.read_text(encoding="utf-8")
-        except READ_ERRORS as exc:
-            findings.append(
-                Finding(LEVEL_FAIL, "link", f"{relative} cannot be read: {exc}")
-            )
-            continue
-        slugs: dict[Path, set[str]] = {}
-        for target in link_targets(text):
-            pair = relative_target(source, target)
-            if pair is None:
-                continue
-            resolved, anchor = pair
-            if not resolved.exists():
-                findings.append(
-                    Finding(
-                        LEVEL_FAIL, "link", f"{relative} links to missing {target!r}"
-                    )
-                )
-                continue
-            if not anchor:
-                continue
-            if resolved not in slugs:
-                try:
-                    slugs[resolved] = (
-                        heading_slugs(resolved.read_text(encoding="utf-8"))
-                        if resolved.is_file()
-                        else set()
-                    )
-                except READ_ERRORS as exc:
-                    logger.warning("cannot read %s: %s", resolved, exc)
-                    slugs[resolved] = set()
-            if anchor not in slugs[resolved]:
-                findings.append(
-                    Finding(
-                        LEVEL_FAIL,
-                        "link",
-                        f"{relative} links to unknown anchor {target!r}",
-                    )
-                )
+        _check_document_links(source, root, "link", findings)
+
+
+def _check_skill_links(root: Path, findings: list[Finding]) -> None:
+    """Check 10: every relative link in a skill document resolves."""
+    for source in skill_documents(root):
+        _check_document_links(source, root, "skill-link", findings)
 
 
 def _check_orphans(root: Path, findings: list[Finding]) -> None:
@@ -1148,6 +1189,7 @@ def run_checks(root: Path) -> list[Finding]:
     _check_task_prefixes(tasks, findings)
     _check_now_block(root, registry, tasks, findings)
     _check_links(root, findings)
+    _check_skill_links(root, findings)
     _check_orphans(root, findings)
     _check_review_by(registry.milestones, findings)
     _check_done_statuses(tasks, findings)
