@@ -1,0 +1,55 @@
+id: '313'
+title: Verify Theiss weekly labels across figure and export widths
+executor: DeepSeek V4.1 Flash
+verification_owner: Codex
+type: research
+status: pending
+validate_gate: pending
+priority: high
+depends_on: []
+source_reference: .ai/problems/04_theiss_dashboard_followup_problems.md
+source_section: '6. Label the weekly axis with start dates'
+source_findings: [THEISS-06]
+description: >-
+  Establish a measured spacing and date strategy for the 130-week
+  reference and shorter range. The prior task 168 and commit 0485eaa6
+  established the horizontal density budget. The current focused tests
+  pin its tick angle and density. This work is outside the current
+  roadmap milestones.
+files:
+  - path: frontend/src/features/dashboards/ui/charts/managedChartV2Figure.ts
+    targets:
+      - type: function
+        name: marketStack
+      - type: function
+        name: weeklyLabelBudget
+      - type: function
+        name: weekId
+      - type: function
+        name: convertManagedV2Figure
+  - path: frontend/src/features/dashboards/ui/charts/managedWeeklyDisplayLabels.test.ts
+    targets:
+      - type: suite
+        name: weekly display budget (168)
+research_gate:
+  question: Which rotation, density and margin strategy delivers at least 65 readable dates at the wide reference width and every tick for a short fitting range?
+  alternatives:
+    - Existing coupled horizontal tick and total budget as the control.
+    - Rotated axis ticks with an independent total-label budget.
+    - An existing chart-level responsive width treatment if the target cannot fit in available geometry.
+  verdicts:
+    go: Rendered measurements support the requested density and correct ISO dates, with consistent alignment at screen and export targets.
+    go-with-changes: Update task 310 with the measured angle, width, margin, narrow-width handling and concrete assertions before dispatch.
+    no-go: Withdraw tasks 310 and 316 with the measured limitation if the requested behavior cannot be achieved. A reduced requirement needs a product ruling.
+acceptance_criteria:
+  - Record actual plot widths, tick angles and bounding extents for the wide, narrow and shorter fixtures. Report both visible tick count and overlap or clipping.
+  - Trace typed week start and ISO-key fallback through year boundaries, week 53, timezone and midweek start. Show dates can change independently from keys and prior-year points.
+  - Name affected export consumers, pinned expectations and the measured width assumptions that can be rerun by task 316.
+acceptance_evidence:
+  - Attach reference or deterministic fixture identity, dimensions, counts and rendered evidence per width and export surface, plus the selected approach and verdict.
+deliverables:
+  - .ai/research/313-theiss-weekly-label-geometry.md
+out_of_scope:
+  - Tasks 310 and 316 own implementation and acceptance. Palette, date filters, query shape and storage changes belong to separate findings.
+tests_to_run:
+  - '.\Makefile.ps1 fe-test-fast managedWeeklyDisplayLabels.test.ts managedChartConversion.test.ts'

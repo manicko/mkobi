@@ -9,27 +9,78 @@ priority: high
 depends_on: []
 source_reference: .ai/problems/04_theiss_dashboard_followup_problems.md
 source_section: '3. Reconcile missing facts and the web coverage warning'
+source_findings: [THEISS-03]
 description: >-
   G01 shows 26515 of 26763 facts observed with both the full legend and Others.
   Trace the 248-fact difference and determine whether valid values were lost
   or an observation count is wrong, including whether source cells were
   genuinely absent. This is a research prerequisite outside the current
   roadmap milestones.
+  Settle whether any valid fact or coverage count is lost, or the displayed
+  counts truthfully represent missing input. Use the linked reproduction
+  manifest and serialize any required shared-stack publications.
+research_gate:
+  question: Which stage accounts for the 248-fact difference and what correction can be substantiated?
+  alternatives:
+    - Source observation gap confirmed by an independent source oracle.
+    - Parser, member reduction, persisted revision or API coverage defect.
+    - Web message classification or PDF layout-capacity defect.
+  verdicts:
+    go: The report isolates a reproducible defect and names its smallest testable correction.
+    go-with-changes: Record any required republish or separately approved product rule in task 304 before dispatch.
+    no-go: Withdraw tasks 304 and 305 if genuine source gaps account for the count and no actionable defect or approved correction remains. Keep the finding and evidence linked.
 files:
   - path: src/mkobi/dashboard_packages/theiss/numeric_input.py
+    targets:
+      - type: function
+        name: parse_decimal
   - path: src/mkobi/dashboard_packages/theiss/preprocessing.py
+    targets:
+      - type: function
+        name: prepare_source_v2
   - path: src/mkobi/data/processing/package_batch.py
+    targets:
+      - type: function
+        name: prepare_batch
+      - type: function
+        name: merge_parts
+      - type: function
+        name: _stored_coverage
   - path: src/mkobi/db/repositories/dashboard_query_repo.py
+    targets:
+      - type: method
+        name: DashboardQueryRepository.row_conditions
+      - type: method
+        name: DashboardQueryRepository.scope_census
+      - type: method
+        name: DashboardQueryRepository.annual_totals
   - path: src/mkobi/services/dashboard_query_service.py
+    targets:
+      - type: method
+        name: DashboardQueryService.query
+      - type: method
+        name: DashboardQueryService._annual_chart
   - path: frontend/src/features/dashboards/model/managedMetricCoverage.ts
+    targets:
+      - type: function
+        name: describeMeasureCoverage
+  - path: frontend/src/features/dashboards/model/managedDashboardPdfPlan.ts
+    targets:
+      - type: function
+        name: planManagedPdfPages
   - path: frontend/src/features/dashboards/ui/managed/ManagedChartCard.tsx
+    targets:
+      - type: function
+        name: ManagedChartCard
   - path: docs/07-frontend/pages.md
 changes:
   - >-
     Capture the applied request, measure, publication revision and G01 API
     payload on the reported dashboard where accessible. Compare full legend
     and Others against the same input scope and record differences in totals,
-    populations, observations and response completeness. If the exact revision
+    populations, observations and response completeness. Compare
+    metric_coverage.applicable_facts, measures[].observed, measured_facts
+    and missing_dimension_facts with the independent counts. If the exact revision
     cannot be reproduced, record the limitation and use a targeted fixture
     that exercises the same branches.
   - >-
@@ -40,7 +91,7 @@ changes:
     valid values. Compare against an independent source calculation.
   - >-
     Identify which existing rules produce the web metric-coverage message and
-    the PDF capacity treatment. Give task 304 the smallest evidence-backed
+    the separate PDF content_overflow outcome. Give task 304 the smallest evidence-backed
     change and a regression fixture. If the input lacks values and no source
     can supply them, record that evidence and the remaining product decision
     about the web presentation of genuine source gaps.
@@ -56,5 +107,9 @@ acceptance_criteria:
     shows why brand display count does or does not affect the result, and
     records the remediation and verification steps separately for web data
     accounting and PDF page capacity.
+acceptance_evidence:
+  - The research report links the request and revision, input manifest, independent oracle, stage counts and fixture or original reproduction before issuing the verdict.
+out_of_scope:
+  - Fixes to production data, web presentation or PDF behavior belong to task 304. A new product rule requires the decision register.
 tests_to_run:
-  - uv run --no-sync pytest tests/dashboard_packages/test_dashboard_query_coverage.py -q
+  - '.\Makefile.ps1 test-select tests/dashboard_packages/test_dashboard_query_coverage.py -q'

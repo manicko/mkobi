@@ -6,19 +6,33 @@ type: implementation
 status: blocked
 validate_gate: pending
 priority: high
-depends_on: ['303']
-blocked_by: ['303']
+depends_on: ['303', '306']
+blocked_by: ['303', '306']
 source_reference: .ai/problems/04_theiss_dashboard_followup_problems.md
 source_section: '3. Reconcile missing facts and the web coverage warning'
+source_findings: [THEISS-03]
 description: >-
   Correct the defect proven by task 303. This dashboard follow-up is outside
   the current roadmap milestones. If the source lacks values that cannot be
   recovered, resolve the web presentation decision identified in task 303
   before changing the true coverage signal.
+  The research gate covers the ingestion, persistence, query and frontend
+  boundaries and any affected published revision lifecycle.
+  Task 306 precedes this task for docs/07-frontend/pages.md only. If 306
+  is withdrawn, remove that file-ordering edge before dispatching 304.
+  Task 307 can continue researching when this task is dispatched. Compare
+  the approved edit scopes as they become known. If this task and 308 both
+  edit package_batch.py or dashboard_query_repo.py, add the shared file
+  names to both tasks and order the later writer behind the earlier one
+  before dispatch. Remove that edge if the scopes become disjoint or the
+  earlier conditional task is withdrawn.
 files:
   - path: .ai/research/303-theiss-partial-metric-coverage.md
   - path: tests/dashboard_packages/test_dashboard_query_coverage.py
   - path: frontend/src/features/dashboards/model/managedMetricCoverage.ts
+    targets:
+      - type: function
+        name: classifyMeasureCoverage
   - path: docs/07-frontend/pages.md
 changes:
   - >-
@@ -44,6 +58,12 @@ acceptance_criteria:
     The existing PDF overflow treatment still applies where page capacity
     is exceeded. A small PDF case and an overflow case prove that PDF layout
     does not change the source counts.
+acceptance_evidence:
+  - Compare the source oracle with revision-bound query results and chart totals under both legend modes. Attach query and focused frontend test output.
+  - Demonstrate the original failing fixture, its passing run and distinct missing-versus-zero outcomes. Record both PDF capacity cases and hand off to task 305.
+out_of_scope:
+  - Palette, axis display and aggregate storage grain belong to tasks 302, 310 and 308. Approval of a new policy for genuine source gaps belongs to the product owner.
 tests_to_run:
-  - uv run --no-sync pytest tests/dashboard_packages/test_dashboard_query_coverage.py -q
-  - From frontend, npx vitest run src/features/dashboards/__tests__/ManagedChartCard.test.tsx src/features/dashboards/model/__tests__/managedMetricCoverage.test.ts src/features/dashboards/model/managedDashboardPdfPlan.test.ts
+  - '.\Makefile.ps1 test-select tests/dashboard_packages/test_dashboard_query_coverage.py -q'
+  - '.\Makefile.ps1 fe-test-fast ManagedChartCard.test.tsx managedMetricCoverage.test.ts managedDashboardPdfPlan.test.ts'
+  - 'npm --prefix frontend run build'

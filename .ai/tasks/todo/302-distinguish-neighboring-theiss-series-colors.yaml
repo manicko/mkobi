@@ -3,22 +3,36 @@ title: Distinguish neighboring entity series in Theiss charts
 executor: DeepSeek V4.1 Flash
 verification_owner: Codex
 type: implementation
-status: pending
+status: blocked
 validate_gate: pending
 priority: high
-depends_on: []
+depends_on: ['311']
+blocked_by: ['311']
 source_reference: .ai/problems/04_theiss_dashboard_followup_problems.md
 source_section: '2. Give neighboring chart series distinct colors'
+source_findings: [THEISS-02]
 description: >-
   G01 adjacent entity segments and legend swatches can share a color. In the
   managed V2 renderer, entitySeriesStyle hashes each entity into a finite
   brand palette independently, which permits collisions. Confirm this on
   the reported identities and follow the figure call sites to establish scope.
   This follow-up is tracked outside the current roadmap milestones.
+  Dispatch after task 311 selects and validates a design. Task 310 follows
+  this task for managedChartV2Figure.ts and managedChartConversion.test.ts.
+  Current independent-fill assertions pin behavior changed by this task.
 files:
   - path: frontend/src/features/dashboards/ui/charts/managedChartPalette.ts
+    targets:
+      - type: function
+        name: entitySeriesStyle
   - path: frontend/src/features/dashboards/ui/charts/managedChartV2Figure.ts
+    targets:
+      - type: function
+        name: marketStack
   - path: frontend/src/features/dashboards/ui/charts/managedChartConversion.test.ts
+    targets:
+      - type: suite
+        name: solid V2 bar fills
 changes:
   - >-
     Resolve collisions with knowledge of the simultaneously rendered series.
@@ -26,7 +40,8 @@ changes:
     distinguishable colors to entities that touch in a stack, including when
     intervening entities have no data in that period. Handle sets larger than
     the base palette. Use the same style for a segment and its legend swatch.
-    Keep the semantic Others color and the comparison-line styling. Use the
+    Distinguish a literal brand named OTHERS from the pooled Others group.
+    Keep the semantic pooled color and comparison-line styling. Use the
     shared figure path so the same chart snapshot agrees across screen and exports.
 acceptance_criteria:
   - >-
@@ -42,6 +57,11 @@ acceptance_criteria:
     Values, grouping, series order, legend interaction, and the prior-year
     line are preserved. Capture a browser check or rendered figure for the
     reported pair.
+acceptance_evidence:
+  - Figure assertions cover all supported palettes, a separate category and the sparse adjacency fixture. Compare series colors and legend swatches for both full and Others variants.
+  - Task 314 captures the real figure or representative fixture and compares screen and exports for the same chart snapshot.
+out_of_scope:
+  - Weekly axis geometry belongs to task 310. Data coverage and group membership belong to task 304.
 tests_to_run:
-  - From frontend, npx vitest run src/features/dashboards/ui/charts/managedChartConversion.test.ts src/features/dashboards/ui/charts/ManagedChartRenderer.test.tsx
-  - From frontend, npm run build
+  - '.\Makefile.ps1 fe-test-fast managedChartConversion.test.ts ManagedChartRenderer.test.tsx'
+  - 'npm --prefix frontend run build'

@@ -1,0 +1,15 @@
+id: '291'
+title: Close the proposal to split integer and float dimension categories
+roadmap_milestone: PA-ING-05
+type: implementation
+status: done
+depends_on: []
+source_reference: docs/00-overview/decision-register.md
+source_section: P11-sub-v2 supersedes P11-sub
+source_findings: [Q2-02]
+description: >-
+  Closed by the maintainer's revised ruling on 2026-12-08. Numeric 1 and 1.0
+  share one stored identity, filter value and chart category. Literal text
+  "1" and "1.0" preserve their distinct spellings. The proposed implementation
+  was cancelled. Task 265 records the shipped implementation and task 266
+  retains the legacy data inventory and guarded rebuild.

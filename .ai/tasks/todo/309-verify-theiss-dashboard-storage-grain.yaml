@@ -10,6 +10,7 @@ depends_on: ['308']
 verifies: ['308']
 source_reference: .ai/problems/04_theiss_dashboard_followup_problems.md
 source_section: '5. Measure whether a coarser stored grain is sufficient'
+source_findings: [THEISS-05]
 description: >-
   Independently verify the adopted task 308 change against the current
   contract and the measured baseline. If task 307 concludes no-go, close
@@ -27,4 +28,10 @@ verification_steps:
 pass_criteria:
   - Exact parity holds for the accepted contract and the recorded benefit meets the evidence-backed threshold from task 307.
   - The rollback and existing-dashboard paths satisfy task 308 without partial publication.
+acceptance_evidence:
+  - Record selected input digests, revisions, exact query windows, oracle diffs, test output, recovery and rollback observations, and paired timing statistics.
+out_of_scope:
+  - Task 308 owns optimization and migration work. Task 309 records acceptance evidence and failures for rework.
 failure_action: Return task 308 to rework with the failing contract case or measured regression.
+tests_to_run:
+  - '.\Makefile.ps1 test-select tests/dashboard_packages/test_theiss_preprocessing.py tests/dashboard_packages/test_dashboard_query_coverage.py -q'

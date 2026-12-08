@@ -1,0 +1,30 @@
+id: '314'
+title: Verify distinct neighboring Theiss series across screen and export
+executor: Codex
+verification_owner: Codex
+type: verification
+status: pending
+validate_gate: pending
+priority: high
+depends_on: ['302']
+verifies: ['302']
+source_reference: .ai/problems/04_theiss_dashboard_followup_problems.md
+source_section: '2. Give neighboring chart series distinct colors'
+source_findings: [THEISS-02]
+description: >-
+  Independently verify the figure and shared export change from task 302.
+  This work is outside the current roadmap milestones.
+verification_steps:
+  - Capture the reported pair or the approved equivalent fixture with palette E, in full and pooled legends. Compare visible neighbors, swatches and the same snapshot's export.
+  - Review evidence for all supported palettes, an independent category, sparse periods, and the overflow palette case identified in task 311.
+pass_criteria:
+  - Rendered neighboring marks and legend swatches are distinguishable on both viewing and export surfaces, with deterministic styles for identical ordered data.
+  - Group identity, totals, series order, pooled Others and prior-year line semantics hold for the tested cases.
+acceptance_evidence:
+  - Attach the revision or fixture, exact scopes and palettes, snapshots, fill and legend values, comparison notes and focused test output.
+out_of_scope:
+  - Task 302 owns style changes. Task 310 owns the weekly date axis.
+failure_action: Return task 302 to rework with a minimal failing fixture.
+tests_to_run:
+  - '.\Makefile.ps1 fe-test-fast managedChartConversion.test.ts ManagedChartRenderer.test.tsx'
+  - 'npm --prefix frontend run build'

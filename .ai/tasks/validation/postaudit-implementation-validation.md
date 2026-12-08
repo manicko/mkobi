@@ -15,7 +15,7 @@ Nine units, one per plan, judged against the quoted **Acceptance criteria** and 
 | --- | --- | --- | --- | --- |
 | U-03 | 03 db concurrency | **ACCEPTED WITH ADVISORIES** | — | static + runtime (lease 23 passed) |
 | U-04 | 04 authentication | **REQUIRES REWORK** | R1 | static; runtime 154+129 passed |
-| U-05 | 05 data pipeline | **REQUIRES REWORK** | R6, R12 | static; runtime 189 passed |
+| U-05 | 05 data pipeline | **REQUIRES REWORK** | R12 | static; runtime 189 passed |
 | U-06 | 06 file artifacts | **REQUIRES REWORK** | R3, R8, R9 | static; U-06 modules not executed |
 | U-07 | 07 external boundary | **ACCEPTED WITH ADVISORIES** | — | static; limiter/admission runtime 154 passed |
 | U-12 | 12 authorization | **REQUIRES REWORK** | R5, R4 | static + runtime 154 passed |
@@ -37,12 +37,12 @@ Nine units, one per plan, judged against the quoted **Acceptance criteria** and 
 | VI-postaudit-E3-01 | R2 | evidence | U-16 | major | The criterion's only proof is a tautology: `filter-persistence.test.tsx:329-341` writes two storage keys with its own helper and reads them back, and every DashboardView suite hard-mocks `useParams` to one id, so the warm transition is never exercised. | `filter-persistence.test.tsx:11,329`; `DashboardView.test.tsx:19`. static | Proof is absent, not weak; the defect above passes the suite | Add a navigation test that changes the mocked route id | new task | high |
 | VI-postaudit-Q1-02 | R4 | quality | U-12 | major | Plan 12 promises to "separate an unavailable dependency from an unexpected programming fault"; `_check_access_with_session` catches bare `Exception` and returns `False`, so pool exhaustion, connection loss and programming faults all become `403 PERMISSION_DENIED`. | `core/permissions.py:276-330`; `api/deps.py::get_current_user_dependency` maps the same outage to 503. static, verified by the Tech Lead | One request answers 503 from the gate and 403 from the access check; the client stops retrying and the masking bug never surfaces | Classify availability faults as the dependency-unavailable problem, programming faults to the 500 policy | task 289 (maintainer-authored) | high |
 | VI-postaudit-Q1-01 | R5 | quality | U-12 | major | Active register row `DP-12-C` rules that all same-class 403s normalise to `PERMISSION_DENIED`, including the layouts role branch, and rejects splitting grant- from role-refusal; the three layout writes ship `INSUFFICIENT_PERMISSIONS` and no superseding row exists. | `docs/00-overview/decision-register.md:49`; `api/routes/layouts.py` via `deps.py::require_admin_role`. static | The surviving decision record states the opposite of the wire | Maintainer ruled the register authoritative; restore the code and the docs | new task (planner); plan 12 already amended | high |
-| VI-postaudit-Q2-02 | R6 | quality | U-05 | major | Active row `P11-sub` requires `1` and `1.0` to stay distinct — "no presentation or storage step may merge them"; `render_dimension_scalar` merges an integral float onto the integer spelling, and no row records a superseding DP-205 ruling. | `utils/dimension_identity.py:92-93`; `decision-register.md:76`. static | The ruling that constrains dimension identity no longer describes storage | Maintainer ruled `P11-sub` authoritative; revert the merge and revise task 266 | new task (planner); plan 05 already amended | high |
+| VI-postaudit-Q2-02 | R6 | quality | U-05 | major | At review, `P11-sub` required numeric `1` and `1.0` to stay distinct while the shared renderer used the same canonical spelling. | `utils/dimension_identity.py:92-93`, decision register `P11-sub` and `P11-sub-v2`. static | The original ruling and storage differed. | The maintainer superseded `P11-sub` on 2026-12-08. Numeric `1` and `1.0` share one category under `P11-sub-v2`. | closed by ruling, task 291 cancelled | high |
 | VI-postaudit-D2-03 | R9 | delivery | U-06 | major | `VAL-06-017`'s joint release acceptance is undelivered: no container, >1 MiB rollover, spool-bound or constrained-volume evidence exists. | task 282 remains unrun; `gate-282` verdict BLOCKED. static | The one criterion that combines the residence and the parser spool has no evidence | Run the joint gate with plan 10/11 inputs | blocked 282 | high |
 | VI-postaudit-G282-01 | R9 | evidence | U-06 | major | The gate's own `tests_to_run` names `tests/test_container_legacy_upload_residence.py`, which has never existed, and its X-3 prerequisite (plan 11 measurement) was deleted with the plan at acceptance. | `gate-282` report; task 282 text. static | The gate as written can never be dispatched by a reader | Amend 282 to name the missing test and the surviving measurement record | amend 282 | high |
 | VI-postaudit-D2-07 | R10 | delivery | U-05, U-06 | major | The queue cannot distinguish delivered from open work: 26 owner tasks (259-284) are `pending`/`blocked` while plan 86 records B01-B15/B17 as accepted, and two blockers name prerequisites that have shipped. | plan 86 acceptance record; `283.blocked_by` X-1 satisfied by `workers/data_worker.py:1972`; `282.blocked_by` X-2 satisfied by `config.py:1096-1134`. static | Gate readiness is uncomputable and delivered work looks open | Close implemented tasks with landing revisions; refresh stale `blocked_by` | new task (planner) | high |
 | VI-postaudit-D2-02 | R8 | delivery | U-06 | major | The "no `platformdirs` patch" claim surface is stale across eight documents, and `tests/conftest.py` keeps a session-wide mask that hides the R3 defect from the suite. | `processing-api.md:37,137`, `file-cleanup.md:126,149,329`, `data-flow.md:29`, `overview.md:53`, `architecture.md:481`, `schema-processing.md:33`, `docker.md:1163-1166`. static | Operators read the wrong reclamation base; the harness masks the gap | Correct the surface and regenerate the catalog | reopen 280 | high |
-| VI-postaudit-D2-05 | R12 | delivery | U-05 | major | DP-205's repair half is outstanding: no inventory of affected dashboards and no guarded rebuild; the owner decision is unrecorded. Now additionally constrained by the maintainer's `P11-sub` ruling, which changes what the inventory must look for. | task 266 `blocked`, `executor: Data owner`. static | Mixed or collapsed spelling dashboards stay un-repaired, with APPEND semantics unstated | Revise 266 to inventory collapsed categories, then run it | reopen 266 | high |
+| VI-postaudit-D2-05 | R12 | delivery | U-05 | major | DP-205's inventory and guarded rebuild remain outstanding. The revised `P11-sub-v2` ruling defines which numeric categories share an identity. | task 266 `blocked`, `executor: Data owner`. static | Historical split numeric identities can still produce duplicate categories. | Inventory confirmed legacy numeric splits using authoritative field types. Rebuild recoverable dashboards and record the owner decision for any unrecoverable cases. | task 266 remains open | high |
 
 ## 4. Findings — minor and advisory
 
@@ -80,13 +80,15 @@ Every lane ran its own static reads at `d75ece1e`; the three evidence lanes coul
 | `gate-271` — legacy delivery lifecycle verification | validator lane | **PASSED** | — (189/189 on PG + the queue's own Redis client; `G271-01`, `G271-02` advisory) |
 | `gate-282` — joint ingestion release acceptance | Codex + plan 11 owner | **BLOCKED** | `tests/test_container_legacy_upload_residence.py` does not exist; the plan-11 measurement record was deleted at acceptance; a live constrained-volume non-root read-only stack is unavailable here |
 | `IA-01` — identity and access remediation | implementer | **BLOCKED** | tasks 287 (R1), 289 (R4), and the layout-code restoration (R5) |
-| `PA-ING-05` — ingestion correctness and typed boundaries | implementer + data owner | **BLOCKED** | the `P11-sub` revert (R6), task 266's revised inventory (R12), task 260 (Q2-01) |
+| `PA-ING-05` — ingestion correctness and typed boundaries | implementer + data owner | **BLOCKED** | task 266's inventory and repair of legacy numeric splits (R12), task 260 (Q2-01) |
 | `PA-ING-06` — ingestion capacity, locks and residence | implementer | **BLOCKED** | critical R3 (283), R8 (280), R9 (282), `D2-06`, `G282-04`, R10 |
 | Plans **07, 13, 16** — external boundary, client tier, chart contract | maintainer | **BLOCKED** | no `.ai/roadmap.yaml` entry names them: `id`, `title`, `track` and `accepts_when` must be proposed by a planner and accepted by the maintainer before any acceptance can be recorded |
 
 `roadmap-check` passed at the pin while three delivered plan families had no milestone at all: it validates every task's `roadmap_milestone`, but it has no rule that a delivered plan needs an owning milestone, so the gap is invisible to CI. (Its current FAIL concerns only the generated Now block — see §6 row 9.)
 
 ## 8. Tasks
+
+The maintainer's `P11-sub-v2` ruling on 2026-12-08 supersedes the original R6 dispatch. Task 291 is closed as cancelled. Task 265 records the shipped implementation. Task 266 remains responsible for repairing confirmed legacy numeric splits.
 
 **Authored by the maintainer during this review:** `287` (R1), `288` (R7), `289` (R4).
 **Created by the planner from this report:** `290` (R5 — restore `PERMISSION_DENIED` on the three layout role denials), `291` (R6 — integer and float dimension categories stay distinct under `P11-sub`), `292` (R2 — standalone filter state reset per dashboard id, with the navigation proof), `293` (R10 — reconcile the ingestion queue with plan 86's acceptance record), `294` (`D2-06` — positive staging reserve in guarded tiers), `295` (`G282-04` — enforce `spool_parser_slots` at admission), `296` (`Q1-04`, `Q1-05`, `Q1-07`, `Q1-03` — type the repository port, centralise the lock refusal, name the marker key, one verdict per request with a `UserRole`), `297` (`Q2-03`, `Q2-04`, `Q2-08` — converge the ingestion write-path mechanisms), `298` (`Q3-03`, `Q3-04`, `Q3-05` — client failure classification and surfaces), `299` (`D1-03`, `D3-02`, `D3-03`, `D4-03`, `Q2-07`, `Q3-06` — docs-specialist reconciliation), `300` (`D4-01`, `E1-07`, `E1-08`, `E1-09` — admission criterion and test-quality hygiene).
@@ -98,6 +100,7 @@ Every lane ran its own static reads at `d75ece1e`; the three evidence lanes coul
 No prior consolidated validation report survives: `chore(retention)` `28ad617c` deleted 397 artifacts including every validation report and its `.ai/tasks/validation/` predecessors. The ledger therefore opens empty; earlier batch-86/87 findings survive only in commit messages and cannot be reconciled row by row.
 
 - **Proved closed here:** `E1-01`, `E1-04`, `E1-05`, `E1-06`, `E3-03`, `D2-04` — by the eight executed checks in §6.
+- **Closed by a superseding ruling:** `Q2-02` (R6) under `P11-sub-v2`.
 - **Still open from before this review:** none provable (no prior report).
 - **Newly opened:** every finding in §3 and §4.
 
@@ -115,7 +118,6 @@ flowchart LR
     T296["296 · identity impl · pending"] -.-> GIA
     T289 --> T290
     T260["260 · implementor · ready"] -.-> G5["PA-ING-05 · correctness"]
-    T291["291 · implementor · ready"] -.-> G5
     T297["297 · implementor · pending"] -.-> G5
     T266["266 · data owner · blocked"] -.-> G5
     T283["283 · implementor · blocked"] -.-> G6["PA-ING-06 · capacity"]
@@ -140,7 +142,7 @@ flowchart LR
     classDef ready fill:#dff5e1,stroke:#2e7d32
     classDef blocked fill:#fde7e7,stroke:#b71c1c
     classDef pending fill:#fff4d6,stroke:#a1740b
-    class T287,T288,T289,T291,T292,T260 ready
+    class T287,T288,T289,T292,T260 ready
     class T266,T280,T282,T283,GMIL blocked
     class T274,T277,T290,T293,T294,T295,T296,T297,T298,T299,T300 pending
 ```

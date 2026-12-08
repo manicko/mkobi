@@ -1,0 +1,50 @@
+id: '311'
+title: Verify Theiss series collisions and select a compatible color strategy
+executor: DeepSeek V4.1 Flash
+verification_owner: Codex
+type: research
+status: pending
+validate_gate: pending
+priority: high
+depends_on: []
+source_reference: .ai/problems/04_theiss_dashboard_followup_problems.md
+source_section: '2. Give neighboring chart series distinct colors'
+source_findings: [THEISS-02]
+description: >-
+  Establish where the reported adjacent fills collide and which existing
+  figure consumers would change. Current figure tests pin traces to
+  independent entitySeriesStyle mappings. This work is outside the
+  current roadmap milestones.
+files:
+  - path: frontend/src/features/dashboards/ui/charts/managedChartPalette.ts
+    targets:
+      - type: function
+        name: entitySeriesStyle
+  - path: frontend/src/features/dashboards/ui/charts/managedChartV2Figure.ts
+    targets:
+      - type: function
+        name: marketStack
+      - type: function
+        name: convertManagedV2Figure
+research_gate:
+  question: How can the figure distinguish touching entities while preserving chart order, semantic colors and screen/export parity?
+  alternatives:
+    - Existing independent palette hashing as the control.
+    - Stable neighbor-aware assignment for rendered entities with an explicit overflow strategy.
+    - A palette extension or existing style channel combined with stable fills where it meets the visible-color requirement.
+  verdicts:
+    go: The counterexample and fixture show an approach can distinguish actual touching pairs across the supported palettes and consumers without changing chart data or ordering.
+    go-with-changes: Record the accepted consumers, reservation and overflow strategy in task 302 before dispatch.
+    no-go: Withdraw tasks 302 and 314 with the evidence and unresolved finding. Release the file-ordering edge to task 310 if the files are no longer in flight.
+acceptance_criteria:
+  - Reproduce the reported pair or a deterministic equivalent, inspecting fills and legend swatches in the full and pooled legend variants.
+  - Trace real adjacency by period, including absent intervening entities, more entities than palette slots, all supported palettes, a literal brand named OTHERS and the pooled Others identity.
+  - Record consumer, ordering and export impact, the pinned expectations to adapt and a fixture that proves the recommended boundary.
+acceptance_evidence:
+  - The report includes entity identities, category, palette, revision or fixture identity, original and candidate rendered evidence, consumer trace and verdict.
+deliverables:
+  - .ai/research/311-theiss-series-color-collisions.md
+out_of_scope:
+  - Tasks 302 and 314 own implementation and independent verification. Algorithm changes to query grouping and ranking are outside this finding.
+tests_to_run:
+  - '.\Makefile.ps1 fe-test-fast managedChartConversion.test.ts ManagedChartRenderer.test.tsx'

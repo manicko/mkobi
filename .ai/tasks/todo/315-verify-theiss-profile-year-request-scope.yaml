@@ -1,0 +1,31 @@
+id: '315'
+title: Verify immediate Theiss year selection and accepted snapshots
+executor: Codex
+verification_owner: Codex
+type: verification
+status: pending
+validate_gate: pending
+priority: high
+depends_on: ['306']
+verifies: ['306']
+source_reference: .ai/problems/04_theiss_dashboard_followup_problems.md
+source_section: '4. Apply profile-year switches immediately'
+source_findings: [THEISS-04]
+description: >-
+  Independently verify immediate year application through the real view and
+  the callable request and response checks. This work is outside the current
+  roadmap milestones.
+verification_steps:
+  - Use the existing published revision or a disposable 5–7-file fixture, uploading sequentially if a fixture must be published.
+  - Record the prior and resulting scopes after a year switch with a dirty main filter, then after Apply and Discard. Check invalid year, out-of-order response, retry, G11 fixed comparison and export parity.
+pass_criteria:
+  - A year switch changes only the intended structure scope immediately and leaves unrelated main edits on the draft until Apply.
+  - Current response selection, scoped retry, year fallback and exported chart snapshots match task 306.
+acceptance_evidence:
+  - Attach fixture or revision, UI observations, callable request counts and keys, response order, visible/export comparison and test output.
+out_of_scope:
+  - Task 306 owns implementation. Task 216 owns task 215's general rollout verification and task 288 owns session-cache repair.
+failure_action: Return task 306 to rework with the request sequence and failing fixture.
+tests_to_run:
+  - '.\Makefile.ps1 fe-test-fast ManagedDashboardView.test.tsx ManagedDashboardFilters.test.tsx'
+  - 'npm --prefix frontend run build'

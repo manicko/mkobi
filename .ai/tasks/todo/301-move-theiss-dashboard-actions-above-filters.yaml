@@ -9,22 +9,31 @@ priority: normal
 depends_on: []
 source_reference: .ai/problems/04_theiss_dashboard_followup_problems.md
 source_section: '1. Move the action row above the top filters'
+source_findings: [THEISS-01]
 description: >-
   The managed V2 view passes the action row as headerExtra, which the shared
   filters currently render after the filter grid and Apply controls. Move the
   Theiss row to the top of the same panel. This is a dashboard follow-up tracked
-  outside the current roadmap milestones.
+  outside the current roadmap milestones. Task 306 follows this task for
+  ManagedDashboardView.tsx. The action slot changes within the view
+  composition. The existing action, permission and filter interfaces
+  provide an inline DOM verification surface.
 files:
   - path: frontend/src/features/dashboards/ui/managed/ManagedDashboardView.tsx
+    targets:
+      - type: function
+        name: ManagedV2DashboardView
   - path: frontend/src/features/dashboards/ui/managed/ManagedDashboardFilters.tsx
-  - path: docs/07-frontend/pages.md
+    targets:
+      - type: function
+        name: ManagedDashboardFilters
 changes:
   - >-
     Place the existing action row before the first top filter in visual, DOM
     and keyboard order. Keep the upload/reset actions, publication outcome,
     PDF action and palette in one responsive row or its wrapped equivalent.
     Preserve managed action ownership and permission checks. Keep the change
-    scoped to the Theiss managed dashboard and update its layout description.
+    scoped to the Theiss managed dashboard.
 acceptance_criteria:
   - >-
     At desktop and narrow widths, the whole action row precedes the first
@@ -35,7 +44,12 @@ acceptance_criteria:
     A viewer sees export and palette controls according to existing
     permissions. The row appears once and the blocked/error path keeps its
     existing controls.
-  - Record a focused DOM-order assertion and a browser check at both widths.
+  - Record a focused DOM-order assertion and a component capture at both widths.
+acceptance_evidence:
+  - DOM-order and disabled/read-only role assertions exercise the shared panel through the Theiss view and confirm existing action calls and mounted controls.
+  - A component capture at desktop and narrow widths confirms visual order and wrapping.
+out_of_scope:
+  - Profile-year and main Apply request semantics belong to task 306. Upload, reset, export and authorization behavior stay as provided by their current owners.
 tests_to_run:
-  - From frontend, npx vitest run src/features/dashboards/__tests__/ManagedDashboardFilters.test.tsx src/features/dashboards/__tests__/ManagedDashboardView.test.tsx src/features/dashboards/__tests__/managedDashboardActions.test.tsx
-  - From frontend, npm run build
+  - '.\Makefile.ps1 fe-test-fast ManagedDashboardFilters.test.tsx ManagedDashboardView.test.tsx managedDashboardActions.test.tsx'
+  - 'npm --prefix frontend run build'

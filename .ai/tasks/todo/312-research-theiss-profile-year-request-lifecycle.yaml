@@ -1,0 +1,53 @@
+id: '312'
+title: Verify Theiss year request scope and select an immediate transition
+executor: DeepSeek V4.1 Flash
+verification_owner: Codex
+type: research
+status: pending
+validate_gate: pending
+priority: high
+depends_on: []
+source_reference: .ai/problems/04_theiss_dashboard_followup_problems.md
+source_section: '4. Apply profile-year switches immediately'
+source_findings: [THEISS-04]
+description: >-
+  The current test suite pins a year edit pending Apply. Find the smallest
+  safe transition that acts on the applied structure scope without applying
+  dirty main filters. Task 216 covers a broader verification of task 215
+  and does not own this correction. This work is outside the current
+  roadmap milestones.
+files:
+  - path: frontend/src/features/dashboards/ui/managed/ManagedDashboardView.tsx
+    targets:
+      - type: function
+        name: ManagedV2DashboardView
+  - path: frontend/src/features/dashboards/model/managedDashboardState.ts
+    targets:
+      - type: function
+        name: useManagedV2DashboardControls
+  - path: frontend/src/features/dashboards/api/managedDashboardApi.ts
+    targets:
+      - type: function
+        name: buildManagedV2ChartRequest
+research_gate:
+  question: Which existing transition can update only the applied profile-year scope while preserving pending main-filter edits and export consistency?
+  alternatives:
+    - Existing all-controls Apply as the request-trace control.
+    - A scoped commit in the existing controls lifecycle.
+    - Local profile-year state with an existing structure request path, if a scoped commit would compromise accepted and draft state.
+  verdicts:
+    go: A traced route uses the existing request and generation protections, with a concrete regression fixture for dirty main filters, retry and stale arrivals.
+    go-with-changes: Update task 306 with the verified state boundary, compatible request assumptions and exact affected modules before dispatch.
+    no-go: Withdraw tasks 306 and 315 if no candidate meets the approved behavior. Release the file-ordering edge to task 304 when the shared file has no pending edits.
+acceptance_criteria:
+  - Show the current request sequence and which existing expectation pins deferred year application.
+  - Trace effective year and eligibility from the accepted main scope through structure-only request, response, export and retry, including Apply, Discard, invalid year and out-of-order responses.
+  - Explain how the same-scope G11 fixed current ISO YTD computation stays independent of profile-year edits and how existing session and generation guards are reused.
+acceptance_evidence:
+  - The report includes a state transition and request matrix, fixture or revision, source anchors and the verdict with a precise acceptance test.
+deliverables:
+  - .ai/research/312-theiss-profile-year-request-lifecycle.md
+out_of_scope:
+  - Tasks 306 and 315 own implementation and acceptance. Task 288 owns session-cache repair and task 301 owns row layout.
+tests_to_run:
+  - '.\Makefile.ps1 fe-test-fast ManagedDashboardView.test.tsx ManagedDashboardFilters.test.tsx'
