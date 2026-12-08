@@ -132,10 +132,10 @@ def legacy_jobs():
 async def _seed_queued(
     session,
     *,
-    dashboard_id: UUID,
+    dashboard_id: UUID | None,
     started_at: datetime,
 ) -> UUID:
-    """Commit one ``QUEUED`` row carrying the given acceptance time."""
+    """Commit one ``QUEUED`` row carrying the given dashboard and acceptance time."""
     log = await ProcessingLogRepository().create_log(
         dashboard_id=dashboard_id,
         status=ProcessingStatus.QUEUED,
@@ -357,6 +357,57 @@ class TestSettlementOfAbandonedRows:
         assert snapshot.settled_count == 0
         row = await _read_row(async_db_session, log_id)
         assert row["status"] == ProcessingStatus.QUEUED
+
+    async def test_a_row_without_a_dashboard_is_unsafe_and_never_settled(
+        self,
+        async_db_session,
+        isolated_settlement_window,
+        settlement_clock,
+        cohort,
+        monkeypatch,
+    ):
+        """A row without a dashboard id is unsafe, not inspectable.
+
+        The submitted job carries the dashboard id as a correlation key, so a
+        row without one cannot be identified. Inspecting it under a fabricated
+        key would produce an unverifiable verdict -- and, finding no job at that
+        key, would settle the row -- so the sweep counts the candidate unsafe
+        and leaves the row exactly as it was.
+        """
+        log_id = await _seed_queued(
+            async_db_session,
+            dashboard_id=None,
+            started_at=(
+                settlement_clock
+                - timedelta(seconds=LEGACY_DELIVERY_SETTLEMENT_GRACE_SECONDS + 1)
+            ),
+        )
+
+        inspected: list[str] = []
+
+        async def record_inspection(job_id: str, *, task_id: str, dashboard_id: str):
+            """An unidentifiable row must never reach the broker seam."""
+            inspected.append(dashboard_id)
+            return "absent"
+
+        monkeypatch.setattr(data_worker, "legacy_delivery_status", record_inspection)
+
+        snapshot = ReconcilerStatus()
+        settled = await settle_abandoned_legacy_deliveries(
+            status=snapshot, session=async_db_session, now=settlement_clock
+        )
+        await async_db_session.commit()
+
+        assert inspected == [], "a dashboard-less row must not be inspected"
+        assert settled == 0
+        assert snapshot.settled_count == 0
+        assert snapshot.terminal_count == 0
+        assert snapshot.busy_count == 0
+        assert snapshot.unsafe_count == 1, "an unidentifiable delivery is unsafe"
+
+        row = await _read_row(async_db_session, log_id)
+        assert row["status"] == ProcessingStatus.QUEUED
+        assert row["message"] == "File accepted, awaiting processing"
 
 
 class TestSurvivingDeliveriesAreLeftAlone:
