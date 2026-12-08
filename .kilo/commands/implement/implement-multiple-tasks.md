@@ -35,7 +35,7 @@ If the environment is unready, Launch **Implementor** to prepare it before featu
 Launch **Planner** only if Auditor flags required tests or complex/high-risk tasks or unresolved design. Otherwise skip planning. 
 
 Planner must:
-- Create a living roadmap at `.ai/plans/<next-number>-<name>.md` covering **all tasks**: order, dependencies, status, risks, agent notes.
+- Create the batch plan at `.ai/plans/<next-number>-<name>.md` covering **all tasks**: order, dependencies, risks, constraints, decisions, agent notes. It follows the plan contract in `docs/00-overview/development-process.md#plan-authoring` and carries no status column.
 - Add meaningful behavior/integration test requirements; avoid trivial tests of internals.
 - For complex tasks, identify agents and reasons:
 	- **Auditor**: deeper architecture/code investigation.
@@ -49,7 +49,7 @@ Planner must:
 For each selected, unblocked task, launch **one Implementor** with this prompt (substitute paths, not task text):
 
 > **Task:** `{TASK_FILE_ABS_PATH}`  
-> **Context:** project rules; Auditor/Researcher/Planner reports and roadmap entries relevant to this task.  
+> **Context:** project rules; Auditor/Researcher/Planner reports and batch plan entries relevant to this task.  
 > 1. Read the task and context. Check dependencies, acceptance criteria, and whether behavior already exists. Verify any remaining critical premises before coding; stop if they are false. If already implemented, validate it and finalize the task without duplicate work.
 > 2. If tests are required, **write meaningful tests first** for behavior, architecture, and layer interactions. For missing/broken behavior, first show a failing test against the **real pre-fix artifact**, never a sibling copy or self-referential test. If it does not fail, investigate before coding. Avoid trivial/internal-detail tests.
 > 3. Implement the smallest compliant change. Follow repository editing rules. Do not fix unrelated defects; report them separately.
@@ -65,7 +65,7 @@ For each selected task, in dependency order:
 
 ```text
 Task: {TASK_FILE_ABS_PATH}
-Context: {RELEVANT_REPORT_PATHS} {ROADMAP_PATH_IF_ANY}
+Context: {RELEVANT_REPORT_PATHS} {PLAN_PATH_IF_ANY}
 
 > 1. Read the task, dependencies, and acceptance criteria. Verify any remaining critical premises before coding; stop if they are false. If task is already implemented, verify behavior; do not reimplement.
 > 2. If tests are required, **write meaningful tests first** for behavior, architecture, and layer interactions. For missing/broken behavior, first show a failing test against the **real pre-fix artifact**, never a sibling copy or self-referential test. If it does not fail, investigate before coding. Avoid trivial/internal-detail tests.
@@ -77,20 +77,20 @@ Context: {RELEVANT_REPORT_PATHS} {ROADMAP_PATH_IF_ANY}
 > 7. Return `IMPLEMENTATION_COMPLETE` or `IMPLEMENTATION_BLOCKED` with changed files, checks/results, commit hash, and blockers.
 ```
 
-3. Verify the report, checks, task status and scoped commit. On failure, give **Implementor** the specific issue; do not mark complete. Update roadmap **status/notes only** when present.
-4. If a roadmap exists, append progress and signed agent findings.
+3. Verify the report, checks, and scoped commit. On failure, give **Implementor** the specific issue; do not mark complete. Add no task or milestone status to the batch plan; milestone `status` is written only in `.ai/roadmap.yaml`, at a gate.
+4. If a batch plan exists, append progress and signed agent findings to it as order, decisions and constraints.
 5. After critical/high-risk implementation when warranted, run **Validator** . 
 
 
 ## 6. Final gates
 1. Run **Validator** after the batch: completeness, integration, architecture, regressions, tests, quality gates and unrelated changes.
 2. If issues remain, have **Implementor** fix/commit and **Validator** recheck until passed or blocked.
-3. Run **docs-specialist** to edit only affected documentation, following repo documentation rules (including `mko_bazuna/docs/00-overview/doc-maintenance-rules.md` if present). **Implementor** commits docs separately; Tech Lead verifies the result.
-4. Report completed/blocked tasks, tests, commits, update roadmap if exists, and documentation changes.
+3. Run **docs-specialist** to edit only affected documentation, following repo documentation rules (`docs/00-overview/doc-maintenance-rules.md`). **Implementor** commits docs separately; Tech Lead verifies the result.
+4. Report completed and blocked tasks, checks and results, checks not run, commits, documentation changes, and the milestone status read from `.ai/roadmap.yaml` when the work serves a milestone.
 
 ## 7. Agent and workspace rules
 - **Concurrency:** max **3** active subagents; max **1 Implementor**. Await dependencies.
-- **Permissions:** only Implementor edits source/tests or runs repo-mutating Git commands. docs-specialist edits docs only, without Git mutations. Tech Lead orchestrates and updates roadmap status, not code. Auditor, Researcher, Validator, Planner: read-only code and read-only Git;
+- **Permissions:** only Implementor edits source/tests or runs repo-mutating Git commands. docs-specialist edits docs only, without Git mutations. Tech Lead orchestrates, records milestone `status` in `.ai/roadmap.yaml` only at a gate, and writes no code. Auditor, Researcher, Validator, Planner: read-only code and read-only Git;
 - **Reports:** Auditor, Researcher and Validator each create signed result files in `.ai\tmp`. Planner writes only in `.ai\plans` and `.ai\tasks`. Preserve original tasks/plans; add only attributed comments/addenda.
 - **Hygiene:** all temporary scripts, scratch files and intermediate reports go in `.ai\tmp`. Never alter unrelated work.
 - **Efficiency:** pass paths to original tasks and relevant reports rather than repeating their text; spawn agents only for concrete needs.

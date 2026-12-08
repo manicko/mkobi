@@ -1,7 +1,7 @@
 ---
 name: bugfix
 description: Execute the next bugfix safely and incrementally following project standards and architecture constraints
-agent: debug
+agent: tech-lead
 alwaysApply: false
 ---
 
@@ -50,7 +50,7 @@ Use <task> tool to launch <implementor> agent to:
    - Lint: `uv run ruff check <affected_files_or_dirs>`
    - Type check: `uv run mypy <affected_files_or_dirs>`
    - Type check: `uv run basedpyright <affected_files_or_dirs>`
-   - Tests: `uv run python -m pytest pytest <relevant_path>`
+   - Tests: `uv run pytest <relevant_path>`
 
    **TypeScript / React (`*.ts`, `*.tsx`):**
    - Type check: `npm run build` (from `frontend/`)

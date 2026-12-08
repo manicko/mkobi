@@ -37,8 +37,8 @@ Generate:
 # Workflow
 
 ## Step 1 Preparation List files only (do not read contents): 
-- `C:\py_dev\mkobi\.ai\audit\C:\py_dev\mkobi\.ai\audit\99-validation\**` 
-- `C:\py_dev\mkobi\.ai\plans\**`
+- `.ai/audit/99-validation/**` 
+- `.ai/plans/**`
 
 ---
 ## Step 2 User Selection (Mandatory) 
@@ -78,7 +78,7 @@ Conflict resolution:
 
 Study:
 
-- `C:\py_dev\mkobi\.ai\structure\**`
+- `.ai/structure/**`
 
 Including:
 
@@ -173,7 +173,7 @@ IMPORTANT Never use:
 ## Step 7 — Generate Semantic Task Specifications
 
 Use template:
-- `C:\py_dev\mkobi\.ai\tasks\templates\task_template.yaml`
+- `.ai/tasks/templates/task_template.yaml`
 
 Generate tasks including:
 - objective
@@ -186,6 +186,7 @@ Generate tasks including:
 - acceptance criteria
 - validation/tests
 - rollout metadata
+- `roadmap_milestone` — an existing row in `.ai/roadmap.yaml`, or an explicit statement that the task is not milestone work
 
 Task requirements:
 - atomic
@@ -242,7 +243,7 @@ A task is considered **risky** if any of the following apply:
    - Assess the actual impact of the proposed change
    - Evaluate alternatives that achieve the same goal with less risk
    - Produce a clear **go / no-go / go-with-changes** recommendation with documented rationale
-   - Document findings in a plan file (e.g., `C:\py_dev\mkobi\.ai\plans\PLAN_NN.md`)
+   - Document findings in a plan file (e.g., `.ai/plans/PLAN_NN.md`)
 
 4. The blocked implementation task depends on the research task:
    ```yaml
@@ -329,9 +330,9 @@ failure_action:
 ## Step 10 — Generate Execution Ordering
 
 Use template:
-- `C:\py_dev\mkobi\.ai\tasks\templates\order_template.yaml`
+- `.ai/tasks/templates/order_template.yaml`
 - Create\update file:
-- `C:\py_dev\mkobi\.ai\tasks\todo\order.yaml
+- `.ai/tasks/todo/order.yaml`
 
 Generate:
 - rollout ordering
@@ -350,7 +351,7 @@ Rules:
 ## Step 11 — Save Tasks
 
 Directory:
-* `C:\py_dev\mkobi\.ai\tasks\todo\`
+* `.ai/tasks/todo/`
 
 Before creating:
 * check existing tasks

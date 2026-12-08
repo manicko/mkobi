@@ -84,7 +84,7 @@ Collect structured recommendations on what to update and how.
 ## Step 4. Implementation Discrepancy Reporting
 
 If on Step 3. the Researcher identifies a discrepancy between the planned or specified behavior and the current code implementation:
-- Create a detailed discrepancy report in .ai/audit/problems`.
+- Create a detailed discrepancy report in `.ai/problems`.
 - For each discrepancy, describe which requirement, specification, or planned behavior differs from the current implementation.
 - Include the specific relevant files, modules, and implementation details needed to understand the discrepancy.
 - Keep these findings separate from the documentation update unless the discrepancy changes how the implemented functionality must be documented.

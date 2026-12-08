@@ -42,7 +42,7 @@ Return a structured report containing:
 2. Assessment of each existing block (fit / outdated / gap / overlap).
 3. List of concrete problems to address.
 
-Output path: `.ai\reports`
+Output path: `.ai/tmp`
 
 **Important:** Never change any code or existing audit phase files.
 
@@ -64,7 +64,7 @@ Return a structured recommendation containing:
 - Recommended modern practices / analysis angles (briefly).
 - Any remaining quality or brevity concerns.
 
-Output path: `.ai\reports`
+Output path: `.ai/tmp`
 
 **Important:** Never change any code or existing audit phase files.
 
@@ -106,7 +106,7 @@ Using the Auditor and Researcher outputs:
   - Blocks must reflect the high-level architecture — name and description alone should make clear what to analyse.
 - Produce a short validation report.
 
-Output path: `.ai\reports`
+Output path: `.ai/tmp`
 
 **Important:** Never change any code or phase files at this stage.
 

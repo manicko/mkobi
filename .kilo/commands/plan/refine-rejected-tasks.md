@@ -18,7 +18,8 @@ Generate / update:
 
 ## Constraints
 
-- Соблюдать требования к планированию задач из `C:\py_dev\mkobi\.kilo\commands\plan\plan-tasks.md`
+- Follow the task-planning requirements in `.kilo/commands/plan/plan-tasks.md`
+- Every task carries `roadmap_milestone` naming an existing row in `.ai/roadmap.yaml`, or states that it is not milestone work.
 - Не модифицировать исходный код проекта
 - Не реализовывать изменения — только планировать и уточнять задачи
 - Предпочитать атомарные, независимые и семантически устойчивые задачи
@@ -30,8 +31,8 @@ Generate / update:
 
 ## Step 1 — Load and Study Rejected Tasks
 
-Изучить все отклонённые задачи:
-- `C:\py_dev\mkobi\.ai\tasks\todo\*_REJECTED.yaml`
+Study every rejected task:
+- `.ai/tasks/todo/*_REJECTED.yaml`
 
 Проанализировать:
 - содержание каждой задачи
@@ -41,8 +42,8 @@ Generate / update:
 
 ## Step 2 — Analyze Rejection Reasons
 
-Изучить причины отклонения в:
-- `C:\py_dev\mkobi\.ai\tasks\validation\**.md`
+Study the rejection reasons in:
+- `.ai/tasks/validation/**/*.md`
 
 Для каждой задачи определить:
 - основные причины отклонения
@@ -65,9 +66,9 @@ Generate / update:
 
 ## Step 4 — Create Additional Tasks (if needed)
 
-При необходимости создать новые задачи, строго соблюдая:
-- `C:\py_dev\mkobi\.kilo\commands\plan\plan-tasks.md`
-- шаблон задачи `C:\py_dev\mkobi\.ai\tasks\templates\task_template.yaml`
+When new tasks are needed, create them strictly following:
+- `.kilo/commands/plan/plan-tasks.md`
+- the task template `.ai/tasks/templates/task_template.yaml`
 
 Новые задачи должны:
 - закрывать выявленные пробелы
@@ -88,8 +89,8 @@ Generate / update:
 
 ## Step 6 — Update Execution Order
 
-Обновить файл:
-- `C:\py_dev\mkobi\.ai\tasks\todo\order.yaml`
+Update the file:
+- `.ai/tasks/todo/order.yaml`
 
 При обновлении:
 - учесть все оставшиеся и новые задачи
@@ -97,7 +98,7 @@ Generate / update:
 - сохранить нумерацию, соответствующую последовательности rollout
 - максимально безопасно распараллелить независимые задачи
 
-Использовать шаблон `C:\py_dev\mkobi\.ai\tasks\templates\order_template.yaml` (если доступен).
+Use the template `.ai/tasks/templates/order_template.yaml` (when available).
 
 ---
 

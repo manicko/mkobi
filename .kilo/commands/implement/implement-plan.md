@@ -36,7 +36,6 @@ Study the plan file following the path at the end of this message.
 Before implementation study:
 
 - IMPORTANT: `.ai/context/commands.md`
-- Semantic structure: `.ai/structure/*`
 - `AGENTS.md`
 - project architecture
 - existing module patterns
@@ -68,9 +67,8 @@ Validate:
 
 If already implemented:
 
-- mark plan as completed
-- move plan to `done`
-- do not reimplement
+- report it and do not reimplement
+- leave the plan file unchanged in `.ai/plans/`: a plan is deleted with its milestone at acceptance and is never moved or renamed by the implementor
 
 ## Step 4 — Implement Plan
 
@@ -146,11 +144,11 @@ Do not degrade architecture to satisfy outdated tests.
 
 ## Step 8 — Completion
 
-- Mark plan file name as done (`*_DONE.md`)
+- Report completion of the plan scope; the plan file stays in `.ai/plans/` unchanged and is deleted with its milestone at acceptance
 
 ## Step 9 — If Unrelated Problems Are Discovered
 
-1. Check `.ai/audit/problems/`
+1. Check `.ai/problems/`
 2. If matching problem exists — extend/update existing problem description if needed
 3. If problem does NOT exist — create a new detailed problem report
 
@@ -199,9 +197,7 @@ Result must include:
 - passing relevant tests
 - passing relevant lint/type checks
 - preserved architecture consistency
-- plan file marked as done (`*_DONE.md` / `*_DONE.yaml`)
-- plan file moved to `.ai/plans/done`
-- plan file no longer present in `.ai/plans/todo`
+- plan scope completed and reported; the plan file stays in `.ai/plans/` unchanged until its milestone is accepted
 - Git commit created in conventional commit format
 
 Result must NOT include:

@@ -36,7 +36,7 @@ Extract implementation decisions that downstream agents need. Produce `DECISION_
 4. Analyze the phase goal and generate 3-4 phase-specific gray areas (not generic categories).
 5. Present gray areas as multi-select — user chooses which to discuss. No skip option.
 6. Deep-dive each selected area — ask 4 questions per area, then offer more/next.
-7. Write `DECISION_{file_number}.md` with sections matching discussed areas.
+7. Write `DECISION_{file_number}.md` with sections matching discussed areas; a locked decision that constrains future work also gets a row in `docs/00-overview/decision-register.md`.
 8. Offer next steps (research or plan).
 
 ## Scope Guardrail

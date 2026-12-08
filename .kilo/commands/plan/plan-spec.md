@@ -109,6 +109,9 @@ Instead, reorganize work into implementation-ready execution tasks optimized for
 10. **Insert verification tasks**  
     Add dedicated verification tasks for multi-stage or high-risk changes.
 
+11. **Register the milestone before dispatch**  
+    After the plan is written, register or confirm its row in `.ai/roadmap.yaml` — `id`, `track`, `title`, `status`, `owner`, `plan`, `review_by`, `accepts_when` — before the plan is dispatched. If the work has no milestone, state that in the plan header and create no row.
+
 ---
 
 # Conflict Resolution
