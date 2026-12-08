@@ -9,7 +9,7 @@ import {
   MANAGED_PDF_FIGURE_TYPE, MANAGED_SCREEN_FIGURE_TYPE, type ManagedFigureTypography,
 } from './managedChartFigureType'
 import {
-  CHART_PALETTES, entitySeriesStyle, resolveManagedChartPalette, segmentSeriesStyle, yearSeriesStyle,
+  CHART_PALETTES, assignEntitySeriesStyles, entitySeriesStyle, resolveManagedChartPalette, segmentSeriesStyle, yearSeriesStyle,
   type ManagedV2FigureInput, type SeriesStyle,
 } from './managedChartPalette'
 import {
@@ -849,10 +849,23 @@ function marketStack(
   const categories = [...new Set([...periods, ...observed])].sort((a, b) => weekly ? a.localeCompare(b) : Number(a) - Number(b))
   const totals = weekly ? weekTotals(result, categoryFor) : undefined
   const rows = rowsBySeries(result.rows, (key) => rowDimension(key, 'group'))
+  // Presence is only where a group actually draws a segment, so an empty period
+  // never invents adjacency between the brands on either side of it (task 302).
+  const presence = new Map<string, Set<string>>()
+  for (const { key } of result.rows) {
+    const group = rowDimension(key, 'group')
+    const category = categoryFor(key)
+    if (group === null || category === null) continue
+    const bucket = presence.get(group)
+    if (bucket) bucket.add(category)
+    else presence.set(group, new Set([category]))
+  }
+  const renderedGroups = result.groups.filter((group) => rows.has(group.id))
+  const styles = assignEntitySeriesStyles(input, renderedGroups, presence)
   const bars = result.groups.flatMap((group, index) => {
     const seriesRows = rows.get(group.id)
     return seriesRows ? [barTrace({
-      name: wrapPlotlyLabel(entityLabel(group), DEFAULT_LABEL_WIDTH), style: entitySeriesStyle(input, group), rows: seriesRows,
+      name: wrapPlotlyLabel(entityLabel(group), DEFAULT_LABEL_WIDTH), style: styles.get(group.id) ?? entitySeriesStyle(input, group), rows: seriesRows,
       category: categoryFor, label: (category) => `${category} · ${entityHoverLabel(group, group.id)}`, shareWidth: share, shareLabel: share,
       verticalText: weekly, legendRank: result.groups.length - index, totals,
     }, type)] : []

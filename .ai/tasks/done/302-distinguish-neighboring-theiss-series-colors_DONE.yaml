@@ -79,4 +79,65 @@ out_of_scope:
   - Weekly axis geometry belongs to task 310. Data coverage and group membership were scoped to task 304, which is withdrawn (plan 87 §9; .ai/research/303-theiss-partial-metric-coverage.md §8); this task changes no coverage accounting.
 tests_to_run:
   - '.\Makefile.ps1 fe-test-fast managedChartConversion.test.ts ManagedChartRenderer.test.tsx'
+  - '.\Makefile.ps1 fe-lint'
   - 'npm --prefix frontend run build'
+amendments:
+  - date: '2026-12-08'
+    attributed: 'Tech lead; .ai/tmp/audit-302.md (§9.1-§9.7, D1-D6, D10); .ai/research/311-theiss-series-color-collisions.md §7; register row P14'
+    supersedes: >-
+      Authoritative over `acceptance_criteria`, `acceptance_evidence` and the
+      `unblocked` note wherever they name the identities wrongly, demand a
+      browser or pixel check, or leave "next free slot" ambiguous.
+    identities: >-
+      The reported pair is `TISWELL` and `ЛЕСНОЙ БАЛЬЗАМ` (group ids
+      `brand:TISWELL` and `brand:ЛЕСНОЙ БАЛЬЗАМ`), both hashing to brand slot 8
+      and reading `#477B96` in palette E. `TISSWELL` and `LESNOY BALZAM` do not
+      exist in the data; a fixture built from them would pass while proving
+      nothing. Replace AC1 with: the two named ids have different
+      `trace.marker.color` values in palette E, in every palette, and in both the
+      full and the pooled result, and each legend entry resolves from that trace
+      colour.
+    evidence_restated: >-
+      Drop every browser or pixel requirement from this task; no capture harness
+      exists and task 314 owns rendered verification. The evidence is
+      figure-object and palette assertions: distinct `marker.color` for every
+      touching pair, legend swatch equal to the trace fill, `Object.keys(marker)
+      === ['color']` preserved, identical output under the PDF typography and
+      after a re-mount, and prefix parity (the first N groups keep the screen's
+      fills when the PDF truncates).
+    slot_rule: >-
+      "Next free catalogue slot" means free among the entities that physically
+      touch this entity in any period - the predecessor in that period's present
+      order - never among all earlier rendered entities. Presence comes from
+      `result.rows` keyed by `categoryFor`, never from `categories` (empty weeks
+      would invent adjacency). A group with rows but no valid category still gets
+      a colour with an empty presence set. The resolver is a pure function of
+      `(paletteId, dimensionMode, result.groups, result.rows)`; never read
+      `viewport`, `type`, `Date`, storage or locale; never reorder groups,
+      `legendrank`, values, `customdata` or annotations. `palette.others` stays
+      reserved for `kind: 'others'`; a literal brand named `OTHERS` stays in the
+      brand pool and participates in conflict resolution like any brand.
+    overflow_split: >-
+      Within the ten catalogue slots, every touching pair must differ. Above ten
+      rendered identities, duplicate legend swatches for entities that never
+      touch are an accepted residual (for example `TISWELL`/`ЭВАЛАР` in 2026 and
+      `PRESIDENT`/`REVYLINE`), not a criterion; palette extension, pooling and a
+      visibility cap are out of scope. When all ten slots are held by earlier
+      touching neighbours, use the deterministic derived solid (golden-angle HSL
+      over a stable id order), never a pattern, opacity, reorder or new marker
+      key, and assert it differs from every touched neighbour.
+    pin_to_rederive: >-
+      Re-derive exactly one existing assertion: `managedChartConversion.test.ts`
+      at the "fills every bar with its exact catalogue colour" check, where the
+      only consecutive duplicate is the tail pair `Entity 13` (slot 9) and the
+      literal `OTHERS` (slot 9), so `OTHERS` moves to catalogue slot 0. The
+      no-pattern, literal-OTHERS, trace-identity, sparse-catalogue and palette
+      approval pins pass unchanged and must stay green.
+    gates: >-
+      `tests_to_run` also runs `.\Makefile.ps1 fe-lint`; the two-file
+      `fe-test-fast` selection and `npm --prefix frontend run build` remain. No
+      Docker or Python is needed.
+    scope_fact: >-
+      `src/mkobi/dashboard_packages/` contains only `theiss`, so P14's "managed
+      Theiss V2 charts only" is the entire surface of this code: no package gate
+      and no export-snapshot field may be added for it.

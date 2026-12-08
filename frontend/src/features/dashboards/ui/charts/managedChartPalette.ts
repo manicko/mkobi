@@ -168,6 +168,111 @@ export function entitySeriesStyle(input: ManagedV2FigureInput, group: GroupIdent
   return seriesStyle(palette.brand, hash, Math.floor(hash / palette.brand.length))
 }
 
+/**
+ * The categories each rendered entity is present in, keyed by group id.
+ *
+ * A caller derives it from the chart's own rows (never from the declared
+ * category list, which may contain empty periods), so two entities are treated
+ * as physically touching only where both actually draw a segment.
+ */
+export type EntityPresence = ReadonlyMap<string, ReadonlySet<string>>
+
+/** The golden-angle hue step the overflow fallback walks to stay distinct. */
+const OVERFLOW_HUE_STEP = 137.508
+
+/**
+ * A deterministic solid fill for an entity whose ten catalogue slots are all
+ * held by earlier touching neighbours (register row `P14`).
+ *
+ * The hue starts from the identity's own stable hash and steps by the golden
+ * angle until it clears every colour already drawn next to it, so it is a pure
+ * function of the identity and that period's neighbours. It is a CSS `hsl(...)`
+ * value, i.e. never one of the catalogue hexes or `palette.others`.
+ */
+function overflowSeriesStyle(key: string, blocked: ReadonlySet<string>): SeriesStyle {
+  let hue = (stableHash(key) % 3600) / 10
+  for (let attempt = 0; attempt < 360; attempt += 1) {
+    const color = `hsl(${hue.toFixed(3)} 65% 50%)`
+    if (!blocked.has(color)) return { color, pattern: '', symbol: 'circle' }
+    hue = (hue + OVERFLOW_HUE_STEP) % 360
+  }
+  // A finite neighbour set cannot hold all 360 hues, so this is unreachable.
+  return { color: `hsl(${hue.toFixed(3)} 65% 50%)`, pattern: '', symbol: 'circle' }
+}
+
+/** The colour an entity draws: its hash slot unless an earlier touching neighbour holds it. */
+function resolvedEntitySeriesStyle(
+  input: ManagedV2FigureInput,
+  palette: ChartPalette,
+  group: GroupIdentity,
+  predecessors: ReadonlySet<string>,
+  assigned: ReadonlyMap<string, SeriesStyle>,
+): SeriesStyle {
+  const key = `${input.dimensionMode}:${group.kind}:${group.id}`
+  const hash = stableHash(key)
+  const variant = Math.floor(hash / palette.brand.length)
+  const blocked = new Set<string>()
+  for (const id of predecessors) {
+    const style = assigned.get(id)
+    if (style) blocked.add(style.color)
+  }
+  const baseSlot = hash % palette.brand.length
+  for (let offset = 0; offset < palette.brand.length; offset += 1) {
+    const slot = (baseSlot + offset) % palette.brand.length
+    if (!blocked.has(palette.brand[slot])) return seriesStyle(palette.brand, slot, variant)
+  }
+  return overflowSeriesStyle(key, blocked)
+}
+
+/**
+ * Assign every rendered entity a solid colour that differs from each entity it
+ * physically touches, in server order (register row `P14`).
+ *
+ * Walking the list and letting an entity keep its hash slot unless an EARLIER
+ * entity that touches it in some period already holds that colour is
+ * prefix-stable: the same result truncated to its first N groups keeps the
+ * screen's fills for those N, so the bounded PDF population matches the screen.
+ * `palette.others` stays reserved for `kind: 'others'`; a literal brand named
+ * `OTHERS` remains a normal brand and blocks/duplicates like any other. When all
+ * ten catalogue slots are held by earlier touching neighbours the entity takes a
+ * deterministic derived solid, never a pattern, opacity, reorder or new marker
+ * key. The result is a pure function of the input palette, dimension mode, the
+ * ordered groups and their presence; it reads no viewport, typography, clock,
+ * storage or locale, and it neither reorders groups nor changes any value.
+ *
+ * Colours are stable WITHIN one result set, not across filter or rank changes:
+ * removing an entity can free a slot for a later one, which is the trade-off
+ * `P14` records against the old identity-only hash.
+ */
+export function assignEntitySeriesStyles(
+  input: ManagedV2FigureInput,
+  groups: readonly GroupIdentity[],
+  presence: EntityPresence,
+): Map<string, SeriesStyle> {
+  const palette = CHART_PALETTES[resolveManagedChartPalette(input.paletteId)]
+  const assigned = new Map<string, SeriesStyle>()
+  // The most recent entity seen in each category is the predecessor of the next
+  // one, so a stack is a path: an entity has at most one earlier neighbour per
+  // period, and only those can block it.
+  const lastPresentByCategory = new Map<string, string>()
+  for (const group of groups) {
+    const categories = presence.get(group.id)
+    const predecessors = new Set<string>()
+    if (categories) {
+      for (const category of categories) {
+        const previous = lastPresentByCategory.get(category)
+        if (previous !== undefined) predecessors.add(previous)
+      }
+    }
+    const style = group.kind === 'others'
+      ? { color: palette.others, pattern: '' as PatternShape, symbol: 'circle' }
+      : resolvedEntitySeriesStyle(input, palette, group, predecessors, assigned)
+    assigned.set(group.id, style)
+    if (categories) for (const category of categories) lastPresentByCategory.set(category, group.id)
+  }
+  return assigned
+}
+
 export function yearSeriesStyle(paletteId: ChartPaletteId, year: number): SeriesStyle {
   const palette = CHART_PALETTES[resolveManagedChartPalette(paletteId)]
   return seriesStyle(palette.years, year, Math.floor(year / palette.years.length))

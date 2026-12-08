@@ -29,9 +29,9 @@ import {
   DEFAULT_PAIR_SLOT_WIDTH_PX, pairFramesFor, pairMemberRailText, type PairFrameChartSource,
 } from '../managed/managedDashboardPairFrames'
 import {
-  CHART_PALETTES, CHART_PALETTE_STORAGE_KEY, entitySeriesStyle,
+  CHART_PALETTES, CHART_PALETTE_IDS, CHART_PALETTE_STORAGE_KEY, assignEntitySeriesStyles, entitySeriesStyle,
   readManagedChartPalette, saveManagedChartPalette, segmentSeriesStyle, yearSeriesStyle,
-  type ManagedV2FigureInput,
+  type EntityPresence, type ManagedV2FigureInput,
 } from './managedChartPalette'
 import { MANAGED_PDF_FIGURE_TYPE, MANAGED_SCREEN_FIGURE_TYPE, type ManagedFigureTypography } from './managedChartFigureType'
 import { averageRailBandPx, groupRowPitch, horizontalLegendBand } from './managedChartV2Figure'
@@ -693,9 +693,14 @@ describe('solid V2 bar fills', () => {
       const palette = CHART_PALETTES[paletteId]
       const colour = (group: GroupIdentity): string => entitySeriesStyle({ ...v2, paletteId }, group).color
       const traces = bars(convertManagedChart(chart(), fixture, { ...v2, paletteId }))
-      // Identities are server order, unchanged; each trace keeps its slot colour.
+      // Identities are server order, unchanged; each trace keeps its slot colour
+      // except the tail literal OTHERS brand: it hashes to slot 9 like its
+      // predecessor Entity 13, so the P14 walk re-slots it to catalogue slot 0.
+      const expected = fixture.groups.map((group) => (
+        group.id === BRAND_OTHERS.id ? palette.brand[0] : colour(group)
+      ))
       expect(traces.map((trace) => trace.name)).toEqual(fixture.groups.map((group) => group.label))
-      expect(traces.map((trace) => trace.marker.color)).toEqual(fixture.groups.map((group) => colour(group)))
+      expect(traces.map((trace) => trace.marker.color)).toEqual(expected)
       // Every fill is an opaque catalogue value; a literal OTHERS brand takes its
       // own hash slot, never the reserved neutral pool grey.
       const allowed = new Set(palette.brand)
@@ -749,6 +754,187 @@ describe('solid V2 bar fills', () => {
       .toEqual([yearSeriesStyle('D', 2023).color, yearSeriesStyle('D', 2024).color])
   })
 })
+
+type PaletteId = (typeof CHART_PALETTE_IDS)[number]
+
+/**
+ * The neighbour-aware, prefix-stable assignment recorded as register row `P14`.
+ *
+ * The fixture is the real reported scope from task 311 §3.2: thirteen brands in
+ * server order and the years each actually draws. `TISWELL` and `ЛЕСНОЙ БАЛЬЗАМ`
+ * both hash to brand slot 8 and are physically adjacent in 2026 — the collision
+ * this task fixes — while `BIOREPAIR`/`COLGATE` collide in 2024.
+ */
+describe('neighbouring entity series colours (P14)', () => {
+  function brand(name: string): GroupIdentity {
+    return { kind: 'brand', value: name, id: brandGroupId(name), label: name }
+  }
+
+  const scopeEntries: Array<{ group: GroupIdentity; years: number[] }> = [
+    { group: brand('TISWELL'), years: [2026] },
+    { group: brand('ЛЕСНОЙ БАЛЬЗАМ'), years: [2025, 2026] },
+    { group: brand('PRESIDENT'), years: [2024, 2025, 2026] },
+    { group: brand('SPLAT'), years: [2024, 2025] },
+    { group: brand('АСЕПТА'), years: [2024] },
+    { group: brand('R.O.C.S.'), years: [2024, 2025, 2026] },
+    { group: brand('REVYLINE'), years: [2024, 2025, 2026] },
+    { group: brand('BIOREPAIR'), years: [2024, 2025] },
+    { group: brand('COLGATE'), years: [2024] },
+    { group: brand('BIOMED'), years: [2025] },
+    { group: brand('INFANETIM TECHNOLOGY'), years: [2026] },
+    { group: brand('LEVRANA'), years: [2024] },
+    { group: brand('ЭВАЛАР'), years: [2026] },
+  ]
+  const scopeGroups = scopeEntries.map((entry) => entry.group)
+
+  function rowsFor(entries: ReadonlyArray<{ group: GroupIdentity; years: number[] }>): TypedRow[] {
+    return entries.flatMap((entry, groupIndex) => entry.years.map((year, offset) => (
+      row({ year, group: entry.group.id }, { value: known(groupIndex + 1 + offset) })
+    )))
+  }
+
+  function scopeFixture(): ChartResult {
+    return result({ groups: scopeGroups, rows: rowsFor(scopeEntries) })
+  }
+
+  function pooledFixture(): ChartResult {
+    const named = scopeEntries.slice(0, 4)
+    const pooled = [2024, 2025, 2026].map((year) => row({ year, group: POOLED.id }, { value: known(3) }))
+    return result({ groups: [...named.map((entry) => entry.group), POOLED], rows: [...rowsFor(named), ...pooled] })
+  }
+
+  type Bar = { name: string; type: string; marker: { color: string } }
+
+  function paletteInput(paletteId: PaletteId): ManagedV2FigureInput {
+    return { ...v2, paletteId }
+  }
+
+  function barTraces(fixture: ChartResult, paletteId: PaletteId): Bar[] {
+    return convertManagedChart(chart(), fixture, paletteInput(paletteId)).data
+      .filter((trace) => trace.type === 'bar') as Bar[]
+  }
+
+  function colourByName(fixture: ChartResult, paletteId: PaletteId): Map<string, string> {
+    return new Map(barTraces(fixture, paletteId).map((trace) => [trace.name, trace.marker.color]))
+  }
+
+  it('separates the reported pair in every palette and both legend variants', () => {
+    for (const paletteId of CHART_PALETTE_IDS) {
+      const full = colourByName(scopeFixture(), paletteId)
+      expect(full.get('TISWELL')).not.toBe(full.get('ЛЕСНОЙ БАЛЬЗАМ'))
+      const pooled = colourByName(pooledFixture(), paletteId)
+      expect(pooled.get('TISWELL')).not.toBe(pooled.get('ЛЕСНОЙ БАЛЬЗАМ'))
+      expect(pooled.get('Others')).toBe(CHART_PALETTES[paletteId].others)
+    }
+  })
+
+  it('gives every touching pair a distinct fill and keeps the swatch equal to the fill', () => {
+    for (const paletteId of CHART_PALETTE_IDS) {
+      const fixture = scopeFixture()
+      const traces = barTraces(fixture, paletteId)
+      // A legend swatch is drawn from the trace marker, so the only marker key is
+      // `color`: no pattern, no opacity, no glyph.
+      for (const trace of traces) expect(Object.keys(trace.marker)).toEqual(['color'])
+      const colours = colourByName(fixture, paletteId)
+      for (const year of [2024, 2025, 2026]) {
+        const present = scopeEntries
+          .filter((entry) => entry.years.includes(year))
+          .map((entry) => colours.get(entry.group.label)!)
+        for (let index = 1; index < present.length; index += 1) {
+          expect(present[index]).not.toBe(present[index - 1])
+        }
+      }
+    }
+  })
+
+  it('keeps the screen fills for the PDF-truncated prefix and under the PDF typography', () => {
+    for (const paletteId of CHART_PALETTE_IDS) {
+      const fixture = scopeFixture()
+      const full = colourByName(fixture, paletteId)
+      const prefixEntries = scopeEntries.slice(0, 4)
+      const prefix = result({ groups: prefixEntries.map((entry) => entry.group), rows: rowsFor(prefixEntries) })
+      for (const [name, colour] of colourByName(prefix, paletteId)) expect(colour).toBe(full.get(name))
+      const screen = convertManagedChartPresentation(chart(), fixture, paletteInput(paletteId)).figure
+      const pdf = convertManagedChartPresentation(chart(), fixture, paletteInput(paletteId), MANAGED_PDF_FIGURE_TYPE).figure
+      const fills = (figure: typeof screen) => figure.data
+        .filter((trace) => trace.type === 'bar').map((trace) => (trace as Bar).marker.color)
+      expect(fills(pdf)).toEqual(fills(screen))
+    }
+  })
+
+  it('treats an absent intervening series as no adjacency', () => {
+    // TISWELL and ЛЕСНОЙ БАЛЬЗАМ share slot 8. PRESIDENT is listed between them
+    // but draws nothing in 2024, so the two that stay are the touching pair.
+    const first = brand('TISWELL')
+    const middle = brand('PRESIDENT')
+    const second = brand('ЛЕСНОЙ БАЛЬЗАМ')
+    const groups = [first, middle, second]
+    const fixture = result({
+      groups,
+      rows: [row({ year: 2024, group: first.id }, { value: known(1) }), row({ year: 2024, group: second.id }, { value: known(2) })],
+    })
+    const presence: EntityPresence = new Map([[first.id, new Set(['2024'])], [second.id, new Set(['2024'])]])
+    for (const paletteId of CHART_PALETTE_IDS) {
+      const styles = assignEntitySeriesStyles(paletteInput(paletteId), groups, presence)
+      expect(styles.get(first.id)!.color).not.toBe(styles.get(second.id)!.color)
+      const colours = colourByName(fixture, paletteId)
+      expect(colours.get(first.label)).not.toBe(colours.get(second.label))
+    }
+  })
+
+  it('falls back to a deterministic derived solid that clears every touched neighbour', () => {
+    // Ten partners cover all ten catalogue slots, one per week, ahead of a target
+    // present in every week: every catalogue slot is held by an earlier touching
+    // neighbour, so the target must use the overflow colour.
+    const partnerIds = ['e0', 'e1', 'e2', 'e3', 'e4', 'e5', 'e6', 'e7', 'e11', 'e10', 'e13']
+    const partners = partnerIds.map((id): GroupIdentity => ({ kind: 'brand', id: `brand:${id}`, value: id, label: id }))
+    const target: GroupIdentity = { kind: 'brand', id: 'brand:target', value: 'target', label: 'Target' }
+    const rows: TypedRow[] = partners.map((partner, index) => (
+      row({ iso_year: 2026, iso_week: index + 1, group: partner.id }, { value: known(index + 1) })
+    ))
+    for (let week = 1; week <= partnerIds.length; week += 1) {
+      rows.push(row({ iso_year: 2026, iso_week: week, group: target.id }, { value: known(1) }))
+    }
+    const fixture = result({ groups: [...partners, target], rows })
+    const weekly = chart({ period: 'iso_week_previous_year' })
+    for (const paletteId of CHART_PALETTE_IDS) {
+      const traces = convertManagedChart(weekly, fixture, paletteInput(paletteId)).data
+        .filter((trace) => trace.type === 'bar') as Bar[]
+      const byName = new Map(traces.map((trace) => [trace.name, trace.marker.color]))
+      const targetColor = byName.get('Target')!
+      expect(targetColor).toMatch(/^hsl\(/)
+      expect(CHART_PALETTES[paletteId].brand).not.toContain(targetColor)
+      expect(targetColor).not.toBe(CHART_PALETTES[paletteId].others)
+      for (const partner of partners) expect(targetColor).not.toBe(byName.get(partner.label))
+      expect(Object.keys(traces.find((trace) => trace.name === 'Target')!.marker)).toEqual(['color'])
+    }
+  })
+
+  it('is a pure function of palette, dimension mode, groups and presence', () => {
+    const fixture = scopeFixture()
+    const presence = new Map<string, Set<string>>()
+    for (const entry of fixture.rows) {
+      const group = String(entry.key.group)
+      const category = String(entry.key.year)
+      const bucket = presence.get(group)
+      if (bucket) bucket.add(category)
+      else presence.set(group, new Set([category]))
+    }
+    const views: ManagedV2FigureInput[] = [
+      { ...v2, paletteId: 'E' },
+      { ...v2, paletteId: 'E', viewport: { width: 390, sizing: 'content' } },
+      { ...v2, paletteId: 'E', viewport: { width: 1838, sizing: 'fixed', height: 420 } },
+    ]
+    const base = assignEntitySeriesStyles(views[0], scopeGroups, presence)
+    for (const input of views) {
+      const styles = assignEntitySeriesStyles(input, scopeGroups, presence)
+      for (const group of scopeGroups) expect(styles.get(group.id)).toEqual(base.get(group.id))
+    }
+    // A repeated identical call returns the same map: no clock, storage or locale.
+    expect(assignEntitySeriesStyles(views[0], scopeGroups, presence)).toEqual(base)
+  })
+})
+
 describe('marked sparse chart figures', () => {
   it('renders only the supplied annual observations for a large sparse group catalogue', () => {
     const groups = Array.from({ length: 800 }, (_, index): GroupIdentity => ({
