@@ -1,4 +1,4 @@
-"""Native independent-process namespace exclusion on Windows and Linux."""
+"""Native process exclusion, mutex lifetime and lock retirement races."""
 
 import asyncio
 import subprocess
@@ -6,13 +6,15 @@ import sys
 import sysconfig
 import threading
 import time
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from uuid import uuid4
 
 import pytest
 
 from mkobi.models.enums import ErrorCode
-from mkobi.utils.batch_staging import BatchStaging
+from mkobi.utils.batch_staging import BatchStaging, LockProof, LockRetirement
 from mkobi.utils.exceptions import AppException
 
 
@@ -172,3 +174,103 @@ def test_cleanup_refuses_symlink_and_preserves_target(tmp_path):
         with pytest.raises(AppException):
             staging.cleanup_pass(100, 1)
     assert target.read_text() == "keep" and link.is_symlink()
+
+
+# --- Per-batch mutex lifetime and the retirement-versus-opener race ---------
+
+
+def lock_identity(path: Path) -> tuple[int, int] | None:
+    """Identity and size of one lock file, or ``None`` while it does not exist."""
+    return (path.stat().st_ino, path.stat().st_size) if path.exists() else None
+
+
+def owned_state(staging: BatchStaging) -> dict[str, object]:
+    """Every artefact one batch owns: its namespace bytes and both lock files."""
+    files = {
+        path.relative_to(staging.root).as_posix(): path.read_bytes()
+        for path in staging.root.rglob("*")
+        if path.is_file()
+    }
+    return {
+        "files": files,
+        "mutex": lock_identity(staging.lock_path),
+        "stripe": lock_identity(staging.locator_path),
+    }
+
+
+@contextmanager
+def held_by_a_writer(staging: BatchStaging) -> Iterator[None]:
+    """Hold one batch mutex from a separate writer thread until the block ends."""
+    entered, release = threading.Event(), threading.Event()
+    outcomes: list[bool] = []
+
+    def hold() -> None:
+        with staging.namespace_lock() as acquired:
+            outcomes.append(acquired)
+            entered.set()
+            release.wait(15)
+
+    thread = threading.Thread(target=hold)
+    thread.start()
+    try:
+        assert entered.wait(15), "the writer never acquired the batch mutex"
+        assert outcomes == [True], "the writer must own a fresh batch mutex"
+        yield
+    finally:
+        release.set()
+        thread.join(15)
+    assert outcomes == [True], "the writer's acquisition outcome must not change"
+
+
+def test_writer_owns_the_mutex_lifetime_and_cleanup_never_unlinks_it(tmp_path):
+    """The writer creates, holds and closes the mutex; cleanup leaves it while held."""
+    staging = BatchStaging(tmp_path, uuid4())
+    staging.create_parent("originals/held.csv").write_text("owned")
+    # The mutex is a writer artefact: neither the helper nor cleanup pre-makes it.
+    assert not staging.lock_path.exists() and not staging.locator_path.exists()
+    with held_by_a_writer(staging):
+        mutex = staging.lock_path
+        assert mutex.stat().st_size == 1
+        identity = lock_identity(mutex)
+        stripe_identity = lock_identity(staging.locator_path)
+        # A second writer cannot enter, and retirement loses to the holder.
+        with staging.namespace_lock() as acquired:
+            assert not acquired
+        assert staging.retire_lock(lambda: LockProof.ELIGIBLE) is LockRetirement.BUSY
+        assert lock_identity(mutex) == identity
+        # Namespace cleanup only ever visits the batch root, so a complete pass
+        # beside the mutex leaves the held mutex and the permanent stripe alone.
+        assert staging.cleanup_pass(100, 5)
+        assert not staging.root.exists()
+        assert lock_identity(mutex) == identity
+        assert lock_identity(staging.locator_path) == stripe_identity
+    # The writer closed its descriptor on exit - Windows cannot unlink an open
+    # file - so only now can the retirement path reclaim the mutex name.
+    assert staging.retire_lock(lambda: LockProof.ELIGIBLE) is LockRetirement.RECLAIMED
+    assert not staging.lock_path.exists()
+    assert lock_identity(staging.locator_path) == stripe_identity
+
+
+def test_a_retirement_that_loses_the_race_leaves_the_batch_state_untouched(
+    tmp_path,
+):
+    """A retirement that loses changes no byte of the batch namespace or locks."""
+    staging = BatchStaging(tmp_path, uuid4())
+    staging.create_parent("originals/held.csv").write_text("owned")
+    staging.create_parent(
+        staging.generation_reference(1, uuid4(), "part.parquet")
+    ).write_text("generation")
+    with held_by_a_writer(staging):
+        before = owned_state(staging)
+        assert staging.retire_lock(lambda: LockProof.ELIGIBLE) is LockRetirement.BUSY
+        assert owned_state(staging) == before
+    # A proof that refuses retirement must leave a reclaimable mutex in place too.
+    retained = owned_state(staging)
+    assert staging.retire_lock(lambda: LockProof.RETAINED) is LockRetirement.RETAINED
+    assert owned_state(staging) == retained
+    # Retirement never creates the mutex it is asked to reclaim.
+    absent = BatchStaging(tmp_path, uuid4())
+    absent.create_parent("originals/kept.csv").write_text("owned")
+    kept = owned_state(absent)
+    assert absent.retire_lock(lambda: LockProof.ELIGIBLE) is LockRetirement.ABSENT
+    assert owned_state(absent) == kept
