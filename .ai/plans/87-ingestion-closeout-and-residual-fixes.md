@@ -9,6 +9,7 @@
 | Milestone PA-ING-05 | *Ingestion correctness and typed boundaries* · `track: pa-ing` · `review_by: 2026-12-22` |
 | Milestone PA-ING-06 | *Ingestion capacity, locks and residence* · `track: pa-ing` · `review_by: 2026-12-22` |
 | Unmilestoned work | 285 and 300 carry no `roadmap_milestone` by their own terms; they are delivered standalone |
+| Theiss wave | tasks 301–316 carry no `roadmap_milestone`; their dispatch plan is §9 |
 | Inputs (read, not restated) | `.ai/tmp/audit-{259,260,261,272,273,274,276,285,291,297,300,253}.md`, `.ai/tmp/audit-batch-deepseek-29.md`; `.ai/tasks/todo/<id>-*.yaml`; `.ai/plans/86-ingestion-artifacts-execution-plan.md` |
 | Authoring contract | [development-process.md › Plan authoring](../../docs/00-overview/development-process.md#plan-authoring) |
 
@@ -185,3 +186,83 @@ Lanes: **H** = `uv run --no-sync pytest <paths> -q` · **D** = the running test 
 4. 27 task files are moved unchanged to `done/<stem>_DONE.yaml`, one per commit; each commit subject names the task id and its milestone id; no `git add -A`, no history rewrite.
 5. `.\Makefile.ps1 roadmap-check` exits 0 at the final revision; `config-check --offline` is clean; generated artifacts are regenerated, not hand-edited.
 6. No milestone `status` was written by the batch; acceptance remains a validator/maintainer gate, and this plan does not accept either milestone.
+
+## 9. Theiss wave (tasks 301–316)
+
+**Scope.** Dashboard follow-ups from `.ai/problems/04_theiss_dashboard_followup_problems.md`. No task in the wave carries a `roadmap_milestone`; they are delivered standalone and their research gates decide whether the dependent implementation tasks run at all. Nothing here changes the ingestion batch in §1–§8.
+
+**Dependency graph.**
+
+```
+301 ──┬─> 306
+312 ──┘
+311 ──> 302 ──┬─> 310
+313 ──────────┘
+307 ──> 308
+```
+
+`303` gated `304`/`305`; that edge is dissolved by the withdrawal below. `305` also gated nothing else, so the wave has no orphaned dependent.
+
+**Dispatch order.** `301` → `303` → `307` → `311` → `312` → `313` → `302` → `306` → `308` → `310`. `301` depends on nothing and can start immediately. The five research tasks (303, 307, 311, 312, 313) are independent of one another and may overlap; each implementation waits on its named gate: 302 on 311's verdict, 306 on 301 landing plus 312's verdict, 308 on 307's verdict, 310 on 302 landing plus 313's verdict.
+
+**Serializations.** `301` before `306` (shared `ManagedDashboardView.tsx`). `302` before `310` (shared `managedChartV2Figure.ts` and `managedChartConversion.test.ts`). `307` owns the stack exclusively while its timing arms run and must not share the host with 311's browser work or any latency-sensitive measurement. If `308` and the ingestion wave's `297` both end up touching `package_batch.py` or `dashboard_query_repo.py`, order `308` behind `297`. `307` and `311` both scan the 3.42 M-row archive set; one shared `.ai/tmp` scan is permitted but is not a dependency.
+
+**Classification.**
+
+| Order | Task | Tier | Kind | Complexity | Risk |
+| --- | --- | --- | --- | --- | --- |
+| 1 | 301 | T0 | implementation | trivial | low |
+| 2 | 303 | T0 | research (verdict recorded) | medium-high | high |
+| 3 | 307 | T0 | research | large | high |
+| 4 | 311 | T0 | research | medium | medium |
+| 5 | 312 | T0 | research (awaits audit) | medium | medium |
+| 6 | 313 | T0 | research (awaits audit) | medium | medium |
+| 7 | 302 | T1 | implementation | medium | medium |
+| 8 | 306 | T1 | implementation | medium-high | high |
+| 9 | 308 | T1 | implementation | large | high |
+| 10 | 310 | T2 | implementation | medium | medium |
+
+### Withdrawn: 304 and 305
+
+Both task files are removed from `.ai/tasks/todo/` in this planning pass (working-tree deletions; an Implementor records them with `git rm` in the commit that also moves 303). Task 303's file is untouched here and is moved to `done/` by an Implementor.
+
+**Evidence.** `.ai/research/303-theiss-partial-metric-coverage.md` §8 returns `no-go`: the 248 is eligible G01 rows whose source `RtgPerSum` cell is blank, retained as null by the v2 contract and truthfully reported as unobserved. Every other layer conserves both counters (parse, member reduction, merge, persisted coverage, SQL census, API mapping, formatter), and the two tempting "fixes" — counting blanks as zeros, or shrinking the denominator — would fabricate data. The reporter's PDF expectation is a missing product rule, not a capacity defect.
+
+**Reopen conditions** (report §8.1). Reopen 303 → 304 only if one of these is produced:
+- **R1** the reported `published_revision` + applied request, and an oracle over the manifest showing those 248 rows carry a **non-blank** `RtgPerSum` (which would prove a parse or ingest loss);
+- **R2** an ingest manifest with overlapping uploads whose colliding keys explain a *denominator* loss — a distinct upsert-replacement finding that needs its own per-surviving-key oracle;
+- **R3** a product-owner decision that genuine source gaps must be presented differently on the web, or that the series/legend limit must reach the PDF; either becomes a new task, not a defect fix.
+
+Withdrawal releases the conditional `304 ↔ 308` shared-file edge and 306's `docs/07-frontend/pages.md` ordering edge to 304.
+
+### Per-task verification and evidence
+
+| Task | Verification | Required evidence |
+| --- | --- | --- |
+| 301 | `.\Makefile.ps1 fe-test-fast ManagedDashboardFilters.test.tsx ManagedDashboardView.test.tsx managedDashboardActions.test.tsx`; `npm --prefix frontend run build`; `npm --prefix frontend run lint` | DOM-order assertion placing the panel before the first filter at both declared widths (no capture, per the amended criterion); the `width: 100%` wrapper preserved; permission/blocked paths unchanged; V1 branch untouched |
+| 303 | `.\Makefile.ps1 test-select tests/dashboard_packages/test_dashboard_query_coverage.py -q` | the delivered report: layer-by-layer counts, the throwaway fixture reproducing the reported sentence, the archive oracle over the 35 files, the verdict, and R1–R3; wider selections (`test_theiss_preprocessing.py`, `test_theiss_numeric_input.py`, `test_batch_preparation.py`, `managedMetricCoverage.test.ts`, `ManagedChartCard.test.tsx`, `managedDashboardPdfPlan.test.ts`) if a parse or formatter claim is made |
+| 307 | `.\Makefile.ps1 test-select tests/dashboard_packages/test_theiss_preprocessing.py tests/dashboard_packages/test_dashboard_query_coverage.py -q` | report with the G01–G11 field/dimension inventory, the `[10,0]`/`[0,10]` counterexample, the import manifest, a current-payload oracle, a numeric threshold defined before measuring, ≥3 matched samples per arm and `EXPLAIN (ANALYZE, BUFFERS)` for the read candidates; scale caveat or all-35 import |
+| 311 | `.\Makefile.ps1 fe-test-fast managedChartConversion.test.ts ManagedChartRenderer.test.tsx` | figure-level diff of trace `marker.color`/`name`/order for the real identities (`ЛЕСНОЙ БАЛЬЗАМ` / `TISWELL`, palette E slot 8 `#477B96`, slot 8 holding 10 of 77 brands), all five palettes, full and pooled legend, consumer trace, and a `.ai/tmp` candidate simulation labelled as simulation |
+| 312 | `.\Makefile.ps1 fe-test-fast ManagedDashboardView.test.tsx ManagedDashboardFilters.test.tsx` | state-transition and request matrix naming the current expectation that pins deferred year application, the applied-scope path through structure request/response/export/retry, G11's fixed current ISO YTD independence, and the generation guards reused |
+| 313 | `.\Makefile.ps1 fe-test-fast managedWeeklyDisplayLabels.test.ts managedChartConversion.test.ts` | measured plot widths, tick angles and bounding extents for the wide, narrow and short fixtures; visible tick count plus overlap/clipping; true ISO Monday through week 53 and a timezone boundary; named export consumers and rerunnable width assumptions |
+| 302 | `.\Makefile.ps1 fe-test-fast managedChartConversion.test.ts ManagedChartRenderer.test.tsx`; `npm --prefix frontend run build` | distinguishable fills for the reported pair in palette E with full and pooled legend; a second category; the sparse adjacency fixture; all palettes; legend swatch equal to the trace; values, grouping, order, legend interaction and the prior-year line preserved; a rendered figure for the pair |
+| 306 | `.\Makefile.ps1 fe-test-fast ManagedDashboardView.test.tsx ManagedDashboardFilters.test.tsx`; `npm --prefix frontend run build` | request-count and request-scope assertions for an immediate year change, dirty main filters, Apply, Discard and a stale late response; no new market request; G11 keeps its fixed window; export matches the visible accepted selection |
+| 308 | `.\Makefile.ps1 test-select tests/dashboard_packages/test_theiss_preprocessing.py tests/dashboard_packages/test_dashboard_query_coverage.py -q` | 11-chart before/after oracle comparison on the 5–7-file fixture plus boundary inputs; APPEND, OVERWRITE, rollback, replay and mixed-revision behaviour; migration checks if the schema changed; measured benefit against 307's threshold |
+| 310 | `.\Makefile.ps1 fe-test-fast managedWeeklyDisplayLabels.test.ts managedChartConversion.test.ts ManagedChartRenderer.test.tsx`; `npm --prefix frontend run build` | rendered figure at the wide 130-week range with ≥65 readable, non-overlapping dates; every week on a short range; no page overflow at narrow widths; true ISO Monday incl. midweek starts and week 53; bars, hover values and prior-year points aligned; PNG/PDF clip check |
+
+### Recorded limitations (not blockers)
+
+- **307 has no current-payload oracle, no numeric threshold and no import manifest.** The only oracle in the tree is the historical fixture oracle (`tests/dashboard_packages/theiss_v2_value_oracle.py`), which explicitly refuses current UUID chart ids and the nested `ProfileScatter` payload; the `go` criterion's "source oracle" is therefore satisfied by an oracle authored in `.ai/tmp` for the current payload, with its independence and coverage stated. No threshold number exists anywhere, so the researcher defines one before measuring (for example: candidate read latency ≤ 50 % of the daily arm at equal scope, same host, ≥3 samples). No manifest artifact exists, so it is built from the archives actually used — per-file SHA-256 from `theiss_sizing_cli`'s versioned manifest — together with the batch manifest from the ingestion-batch API. Two further recorded facts: 5–7 archives are ≈500–700 k source rows, ≈15–20 % of the 3.42 M total, so the report either imports all 35 or declares the extrapolation; the archives are 100 k-row chunks with overlapping dates and a UTF-8 BOM, so any scanner must use Polars/`processing.encoding`, not `csv.DictReader`.
+- **311 has no screenshot and no served dashboard.** No capture of the reported dashboard exists in the repository and this worktree's dev stack is stopped with no data volume, so "rendered evidence" is the figure/palette output — trace `marker.color`/`name`/order for the real identities and palette — plus at most one render of a static harness; the original capture is dropped from the evidence. The candidate does not exist until 302, so it is simulated in `.ai/tmp` and labelled a simulation. `pattern`/`symbol` are dead for bars (`barTrace` writes only `marker.color`), so proposing them reverses the pinned solid-fill contract; `marketStack` is private and is read through `barTrace`.
+
+### Codex verifications outside this executor batch
+
+309 (verifies 308), 314 (verifies 302), 315 (verifies 306) and 316 (verifies 310) run under their own owner and are not dispatched here; 305 was withdrawn with 304. No gate in this section depends on them.
+
+### Wave definition of done
+
+1. 301 is amended before dispatch exactly as recorded in its task file (V2/`entityScopeV2` scope; jsdom DOM-order test at both widths in place of a capture), with its original fields preserved.
+2. 303 is moved unchanged to `done/` by an Implementor, and 304/305 are absent from `.ai/tasks/todo/`; the withdrawal, its evidence link and R1–R3 are recorded in this section only, not by editing 303.
+3. Each research deliverable is written, names its verdict, and states the recorded limitations above where they apply; a `no-go` withdraws its dependent implementation and verification tasks instead of dispatching them.
+4. Each implementation task is dispatched only after its research verdict and its own gate set is re-run at one recorded revision with command and exit status.
+5. No task or milestone status is written by this plan's authoring, and no source, test or doc file is edited here.

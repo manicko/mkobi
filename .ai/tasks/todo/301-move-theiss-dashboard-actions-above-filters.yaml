@@ -53,3 +53,25 @@ out_of_scope:
 tests_to_run:
   - '.\Makefile.ps1 fe-test-fast ManagedDashboardFilters.test.tsx ManagedDashboardView.test.tsx managedDashboardActions.test.tsx'
   - 'npm --prefix frontend run build'
+amendments:
+  - date: '2026-12-08'
+    attributed: 'Tech Lead, Theiss wave planning; evidence .ai/tmp/audit-301-303.md findings 301-F2 and 301-F5'
+    scope_correction: >-
+      The defect is scoped to the managed V2 filters branch: `ManagedDashboardFilters`
+      renders `headerExtra` after the grid and the Apply row only when
+      `entityScopeV2` is true, which is the live Theiss case. The V1 branch already
+      places `headerExtra` beside the "Filters" heading, before the grid, and must
+      not be restructured. Read "the shared filters" in the description and
+      `changes[0]` as "the V2 / `entityScopeV2` branch of the shared filters
+      component".
+    acceptance_correction: >-
+      Acceptance criterion 3 and its `acceptance_evidence` entry: replace "a
+      component capture at both widths" with a jsdom component test that asserts
+      the DOM order at both declared layout widths. No Playwright, Storybook or
+      `@vitest/browser` capture harness exists in `frontend/`, and jsdom supplies
+      no layout, so a real visual capture is not producible by this toolchain.
+    requirement_unchanged: >-
+      The ordering requirement is unchanged: at both widths the whole action row
+      (upload, reset, publication outcome, PDF action, palette) precedes the first
+      top filter inside the same panel, Apply and Discard still follow the filter
+      fields, and the row appears once in editor and viewer permission paths.
