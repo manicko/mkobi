@@ -153,13 +153,17 @@ count and the caller applies the value-only rule.
 
 Row identity on `aggregated_data` is the unique index `uq_aggregated_data_dashboard_graph_dims` over `(dashboard_id, graph_id, dims::text)`, so the canonical form of each dimension value must be **injective** — two logically distinct categories must never share one stored row.
 
-The rule (enforced in `data/storage/manager.py::_canonicalize_dim_scalar` at every write surface, and mirrored at the service layer in `services/aggregation_service.py::_coerce_dim_value`):
+The numeric and null arms are **one** rule, `utils/dimension_identity.py::render_dimension_scalar`, applied by `data/storage/manager.py::_canonicalize_dim_scalar` at every write surface and by the read path's filter predicate — so a filter value renders exactly as the identity that was stored (DP-205). The service layer (`services/aggregation_service.py::_coerce_dim_value`) deliberately keeps native scalars: the rule is applied once, at the storage boundary, where the rendered value and the `((dims)::text)` conflict target are provably identical.
 
 | Input | Stored form |
 | --- | --- |
 | `None` (missing) | JSON `null` |
 | non-finite `float` (`nan`, `inf`, `-inf`) | JSON `null` (`math.isfinite` guard) |
-| finite `int` / `float` / `bool` | `str(value)` |
+| `bool` | `"True"` / `"False"` (checked before `int`, so it never collides with `0`/`1`) |
+| `int` | the exact decimal spelling, lossless at every magnitude |
+| `float`, signed zero | `"0"` (`-0.0 == 0.0` is one numeric value) |
+| `float`, integral and `abs(value) <= 2**53` | the integer spelling, so a `Float64` `1.0` and an `Int64` `1` are one row |
+| `float`, otherwise | the shortest round-tripping `repr` (`"2.5"`, `"1e-07"`, `"1e+22"`) |
 | `date` / `datetime` | `isoformat()` (keeps the `T` separator) |
 | any other | `str(value)` |
 
@@ -167,6 +171,7 @@ Consequences:
 
 - JSON `null` (missing) and `""` (empty string) are **distinct** identities, so a missing-value group and an empty-string group are two rows.
 - A non-finite number is not a meaningful category and shares the `null` identity; it never renders to the text `"nan"` / `"inf"`, so it cannot collide with a literal text dimension. The `isfinite` guard is defense-in-depth for dimension columns the metric validator does not cover.
+- Above `2**53` an equal `int` and `float` deliberately diverge: the integer keeps every digit while the float renders as its `repr`, because `2**53 + 1` is not representable as a double. Rendering that float as an integer would invent a category the source never held.
 - The read path matches each identity with an explicit **null arm**: `->>` on JSON `null` yields SQL `NULL`, and `NULL = x` / `NULL IN (…)` never match, so each filter predicate is `or_(dims[key].astext <op> value, dims[key].astext.is_(None))`, added only when the filter selects the missing category (`None`). `extract_filter_values` skips `None` (it is not a selectable filter label and must not become the string `"None"`).
 
 **Migration:** The baseline revision `000000000000` creates `aggregated_data` and all six of its indexes; no later revision rewrites stored rows, so a fresh database from the head already carries the injective identity and there is no data migration to run. The historical rewrite that normalised existing rows belonged to the pre-consolidation chain and is **omitted** from the baseline; it was **lossy by necessity**: the pre-fix code destroyed the `None`/`""` and `NaN`/`"nan"` distinctions at write time, so a `""` that once came from a `None` is indistinguishable from a genuine empty string and cannot be recovered. That history is why a pre-consolidation volume is unsupported and is reset per SPEC row 3.48 (drop and recreate). See `docs/03-processing/processing-api.md` for the identity behaviour and the APPEND duplicate risk.

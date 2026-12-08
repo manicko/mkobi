@@ -1301,8 +1301,13 @@ class TestDimsCanonicalisation:
     ) -> None:
         """T6: the ``isfinite`` guard does not over-reach.
 
-        A finite float, an int, a bool and a plain string keep their existing
-        ``str()`` canonical forms (regression guard on the new float branch).
+        A finite float, an int, a bool and a plain string keep their canonical
+        spelling -- :func:`render_dimension_scalar` for the numeric scalars
+        (``2.5`` stays ``"2.5"``, ``5`` and ``True`` stay their own text) and
+        the write path's ``str()`` fallback for text -- so the guard only ever
+        maps a *non-finite* value onto the ``null`` identity. The expectation is
+        derived from the renderer, not written out here, so this stays a
+        regression guard on the shared rule rather than on a copy of it.
         """
         dashboard, graph = await self._make_graph(async_db_session, "dp103_finite")
 
@@ -1315,7 +1320,12 @@ class TestDimsCanonicalisation:
         )
 
         stored = await self._stored_dims(async_db_session, dashboard.id)
-        assert stored[0] == {"b": "True", "f": "2.5", "i": "5", "s": "x"}
+        assert stored[0] == {
+            "b": render_dimension_scalar(True),
+            "f": render_dimension_scalar(2.5),
+            "i": render_dimension_scalar(5),
+            "s": "x",
+        }
 
         result = await async_db_session.execute(
             text(
@@ -2003,7 +2013,10 @@ class TestDimensionWidthBudget:
             )
         ).mappings().one()
 
-        assert '"1e-07"' in stored["dims_text"]
+        # The stored spelling is the shared renderer's, so the bound is measured
+        # over that spelling rather than over a second, locally written one.
+        stored_spelling = render_dimension_scalar(1e-07)
+        assert f'"{stored_spelling}"' in stored["dims_text"]
         assert "0.0000001" not in stored["dims_text"]
         assert stored["bytes"] == len(_canonical_dims_text(dims).encode("utf-8"))
 

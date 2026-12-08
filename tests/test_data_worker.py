@@ -2,6 +2,7 @@
 import asyncio
 import os
 import threading
+from collections.abc import Callable
 from contextlib import ExitStack
 from datetime import datetime, timedelta, UTC
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -300,7 +301,9 @@ class _WorkUnitRecorder:
     the managed reconciler factory, so the loop never opens a database session
     or touches the filesystem and the counters record exactly what it
     dispatched. ``sweep_hook`` and ``sweep_error`` let a test model a long unit
-    or a unit that fails once.
+    or a unit that fails once; ``file_hook`` does the same for the filesystem
+    sweep, which runs on a worker thread and is therefore the only unit a test
+    can park independently of the event loop.
     """
 
     def __init__(self) -> None:
@@ -311,6 +314,7 @@ class _WorkUnitRecorder:
         self.managed_candidates = 0
         self.sweep_hook = None
         self.sweep_error = None
+        self.file_hook: Callable[[], None] | None = None
         self._stack = ExitStack()
 
     def _snapshot(self) -> tuple[int, int, int, int]:
@@ -330,6 +334,8 @@ class _WorkUnitRecorder:
         return 0
 
     def _file_sweep(self, max_age_hours=None):
+        if self.file_hook is not None:
+            self.file_hook()
         self.files += 1
         return CleanupResult()
 
@@ -1220,8 +1226,8 @@ class TestReconcilerLeaseRenewalThroughoutTick:
         would lapse; with it, every access still finds this replica's token and
         the lease is never observed expired. No filesystem sweep is involved:
         this is the renewal/ownership half of the acceptance criterion. The
-        sweep-inclusive variant is deferred to plan 11 PERF-205 (``D9``/``DF5``)
-        and recorded in the skipped test below.
+        sweep-inclusive variant is
+        :meth:`test_long_tick_including_the_filesystem_sweep_keeps_ownership`.
         """
         clock = _VirtualClock()
         client = _ExpiringRedis(clock)
@@ -1428,19 +1434,86 @@ class TestReconcilerLeaseRenewalThroughoutTick:
             finally:
                 await _stop_task(task)
 
-    @pytest.mark.skip(
-        reason=(
-            "Deferred by execution plan 86 D9/DF5 to plan 11 PERF-205: the legacy "
-            "filesystem sweep is synchronous on the event loop, so no renewal task "
-            "can run during it and a sweep-inclusive long-tick test would be vacuous "
-            "until the sweep is offloaded."
-        )
-    )
-    async def test_long_tick_including_the_filesystem_sweep_is_deferred(self):
-        """The sweep-inclusive long-tick acceptance belongs to plan 11 PERF-205."""
-        pytest.fail(
-            "The sweep-inclusive long-tick case is owned by plan 11 PERF-205."
-        )
+    async def test_long_tick_including_the_filesystem_sweep_keeps_ownership(self):
+        """A sweep-inclusive tick longer than the TTL never lets the lease lapse.
+
+        PERF-205, re-opening plan 03's deferred ``DF5``: B01 moved the blocking
+        filesystem sweep off the event loop, so a tick that includes it can now
+        be proven to renew. The sweep double parks its worker thread while the
+        virtual clock is driven to three lease TTLs, so the tick stays open for
+        the whole window. Renewal must run beside the parked thread - not after
+        it - and the lease must still be this replica's when the thread exits.
+
+        ``finished`` is the discriminator, and it is set from inside the worker
+        thread. Renewals and a zero ``expired_observed`` observed while it is
+        still clear prove renewal ran *during* the sweep. If the sweep ran
+        inline again, it would block the event loop (and therefore the clock
+        driver) until its own wait gave up, so ``finished`` would already be set
+        by the time the drive returned and the assertions below fail.
+        """
+        clock = _VirtualClock()
+        client = _ExpiringRedis(clock)
+        ttl_seconds = 90
+        lease = ReconcilerLease(client, ttl_seconds=ttl_seconds)
+        status = ReconcilerStatus()
+        recorder = _WorkUnitRecorder()
+        started = threading.Event()
+        release = threading.Event()
+        finished = threading.Event()
+
+        def parked_sweep() -> None:
+            started.set()
+            try:
+                assert release.wait(timeout=10), "the test never released the sweep"
+            finally:
+                finished.set()
+
+        recorder.file_hook = parked_sweep
+
+        with recorder:
+            task = asyncio.create_task(
+                start_stale_processing_cleanup_task(
+                    interval_seconds=1000,
+                    lease=lease,
+                    status=status,
+                    sleep=clock.sleep,
+                )
+            )
+            try:
+                assert await _run_until(started.is_set), (
+                    "the tick must reach its filesystem sweep"
+                )
+                # Only the renewal job is sleeping now, so every advance of the
+                # virtual clock is one renewal window beside the parked thread.
+                assert await _drive_clock_until(
+                    clock, lambda: clock.now >= 3 * ttl_seconds
+                ), "the virtual clock must advance past three lease TTLs"
+                assert not finished.is_set(), (
+                    "the sweep must still be parked in its worker thread"
+                )
+                assert client.renewals >= 5, (
+                    "renewal must run beside the blocked sweep, not after it"
+                )
+                assert client.expired_observed == 0, (
+                    "the lease must never be observed expired"
+                )
+                assert lease.is_holder
+                assert LEASE_KEY in client._data
+
+                release.set()
+                assert await _run_until(lambda: status.sweep_count >= 1), (
+                    "the tick must report success once the sweep exits"
+                )
+            finally:
+                release.set()
+                await _stop_task(task)
+
+        assert finished.is_set()
+        assert recorder.files == 1, "the tick awaits exactly one filesystem sweep"
+        assert status.last_success_at is not None
+        assert lease.is_holder, "the loop must not release its own lease"
+        assert LEASE_KEY in client._data
+        assert client.expired_observed == 0
 
     async def test_slow_file_sweep_does_not_block_the_event_loop(
         self, status, setup_test_database
