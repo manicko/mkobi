@@ -319,8 +319,11 @@ when the row's derived job is conclusively absent or terminal. That write is a d
 `queued → failed` edge, so it must not be "fixed" into one. A `pending` or `running`
 job, an unreachable broker and any other unverifiable delivery are left untouched. The
 sweep is disabled unless `UPLOAD__LEGACY_DELIVERY_COHORT_STARTED_AT` names a timezone-aware
-cutover, and it settles rows only — the accepted file is reclaimed by the age sweep. See
-[Temp File Cleanup](file-cleanup.md).
+cutover, and it settles rows only — the accepted file is reclaimed by the age sweep. The
+cutover is the instant the deterministic job identity was deployed, and the rows to
+inventory before naming it are listed in
+[Temp File Cleanup → Activating the cohort](file-cleanup.md#activating-the-cohort-the-operator-runbook).
+See [Temp File Cleanup](file-cleanup.md).
 
 | Status | Enum Value | Description |
 | ------ | ----------- | ----------- |

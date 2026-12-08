@@ -142,6 +142,65 @@ The file sweep used to be called once from `db/starter.py` during startup. It no
 is: it moved onto the existing lease-guarded periodic loop, so there is **one** loop and
 not two. See below.
 
+### Activating the cohort: the operator runbook
+
+`UPLOAD__LEGACY_DELIVERY_COHORT_STARTED_AT` is the setting that turns the settlement sweep
+on, and its value is not a date to choose: it is the **instant the deterministic job
+identity was deployed**, the release in which submission first used `legacy-upload-{task_id}`.
+Only a row created at or after that instant can be judged against the broker at all,
+because a row accepted before it was submitted under a random RQ id, and no derived id can
+fetch such a job. The value must carry an explicit timezone offset; an offset-less
+timestamp is refused at startup, because the candidate window compares it against a
+timezone-aware `started_at`.
+
+The window is `status = queued`, `started_at >= <cohort>` and
+`started_at < now - 300 s`, so both wrong directions fail silently:
+
+| Value | Consequence |
+| ----- | ----------- |
+| **Earlier** than that deployment instant | A pre-cutover row enters the window. Its live job carries a random id, the derived id fetches nothing, the broker answers `absent`, and the row is settled `FAILED` while the delivery is still live. The worker's conditional claim then loses and returns before any mutation, so the accepted upload's work is silently lost. |
+| **Later** than that deployment instant | Every pre-cutover `QUEUED` row is excluded by `started_at >= <cohort>`, and no age sweep covers `QUEUED` (the age sweeps reclaim `PROCESSING` and `UPLOADED` only), so an accepted upload whose delivery was lost before the cutover stays `QUEUED` for good. |
+
+Never "now", never the day the value is finally written: the sweep compares the value with
+the row's own `started_at`, so the deployment instant is the only value that separates rows
+the derived identity can describe from rows it cannot. The key is forwarded to the `app`
+service, which is where the reconciler runs, so changing it recreates that service — a
+process still running the old value keeps sweeping by the old window until it is recreated.
+
+**Inventory the pre-cutover rows before setting it.** These are the rows the sweep will
+never judge, whatever the broker holds for them:
+
+```sql
+-- status is the processing_status enum; 'queued' is ProcessingStatus.QUEUED
+SELECT id, dashboard_id, status, started_at
+FROM processing_logs
+WHERE status = 'queued'
+  AND (started_at IS NULL OR started_at < :cohort_started_at)
+ORDER BY started_at, id;
+```
+
+- The `started_at IS NULL` arm is deliberate: `started_at >= <cohort>` is never true for a
+  null, so such a row is outside the window exactly like a pre-cutover one. Every row the
+  accepting path writes carries a `started_at`; the arm exists so the query does not hide a
+  row the sweep cannot see.
+- Reconcile each row it returns against its own evidence — the durable `message`,
+  `finished_at`, and whether the dashboard has a later run covering the same upload — before
+  the cohort is enabled. No job id is stored, so the inventory is by `started_at`, not by the
+  broker: the identity is derived (`legacy-upload-{task_id}`) and never persisted.
+- The same rows are readable without SQL through the admin log listing,
+  `GET /api/v1/admin/logs/?status_filter=QUEUED`, which filters on `status` and a
+  day-granular `date_to`. Use the query above when the exact instant matters.
+
+**The four counters at `0` are not evidence that no stranded row exists.** `settled_count`,
+`terminal_count`, `busy_count` and `unsafe_count` read `0` in two very different states: an
+unset or empty cohort makes the sweep inert (it reads no row and opens no broker client),
+and a cohort set later than the deployment instant leaves every pre-cutover row outside the
+window the counters describe. Both report a clean `0` while a stranded `QUEUED` row sits in
+`processing_logs`. The counters are evidence about rows **inside** the window only. Check
+the inventory query above — it is the only evidence about the rows the cohort excludes — and
+after activation re-run the same query with `started_at >= :cohort_started_at` to see what
+the sweep still owns.
+
 ### The `*.csv*` glob is an age sweep, not a selector
 
 `cleanup_stale_temp_files` globs `*.csv*` over **both** the legacy flat upload temp
