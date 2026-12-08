@@ -1,21 +1,22 @@
-"""The audience predicate reaches the expression index under a generic plan.
+"""The audience and date predicates reach their expression indexes under a generic plan.
 
 A generic prepared plan keeps a bound JSON key a parameter, so ``dims ->> $1``
 does not match the ``(dims ->> 'audience')`` expression index and the audience is
 filtered from heap rows the dashboard/graph prefix already returned (measured:
 28.09 s bound versus 5.93 s with the trusted key as a literal; evidence
 ``.ai/tmp/codex-b07-3f8ae528/query-generic-*.json``). These PostgreSQL tests prove
-the two properties the fix relies on:
+the properties the two access paths rely on:
 
-* ``_audience_key`` renders the trusted key as a SQL literal and keeps the value
-  a bind parameter (so a generic plan sees ``dims ->> 'audience'``, not
-  ``dims ->> $1``); and
-* PostgreSQL matches that literal expression to the composite expression index
-  under ``plan_cache_mode = force_generic_plan``, putting the audience in the
-  **Index Cond** and not a heap ``Filter``. The matchability proof runs on an
+* ``_audience_key`` and ``_date_key`` render the trusted key as a SQL literal and
+  keep the value a bind parameter (so a generic plan sees ``dims ->> 'audience'``
+  and ``dims ->> 'date'``, not ``dims ->> $1``); and
+* PostgreSQL matches each literal expression to its composite expression index
+  under ``plan_cache_mode = force_generic_plan``, putting the predicate in the
+  **Index Cond** and not a heap ``Filter``. Each matchability proof runs on an
   isolated temporary table that carries only that index, so it is independent of
-  shared-test-database statistics. It is structural evidence only; Codex owns the
-  live acceptance on the real inventory.
+  shared-test-database statistics, and returns the same result set as the bound
+  control. It is structural evidence only; Codex owns the live acceptance on the
+  real inventory.
 """
 
 from __future__ import annotations
@@ -39,6 +40,10 @@ _INDEX = "idx_aggregated_data_dashboard_graph_audience"
 _EXPRESSION = "(dims ->> 'audience'"
 # The bare SQL for DDL; PostgreSQL normalizes it to ``(dims ->> 'audience'::text)``.
 _INDEX_EXPRESSION = "((dims ->> 'audience'))"
+_DATE_INDEX = "idx_aggregated_data_dashboard_graph_date"
+_DATE_EXPRESSION = "(dims ->> 'date'"
+_DATE_INDEX_EXPRESSION = "((dims ->> 'date'))"
+_DATE_MIN, _DATE_MAX = "2026-09-01", "2026-09-30"
 
 
 def _nodes(plan: Any) -> list[dict[str, Any]]:
@@ -114,6 +119,43 @@ def test_bound_key_control_is_not_the_index_expression() -> None:
     # ``dims ->> :…`` is a parameter, so it can never match ``(dims ->> 'audience')``.
     assert "dims ->> :" in rendered
     assert "dims ->> 'audience'" not in rendered
+
+
+def test_date_key_renders_a_sql_literal_and_binds_only_the_value() -> None:
+    """``_date_key`` renders the trusted key literally; the value stays bound."""
+    from sqlalchemy.dialects import postgresql
+
+    expression = DashboardQueryRepository._date_key()
+    two_month = " ".join(
+        str(
+            select(AggregatedData.id)
+            .where(expression >= "2026-08-01")
+            .compile(dialect=postgresql.dialect())
+        ).split()
+    )
+    one_month = " ".join(
+        str(
+            select(AggregatedData.id)
+            .where(expression >= "2026-09-01")
+            .compile(dialect=postgresql.dialect())
+        ).split()
+    )
+    # The key is the index expression; the two period values differ only by the
+    # bound parameter, never in the rendered predicate.
+    assert "dims ->> 'date' >= " in two_month
+    assert "2026-08-01" not in two_month and "2026-09-01" not in one_month
+    assert two_month.split(">= ")[0] == one_month.split(">= ")[0]
+
+
+def test_bound_date_key_control_is_not_the_index_expression() -> None:
+    """Control: the bound-key date bound is not the indexed expression."""
+    query = select(AggregatedData.id).where(
+        AggregatedData.dims["date"].astext >= "2026-09-01"
+    )
+    rendered = str(query.compile())
+    # ``dims ->> :…`` is a parameter, so it can never match ``(dims ->> 'date')``.
+    assert "dims ->> :" in rendered
+    assert "dims ->> 'date'" not in rendered
 
 
 def _count_raw_scan_arms(nodes: list[dict[str, Any]]) -> int:
@@ -322,3 +364,85 @@ async def test_generic_plan_indexes_the_audience_expression(
         nodes
     )
     assert any(node.get("Index Name") == _INDEX for node in nodes), _detail(nodes)
+
+
+async def test_generic_plan_indexes_the_date_expression(
+    async_session_maker: Any,
+) -> None:
+    """A generic plan matches the literal date key to the exact index expression.
+
+    The probe table carries only the composite date index, so the result is a pure
+    matchability proof: no production index competes and no statistics decide the
+    access path. The two period values stay bind parameters while the trusted key
+    is the literal, which is what ``row_conditions`` emits. The window holds
+    exactly one probe row, and the bound-key control — the pre-fix shape, which
+    matches no index expression — returns the same set, so the change moves the
+    access path and never the answer.
+    """
+    async with async_session_maker() as db:
+        raw = await db.connection()
+        connection = (await raw.get_raw_connection()).driver_connection
+        await connection.execute(
+            "CREATE TEMPORARY TABLE date_probe "
+            "(dashboard_id uuid NOT NULL, graph_id uuid NOT NULL, dims jsonb NOT NULL)"
+        )
+        await connection.execute(
+            f"CREATE INDEX {_DATE_INDEX} ON date_probe "
+            f"(dashboard_id, graph_id, {_DATE_INDEX_EXPRESSION})"
+        )
+        await connection.execute(
+            "INSERT INTO date_probe VALUES "
+            "('00000000-0000-0000-0000-000000000001', "
+            " '00000000-0000-0000-0000-000000000001', "
+            " jsonb_build_object('date', '2026-09-15'::text))"
+        )
+        # Every noise row is dated inside 2025, so the September 2026 window holds
+        # the single probe row above and the expected count is an independent number.
+        await connection.execute(
+            "INSERT INTO date_probe SELECT "
+            "'00000000-0000-0000-0000-000000000001', "
+            "'00000000-0000-0000-0000-000000000001', "
+            "jsonb_build_object('date', "
+            "to_char(date '2025-01-01' + (g % 365), 'YYYY-MM-DD')) "
+            "FROM generate_series(1, 4000) g"
+        )
+        await connection.execute("ANALYZE date_probe")
+        await connection.execute("SET plan_cache_mode = force_generic_plan")
+        await connection.execute("SET enable_seqscan = off")
+        # ``$n`` is meaningful only to PREPARE/EXECUTE; the EXECUTE arguments are the
+        # test's own constants, so the statement is rendered as text.
+        await connection.execute(
+            "PREPARE date_filter(text, text) AS SELECT count(*) FROM date_probe "
+            "WHERE dashboard_id = '00000000-0000-0000-0000-000000000001' "
+            "AND graph_id = '00000000-0000-0000-0000-000000000001' "
+            "AND dims ->> 'date' >= $1 AND dims ->> 'date' <= $2"
+        )
+        await connection.execute(
+            "PREPARE date_key_control(text, text, text, text) AS "
+            "SELECT count(*) FROM date_probe "
+            "WHERE dashboard_id = '00000000-0000-0000-0000-000000000001' "
+            "AND graph_id = '00000000-0000-0000-0000-000000000001' "
+            "AND dims ->> $1 >= $2 AND dims ->> $3 <= $4"
+        )
+        execute = f"EXECUTE date_filter('{_DATE_MIN}', '{_DATE_MAX}')"
+        control = (
+            f"EXECUTE date_key_control('date', '{_DATE_MIN}', 'date', '{_DATE_MAX}')"
+        )
+        matched = (await connection.fetch(execute))[0][0]
+        bound = (await connection.fetch(control))[0][0]
+        rows = await connection.fetch(f"EXPLAIN (FORMAT JSON) {execute}")
+        await connection.execute("DEALLOCATE date_filter")
+        await connection.execute("DEALLOCATE date_key_control")
+    payload = rows[0][0]
+    if isinstance(payload, (str, bytes, bytearray)):
+        payload = json.loads(payload)
+    plan = payload[0]["Plan"] if isinstance(payload, list) else payload["Plan"]
+    nodes = _nodes(plan)
+    # PostgreSQL renders the match as ``(dims ->> 'date'::text)``.
+    assert any(_DATE_EXPRESSION in condition for condition in _conditions(nodes)), (
+        _detail(nodes)
+    )
+    assert any(node.get("Index Name") == _DATE_INDEX for node in nodes), _detail(nodes)
+    # The same result set, whichever key shape the plan carries.
+    assert matched == 1, _detail(nodes)
+    assert bound == matched, _detail(nodes)

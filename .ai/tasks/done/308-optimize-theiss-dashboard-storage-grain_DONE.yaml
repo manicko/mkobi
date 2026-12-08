@@ -1,0 +1,159 @@
+id: '308'
+title: Implement the validated Theiss aggregate grain optimization
+executor: DeepSeek V4.1 Flash
+verification_owner: Codex
+type: implementation
+status: pending
+validate_gate: pending
+priority: high
+depends_on: ['307']
+unblocked:
+  date: '2026-12-08'
+  attributed: 'Tech lead; .ai/research/307-theiss-dashboard-storage-grain.md (go-with-changes)'
+  note: >-
+    The verdict carries a read-path candidate, not a grain change: one text index
+    on `(dims->>'date')` plus the implied ISO-text bounds beside each date
+    predicate in `DashboardQueryRepository.row_conditions`, including the
+    profile-year `[Y-01-01, Y-12-31]` text range. Measured on 7 of 35 archives:
+    -76% to -82% EXPLAIN (ANALYZE) execution time and zero heap disk reads on
+    period-clipped reads, with every full-span plan and block count identical; no
+    republish, no backfill, no product ruling. The 87% storage reduction from
+    month-split weekly rows is a product decision on the five named points (date
+    endpoints, partial-week comparison, coverage semantics, warning precision,
+    APPEND granularity) and is not authorised by 307. The parity gap is the
+    historical fixture oracle: there is no independent 11-chart value oracle for
+    a grain change, so every grain field and `prepare_batch` stay untouched and
+    parity rests on structural exactness plus the row-for-row 1e-6 check.
+    `managed_batch.max_aggregate_rows = 250,000` refuses the 7-file inventory, so
+    any verification run needs the widened deployment settings; the adopted
+    threshold and the 7-of-35 scale caveat are in the report.
+source_reference: .ai/problems/04_theiss_dashboard_followup_problems.md
+source_section: '5. Measure whether a coarser stored grain is sufficient'
+source_findings: [THEISS-05]
+description: >-
+  Schedule implementation only for a supported candidate with demonstrated
+  benefit from task 307. Preserve the current exact date/filter and
+  comparison contract unless the product owner explicitly approves a
+  change. With a no-go verdict, close this conditional follow-up without a
+  code change and attach the research evidence. This work is outside the
+  current roadmap milestones.
+  The research gate covers persisted grain, query compatibility, publication
+  recovery and performance evidence before any schema or lifecycle work.
+  Task 304 is withdrawn (plan 87 §9; .ai/research/303-theiss-partial-metric-coverage.md
+  §8), so no 304 shared-file edge exists. The remaining shared-file check is
+  with task 297's writer mechanisms: if 297 and this task both edit
+  package_batch.py or dashboard_query_repo.py, order the later writer behind
+  the earlier one before dispatch.
+files:
+  - path: .ai/research/307-theiss-dashboard-storage-grain.md
+  - path: alembic/versions
+  - path: src/mkobi/db/models/aggregated_data.py
+  - path: src/mkobi/db/repositories/dashboard_query_repo.py
+    targets:
+      - type: method
+        name: DashboardQueryRepository.row_conditions
+      - type: method
+        name: DashboardQueryRepository._date_key
+  - path: docs/09-database/indexes.md
+changes:
+  - >-
+    Carry forward the candidate and exact affected modules from the accepted
+    research before implementation. Use versioned migrations for schema
+    changes and a documented, reproducible republish or backfill path for
+    existing dashboards. Keep publication atomic and define rollback and
+    mixed-revision read behavior as part of the change.
+  - >-
+    Preserve the additive inputs needed for current metric and coverage
+    calculations. Rebuild filter vocabulary consistently and validate new
+    and existing dashboard revisions through the normal managed ingestion
+    and query paths. Update the Theiss specification and relevant operator
+    documentation for any adopted grain and recovery procedure.
+acceptance_criteria:
+  - >-
+    All 11 chart results, supported filters and coverage agree with the
+    accepted oracle on the 5–7 file fixture and targeted boundary inputs.
+    The exact date/filter and comparison behavior matches the accepted
+    contract, including partial weeks, zeros and missing values.
+  - >-
+    APPEND, OVERWRITE, rollback, replay and existing revisions meet the
+    migration plan and cannot expose mixed results or partial publication.
+    Migration checks pass if the schema changed.
+  - >-
+    Reproduce the accepted benefit against a matched baseline and report
+    actual row counts, relation/index size, publish timing and query
+    latency against the thresholds justified by task 307.
+acceptance_evidence:
+  - Attach fixture manifest and 11-chart before/after oracle comparison; include zero, missing and boundary-window cases.
+  - Attach APPEND/OVERWRITE, recovery and migration evidence if applicable, plus matched measurements and the measured threshold in task 307's report.
+out_of_scope:
+  - Coverage accounting remediation was scoped to task 304, which is withdrawn (plan 87 §9; .ai/research/303-theiss-partial-metric-coverage.md §8); no coverage change is in scope here. Task 297 owns shared writer mechanisms. Task 262 owns legacy graph preflight.
+tests_to_run:
+  - '.\Makefile.ps1 test-select tests/dashboard_packages/test_dashboard_query_generic_plan.py tests/dashboard_packages/test_dashboard_query_coverage.py tests/dashboard_packages/test_dashboard_query_calculations.py tests/dashboard_packages/test_dashboard_query_comparable_ytd.py tests/dashboard_packages/test_dashboard_query_structure.py tests/test_filter_values_consistency.py -q'
+  - '.\Makefile.ps1 test-select tests/dashboard_packages/test_aggregate_date_index_migration.py -q'
+  - '.\Makefile.ps1 migration-check'
+  - '.\Makefile.ps1 config-check --offline'
+amendments:
+  - date: '2026-12-08'
+    attributed: 'Tech lead; .ai/tmp/audit-308.md (F-01..F-07, D-1..D-4); .ai/research/307-theiss-dashboard-storage-grain.md §7.1, §8'
+    supersedes: >-
+      This amendment is authoritative over `description`, `changes`,
+      `acceptance_criteria`, `acceptance_evidence` and the `unblocked` note
+      wherever they still describe a grain migration, a republish or backfill, a
+      filter-vocabulary rebuild, mixed revisions, or an "accepted oracle". Task
+      308 is the 307 read-path candidate only; the five product decisions in
+      307 §9 stay out of scope.
+    scope: >-
+      One index, one predicate block and their documentation. No
+      `processing.json:base_grain`, no `prepare_batch`, no `charts.json` grain, no
+      writer, no `UPDATE` or backfill, no `published_revision` bump and no
+      republish; the two former `files:` targets are do-not-change boundaries.
+      The 87 % storage reduction from month-split weekly rows is withdrawn from
+      this card because it needs the product rulings of 307 §9.
+    migration: >-
+      One Alembic revision `000000000009_add_aggregate_date_index` (head is
+      `000000000008`; `000000000004` is reserved and unused) creating
+      `idx_aggregated_data_dashboard_graph_date` on
+      `aggregated_data (dashboard_id, graph_id, (dims->>'date'))`, reusing the
+      `000000000003` guard shape: in-transaction `CREATE INDEX IF NOT EXISTS`,
+      offline-mode emit, and a typed refusal on a populated table or an INVALID
+      index naming the out-of-band `CONCURRENTLY` step. Declare the same index in
+      `src/mkobi/db/models/aggregated_data.py` (mirroring the audience index),
+      because `.\Makefile.ps1 migration-check` compares `Base.metadata` with the
+      migrated schema and fails a revision-only change. Landing check: the index
+      set after upgrade equals HEAD's set plus exactly one member, downgrade
+      removes exactly that member, and `migration-check` is clean.
+    predicate: >-
+      In `DashboardQueryRepository.row_conditions`, add the implied ISO-text
+      bound beside each existing date predicate and the `[Y-01-01, Y-12-31]` text
+      range beside the `profile_year` `extract(year ...)` predicate; the existing
+      typed and extract predicates stay untouched. The date JSON key must be a
+      SQL literal: add `_date_key()` returning
+      `literal_column("dims ->> 'date'")` beside `_audience_key()`, and bind only
+      the value (`value.isoformat()`). A bound key (`dims ->> $1`) matches no
+      index in any plan; the repository already records the 28.09 s versus 5.93 s
+      cost of that trap for the audience key in
+      `tests/dashboard_packages/test_dashboard_query_generic_plan.py`. Keep
+      `date.min`/`date.max` as text no-ops and never interpolate a date into SQL.
+    iso_precondition: >-
+      The text bound is implied only for zero-padded ISO dates. A stored
+      `'2026-1-5'` passes the typed bound and fails the text bound, so the row
+      would silently disappear from every chart; `package_batch.py` writing
+      `date.isoformat()` is a write-path convention, not a constraint. Verify the
+      inventory (`SELECT count(*) FROM aggregated_data WHERE
+      dims->>'date' !~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'` must be 0 on the verified
+      data) and add a test that a deliberately malformed stored date still fails
+      explicitly as today. If a malformed value exists, exclude it with evidence
+      rather than shipping the bound silently.
+    parity_gate: >-
+      The gate is structural parity plus 1e-6, not the withdrawn "accepted
+      oracle": for each rewritten statement the candidate and the shipped
+      statement return the same row set with every value equal at 1e-6, and the
+      G04 whole-week window comparison is identical. The historical fixture
+      oracle (`theiss_v2_value_oracle.py`) refuses current payloads and is out of
+      scope; 307's `.ai/tmp/307/` corpus and plan dumps are the reproducible
+      measurement vehicle. Use 307 §8's adopted threshold: on a <=2-month clip,
+      zero shared-block disk reads and >=50 % lower median
+      `EXPLAIN (ANALYZE)` time; on every full-span scope, identical plan and
+      shared-block count; report index size and the widened
+      `managed_batch.max_aggregate_rows` value actually used (the 250 000 default
+      refuses the 7-file inventory; do not change the default).

@@ -22,15 +22,16 @@ related:
 This document lists all indexes defined across the 15 database tables (14
 application tables plus Alembic's own `alembic_version`). Most indexes are created
 in the single baseline migration (`alembic/versions/000000000000_initial_schema.py`);
-revisions `000000000002`, `000000000003` and `000000000007` add the remainder (see the
-[Model/chain index census](#modelchain-index-census)). Every index is
-declared in the ORM models under `src/mkobi/db/models/` so `alembic check` stays
-clean.
+revisions `000000000002`, `000000000003`, `000000000007` and `000000000009` add the
+remainder (see the [Model/chain index census](#modelchain-index-census)). Every
+index is declared in the ORM models under `src/mkobi/db/models/` so `alembic check`
+stays clean.
 
-**Total indexes:** 47 (measured on the migrated schema; see
+**Total indexes:** 48 (measured on the migrated schema; see
 [Model/chain index census](#modelchain-index-census)). The managed audience
-expression index added by revision `000000000003` is among them, as is the
-ingestion paging B-tree (`ix_ingestion_paging`) added by revision `000000000007`.
+expression index added by revision `000000000003` is among them, as are the
+ingestion paging B-tree (`ix_ingestion_paging`) added by revision `000000000007`
+and the managed ISO-date expression index added by revision `000000000009`.
 
 ---
 
@@ -205,6 +206,7 @@ The following indexes are also defined in the schema:
 | `idx_processing_logs_started_at`          | `processing_logs`    | B-tree    | `started_at`           | Satisfy the repository's unconditional `ORDER BY started_at DESC` |
 | `uq_aggregated_data_dashboard_graph_dims` | `aggregated_data`    | `UNIQUE`  | `dashboard_id`, `graph_id`, `((dims)::text)` | UPSERT conflict detection (expression index) |
 | `idx_aggregated_data_dashboard_graph_audience` | `aggregated_data` | B-tree | `dashboard_id`, `graph_id`, `((dims ->> 'audience'))` | Managed audience predicate access path (expression index) |
+| `idx_aggregated_data_dashboard_graph_date` | `aggregated_data` | B-tree | `dashboard_id`, `graph_id`, `((dims ->> 'date'))` | Managed period predicate access path (expression index) |
 | `uq_dashboard_filter_values`              | `dashboard_filter_values` | `UNIQUE` | `dashboard_id`, `filter_name`, `filter_value` | Idempotent filter value writes |
 | `idx_dashboard_filter_values_lookup`      | `dashboard_filter_values` | B-tree | `dashboard_id`, `filter_name` | Fast lookup of filter values by dashboard + name |
 | `ix_ingestion_recovery`                   | `ingestion_batches`  | B-tree    | `status`, `expires_at`, `lease_deadline` | Recovery eligibility sweep |
@@ -268,6 +270,33 @@ parameter. The operator path for a populated database (concurrent build and the
 invalid-index retry) is the section 5 procedure in
 [Migration Index-DDL Policy](./migration-index-policy.md).
 
+### `idx_aggregated_data_dashboard_graph_date`
+
+The managed period access path, created by revision `000000000009` (not the
+baseline). It is a B-tree over the dashboard/graph prefix and the text expression
+for the date dimension:
+
+```sql
+CREATE INDEX idx_aggregated_data_dashboard_graph_date
+ON aggregated_data (dashboard_id, graph_id, ((dims ->> 'date')));
+```
+
+The typed form `((dims ->> 'date')::date)` cannot be indexed: casting `text` to
+`date` is `STABLE` because it depends on `DateStyle`, and PostgreSQL refuses a
+non-`IMMUTABLE` index expression. The stored value is always `date.isoformat()`
+(`package_batch`), so text order is chronological order and a text range is the
+exact day range. `DashboardQueryRepository.row_conditions` therefore emits the
+implied ISO-text bound beside each typed date predicate and the
+`[Y-01-01, Y-12-31]` text range beside the profile-year predicate, with the
+trusted `date` key rendered as a SQL **literal** (`_date_key`) so the same
+expression matches under a generic prepared plan. The bounds are implied and
+cannot change a result; they only make the period sargable, which removes the
+per-query heap disk reads and cuts `EXPLAIN (ANALYZE)` time by 76–82 % on a
+period clipped to two months or less. A full-span read keeps its existing plan.
+The operator path for a populated database (concurrent build and the
+invalid-index retry) is the section 5 procedure in
+[Migration Index-DDL Policy](./migration-index-policy.md).
+
 ---
 
 ## Index Strategy Summary
@@ -293,13 +322,15 @@ stack (`.\Makefile.ps1 test-up`). The figures are the live ones, not the plan's.
 | Application tables              | 14 |
 | Foreign-key constraints         | 16 |
 | PostgreSQL ENUM types           | 9 |
-| Indexes (all, incl. primary keys) | 47 |
+| Indexes (all, incl. primary keys) | 48 |
 
 The table count includes the two `ingestion_batches` tables added by revision
 `000000000002` (14 application tables plus `alembic_version` is 15). The index
 total includes the managed audience expression index added by revision
-`000000000003` (`idx_aggregated_data_dashboard_graph_audience`), which raises
-`aggregated_data` to seven indexes, and the ingestion paging B-tree added by
+`000000000003` (`idx_aggregated_data_dashboard_graph_audience`) and the managed
+ISO-date expression index added by revision `000000000009`
+(`idx_aggregated_data_dashboard_graph_date`), which raise `aggregated_data` to
+eight indexes, and the ingestion paging B-tree added by
 revision `000000000007`. The `ingestion_batches` table now carries four B-trees
 (`ix_ingestion_recovery`, `ix_ingestion_dashboard`, `ix_ingestion_cleanup`,
 `ix_ingestion_paging`) plus its primary key and its unique `job_id` key.

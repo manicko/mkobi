@@ -314,7 +314,7 @@ surface as drift. The one index not declared by a model is
 application schema.
 
 The measured census — 15 base tables, 14 application tables, 16 foreign-key
-constraints, 9 PostgreSQL ENUM types, 47 indexes — is recorded in
+constraints, 9 PostgreSQL ENUM types, 48 indexes — is recorded in
 [Database Indexes](./indexes.md#modelchain-index-census).
 
 The drift assertion is still mandatory before every landing, not because it is

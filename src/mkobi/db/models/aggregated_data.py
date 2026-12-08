@@ -62,6 +62,19 @@ class AggregatedData(Base):
             "graph_id",
             text("(dims ->> 'audience'::text)"),
         ),
+        # Managed period access path: the trusted ``date`` key rendered as a SQL
+        # literal by ``DashboardQueryRepository._date_key`` matches this expression
+        # even under a generic prepared plan, so the implied ISO-text period bounds
+        # become an index condition. The stored date is ``date.isoformat()``, so a
+        # text range is the exact chronological range. Created by revision
+        # ``000000000009``; the typed cast ``(dims ->> 'date')::date`` is STABLE and
+        # therefore not indexable.
+        Index(
+            "idx_aggregated_data_dashboard_graph_date",
+            "dashboard_id",
+            "graph_id",
+            text("(dims ->> 'date'::text)"),
+        ),
         # Unique index for UPSERT support (JSONB requires cast to text for uniqueness)
         Index(
             "uq_aggregated_data_dashboard_graph_dims",

@@ -329,6 +329,23 @@ class DashboardQueryRepository:
         return literal_column(f"dims ->> '{_AUDIENCE}'")
 
     @staticmethod
+    def _date_key() -> Any:
+        """The trusted, server-derived date dimension as text.
+
+        The KEY is the module constant ``_DATE``, never a client value, so it is
+        rendered as a SQL literal and PostgreSQL can match the expression index
+        ``idx_aggregated_data_dashboard_graph_date`` on ``(dims ->> 'date')`` even
+        under a generic prepared plan. A bound key (``dims ->> $1``) matches no
+        index expression in any plan; the repository records that trap for the
+        audience key in ``test_dashboard_query_generic_plan.py`` (28.09 s bound
+        versus 5.93 s literal). The date VALUE stays a bind parameter.
+
+        The stored value is always ``date.isoformat()``, so this text ordering is
+        chronological ordering and a text range is the exact day range.
+        """
+        return literal_column(f"dims ->> '{_DATE}'")
+
+    @staticmethod
     def _segment_value(key: str) -> Any:
         """A typed numeric or text segment from the stored JSONB dimension."""
         if key not in _PROFILE_SEGMENT_KEYS:
@@ -364,6 +381,16 @@ class DashboardQueryRepository:
         canonical stored string compared against the typed date, so the
         comparison is inclusive and typed. YTD and marked structure scopes
         retain finite endpoints even at the Python date limits.
+
+        Each typed date predicate is accompanied by its **implied** ISO-text
+        bound on the same stored key, and the profile-year predicate by the
+        ``[Y-01-01, Y-12-31]`` text range. The bounds are implied because the
+        write path stores ``date.isoformat()``, so they cannot change the row
+        set; they are emitted because only a text range on the literal
+        ``dims ->> 'date'`` key is sargable against
+        ``idx_aggregated_data_dashboard_graph_date``. Both Python date limits
+        render as text no-ops (``0001-01-01`` / ``9999-12-31``), and no date is
+        ever interpolated into SQL.
         """
         conditions: list[Any] = [
             Model.dashboard_id == dashboard_id,
@@ -389,11 +416,19 @@ class DashboardQueryRepository:
         if scope.date_start is not None:
             start = self._bound_civil_date(scope.date_start, finite=finite_date_bounds)
             conditions.append(self._typed_date() >= start)
+            conditions.append(self._date_key() >= scope.date_start.isoformat())
         if scope.date_end is not None:
             end = self._bound_civil_date(scope.date_end, finite=finite_date_bounds)
             conditions.append(self._typed_date() <= end)
+            conditions.append(self._date_key() <= scope.date_end.isoformat())
         if scope.profile_year is not None:
             conditions.append(extract("year", self._typed_date()) == scope.profile_year)
+            conditions.append(
+                self._date_key() >= date(scope.profile_year, 1, 1).isoformat()
+            )
+            conditions.append(
+                self._date_key() <= date(scope.profile_year, 12, 31).isoformat()
+            )
         return conditions
 
     def _group_kind_column(self, scope: RowScope) -> Any:
