@@ -684,6 +684,89 @@ describe('host start availability', { timeout: SUITE_TIMEOUT_MS }, () => {
   })
 })
 
+// ---------------------------------------------------------------------------
+// A refused Start is stated, never discarded.
+//
+// Incident: an admission window that ran out refused the Start, and the dialog
+// silently kept the stale "admitting" snapshot with no way to read the accepted
+// batch's real (expired) state. These cases pin the dialog-level handoff only:
+// the refusal is shown, and exactly the budget refusal — and only with a known
+// batch id — hands the batch to the controller's existing read-only observer.
+// ---------------------------------------------------------------------------
+
+/** The refusal the controller returns once the admission window is spent. */
+function budgetRefusal(): ManagedBatchCommandResult {
+  return {
+    ok: false,
+    reason: 'budget',
+    failure: {
+      kind: 'timeout',
+      status: null,
+      message: 'The upload ran out of time; the accepted members can still be observed.',
+      cause: null,
+    },
+  }
+}
+
+describe('refused start', { timeout: SUITE_TIMEOUT_MS }, () => {
+  it('states the budget refusal and observes the accepted batch it left behind', async () => {
+    const user = userEvent.setup()
+    const { controller, calls, spies } = createControllerDouble(snapshot({
+      phase: 'draft',
+      batchId: 'batch-1',
+      draft: [draftMember(0, 'a.csv')],
+    }))
+    spies.start.mockResolvedValueOnce(budgetRefusal())
+    renderModal(controller)
+
+    await user.click(screen.getByRole('button', { name: /start the batch/i }))
+
+    expect(screen.getByTestId('managed-batch-start-failure').textContent).toContain(
+      'The upload ran out of time; the accepted members can still be observed.',
+    )
+    // The one known id the refusal left behind goes to the existing bounded,
+    // read-only observation loop.
+    expect(calls).toContain('observeKnownBatch')
+    expect(spies.start).toHaveBeenCalledTimes(1)
+  })
+
+  it('states the budget refusal without inventing a batch to observe', async () => {
+    const user = userEvent.setup()
+    const { controller, calls, spies } = createControllerDouble(snapshot({
+      phase: 'draft',
+      draft: [draftMember(0, 'a.csv')],
+    }))
+    spies.start.mockResolvedValueOnce(budgetRefusal())
+    renderModal(controller)
+
+    await user.click(screen.getByRole('button', { name: /start the batch/i }))
+
+    expect(screen.getByTestId('managed-batch-start-failure').textContent).toContain(
+      'The upload ran out of time',
+    )
+    // No accepted id is known, so there is nothing to read back.
+    expect(calls).not.toContain('observeKnownBatch')
+  })
+
+  it('states a neutral fallback and observes nothing for a non-budget refusal', async () => {
+    const user = userEvent.setup()
+    const { controller, calls, spies } = createControllerDouble(snapshot({
+      phase: 'draft',
+      batchId: 'batch-1',
+      draft: [draftMember(0, 'a.csv')],
+    }))
+    spies.start.mockResolvedValueOnce({ ok: false, reason: 'busy' })
+    renderModal(controller)
+
+    await user.click(screen.getByRole('button', { name: /start the batch/i }))
+
+    expect(screen.getByTestId('managed-batch-start-failure')).toHaveTextContent(
+      'The import could not start.',
+    )
+    expect(calls).not.toContain('observeKnownBatch')
+  })
+})
+
 describe('observable accessibility surface', { timeout: SUITE_TIMEOUT_MS }, () => {
   it('labels the dropzone, the inventory list and the progress region', () => {
     const { controller } = createControllerDouble(snapshot({

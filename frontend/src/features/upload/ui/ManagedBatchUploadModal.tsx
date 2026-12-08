@@ -14,6 +14,9 @@
  * - shows the batch's truthful transfer, worker and publication state through
  *   the 021 `BatchProgress` region as soon as the controller holds one, and
  *   offers Load/Cancel/Refresh there exactly while the controller permits them;
+ * - states a refused Start instead of discarding its outcome, and, when a spent
+ *   admission window refused it, hands the accepted batch id to the controller's
+ *   existing read-only observation so the region shows its real server state;
  * - hides rather than cancels: dismissing pauses observation with
  *   `setVisible(false)` and sends no server command, and reopening shows the
  *   same snapshot with no implicit write.
@@ -23,7 +26,7 @@
  * caller (Agent-First parity).
  */
 
-import { useCallback, useEffect, useId, useSyncExternalStore } from 'react'
+import { useCallback, useEffect, useId, useState, useSyncExternalStore } from 'react'
 import {
   Alert,
   Box,
@@ -103,6 +106,12 @@ const START_REASONS: Readonly<Record<ManagedBatchStartReason, string>> = Object.
   previous_import_unresolved: 'A previous import has no confirmed outcome. Check its status above before starting another.',
   preparing_for_confirmation: 'This import is waiting for your confirmation. Confirm or cancel it above before starting another.',
 })
+
+/**
+ * What the dialog says when a Start was refused and the refusal carries no
+ * message of its own. A refusal that does carry one states it verbatim.
+ */
+const START_FAILURE_FALLBACK = 'The import could not start.'
 
 /** READ-ONLY reasons: the dialog already shows the batch, so it says nothing. */
 const IMPORT_IN_PROGRESS: ReadonlySet<ManagedBatchStartReason> = new Set<ManagedBatchStartReason>([
@@ -209,6 +218,11 @@ export function ManagedBatchUploadModal({
   const getSnapshot = useCallback(() => controller.getSnapshot(), [controller])
   const snapshot = useSyncExternalStore(subscribe, getSnapshot, getSnapshot)
 
+  // The one sentence a refused Start left behind; `null` until a Start is
+  // refused. It is cleared by every new attempt, so it never outlives the one
+  // refusal it describes.
+  const [startFailure, setStartFailure] = useState<string | null>(null)
+
   // Observer only: neither announcement is a batch command, and hiding is
   // never a Cancel. One effect owns "this dialog is showing", re-announced when
   // `open` turns true (so a shell that stayed mounted while closed did not claim
@@ -269,7 +283,21 @@ export function ManagedBatchUploadModal({
   }, [controller])
 
   const startBatch = useCallback(() => {
-    void controller.start(rev)
+    setStartFailure(null)
+    void (async () => {
+      const result = await controller.start(rev)
+      if (result.ok) {
+        setStartFailure(null)
+        return
+      }
+      setStartFailure(result.failure?.message ?? START_FAILURE_FALLBACK)
+      // A spent admission window is the one refusal that leaves an accepted
+      // batch behind: the id is known, so the read-only observation loop can
+      // show its real server state. Every other refusal observed nothing.
+      if (result.reason === 'budget' && controller.getSnapshot().batchId !== null) {
+        void controller.observeKnownBatch(rev)
+      }
+    })()
   }, [controller, rev])
 
   return (
@@ -391,6 +419,16 @@ export function ManagedBatchUploadModal({
               </ListItem>
             ))}
           </List>
+        )}
+
+        {startFailure !== null && (
+          <Alert
+            severity="warning"
+            sx={{ mb: 2 }}
+            data-testid="managed-batch-start-failure"
+          >
+            {startFailure}
+          </Alert>
         )}
 
         {showProgress && (
