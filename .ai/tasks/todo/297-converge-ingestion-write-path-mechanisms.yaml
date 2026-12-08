@@ -1,0 +1,109 @@
+id: '297'
+title: Converge the ingestion write path on one row mechanism and one measure-key formula
+roadmap_milestone: PA-ING-05
+executor: DeepSeek V4.1 Flash
+verification_owner: Codex
+type: implementation
+status: pending
+validate_gate: pending
+priority: normal
+depends_on: []
+source_reference: .ai/plans/postaudit/ingestion-artifacts/05-data-pipeline-remediation-plan.md
+source_section: Step 5 — DP-205 identity and DP-212 append contract; write-path boundaries
+source_findings: [Q2-03, Q2-04, Q2-08]
+description: >-
+  Three mechanisms write aggregated_data and the declared state machine does not
+  mention the compare-and-set edge two of them use; the measure-key formula
+  f"{metric}_{agg}" is built in the aggregation service and again in the worker,
+  which reaches across the boundary into a private _resolve_metric_agg; and
+  _to_graph_read hand-builds GraphRead fields although GraphRead declares
+  from_attributes. None of these is a behaviour defect today, which is exactly why
+  the drift will reach a release before it is noticed.
+goals:
+  - The declared transition map and the shipped compare-and-set write agree in one place
+  - The measure-key formula exists once and no module imports a private resolver across a boundary
+  - The graph projection uses the model's declared attribute loading
+files:
+  - path: src/mkobi/models/enums.py
+    targets:
+      - type: method
+        name: ProcessingStatus.valid_transitions
+  - path: src/mkobi/models/graph.py
+    targets:
+      - type: class
+        name: GraphRead
+  - path: src/mkobi/services/aggregation_service.py
+    targets:
+      - type: function
+        name: _resolve_metric_agg
+      - type: method
+        name: AggregationService.aggregate_for_dashboard
+  - path: src/mkobi/workers/data_worker.py
+    targets:
+      - type: function
+        name: _store_aggregates
+      - type: function
+        name: _to_graph_read
+      - type: function
+        name: _measure_contract_detail
+  - path: src/mkobi/data/storage/manager.py
+    targets:
+      - type: method
+        name: StorageManager.save_aggregates
+  - path: docs/03-processing/processing-api.md
+changes:
+  - >-
+    Make the transition declaration the single place that describes the shipped
+    writes: state the deliberate compare-and-set QUEUED -> FAILED edge (a labelled
+    bypass, not a new state-machine step) beside the closed map, and have the
+    writers use the named declaration instead of an inline comment. Keep the
+    compare-and-set semantics and the conditional rowcount-1 check unchanged.
+  - >-
+    Publish one measure-key builder (metric plus the resolved aggregation name,
+    with the private-alias filter applied) from the module that owns the vocabulary
+    and use it in the service, the APPEND contract and the stored-record
+    projection. Promote the resolver to a public name or expose the builder, so no
+    module imports an underscore-prefixed function across a boundary.
+  - >-
+    Replace the hand-built GraphRead construction with the model's declared
+    attribute loading (from_attributes) or one equivalent projection helper; do not
+    keep a second field list that can silently fall behind the model.
+  - >-
+    Update the processing-api description of the status lifecycle and the stored
+    measure keys where it names the old arrangement.
+acceptance_criteria:
+  - >-
+    The compare-and-set QUEUED -> FAILED write is declared exactly once, is marked
+    as the deliberate bypass it is, and every writer refers to that declaration;
+    no undeclared transition remains reachable.
+  - >-
+    The measure-key formula is defined in one place, the APPEND contract and the
+    stored records are derived from it, and no module imports a private resolver
+    across a module boundary.
+  - >-
+    _to_graph_read loads the declared GraphRead model rather than assembling its
+    fields, and a field added to the model appears without editing the worker.
+  - >-
+    Behaviour is unchanged: the APPEND refusal, the bounded stored-measure-key
+    read, the empty-selection guard, OVERWRITE semantics and the dimension identity
+    rule all still hold, proven by their existing suites.
+documentation_impact: >-
+  The lifecycle and measure-key description in docs/03-processing/processing-api.md
+  must match the single declaration; no operating step changes.
+tests_to_run:
+  - uv run pytest tests/test_storage_manager.py tests/test_data_worker.py -q
+  - uv run pytest tests/test_aggregation_service.py tests/test_aggregated_read_path.py -q
+  - uv run pytest tests/dashboard_packages/test_batch_publication.py tests/dashboard_packages/test_batch_recovery.py -q
+  - uv run mypy src/mkobi
+out_of_scope:
+  - >-
+    The dimension identity rule itself (Q2-02) is task 291.
+  - >-
+    Q2-01's typed-arm reachability at the admission boundary is task 260.
+  - >-
+    Any widened write mechanism, new state, or schema change; this task adds no
+    behaviour.
+ownership: >-
+  Mechanism convergence only. If converging the writers would change an order of
+  operations, a lock, or the compare-and-set guard, stop and report: the point is
+  one declaration of the shipped behaviour, not a redesign of it.

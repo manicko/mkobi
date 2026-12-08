@@ -9,12 +9,14 @@ validate_gate: pending
 priority: high
 depends_on: ['279']
 blocked_by: >-
-  Plan 11 PERF-205 (X-1) must land the asyncio.to_thread sweep offload first, and
-  plan 09 harness ownership (X-7) must accept the compat-base redirect shape, so
-  file_cleanup.py and tests/conftest.py are edited once.
+  Plan 09 harness ownership (X-7) must accept the compat-base redirect shape, so
+  file_cleanup.py, workers/data_worker.py and tests/conftest.py are edited once.
+  The other half of this blocker is satisfied: plan 11 PERF-205 (X-1) has shipped,
+  because workers/data_worker.py now offloads cleanup_stale_temp_files through
+  asyncio.to_thread.
 source_reference: .ai/plans/postaudit/ingestion-artifacts/06-file-artifacts-remediation-plan.md
 source_section: Step 1 — ART-201 residence, sweep and harness (block B15b, .ai/plans/86-ingestion-artifacts-execution-plan.md)
-source_findings: [ART-201, TOPO-201]
+source_findings: [ART-201, TOPO-201, D2-01, G282-02]
 description: >-
   With the helper resolving under the configured root, the sweep must cover the new
   per-user base without ever creating it or descending into it, and the suite must
@@ -32,6 +34,16 @@ files:
         name: cleanup_stale_temp_files
       - type: function
         name: _sweep_directory
+  - path: src/mkobi/utils/file_utils.py
+    targets:
+      - type: function
+        name: resolve_user_temp_dir
+      - type: constant
+        name: USERS_SEGMENT
+  - path: src/mkobi/workers/data_worker.py
+    targets:
+      - type: function
+        name: _sweep_stale_temp_files_off_loop
   - path: tests/conftest.py
     targets:
       - type: function
@@ -59,6 +71,18 @@ changes:
     deviation from the note that the new root must not sit inside the legacy flat
     directory; do not add a second root.
   - >-
+    Sweep the shipped residence: the per-user base the writers create today is
+    <UploadSettings.temp_dir>/users/<uuid>, reached through the non-creating
+    resolver and the owned users segment, not the platformdirs user-cache path the
+    current code walks. A stranded per-user staging file must be age-reclaimed
+    after this change, and the sweep must still create nothing.
+  - >-
+    Correct the worker docstring: _sweep_stale_temp_files_off_loop currently claims
+    cleanup_stale_temp_files "walks both upload topologies". That claim becomes true
+    only with the residence change above, so either it lands here and the sentence
+    stays, or the sentence is corrected in this commit. It must not keep asserting a
+    topology the sweep does not reach.
+  - >-
     Replace the session-wide platformdirs mask in tests/conftest.py with an
     explicit compat-base redirect that never touches host cache. Update
     _resolve_sweep_bases, _sweep_is_confined and the session-end sweep guard.
@@ -67,6 +91,14 @@ changes:
     the file list to the explicit configured roots.
 acceptance_criteria:
   - The sweep is provably confined to configured roots, never creates directories and never enters the owned users segment.
+  - >-
+    A file stranded under <UploadSettings.temp_dir>/users/<uuid> is age-reclaimed
+    by the sweep, and the users segment itself is never created or removed by the
+    sweep.
+  - >-
+    No document or docstring claims a topology the sweep does not reach:
+    _sweep_stale_temp_files_off_loop's "both upload topologies" sentence matches the
+    shipped bases, or is corrected here.
   - The suite passes without a session-wide platformdirs mask and without touching host cache.
   - The compat old base is still swept under the documented guard.
   - All seven helper-faking fixtures and test_file_cleanup use explicit configured roots.
@@ -75,7 +107,16 @@ tests_to_run:
   - pytest tests/test_upload_api.py tests/test_e2e_upload.py tests/test_streaming_size_limit.py -q
   - pytest tests/test_filter_persistence.py tests/test_filter_values_consistency.py tests/test_data_service.py -q
   - pytest tests/dashboard_packages/test_batch_api.py -q
+  - pytest tests/test_data_worker.py -q -k "sweep or cleanup"
+out_of_scope:
+  - >-
+    The configuration consumers, the catalog regeneration and the fourteen-document
+    claim surface are task 280.
+  - >-
+    PERF-205's offload itself already shipped in workers/data_worker.py; this task
+    depends on it but does not re-implement it.
 ownership: >-
-  Sweep base and harness only. Config consumers, catalog regeneration and the
-  document surface are task 280. Land plan 11 PERF-205 and agree the plan 09
-  harness change before editing these two files.
+  Sweep base, harness and the worker's sweep docstring only. This task is now the
+  critical blocker for PA-ING-06: B16 (280) depends on it, and B18 (282) cannot
+  accept a residence it does not sweep. Land the plan 09 harness agreement before
+  editing tests/conftest.py.

@@ -1,0 +1,140 @@
+id: '290'
+title: Restore PERMISSION_DENIED on the three layout role denials
+roadmap_milestone: IA-01
+executor: Identity and access implementer
+verification_owner: Codex
+type: implementation
+status: pending
+validate_gate: pending
+priority: high
+depends_on: ['289']
+source_reference: .ai/plans/postaudit/identity-access/12-authorization-remediation-plan.md
+source_section: Step 5 — normalize refusal codes and docs (register row DP-12-C; plan amended 2026-12-08)
+source_findings: [Q1-01]
+description: >-
+  The register row DP-12-C normalises every same-class 403 to PERMISSION_DENIED,
+  including the layouts role branch, and the maintainer ruled the register
+  authoritative on 2026-12-08 (plan 12 step 5 and its last acceptance criterion
+  were amended the same day). The shipped layout role guard still answers
+  INSUFFICIENT_PERMISSIONS, so the three layout writes contradict the ruling. The
+  correction must be scoped to the layout surface: every other consumer of the
+  shared admin guard keeps its current code.
+goals:
+  - A non-admin receives RFC 9457 403 PERMISSION_DENIED on layout POST, PUT and DELETE, with no mutation
+  - Global-admin enforcement and every other admin-route refusal code are unchanged
+  - OpenAPI, the generated client and the four named documents agree with the shipped code
+files:
+  - path: src/mkobi/api/routes/layouts.py
+    targets:
+      - type: function
+        name: create_layout_endpoint
+      - type: function
+        name: update_layout_endpoint
+      - type: function
+        name: delete_layout_endpoint
+      - type: constant
+        name: error_403_insufficient_permissions
+        note: remove from the three write routes' declared responses
+  - path: src/mkobi/api/deps.py
+    targets:
+      - type: function
+        name: require_admin_role
+        note: unchanged except its docstring if it must state the scoping rule
+      - type: constant
+        name: AdminUser
+        note: keep for every other consumer; add a layout-scoped guard beside it
+  - path: src/mkobi/api/schemas/responses.py
+    targets:
+      - type: constant
+        name: error_403_permission_denied
+      - type: constant
+        name: error_403_insufficient_permissions
+  - path: tests/test_refusal_code_normalisation.py
+    targets:
+      - type: class
+        name: TestLayoutWriteRefusalCode
+  - path: .ai/context/openapi.json
+  - path: frontend/src/shared/api/generated/api.ts
+  - path: docs/08-security/error-format.md
+  - path: docs/08-security/access-control.md
+  - path: docs/04-admin/admin-api.md
+  - path: docs/02-dashboards/dashboard-configuration-api.md
+changes:
+  - >-
+    Add one layout-scoped admin dependency beside AdminUser that raises
+    ErrorCode.PERMISSION_DENIED with the existing "Admin access required"
+    detail, and use it on the three write endpoints only. Do not change
+    require_admin_role's code: admin.py, users.py, dashboards_crud.py and
+    dashboard_package_catalog.py keep INSUFFICIENT_PERMISSIONS because the
+    ruling is scoped to the layout surface.
+  - >-
+    Swap the declared 403 response object on the three layout writes from
+    error_403_insufficient_permissions to error_403_permission_denied and update
+    the three endpoint docstrings that name the old code.
+  - >-
+    Re-derive TestLayoutWriteRefusalCode so all three verbs assert 403
+    PERMISSION_DENIED, the problem `type` ends in /permission_denied, and the row
+    is unchanged afterwards; keep the existing no-write assertion.
+  - >-
+    Regenerate the committed OpenAPI document and the generated TypeScript module
+    with the two documented lanes; never hand-edit either artifact.
+  - >-
+    Move the layout writes out of the INSUFFICIENT_PERMISSIONS rows in
+    error-format.md and the layout-write rows in dashboard-configuration-api.md,
+    and state the two-class split (role prerequisite vs policy/business denial)
+    in access-control.md and admin-api.md without changing the admin routes' own
+    code.
+acceptance_criteria:
+  - >-
+    A non-admin caller receives RFC 9457 403 PERMISSION_DENIED on layout POST,
+    PUT and DELETE, and the stored layout row and layout count are unchanged
+    after each refusal.
+  - >-
+    A global admin still creates, updates and deletes layouts, and a caller
+    holding only a dashboard-scoped admin grant is still refused; the routing
+    into the correction does not widen layout write authority.
+  - >-
+    Every other consumer of the admin guard still answers INSUFFICIENT_PERMISSIONS:
+    the /admin, /users, dashboard-create and package-catalog suites keep their
+    assertions, proving the guard was scoped rather than globally retyped.
+  - >-
+    The committed OpenAPI document and the generated TypeScript module declare
+    error_403_permission_denied (and no longer error_403_insufficient_permissions)
+    on the three layout writes, and both drift checks are clean.
+  - >-
+    error-format.md, access-control.md, admin-api.md and
+    dashboard-configuration-api.md all state PERMISSION_DENIED for the three
+    layout role denials and still state INSUFFICIENT_PERMISSIONS for the other
+    role-prerequisite routes.
+  - >-
+    Register row DP-12-C, plan 12 step 5 and its last acceptance criterion, and
+    the shipped code read the same on every one of these points.
+documentation_impact: >-
+  Behaviour and contract change: the three layout writes move from
+  INSUFFICIENT_PERMISSIONS to PERMISSION_DENIED. The four documents listed above
+  plus the two generated API artifacts must change in the same commit; release
+  notes for the tier must name the 403 code change.
+tests_to_run:
+  - uv run pytest tests/test_refusal_code_normalisation.py -q
+  - uv run pytest tests/test_layouts.py tests/test_layout_service.py -q
+  - uv run pytest tests/test_admin_user_management.py tests/test_users_api.py -q
+  - uv run pytest tests/test_dashboards_api.py tests/test_dashboard_access.py -q
+  - uv run mypy src/mkobi
+  - .\Makefile.ps1 config-check --contracts
+  - .\Makefile.ps1 api-inventory -Check
+out_of_scope:
+  - >-
+    Q1-02, the bearer-versus-dependency classification of the dashboard access
+    gate, is task 289 and must not be folded in here.
+  - >-
+    ACCESS_DENIED stays a wire-only legacy enum value with no route emitting it;
+    it is not part of this correction.
+  - >-
+    require_editor_role consumers and the last-active-administrator refusal keep
+    their current codes; only the three layout writes move.
+ownership: >-
+  Layout surface only. This task depends on 289 because both edit
+  api/deps.py and the dashboard-access dependencies must settle first; if 289 is
+  not landed, land it before touching deps.py. Do not "normalise" the shared
+  guard globally: the ruling's whole point is that other consumers retain their
+  contracts, so a global change is a failed task, not a broader fix.

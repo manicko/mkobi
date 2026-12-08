@@ -1,0 +1,93 @@
+id: '298'
+title: Align client failure classification and clean up the chart and log surfaces
+executor: Dashboard and client implementer
+verification_owner: Codex
+type: implementation
+status: pending
+validate_gate: pending
+priority: normal
+depends_on: []
+source_reference: .ai/plans/postaudit/dashboard-chart-performance/16-chart-presentation-contract-remediation-plan.md
+source_section: Client presentation contract; shared failure classification
+source_findings: [Q3-03, Q3-04, Q3-05]
+description: >-
+  Three small client defects. "Authoritative failure" has two definitions that
+  disagree on 401: shared/auth/identityFailure.ts treats an unrecognised 401 as a
+  terminal credential verdict, while shared/hooks/useRetainedQueryState.ts classifies
+  by problem code only, so a 401 without a recognised code keeps protected data on
+  screen behind a stale marker. The no-rows chart branch uses Tailwind utility
+  classes in an MUI-only application, which the build does not resolve. LogViewer
+  prints the raw transport message instead of the problem contract.
+goals:
+  - One shared authoritative-failure predicate, used by identity and retention
+  - The no-rows chart branch uses MUI, not Tailwind
+  - LogViewer shows a stable problem message and offers retry only when retryable
+files:
+  - path: frontend/src/shared/hooks/useRetainedQueryState.ts
+    targets:
+      - type: function
+        name: isAuthoritativeFailure
+      - type: constant
+        name: AUTHORITATIVE_FAILURE_CODES
+  - path: frontend/src/shared/auth/identityFailure.ts
+    targets:
+      - type: function
+        name: classifyIdentityFailure
+  - path: frontend/src/features/dashboards/ui/charts/ChartRenderer.tsx
+  - path: frontend/src/features/admin/ui/LogViewer.tsx
+    targets:
+      - type: function
+        name: LogViewer
+  - path: frontend/src/features/dashboards/ui/charts/ChartRenderer.test.tsx
+  - path: frontend/src/features/dashboards/__tests__/aggregated-stale-data.test.tsx
+  - path: frontend/src/features/admin/__tests__/LogViewer.test.tsx
+changes:
+  - >-
+    Extract the credential-verdict rule (typed problem codes plus "any 401 without
+    a recognised code is still a credential verdict") into one shared predicate and
+    have both callers use it, so retention and session classification cannot
+    disagree about a 401 again. Keep the authorization and not-found codes that
+    retention treats as authoritative.
+  - >-
+    Render the no-rows chart branch with MUI components/props instead of Tailwind
+    utility classes, matching the surrounding components.
+  - >-
+    Render the LogViewer failure from the extracted problem contract (title and
+    detail) rather than error.message, and offer Retry only for a retryable
+    classification, so a transport string such as "Request failed with status code
+    500" never reaches the operator.
+acceptance_criteria:
+  - >-
+    A 401 with an unrecognised problem code is authoritative for both session
+    classification and result retention: the protected result is dropped, not
+    retained behind a stale marker.
+  - >-
+    A transport fault, a 429 and a 503 remain retryable in both callers, and the
+    authorization/not-found codes remain authoritative for retention.
+  - >-
+    The no-rows chart branch renders identically to the neighbouring MUI surfaces
+    and carries no Tailwind utility class.
+  - >-
+    LogViewer shows the problem title/detail for a failed read, never the raw
+    transport text, and offers Retry only when the failure is retryable.
+  - >-
+    Tests pin all three behaviours and the 401 retention case fails on the current
+    code.
+documentation_impact: >-
+  Client behaviour change for the failure surfaces. If docs/07-frontend describes
+  which failures clear retained data, state the single 401 rule there.
+tests_to_run:
+  - .\Makefile.ps1 fe-test-fast src/features/dashboards/__tests__/aggregated-stale-data.test.tsx src/features/dashboards/ui/charts/ChartRenderer.test.tsx
+  - .\Makefile.ps1 fe-test-fast src/features/admin/__tests__/LogViewer.test.tsx
+  - .\Makefile.ps1 fe-test-fast src/features/upload/__tests__/authenticatedViewTokenRefresh.test.tsx
+  - .\Makefile.ps1 fe-lint
+out_of_scope:
+  - >-
+    The per-dashboard filter state defect (D3-01, E3-01, Q3-02) is task 292.
+  - >-
+    Session-scoped query caches (Q3-01) are task 288.
+ownership: >-
+  No .ai/roadmap.yaml milestone owns plan 16, so this task deliberately carries no
+  roadmap_milestone until one is proposed and accepted. Q3-05's file lives under
+  features/admin rather than features/dashboards: the finding is the surface, not
+  the folder, so it stays in this one-task bundle.

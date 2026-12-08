@@ -10,7 +10,7 @@ priority: high
 depends_on: ['259']
 source_reference: .ai/plans/postaudit/ingestion-artifacts/05-data-pipeline-remediation-plan.md
 source_section: Step 2 — DP-204 / DP-208 / DP-209 typed failure boundaries (block B01, .ai/plans/86-ingestion-artifacts-execution-plan.md)
-source_findings: [DP-209]
+source_findings: [DP-209, Q2-01]
 description: >-
   After the source raises typed codes, both boundaries stop guessing from text.
   Reduce the API admission classifier and the worker classifier to typed handling
@@ -49,6 +49,14 @@ acceptance_criteria:
   - An unknown exception still yields a generic safe failure with bounded detail.
   - Every code emitted by either boundary has a durable class sentence.
   - No substring matching over exception text remains in either classifier.
+  - >-
+    _handle_value_error's typed arms are reachable from the route, or are removed
+    together with the docstring that promises them. Today the upload route's
+    handler chain catches AppException before except ValueError, so every typed
+    AppException arm inside _handle_value_error is unreachable from a real request
+    and only a direct unit call can exercise it. Reorder or reshape the handler
+    chain so the shipped classifier is the one a request actually reaches, and
+    prove it with a route-level test, not only a unit test of the helper.
 tests_to_run:
   - >-
     pytest tests/test_upload_error_classification.py tests/test_data_worker.py::TestProcessingErrorClassification -q
@@ -56,3 +64,6 @@ tests_to_run:
     pytest tests/test_upload_api.py tests/test_processing_logs.py -q
 ownership: >-
   Own the consumer side of the failure vocabulary. Source typing is task 259.
+  Reachability is part of the contract: a classifier the route cannot enter is a
+  docstring, not a boundary, so the route-level test is required rather than
+  optional.

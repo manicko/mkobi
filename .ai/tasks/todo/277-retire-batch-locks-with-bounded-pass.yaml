@@ -10,7 +10,7 @@ priority: high
 depends_on: ['276']
 source_reference: .ai/plans/postaudit/ingestion-artifacts/06-file-artifacts-remediation-plan.md
 source_section: Step 2 — ART-203 lock lifecycle, retirement and historical pass (block B13, .ai/plans/86-ingestion-artifacts-execution-plan.md)
-source_findings: [ART-203]
+source_findings: [ART-203, E2-01]
 description: >-
   Locator stripes bound new lock creation, but existing per-batch mutexes and crash
   leftovers still accumulate. Retire a per-batch mutex only after durable cleanup
@@ -77,6 +77,14 @@ acceptance_criteria:
   - An active holder and an unexpected file are left untouched.
   - Sustained completed-batch churn returns the per-batch lock count to active batches plus a bounded backlog.
   - Counters appear on the existing reconciler status surface and the health component set is unchanged.
+  - >-
+    tests/dashboard_packages/test_batch_namespace_cleanup.py pins the contract this
+    task depends on: the per-batch mutex lifetime (created, held and closed by the
+    writer, never unlinked by cleanup while a holder exists) and the
+    retirement-versus-opener race (an opener that wins leaves the lock intact and a
+    retirement that loses leaves the batch state untouched). Today that file covers
+    acquisition, exclusion and namespace cleanup only, so a regression in either
+    behaviour would pass it.
 tests_to_run:
   - pytest tests/dashboard_packages/test_batch_namespace_cleanup.py tests/dashboard_packages/test_batch_recovery.py -q
   - pytest tests/test_health.py -q
@@ -85,4 +93,6 @@ ownership: >-
   Retirement and scanning only. Acquisition semantics belong to task 276 and must
   not be relaxed to make retirement simpler. No new configuration fields: the
   scan cap, cursor and re-verify bound are private module constants and the
-  wall-clock bound reuses the existing cleanup pass time budget.
+  wall-clock bound reuses the existing cleanup pass time budget. The namespace
+  cleanup suite's two missing assertions are part of this task's evidence, not a
+  follow-up.

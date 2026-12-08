@@ -1,0 +1,115 @@
+id: '299'
+title: Reconcile the spec, frontend auth documents and the register with shipped behaviour
+executor: docs-specialist
+verification_owner: Codex
+type: implementation
+status: pending
+validate_gate: pending
+priority: normal
+depends_on: []
+source_reference: .ai/plans/postaudit/http-boundaries/07-external-boundary-remediation-plan.md
+source_section: Delivered boundary contract; see also .ai/plans/postaudit/identity-access/04-authentication-remediation-plan.md and docs/00-overview/decision-register.md
+source_findings: [D1-03, D3-02, D3-03, D4-03, Q2-07, Q3-06]
+description: >-
+  Six documentation statements contradict the shipped tree. SPEC still calls the
+  single-issuer topology pending while the production image runs one Uvicorn
+  process; SPEC has no row recording the plan 07 boundary delivery; the frontend
+  auth flow still describes an unconditional development sessionStorage fallback
+  and repeats a registration step; frontend-security claims cross-tab storage sync
+  for a per-tab store; and register row D-05-J names two functions that do not
+  exist. Correct the statements without rewriting history.
+goals:
+  - Every corrected statement matches a symbol or artifact in the tree
+  - History stays append-only; new statements arrive as new rows or new paragraphs
+  - The register's ruling survives with only its evidence corrected
+files:
+  - path: docs/SPEC.md
+    targets:
+      - type: section
+        name: Credential delivery / issuer locality paragraph
+      - type: table
+        name: Version history
+  - path: docs/07-frontend/auth-flow.md
+  - path: docs/07-frontend/frontend-security.md
+  - path: docs/00-overview/decision-register.md
+    targets:
+      - type: row
+        name: D-05-J
+changes:
+  - >-
+    Correct the issuer-locality sentence: the shipped production image runs one
+    Uvicorn process per container (docker/Dockerfile's CMD has no worker flag), so
+    the topology statement must describe that as shipped while keeping the
+    deployment gate that delegated issuance must not run in more than one issuer
+    process. Do not delete the gate.
+  - >-
+    Add a new SPEC version row after the current last row recording the plan 07
+    boundary delivery and the symbols that carry it (the scoped ASGI body
+    admission middleware registered by the app factory, its RFC 9457 413, and the
+    single shared rate-limit operation behind both limiter adapters). Never edit or
+    re-date an existing row.
+  - >-
+    Rewrite the frontend auth flow's development storage section: the fallback
+    exists only when VITE_DEV_SESSION_TOKEN_STORAGE is explicitly enabled in a
+    non-production build, production writes nothing to browser storage, and a stale
+    development entry left by an earlier build is discarded. Remove the duplicated
+    registration step so the sequence numbers once.
+  - >-
+    Correct frontend-security: per-tab sessionStorage is not synchronised across
+    tabs, so no cross-tab storage listener may be claimed for it; state what the
+    listener actually does, if anything.
+  - >-
+    Correct register row D-05-J's function names to the shipped symbols
+    (services/file_cleanup.py::cleanup_stale_temp_files,
+    workers/data_worker.py::cleanup_stale_processing_logs and the starter's
+    cleanup_old_logs) while keeping the 24-hour and 90-day ruling, its status and
+    its evidence column intact.
+acceptance_criteria:
+  - >-
+    The SPEC issuer-locality statement and the shipped Dockerfile CMD agree, and
+    the multi-issuer deployment gate is still stated as a gate.
+  - >-
+    A new SPEC version row records the plan 07 delivery with the shipped symbols;
+    no existing row is edited, re-dated or removed.
+  - >-
+    auth-flow.md describes the opt-in development storage exactly as
+    shared/auth/tokenStore.ts implements it, and its registration sequence numbers
+    each step once.
+  - >-
+    frontend-security.md no longer claims cross-tab synchronisation for
+    sessionStorage.
+  - >-
+    Register row D-05-J names only symbols that exist in the tree, and its ruling,
+    status and evidence columns are unchanged in substance.
+  - >-
+    No document gains a claim that cannot be checked against a file or a test.
+documentation_impact: >-
+  Documentation only, but it is the delivery: the corrections are the change.
+  Re-read every cross-reference after editing so no corrected sentence leaves a
+  contradicting neighbour.
+tests_to_run:
+  - >-
+    Manual: for each corrected statement, open the named symbol (docker/Dockerfile
+    CMD, shared/auth/tokenStore.ts, core/request_body_admission.py,
+    core/security.py, services/file_cleanup.py, workers/data_worker.py) and confirm
+    the new wording matches it.
+  - >-
+    Manual: confirm the new SPEC version row is appended after the current last
+    row and that no historical row changed in the diff.
+  - .\Makefile.ps1 roadmap-check
+out_of_scope:
+  - >-
+    D4-04, the two stale plan links (plans 15 and 16 pointing at the
+    pre-consolidation ADJUDICATED-... path), is deliberately not fixed here: plan
+    files are deleted at acceptance and the rulings are present and active in
+    docs/00-overview/decision-register.md, so editing them records nothing durable.
+  - >-
+    Q2-07's row is corrected, not re-argued; the retention ruling is not reopened.
+  - >-
+    Any code, test or generated artifact change; if a statement cannot be made
+    true from the tree, report it instead of editing the code.
+ownership: >-
+  Documentation only. No .ai/roadmap.yaml milestone owns this reconciliation, so
+  the task deliberately carries no roadmap_milestone until one is proposed and
+  accepted. The executor must not touch plans, source, tests or generated API
+  artifacts.

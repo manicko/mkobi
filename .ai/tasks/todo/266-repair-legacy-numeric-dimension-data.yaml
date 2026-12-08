@@ -16,7 +16,7 @@ blocked_by: >-
   affected dashboard until its rebuild succeeds.
 source_reference: .ai/plans/postaudit/ingestion-artifacts/05-data-pipeline-remediation-plan.md
 source_section: Step 5 — DP-205 dimension identity, open decisions (block B06, .ai/plans/86-ingestion-artifacts-execution-plan.md)
-source_findings: [DP-205]
+source_findings: [DP-205, Q2-02]
 description: >-
   Persisted dimension JSON strings have lost their original numeric type, so
   affected dashboards cannot be repaired generically. Identify affected graphs
@@ -38,6 +38,17 @@ changes:
     spelling of an equal finite numeric value, listed by graph key with the
     overlapping identities and the available source coverage.
   - >-
+    Run the inventory against the shipped renderer as well as the retained
+    sources: it must search for categories the shipped rule may have collapsed
+    (an integral float merged into the integer spelling, including the signed-zero
+    and 2**53 boundary arms), because a collapsed row can no longer show two
+    spellings even though the source held two categories.
+  - >-
+    Treat a valid stored pair of distinct categories that the corrected rule keeps
+    separate (for example "1" and "1.0") as valid data, not as a defect: a pair
+    the corrected rule in task 291 preserves must not be merged, rebuilt or
+    flagged for repair.
+  - >-
     Rebuild each recoverable dashboard through the existing transactional
     overwrite path from complete inputs, with append held for that dashboard until
     the rebuild validates against a clean full upload.
@@ -49,7 +60,18 @@ changes:
     outcome if the operator-facing guidance changes.
 acceptance_criteria:
   - The inventory names affected graph keys, overlapping identities and source coverage.
+  - >-
+    The inventory states, per graph key, whether a candidate overlap was produced
+    by the shipped collapse rule or is a valid pair of distinct categories the
+    corrected rule preserves, with the evidence for that classification.
+  - >-
+    A graph key carrying a valid distinct pair such as "1" and "1.0" is recorded
+    as valid data and is neither rebuilt nor held from append on that ground.
   - Every recoverable dashboard rebuilt from complete inputs matches a clean full upload for its measures.
+  - >-
+    APPEND stays held for every affected dashboard until its rebuild against the
+    corrected rule validates; enabling append before that validation is a failed
+    task, not an accepted risk.
   - Every unrecoverable dashboard has a recorded owner decision and a documented append bar.
   - No DDL is introduced unless the inventory justifies a separately planned persisted version.
 tests_to_run:
@@ -59,3 +81,5 @@ tests_to_run:
 ownership: >-
   This is a data and operations task, not a code task. It needs design approval
   before execution because the per-dashboard disposition is an owner decision.
+  The corrected identity rule lands in task 291: run the inventory against that
+  rule, not against the pre-correction renderer alone.

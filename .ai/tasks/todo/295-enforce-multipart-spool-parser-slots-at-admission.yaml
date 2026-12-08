@@ -1,0 +1,112 @@
+id: '295'
+title: Enforce the declared multipart spool capacity at admission
+roadmap_milestone: PA-ING-06
+executor: DeepSeek V4.1 Flash
+verification_owner: Codex
+type: implementation
+status: pending
+validate_gate: pending
+priority: high
+depends_on: ['273', '274']
+source_reference: .ai/plans/postaudit/ingestion-artifacts/06-file-artifacts-remediation-plan.md
+source_section: Step 2/4 — ART-203 fixed stripes, ART-204 spool slots
+source_findings: [G282-04]
+description: >-
+  UploadSettings validates that spool_capacity_bytes can hold spool_parser_slots
+  concurrent parsers, but nothing enforces the slot count at runtime: the declared
+  bound is advisory, so more concurrent multipart admissions than slots can spool
+  at once and exhaust the mount the startup check proved sufficient. Enforce the
+  declared count where a multipart body is parsed, on both the legacy and the
+  managed admission paths, and answer an over-capacity admission with the
+  documented retryable problem instead of a spool failure.
+goals:
+  - Concurrent multipart admissions cannot exceed spool_parser_slots
+  - An over-capacity admission gets the documented retryable problem, never spool exhaustion
+  - A test proves the bound with more concurrent parsers than slots
+files:
+  - path: src/mkobi/config.py
+    targets:
+      - type: class
+        name: UploadSettings
+      - type: field
+        name: spool_parser_slots
+  - path: src/mkobi/app.py
+    targets:
+      - type: function
+        name: create_app
+        note: own the process-wide slot limiter on application state or lifespan
+  - path: src/mkobi/api/routes/upload.py
+    targets:
+      - type: function
+        name: upload_file_endpoint
+  - path: src/mkobi/api/routes/ingestion_batches.py
+    targets:
+      - type: function
+        name: upload_member
+  - path: tests/test_upload_spool_slots.py
+  - path: docs/06-backend/configuration.md
+  - path: docker/docker-compose.yml
+    targets:
+      - type: field
+        name: UPLOAD__SPOOL_PARSER_SLOTS
+        note: drop the comment that the enforcing guard "arrives with plan 07"
+changes:
+  - >-
+    Introduce one process-wide bounded admission (an async semaphore sized from
+    upload.spool_parser_slots, created once by the app factory and reachable from
+    both routes) that is acquired before the multipart body is read and released
+    after the part is consumed or streamed, including on every failure path.
+  - >-
+    Acquire without blocking indefinitely: an immediate refusal is the documented
+    retryable RFC 9457 problem already published for upload capacity, returned
+    through the central problem response with Retry-After, and it must never
+    surface as an ENOSPC or a spool write error.
+  - >-
+    Add a test that starts more concurrent multipart admissions than the configured
+    slots and proves the bound: at most slot-count bodies are being parsed at
+    once, excess admissions receive the retryable problem, and every refusal
+    leaves no staged file behind.
+  - >-
+    Document the enforced bound and the refusal in configuration.md, and correct
+    the Compose comment that still says the enforcing guard is future work.
+acceptance_criteria:
+  - >-
+    With spool_parser_slots set to N, N+1 concurrent multipart admissions cannot
+    all be inside the parser: the (N+1)th receives the documented retryable
+    problem, and no admission is refused once a slot frees.
+  - >-
+    The refusal is an RFC 9457 problem with the published upload-capacity code and
+    Retry-After, never a 500 and never a spool write failure.
+  - >-
+    The bound applies to both the legacy upload endpoint and the managed member
+    upload, and the limiter is released on every exit path, including validation
+    and capacity refusals.
+  - >-
+    A test drives more concurrent parsers than slots and fails when the limiter is
+    removed.
+  - >-
+    The declared capacity check, the enforced count and the documentation describe
+    the same number, and no comment still says the enforcement is future work.
+documentation_impact: >-
+  A new runtime refusal exists and an existing comment becomes false. configuration.md
+  must state the enforced bound, the refusal shape and the interaction with
+  spool_capacity_bytes, and the Compose comment must stop deferring the guard.
+tests_to_run:
+  - uv run pytest tests/test_upload_spool_slots.py -q
+  - uv run pytest tests/test_upload_api.py tests/dashboard_packages/test_batch_api.py -q
+  - uv run pytest tests/test_config.py -q -k "spool"
+  - uv run mypy src/mkobi/app.py src/mkobi/api/routes
+out_of_scope:
+  - >-
+    The interim residence evidence that task 282 must produce, and the missing
+    container test file it references, stay with 282 (G282-01).
+  - >-
+    The staging volume guard, its permanent lock file and the reserve check are
+    tasks 274 and 294.
+  - >-
+    Streaming multipart byte limits owned by plan 07 are unchanged; this task adds
+    the concurrency bound only.
+ownership: >-
+  The enforcement of the already-declared slot count only. Do not invent a second
+  setting, do not change spool_capacity_bytes' meaning and do not silently raise
+  the default slot count to make the bound look satisfied.

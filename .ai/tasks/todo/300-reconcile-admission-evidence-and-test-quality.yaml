@@ -1,0 +1,96 @@
+id: '300'
+title: Reconcile body-admission evidence and remove tautological and self-authored tests
+executor: DeepSeek V4.1 Flash
+verification_owner: Codex
+type: implementation
+status: pending
+validate_gate: pending
+priority: normal
+depends_on: []
+source_reference: .ai/plans/postaudit/http-boundaries/07-external-boundary-remediation-plan.md
+source_section: Body admission acceptance evidence; quality and test-coverage findings
+source_findings: [D4-01, E1-07, E1-08, E1-09]
+description: >-
+  Four evidence defects. Plan 07 claims an over-limit request never enters the
+  parser, but that holds literally only for the declared-size arm: a chunked body
+  without a declared length is admitted and then aborted mid-read inside the route,
+  so the code and the criterion must be reconciled. A layout-service test asserts
+  result == mock.return_value for a LIMIT 1 helper with no API caller. The
+  dependency scan test feeds self-authored SCA JSON, so the trimmed runtime graph
+  is not actually proven. The registration test accepts status in (200, 404).
+goals:
+  - The body-admission criterion and the shipped behaviour state the same thing, with a test for each arm
+  - No test asserts a mock's own return value, feeds hand-authored scanner output, or accepts two statuses
+files:
+  - path: src/mkobi/core/request_body_admission.py
+    targets:
+      - type: class
+        name: RequestBodyAdmissionMiddleware
+  - path: docs/08-security/client-error-reporting.md
+  - path: tests/test_streaming_size_limit.py
+  - path: tests/test_layout_service.py
+  - path: tests/test_dependency_scan.py
+  - path: tests/test_registration_flow.py
+changes:
+  - >-
+    Reconcile the admission criterion with the code: either abort an over-limit
+    chunked body before the route handler runs (one RFC 9457 413, parser never
+    entered), or state in the criterion and in the operator documentation that the
+    declared-size arm is refused before parsing while the streamed arm is refused
+    mid-read by the route's bounded reader. Pick one and make the test assert it,
+    per arm.
+  - >-
+    Replace tests/test_layout_service.py's assertion that the service returns its
+    mocked repository value with an assertion about observable service behaviour;
+    if the underlying LIMIT 1 helper has no API caller, delete the test rather than
+    keeping a test whose only subject is a mock.
+  - >-
+    Replace the self-authored Trivy payloads in tests/test_dependency_scan.py with a
+    recorded scanner output (or a checked-in fixture captured from the pinned
+    scanner version), so the trimmed runtime graph and the summary verdict are
+    proven against real scanner shape rather than a fixture written to pass.
+  - >-
+    Replace tests/test_registration_flow.py's status_code in (200, 404) with the
+    single documented status plus the named refusal, asserting the problem body's
+    code.
+acceptance_criteria:
+  - >-
+    The body-admission criterion in the plan and docs/08-security/client-error-reporting.md
+    matches the code for both the declared-size arm and the streamed arm, and a
+    test asserts each arm's behavior, including that the handler is not entered
+    where the criterion says it is not.
+  - >-
+    No test in the named files asserts a mock's own return value, and the
+    layout-service suite states observable service behaviour only.
+  - >-
+    tests/test_dependency_scan.py parses a real scanner report fixture, and the
+    runtime-graph trimming assertion fails if the projection regresses.
+  - >-
+    tests/test_registration_flow.py asserts one documented status and one problem
+    code; a 404 on success or a 200 on refusal fails the test.
+  - >-
+    Every changed test fails when the behaviour it pins is broken, proven by at
+    least one deliberate local mutation per changed test before it is committed.
+documentation_impact: >-
+  The admission criterion is a published security statement: whichever arm split
+  is chosen must be written in client-error-reporting.md in the same commit.
+tests_to_run:
+  - uv run pytest tests/test_streaming_size_limit.py -q
+  - uv run pytest tests/test_layout_service.py tests/test_layouts.py -q
+  - uv run pytest tests/test_dependency_scan.py -q
+  - uv run pytest tests/test_registration_flow.py -q
+out_of_scope:
+  - >-
+    New admission limits or a policy change: this task reconciles an existing
+    criterion with existing behaviour.
+  - >-
+    The broader test-suite quality programme and any finding not named above.
+  - >-
+    Task 292's and 298's client tests; the frontend suites are untouched here.
+ownership: >-
+  Evidence and test quality only. No .ai/roadmap.yaml milestone owns the external
+  boundary or the test-coverage findings, so this task deliberately carries no
+  roadmap_milestone until one is proposed and accepted. When the criterion and the
+  code disagree, either the code changes to meet the criterion or the criterion is
+  corrected with its reason recorded; silently weakening the criterion to "best
+  effort" is a failed task.

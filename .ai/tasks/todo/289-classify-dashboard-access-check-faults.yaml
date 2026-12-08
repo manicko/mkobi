@@ -10,20 +10,73 @@ priority: high
 depends_on: []
 source_reference: .ai/plans/postaudit/identity-access/12-authorization-remediation-plan.md
 source_section: Access reporting and outage semantics
-source_findings: [Q1-02]
+source_findings: [Q1-02, D1-04]
 
 description: >-
   Q1-02 blocks acceptance. core/permissions.py currently returns False on an
   unexpected exception, causing the dashboard access dependency to report 403.
   Keep explicit permission decisions at the service boundary and let the API
-  classify operational failures through the central problem response.
+  classify operational failures through the central problem response. The same
+  theme survives one route further out: the administrative delete endpoint still
+  maps any ValueError raised by the delete path to PERMISSION_DENIED, so a
+  programming fault is reported as a refusal there too.
 
 execution:
   - Remove the catch-all false verdict in core/permissions.py and review direct callers as well as read, write and admin dependencies in api/deps.py.
   - Map classified dependency availability failures to the existing service-unavailable response and let unexpected faults reach the central server-error handler.
+  - Remove the residual ValueError-to-PERMISSION_DENIED arm in the administrative delete endpoint once no service path raises ValueError from deletion, or narrow it to the classified business refusal the service actually emits; a genuine unexpected fault must reach the 500 policy.
   - Update API response coverage and the access-control documentation.
 
 acceptance_criteria:
   - Real grant refusals still return RFC 9457 403 PERMISSION_DENIED.
   - A simulated dependency outage returns RFC 9457 503 and an unrelated unexpected fault returns the central 500.
   - On either fault, the protected action does not run. Valid grants and the documented global-admin behavior continue to work.
+  - >-
+    The administrative delete route no longer converts an arbitrary ValueError into
+    PERMISSION_DENIED: the residual arm is deleted once no service path raises
+    ValueError from deletion, or narrowed to the classified business refusal. A
+    ValueError raised by an unexpected fault reaches the 500 policy, and
+    services/user_service.py's delete path raises only typed refusals.
+  - >-
+    The delete endpoints still return their documented refusals: the
+    last-active-administrator denial stays 403 PERMISSION_DENIED and the bounded
+    lock wait stays 503 SERVICE_UNAVAILABLE, both unchanged.
+
+files:
+  - path: src/mkobi/core/permissions.py
+    targets:
+      - type: function
+        name: check_dashboard_access
+      - type: function
+        name: _check_access_with_session
+  - path: src/mkobi/api/deps.py
+    targets:
+      - type: function
+        name: require_dashboard_read_access
+      - type: function
+        name: require_dashboard_write_access
+      - type: function
+        name: require_dashboard_admin_access
+  - path: src/mkobi/api/routes/admin.py
+    targets:
+      - type: function
+        name: delete_user_admin_endpoint
+  - path: src/mkobi/services/user_service.py
+    targets:
+      - type: method
+        name: UserService.delete_user
+  - path: tests/test_permissions.py
+  - path: tests/test_dashboard_access.py
+  - path: tests/test_admin_user_management.py
+  - path: docs/08-security/access-control.md
+
+documentation_impact: >-
+  The access-control document states which faults produce 403, 503 and 500; the
+  delete-endpoint refusal table must stop implying that any failure to delete is a
+  permission refusal.
+
+tests_to_run:
+  - uv run pytest tests/test_permissions.py tests/test_dashboard_access.py -q
+  - uv run pytest tests/test_admin_user_management.py tests/test_deps.py -q
+  - uv run pytest tests/test_dashboards_api.py tests/test_dashboards_access_api.py -q
+  - uv run mypy src/mkobi/core/permissions.py src/mkobi/api

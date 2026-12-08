@@ -1,0 +1,95 @@
+id: '294'
+title: Enforce a positive staging reserve in the guarded tiers
+roadmap_milestone: PA-ING-06
+executor: DeepSeek V4.1 Flash
+verification_owner: Codex
+type: implementation
+status: pending
+validate_gate: pending
+priority: high
+depends_on: ['274']
+source_reference: .ai/plans/postaudit/ingestion-artifacts/06-file-artifacts-remediation-plan.md
+source_section: Step 3 — ART-204 capacity check, positive lower reserve
+source_findings: [D2-06]
+description: >-
+  Plan 06 step 3 requires a positive lower reserve, but
+  UploadSettings.data_volume_reserve_bytes is declared ge=0 and documents that 0
+  disables the reserve. A production or staging deployment can therefore ship
+  with the guard switched off and still look validated at startup. The setting
+  keeps its 0-is-allowed meaning only where it is needed (the hermetic harness in
+  a non-guarded tier); in production and staging a zero reserve must be refused
+  at startup with actionable guidance.
+goals:
+  - production and staging refuse a zero reserve with an English startup message that names the variable and the reason
+  - the hermetic harness keeps its documented, tier-scoped escape
+  - the generated configuration catalog and operator documentation match the enforced rule
+files:
+  - path: src/mkobi/config.py
+    targets:
+      - type: class
+        name: UploadSettings
+      - type: field
+        name: data_volume_reserve_bytes
+      - type: class
+        name: Settings
+        note: guarded-tier validator beside the existing validate_production_credentials validator
+  - path: docs/06-backend/configuration.md
+  - path: .ai/context/config-catalog.json
+  - path: .env.example
+changes:
+  - >-
+    Add a Settings-level guarded-tier validator (production and staging only) that
+    refuses upload.data_volume_reserve_bytes <= 0. The message names
+    UPLOAD__DATA_VOLUME_RESERVE_BYTES, states that plan 06 requires a positive
+    lower reserve in a deployed tier, and names the hermetic escape: the value is
+    zero only where ENV is a non-guarded tier.
+  - >-
+    Keep the field's own constraint and metadata honest: the valid range becomes
+    tier-dependent (> 0 in production and staging; 0 allowed only in the
+    non-guarded tiers), and the setting's consumers list stays truthful.
+  - >-
+    Keep the harness working by leaving tests/conftest.py's ENV=test escape as the
+    documented path; do not add a test-only bypass flag to production code.
+  - >-
+    Regenerate the config catalog and the generated documentation blocks, and
+    document the guarded-tier rule and the harness escape in configuration.md.
+acceptance_criteria:
+  - >-
+    Constructing Settings with ENV=production or ENV=staging and
+    UPLOAD__DATA_VOLUME_RESERVE_BYTES=0 fails validation with an English message
+    naming the variable, the positive-reserve requirement and the tier rule.
+  - >-
+    Constructing Settings with ENV=test and a zero reserve still succeeds, so the
+    hermetic suite and the container gate are unaffected.
+  - >-
+    A non-zero reserve still passes in every tier and is still the value the
+    staging guard enforces, so the guard primitive owned by 274 is unchanged.
+  - >-
+    .\Makefile.ps1 config-check --guarded reports the refusal for both guarded
+    tiers, and .\Makefile.ps1 config-check --offline reports no catalog drift.
+  - >-
+    docs/06-backend/configuration.md states the guarded-tier rule, the default,
+    and the exact harness escape, and the generated blocks are fresh.
+documentation_impact: >-
+  An operating step changes: a deployed tier must now supply a positive reserve.
+  configuration.md, .env.example's commented example and the generated catalog
+  must change in the same commit, and the deployment documentation that quotes
+  the reserve must not still say 0 disables it in production.
+tests_to_run:
+  - uv run pytest tests/test_config.py -q -k "reserve or catalog or upload"
+  - .\Makefile.ps1 config-check --offline
+  - .\Makefile.ps1 config-check --guarded
+out_of_scope:
+  - >-
+    The guard primitive itself, its lock file and the two-process exclusion
+    evidence are task 274's and stay untouched.
+  - >-
+    The reserve's numeric value for a given deployment remains an operations
+    decision; this task enforces positivity, not a specific byte count.
+  - >-
+    Task 275 and 278's route-level enforcement is unchanged.
+ownership: >-
+  The setting's guarded-tier validation and its documentation surface only. Task
+  274 owns the guard primitive and the field's definition; this task adds the
+  tier rule and must not duplicate a second default or a second consumer list.
+  Amend 274 rather than duplicating its setting work.

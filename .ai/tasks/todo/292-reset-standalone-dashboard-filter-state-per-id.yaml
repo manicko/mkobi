@@ -1,0 +1,100 @@
+id: '292'
+title: Reset the standalone dashboard filter state per dashboard id
+executor: Dashboard and client implementer
+verification_owner: Codex
+type: implementation
+status: pending
+validate_gate: pending
+priority: high
+depends_on: []
+source_reference: .ai/plans/postaudit/dashboard-chart-performance/13-client-tier-remediation-plan.md
+source_section: Client filter and query boundaries; see also .ai/plans/postaudit/dashboard-chart-performance/16-chart-presentation-contract-remediation-plan.md
+source_findings: [D3-01, E3-01, Q3-02]
+description: >-
+  UnmanagedDashboardView seeds its restored filter envelope once, in a useState
+  initializer that runs at mount, and never re-reads it when the route id
+  changes. Navigating from dashboard A to dashboard B inside the same view keeps
+  A's restored values and A's user-edited values, so B renders A's controls,
+  writes them under B's storage key, and issues B's first aggregate request with
+  A's filters. The new test does not catch it because the router mock pins one
+  route id for the whole file.
+goals:
+  - A warm A to B navigation renders B's controls, requests B's first aggregate with B's filters and persists only under B's key
+  - A late response from A cannot populate B
+  - The regression test actually exercises a route-id change
+files:
+  - path: frontend/src/features/dashboards/ui/UnmanagedDashboardView.tsx
+    targets:
+      - type: function
+        name: UnmanagedDashboardView
+      - type: function
+        name: readPersistedFilters
+      - type: function
+        name: writePersistedFilters
+      - type: function
+        name: getFilterStorageKey
+  - path: frontend/src/features/dashboards/ui/DashboardView.tsx
+    targets:
+      - type: function
+        name: DashboardView
+  - path: frontend/src/features/dashboards/__tests__/filter-persistence.test.tsx
+    targets:
+      - type: constant
+        name: useParams mock
+changes:
+  - >-
+    Key the restored envelope, the user-edited values and the derived seed on the
+    dashboard id, so a route-id change discards the previous dashboard's state
+    instead of carrying it across. Prefer remounting the view per id (a keyed
+    child) or moving the per-id state into one reducer keyed by id; do not add a
+    second copy of the persistence rules.
+  - >-
+    Ensure the aggregate read for the new id cannot be satisfied by the previous
+    dashboard's in-flight response, and that a response arriving for the old id
+    does not write into the new view's state or storage.
+  - >-
+    Keep the existing semantics: preserveFilters false discards the entry, an
+    explicit reset keeps an empty value set, and same-dashboard refresh and
+    navigation still restore.
+  - >-
+    Make the test drive a real route change: either mutate the mocked route id
+    between renders or navigate inside a MemoryRouter, then assert B's controls,
+    B's first aggregate request and B's storage key.
+acceptance_criteria:
+  - >-
+    After a warm navigation from dashboard A to dashboard B, the rendered filter
+    controls are B's declared set, not A's.
+  - >-
+    The first aggregate request issued for B carries B's filters and B's
+    dashboard id, and sessionStorage is written only under
+    dashboard-filters-<B> after that navigation.
+  - >-
+    A late response belonging to A cannot populate B's charts, controls or
+    persisted envelope.
+  - >-
+    The new regression test changes the mocked route id (or navigates inside a
+    MemoryRouter) and fails on the current code before the fix.
+  - >-
+    The existing filter-persistence behaviours still hold: preserveFilters false,
+    explicit reset, same-dashboard restore and range removal.
+documentation_impact: >-
+  Client behaviour change in filter persistence. If the persisted-filter contract
+  is described anywhere in docs/02-dashboards, update that paragraph to say the
+  envelope is per dashboard id and is discarded when the id changes.
+tests_to_run:
+  - .\Makefile.ps1 fe-test-fast src/features/dashboards/__tests__/filter-persistence.test.tsx
+  - .\Makefile.ps1 fe-test-fast src/features/dashboards/__tests__/UnmanagedDashboardView.test.tsx src/features/dashboards/__tests__/filter-range-removal.test.tsx
+  - .\Makefile.ps1 fe-test-fast src/features/dashboards/__tests__/aggregated-stale-data.test.tsx
+  - .\Makefile.ps1 fe-lint
+out_of_scope:
+  - >-
+    Q3-01, session-scoped query caches, is task 288 and owns the cache key
+    concern; this task owns the per-id local filter state only.
+  - >-
+    The managed dashboard lane's filter projection and the Q3-03/04/05 client
+    polish bundle (task 298) are not part of this change.
+ownership: >-
+  No .ai/roadmap.yaml milestone owns plans 13 or 16, so this task deliberately
+  carries no roadmap_milestone until a milestone is proposed and accepted; the
+  work is still required. Coordinate with 288 (shared api layer) but do not edit
+  the query-key scoping there.

@@ -9,11 +9,15 @@ validate_gate: pending
 priority: high
 depends_on: ['271', '278', '279', '280', '281']
 blocked_by: >-
-  Plan 10 OPS-017 bounded multipart spool, plan 11 PERF-208/PERF-209 capacity
-  measurements, and the operations reserve value for min_free_bytes.
+  A live constrained-volume stack — the real non-root read-only image with the
+  multipart spool and the staging reserve both provisioned — plus the plan 11
+  capacity measurement evidence, which no longer exists in-tree and must be
+  re-supplied before this gate can run. Plan 10 OPS-017 has shipped (the declared
+  spool settings live in src/mkobi/config.py), so it is no longer a blocker, and no
+  blocked_by entry may name a plan file that was deleted at acceptance (G282-05).
 source_reference: .ai/plans/postaudit/ingestion-artifacts/06-file-artifacts-remediation-plan.md
 source_section: Step 4 — coordinated rollout and acceptance criteria (block B18, .ai/plans/86-ingestion-artifacts-execution-plan.md)
-source_findings: [ART-201, ART-204, VAL-06-017]
+source_findings: [ART-201, ART-204, VAL-06-017, D2-03, G282-01, G282-05]
 verifies: ['271', '278', '279', '280', '281']
 description: >-
   Local blocks prove behaviour separately; only the base production path proves the
@@ -24,6 +28,11 @@ goals:
   - Both upload paths work below and above the multipart rollover threshold
   - Constrained-volume refusal leaves no row, member or partial and recovers without repair
   - The legacy delivery lifecycle holds under reconciliation in the deployed shape
+files:
+  - path: tests/test_container_legacy_upload_residence.py
+    note: >-
+      Required by this task's own tests_to_run and absent from the tree today
+      (G282-01); the owning residence blocks must add it before this gate can run.
 verification_steps:
   - >-
     Build and run the base production Compose path as the real non-root account
@@ -44,6 +53,14 @@ pass_criteria:
   - Every verification step passes on the base production path.
   - No retained partial, stranded row or split lock identity appears in any scenario.
   - The published frontend error code and API problem schema agree on UPLOAD_STORAGE_UNAVAILABLE.
+  - >-
+    tests/test_container_legacy_upload_residence.py exists, is exercised through
+    this lane, and fails if the per-user residence is wrong; a gate that cites a
+    test file which is not in the tree is not a pass (G282-01).
+  - >-
+    The independent spool stays within the declared spool_parser_slots for the
+    whole run, measured rather than asserted, and any over-capacity admission
+    observed returns the documented retryable problem rather than a spool error.
 failure_action: return the owning block task (271, 275, 278, 279, 280, or 281) to rework
 tests_to_run:
   - >-
@@ -55,4 +72,8 @@ ownership: >-
   Joint gate only; it is not a local completion criterion for any earlier block.
   External prerequisites unblock this task; do not weaken it to run locally, and do
   not introduce an unregistered pytest marker to make it runnable in the fast lane.
+  The missing container test file is work its owning residence blocks must
+  deliver (G282-01), not a file this gate may stub; the spool bound it measures is
+  enforced by task 295, and the queue/blocker reconciliation for this file is
+  task 293.
 

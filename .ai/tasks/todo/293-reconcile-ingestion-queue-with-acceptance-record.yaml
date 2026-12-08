@@ -1,0 +1,126 @@
+id: '293'
+title: Reconcile the ingestion task queue with the shipped acceptance record
+roadmap_milestone: PA-ING-06
+executor: Tech lead
+verification_owner: Codex
+type: operational
+status: pending
+validate_gate: pending
+priority: high
+depends_on: ['295']
+source_reference: .ai/plans/86-ingestion-artifacts-execution-plan.md
+source_section: Acceptance record and task index
+source_findings: [D2-07, G282-06]
+description: >-
+  The execution plan's acceptance record marks B01-B15 (helper half) and B17 as
+  accepted with landing commits, yet every owner task from 259 to 284 is still
+  open in .ai/tasks/todo/ and no task records the revision that closed it. The
+  queue therefore claims work is pending that already shipped, and the two
+  genuinely blocked gates (B15b, B16, B18 and the operational 266) cannot be told
+  apart from it. Reconcile the queue with the record without implementing or
+  re-scoping any of that work.
+goals:
+  - Every block the plan records as accepted has its owner task closed with the landing revision, or is explicitly re-opened with the missing work named
+  - The genuinely blocked tasks keep only unsatisfied prerequisites
+  - The roadmap check still passes
+files:
+  - path: .ai/tasks/todo/259-type-processing-failures-at-source.yaml
+    targets:
+      - type: field
+        name: status
+  - path: .ai/tasks/todo/260-map-typed-failures-at-boundaries.yaml
+  - path: .ai/tasks/todo/261-infer-yoy-entity-from-declared-groupby.yaml
+  - path: .ai/tasks/todo/262-validate-graph-grain-before-persistence.yaml
+  - path: .ai/tasks/todo/263-rebuild-filter-vocabulary-unconditionally.yaml
+  - path: .ai/tasks/todo/264-guard-append-measure-key-contract.yaml
+  - path: .ai/tasks/todo/265-unify-numeric-dimension-identity.yaml
+  - path: .ai/tasks/todo/267-derive-deterministic-legacy-job-identity.yaml
+  - path: .ai/tasks/todo/268-compensate-definite-legacy-acceptance-refusal.yaml
+  - path: .ai/tasks/todo/269-claim-queued-row-conditionally-in-worker.yaml
+  - path: .ai/tasks/todo/270-settle-legacy-delivery-by-cohort.yaml
+  - path: .ai/tasks/todo/271-verify-legacy-delivery-lifecycle.yaml
+  - path: .ai/tasks/todo/272-correct-operator-processing-docs.yaml
+  - path: .ai/tasks/todo/273-publish-upload-storage-unavailable-contract.yaml
+  - path: .ai/tasks/todo/274-add-staging-volume-guard-and-reserve.yaml
+  - path: .ai/tasks/todo/275-enforce-legacy-upload-capacity.yaml
+  - path: .ai/tasks/todo/276-serialize-batch-locks-with-locator-stripes.yaml
+  - path: .ai/tasks/todo/277-retire-batch-locks-with-bounded-pass.yaml
+  - path: .ai/tasks/todo/278-enforce-managed-and-worker-capacity.yaml
+  - path: .ai/tasks/todo/279-resolve-upload-residence-under-configured-root.yaml
+  - path: .ai/tasks/todo/280-align-staging-residence-config-and-docs.yaml
+  - path: .ai/tasks/todo/281-publish-capacity-and-lock-operability.yaml
+  - path: .ai/tasks/todo/282-validate-joint-ingestion-release.yaml
+  - path: .ai/tasks/todo/283-move-cleanup-sweep-to-configured-residence.yaml
+  - path: .ai/tasks/todo/284-document-legacy-delivery-lifecycle.yaml
+  - path: .ai/plans/86-ingestion-artifacts-execution-plan.md
+    targets:
+      - type: section
+        name: Acceptance record
+      - type: section
+        name: Task index
+  - path: docs/ROADMAP.md
+    targets:
+      - type: section
+        name: Now block between the generated markers
+changes:
+  - >-
+    For each block the acceptance record marks Accepted, close its owner task: set
+    the completed status the queue uses, record the landing revision (or revisions)
+    from the record in the task, and move the file to .ai/tasks/done/ with the
+    existing _DONE suffix convention. Where a block was accepted with fixes, name
+    the fixes that were resolved so the closing statement is not silent.
+  - >-
+    Where a block's shipped scope was narrower than its task's acceptance criteria
+    (for example a task whose criteria cover work the record defers), re-open the
+    task explicitly and name the missing work in its description or blocked_by
+    instead of closing it, so no accepted-but-incomplete block disappears.
+  - >-
+    Keep B15b (283), B16 (280), B18 (282) and the operational 266 open, with only
+    unsatisfied prerequisites named. 283's remaining blocker is plan 09 harness
+    ownership; 282's remaining blockers are the live constrained-volume stack and
+    the plan 11 measurement evidence that is no longer in-tree; 266's is its
+    owner decision.
+  - >-
+    Reconcile the plan's task index with the queue in the same commit, and
+    regenerate the roadmap Now block with the documented render target when task
+    membership changes its output.
+acceptance_criteria:
+  - >-
+    Every block the execution plan records as accepted has its owner task closed
+    with the landing revision recorded, or is explicitly re-opened with the
+    missing work named; no accepted block is left as an open pending task with no
+    explanation.
+  - >-
+    No task file claims a prerequisite that has shipped: 282 and 283 no longer
+    name OPS-017 spool work (present in src/mkobi/config.py) or PERF-205 sweep
+    offload (present in src/mkobi/workers/data_worker.py) as outstanding blockers.
+  - >-
+    The blocked set is exactly the work that is genuinely blocked, and each open
+    blocker is still satisfiable by an external action or another task.
+  - >-
+    No acceptance criterion is relaxed: closing a task records the shipped
+    evidence, while an unproven criterion stays open rather than being deleted.
+  - .\Makefile.ps1 roadmap-check exits 0, and the plan's task index matches the queue.
+  - >-
+    No production code, test or plan requirement is changed by this task; it
+    records state only.
+documentation_impact: >-
+  Queue and plan bookkeeping only. If closing tasks changes the roadmap Now
+  block, regenerate docs/ROADMAP.md with .\Makefile.ps1 roadmap-render and commit
+  the regenerated region.
+tests_to_run:
+  - .\Makefile.ps1 roadmap-check
+out_of_scope:
+  - >-
+    The implementation and verification work those tasks describe; this task
+    records state and does not perform it.
+  - >-
+    Task 283's blocked_by and acceptance text, already reconciled by this rework,
+    and task 282's blocked_by, rewritten by task 295; this task verifies both and
+    does not edit them concurrently.
+  - >-
+    Task 280 and 266 disposition decisions beyond their queue state.
+ownership: >-
+  State reconciliation only. This task runs after 295 so it reviews a settled 282.
+  Do not close a task whose acceptance evidence is absent, and do not convert an
+  unmet criterion into a note: an unmet criterion keeps the task open.

@@ -10,7 +10,7 @@ priority: high
 depends_on: []
 source_reference: .ai/plans/postaudit/ingestion-artifacts/06-file-artifacts-remediation-plan.md
 source_section: Step 3 — ART-204 capacity check, filesystem guard (block B10, .ai/plans/86-ingestion-artifacts-execution-plan.md)
-source_findings: [ART-204]
+source_findings: [ART-204, D2-06]
 description: >-
   Staging writes check caller and per-file limits but never the shared filesystem.
   Add one cross-process, cross-platform guard over the volume that holds the
@@ -54,6 +54,13 @@ acceptance_criteria:
   - Intra-process exclusion holds with a fresh descriptor per acquisition.
   - The Windows host lane subset passes with the msvcrt branch.
   - The config catalog check is fresh and the new field appears in the generated docs and .env.example.
+  - >-
+    The shipped field is UPLOAD__DATA_VOLUME_RESERVE_BYTES /
+    upload.data_volume_reserve_bytes (the planning name min_free_bytes is not the
+    shipped key); its documented range states that plan 06 requires a positive
+    lower reserve in a deployed tier and that 0 is a non-guarded-tier-only escape,
+    with the guarded-tier refusal owned by task 294 rather than by this field's
+    own constraints.
 tests_to_run:
   - pytest tests/test_staging_capacity.py -q
   - pytest tests/test_config.py -q -k "catalog or upload"

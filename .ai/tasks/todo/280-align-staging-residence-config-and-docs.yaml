@@ -4,20 +4,29 @@ roadmap_milestone: PA-ING-06
 executor: DeepSeek V4.1 Flash
 verification_owner: Codex
 type: implementation
-status: pending
+status: blocked
 validate_gate: pending
 priority: normal
 depends_on: ['279', '283']
+blocked_by: >-
+  Task 283 (block B15b) must land the sweep base and harness change first: until
+  the sweep reaches the configured residence, the documents cannot truthfully
+  describe what is reclaimed. Plan 09 harness ownership still gates that task.
 source_reference: .ai/plans/postaudit/ingestion-artifacts/06-file-artifacts-remediation-plan.md
 source_section: Step 1/4 — ART-201 residence and coordinated rollout, documentation (block B16, .ai/plans/86-ingestion-artifacts-execution-plan.md)
-source_findings: [ART-201, ART-204]
+source_findings: [ART-201, ART-204, D2-02, Q2-06]
 description: >-
   Fourteen documents still describe the staging residence, cleanup ceiling or
   capacity owner incorrectly, and the configured temp_dir metadata does not list
-  its real consumers. Correct the claim surface, correct the conflicting capacity
-  ownership statements, and regenerate the config catalog and generated doc blocks.
+  its real consumers. Eight of them assert a residence the code no longer has.
+  Beyond the prose, one residence value is currently kept in agreement by comment
+  in three Compose services rather than injected once, and the Settings alias that
+  fronts the key misdescribes it. Correct the claim surface, inject one residence
+  value, correct the conflicting capacity-ownership statements, and regenerate the
+  config catalog and generated doc blocks.
 goals:
   - Every document names the single configured staging root without platformdirs
+  - One residence value is injected into every consumer instead of three literals kept in step by comment
   - Capacity ownership points at plan 06 for the refusal and plan 10 for sizing
   - Config metadata consumers are truthful and the catalog is regenerated
 files:
@@ -25,6 +34,13 @@ files:
     targets:
       - type: class
         name: UploadSettings
+      - type: property
+        name: Settings.upload_temp_dir
+  - path: docker/docker-compose.yml
+    targets:
+      - type: field
+        name: UPLOAD__TEMP_DIR
+        note: injected once for app, rq-worker and migrate instead of three literals
   - path: .ai/context/config-catalog.json
   - path: docs/00-overview/overview.md
   - path: docs/00-overview/data-flow.md
@@ -48,15 +64,61 @@ changes:
     artefact area ceiling to plan 10; the refusal is owned here and sizing is
     owned by plan 10.
   - >-
+    Correct the eight documents that assert the stale residence or cleanup
+    ceiling. The validation report names them by line: processing-api.md (the
+    platformdirs residence paragraphs), file-cleanup.md (residence and ceiling
+    paragraphs), data-flow.md, overview.md, architecture.md,
+    schema-processing.md and the docker guide; the eighth is whichever remaining
+    platformdirs-matching document (06-backend/testing.md,
+    08-security/security-overview.md, 99-reference/configuration-reference.md or
+    99-reference/agent-verification-playbook.md) still asserts a residence rather
+    than narrating the transition. Rewrite the residence claim in each; label a
+    purely historical mention as historical instead of rewriting it, and record
+    the enumeration in the commit message.
+  - >-
+    Inject the residence once: define a single Compose residence value (a YAML
+    anchor or variable expanded into each service) and reference it from app,
+    rq-worker and migrate, so the three services cannot drift and the comment
+    keeping them in step is no longer the mechanism.
+  - >-
+    Correct the Settings.upload_temp_dir alias docstring, which currently says only
+    "Alias for UPLOAD_TEMP_DIR": name the nested key it fronts
+    (UPLOAD__TEMP_DIR / upload.temp_dir) and that it is a read-only compatibility
+    projection.
+  - >-
     Regenerate the config catalog and the two generated documentation blocks and
     verify freshness.
 acceptance_criteria:
   - No document asserts a platformdirs residence or an unowned capacity ceiling.
+  - >-
+    Each of the eight residence-claiming documents names
+    <UploadSettings.temp_dir>/users/<uuid> and the configured root, and any retained
+    platformdirs mention is explicitly labelled as the historical or transitional
+    topology rather than the current one; the commit message enumerates the eight so
+    the count in the finding can be checked.
+  - >-
+    docker/docker-compose.yml injects one residence value into app, rq-worker and
+    migrate; no service repeats the path literal, and the agreement no longer
+    depends on a comment.
+  - >-
+    The Settings.upload_temp_dir docstring names the nested key it aliases and its
+    read-only nature; no code path writes through it.
   - The config catalog and generated doc blocks are fresh and consistent with the code.
   - The ownership correction names plan 06 for refusal and plan 10 for sizing.
 tests_to_run:
   - pytest tests/test_config.py -q -k "catalog or check"
   - python .ai/tools/config_check.py --contracts
+  - .\Makefile.ps1 config-check --offline
+out_of_scope:
+  - >-
+    The session-wide platformdirs mask in tests/conftest.py belongs to task 283 and
+    must not be edited here.
+  - >-
+    The sweep base itself is 283's; this task documents the residence 283 makes
+    true and must not document it before 283 lands.
+  - >-
+    Do not restate plan 05's stale capacity clause as current.
 ownership: >-
-  Documentation, metadata and regeneration. Do not restate plan 05's stale
-  capacity clause as current.
+  Documentation, metadata, one Compose injection and regeneration. If a document's
+  correct wording depends on a task that has not landed, leave that paragraph
+  untouched and report it rather than describing unshipped behaviour.

@@ -1,0 +1,170 @@
+id: '296'
+title: Type the identity layer, single-source the dashboard verdict and centralise the lock-timeout refusal
+roadmap_milestone: IA-01
+executor: Identity and access implementer
+verification_owner: Codex
+type: implementation
+status: pending
+validate_gate: pending
+priority: normal
+depends_on: []
+source_reference: .ai/plans/postaudit/identity-access/04-authentication-remediation-plan.md
+source_section: Repository typing, authorization verdict inputs, administrator lock mapping and withdrawal-marker keys
+source_findings: [Q1-04, Q1-05, Q1-07, Q1-03]
+
+description: >-
+  Small typing and duplication defects on one identity layer. The repository port
+  is typed Any, and two docstrings claim a mypy ignore_errors override for
+  mkobi.interfaces.* that pyproject.toml does not contain. The dashboard access
+  check re-reads the user row to recover a role the authenticated subject already
+  carries, so one request can hold two verdicts, and its role parameters accept
+  str, so a case-varied value silently drops the administrator bypass. The
+  "SQLSTATE 55P03 -> rollback -> SERVICE_UNAVAILABLE" mapping is copied verbatim in
+  user_service.py's role, active-status and deletion paths. The per-user withdrawal
+  marker Redis key is written as an f-string literal in three places while the
+  per-token blacklist key has a constant. One theme: the identity layer carries one
+  type, one verdict and one refusal per concept.
+
+goals:
+  - The repository port carries a real type and no docstring claims a mypy override that does not exist
+  - The dashboard verdict is derived from the authenticated subject's role, once per request, typed as UserRole
+  - One lock-timeout refusal implementation serves the three administrator-mutation paths
+  - The withdrawal marker key has one constant and one builder
+
+files:
+  - path: src/mkobi/interfaces/repository_interfaces.py
+    targets:
+      - type: class
+        name: IRepository
+      - type: class
+        name: IUserRepository
+      - type: class
+        name: IDashboardRepository
+      - type: class
+        name: IAccessRepository
+      - type: class
+        name: IRegistrationRequestRepository
+      - type: class
+        name: IAggregatedDataRepository
+  - path: src/mkobi/core/permissions.py
+    targets:
+      - type: function
+        name: resolve_effective_permission
+      - type: function
+        name: resolve_layout_readability
+      - type: function
+        name: check_dashboard_access
+      - type: function
+        name: _check_access_with_session
+  - path: src/mkobi/api/deps.py
+    targets:
+      - type: function
+        name: require_dashboard_read_access
+      - type: function
+        name: require_dashboard_write_access
+      - type: function
+        name: require_dashboard_admin_access
+  - path: src/mkobi/services/user_service.py
+    targets:
+      - type: method
+        name: UserService.update_user_role
+      - type: method
+        name: UserService.update_user_active_status
+      - type: method
+        name: UserService.delete_user
+  - path: src/mkobi/core/security.py
+    targets:
+      - type: constant
+        name: BLACKLIST_PREFIX
+      - type: constant
+        name: REFRESH_TOKEN_BLACKLIST_PREFIX
+      - type: function
+        name: revoke_all_user_tokens
+      - type: function
+        name: is_user_tokens_revoked
+      - type: function
+        name: are_tokens_revoked
+
+changes:
+  - >-
+    Give the port methods and the concrete repository protocols a real return
+    type (a TypeVar bound to the model type, or the concrete model) instead of
+    Any, and delete the two docstrings' claim of an ignore_errors override.
+    Do not add a mypy override to pyproject.toml: widening the checker's silence
+    is the opposite of the fix.
+  - >-
+    Pass the already-authenticated role into the dashboard access check instead of
+    re-reading the user row inside it, so the read, write and admin dependencies
+    and the callable service share one verdict per request. Narrow the role
+    parameters of resolve_effective_permission, resolve_layout_readability and the
+    access check from UserRole | str | None to UserRole | None, converting once at
+    the boundary that receives untrusted input, so a case-varied string cannot
+    compare unequal to UserRole.ADMIN and silently drop the administrator bypass.
+  - >-
+    Extract the bounded lock-timeout refusal into one helper that logs the
+    operation context and raises SERVICE_UNAVAILABLE with the shared detail, then
+    call it from the role, active-status and deletion paths; keep each call site's
+    rollback where it is today.
+  - >-
+    Add a module-level withdrawal-marker prefix constant and one key builder
+    beside the existing blacklist prefixes, and use it in the writer and both
+    readers so the key is spelled once.
+
+acceptance_criteria:
+  - >-
+    No interface docstring claims a mypy behaviour that pyproject.toml does not
+    configure, and uv run mypy src/mkobi passes with no new ignore comment.
+  - >-
+    The port's Any returns are narrowed, and every caller still typechecks;
+    narrowing does not change runtime values.
+  - >-
+    The dashboard access check no longer reads the user row to recover the role: a
+    request supplies its authenticated subject's role once, and the read, write and
+    admin dependencies report the same verdict for the same subject and dashboard.
+  - >-
+    Role parameters on the permission helpers are typed UserRole (not str), and a
+    case-varied input is normalised once at the boundary; a demonstrated
+    "ADMIN"/"admin" input still receives the global-admin bypass, and an unknown
+    role value still fails as the classified validation refusal rather than a
+    silent deny.
+  - >-
+    All three administrator-mutation paths raise the identical
+    SERVICE_UNAVAILABLE problem for a 55P03 wait with the same detail text, and
+    the transaction is rolled back before the refusal in each.
+  - >-
+    The withdrawal marker key is produced by one builder used by the writer and
+    both readers, and the three revocation tests still pass unchanged.
+  - >-
+    No behaviour, status code, log level or message visible to an operator changes
+    beyond the three call sites' log wording, which now names the operation from
+    the helper.
+documentation_impact: >-
+  Internal only; no contract, status code or operating step changes. The
+  access-control statement that a global admin bypasses the dashboard grant stays
+  true and becomes unconditionally true for a case-varied role value; keep the
+  existing docstrings truthful.
+tests_to_run:
+  - uv run pytest tests/test_user_service.py tests/test_user_token_revocation_marker.py -q
+  - uv run pytest tests/test_permissions.py tests/test_dashboard_access.py -q
+  - uv run pytest tests/test_admin_user_management.py tests/test_users_api.py -q
+  - uv run pytest tests/test_layouts.py tests/test_layout_service.py -q
+  - uv run mypy src/mkobi
+  - uv run ruff check src/mkobi
+out_of_scope:
+  - >-
+    Q1-01's layout refusal code is task 290; Q1-02's access-gate fault
+    classification and D1-04's residual route arm are task 289, which must land
+    before this task edits core/permissions.py and api/deps.py.
+  - >-
+    Q1-06 and any other identity finding not named above.
+  - >-
+    Widening or relaxing mypy configuration; the fix removes a false claim instead.
+ownership: >-
+  One identity-layer typing and single-verdict cleanup: one type for the port, one
+  verdict per request for dashboard access, one lock-timeout refusal, one marker
+  key. Sequencing is mandatory even though dependencies are unchanged: task 289
+  edits the same core/permissions.py and api/deps.py fault classification and must
+  land before this task retypes the verdict inputs, so the two are not run
+  concurrently. If narrowing the port forces a caller change beyond a cast at a
+  genuine boundary, stop and report: the port type is a modelling decision, not a
+  licence to retype the repositories.
