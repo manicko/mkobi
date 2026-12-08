@@ -1,7 +1,8 @@
 # Plan 86 — Identity & access remediation execution plan
 
-**Status:** `planned` — approved in substance by Tech Lead review (2026-12-06); ready for block execution, starting at B01.
+Approved in substance by Tech Lead review (2026-12-06); ready for block execution, starting at B01.
 **Batch id:** 86 · **Date:** 2026-12-06 · **Reviewed:** 2026-12-06
+**Milestone:** `IA-01` — its state lives in `.ai/roadmap.yaml`, not in this plan.
 **Repository:** `C:\py_dev\mkobi\.worktrees\glowing-rocket` (linked git worktree)
 **Branch:** `worktree/mkobi-glowing-rocket-c0493721` · **HEAD:** `39d477a6` · **Working tree:** clean at plan time
 **Owner:** Tech Lead. One implementor per block; implementors never run in parallel.
@@ -169,7 +170,7 @@ B19 (after all implementation blocks) → B20
 ```
 
 Two independent chains may interleave but never run two implementors at once
-([SKILL.md](../../../.agents/skills/implement-plan-multiagent/SKILL.md) boundary):
+([SKILL.md](../../.agents/skills/implement-plan-multiagent/SKILL.md) boundary):
 `{B01→B02→B04→V1→B08→B09}` (administrative surface), `{B03→B05}` and `{B06→B07}`
 (identity/authorization read paths), `{B11→B12}` (account identity data),
 `{B13}`, `{B14→B15}` (credential delivery), `{B16}`, `{B17}`, `{B18}`.
@@ -817,8 +818,8 @@ cannot catch `SQLAlchemyError` as a category.
 
 **Commit.** `fix(auth): classify auth-gate availability failures as 503`
 
-**Out of scope.** Client behaviour (plan 13); the identity session lifetime (B03,
-already landed).
+**Out of scope.** Client behaviour (plan 13); the identity session lifetime (B03's
+scope).
 
 ---
 
@@ -2337,58 +2338,58 @@ the affected block's scoped evidence before merging.
 
 ## 8. Block ledger
 
-Status is `planned` for every block now. **The Tech Lead updates this table after
-each block** with the commit, evidence path and gate verdict. A block is complete
-only when its gate column reads `accepted`.
+**The Tech Lead updates this table after each block** with the commit, evidence
+path and gate verdict; milestone state lives in `.ai/roadmap.yaml`, not here. A
+block is complete only when its gate column reads `accepted`.
 
-| Block | Plan step | Status | Owner | Commit | Evidence | Gate |
-| --- | --- | --- | --- | --- | --- | --- |
-| B01 | 03.1 | accepted | implementor | `9ce6ae6` | `test-select tests/test_user_service.py tests/test_advisory_lock.py tests/test_admin_user_management.py tests/test_users_api.py` 62 passed; lint + typecheck clean | accepted with obligation O1 |
-| B02 | 03.2 | accepted | implementor | `dc4be48` + `9bed0e5` | 145 passed; lint + typecheck clean; AST scan shows no contract-type import from the concrete repository | accepted |
-| B03 | 03.3 | accepted | implementor | `d5f5bb1` | `test-select tests/test_deps.py tests/dashboard_packages/test_dashboard_query_api.py tests/test_auth_api.py` 82 passed; real-pool checkout/checkin ordering proven; lint + typecheck clean | accepted |
-| B04 | 12.1 | accepted | implementor | `722e369` | 82 passed; V1 re-verified after `9eabae9` (170 passed), lint + typecheck clean | accepted |
-| V1 | B01-B04 review | passed after fixes | validator (read-only) | - (no commit) | `.ai/tmp/v1-foundation-validation.md`; findings closed by `9eabae9` (170 passed) | pass |
-| B05 | 12.4 | accepted | implementor | `54867b7` | `test-select tests/test_deps.py tests/test_security_headers_500.py tests/test_auth_api.py` 85 passed; lint + typecheck clean | accepted |
-| B06 | 12.2 | accepted | implementor | `54f832b` | 131 passed; extra 56 regression; lint + typecheck clean; guard re-checks the DB actor | accepted |
-| B07 | 12.3 | accepted | implementor | `ee02af4` | 149 passed (+83 extra); lifecycle file run separately (pre-existing shared-DB isolation); lint + typecheck clean | accepted; V2 passed with F1–F5 closed by `cdc0480` |
-| B08 | 12.5 | accepted | implementor | `4217895` + `cdc0480` | 221 passed across the B08/V2 set; lint + typecheck clean; V2 findings F1–F5 closed; inventory current | accepted |
-| B09 | 04.1 | accepted | implementor | `cf2a920` | 122 passed + 235 regression; lint + typecheck clean; live-Redis evidence deferred (D11) | accepted |
-| B10 | 04.2 | accepted | implementor | `9d6c38f` + `bb845fc` | 265 + 126 passed; lint + typecheck clean; boundary exclusive; docs + adr-005; one origin per login | accepted |
-| B11 | 04.3 | accepted | implementor | `141cd5c` | 654 passed + 293 regression / 29 host; lint + typecheck clean; config-check clean | accepted; O13 recorded |
-| B12 | 04.4 | accepted | implementor | `4bb7854` | 121 + 6 + 106 passed; migration-check exit 0; head 000000000007; lint + typecheck clean | accepted; downgrade no-op approved by D17. Renumbered `000000000007` → `000000000008` (`down_revision = "000000000007"`) when the plan-14 paging index merged; merged-chain rehearsal re-run |
-| B13 | 04.5 | accepted | implementor | `40be7c8` | 77 + 200 passed; lint + typecheck clean; live handler redaction proven; docs truthful | accepted |
-| B14 | 15.1 | accepted | implementor | `34c0d83` | 183 + 475 passed; lint + typecheck clean; opaque-only Redis content proven; release gate documented | accepted |
-| B15 | 15.2 | accepted | implementor | `7bece0e` | 407 + 471 passed; rendered compose has no secret; auth/mismatch/readiness proven; lint + typecheck clean | accepted |
-| B16 | 15.4 | accepted | implementor | `ec70443` | 140 + 32 passed; lint + typecheck clean; shared credential limits extracted | accepted |
-| B17 | 15.5 | accepted | implementor | `ba2ff30` | 38/38 focused + 1978/1978 full frontend; production bundle folds predicate to false; fe-lint/build/check clean | accepted |
-| B18 | 03.4 | accepted (partial) | implementor | `00266e6` | 98 passed + 1 documented skip; 66 adjacent; lint + typecheck clean | accepted; DF5 sweep test deferred to plan 11 |
-| B19 | docs | accepted | docs-specialist | `31b1ec5` | agent-doc check 3 passed; link scan clean; O12–O15 closed | accepted |
-| B20 | validation | accepted | validator + implementor | `335487b` + `5450d44` + `ac8924d` + `7b29894` | Revalidation `pass`; contracts/inventory/TS clean; delete 403 pinned; O10/O11 closed; migration-check 0; fe-test 1978; full backend suite **4114 passed, 108 skipped, 0 failed** (86.25%) | accepted; gate green |
+| Block | Plan step | Owner | Commit | Evidence | Gate |
+| --- | --- | --- | --- | --- | --- |
+| B01 | 03.1 | implementor | `9ce6ae6` | `test-select tests/test_user_service.py tests/test_advisory_lock.py tests/test_admin_user_management.py tests/test_users_api.py` 62 passed; lint + typecheck clean | accepted with obligation O1 |
+| B02 | 03.2 | implementor | `dc4be48` + `9bed0e5` | 145 passed; lint + typecheck clean; AST scan shows no contract-type import from the concrete repository | accepted |
+| B03 | 03.3 | implementor | `d5f5bb1` | `test-select tests/test_deps.py tests/dashboard_packages/test_dashboard_query_api.py tests/test_auth_api.py` 82 passed; real-pool checkout/checkin ordering proven; lint + typecheck clean | accepted |
+| B04 | 12.1 | implementor | `722e369` | 82 passed; V1 re-verified after `9eabae9` (170 passed), lint + typecheck clean | accepted |
+| V1 | B01-B04 review | validator (read-only) | - (no commit) | `.ai/tmp/v1-foundation-validation.md`; findings closed by `9eabae9` (170 passed) | pass after fixes |
+| B05 | 12.4 | implementor | `54867b7` | `test-select tests/test_deps.py tests/test_security_headers_500.py tests/test_auth_api.py` 85 passed; lint + typecheck clean | accepted |
+| B06 | 12.2 | implementor | `54f832b` | 131 passed; extra 56 regression; lint + typecheck clean; guard re-checks the DB actor | accepted |
+| B07 | 12.3 | implementor | `ee02af4` | 149 passed (+83 extra); lifecycle file run separately (pre-existing shared-DB isolation); lint + typecheck clean | accepted; V2 passed with F1–F5 closed by `cdc0480` |
+| B08 | 12.5 | implementor | `4217895` + `cdc0480` | 221 passed across the B08/V2 set; lint + typecheck clean; V2 findings F1–F5 closed; inventory current | accepted |
+| B09 | 04.1 | implementor | `cf2a920` | 122 passed + 235 regression; lint + typecheck clean; live-Redis evidence deferred (D11) | accepted |
+| B10 | 04.2 | implementor | `9d6c38f` + `bb845fc` | 265 + 126 passed; lint + typecheck clean; boundary exclusive; docs + adr-005; one origin per login | accepted |
+| B11 | 04.3 | implementor | `141cd5c` | 654 passed + 293 regression / 29 host; lint + typecheck clean; config-check clean | accepted; O13 recorded |
+| B12 | 04.4 | implementor | `4bb7854` | 121 + 6 + 106 passed; migration-check exit 0; head 000000000007; lint + typecheck clean | accepted; downgrade no-op approved by D17. Renumbered `000000000007` → `000000000008` (`down_revision = "000000000007"`) when the plan-14 paging index merged; merged-chain rehearsal re-run |
+| B13 | 04.5 | implementor | `40be7c8` | 77 + 200 passed; lint + typecheck clean; live handler redaction proven; docs truthful | accepted |
+| B14 | 15.1 | implementor | `34c0d83` | 183 + 475 passed; lint + typecheck clean; opaque-only Redis content proven; release gate documented | accepted |
+| B15 | 15.2 | implementor | `7bece0e` | 407 + 471 passed; rendered compose has no secret; auth/mismatch/readiness proven; lint + typecheck clean | accepted |
+| B16 | 15.4 | implementor | `ec70443` | 140 + 32 passed; lint + typecheck clean; shared credential limits extracted | accepted |
+| B17 | 15.5 | implementor | `ba2ff30` | 38/38 focused + 1978/1978 full frontend; production bundle folds predicate to false; fe-lint/build/check clean | accepted |
+| B18 | 03.4 | implementor | `00266e6` | 98 passed + 1 documented skip; 66 adjacent; lint + typecheck clean | accepted (partial); DF5 sweep test deferred to plan 11 |
+| B19 | docs | docs-specialist | `31b1ec5` | agent-doc check 3 passed; link scan clean; O12–O15 closed | accepted |
+| B20 | validation | validator + implementor | `335487b` + `5450d44` + `ac8924d` + `7b29894` | Revalidation `pass`; contracts/inventory/TS clean; delete 403 pinned; O10/O11 closed; migration-check 0; fe-test 1978; full backend suite **4114 passed, 108 skipped, 0 failed** (86.25%) | accepted; gate green |
 
 **Cross-block obligations carried in the ledger.**
 
-| Id | Origin | Obligation | Owner block | Status |
-| --- | --- | --- | --- | --- |
-| O1 | B01 review | `admin.py::delete_user_admin_endpoint` catches `Exception` and re-wraps the service `SERVICE_UNAVAILABLE` problem as `INTERNAL_ERROR`. The delete route must re-raise `AppException` before generic handling so the bounded lock refusal reaches the HTTP contract as 503. | B04 | closed by B04 (`722e369`) |
-| O2 | B01 review | `delete_user`'s `db.commit()` sits outside the `DBAPIError`/`55P03` mapping. If a deferred lock wait can surface at commit, the retryable problem is lost. V1 must decide whether the commit belongs in the mapped region; do not change it without evidence. | V1 | accepted: V1 proved all `users` FKs are non-deferrable, so cascade waits occur inside the mapped `DELETE`; commit-time 55P03 is unreachable. Recorded assumption; no code change. |
-| O3 | B01 review | Every user deletion takes the global population lock, including non-admin deletes. Accepted for correctness; V1 must confirm the added query cost is bounded and that no non-admin path now depends on the lock. | V1 | accepted: bounded cost (+2 statements, +2 scalar reads, `idx_users_role`); non-admin self-delete now depends on the bounded, retryable lock, which is required to avoid the promotion race. |
-| O4 | B02 review | True concurrent HTTP races are not provable with the shared-session `async_client` override; the block proves two-session races at the service/endpoint-handler level and route mapping sequentially over HTTP. Accepted as an evidence limitation; V1 must confirm the service-level race genuinely uses two sessions. | V1 | accepted: B02 races use two real sessions via `asyncio.gather`; the HTTP pair is sequential and honestly named. |
-| O5 | B02 review | `RegistrationRequestRepository.create` returns a transient ORM instance populated only from `RETURNING` (no server-default `created_at`/`reviewed_at`). V1 must confirm no consumer reads those fields from this return value, or that the risk is documented. | V1 | accepted with a docstring warning obligation; no consumer reads the server defaults. |
-| O6 | B02 review | The users-email unique classifier keys on SQLSTATE `23505` plus constraint/index name or statement prefix. It fails safe to 500, never to a false success. V1 must confirm the classifier still matches after B11 changes identity writers and that no other 23505 on `users` is misclassified as a duplicate email. | V1 → test fix | closed: real-DB 23505 test and aligned doubles landed in `9eabae9`; B11 preserved the statement shape. |
-| O7 | B04 review | Policy edge: a transition that removes an inactive administrator (or demotes one) while the installation already has zero active administrators is allowed, because it does not *create* the zero-active state. Plan 12's literal wording could be read as refusing it. | V1 | closed: invariant wording documented in B08/B19 and the allowed cleanup is pinned by `9eabae9`. |
-| O8 | V1 review | The pair matrix proves both serial orders plus a held-lock contention, but no truly concurrent delete×demote execution; the "no pairing deadlocks" claim is structural. | test fix / B20 | closed: a truly concurrent delete×demote case landed in `9eabae9` and passes repeatedly. |
-| O9 | V1 review | Stale administrative documentation still describes the old last-admin rule, `FOR UPDATE` locking and self-delete behaviour (`docs/04-admin/admin-api.md` and route docstrings). | B08 | closed by `cdc0480` + B19 |
-| O10 | V1 review | No positive assertion that the delete statement is `DELETE … RETURNING id` in the SQL-capture test. | B20 | closed by `5450d448` |
-| O11 | V1 review | Three legacy tests still tolerate `404 or 500` for unknown targets that now deterministically return 404. | B20 | closed by `5450d448` |
-| O12 | V2 review | `docs/02-dashboards/dashboards-managed-query-api.md` and `docs/08-security/error-handling-guide.md` still present `ACCESS_DENIED` as a live refusal, contradicting `error-format.md` (the code retains the enum for wire compatibility only). | B19 | closed by `31b1ec5` (actual file: `docs/99-reference/error-handling-guide.md`) |
-| O13 | B11 review | The read-only case-insensitive fallback in the two user lookups and the registration lookup is a transitional rule for pre-migration mixed-case rows; after the migration is universal it must be removed or explicitly retained with one lookup rule. | B19 documents; removal after rollout | documented in `migration-index-policy.md` §10.6 (B19); removal remains a post-rollout action |
-| O14 | B12 review | `docs/10-deployment/deployment.md` still names `000000000006` as the Alembic head in one bootstrap sentence; the head is now `000000000008` (after the plan-14 `000000000007` paging index). | B19 | closed by `31b1ec5`; head literal corrected to `000000000008` during integration |
-| O15 | B14 review | `docs/SPEC.md` and the registration-approval sequence diagram in `docs/04-admin/admin-api.md` still describe the retired `temp_pwd:{token}` plaintext round-trip. | B19 | closed by `31b1ec5` |
-| O16 | B20 review | `/health` is database-only by the established ops ruling and `/health/detailed` stays 200 with `redis: disconnected`; plan 15's "readiness must fail with a mismatched credential" is therefore satisfied at component level only. Do not change the health contract here. | 15.3 cutover (blocked) | accepted deviation per D18; test renamed to describe component-level reporting |
-| O17 | B20 review | Reactivation reads the current active state before the service takes the advisory lock; two concurrent activations can have the loser write a newer cutoff after the winner commits, logging out a session created in between. Availability-only, fail-closed. | post-integration hardening | accepted per D19; documented residual risk |
-| O18 | B20 review | The transitional case-insensitive identity fallback and the B15 production-secret provisioning are operational follow-ups after rollout. | post-rollout operations | accepted; documented |
-| O19 | B20 revalidation | Dead `LayoutService`/`LayoutRepository.get_dashboard_id_for_layout` remains because `tests/test_layout_service.py` still exercises it; production has no caller. Remove the method and its tests together in a scoped cleanup. | post-integration cleanup | accepted; recorded |
-| O20 | B20 fixes | `users.py` delete handlers have no residual-`ValueError` arm; no current pin requires one, but a future service change raising `ValueError` there would surface as 500. | future hardening | accepted; recorded |
+| Id | Origin | Obligation and outcome | Owner block |
+| --- | --- | --- | --- |
+| O1 | B01 review | `admin.py::delete_user_admin_endpoint` catches `Exception` and re-wraps the service `SERVICE_UNAVAILABLE` problem as `INTERNAL_ERROR`. The delete route must re-raise `AppException` before generic handling so the bounded lock refusal reaches the HTTP contract as 503. **Outcome:** closed by B04 (`722e369`). | B04 |
+| O2 | B01 review | `delete_user`'s `db.commit()` sits outside the `DBAPIError`/`55P03` mapping. If a deferred lock wait can surface at commit, the retryable problem is lost. V1 must decide whether the commit belongs in the mapped region; do not change it without evidence. **Outcome:** accepted: V1 proved all `users` FKs are non-deferrable, so cascade waits occur inside the mapped `DELETE`; commit-time 55P03 is unreachable. Recorded assumption; no code change. | V1 |
+| O3 | B01 review | Every user deletion takes the global population lock, including non-admin deletes. Accepted for correctness; V1 must confirm the added query cost is bounded and that no non-admin path now depends on the lock. **Outcome:** accepted: bounded cost (+2 statements, +2 scalar reads, `idx_users_role`); non-admin self-delete now depends on the bounded, retryable lock, which is required to avoid the promotion race. | V1 |
+| O4 | B02 review | True concurrent HTTP races are not provable with the shared-session `async_client` override; the block proves two-session races at the service/endpoint-handler level and route mapping sequentially over HTTP. Accepted as an evidence limitation; V1 must confirm the service-level race genuinely uses two sessions. **Outcome:** accepted: B02 races use two real sessions via `asyncio.gather`; the HTTP pair is sequential and honestly named. | V1 |
+| O5 | B02 review | `RegistrationRequestRepository.create` returns a transient ORM instance populated only from `RETURNING` (no server-default `created_at`/`reviewed_at`). V1 must confirm no consumer reads those fields from this return value, or that the risk is documented. **Outcome:** accepted with a docstring warning obligation; no consumer reads the server defaults. | V1 |
+| O6 | B02 review | The users-email unique classifier keys on SQLSTATE `23505` plus constraint/index name or statement prefix. It fails safe to 500, never to a false success. V1 must confirm the classifier still matches after B11 changes identity writers and that no other 23505 on `users` is misclassified as a duplicate email. **Outcome:** closed: real-DB 23505 test and aligned doubles landed in `9eabae9`; B11 preserved the statement shape. | V1 → test fix |
+| O7 | B04 review | Policy edge: a transition that removes an inactive administrator (or demotes one) while the installation already has zero active administrators is allowed, because it does not *create* the zero-active state. Plan 12's literal wording could be read as refusing it. **Outcome:** closed: invariant wording documented in B08/B19 and the allowed cleanup is pinned by `9eabae9`. | V1 |
+| O8 | V1 review | The pair matrix proves both serial orders plus a held-lock contention, but no truly concurrent delete×demote execution; the "no pairing deadlocks" claim is structural. **Outcome:** closed: a truly concurrent delete×demote case landed in `9eabae9` and passes repeatedly. | test fix / B20 |
+| O9 | V1 review | Stale administrative documentation still describes the old last-admin rule, `FOR UPDATE` locking and self-delete behaviour (`docs/04-admin/admin-api.md` and route docstrings). **Outcome:** closed by `cdc0480` + B19. | B08 |
+| O10 | V1 review | No positive assertion that the delete statement is `DELETE … RETURNING id` in the SQL-capture test. **Outcome:** closed by `5450d448`. | B20 |
+| O11 | V1 review | Three legacy tests still tolerate `404 or 500` for unknown targets that now deterministically return 404. **Outcome:** closed by `5450d448`. | B20 |
+| O12 | V2 review | `docs/02-dashboards/dashboards-managed-query-api.md` and `docs/08-security/error-handling-guide.md` still present `ACCESS_DENIED` as a live refusal, contradicting `error-format.md` (the code retains the enum for wire compatibility only). **Outcome:** closed by `31b1ec5` (actual file: `docs/99-reference/error-handling-guide.md`). | B19 |
+| O13 | B11 review | The read-only case-insensitive fallback in the two user lookups and the registration lookup is a transitional rule for pre-migration mixed-case rows; after the migration is universal it must be removed or explicitly retained with one lookup rule. **Outcome:** documented in `migration-index-policy.md` §10.6 (B19); removal remains a post-rollout action. | B19 documents; removal after rollout |
+| O14 | B12 review | `docs/10-deployment/deployment.md` still names `000000000006` as the Alembic head in one bootstrap sentence; the head is now `000000000008` (after the plan-14 `000000000007` paging index). **Outcome:** closed by `31b1ec5`; head literal corrected to `000000000008` during integration. | B19 |
+| O15 | B14 review | `docs/SPEC.md` and the registration-approval sequence diagram in `docs/04-admin/admin-api.md` still describe the retired `temp_pwd:{token}` plaintext round-trip. **Outcome:** closed by `31b1ec5`. | B19 |
+| O16 | B20 review | `/health` is database-only by the established ops ruling and `/health/detailed` stays 200 with `redis: disconnected`; plan 15's "readiness must fail with a mismatched credential" is therefore satisfied at component level only. Do not change the health contract here. **Outcome:** accepted deviation per D18; test renamed to describe component-level reporting. | 15.3 cutover (blocked) |
+| O17 | B20 review | Reactivation reads the current active state before the service takes the advisory lock; two concurrent activations can have the loser write a newer cutoff after the winner commits, logging out a session created in between. Availability-only, fail-closed. **Outcome:** accepted per D19; documented residual risk. | post-integration hardening |
+| O18 | B20 review | The transitional case-insensitive identity fallback and the B15 production-secret provisioning are operational follow-ups after rollout. **Outcome:** accepted; documented. | post-rollout operations |
+| O19 | B20 revalidation | Dead `LayoutService`/`LayoutRepository.get_dashboard_id_for_layout` remains because `tests/test_layout_service.py` still exercises it; production has no caller. Remove the method and its tests together in a scoped cleanup. **Outcome:** accepted; recorded. | post-integration cleanup |
+| O20 | B20 fixes | `users.py` delete handlers have no residual-`ValueError` arm; no current pin requires one, but a future service change raising `ValueError` there would surface as 500. **Outcome:** accepted; recorded. | future hardening |
 
 **Post-integration revision note (applied, not conditional).** Plan 14's
 ingestion-batch paging index owns `000000000007` on `feat/react`. The identity

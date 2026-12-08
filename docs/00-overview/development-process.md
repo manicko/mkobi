@@ -103,7 +103,7 @@ Rules:
 
 This subsection is the contract a plan is held to. Field schemas stay with their artifacts — `.ai/roadmap.yaml` for a milestone, `.ai/tasks/templates/task_template.yaml` for a task — and are not copied here.
 
-1. Content: the plan states the order the work happens in, what depends on what, the choices already fixed, the limits the work must respect and the criteria that end it. It never carries task status, a roadmap table, milestone state or a status column.
+1. Content: the plan states the order the work happens in, what depends on what, the choices already fixed, the limits the work must respect and the criteria that end it. It never carries task status, a roadmap table, milestone state or a status column. A table that carries classification, priority or ordering is allowed; what is forbidden is row-level state — a `Status` column, a per-row done state or a milestone status.
 2. Milestone: the milestone the plan serves is registered in `.ai/roadmap.yaml` with `accepts_when` and `review_by` by the time the plan is dispatched. A plan that serves no milestone says so in its header.
 3. Decisions: a choice that constrains future work gets a row in [the decision register](decision-register.md) before acceptance; a rationale local to that work stays in the commit body.
 4. Tasks: every task the plan will produce names the evidence that proves it and the checks that produce that evidence. A task that cannot name its evidence is not ready to dispatch.
