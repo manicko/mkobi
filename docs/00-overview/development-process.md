@@ -33,7 +33,7 @@ This is the only human-facing description of how planning and delivery move in t
 | Track documents | `docs/roadmap/<track>.md` | Per-track order and detail: acceptance conditions, evidence link, plan pointer while the plan exists, and a milestone row mirroring the registry | Task statuses, a milestone status that diverges from `.ai/roadmap.yaml`, behavior detail owned by domain docs, a plan or evidence pointer that outlives the artifact it names |
 | Accepted milestone index | `docs/roadmap/archive/` (per-year files, for example [2026.md](../roadmap/archive/2026.md)) | One row per accepted milestone: `id`, title, acceptance date, and the commit or revision that proves acceptance. It is the only record of accepted work that outlives the milestone | Evidence links to plans, research or task files, narrative, live status, reopenings |
 | Machine milestone registry | `.ai/roadmap.yaml` — it stays with the work state under `.ai/`, while the roadmap views under `docs/roadmap/` are generated or mirrored from it; the registry is data, not a domain document | The closed milestone vocabulary, `id`, `track`, `title`, `status`, `owner`, `plan`, `review_by`, `blocked_by`, `accepts_when` | Task membership or task statuses (derived from task files), design prose |
-| Plans | `.ai/plans/`, excluding the decision records under `.ai/plans/decisions/`, which are not plans; the primary register is [decision-register.md](decision-register.md) | Execution order, decisions, constraints, acceptance criteria, gate definitions for one batch or milestone; working space that ends at acceptance | Task statuses, a roadmap table, milestone state |
+| Plans | `.ai/plans/`, excluding the decision records under `.ai/plans/decisions/`, which are not plans; the primary register is [decision-register.md](decision-register.md) | Execution order, decisions, constraints, acceptance criteria, gate definitions for one batch or milestone; working space that ends at acceptance; the contract is [Plan authoring](#plan-authoring) | Task statuses, a roadmap table, milestone state |
 | Task queue | `.ai/tasks/todo/`, `.ai/tasks/done/` | One task per file: `status`, `roadmap_milestone`, `depends_on`, acceptance criteria, the evidence the task must produce; a `done/` file stays only until its milestone is accepted | Milestone state, roadmap tables, findings that belong to a validation report |
 | Validation reports | `.ai/tasks/validation/` | The consolidated verdict, findings, gates executed, tasks reopened or created; deleted with the milestone it accepted | Source edits, roadmap edits, rewritten task requirements |
 | Research | `.ai/research/` | Options, measurements and external evidence used to decide; kept only while the milestone that cites it is live | Status, dispositions, the decision itself (that belongs to a plan, ADR or owner ruling) |
@@ -45,7 +45,6 @@ This is the only human-facing description of how planning and delivery move in t
 
 Three separation rules follow from the table and override convenience:
 
-- A plan carries order, decisions and constraints; it never carries task statuses or a roadmap table.
 - A roadmap never repeats task statuses. Task state is read from `.ai/tasks/todo/*.yaml` through `roadmap_milestone`; the registry does not store membership either.
 - The roadmap never asserts product behavior. Behavior belongs to `docs/`; a track document may link to it and must not paraphrase it.
 
@@ -96,9 +95,19 @@ Rules:
 - Reopen before create: search `.ai/tasks/todo/` and `.ai/tasks/done/` by path, symbol and title; amend an open task by adding the finding id, evidence and criterion; when a done task covers the gap, create a task that cites the done id and says why the result is insufficient; create a new task only when nothing names the affected path or symbol.
 - A `done/` task carries `status: done`. Moving the file without the field leaves the only state a reader can trust wrong. The existing queue is not uniform: 2 files still declare `pending`, one recording a `handoff:` to another owner and an unexecuted gate, the other an unmet acceptance criterion under a `blocked` milestone, so normalizing them to `done` would misstate the record (see Current state).
 - Priority uses its own vocabulary: `critical` maps to `high`, `major` to `high` when it touches a contract or behavior and to `medium` otherwise, `minor` to `normal`. An advisory never becomes a task without an owner decision.
-- A commit that completes a task names the task id and its milestone in the subject or the body, and states the decision or the rejected alternative when the change encodes one.
+- A commit that completes a task names the task id and its milestone in the subject or the body. When the change encodes a decision, the commit body states it or the rejected alternative — scoped to local rationale, because a decision that constrains future work goes to [the register](decision-register.md) before acceptance, not into the commit alone (see [Decision records](#decision-records)).
 - That naming is the trace. The task file is deleted at acceptance, so the commit is the only surviving pointer from the code back to the work that produced it; a commit that names nothing leaves the trace recoverable only by archaeology, and a commit whose message names only files and a verb is a defect a validator may reject.
 - The template lacks `executor`, `verification_owner` and `validate_gate`, although current `todo/` files carry them. Either the template gains them or the queue drops them; open decision.
+
+## Plan authoring
+
+This subsection is the contract a plan is held to. Field schemas stay with their artifacts — `.ai/roadmap.yaml` for a milestone, `.ai/tasks/templates/task_template.yaml` for a task — and are not copied here.
+
+1. Content: the plan states the order the work happens in, what depends on what, the choices already fixed, the limits the work must respect and the criteria that end it. It never carries task status, a roadmap table, milestone state or a status column.
+2. Milestone: the milestone the plan serves is registered in `.ai/roadmap.yaml` with `accepts_when` and `review_by` by the time the plan is dispatched. A plan that serves no milestone says so in its header.
+3. Decisions: a choice that constrains future work gets a row in [the decision register](decision-register.md) before acceptance; a rationale local to that work stays in the commit body.
+4. Tasks: every task the plan will produce names the evidence that proves it and the checks that produce that evidence. A task that cannot name its evidence is not ready to dispatch.
+5. Home: the plan links this section instead of restating the lifecycle or copying these rules.
 
 ## Gates
 
@@ -162,13 +171,20 @@ Deletion at acceptance is not a judgement call about value. The milestone's own 
 
 ### Decision records
 
-A decision record answers "why this and not the obvious alternative", and no commit can answer that question, because the rejected alternative was never code.
+A decision record answers "why this and not the obvious alternative" for a choice that constrains future work, and no commit can answer that question for such a choice, because the rejected alternative there was never code.
 
 The class is kept, not the individual ruling: an ADR under `docs/90-adr/` or a row in [the register](decision-register.md) stays after acceptance even when its ruling no longer constrains current code, because what it preserves is the choice and the road not taken, not a live dependency. The register lives under `docs/00-overview/` as product documentation rather than as a plan; the acceptance pass deletes the plans of the milestone and leaves the register untouched.
 
 Three rules keep the register usable as evidence. A decision that constrains code or operations gets one row at the moment it is taken, together with the alternative it rejected, because the rejected alternative is lost as soon as the session that weighed it ends. A validation rechecks every row the reviewed work touches and flags any row the code now contradicts, naming its id in the finding instead of rewriting the row. A ruling is changed only by adding a superseding row that names the ruling it replaces, so the register never loses a decision and never hides one that was overtaken.
 
 The boundary that keeps this from becoming a loophole: a decision record holds one ruling with the alternative it rejected and the consequences. It is not a place to file a plan or a status table, and a "decision" that merely restates an implementation step belongs in the commit that implements it, not in the register.
+
+Two homes divide the class by reach, not by importance:
+
+- A decision belongs to the register when it constrains future work: a product rule, a numeric policy such as a volume budget, a published contract, a layering or ownership boundary, a retention window.
+- A local rationale stays in the commit body: why this helper, why this ordering, why this test shape.
+- Therefore a squash merge is acceptable — commit history is not the record of decisions, the register is. What the squash still owes is the pointer: the acceptance commit names the task and the milestone, because after the acceptance purge that commit is the only route from the code back to the work.
+- The register is not a log of every change and must not grow into one. A row that would describe an implementation step rather than a constraint belongs in the commit.
 
 ## Checks
 
