@@ -1,0 +1,55 @@
+id: '308'
+title: Implement the validated Theiss aggregate grain optimization
+executor: DeepSeek V4.1 Flash
+verification_owner: Codex
+type: implementation
+status: blocked
+validate_gate: pending
+priority: high
+depends_on: ['307']
+blocked_by: ['307']
+source_reference: .ai/problems/04_theiss_dashboard_followup_problems.md
+source_section: '5. Measure whether a coarser stored grain is sufficient'
+description: >-
+  Schedule implementation only for a supported candidate with demonstrated
+  benefit from task 307. Preserve the current exact date/filter and
+  comparison contract unless the product owner explicitly approves a
+  change. With a no-go verdict, close this conditional follow-up without a
+  code change and attach the research evidence. This work is outside the
+  current roadmap milestones.
+files:
+  - path: .ai/research/307-theiss-dashboard-storage-grain.md
+  - path: src/mkobi/dashboard_packages/theiss/processing.json
+  - path: src/mkobi/data/processing/package_batch.py
+  - path: src/mkobi/db/repositories/dashboard_query_repo.py
+  - path: alembic/versions
+changes:
+  - >-
+    Carry forward the candidate and exact affected modules from the accepted
+    research before implementation. Use versioned migrations for schema
+    changes and a documented, reproducible republish or backfill path for
+    existing dashboards. Keep publication atomic and define rollback and
+    mixed-revision read behavior as part of the change.
+  - >-
+    Preserve the additive inputs needed for current metric and coverage
+    calculations. Rebuild filter vocabulary consistently and validate new
+    and existing dashboard revisions through the normal managed ingestion
+    and query paths. Update the Theiss specification and relevant operator
+    documentation for any adopted grain and recovery procedure.
+acceptance_criteria:
+  - >-
+    All 11 chart results, supported filters and coverage agree with the
+    accepted oracle on the 5–7 file fixture and targeted boundary inputs.
+    The exact date/filter and comparison behavior matches the accepted
+    contract, including partial weeks, zeros and missing values.
+  - >-
+    APPEND, OVERWRITE, rollback, replay and existing revisions meet the
+    migration plan and cannot expose mixed results or partial publication.
+    Migration checks pass if the schema changed.
+  - >-
+    Reproduce the accepted benefit against a matched baseline and report
+    actual row counts, relation/index size, publish timing and query
+    latency against the thresholds justified by task 307.
+tests_to_run:
+  - uv run --no-sync pytest tests/dashboard_packages/test_theiss_preprocessing.py tests/dashboard_packages/test_dashboard_query_coverage.py -q
+  - Run the matched parity and performance checks selected by task 307.

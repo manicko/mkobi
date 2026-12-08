@@ -1,0 +1,75 @@
+id: '307'
+title: Map Theiss chart requirements to PostgreSQL grain and measure coarser candidates
+executor: DeepSeek V4.1 Flash
+verification_owner: Codex
+type: research
+status: pending
+validate_gate: pending
+priority: high
+depends_on: []
+source_reference: .ai/problems/04_theiss_dashboard_followup_problems.md
+source_section: '5. Measure whether a coarser stored grain is sufficient'
+description: >-
+  Determine what reaches PostgreSQL from daily program and creative source
+  detail and which dimensions and measures the dashboard still needs.
+  Processing currently declares a base grain of date, audience, category,
+  advertiser, brand and source channel. Chart definitions add segment fields
+  for specific charts. The current specification requires exact arbitrary
+  date endpoints and keeps daily bases for partial-week queries. This
+  research follow-up is outside the current roadmap milestones.
+files:
+  - path: .ai/problems/01_theiss_real_data_dashboard_spec.md
+  - path: src/mkobi/dashboard_packages/theiss/processing.json
+  - path: src/mkobi/dashboard_packages/theiss/charts.json
+  - path: src/mkobi/dashboard_packages/theiss/preprocessing.py
+  - path: src/mkobi/data/processing/package_batch.py
+  - path: src/mkobi/db/models/aggregated_data.py
+  - path: src/mkobi/db/repositories/aggregated_data_repo.py
+  - path: src/mkobi/db/repositories/dashboard_query_repo.py
+  - path: src/mkobi/services/dashboard_query_service.py
+  - path: .ai/research/214-theiss-dashboard-read-and-filter-baseline.md
+changes:
+  - >-
+    Trace source columns, normalized fields, member grouping, merge and
+    publication through to relations, keys and indexes actually used in
+    PostgreSQL. Inventory persisted rows per chart and grain, and identify
+    which program, creative and channel fields are discarded or retained.
+  - >-
+    Map G01–G11 to axes and series, time windows, shared filters, segment
+    dimensions, measures, denominator, coverage requirements and the
+    physical reads required to produce them. Check whether charts share rows,
+    and distinguish an axis grain from a filter or intermediate grain.
+  - >-
+    Assess ISO weeks split by calendar month and retaining enough year
+    identity to reconstruct both week and month, with no daily storage.
+    Compare it with today's daily basis and, if pure coarsening fails
+    semantics, a minimal exact option such as coarse rollups with exact
+    boundary reads. Show what would be required to answer date ranges
+    clipped inside a week. Include month and year transitions, ISO week 53,
+    current partial week, prior-year comparison, YTD and profile-year
+    behavior, ratios, active weeks, observed zeros and missing data,
+    coverage counts, filter vocabulary and APPEND and OVERWRITE semantics.
+  - >-
+    Use 5–7 representative archives and small boundary fixtures. Run
+    publication and shared-stack measurements sequentially. For like-for-like
+    comparisons, use the same inputs, database version, runtime limits
+    and cache conditions, with at least three comparable samples per
+    timing arm. Report row counts, relation and index size, preparation
+    and publish time, and query latency and I/O for representative scopes.
+    Distinguish measured results from estimates if a candidate cannot be run.
+deliverables:
+  - .ai/research/307-theiss-dashboard-storage-grain.md
+acceptance_criteria:
+  - >-
+    The report accounts for the stored grain and contains a chart-by-chart
+    mapping for G01–G11. The date-range cases show whether month-split week
+    aggregates alone can produce exact results.
+  - >-
+    A reproducible comparison records data and timings, identifies the
+    smallest exact candidate if one is worthwhile, and gives a
+    go/no-go/go-with-changes verdict with storage, latency, migration,
+    republish and compatibility tradeoffs.
+  - >-
+    A proposal that changes selectable date endpoints or comparison
+    semantics names the exact product decision needed. The research
+    itself leaves production schemas and published data intact.

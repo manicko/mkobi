@@ -1,0 +1,41 @@
+id: '301'
+title: Move the Theiss dashboard action row above the main filters
+executor: DeepSeek V4.1 Flash
+verification_owner: Codex
+type: implementation
+status: pending
+validate_gate: pending
+priority: normal
+depends_on: []
+source_reference: .ai/problems/04_theiss_dashboard_followup_problems.md
+source_section: '1. Move the action row above the top filters'
+description: >-
+  The managed V2 view passes the action row as headerExtra, which the shared
+  filters currently render after the filter grid and Apply controls. Move the
+  Theiss row to the top of the same panel. This is a dashboard follow-up tracked
+  outside the current roadmap milestones.
+files:
+  - path: frontend/src/features/dashboards/ui/managed/ManagedDashboardView.tsx
+  - path: frontend/src/features/dashboards/ui/managed/ManagedDashboardFilters.tsx
+  - path: docs/07-frontend/pages.md
+changes:
+  - >-
+    Place the existing action row before the first top filter in visual, DOM
+    and keyboard order. Keep the upload/reset actions, publication outcome,
+    PDF action and palette in one responsive row or its wrapped equivalent.
+    Preserve managed action ownership and permission checks. Keep the change
+    scoped to the Theiss managed dashboard and update its layout description.
+acceptance_criteria:
+  - >-
+    At desktop and narrow widths, the whole action row precedes the first
+    filter inside the top panel, controls remain usable when wrapping, and
+    Apply and Discard follow the filter fields.
+  - >-
+    An editor sees the upload/reset affordances and publication outcome.
+    A viewer sees export and palette controls according to existing
+    permissions. The row appears once and the blocked/error path keeps its
+    existing controls.
+  - Record a focused DOM-order assertion and a browser check at both widths.
+tests_to_run:
+  - From frontend, npx vitest run src/features/dashboards/__tests__/ManagedDashboardFilters.test.tsx src/features/dashboards/__tests__/ManagedDashboardView.test.tsx src/features/dashboards/__tests__/managedDashboardActions.test.tsx
+  - From frontend, npm run build

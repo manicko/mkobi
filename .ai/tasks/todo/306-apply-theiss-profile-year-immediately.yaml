@@ -1,0 +1,56 @@
+id: '306'
+title: Apply Theiss profile-year selection without the main Apply button
+executor: DeepSeek V4.1 Flash
+verification_owner: Codex
+type: implementation
+status: pending
+validate_gate: pending
+priority: high
+depends_on: []
+source_reference: .ai/problems/04_theiss_dashboard_followup_problems.md
+source_section: '4. Apply profile-year switches immediately'
+description: >-
+  Restore the profile-year specialization after task 215 introduced draft
+  and applied chart state. ManagedV2DashboardView routes control edits to
+  controls.setSelection and builds both chart requests from the applied
+  root selection. Task 216 verifies task 215's general behavior and does not
+  implement this correction. This follow-up is outside the current roadmap
+  milestones.
+files:
+  - path: frontend/src/features/dashboards/ui/managed/ManagedDashboardView.tsx
+  - path: frontend/src/features/dashboards/__tests__/ManagedDashboardView.test.tsx
+  - path: docs/07-frontend/pages.md
+changes:
+  - >-
+    Give the managed profile-year selector an immediate update through the
+    existing selection/query model. Use the last applied main filters for
+    the structure request and leave unrelated draft values and their dirty
+    state intact. Derive year options and the displayed effective year from
+    the appropriate applied scope. Preserve existing year default and
+    validity behavior when a new main scope is applied.
+  - >-
+    Keep year-specific request changes confined to the structure scope.
+    Use the existing generation and request identity protections when
+    accepting responses, retrying or capturing exports. Coordinate changes
+    in ManagedDashboardView with task 301 if the two changes are in flight.
+acceptance_criteria:
+  - >-
+    Selecting an available year immediately updates the year-dependent charts
+    and their displayed scope with no main Apply click. A different year
+    issues a structure read or reuses an accepted exact-key result, with no
+    new market chart request. Charts whose spec uses a fixed comparison
+    window preserve that window.
+  - >-
+    With dirty main filters, the year change uses the last applied filters
+    and leaves the draft and its Apply/Discard behavior intact. Applying
+    a new main scope retains the chosen year when valid and resolves the
+    correct fallback otherwise. Discarding main edits preserves an already
+    applied year that is valid for the current scope.
+  - >-
+    Rapid year switches cannot show an older late response as the latest
+    selection. A year-only failure retries the intended structure scope.
+    Export data matches the visible accepted selection.
+  - Record request-count assertions in a focused test and a browser check with a dirty main filter.
+tests_to_run:
+  - From frontend, npx vitest run src/features/dashboards/__tests__/ManagedDashboardView.test.tsx src/features/dashboards/__tests__/ManagedDashboardFilters.test.tsx
+  - From frontend, npm run build

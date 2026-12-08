@@ -1,0 +1,52 @@
+id: '310'
+title: Show angled week-start dates on the Theiss G04 axis
+executor: DeepSeek V4.1 Flash
+verification_owner: Codex
+type: implementation
+status: pending
+validate_gate: pending
+priority: high
+depends_on: []
+source_reference: .ai/problems/04_theiss_dashboard_followup_problems.md
+source_section: '6. Label the weekly axis with start dates'
+description: >-
+  G04 uses ISO week codes as tick labels with horizontal text. The existing
+  density policy from 0485eaa6 covers ticks and totals together. Show the ISO
+  week's actual Monday as a near-vertical date label, using the supplied
+  DD/MM/YYYY reference. This follow-up is outside the current roadmap milestones.
+files:
+  - path: frontend/src/features/dashboards/ui/charts/managedChartV2Figure.ts
+  - path: frontend/src/features/dashboards/ui/charts/managedChartConversion.test.ts
+  - path: frontend/src/shared/types/managedDashboard.types.ts
+  - path: docs/07-frontend/pages.md
+changes:
+  - >-
+    Prefer the typed query scope's weekly_periods week_start where present.
+    Preserve stable ISO week keys for joining bars, annotations and the
+    prior-year trace. Use an ISO-safe deterministic fallback for valid
+    legacy period keys without shifting the date in the browser timezone.
+  - >-
+    Rotate the visible date ticks close to 90 degrees and allow enough
+    bottom space for them. Compute tick density from available plot width
+    and rotated label geometry. Give stack-total annotations their own
+    layout budget so their width cannot thin the axis again or crowd the
+    plot. Preserve access to all periods and totals through hover. Coordinate
+    edits to the figure and figure tests with task 302 if both are in flight.
+acceptance_criteria:
+  - >-
+    On the wide Theiss G04 layout with the reported 130-week range, show
+    at least 65 evenly spaced, readable dates with no overlap or clipping.
+    With a shorter range that fits, show every week. Verify width changes
+    and the shorter filter period in a rendered figure. At narrow widths
+    keep labels readable without page overflow.
+  - >-
+    Dates are the true ISO Monday, even when the selected range starts
+    midweek or ISO week 1 starts in the previous calendar year. Include
+    ISO week 53 and a locale/timezone boundary in the focused regression.
+  - >-
+    All bars, hover values and prior-year line points stay aligned with
+    the same weeks. Annual labels are unaffected. Check the existing
+    PNG/PDF output for clipped labels if it shares the changed figure.
+tests_to_run:
+  - From frontend, npx vitest run src/features/dashboards/ui/charts/managedChartConversion.test.ts src/features/dashboards/ui/charts/ManagedChartRenderer.test.tsx
+  - From frontend, npm run build

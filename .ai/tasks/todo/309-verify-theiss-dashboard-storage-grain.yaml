@@ -1,0 +1,30 @@
+id: '309'
+title: Verify Theiss aggregate optimization parity and performance
+executor: Codex
+verification_owner: Codex
+type: verification
+status: pending
+validate_gate: pending
+priority: high
+depends_on: ['308']
+verifies: ['308']
+source_reference: .ai/problems/04_theiss_dashboard_followup_problems.md
+source_section: '5. Measure whether a coarser stored grain is sufficient'
+description: >-
+  Independently verify the adopted task 308 change against the current
+  contract and the measured baseline. If task 307 concludes no-go, close
+  this conditional verification with the same disposition. This work is
+  outside the current roadmap milestones.
+verification_steps:
+  - >-
+    Run the selected current and candidate arms sequentially on comparable
+    disposable targets with the same 5–7 archives and small boundary inputs.
+    Reconcile all 11 chart results, filters and coverage against the oracle.
+  - >-
+    Verify existing revision reads, deliberate failure and recovery, and
+    any migration, backfill and rollback path. Capture matched row counts,
+    storage bytes and median and range of upload and query timings.
+pass_criteria:
+  - Exact parity holds for the accepted contract and the recorded benefit meets the evidence-backed threshold from task 307.
+  - The rollback and existing-dashboard paths satisfy task 308 without partial publication.
+failure_action: Return task 308 to rework with the failing contract case or measured regression.

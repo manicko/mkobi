@@ -11,20 +11,18 @@ depends_on: []
 blocked_by: >-
   Source-coverage inventory and a per-dashboard owner decision between keeping the
   existing view with append blocked and replacing it from an approved
-  authoritative export. The inventory must precede enabling the DP-205 writer for
-  existing dashboards; the code change can land, but APPEND stays held for every
-  affected dashboard until its rebuild succeeds.
+  authoritative export. APPEND stays held for each affected dashboard until
+  its rebuild succeeds.
 source_reference: .ai/plans/postaudit/ingestion-artifacts/05-data-pipeline-remediation-plan.md
 source_section: Step 5 — DP-205 dimension identity, open decisions (block B06, .ai/plans/86-ingestion-artifacts-execution-plan.md)
-source_findings: [DP-205, Q2-02]
+source_findings: [DP-205, D2-05]
 description: >-
-  Persisted dimension JSON strings have lost their original numeric type, so
-  affected dashboards cannot be repaired generically. Identify affected graphs
-  from retained source records and authoritative field types, rebuild each
-  recoverable dashboard from complete authoritative inputs through the existing
-  transactional overwrite path, and hold APPEND for every affected dashboard
-  until its rebuild succeeds. Dashboards without recoverable coverage stay barred
-  from append until their owner chooses an action.
+  P11-sub-v2 treats numeric 1 and 1.0 as one category. Find older rows that
+  split one numeric category after a change in dtype or representation.
+  Persisted dimension strings alone cannot distinguish those rows from
+  separate literal text categories. Use authoritative field types and retained
+  input. Rebuild recoverable affected dashboards from complete inputs through
+  transactional OVERWRITE and hold APPEND until the rebuild validates.
 goals:
   - Identify affected dashboards and overlapping identities from retained sources
   - Rebuild recoverable dashboards from complete authoritative inputs
@@ -38,16 +36,12 @@ changes:
     spelling of an equal finite numeric value, listed by graph key with the
     overlapping identities and the available source coverage.
   - >-
-    Run the inventory against the shipped renderer as well as the retained
-    sources: it must search for categories the shipped rule may have collapsed
-    (an integral float merged into the integer spelling, including the signed-zero
-    and 2**53 boundary arms), because a collapsed row can no longer show two
-    spellings even though the source held two categories.
-  - >-
-    Treat a valid stored pair of distinct categories that the corrected rule keeps
-    separate (for example "1" and "1.0") as valid data, not as a defect: a pair
-    the corrected rule in task 291 preserves must not be merged, rebuilt or
-    flagged for repair.
+    Use the shipped task 265 renderer to check candidate identities against
+    authoritative field types and retained source input. Include numeric
+    1/1.0, signed zero and values near the documented precision boundary.
+    Treat an already canonical numeric row as valid and preserve separate
+    literal text categories such as "1" and "1.0" in a text field.
+    Record cases with insufficient provenance for an owner decision.
   - >-
     Rebuild each recoverable dashboard through the existing transactional
     overwrite path from complete inputs, with append held for that dashboard until
@@ -61,12 +55,12 @@ changes:
 acceptance_criteria:
   - The inventory names affected graph keys, overlapping identities and source coverage.
   - >-
-    The inventory states, per graph key, whether a candidate overlap was produced
-    by the shipped collapse rule or is a valid pair of distinct categories the
-    corrected rule preserves, with the evidence for that classification.
+    The inventory states, per graph key, whether a pair is a confirmed legacy
+    numeric split, legitimate literal text, or unresolved due to insufficient
+    source evidence. Report the evidence for each classification.
   - >-
-    A graph key carrying a valid distinct pair such as "1" and "1.0" is recorded
-    as valid data and is neither rebuilt nor held from append on that ground.
+    A graph key with an already canonical numeric identity or separate
+    literal text "1" and "1.0" passes the identity check without repair.
   - Every recoverable dashboard rebuilt from complete inputs matches a clean full upload for its measures.
   - >-
     APPEND stays held for every affected dashboard until its rebuild against the
@@ -79,7 +73,6 @@ tests_to_run:
     Manual: compare each rebuilt dashboard's published measures against a clean
     full upload of the same authoritative input, and record the receipts.
 ownership: >-
-  This is a data and operations task, not a code task. It needs design approval
-  before execution because the per-dashboard disposition is an owner decision.
-  The corrected identity rule lands in task 291: run the inventory against that
-  rule, not against the pre-correction renderer alone.
+  The data owner runs the inventory under P11-sub-v2 and approves the
+  disposition and rebuild inputs for each affected dashboard. Use the
+  shared renderer delivered by task 265 for the inventory and rebuild.

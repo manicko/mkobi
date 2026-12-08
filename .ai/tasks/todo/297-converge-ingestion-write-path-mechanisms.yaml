@@ -97,7 +97,8 @@ tests_to_run:
   - uv run mypy src/mkobi
 out_of_scope:
   - >-
-    The dimension identity rule itself (Q2-02) is task 291.
+    Preserve the shipped task 265 dimension identity rule under P11-sub-v2
+    when converging the writers. Task 266 owns the historical data repair.
   - >-
     Q2-01's typed-arm reachability at the admission boundary is task 260.
   - >-

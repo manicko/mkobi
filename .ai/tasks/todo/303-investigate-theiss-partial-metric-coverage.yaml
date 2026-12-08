@@ -1,0 +1,60 @@
+id: '303'
+title: Reconcile the missing facts behind Theiss G01 coverage
+executor: DeepSeek V4.1 Flash
+verification_owner: Codex
+type: research
+status: pending
+validate_gate: pending
+priority: high
+depends_on: []
+source_reference: .ai/problems/04_theiss_dashboard_followup_problems.md
+source_section: '3. Reconcile missing facts and the web coverage warning'
+description: >-
+  G01 shows 26515 of 26763 facts observed with both the full legend and Others.
+  Trace the 248-fact difference and determine whether valid values were lost
+  or an observation count is wrong, including whether source cells were
+  genuinely absent. This is a research prerequisite outside the current
+  roadmap milestones.
+files:
+  - path: src/mkobi/dashboard_packages/theiss/numeric_input.py
+  - path: src/mkobi/dashboard_packages/theiss/preprocessing.py
+  - path: src/mkobi/data/processing/package_batch.py
+  - path: src/mkobi/db/repositories/dashboard_query_repo.py
+  - path: src/mkobi/services/dashboard_query_service.py
+  - path: frontend/src/features/dashboards/model/managedMetricCoverage.ts
+  - path: frontend/src/features/dashboards/ui/managed/ManagedChartCard.tsx
+  - path: docs/07-frontend/pages.md
+changes:
+  - >-
+    Capture the applied request, measure, publication revision and G01 API
+    payload on the reported dashboard where accessible. Compare full legend
+    and Others against the same input scope and record differences in totals,
+    populations, observations and response completeness. If the exact revision
+    cannot be reproduced, record the limitation and use a targeted fixture
+    that exercises the same branches.
+  - >-
+    Reconcile the selected measure from eligible source facts through parsing,
+    member reduction, merged aggregate counters, PostgreSQL query, API and
+    chart projection. Account separately for observed zeros, blanks, malformed
+    cells, excluded facts, intentional grouping, any row caps and any lost
+    valid values. Compare against an independent source calculation.
+  - >-
+    Identify which existing rules produce the web metric-coverage message and
+    the PDF capacity treatment. Give task 304 the smallest evidence-backed
+    change and a regression fixture. If the input lacks values and no source
+    can supply them, record that evidence and the remaining product decision
+    about the web presentation of genuine source gaps.
+deliverables:
+  - .ai/research/303-theiss-partial-metric-coverage.md
+acceptance_criteria:
+  - >-
+    The report reconciles all 248 facts on the referenced revision, or names
+    the missing access or provenance and provides a minimal reproducible case
+    with counts at each relevant layer and a justified root cause.
+  - >-
+    The report states whether any numeric totals or only metadata are wrong,
+    shows why brand display count does or does not affect the result, and
+    records the remediation and verification steps separately for web data
+    accounting and PDF page capacity.
+tests_to_run:
+  - uv run --no-sync pytest tests/dashboard_packages/test_dashboard_query_coverage.py -q

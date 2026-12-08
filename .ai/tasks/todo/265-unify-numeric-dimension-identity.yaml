@@ -13,10 +13,12 @@ source_section: Step 5 — DP-205 dimension identity (block B06, .ai/plans/86-in
 source_findings: [DP-205]
 description: >-
   One numeric value can be stored under several text spellings, so an upsert
-  duplicates rows and a filter stops matching. Introduce one renderer and use it
-  from both the write canonicalizer and the read filter predicate. Booleans,
-  literal text and null keep their current meaning; non-finite floats stay null;
-  signed zero collapses to "0".
+  duplicates rows and a filter stops matching. The shared renderer shipped in
+  a9001d34, with operator documentation in 184d5274. Verify the shipped
+  writer and reader against P11-sub-v2 and preserve that implementation in any
+  pending changes. Booleans, literal text and null keep their current meaning.
+  Non-finite floats stay null and signed zero canonicalizes to "0". Task 293
+  owns reconciliation of this queue entry with the B06 acceptance record.
 goals:
   - Equal finite numeric identities upsert once across integer and float input
   - A filter value renders exactly as the stored identity
@@ -49,8 +51,8 @@ files:
   - path: docs/03-processing/processing-api.md
 changes:
   - >-
-    Add the neutral renderer module src/mkobi/utils/dimension_identity.py (the
-    db/repositories layer must not import data/storage/manager).
+    Retain the neutral renderer module src/mkobi/utils/dimension_identity.py
+    and its use from both the repository and storage layers.
     render_dimension_scalar handles bool -> "True"/"False" (check bool before
     int), int -> exact decimal string, float -> None when non-finite, "0" for
     signed zero, an integer string when value.is_integer() and
@@ -78,11 +80,11 @@ changes:
     dimension-identity/migration text in processing-api.md.
   - >-
     Production enablement for existing dashboards is gated on task 266's
-    inventory: land the code, but hold APPEND for affected dashboards and
+    inventory: hold APPEND for affected dashboards and
     rebuild each recoverable dashboard from complete authoritative inputs before
     enabling the new writer for it.
 acceptance_criteria:
-  - Equivalent numeric inputs upsert once across integer and float representations (1/1.0, 0/0.0/-0.0, integral floats within 2**53).
+  - Equivalent numeric inputs upsert once across integer and float representations (1/1.0, 0/0.0/-0.0, integral floats within 2**53), with one canonical filter option and one chart category.
   - Precision boundaries hold (2**53, 2**53+1, 2**53+2, 1e-07, 1e22, non-integral, non-finite, signed zero); above 2**53 int/float divergence is documented and pinned.
   - Booleans stay independent ("True"/"False") and literal numeric-looking strings ("1.0", "001", "1e3") stay literal on write and read.
   - A filter on every boundary identity (native number and canonical string) reads back exactly the row the writer stored; scalar None uses the null arm only.

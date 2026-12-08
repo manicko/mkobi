@@ -1,0 +1,23 @@
+id: '305'
+title: Verify the Theiss coverage fix against the source and PDF cases
+executor: Codex
+verification_owner: Codex
+type: verification
+status: pending
+validate_gate: pending
+priority: high
+depends_on: ['304']
+verifies: ['304']
+source_reference: .ai/problems/04_theiss_dashboard_followup_problems.md
+source_section: '3. Reconcile missing facts and the web coverage warning'
+description: >-
+  Independently accept the cross-layer coverage fix against the source oracle
+  and chart output. This verification is outside the current roadmap milestones.
+verification_steps:
+  - Compare the source oracle, persisted counts, G01 API response and browser chart in the full and pooled legends for the same publication and applied scope.
+  - Rerun focused coverage and figure checks for observed zero, missing values and PDF page overflow. If reprocessing is needed, verify it sequentially on a disposable dashboard.
+  - Record the fixture or dashboard revision, effective request, expected and actual counts and totals, and the PDF outcomes in the task evidence.
+pass_criteria:
+  - All valid matching observations contribute to chart totals and coverage counts, and the web result and PDF capacity behavior match task 304.
+  - Any unavailable original revision is disclosed and substitute evidence exercises the same failure mechanism.
+failure_action: Return task 304 to rework with the failing scenario and evidence.

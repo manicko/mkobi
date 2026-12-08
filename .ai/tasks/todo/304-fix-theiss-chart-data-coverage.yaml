@@ -1,0 +1,49 @@
+id: '304'
+title: Restore complete Theiss chart data and correct its coverage presentation
+executor: DeepSeek V4.1 Flash
+verification_owner: Codex
+type: implementation
+status: blocked
+validate_gate: pending
+priority: high
+depends_on: ['303']
+blocked_by: ['303']
+source_reference: .ai/problems/04_theiss_dashboard_followup_problems.md
+source_section: '3. Reconcile missing facts and the web coverage warning'
+description: >-
+  Correct the defect proven by task 303. This dashboard follow-up is outside
+  the current roadmap milestones. If the source lacks values that cannot be
+  recovered, resolve the web presentation decision identified in task 303
+  before changing the true coverage signal.
+files:
+  - path: .ai/research/303-theiss-partial-metric-coverage.md
+  - path: tests/dashboard_packages/test_dashboard_query_coverage.py
+  - path: frontend/src/features/dashboards/model/managedMetricCoverage.ts
+  - path: docs/07-frontend/pages.md
+changes:
+  - >-
+    Fix the faulty boundary identified by task 303. If an ingestion issue
+    affected persisted rows, provide an explicit revision recovery or
+    republish path and verify it on the disposable managed dashboard.
+  - >-
+    Keep the eligible-fact population and selected-measure observations
+    truthful. Include all valid observations and keep zero a valid observed
+    value. Preserve totals when grouping eligible brands under Others. Keep
+    PDF page-capacity behavior in the export flow and update the relevant
+    documentation to match the verified web behavior and API contract.
+acceptance_criteria:
+  - >-
+    The G01 chart and query totals reconcile to the independent source oracle
+    for the applied scope with the full legend and with Others. A complete
+    web result has no partial warning caused by legend size or PDF capacity.
+  - >-
+    A focused regression demonstrates the original failure and then passes.
+    Genuine missing input remains distinguishable from observed zero and
+    complete data, with accurate API coverage and the agreed web treatment.
+  - >-
+    The existing PDF overflow treatment still applies where page capacity
+    is exceeded. A small PDF case and an overflow case prove that PDF layout
+    does not change the source counts.
+tests_to_run:
+  - uv run --no-sync pytest tests/dashboard_packages/test_dashboard_query_coverage.py -q
+  - From frontend, npx vitest run src/features/dashboards/__tests__/ManagedChartCard.test.tsx src/features/dashboards/model/__tests__/managedMetricCoverage.test.ts src/features/dashboards/model/managedDashboardPdfPlan.test.ts
