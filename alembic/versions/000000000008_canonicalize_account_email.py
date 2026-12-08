@@ -55,8 +55,9 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 
 import sqlalchemy as sa
-from alembic import op
 from pydantic import EmailStr, TypeAdapter, ValidationError
+
+from alembic import op
 
 revision: str = "000000000008"
 down_revision: str | None = "000000000007"

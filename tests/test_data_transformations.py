@@ -305,10 +305,13 @@ class TestParsePolarsDtExpr:
             "value": [100, 200],
         }).with_columns(pl.col("date").str.to_date("%Y-%m-%d"))
 
-        result = _add_computed_fields(df, [
-            {"name": "year", "expr": "pl.col('date').dt.year()"},
-            {"name": "month", "expr": "pl.col('date').dt.month()"},
-        ])
+        result = _add_computed_fields(
+            df,
+            [
+                {"name": "year", "expr": "pl.col('date').dt.year()"},
+                {"name": "month", "expr": "pl.col('date').dt.month()"},
+            ],
+        )
 
         assert "year" in result.columns
         assert "month" in result.columns
@@ -322,14 +325,18 @@ class TestApplyFilters:
     def test_filter_eq(self):
         """Test filter with equals operator."""
         df = pl.DataFrame({"category": ["A", "B", "C"], "value": [10, 20, 30]})
-        result = _apply_filters(df, [{"column": "category", "operator": "==", "value": "A"}])
+        result = _apply_filters(
+            df, [{"column": "category", "operator": "==", "value": "A"}]
+        )
         assert result.shape[0] == 1
         assert result["category"][0] == "A"
 
     def test_filter_ne(self):
         """Test filter with not-equals operator."""
         df = pl.DataFrame({"category": ["A", "B", "C"], "value": [10, 20, 30]})
-        result = _apply_filters(df, [{"column": "category", "operator": "!=", "value": "A"}])
+        result = _apply_filters(
+            df, [{"column": "category", "operator": "!=", "value": "A"}]
+        )
         assert result.shape[0] == 2
 
     def test_filter_gt(self):
@@ -347,19 +354,25 @@ class TestApplyFilters:
     def test_filter_gte(self):
         """Test filter with greater-or-equal operator."""
         df = pl.DataFrame({"value": [10, 20, 30]})
-        result = _apply_filters(df, [{"column": "value", "operator": ">=", "value": 20}])
+        result = _apply_filters(
+            df, [{"column": "value", "operator": ">=", "value": 20}]
+        )
         assert result.shape[0] == 2  # 20 and 30
 
     def test_filter_lte(self):
         """Test filter with less-or-equal operator."""
         df = pl.DataFrame({"value": [10, 20, 30]})
-        result = _apply_filters(df, [{"column": "value", "operator": "<=", "value": 20}])
+        result = _apply_filters(
+            df, [{"column": "value", "operator": "<=", "value": 20}]
+        )
         assert result.shape[0] == 2  # 10 and 20
 
     def test_filter_in(self):
         """Test filter with 'in' operator."""
         df = pl.DataFrame({"category": ["A", "B", "C", "D"]})
-        result = _apply_filters(df, [{"column": "category", "operator": "in", "value": ["A", "C"]}])
+        result = _apply_filters(
+            df, [{"column": "category", "operator": "in", "value": ["A", "C"]}]
+        )
         assert result.shape[0] == 2
 
     def test_filter_multiple(self):
@@ -368,10 +381,13 @@ class TestApplyFilters:
             "category": ["A", "A", "B", "B"],
             "value": [10, 30, 20, 40],
         })
-        result = _apply_filters(df, [
-            {"column": "category", "operator": "==", "value": "A"},
-            {"column": "value", "operator": ">", "value": 15},
-        ])
+        result = _apply_filters(
+            df,
+            [
+                {"column": "category", "operator": "==", "value": "A"},
+                {"column": "value", "operator": ">", "value": 15},
+            ],
+        )
         assert result.shape[0] == 1  # Only A with value > 15
 
     def test_filter_missing_column_fails(self):
@@ -410,7 +426,9 @@ class TestAddComputedFields:
     def test_add_single_field(self):
         """Test adding a single computed field."""
         df = pl.DataFrame({"price": [10], "quantity": [5]})
-        result = _add_computed_fields(df, [{"name": "total", "expr": "price * quantity"}])
+        result = _add_computed_fields(
+            df, [{"name": "total", "expr": "price * quantity"}]
+        )
 
         assert "total" in result.columns
         assert result["total"][0] == 50
@@ -418,10 +436,13 @@ class TestAddComputedFields:
     def test_add_multiple_fields(self):
         """Test adding multiple computed fields."""
         df = pl.DataFrame({"a": [10], "b": [5]})
-        result = _add_computed_fields(df, [
-            {"name": "sum", "expr": "a + b"},
-            {"name": "diff", "expr": "a - b"},
-        ])
+        result = _add_computed_fields(
+            df,
+            [
+                {"name": "sum", "expr": "a + b"},
+                {"name": "diff", "expr": "a - b"},
+            ],
+        )
 
         assert "sum" in result.columns
         assert "diff" in result.columns
@@ -518,7 +539,9 @@ class TestApplyTransformations:
         df = pl.DataFrame({"category": ["A", "B", "A"], "value": [10, 20, 30]})
         result = apply_transformations(
             df,
-            config={"filters": [{"column": "category", "operator": "==", "value": "A"}]},
+            config={
+                "filters": [{"column": "category", "operator": "==", "value": "A"}]
+            },
         )
 
         assert result.shape[0] == 2
@@ -556,13 +579,11 @@ class TestApplyTransformations:
 
     def test_groupby_representative_is_lexicographic_minimum(self):
         """The representative row is the lexicographic minimum, not an incidental pick."""
-        df = pl.DataFrame(
-            {
-                "g": ["A", "A", "A", "A"],
-                "a": [3, 1, 4, 1],
-                "b": [5, 9, 2, 2],
-            }
-        )
+        df = pl.DataFrame({
+            "g": ["A", "A", "A", "A"],
+            "a": [3, 1, 4, 1],
+            "b": [5, 9, 2, 2],
+        })
 
         result = apply_transformations(df, groupby=["g"])
 
@@ -637,12 +658,10 @@ class TestApplyTransformations:
         """
         from mkobi.workers.data_worker import _apply_post_aggregation_limit
 
-        grouped = pl.DataFrame(
-            {
-                "category": ["C0", "C1", "C2", "C3", "C4"],
-                "value_sum": [10, 50, 30, 20, 40],
-            }
-        )
+        grouped = pl.DataFrame({
+            "category": ["C0", "C1", "C2", "C3", "C4"],
+            "value_sum": [10, 50, 30, 20, 40],
+        })
 
         result = _apply_post_aggregation_limit(grouped, ["value_sum"], True, 3)
 
@@ -672,12 +691,10 @@ class TestApplyTransformations:
         """
         from mkobi.workers.data_worker import _apply_post_aggregation_limit
 
-        df = pl.DataFrame(
-            {
-                "category": [f"C{i}" for i in range(10)],
-                "value": [10, 20, 30, 40, 50, 60, 70, 80, 90, 100],
-            }
-        )
+        df = pl.DataFrame({
+            "category": [f"C{i}" for i in range(10)],
+            "value": [10, 20, 30, 40, 50, 60, 70, 80, 90, 100],
+        })
 
         grouped = calculate_aggregations(
             df,
@@ -1025,9 +1042,7 @@ class TestYoyUnpackingContract:
         assert result["profit"].to_list() == [60, 120]
 
         with pytest.raises(AttributeError):
-            calculate_aggregations(
-                df, custom_metrics=[CustomMetricConfig(**mapping)]
-            )
+            calculate_aggregations(df, custom_metrics=[CustomMetricConfig(**mapping)])
 
 
 class TestDumpShapeExcludesNone:
@@ -1041,9 +1056,9 @@ class TestDumpShapeExcludesNone:
     def test_exclude_none_ooo_config_omits_unset_keys(self):
         from mkobi.models.transformation_configs import YoyConfig
 
-        dumped = YoyConfig(
-            year_column="year", value_column="value"
-        ).model_dump(exclude_none=True)
+        dumped = YoyConfig(year_column="year", value_column="value").model_dump(
+            exclude_none=True
+        )
 
         # None-valued fields must not leak into a function that reads the
         # argument as configuration. Non-None defaults (alias, percent_alias)
@@ -1085,17 +1100,18 @@ class TestGroupLessYoyIsPerEntity:
     def test_group_less_yoy_is_computed_per_entity(self):
         from mkobi.models.transformation_configs import YoyConfig
 
-        interleaved = pl.DataFrame(
-            {
-                "year": [2022, 2022, 2023, 2023],
-                "entity": ["B", "A", "B", "A"],
-                "value": [200, 100, 300, 150],
-            }
-        )
+        interleaved = pl.DataFrame({
+            "year": [2022, 2022, 2023, 2023],
+            "entity": ["B", "A", "B", "A"],
+            "value": [200, 100, 300, 150],
+        })
 
-        result = _calculate_yoy(interleaved, **YoyConfig(
-            year_column="year", value_column="value"
-        ).model_dump(exclude_none=True))
+        result = _calculate_yoy(
+            interleaved,
+            **YoyConfig(year_column="year", value_column="value").model_dump(
+                exclude_none=True
+            ),
+        )
         by_entity = {row["entity"]: row["yoy"] for row in result.to_dicts()}
 
         # Each entity's YoY is its own prior year: A: 100 -> 150 = 50%,
@@ -1106,17 +1122,18 @@ class TestGroupLessYoyIsPerEntity:
     def test_group_less_yoy_uses_a_differing_entity_baseline(self):
         from mkobi.models.transformation_configs import YoyConfig
 
-        interleaved = pl.DataFrame(
-            {
-                "year": [2022, 2022, 2023, 2023],
-                "entity": ["B", "A", "B", "A"],
-                "value": [200, 100, 300, 400],
-            }
-        )
+        interleaved = pl.DataFrame({
+            "year": [2022, 2022, 2023, 2023],
+            "entity": ["B", "A", "B", "A"],
+            "value": [200, 100, 300, 400],
+        })
 
-        result = _calculate_yoy(interleaved, **YoyConfig(
-            year_column="year", value_column="value"
-        ).model_dump(exclude_none=True))
+        result = _calculate_yoy(
+            interleaved,
+            **YoyConfig(year_column="year", value_column="value").model_dump(
+                exclude_none=True
+            ),
+        )
         by_entity = {row["entity"]: row["yoy"] for row in result.to_dicts()}
 
         # A: (400-100)/100 = 300%, B: (300-200)/200 = 50%. Any global-order
@@ -1308,13 +1325,11 @@ class TestCalculateAggregationsDictShape:
     """
 
     def test_all_three_dicts_are_accepted_positionally(self):
-        df = pl.DataFrame(
-            {
-                "year": [2022, 2023],
-                "region": ["N", "N"],
-                "value": [100, 150],
-            }
-        )
+        df = pl.DataFrame({
+            "year": [2022, 2023],
+            "region": ["N", "N"],
+            "value": [100, 150],
+        })
 
         result = calculate_aggregations(
             df,
@@ -1403,13 +1418,7 @@ class TestWorkerStoresAllThreeFields:
     @staticmethod
     def _csv() -> bytes:
         """Two entities interleaved across two years."""
-        return (
-            b"year,region,revenue\n"
-            b"2022,N,100\n"
-            b"2022,S,200\n"
-            b"2023,N,150\n"
-            b"2023,S,300\n"
-        )
+        return b"year,region,revenue\n2022,N,100\n2022,S,200\n2023,N,150\n2023,S,300\n"
 
     async def _run(self, async_db_session, dashboard_id, settings) -> list[dict]:
         import tempfile
@@ -1821,5 +1830,3 @@ class TestLimitAfterAggregationStoredValue:
         )
 
         assert stored == {"S": 150}
-
-

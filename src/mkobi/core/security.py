@@ -3,6 +3,7 @@
 import logging
 from datetime import UTC, datetime, timedelta
 from typing import Any, Final
+from uuid import UUID
 
 import bcrypt
 import redis
@@ -11,7 +12,6 @@ from fastapi import Response
 from jose import JWTError, jwt
 
 from mkobi.config import get_config
-from uuid import UUID
 
 logger = logging.getLogger(__name__)
 
@@ -206,6 +206,7 @@ def _generate_jti() -> str:
         str: Unique identifier string for JWT.
     """
     import secrets
+
     return secrets.token_urlsafe(32)
 
 
@@ -701,7 +702,9 @@ return 1
 """
 
 
-async def revoke_token(redis_client: aioredis.Redis, jti: str, expires_in_seconds: int) -> None:
+async def revoke_token(
+    redis_client: aioredis.Redis, jti: str, expires_in_seconds: int
+) -> None:
     """Revoke a token by adding its jti to the Redis blacklist.
 
     Args:
@@ -725,7 +728,9 @@ async def revoke_token(redis_client: aioredis.Redis, jti: str, expires_in_second
     logger.info("Token revoked in blacklist: jti=%s", jti)
 
 
-async def revoke_refresh_token(redis_client: aioredis.Redis, jti: str, expires_in_seconds: int) -> None:
+async def revoke_refresh_token(
+    redis_client: aioredis.Redis, jti: str, expires_in_seconds: int
+) -> None:
     """Revoke a refresh token by adding its jti to the Redis blacklist.
 
     Args:
@@ -886,7 +891,6 @@ async def are_tokens_revoked(
     if token_exists:
         return True
     return _user_marker_is_revoked(marker_value, authenticated_at)
-
 
 
 async def revoke_all_user_tokens(

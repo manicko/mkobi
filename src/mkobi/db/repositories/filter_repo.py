@@ -5,8 +5,8 @@ All methods use contextual session management and handle errors.
 """
 
 import logging
-from uuid import UUID
 from typing import Any, cast
+from uuid import UUID
 
 from sqlalchemy import delete, select
 from sqlalchemy.exc import SQLAlchemyError
@@ -38,8 +38,7 @@ def _metadata_only() -> list[Any]:
     volume. The option is scoped to the select it decorates.
     """
     return [
-        raiseload(getattr(filter_model.Filter, name))
-        for name in _UNUSED_RELATIONSHIPS
+        raiseload(getattr(filter_model.Filter, name)) for name in _UNUSED_RELATIONSHIPS
     ]
 
 
@@ -51,6 +50,7 @@ class FilterRepository(IFilterRepository):
     separate database session with automatic transaction management.
     Implements IFilterRepository interface.
     """
+
     async def get(self, id: UUID, db: AsyncSession) -> filter_model.Filter | None:
         """Get filter by ID, refusing the ``dashboards`` back-reference.
 
@@ -67,9 +67,9 @@ class FilterRepository(IFilterRepository):
         """
         try:
             result = await db.execute(
-                select(filter_model.Filter).where(
-                    filter_model.Filter.id == id
-                ).options(*_metadata_only())
+                select(filter_model.Filter)
+                .where(filter_model.Filter.id == id)
+                .options(*_metadata_only())
             )
             filter_obj = result.scalar_one_or_none()
             if filter_obj:
@@ -80,6 +80,7 @@ class FilterRepository(IFilterRepository):
         except SQLAlchemyError as e:
             logger.error("Error getting filter id=%s: %s", id, e)
             raise
+
     async def get_by_name(
         self, name: str, db: AsyncSession
     ) -> filter_model.Filter | None:
@@ -94,9 +95,9 @@ class FilterRepository(IFilterRepository):
         """
         try:
             result = await db.execute(
-                select(filter_model.Filter).where(
-                    filter_model.Filter.name == name
-                ).options(*_metadata_only())
+                select(filter_model.Filter)
+                .where(filter_model.Filter.name == name)
+                .options(*_metadata_only())
             )
             filter_obj = result.scalar_one_or_none()
             if filter_obj:
@@ -107,7 +108,10 @@ class FilterRepository(IFilterRepository):
         except SQLAlchemyError as e:
             logger.error("Error getting filter name=%s: %s", name, e)
             raise
-    async def create(self, db: AsyncSession, **kwargs: Any) -> filter_model.Filter | None:
+
+    async def create(
+        self, db: AsyncSession, **kwargs: Any
+    ) -> filter_model.Filter | None:
         """Create new filter.
 
         Args:
@@ -129,6 +133,7 @@ class FilterRepository(IFilterRepository):
         except SQLAlchemyError as e:
             logger.error("Error creating filter: %s", e)
             raise
+
     async def update(
         self, id: UUID, db: AsyncSession, **kwargs: Any
     ) -> filter_model.Filter | None:
@@ -151,9 +156,9 @@ class FilterRepository(IFilterRepository):
         """
         try:
             result = await db.execute(
-                select(filter_model.Filter).where(
-                    filter_model.Filter.id == id
-                ).options(*_metadata_only())
+                select(filter_model.Filter)
+                .where(filter_model.Filter.id == id)
+                .options(*_metadata_only())
             )
             filter_obj = result.scalar_one_or_none()
             if not filter_obj:
@@ -169,6 +174,7 @@ class FilterRepository(IFilterRepository):
         except SQLAlchemyError as e:
             logger.error("Error updating filter id=%s: %s", id, e)
             raise
+
     async def delete(self, id: UUID, db: AsyncSession) -> bool:
         """Delete filter through the deployed foreign key, without a cascade load.
 
@@ -209,6 +215,7 @@ class FilterRepository(IFilterRepository):
         except SQLAlchemyError as e:
             logger.error("Error deleting filter id=%s: %s", id, e)
             raise
+
     async def get_all(
         self, db: AsyncSession, limit: int | None = None, skip: int = 0
     ) -> list[filter_model.Filter]:

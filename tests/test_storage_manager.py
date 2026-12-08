@@ -6,19 +6,13 @@ import datetime as dt
 import inspect
 import warnings
 from pathlib import Path
+from uuid import uuid4
 
 import pytest
 from asyncpg.exceptions import CardinalityViolationError
 from sqlalchemy import select, text
 from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
-from uuid import uuid4
-
-from mkobi.db.models.aggregated_data import AggregatedData
-from mkobi.db.repositories.aggregated_data_repo import AggregatedDataRepository
-from mkobi.db.repositories.dashboard_repo import DashboardRepository
-from mkobi.db.repositories.graph_repo import GraphRepository
-from mkobi.models.enums import ErrorCode, GraphType
 
 from mkobi.data.storage.manager import (
     MAX_CANONICAL_DIMS_BYTES,
@@ -26,6 +20,11 @@ from mkobi.data.storage.manager import (
     StorageManager,
     _canonical_dims_text,
 )
+from mkobi.db.models.aggregated_data import AggregatedData
+from mkobi.db.repositories.aggregated_data_repo import AggregatedDataRepository
+from mkobi.db.repositories.dashboard_repo import DashboardRepository
+from mkobi.db.repositories.graph_repo import GraphRepository
+from mkobi.models.enums import ErrorCode, GraphType
 from mkobi.services.aggregation_service import AggregationService
 from mkobi.utils.dimension_identity import (
     INTEGER_EXACT_LIMIT,
@@ -87,9 +86,7 @@ async def test_clear_graph_data_with_data(
 
     # Verify data exists before deletion
     result = await async_db_session.execute(
-        select(AggregatedData).where(
-            AggregatedData.graph_id == graph.id
-        )
+        select(AggregatedData).where(AggregatedData.graph_id == graph.id)
     )
     assert len(result.scalars().all()) == 1
 
@@ -99,9 +96,7 @@ async def test_clear_graph_data_with_data(
 
     # Verify data is cleared
     result = await async_db_session.execute(
-        select(AggregatedData).where(
-            AggregatedData.graph_id == graph.id
-        )
+        select(AggregatedData).where(AggregatedData.graph_id == graph.id)
     )
     assert len(result.scalars().all()) == 0
 
@@ -154,9 +149,7 @@ async def test_clear_dashboard_data_with_data(
 
     # Verify data exists before deletion
     result = await async_db_session.execute(
-        select(AggregatedData).where(
-            AggregatedData.dashboard_id == dashboard.id
-        )
+        select(AggregatedData).where(AggregatedData.dashboard_id == dashboard.id)
     )
     assert len(result.scalars().all()) == 1
 
@@ -166,9 +159,7 @@ async def test_clear_dashboard_data_with_data(
 
     # Verify data is cleared
     result = await async_db_session.execute(
-        select(AggregatedData).where(
-            AggregatedData.dashboard_id == dashboard.id
-        )
+        select(AggregatedData).where(AggregatedData.dashboard_id == dashboard.id)
     )
     assert len(result.scalars().all()) == 0
 
@@ -596,9 +587,7 @@ class TestDimsCanonicalisation:
         serialise differently and the second append inserts a duplicate instead
         of colliding. After the fix the second append merges the first row.
         """
-        dashboard, graph = await self._make_graph(
-            async_db_session, "dims_reproduction"
-        )
+        dashboard, graph = await self._make_graph(async_db_session, "dims_reproduction")
 
         for value in ("1", 1):
             await manager.save_aggregates(
@@ -1033,7 +1022,9 @@ class TestDimsCanonicalisation:
         real JSON ``null`` (``jsonb_typeof = 'null'``) and ``""`` stays a JSON
         string (``jsonb_typeof = 'string'``): two rows survive.
         """
-        dashboard, graph = await self._make_graph(async_db_session, "dp103_none_emptystr")
+        dashboard, graph = await self._make_graph(
+            async_db_session, "dp103_none_emptystr"
+        )
 
         await manager.save_aggregates(
             dashboard_id=dashboard.id,
@@ -1113,7 +1104,9 @@ class TestDimsCanonicalisation:
         Before the fix both collapsed onto one identity and B's upsert silently
         replaced A's aggregate. Now both survive as two rows.
         """
-        dashboard, graph = await self._make_graph(async_db_session, "dp103_silent_overwrite")
+        dashboard, graph = await self._make_graph(
+            async_db_session, "dp103_silent_overwrite"
+        )
 
         await manager.save_aggregates(
             dashboard_id=dashboard.id,
@@ -1135,9 +1128,7 @@ class TestDimsCanonicalisation:
         )
         rows = list(result)
         assert len(rows) == 2
-        by_region: dict[object, dict] = {
-            row[0]["region"]: row[1] for row in rows
-        }
+        by_region: dict[object, dict] = {row[0]["region"]: row[1] for row in rows}
         assert by_region[None] == {"revenue_sum": 100}
         assert by_region[""] == {"revenue_sum": 999}
 
@@ -1150,7 +1141,9 @@ class TestDimsCanonicalisation:
         unique index ``uq_aggregated_data_dashboard_graph_dims``; SQLAlchemy
         surfaces the asyncpg unique violation as :class:`IntegrityError`.
         """
-        dashboard, graph = await self._make_graph(async_db_session, "dp103_loud_overwrite")
+        dashboard, graph = await self._make_graph(
+            async_db_session, "dp103_loud_overwrite"
+        )
 
         duplicated = [
             self._agg(graph.id, {"region": None}, {"revenue_sum": 1}),
@@ -1252,7 +1245,9 @@ class TestDimsCanonicalisation:
         empty-string row, and a filter for the missing identity returns only the
         null row.
         """
-        dashboard, graph = await self._make_graph(async_db_session, "dp103_read_filters")
+        dashboard, graph = await self._make_graph(
+            async_db_session, "dp103_read_filters"
+        )
         repo = AggregatedDataRepository()
 
         await manager.save_aggregates(
@@ -1307,9 +1302,7 @@ class TestDimsCanonicalisation:
 
         await manager.save_aggregates(
             dashboard_id=dashboard.id,
-            aggregates=[
-                self._agg(graph.id, {"f": 2.5, "i": 5, "b": True, "s": "x"})
-            ],
+            aggregates=[self._agg(graph.id, {"f": 2.5, "i": 5, "b": True, "s": "x"})],
             clear_old=True,
         )
 
@@ -1892,6 +1885,7 @@ class TestDistinctDimValues:
         # The value set is exactly the non-null distinct values, once each.
         assert full_values["region"] == ["north", "south"]
 
+
 class TestDimensionWidthBudget:
     """PERF-203: the canonical ``dims`` width is bounded at the write boundary.
 
@@ -1959,7 +1953,7 @@ class TestDimensionWidthBudget:
             {"city": "Москва"},
             {"quoted": 'he said "hi" \\ back\\slash'},
             {"controls": "nl\n tab\t cr\r bs\b ff\f soh\x01"},
-            {"emoji": "\U0001F600"},
+            {"emoji": "\U0001f600"},
             {"nested": {"alpha": "True", "beta": ["1", "2", None]}},
             {"scientific": 1e-07, "whole": 100, "decimal": 1.0},
         ]
@@ -1994,14 +1988,18 @@ class TestDimensionWidthBudget:
         )
 
         stored = (
-            await async_db_session.execute(
-                text(
-                    "SELECT dims::text AS dims_text, octet_length(dims::text) AS bytes"
-                    " FROM aggregated_data WHERE dashboard_id = :dashboard_id"
-                ),
-                {"dashboard_id": dashboard.id},
+            (
+                await async_db_session.execute(
+                    text(
+                        "SELECT dims::text AS dims_text, octet_length(dims::text) AS bytes"
+                        " FROM aggregated_data WHERE dashboard_id = :dashboard_id"
+                    ),
+                    {"dashboard_id": dashboard.id},
+                )
             )
-        ).mappings().one()
+            .mappings()
+            .one()
+        )
 
         # The stored spelling is the shared renderer's, so the bound is measured
         # over that spelling rather than over a second, locally written one.
@@ -2072,9 +2070,7 @@ class TestDimensionWidthBudget:
         )
         await manager.save_aggregates(
             dashboard_id=dashboard.id,
-            aggregates=[
-                self._agg(graph.id, {"region": "north"}, {"revenue_sum": 10})
-            ],
+            aggregates=[self._agg(graph.id, {"region": "north"}, {"revenue_sum": 10})],
             clear_old=True,
         )
         before = await manager.get_aggregates(dashboard.id, graph.id)
@@ -2084,9 +2080,7 @@ class TestDimensionWidthBudget:
         with pytest.raises(DimensionWidthExceededError):
             await manager.save_aggregates(
                 dashboard_id=dashboard.id,
-                aggregates=[
-                    self._agg(graph.id, oversized, {"revenue_sum": 99})
-                ],
+                aggregates=[self._agg(graph.id, oversized, {"revenue_sum": 99})],
                 clear_old=clear_old,
             )
 
@@ -2120,9 +2114,7 @@ class TestDimensionWidthBudget:
         lets an operator find such rows before remediation. Reads must keep
         serving them, so the guard is applied on the write path only.
         """
-        dashboard, graph = await self._make_graph(
-            async_db_session, "dims_width_legacy"
-        )
+        dashboard, graph = await self._make_graph(async_db_session, "dims_width_legacy")
         oversized = self._dims_of_bytes(MAX_CANONICAL_DIMS_BYTES + 100)
 
         # Insert directly, bypassing the write surface, to model a row stored
@@ -2150,9 +2142,7 @@ class TestDimensionWidthBudget:
         with pytest.raises(DimensionWidthExceededError):
             await manager.save_aggregates(
                 dashboard_id=dashboard.id,
-                aggregates=[
-                    self._agg(graph.id, oversized, {"revenue_sum": 6})
-                ],
+                aggregates=[self._agg(graph.id, oversized, {"revenue_sum": 6})],
                 clear_old=False,
             )
         still = await manager.get_aggregates(dashboard.id, graph.id)

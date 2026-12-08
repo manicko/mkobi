@@ -27,11 +27,11 @@ from mkobi.db.repositories.dashboard_filter_repo import DashboardFilterRepositor
 from mkobi.db.repositories.dashboard_filter_values_repo import (
     DashboardFilterValuesRepository,
 )
-from mkobi.interfaces.service_interfaces import IDashboardService
 from mkobi.interfaces.repository_interfaces import (
-    IDashboardRepository,
     IAccessRepository,
+    IDashboardRepository,
 )
+from mkobi.interfaces.service_interfaces import IDashboardService
 from mkobi.models.dashboard import (
     DashboardConfig,
     DashboardRead,
@@ -40,12 +40,15 @@ from mkobi.models.dashboard import (
 )
 from mkobi.models.enums import DashboardPermission, ErrorCode, UserRole
 from mkobi.models.layout import LayoutRead
-from mkobi.utils.exceptions import AppException, PermissionDeniedException
 from mkobi.services.effective_filters import (
     publish_filter_readiness,
     resolve_effective_filters,
 )
-from mkobi.services.managed_dashboard_guard import ManagedDashboardGuard, package_binding
+from mkobi.services.managed_dashboard_guard import (
+    ManagedDashboardGuard,
+    package_binding,
+)
+from mkobi.utils.exceptions import AppException, PermissionDeniedException
 
 logger = logging.getLogger(__name__)
 
@@ -213,13 +216,13 @@ class DashboardService(IDashboardService):
         self.guard = guard or ManagedDashboardGuard(dashboard_repo=dashboard_repo)
         self.dashboard_repo = dashboard_repo
         self.access_repo = access_repo
-        self.dashboard_filter_repo = dashboard_filter_repo or DashboardFilterRepository()
+        self.dashboard_filter_repo = (
+            dashboard_filter_repo or DashboardFilterRepository()
+        )
         self.dashboard_filter_values_repo = (
             dashboard_filter_values_repo or DashboardFilterValuesRepository()
         )
-        self.aggregated_data_repo = (
-            aggregated_data_repo or AggregatedDataRepository()
-        )
+        self.aggregated_data_repo = aggregated_data_repo or AggregatedDataRepository()
         logger.debug("DashboardService initialized with injected repositories")
 
     async def create_dashboard(
@@ -290,7 +293,9 @@ class DashboardService(IDashboardService):
             )
 
             # Convert to Pydantic model with layout data
-            return await self._dashboard_to_read(dashboard_obj, db, DashboardPermission.ADMIN)
+            return await self._dashboard_to_read(
+                dashboard_obj, db, DashboardPermission.ADMIN
+            )
 
         except ValueError:
             # Validation errors don't require rollback (transaction not started)
@@ -572,6 +577,7 @@ class DashboardService(IDashboardService):
         except Exception:
             await db.rollback()
             raise
+
     async def get_all_dashboards(
         self,
         db: AsyncSession,

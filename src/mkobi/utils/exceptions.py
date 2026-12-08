@@ -4,24 +4,26 @@ Provides base application exception and specialized subclasses, plus FastAPI exc
 All error responses follow RFC 7807 Problem Details format with extensions.
 """
 
-from starlette.exceptions import HTTPException as StarletteHTTPException
-from starlette.status import HTTP_400_BAD_REQUEST
-from starlette.status import HTTP_401_UNAUTHORIZED
-from starlette.status import HTTP_403_FORBIDDEN
-from starlette.status import HTTP_404_NOT_FOUND
-from starlette.status import HTTP_405_METHOD_NOT_ALLOWED
-from starlette.status import HTTP_409_CONFLICT
-from starlette.status import HTTP_413_CONTENT_TOO_LARGE
-from starlette.status import HTTP_415_UNSUPPORTED_MEDIA_TYPE
-from starlette.status import HTTP_422_UNPROCESSABLE_CONTENT
-from starlette.status import HTTP_429_TOO_MANY_REQUESTS
-from starlette.status import HTTP_500_INTERNAL_SERVER_ERROR
-from starlette.status import HTTP_503_SERVICE_UNAVAILABLE
 from typing import Any
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from starlette.exceptions import HTTPException as StarletteHTTPException
+from starlette.status import (
+    HTTP_400_BAD_REQUEST,
+    HTTP_401_UNAUTHORIZED,
+    HTTP_403_FORBIDDEN,
+    HTTP_404_NOT_FOUND,
+    HTTP_405_METHOD_NOT_ALLOWED,
+    HTTP_409_CONFLICT,
+    HTTP_413_CONTENT_TOO_LARGE,
+    HTTP_415_UNSUPPORTED_MEDIA_TYPE,
+    HTTP_422_UNPROCESSABLE_CONTENT,
+    HTTP_429_TOO_MANY_REQUESTS,
+    HTTP_500_INTERNAL_SERVER_ERROR,
+    HTTP_503_SERVICE_UNAVAILABLE,
+)
 
 from mkobi.core.logging_config import get_logger
 from mkobi.core.security_headers import build_security_headers
@@ -230,7 +232,8 @@ class AppException(Exception):
         self.details = details
         self.headers = headers
         self.status_code = (
-            status_code if status_code is not None
+            status_code
+            if status_code is not None
             else _ERROR_CODE_STATUS_MAP.get(code, HTTP_500_INTERNAL_SERVER_ERROR)
         )
         super().__init__(detail)
@@ -383,7 +386,8 @@ def add_exception_handlers(app: FastAPI) -> None:
 
     @app.exception_handler(AppException)
     async def app_exception_handler(
-        request: Request, exc: AppException,
+        request: Request,
+        exc: AppException,
     ) -> JSONResponse:
         logger.error(
             "AppException raised: code=%s, detail=%s",
@@ -400,7 +404,8 @@ def add_exception_handlers(app: FastAPI) -> None:
 
     @app.exception_handler(RequestValidationError)
     async def request_validation_exception_handler(
-        request: Request, exc: RequestValidationError,
+        request: Request,
+        exc: RequestValidationError,
     ) -> JSONResponse:
         """Handler for FastAPI request validation errors.
 
@@ -451,7 +456,8 @@ def add_exception_handlers(app: FastAPI) -> None:
 
     @app.exception_handler(StarletteHTTPException)
     async def starlette_exception_handler(
-        request: Request, exc: StarletteHTTPException,
+        request: Request,
+        exc: StarletteHTTPException,
     ) -> JSONResponse:
         logger.error(
             "StarletteHTTPException raised: status_code=%s, detail=%s",
@@ -492,7 +498,8 @@ def add_exception_handlers(app: FastAPI) -> None:
 
     @app.exception_handler(Exception)
     async def global_exception_handler(
-        request: Request, exc: Exception,
+        request: Request,
+        exc: Exception,
     ) -> JSONResponse:
         logger.error("Unhandled exception: %s", exc, exc_info=True)
         response = ErrorResponse(

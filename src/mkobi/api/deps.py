@@ -16,17 +16,21 @@ import logging
 from collections.abc import Callable
 from contextlib import AbstractAsyncContextManager
 from typing import TYPE_CHECKING, Annotated, Any, cast
+from uuid import UUID
 
 from fastapi import Depends, Request
-from mkobi.services.ingestion_batch_service import IngestionBatchService
-from mkobi.db.repositories.ingestion_batch_repo import IngestionBatchRepository
-from mkobi.services.managed_dashboard_guard import ManagedDashboardGuard
-from mkobi.services.dashboard_package_service import DashboardPackageService
-from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
-from sqlalchemy.exc import InterfaceError, OperationalError
-from sqlalchemy.exc import TimeoutError as SATimeoutError
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from sqlalchemy.exc import (
+    InterfaceError,
+    OperationalError,
+    TimeoutError as SATimeoutError,
+)
 from sqlalchemy.ext.asyncio import AsyncSession
-from uuid import UUID
+
+from mkobi.db.repositories.ingestion_batch_repo import IngestionBatchRepository
+from mkobi.services.dashboard_package_service import DashboardPackageService
+from mkobi.services.ingestion_batch_service import IngestionBatchService
+from mkobi.services.managed_dashboard_guard import ManagedDashboardGuard
 
 if TYPE_CHECKING:
     from mkobi.db.repositories.access_repo import AccessRepository
@@ -39,10 +43,12 @@ if TYPE_CHECKING:
     from mkobi.db.repositories.layout_repo import LayoutRepository
     from mkobi.db.repositories.processing_config_repo import ProcessingConfigRepository
     from mkobi.db.repositories.processing_log_repo import ProcessingLogRepository
-    from mkobi.db.repositories.registration_request_repo import RegistrationRequestRepository
+    from mkobi.db.repositories.registration_request_repo import (
+        RegistrationRequestRepository,
+    )
     from mkobi.services.auth_service import AuthService
-    from mkobi.services.dashboard_service import DashboardService
     from mkobi.services.dashboard_query_service import DashboardQueryService
+    from mkobi.services.dashboard_service import DashboardService
     from mkobi.services.data_service import DataService
     from mkobi.services.filter_service import FilterService
     from mkobi.services.filter_values_service import FilterValuesService
@@ -53,9 +59,9 @@ if TYPE_CHECKING:
     from mkobi.services.user_service import UserService
 
 from mkobi.core.permissions import (
+    AuthenticationError,
     check_dashboard_access,
     check_role,
-    AuthenticationError,
 )
 from mkobi.core.redis_client import get_async_redis_client
 from mkobi.core.security import (
@@ -65,10 +71,10 @@ from mkobi.core.security import (
     decode_token,
     session_origin_from_claims,
 )
-from mkobi.interfaces.repository_interfaces import IDashboardFilterValuesRepository
 from mkobi.core.temp_password_store import TempPasswordStore
-from mkobi.db.session import get_db, get_session  # noqa: F401
 from mkobi.db.repositories.user_repo import UserRepository
+from mkobi.db.session import get_db, get_session  # noqa: F401
+from mkobi.interfaces.repository_interfaces import IDashboardFilterValuesRepository
 from mkobi.models.enums import DashboardPermission, ErrorCode, UserRole
 from mkobi.models.user import UserRead
 from mkobi.services.auth_service import AuthService
@@ -253,6 +259,7 @@ def get_user_repository() -> UserRepository:
         IUserRepository: User repository implementation.
     """
     from mkobi.db.repositories.user_repo import UserRepository
+
     return UserRepository()
 
 
@@ -263,6 +270,7 @@ def get_dashboard_repository() -> DashboardRepository:
         DashboardRepository: Dashboard repository implementation.
     """
     from mkobi.db.repositories.dashboard_repo import DashboardRepository
+
     return DashboardRepository()
 
 
@@ -273,6 +281,7 @@ def get_access_repository() -> AccessRepository:
         AccessRepository: Access repository implementation.
     """
     from mkobi.db.repositories.access_repo import AccessRepository
+
     return AccessRepository()
 
 
@@ -283,6 +292,7 @@ def get_aggregated_data_repository() -> AggregatedDataRepository:
         AggregatedDataRepository: Aggregated data repository implementation.
     """
     from mkobi.db.repositories.aggregated_data_repo import AggregatedDataRepository
+
     return AggregatedDataRepository()
 
 
@@ -293,6 +303,7 @@ def get_layout_repository() -> LayoutRepository:
         LayoutRepository: Layout repository implementation.
     """
     from mkobi.db.repositories.layout_repo import LayoutRepository
+
     return LayoutRepository()
 
 
@@ -303,6 +314,7 @@ def get_filter_repository() -> FilterRepository:
         FilterRepository: Filter repository implementation.
     """
     from mkobi.db.repositories.filter_repo import FilterRepository
+
     return FilterRepository()
 
 
@@ -313,6 +325,7 @@ def get_dashboard_filter_repository() -> DashboardFilterRepository:
         DashboardFilterRepository: Dashboard filter repository implementation.
     """
     from mkobi.db.repositories.dashboard_filter_repo import DashboardFilterRepository
+
     return DashboardFilterRepository()
 
 
@@ -323,6 +336,7 @@ def get_processing_config_repository() -> ProcessingConfigRepository:
         ProcessingConfigRepository: Processing config repository implementation.
     """
     from mkobi.db.repositories.processing_config_repo import ProcessingConfigRepository
+
     return ProcessingConfigRepository()
 
 
@@ -333,6 +347,7 @@ def get_processing_log_repository() -> ProcessingLogRepository:
         ProcessingLogRepository: Processing log repository implementation.
     """
     from mkobi.db.repositories.processing_log_repo import ProcessingLogRepository
+
     return ProcessingLogRepository()
 
 
@@ -342,7 +357,10 @@ def get_registration_request_repository() -> RegistrationRequestRepository:
     Returns:
         RegistrationRequestRepository: Registration request repository implementation.
     """
-    from mkobi.db.repositories.registration_request_repo import RegistrationRequestRepository
+    from mkobi.db.repositories.registration_request_repo import (
+        RegistrationRequestRepository,
+    )
+
     return RegistrationRequestRepository()
 
 
@@ -353,6 +371,7 @@ def get_graph_repository() -> GraphRepository:
         GraphRepository: Graph repository implementation.
     """
     from mkobi.db.repositories.graph_repo import GraphRepository
+
     return GraphRepository()
 
 
@@ -365,6 +384,7 @@ def get_dashboard_filter_values_repository() -> IDashboardFilterValuesRepository
     from mkobi.db.repositories.dashboard_filter_values_repo import (
         DashboardFilterValuesRepository,
     )
+
     return cast(IDashboardFilterValuesRepository, DashboardFilterValuesRepository())
 
 
@@ -373,7 +393,9 @@ def get_dashboard_filter_values_repository() -> IDashboardFilterValuesRepository
 
 def get_auth_service(
     user_repo: UserRepository = Depends(get_user_repository),
-    reg_request_repo: RegistrationRequestRepository = Depends(get_registration_request_repository),
+    reg_request_repo: RegistrationRequestRepository = Depends(
+        get_registration_request_repository
+    ),
     temp_password_store: TempPasswordStore | None = Depends(get_temp_password_store),
 ) -> AuthService:
     """DI factory for authentication service.
@@ -387,7 +409,10 @@ def get_auth_service(
         AuthService: Authentication service implementation.
     """
     from mkobi.services.auth_service import AuthService
-    return AuthService(user_repo, reg_request_repo, temp_password_store=temp_password_store)
+
+    return AuthService(
+        user_repo, reg_request_repo, temp_password_store=temp_password_store
+    )
 
 
 def get_user_service(
@@ -434,14 +459,12 @@ def get_token_from_header(
 # any of them would trap the user or break the mechanism the gate depends on.
 # These are the full mounted paths, including the /api/v1 prefix that app.py
 # applies when it registers the auth router.
-_PASSWORD_CHANGE_EXEMPT_PATHS: frozenset[tuple[str, str]] = frozenset(
-    {
-        ("POST", "/api/v1/auth/change-password"),
-        ("POST", "/api/v1/auth/refresh"),
-        ("POST", "/api/v1/auth/logout"),
-        ("GET", "/api/v1/auth/me"),
-    }
-)
+_PASSWORD_CHANGE_EXEMPT_PATHS: frozenset[tuple[str, str]] = frozenset({
+    ("POST", "/api/v1/auth/change-password"),
+    ("POST", "/api/v1/auth/refresh"),
+    ("POST", "/api/v1/auth/logout"),
+    ("GET", "/api/v1/auth/me"),
+})
 
 
 def is_password_change_completion_path(method: str, path: str) -> bool:
@@ -727,10 +750,6 @@ def require_editor_role(
     return user
 
 
-
-
-
-
 # --- Dashboard access checks ---
 
 
@@ -869,7 +888,9 @@ async def require_dashboard_admin_access(
 def get_managed_dashboard_guard(
     current_user: UserRead = Depends(get_current_user_dependency),
     dashboard_repo: DashboardRepository = Depends(get_dashboard_repository),
-    dashboard_filter_repo: DashboardFilterRepository = Depends(get_dashboard_filter_repository),
+    dashboard_filter_repo: DashboardFilterRepository = Depends(
+        get_dashboard_filter_repository
+    ),
     filter_repo: FilterRepository = Depends(get_filter_repository),
     layout_repo: LayoutRepository = Depends(get_layout_repository),
     access_repo: AccessRepository = Depends(get_access_repository),
@@ -893,6 +914,7 @@ def get_ingestion_batch_repository() -> IngestionBatchRepository:
 def get_dashboard_query_repository() -> DashboardQueryRepository:
     """Commit-free scalar/CTE reduction repository for managed queries."""
     from mkobi.db.repositories.dashboard_query_repo import DashboardQueryRepository
+
     return DashboardQueryRepository()
 
 
@@ -907,6 +929,7 @@ def get_dashboard_query_service(
     factory, so a direct caller cannot substitute an arbitrary auth session.
     """
     from mkobi.services.dashboard_query_service import DashboardQueryService
+
     return DashboardQueryService(guard, repository=repository)
 
 
@@ -916,6 +939,7 @@ def get_ingestion_batch_service(
 ) -> IngestionBatchService:
     """Authenticated managed lifecycle service owns short phase commits."""
     return IngestionBatchService(guard, repository)
+
 
 def get_dashboard_package_service(
     guard: ManagedDashboardGuard = Depends(get_managed_dashboard_guard),
@@ -939,6 +963,7 @@ def get_dashboard_service(
         DashboardService: Dashboard service implementation.
     """
     from mkobi.services.dashboard_service import DashboardService
+
     return DashboardService(dashboard_repo, access_repo, guard=guard)
 
 
@@ -955,6 +980,7 @@ def get_filter_service(
         FilterService: Filter service implementation.
     """
     from mkobi.services.filter_service import FilterService
+
     return FilterService(filter_repo, guard=guard)
 
 
@@ -971,6 +997,7 @@ def get_layout_service(
         LayoutService: Layout service implementation.
     """
     from mkobi.services.layout_service import LayoutService
+
     return LayoutService(layout_repo, guard=guard)
 
 
@@ -987,11 +1014,14 @@ def get_graph_service(
         GraphService: Graph service implementation.
     """
     from mkobi.services.graph_service import GraphService
+
     return GraphService(graph_repo, guard=guard)
 
 
 def get_filter_values_service(
-    filter_values_repo: IDashboardFilterValuesRepository = Depends(get_dashboard_filter_values_repository),
+    filter_values_repo: IDashboardFilterValuesRepository = Depends(
+        get_dashboard_filter_values_repository
+    ),
     guard: ManagedDashboardGuard = Depends(get_managed_dashboard_guard),
 ) -> FilterValuesService:
     """DI factory for filter values service.
@@ -1003,6 +1033,7 @@ def get_filter_values_service(
         FilterValuesService: Filter values service implementation.
     """
     from mkobi.services.filter_values_service import FilterValuesService
+
     return FilterValuesService(repo=filter_values_repo, guard=guard)
 
 
@@ -1019,6 +1050,7 @@ def get_processing_config_service(
         ProcessingConfigService: Processing config service implementation.
     """
     from mkobi.services.processing_config_service import ProcessingConfigService
+
     return ProcessingConfigService(config_repo, guard=guard)
 
 
@@ -1034,6 +1066,7 @@ def get_processing_log_service(
         ProcessingLogService: Processing log service implementation.
     """
     from mkobi.services.processing_log_service import ProcessingLogService
+
     return ProcessingLogService(log_repo)
 
 
@@ -1058,7 +1091,10 @@ def get_data_service(
         DataService: Data service implementation.
     """
     from mkobi.services.data_service import DataService
-    return DataService(agg_repo, log_repo, graph_repo, config_service, dashboard_repo, guard=guard)
+
+    return DataService(
+        agg_repo, log_repo, graph_repo, config_service, dashboard_repo, guard=guard
+    )
 
 
 async def get_accessible_dashboard_ids(

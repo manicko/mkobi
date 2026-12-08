@@ -30,7 +30,6 @@ from typing import Any
 from uuid import UUID, uuid4
 
 import pytest
-from alembic import command
 from alembic.config import Config
 from sqlalchemy import select, text
 from sqlalchemy.engine import make_url
@@ -42,6 +41,7 @@ from sqlalchemy.ext.asyncio import (
     create_async_engine,
 )
 
+from alembic import command
 from mkobi.config import get_config
 from mkobi.core.security import hash_password
 from mkobi.db.models.access import DashboardAccess

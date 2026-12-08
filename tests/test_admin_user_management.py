@@ -646,8 +646,8 @@ class TestDeactivateUser:
         )
         await async_db_session.commit()
 
-        app.dependency_overrides[get_redis_client_dependency] = (
-            lambda: _FaultingRevocationRedis()
+        app.dependency_overrides[get_redis_client_dependency] = lambda: (
+            _FaultingRevocationRedis()
         )
         try:
             response = await async_client.patch(
@@ -726,9 +726,7 @@ class TestReactivateUser:
                 json={"email": target_email, "password": "TargetPass123!"},
             )
             assert login.status_code == status.HTTP_200_OK
-            token_headers = {
-                "Authorization": f"Bearer {login.json()['access_token']}"
-            }
+            token_headers = {"Authorization": f"Bearer {login.json()['access_token']}"}
             assert (
                 await async_client.get("/auth/me", headers=token_headers)
             ).status_code == status.HTTP_200_OK
@@ -1162,8 +1160,8 @@ class TestResetUserPassword:
         )
         await async_db_session.commit()
 
-        app.dependency_overrides[get_redis_client_dependency] = (
-            lambda: _FaultingRevocationRedis()
+        app.dependency_overrides[get_redis_client_dependency] = lambda: (
+            _FaultingRevocationRedis()
         )
         try:
             response = await async_client.post(

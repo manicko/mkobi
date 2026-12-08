@@ -49,7 +49,9 @@ class TestDashboardAccessCascadeDelete:
         await async_db_session.flush()
 
         # Verify access exists before deletion
-        access_before = await access_repo.get_by_dashboard(dashboard.id, async_db_session)
+        access_before = await access_repo.get_by_dashboard(
+            dashboard.id, async_db_session
+        )
         assert len(access_before) >= 1, "Access record should exist before deletion"
         access_for_user = await access_repo.check_access(
             other_user.id, dashboard.id, async_db_session
@@ -61,7 +63,9 @@ class TestDashboardAccessCascadeDelete:
         assert response.status_code == 204, "Dashboard deletion should succeed"
 
         # Verify access record is also deleted (no orphaned records)
-        access_after = await access_repo.get_by_dashboard(dashboard.id, async_db_session)
+        access_after = await access_repo.get_by_dashboard(
+            dashboard.id, async_db_session
+        )
         assert len(access_after) == 0, "Access records should be deleted with dashboard"
 
         access_after_for_user = await access_repo.check_access(

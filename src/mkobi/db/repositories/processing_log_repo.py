@@ -5,9 +5,9 @@ Implements IProcessingLogRepository interface.
 """
 
 import logging
-from datetime import datetime, UTC, time
-from uuid import UUID
+from datetime import UTC, datetime, time
 from typing import Any, cast
+from uuid import UUID
 
 from sqlalchemy import delete, select, update
 from sqlalchemy.exc import SQLAlchemyError
@@ -41,10 +41,7 @@ def _metadata_only() -> list[Any]:
     read never instantiates the dashboard entity; ``dashboard_name`` comes from
     the joined scalar in ``_log_projection``.
     """
-    return [
-        raiseload(getattr(ProcessingLog, name))
-        for name in _UNUSED_RELATIONSHIPS
-    ]
+    return [raiseload(getattr(ProcessingLog, name)) for name in _UNUSED_RELATIONSHIPS]
 
 
 def _log_projection():
@@ -75,6 +72,7 @@ class ProcessingLogRepository(IProcessingLogRepository):
     processing logs in the database.
     Implements IProcessingLogRepository interface.
     """
+
     async def create_log(
         self,
         dashboard_id: UUID | None,
@@ -114,6 +112,7 @@ class ProcessingLogRepository(IProcessingLogRepository):
         except SQLAlchemyError as e:
             logger.error("Error creating log: %s", e)
             raise
+
     async def update_status(
         self,
         log_id: UUID,
@@ -309,6 +308,7 @@ class ProcessingLogRepository(IProcessingLogRepository):
         except SQLAlchemyError as e:
             logger.error("Error getting logs dashboard_id=%s: %s", dashboard_id, e)
             raise
+
     async def get_filtered(
         self,
         filters: ProcessingLogFilter,
@@ -353,7 +353,9 @@ class ProcessingLogRepository(IProcessingLogRepository):
 
             if filters.date_to is not None:
                 # Convert datetime to end of day for inclusive filtering
-                end_of_day = datetime.combine(filters.date_to.date(), time(23, 59, 59, 999999))
+                end_of_day = datetime.combine(
+                    filters.date_to.date(), time(23, 59, 59, 999999)
+                )
                 query = query.where(
                     processing_log_model.ProcessingLog.started_at <= end_of_day
                 )
@@ -379,6 +381,7 @@ class ProcessingLogRepository(IProcessingLogRepository):
         except SQLAlchemyError as e:
             logger.error("Error getting filtered logs: %s", e)
             raise
+
     async def get_latest_by_dashboard(
         self,
         dashboard_id: UUID,
@@ -429,6 +432,7 @@ class ProcessingLogRepository(IProcessingLogRepository):
                 e,
             )
             raise
+
     async def get_by_id(
         self,
         log_id: UUID,
@@ -448,8 +452,7 @@ class ProcessingLogRepository(IProcessingLogRepository):
         """
         try:
             result = await db.execute(
-                _log_projection()
-                .where(processing_log_model.ProcessingLog.id == log_id)
+                _log_projection().where(processing_log_model.ProcessingLog.id == log_id)
             )
             row = result.one_or_none()
             if row is not None:
@@ -488,7 +491,9 @@ class ProcessingLogRepository(IProcessingLogRepository):
             if deleted:
                 logger.info("Logs deleted for dashboard_id=%s", dashboard_id)
             else:
-                logger.warning("No logs found to delete for dashboard_id=%s", dashboard_id)
+                logger.warning(
+                    "No logs found to delete for dashboard_id=%s", dashboard_id
+                )
             return deleted
         except SQLAlchemyError as e:
             logger.error("Error deleting logs dashboard_id=%s: %s", dashboard_id, e)

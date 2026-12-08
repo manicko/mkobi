@@ -44,11 +44,11 @@ from tests.dashboard_packages import test_batch_publication as publication
 
 # Fixtures are shared with the managed API lane, so both live in one place.
 from tests.dashboard_packages.test_batch_api import api_case  # noqa: F401
+from tests.dashboard_packages.test_batch_preparation import input_bytes
 from tests.dashboard_packages.test_batch_publication import (  # noqa: F401
     managed_case,
     package_env,
 )
-from tests.dashboard_packages.test_batch_preparation import input_bytes
 from tests.dashboard_packages.test_theiss_preprocessing import source_row
 
 MIB = 1024 * 1024

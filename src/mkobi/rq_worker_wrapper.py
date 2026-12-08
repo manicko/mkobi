@@ -59,7 +59,9 @@ def _build_redis_url() -> str:
     )
 
 
-async def check_redis_connection(redis_url: str, max_retries: int = MAX_RETRIES) -> bool:
+async def check_redis_connection(
+    redis_url: str, max_retries: int = MAX_RETRIES
+) -> bool:
     """Check Redis connectivity with exponential backoff retry.
 
     Attempts to connect to Redis and pings it. Retries on connection failures
@@ -88,7 +90,7 @@ async def check_redis_connection(redis_url: str, max_retries: int = MAX_RETRIES)
             return True
         except (ConnectionError, redis.ConnectionError, OSError) as e:
             if attempt < max_retries - 1:
-                delay = BASE_DELAY_SECONDS ** attempt
+                delay = BASE_DELAY_SECONDS**attempt
                 logger.warning(
                     "Redis connection attempt %d/%d failed: %s. Retrying in %ds...",
                     attempt + 1,

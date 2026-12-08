@@ -1,4 +1,5 @@
 """Common fixtures for tests."""
+
 import os
 import re
 import tempfile
@@ -27,9 +28,13 @@ def _resolve_run_token(explicit_token: str | None) -> str:
     if explicit_token is None:
         return uuid4().hex[:8]
     if not explicit_token.isascii() or not explicit_token.isalnum():
-        raise ValueError("MKOBI_TEST_RUN_ID must contain only ASCII letters and digits.")
+        raise ValueError(
+            "MKOBI_TEST_RUN_ID must contain only ASCII letters and digits."
+        )
     if _WORKER_ID_PATTERN.search(explicit_token.lower()):
-        raise ValueError("MKOBI_TEST_RUN_ID cannot end with an xdist worker identifier.")
+        raise ValueError(
+            "MKOBI_TEST_RUN_ID cannot end with an xdist worker identifier."
+        )
     return explicit_token
 
 
@@ -39,7 +44,9 @@ def _get_worker_suffix() -> str:
     if not worker_id:
         return ""
     if not _WORKER_ID_PATTERN.fullmatch(worker_id):
-        raise ValueError("PYTEST_XDIST_WORKER must use the local xdist form gw<number>.")
+        raise ValueError(
+            "PYTEST_XDIST_WORKER must use the local xdist form gw<number>."
+        )
     return f"_{worker_id}"
 
 
@@ -142,7 +149,9 @@ def _configure_upload_staging_isolation() -> None:
 
     _session_cache_dir_patch = pytest.MonkeyPatch()
     _session_cache_dir_patch.setattr(
-        platformdirs, "user_cache_dir", lambda *args, **kwargs: str(TEST_RUN_ROOT / "cache")
+        platformdirs,
+        "user_cache_dir",
+        lambda *args, **kwargs: str(TEST_RUN_ROOT / "cache"),
     )
 
 
@@ -223,7 +232,7 @@ _owned_database_drop: Callable[[], Coroutine[None, None, None]] | None = None
 
 def pytest_load_initial_conftests(early_config, parser, args):
     """Pytest hook that runs before conftest.py is fully loaded.
-    
+
     This ensures environment variables are set before ANY test modules
     are imported during collection.
     """
@@ -231,8 +240,9 @@ def pytest_load_initial_conftests(early_config, parser, args):
     # token and silently break per-run isolation.
     _apply_test_environment()
 
+
 # Import config module - this will create the singleton with test env vars
-from mkobi.config import clear_config_cache, get_config, Settings  # noqa: E402, F401
+from mkobi.config import Settings, clear_config_cache, get_config  # noqa: E402, F401
 
 # Clear any cached config from previous imports and initialize with test env vars
 clear_config_cache()
@@ -248,17 +258,17 @@ if _config.jwt.secret_key is None:
 
 def pytest_sessionstart(session):
     """Ensure config is properly initialized at session start.
-    
+
     This hook runs after conftest.py is loaded but before any tests run,
     ensuring all imports have access to the correct test configuration.
     It also announces the upload staging root this process owns.
     """
     from mkobi.config import clear_config_cache, get_config
-    
+
     # Re-clear and reinitialize to ensure clean state after any early imports
     clear_config_cache()
     config = get_config()
-    
+
     if config.jwt.secret_key is None:
         raise RuntimeError(
             "JWT__SECRET_KEY must be set in environment before tests run. "
@@ -436,7 +446,9 @@ def pytest_sessionfinish(session, exitstatus):
             result = cleanup_stale_temp_files(max_age_hours=0)
 
             if result.deleted > 0:
-                logger.info("Cleaned up %d temp files after test session", result.deleted)
+                logger.info(
+                    "Cleaned up %d temp files after test session", result.deleted
+                )
     except Exception as e:
         # Log cleanup failures but don't fail the test session
         logger.warning("Failed to clean up temp files after test session: %s", e)
@@ -469,6 +481,7 @@ def _drop_test_database_if_owned() -> None:
 
     import asyncio
     import logging
+
     logger = logging.getLogger(__name__)
 
     try:
@@ -486,6 +499,14 @@ def pytest_configure(config):
 
 
 # Import models for metadata registration (after config is initialized)
+# Import security functions (after config is initialized)
+from mkobi.core.security import (  # noqa: E402, F401
+    ATOMIC_RATE_LIMIT_SCRIPT,
+    AsyncRateLimiter,
+    create_access_token,
+    create_refresh_token,
+    hash_password,
+)
 from mkobi.db.models import (  # noqa: E402, F401
     AggregatedData,
     Dashboard,
@@ -497,15 +518,6 @@ from mkobi.db.models import (  # noqa: E402, F401
     ProcessingLog,
     RegistrationRequest,
     User,
-)
-
-# Import security functions (after config is initialized)
-from mkobi.core.security import (  # noqa: E402, F401
-    ATOMIC_RATE_LIMIT_SCRIPT,
-    AsyncRateLimiter,
-    create_access_token,
-    create_refresh_token,
-    hash_password,
 )
 from mkobi.db.repositories.user_repo import UserRepository  # noqa: E402, F401
 from mkobi.models.enums import UserRole  # noqa: E402
@@ -931,7 +943,9 @@ def _auto_mock_redis(monkeypatch):
     def mock_get_redis_client():
         return mock_redis_client
 
-    monkeypatch.setattr(redis_client_module, "get_async_redis_client", mock_get_async_redis_client)
+    monkeypatch.setattr(
+        redis_client_module, "get_async_redis_client", mock_get_async_redis_client
+    )
     monkeypatch.setattr(redis_client_module, "get_redis_client", mock_get_redis_client)
 
 
@@ -955,7 +969,9 @@ def mock_redis(monkeypatch):
     def mock_get_async_redis_client():
         return mock_redis_client
 
-    monkeypatch.setattr(redis_client_module, "get_async_redis_client", mock_get_async_redis_client)
+    monkeypatch.setattr(
+        redis_client_module, "get_async_redis_client", mock_get_async_redis_client
+    )
 
 
 @pytest.fixture
@@ -975,7 +991,9 @@ def strict_redis(monkeypatch):
     def mock_get_async_redis_client():
         return mock_redis_client
 
-    monkeypatch.setattr(redis_client_module, "get_async_redis_client", mock_get_async_redis_client)
+    monkeypatch.setattr(
+        redis_client_module, "get_async_redis_client", mock_get_async_redis_client
+    )
 
     yield mock_redis_client
 
@@ -983,7 +1001,7 @@ def strict_redis(monkeypatch):
 @pytest.fixture(scope="session")
 async def setup_test_database() -> AsyncIterator[str]:
     """Fixture to set up test database before tests run.
-    
+
     Uses pytest-asyncio event loop to avoid loop conflicts.
     Recreates the test database and applies migrations.
     This fixture has session scope to run once before all tests.
@@ -995,9 +1013,10 @@ async def setup_test_database() -> AsyncIterator[str]:
     """
     global _owned_database_drop
 
-    from mkobi.db.starter import DatabaseStarter, DatabaseStarterConfig
-    from mkobi.config import get_config, clear_config_cache
     from urllib.parse import urlparse, urlunparse
+
+    from mkobi.config import clear_config_cache, get_config
+    from mkobi.db.starter import DatabaseStarter, DatabaseStarterConfig
 
     clear_config_cache()
     config = get_config()
@@ -1024,7 +1043,7 @@ async def setup_test_database() -> AsyncIterator[str]:
 @pytest.fixture(scope="session")
 async def async_test_engine(setup_test_database: str) -> AsyncIterator[AsyncEngine]:
     """Fixture for creating async test DB engine.
-    
+
     Uses NullPool to prevent connection pooling issues in tests:
     - Avoids zombie connections
     - Prevents "database is being accessed by other users" errors
@@ -1105,6 +1124,7 @@ def mock_db():
     for unit tests with mocked repositories.
     """
     from unittest.mock import AsyncMock
+
     return AsyncMock(spec=AsyncSession)
 
 
@@ -1122,17 +1142,18 @@ async def async_client(async_db_session):
     """
     from contextlib import asynccontextmanager
 
+    import httpx
+    from httpx import ASGITransport
+
     from mkobi.api.deps import (
         get_db_dependency,
         get_identity_session_factory,
         get_redis_client_dependency,
         get_temp_password_store,
     )
+    from mkobi.app import API_PREFIX
     from mkobi.core.temp_password_store import TempPasswordHolder, TempPasswordStore
     from mkobi.main import app
-    import httpx
-    from httpx import ASGITransport
-    from mkobi.app import API_PREFIX
 
     # Override the database dependency to use test session
     async def override_get_db() -> AsyncSession:
@@ -1154,8 +1175,10 @@ async def async_client(async_db_session):
 
     # Create a mock Redis client for testing
     mock_redis = MockRedis()
+
     async def override_get_redis():
         return mock_redis
+
     app.dependency_overrides[get_redis_client_dependency] = override_get_redis
 
     # Override TempPasswordStore with ONE store per test over the same mock
@@ -1233,7 +1256,7 @@ def valid_csv_content() -> bytes:
     """CSV content large enough for libmagic to detect as text/csv."""
     header = "category,region,sales,profit,date,qty\n"
     rows = "\n".join(
-        f"{chr(65+i)},Region{i},{100+i*10},{25+i*5},2023-01-{i+1:02d},{10+i}"
+        f"{chr(65 + i)},Region{i},{100 + i * 10},{25 + i * 5},2023-01-{i + 1:02d},{10 + i}"
         for i in range(10)
     )
     return (header + rows).encode("utf-8")

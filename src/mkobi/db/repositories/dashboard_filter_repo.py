@@ -9,10 +9,10 @@ from uuid import UUID
 
 from sqlalchemy import delete, insert, select
 from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from mkobi.db.models.filters import Filter, dashboard_filters
 from mkobi.models.filters import FilterRead
-from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 
@@ -23,6 +23,7 @@ class DashboardFilterRepository:
     Provides methods to manage the many-to-many relationship
     between dashboards and filters.
     """
+
     async def bind_filter(
         self, dashboard_id: UUID, filter_id: UUID, db: AsyncSession
     ) -> bool:
@@ -78,6 +79,7 @@ class DashboardFilterRepository:
                 e,
             )
             raise
+
     async def unbind_filter(
         self, dashboard_id: UUID, filter_id: UUID, db: AsyncSession
     ) -> bool:
@@ -124,8 +126,13 @@ class DashboardFilterRepository:
                 e,
             )
             raise
+
     async def get_dashboard_filters(
-        self, dashboard_id: UUID, db: AsyncSession, limit: int | None = None, skip: int = 0
+        self,
+        dashboard_id: UUID,
+        db: AsyncSession,
+        limit: int | None = None,
+        skip: int = 0,
     ) -> list[UUID]:
         """Get filter IDs bound to a dashboard, optionally bounded.
 
@@ -162,6 +169,7 @@ class DashboardFilterRepository:
                 e,
             )
             raise
+
     async def get_bound_filter_definitions(
         self, dashboard_id: UUID, db: AsyncSession
     ) -> list[FilterRead]:

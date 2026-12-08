@@ -30,16 +30,21 @@ async def wait_for_lock_waiter(maker, dashboard_id):
     async with asyncio.timeout(10):
         while True:
             async with maker() as observer:
-                waiting = await observer.scalar(text(
-                    "SELECT EXISTS (SELECT 1 FROM pg_locks WHERE locktype = 'advisory' "
-                    "AND NOT granted AND classid::bigint = :hi AND objid::bigint = :lo)"
-                ), {"hi": (key & ((1 << 64) - 1)) >> 32, "lo": key & ((1 << 32) - 1)})
+                waiting = await observer.scalar(
+                    text(
+                        "SELECT EXISTS (SELECT 1 FROM pg_locks WHERE locktype = 'advisory' "
+                        "AND NOT granted AND classid::bigint = :hi AND objid::bigint = :lo)"
+                    ),
+                    {"hi": (key & ((1 << 64) - 1)) >> 32, "lo": key & ((1 << 32) - 1)},
+                )
                 if waiting:
                     return
             await asyncio.sleep(0.01)
 
 
-async def test_concurrent_syncs_reload_revision_and_hold_until_commit(package_env, monkeypatch):
+async def test_concurrent_syncs_reload_revision_and_hold_until_commit(
+    package_env, monkeypatch
+):
     maker, actor, first = package_env
     result = await activate(package_env)
     definition = first._load_definition("theiss").model_copy(deep=True)
@@ -70,7 +75,9 @@ async def test_concurrent_syncs_reload_revision_and_hold_until_commit(package_en
 
 
 @pytest.mark.parametrize("change", ["binding", "role", "acl", "delete"])
-async def test_waiting_operations_use_fresh_state_and_authorization(package_env, change):
+async def test_waiting_operations_use_fresh_state_and_authorization(
+    package_env, change
+):
     maker, actor, service = package_env
     result = await activate(package_env)
     guard = service.guard
@@ -87,12 +94,21 @@ async def test_waiting_operations_use_fresh_state_and_authorization(package_env,
         elif change == "acl":
             user = await holder.get(User, actor)
             user.role = UserRole.EDITOR
-            await service.access_repo.grant_access(holder, actor, result.dashboard_id, DashboardPermission.VIEW)
+            await service.access_repo.grant_access(
+                holder, actor, result.dashboard_id, DashboardPermission.VIEW
+            )
             await holder.flush()
         elif change == "delete":
             await service.dashboard_repo.delete(result.dashboard_id, holder)
-        operation = guard.mutation(result.dashboard_id, waiter) if change == "binding" else service.apply(
-            "theiss", DashboardPackageApplyRequest(dashboard_id=result.dashboard_id), waiter)
+        operation = (
+            guard.mutation(result.dashboard_id, waiter)
+            if change == "binding"
+            else service.apply(
+                "theiss",
+                DashboardPackageApplyRequest(dashboard_id=result.dashboard_id),
+                waiter,
+            )
+        )
         task = asyncio.create_task(operation)
         try:
             await wait_for_lock_waiter(maker, result.dashboard_id)
@@ -111,10 +127,14 @@ async def test_unmanaged_editor_permission_is_preserved(package_env):
     async with maker() as db:
         user = await db.get(User, actor)
         user.role = UserRole.EDITOR
-        dashboard = Dashboard(name="Editor dashboard", created_by=actor, config={"graph_types": ["bar"]})
+        dashboard = Dashboard(
+            name="Editor dashboard", created_by=actor, config={"graph_types": ["bar"]}
+        )
         db.add(dashboard)
         await db.flush()
-        await package_service.access_repo.grant_access(db, actor, dashboard.id, DashboardPermission.EDIT)
+        await package_service.access_repo.grant_access(
+            db, actor, dashboard.id, DashboardPermission.EDIT
+        )
         await db.commit()
         service = DashboardService(
             DashboardRepository(), AccessRepository(), package_service.guard

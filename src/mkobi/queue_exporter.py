@@ -124,9 +124,7 @@ async def _oldest_job_age_seconds(
     job_id = await _bounded(client.lindex(queue.key, -1))
     if job_id is None:
         return None
-    raw_enqueued_at = await _bounded(
-        client.hget(Job.key_for(job_id), "enqueued_at")
-    )
+    raw_enqueued_at = await _bounded(client.hget(Job.key_for(job_id), "enqueued_at"))
     enqueued_at = parse_rq_timestamp(raw_enqueued_at)
     if enqueued_at is None:
         return None
@@ -137,9 +135,7 @@ async def _live_subscriber_count(
     client: aioredis.Redis, queue_name: str, now: datetime
 ) -> int:
     """Workers in ``rq:workers:<queue>`` whose heartbeat is still fresh."""
-    worker_keys = await _bounded(
-        client.smembers(WORKERS_BY_QUEUE_KEY % queue_name)
-    )
+    worker_keys = await _bounded(client.smembers(WORKERS_BY_QUEUE_KEY % queue_name))
     live = 0
     for key in sorted(worker_keys)[:MAX_SUBSCRIBERS_CHECKED]:
         raw_heartbeat = await _bounded(client.hget(key, "last_heartbeat"))
@@ -207,12 +203,10 @@ async def collect_snapshot(
     """
     reference = now or datetime.now(UTC)
     admission_limit = _admission_limit()
-    queues = tuple(
-        [
-            await _probe_queue(client, name, reference, admission_limit)
-            for name in queue_names
-        ]
-    )
+    queues = tuple([
+        await _probe_queue(client, name, reference, admission_limit)
+        for name in queue_names
+    ])
     return ScrapeSnapshot(queues=queues, redis_available=True)
 
 
@@ -248,9 +242,7 @@ def render_prometheus(
     ]
 
     queues_with_age = [
-        queue
-        for queue in snapshot.queues
-        if queue.oldest_job_age_seconds is not None
+        queue for queue in snapshot.queues if queue.oldest_job_age_seconds is not None
     ]
     if queues_with_age:
         lines += [
@@ -380,7 +372,10 @@ async def _handle_client(
 
         if method not in ("GET", "HEAD"):
             response = _http_response(
-                405, PLAIN_TEXT_CONTENT_TYPE, b"method not allowed\n", head_only=method == "HEAD"
+                405,
+                PLAIN_TEXT_CONTENT_TYPE,
+                b"method not allowed\n",
+                head_only=method == "HEAD",
             )
         elif path == "/healthz":
             response = _http_response(
@@ -418,12 +413,12 @@ async def _handle_client(
             pass
 
 
-async def serve(host: str = DEFAULT_LISTEN_HOST, port: int = DEFAULT_LISTEN_PORT) -> None:
+async def serve(
+    host: str = DEFAULT_LISTEN_HOST, port: int = DEFAULT_LISTEN_PORT
+) -> None:
     """Listen for internal scrape requests until cancelled."""
     server = await asyncio.start_server(_handle_client, host, port)
-    addresses = ", ".join(
-        str(sock.getsockname()) for sock in server.sockets or ()
-    )
+    addresses = ", ".join(str(sock.getsockname()) for sock in server.sockets or ())
     logger.info("Queue metrics exporter listening on %s", addresses)
     async with server:
         await server.serve_forever()
@@ -442,9 +437,7 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument(
         "--port",
         type=int,
-        default=int(
-            os.environ.get("MKOBI_EXPORTER_PORT", str(DEFAULT_LISTEN_PORT))
-        ),
+        default=int(os.environ.get("MKOBI_EXPORTER_PORT", str(DEFAULT_LISTEN_PORT))),
         help="Listen port (not published by Compose).",
     )
     return parser.parse_args(argv)

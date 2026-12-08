@@ -1,23 +1,24 @@
 """Tests for file upload API endpoints with side effect verification."""
+
 import errno
 import gzip
 import tempfile
-from pathlib import Path
+import uuid
 from collections.abc import Generator
+from pathlib import Path
+from unittest.mock import AsyncMock, MagicMock, patch
 from uuid import UUID, uuid4
 
 import pytest
 from fastapi import status
 from httpx import AsyncClient
-from unittest.mock import AsyncMock, MagicMock, patch
 
-from mkobi.core.security import hash_password, create_access_token
+from mkobi.core.security import create_access_token, hash_password
 from mkobi.db.models.dashboard import Dashboard
 from mkobi.db.repositories.access_repo import AccessRepository
 from mkobi.db.repositories.dashboard_repo import DashboardRepository
 from mkobi.db.repositories.user_repo import UserRepository
 from mkobi.models.enums import DashboardPermission, MimeTypeEnum, UploadMode
-import uuid
 
 
 @pytest.fixture(autouse=True)
@@ -41,9 +42,7 @@ def per_user_upload_tree(tmp_path, monkeypatch):
     monkeypatch.setattr(
         "mkobi.services.file_processing.get_user_temp_dir", _get_user_temp_dir
     )
-    monkeypatch.setattr(
-        "mkobi.api.routes.upload.get_user_temp_dir", _get_user_temp_dir
-    )
+    monkeypatch.setattr("mkobi.api.routes.upload.get_user_temp_dir", _get_user_temp_dir)
     return base
 
 
@@ -275,7 +274,9 @@ N,South,Product12,999999.99,249999.99,2023-01-14,999
         )()
 
         with patch("mkobi.api.routes.upload.get_config", return_value=mock_config):
-            with tempfile.NamedTemporaryFile(mode="wb", suffix=".csv", delete=False) as f:
+            with tempfile.NamedTemporaryFile(
+                mode="wb", suffix=".csv", delete=False
+            ) as f:
                 f.write(b"x")  # Small content, but file.size will exceed mock limit
                 small_path = Path(f.name)
 
@@ -333,7 +334,9 @@ N,South,Product12,999999.99,249999.99,2023-01-14,999
             # Create CSV content that exceeds 1 byte
             csv_content = b"category,sales\nA,100\n"
 
-            with tempfile.NamedTemporaryFile(mode="wb", suffix=".csv", delete=False) as f:
+            with tempfile.NamedTemporaryFile(
+                mode="wb", suffix=".csv", delete=False
+            ) as f:
                 f.write(csv_content)
                 csv_path = Path(f.name)
 
@@ -362,9 +365,9 @@ N,South,Product12,999999.99,249999.99,2023-01-14,999
         # Use editor_user (non-admin) without granting dashboard access
         # This way, the API returns 403 Forbidden
         client_with_editor_auth = async_client
-        client_with_editor_auth.headers.update(
-            {"Authorization": f"Bearer {editor_user['token']}"}
-        )
+        client_with_editor_auth.headers.update({
+            "Authorization": f"Bearer {editor_user['token']}"
+        })
         try:
             with open(csv_file, "rb") as f:
                 response = await client_with_editor_auth.post(
@@ -414,9 +417,7 @@ N,South,Product12,999999.99,249999.99,2023-01-14,999
         # separated content as CSV. The processing layer handles delimiter detection.
         csv_content = valid_csv_content
 
-        with tempfile.NamedTemporaryFile(
-            mode="wb", suffix=".csv", delete=False
-        ) as f:
+        with tempfile.NamedTemporaryFile(mode="wb", suffix=".csv", delete=False) as f:
             f.write(csv_content)
             csv_path = Path(f.name)
 
@@ -449,9 +450,7 @@ N,South,Product12,999999.99,249999.99,2023-01-14,999
         )
         await async_db_session.commit()
 
-        with tempfile.NamedTemporaryFile(
-            mode="wb", suffix=".csv", delete=False
-        ) as f:
+        with tempfile.NamedTemporaryFile(mode="wb", suffix=".csv", delete=False) as f:
             f.write(b"")
             empty_path = Path(f.name)
 
@@ -490,9 +489,7 @@ N,South,Product12,999999.99,249999.99,2023-01-14,999
         csv_content = valid_csv_content.decode("utf-8")
         utf16_content = csv_content.encode("utf-16")
 
-        with tempfile.NamedTemporaryFile(
-            mode="wb", suffix=".csv", delete=False
-        ) as f:
+        with tempfile.NamedTemporaryFile(mode="wb", suffix=".csv", delete=False) as f:
             f.write(utf16_content)
             utf16_path = Path(f.name)
 
@@ -531,9 +528,7 @@ N,South,Product12,999999.99,249999.99,2023-01-14,999
         # No required_columns configured, so validation passes
         csv_content = valid_csv_content.decode("utf-8")
 
-        with tempfile.NamedTemporaryFile(
-            mode="wb", suffix=".csv", delete=False
-        ) as f:
+        with tempfile.NamedTemporaryFile(mode="wb", suffix=".csv", delete=False) as f:
             f.write(csv_content.encode("utf-8"))
             missing_cols_path = Path(f.name)
 
@@ -575,9 +570,7 @@ N,South,Product12,999999.99,249999.99,2023-01-14,999
         # strings to null in numeric columns, so upload is accepted
         csv_content = valid_csv_content.decode("utf-8")
 
-        with tempfile.NamedTemporaryFile(
-            mode="wb", suffix=".csv", delete=False
-        ) as f:
+        with tempfile.NamedTemporaryFile(mode="wb", suffix=".csv", delete=False) as f:
             f.write(csv_content.encode("utf-8"))
             invalid_types_path = Path(f.name)
 
@@ -857,7 +850,6 @@ N,South,Product12,999999.99,249999.99,2023-01-14,999
         assert rows[0]["status"] == ProcessingStatus.QUEUED
 
 
-
 class TestAcceptingPathCommitOrder:
     """The accepting path commits before the move and before the enqueue (D-05-A(a))."""
 
@@ -914,10 +906,10 @@ class TestAcceptingPathCommitOrder:
         file already sat at ``{task_id}.csv``.
         """
         from mkobi.db.models.processing_logs import ProcessingLog
-        from mkobi.services.data_service import DataService
-        from mkobi.db.repositories.processing_log_repo import ProcessingLogRepository
         from mkobi.db.repositories.aggregated_data_repo import AggregatedDataRepository
         from mkobi.db.repositories.graph_repo import GraphRepository as _GraphRepo
+        from mkobi.db.repositories.processing_log_repo import ProcessingLogRepository
+        from mkobi.services.data_service import DataService
 
         access_repo = AccessRepository()
         await access_repo.grant_access(
@@ -940,17 +932,23 @@ class TestAcceptingPathCommitOrder:
         upload_dir = per_user_upload_tree / str(test_user["id"])
         before = set(upload_dir.glob("*.csv*"))
 
-        with patch(
-            "mkobi.services.data_service.check_dashboard_access", return_value=True
-        ), patch(
-            "mkobi.services.file_processing.enqueue_job",
-            new=AsyncMock(side_effect=AssertionError("enqueue must not run on commit failure")),
-        ) as mock_enqueue, patch(
-            "mkobi.core.task_queue.get_rq_queue", return_value=mock_queue
+        with (
+            patch(
+                "mkobi.services.data_service.check_dashboard_access", return_value=True
+            ),
+            patch(
+                "mkobi.services.file_processing.enqueue_job",
+                new=AsyncMock(
+                    side_effect=AssertionError("enqueue must not run on commit failure")
+                ),
+            ) as mock_enqueue,
+            patch("mkobi.core.task_queue.get_rq_queue", return_value=mock_queue),
         ):
             with pytest.raises(RuntimeError, match="forced commit failure"):
                 with patch.object(
-                    async_db_session, "commit", new=AsyncMock(side_effect=RuntimeError("forced commit failure"))
+                    async_db_session,
+                    "commit",
+                    new=AsyncMock(side_effect=RuntimeError("forced commit failure")),
                 ):
                     await service.process_upload(
                         file_path=csv_file,
@@ -1001,10 +999,10 @@ class TestAcceptingPathCommitOrder:
         merely invisible to the shared SAVEPOINT session.
         """
         from mkobi.db.models.processing_logs import ProcessingLog
-        from mkobi.services.data_service import DataService
-        from mkobi.db.repositories.processing_log_repo import ProcessingLogRepository
         from mkobi.db.repositories.aggregated_data_repo import AggregatedDataRepository
         from mkobi.db.repositories.graph_repo import GraphRepository as _GraphRepo
+        from mkobi.db.repositories.processing_log_repo import ProcessingLogRepository
+        from mkobi.services.data_service import DataService
 
         access_repo = AccessRepository()
         await access_repo.grant_access(
@@ -1021,15 +1019,20 @@ class TestAcceptingPathCommitOrder:
             graph_repo=_GraphRepo(),
         )
 
-        with patch(
-            "mkobi.services.data_service.check_dashboard_access", return_value=True
-        ), patch(
-            "mkobi.services.file_processing.enqueue_job",
-            new=AsyncMock(return_value="rq-job-should-not-submit"),
+        with (
+            patch(
+                "mkobi.services.data_service.check_dashboard_access", return_value=True
+            ),
+            patch(
+                "mkobi.services.file_processing.enqueue_job",
+                new=AsyncMock(return_value="rq-job-should-not-submit"),
+            ),
         ):
             with pytest.raises(RuntimeError, match="forced commit failure"):
                 with patch.object(
-                    async_db_session, "commit", new=AsyncMock(side_effect=RuntimeError("forced commit failure"))
+                    async_db_session,
+                    "commit",
+                    new=AsyncMock(side_effect=RuntimeError("forced commit failure")),
                 ):
                     await service.process_upload(
                         file_path=csv_file,
@@ -1053,7 +1056,6 @@ class TestAcceptingPathCommitOrder:
             "a commit failure must leave no committed processing_logs row; "
             f"independent session saw {rows}"
         )
-
 
 
 class TestTempFileCleanup:
@@ -1094,9 +1096,9 @@ class TestTempFileCleanup:
         2. File moved to final location ({task_id}.csv*)
         3. Background processing runs and deletes the final file
         """
-        from mkobi.workers.data_worker import process_csv_background
-        from mkobi.models.enums import GraphType
         from mkobi.db.repositories.graph_repo import GraphRepository
+        from mkobi.models.enums import GraphType
+        from mkobi.workers.data_worker import process_csv_background
 
         upload_dir = per_user_upload_tree / str(test_user["id"])
         upload_dir.mkdir(parents=True, exist_ok=True)
@@ -1186,9 +1188,9 @@ class TestTempFileCleanup:
         test guards that success-path behaviour and does not reference any
         cleanup helper by name.
         """
-        from mkobi.workers.data_worker import process_csv_background
-        from mkobi.models.enums import GraphType
         from mkobi.db.repositories.graph_repo import GraphRepository
+        from mkobi.models.enums import GraphType
+        from mkobi.workers.data_worker import process_csv_background
 
         upload_dir = per_user_upload_tree / str(test_user["id"])
         upload_dir.mkdir(parents=True, exist_ok=True)
@@ -1265,9 +1267,9 @@ class TestTempFileCleanup:
         Uses mocking to simulate a processing error without requiring
         complex database setup. Ensures cleanup happens even on failure.
         """
-        from mkobi.workers.data_worker import _process_csv_file_async
-        from mkobi.models.enums import GraphType
         from mkobi.db.repositories.graph_repo import GraphRepository
+        from mkobi.models.enums import GraphType
+        from mkobi.workers.data_worker import _process_csv_file_async
 
         upload_dir = per_user_upload_tree / str(test_user["id"])
         upload_dir.mkdir(parents=True, exist_ok=True)

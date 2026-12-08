@@ -267,8 +267,8 @@ class TestUserServiceCommitOwnership:
         every pre-existing admin to VIEWER for its duration and restores them in
         ``finally``; only this test's two admins remain.
         """
-        from types import SimpleNamespace
         import time
+        from types import SimpleNamespace
 
         # Bound the contender's wait to milliseconds so a regression reports red
         # instead of hanging. The fallback warning path is exercised separately.

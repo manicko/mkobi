@@ -10,6 +10,7 @@ from types import MappingProxyType
 from typing import Any, ClassVar, Final, TypedDict, cast
 from urllib.parse import urlparse
 
+from platformdirs import user_data_dir
 from pydantic import (
     BaseModel,
     EmailStr,
@@ -21,11 +22,9 @@ from pydantic import (
     field_validator,
     model_validator,
 )
-
 from pydantic.fields import FieldInfo
 from pydantic_settings import BaseSettings, YamlConfigSettingsSource
 from pydantic_settings.sources import PydanticBaseSettingsSource
-from platformdirs import user_data_dir
 
 from mkobi.models.enums import (
     CorsOriginsPlaceholder,
@@ -66,6 +65,7 @@ def distribution_version() -> str:
             "cannot be resolved. Install the project (for example 'uv sync') so "
             "the advertised version has exactly one source."
         ) from exc
+
 
 logger = logging.getLogger(__name__)
 
@@ -811,7 +811,9 @@ class RedisSettings(BaseModel):
 # field names). SecretsFileSource derives their environment names from this
 # registry so the allow-list cannot become a second, drifting copy of the field
 # list. Extend a tuple to admit a field; add a triple to admit a model.
-SECRET_FIELD_REGISTRY: Final[tuple[tuple[str, type[BaseModel], tuple[str, ...]], ...]] = (
+SECRET_FIELD_REGISTRY: Final[
+    tuple[tuple[str, type[BaseModel], tuple[str, ...]], ...]
+] = (
     ("database", DatabaseSettings, ("password", "admin_user", "admin_password")),
     ("jwt", JWTSettings, ("secret_key",)),
     ("redis", RedisSettings, ("password",)),
@@ -1629,8 +1631,14 @@ class ManagedBatchSettings(BaseModel):
     @model_validator(mode="after")
     def coherent_limits(self) -> "ManagedBatchSettings":
         """Reject bounds that cannot leave a safe live publication lease."""
-        if not self.heartbeat_seconds < self.execution_lease_seconds < self.lifetime_seconds:
-            raise ValueError("Heartbeat must be shorter than lease and lease shorter than lifetime")
+        if (
+            not self.heartbeat_seconds
+            < self.execution_lease_seconds
+            < self.lifetime_seconds
+        ):
+            raise ValueError(
+                "Heartbeat must be shorter than lease and lease shorter than lifetime"
+            )
         # The execution window must end before the batch's own lifetime does: the
         # worker self-cancels at ``job_timeout_seconds`` while the expiry the
         # reconciler settles is created from ``lifetime_seconds``. When the two
@@ -1640,8 +1648,14 @@ class ManagedBatchSettings(BaseModel):
             raise ValueError("Job timeout must be shorter than lifetime")
         if self.db_lock_timeout_seconds > self.db_statement_timeout_seconds:
             raise ValueError("Lock timeout cannot exceed statement timeout")
-        if max(self.db_statement_timeout_seconds, self.heartbeat_seconds) + self.lease_safety_margin_seconds >= self.execution_lease_seconds:
-            raise ValueError("Statement and heartbeat bounds must leave a lease safety margin")
+        if (
+            max(self.db_statement_timeout_seconds, self.heartbeat_seconds)
+            + self.lease_safety_margin_seconds
+            >= self.execution_lease_seconds
+        ):
+            raise ValueError(
+                "Statement and heartbeat bounds must leave a lease safety margin"
+            )
         if self.admission_timeout_seconds > self.lifetime_seconds:
             raise ValueError("Admission timeout cannot exceed lifetime")
         if self.chunk_rows > self.max_aggregate_rows:
@@ -1651,6 +1665,7 @@ class ManagedBatchSettings(BaseModel):
         if self.max_member_expanded_bytes > self.max_total_expanded_bytes:
             raise ValueError("Member expanded limit cannot exceed total")
         return self
+
 
 class QueueSettings(BaseModel):
     """Admission-pressure controls for the single shared RQ queue.
@@ -1710,6 +1725,7 @@ class QueueSettings(BaseModel):
             "consumers": ("core/task_queue.py", "queue_exporter.py"),
         }),
     }
+
 
 class DataSettings(BaseModel):
     """Aggregate-read bounds for the dashboard response.
@@ -2190,7 +2206,7 @@ class Settings(BaseSettings):
         }),
     )
 
-# --- Rate Limiter ---
+    # --- Rate Limiter ---
     rate_limiter_fail_closed: bool = Field(
         default=True,
         alias="RATE_LIMITER_FAIL_CLOSED",
@@ -2334,7 +2350,10 @@ class Settings(BaseSettings):
         client would be told to retry into an expired batch. The shipped
         defaults satisfy this relation (``120 >= 3 * 30``).
         """
-        if self.queue.retry_after_seconds * 3 > self.managed_batch.admission_timeout_seconds:
+        if (
+            self.queue.retry_after_seconds * 3
+            > self.managed_batch.admission_timeout_seconds
+        ):
             raise ValueError(
                 "Queue retry interval must leave at least three retries inside "
                 "the managed admission window "
@@ -2369,7 +2388,8 @@ class Settings(BaseSettings):
         """
         if self.requires_production_guards:
             invalid_origins = [
-                origin for origin in self.cors_origins
+                origin
+                for origin in self.cors_origins
                 if origin in CorsOriginsPlaceholder.values()
             ]
             if invalid_origins:
@@ -2638,8 +2658,9 @@ class Settings(BaseSettings):
                 "Set a secure username for production use."
             )
 
-        if is_weak_credential(self.admin_password, WEAK_PASSWORDS) or \
-                is_placeholder_credential(self.admin_password):
+        if is_weak_credential(
+            self.admin_password, WEAK_PASSWORDS
+        ) or is_placeholder_credential(self.admin_password):
             logger.warning(
                 "Weak admin password detected: ADMIN_PASSWORD uses a known "
                 "weak/placeholder value. Set a secure password for production use."
@@ -2723,8 +2744,6 @@ class Settings(BaseSettings):
         """Alias for TEST_ADMIN_DATABASE_URL."""
         return self.TEST_ADMIN_DATABASE_URL
 
-
-
     @property
     def upload_temp_dir(self) -> str:
         """Alias for UPLOAD_TEMP_DIR."""
@@ -2740,7 +2759,6 @@ class Settings(BaseSettings):
         """Threshold in MB above which the loader builds the frame via scan_csv."""
         return self.upload.lazy_threshold_mb
 
-
     @property
     def max_file_size(self) -> int:
         """Return maximum file size in bytes."""
@@ -2755,8 +2773,6 @@ class Settings(BaseSettings):
     def log_file(self) -> str | None:
         """Alias for logging file."""
         return self.logging.log_file
-
-
 
 
 # Cached configuration instance

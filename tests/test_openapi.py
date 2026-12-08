@@ -478,9 +478,7 @@ class TestUploadStorageCapacityProblemContract:
     _FINALIZE_PATH = (
         "/api/v1/dashboards/{dashboard_id}/ingestion-batches/{batch_id}/finalize"
     )
-    _LOAD_PATH = (
-        "/api/v1/dashboards/{dashboard_id}/ingestion-batches/{batch_id}/load"
-    )
+    _LOAD_PATH = "/api/v1/dashboards/{dashboard_id}/ingestion-batches/{batch_id}/load"
 
     def _declared_503(self, path: str, method: str) -> dict[str, Any]:
         from mkobi.main import app
@@ -528,7 +526,6 @@ class TestUploadStorageCapacityProblemContract:
 
         enum = app.openapi()["components"]["schemas"]["ErrorCode"]["enum"]
         assert "UPLOAD_QUEUE_UNAVAILABLE" in enum
-
 
     def test_committed_openapi_document_is_current(self) -> None:
         """The committed artifact must match the live application."""
@@ -778,9 +775,11 @@ class TestDashboardEffectiveFilterProjectionOpenAPI:
         assert definition["properties"]["type"] == {
             "$ref": "#/components/schemas/EvaluableFilterType"
         }
-        assert set(
-            schema["components"]["schemas"]["EvaluableFilterType"]["enum"]
-        ) == {"select", "multiselect", "date"}
+        assert set(schema["components"]["schemas"]["EvaluableFilterType"]["enum"]) == {
+            "select",
+            "multiselect",
+            "date",
+        }
         # The inner fields are required-and-nullable so the generated client sees
         # ``string | null`` rather than an optional property.
         assert "name" in definition["required"]

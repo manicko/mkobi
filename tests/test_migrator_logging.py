@@ -20,8 +20,8 @@ import yaml
 
 from mkobi.core.logging_config import (
     MIGRATE_JSON_LOGGING_ENV,
-    MIGRATE_LOGGING_OPT_IN_ENV,
     MIGRATE_LOG_LEVEL_ENV,
+    MIGRATE_LOGGING_OPT_IN_ENV,
     MIGRATE_SERVICE_NAME,
 )
 

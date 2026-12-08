@@ -7,7 +7,6 @@ from sqlalchemy import Connection, pool, text
 from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 
 from alembic import context
-
 from mkobi.core.logging_config import (
     MIGRATE_LOGGING_OPT_IN_ENV,
     parse_env_flag,

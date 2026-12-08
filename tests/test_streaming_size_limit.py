@@ -1,20 +1,21 @@
 """Tests for cumulative file size check during streaming when file.size is None."""
+
 import tempfile
+import uuid
 from pathlib import Path
+from unittest.mock import patch
 
 import pytest
 from fastapi import status
 from httpx import AsyncClient
-from unittest.mock import patch
 
 from mkobi.config import get_config
-from mkobi.core.security import hash_password, create_access_token
+from mkobi.core.security import create_access_token, hash_password
 from mkobi.db.models.dashboard import Dashboard
 from mkobi.db.repositories.access_repo import AccessRepository
 from mkobi.db.repositories.dashboard_repo import DashboardRepository
 from mkobi.db.repositories.user_repo import UserRepository
 from mkobi.models.enums import DashboardPermission
-import uuid
 
 
 @pytest.fixture(autouse=True)
@@ -33,9 +34,7 @@ def per_user_upload_tree(tmp_path, monkeypatch):
         user_dir.mkdir(parents=True, exist_ok=True)
         return user_dir
 
-    monkeypatch.setattr(
-        "mkobi.api.routes.upload.get_user_temp_dir", _get_user_temp_dir
-    )
+    monkeypatch.setattr("mkobi.api.routes.upload.get_user_temp_dir", _get_user_temp_dir)
     monkeypatch.setattr(
         "mkobi.services.file_processing.get_user_temp_dir", _get_user_temp_dir
     )
@@ -271,7 +270,9 @@ class TestStreamingSizeLimit:
 
             # Verify temp files were cleaned up - no new files should remain
             temp_files = list(tmp_path.glob("*.csv*"))
-            assert len(temp_files) == 0, f"Lingering temp files after rejection: {temp_files}"
+            assert len(temp_files) == 0, (
+                f"Lingering temp files after rejection: {temp_files}"
+            )
         finally:
             csv_path.unlink(missing_ok=True)
 

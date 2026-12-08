@@ -467,8 +467,9 @@ class TestDetailedHealthCapacityObservation:
         monkeypatch,
     ) -> None:
         """A refusal by the request path is visible on the existing surface."""
-        import pytest
         from types import SimpleNamespace
+
+        import pytest
 
         from mkobi.utils import staging_capacity
         from mkobi.utils.exceptions import AppException

@@ -28,7 +28,7 @@ from mkobi.api.schemas.responses import (
     error_409,
 )
 from mkobi.config import get_config
-from mkobi.core.permissions import check_dashboard_access, DashboardPermissionError
+from mkobi.core.permissions import DashboardPermissionError, check_dashboard_access
 from mkobi.db.repositories.graph_repo import GraphRepository
 from mkobi.models.data import (
     AggregatedDataResponse,
@@ -95,7 +95,10 @@ async def get_aggregated_data_endpoint(
     db: AsyncSession = Depends(get_db_dependency),
     graph_repo: GraphRepository = Depends(get_graph_repository),
     dashboard_id: UUID = Query(..., description="Dashboard ID"),
-    graph_id: UUID | None = Query(default=None, description="Graph ID (optional, returns all dashboard graphs if absent)"),
+    graph_id: UUID | None = Query(
+        default=None,
+        description="Graph ID (optional, returns all dashboard graphs if absent)",
+    ),
     filters: str | None = Query(default=None, description="JSON string with filters"),
 ) -> AggregatedDataResponse:
     """Get aggregated data for dashboard.

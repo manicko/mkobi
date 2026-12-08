@@ -13,11 +13,10 @@ and bounded rows, honest per-chart entries at a spent budget, and the
 chart-count ceiling.
 """
 
-from contextlib import contextmanager
-from uuid import UUID, uuid4
-
 import asyncio
 import random
+from contextlib import contextmanager
+from uuid import UUID, uuid4
 
 import pytest
 from fastapi import status
@@ -371,7 +370,10 @@ class _SqlRecorder:
 
 def _ordered_ids(graph_ids: dict[str, UUID]) -> list[UUID]:
     """Graph ids in the response's deterministic order (uuid byte order)."""
-    return [graph_id for _name, graph_id in sorted(graph_ids.items(), key=lambda kv: kv[1].int)]
+    return [
+        graph_id
+        for _name, graph_id in sorted(graph_ids.items(), key=lambda kv: kv[1].int)
+    ]
 
 
 async def _create_dashboard(async_db_session, owner_id: UUID) -> UUID:
@@ -427,7 +429,9 @@ async def _write_rows(
 async def _graph_row_count(async_db_session, dashboard_id: UUID) -> int:
     return int(
         await async_db_session.scalar(
-            select(func.count()).select_from(Graph).where(Graph.dashboard_id == dashboard_id)
+            select(func.count())
+            .select_from(Graph)
+            .where(Graph.dashboard_id == dashboard_id)
         )
     )
 
@@ -437,7 +441,9 @@ async def _create_drifted_dashboard(
 ) -> tuple[UUID, list[UUID]]:
     """A dashboard holding ``ceiling + 1`` charts, inserted past the ceiling."""
     dashboard_id = await _create_dashboard(async_db_session, owner_id)
-    graph_ids = await _create_graphs_directly(async_db_session, dashboard_id, ceiling + 1)
+    graph_ids = await _create_graphs_directly(
+        async_db_session, dashboard_id, ceiling + 1
+    )
     return dashboard_id, graph_ids
 
 
@@ -485,7 +491,9 @@ class TestStatementCountIsFixed:
         assert 51 in metadata_reads[0][1], metadata_reads[0]
         page_statements = recorder.matching("row_number")
         assert len(page_statements) == 1, recorder.statements
-        assert " limit " not in f" {page_statements[0][0].lower()} ", page_statements[0][0]
+        assert " limit " not in f" {page_statements[0][0].lower()} ", page_statements[
+            0
+        ][0]
         # The window is computed once and materialised (PostgreSQL
         # ``AS MATERIALIZED``); the row bound stays ``row_number <= allocation``.
         assert "as materialized" in page_statements[0][0].lower(), page_statements[0][0]
@@ -599,12 +607,15 @@ class TestBudgetArithmetic:
 
         ordered = _ordered_ids(graph_ids)
         expected = {
-            str(graph_id): (1 if index < 2 else 0) for index, graph_id in enumerate(ordered)
+            str(graph_id): (1 if index < 2 else 0)
+            for index, graph_id in enumerate(ordered)
         }
         for response in (first, second):
             assert response.status_code == status.HTTP_200_OK
             body = response.json()
-            returned = {entry["graph_id"]: entry["returned_rows"] for entry in body["graphs"]}
+            returned = {
+                entry["graph_id"]: entry["returned_rows"] for entry in body["graphs"]
+            }
             assert returned == expected
         assert first.json()["graphs"] == second.json()["graphs"]
 
@@ -699,7 +710,9 @@ class TestBudgetArithmetic:
             dashboard_id, graph_ids = await _setup_dashboard_with_aggregates(
                 async_db_session,
                 test_user["id"],
-                rows_per_graph={f"case-{index}": count for index, count in enumerate(counts)},
+                rows_per_graph={
+                    f"case-{index}": count for index, count in enumerate(counts)
+                },
             )
             rows = await repo.get_dashboard_page(
                 dashboard_id,
@@ -746,10 +759,26 @@ class TestTruthfulMetadata:
                 async_db_session,
                 dashboard_id,
                 [
-                    {"graph_id": graph_ids["A"], "dims": {"category": "x"}, "metrics": {"revenue": 1}},
-                    {"graph_id": graph_ids["A"], "dims": {"category": "y"}, "metrics": {"revenue": 2}},
-                    {"graph_id": graph_ids["A"], "dims": {"category": "z"}, "metrics": {"revenue": 3}},
-                    {"graph_id": graph_ids["B"], "dims": {"category": "y"}, "metrics": {"revenue": 4}},
+                    {
+                        "graph_id": graph_ids["A"],
+                        "dims": {"category": "x"},
+                        "metrics": {"revenue": 1},
+                    },
+                    {
+                        "graph_id": graph_ids["A"],
+                        "dims": {"category": "y"},
+                        "metrics": {"revenue": 2},
+                    },
+                    {
+                        "graph_id": graph_ids["A"],
+                        "dims": {"category": "z"},
+                        "metrics": {"revenue": 3},
+                    },
+                    {
+                        "graph_id": graph_ids["B"],
+                        "dims": {"category": "y"},
+                        "metrics": {"revenue": 4},
+                    },
                 ],
             )
             response = await authenticated_client.get(
@@ -1033,7 +1062,10 @@ class TestChartCeilingDrift:
             # The single-chart recovery path is never ceiling-checked.
             recovered = await authenticated_client.get(
                 "/data/aggregated",
-                params={"dashboard_id": str(dashboard_id), "graph_id": str(graph_ids[0])},
+                params={
+                    "dashboard_id": str(dashboard_id),
+                    "graph_id": str(graph_ids[0]),
+                },
             )
             # Graph management stays usable.
             managed = await authenticated_client.get(f"/graphs/{graph_ids[0]}")

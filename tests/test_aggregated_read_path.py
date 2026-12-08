@@ -36,11 +36,11 @@ from mkobi.data.storage.manager import StorageManager
 from mkobi.db.models.dashboard import Dashboard
 from mkobi.db.repositories.access_repo import AccessRepository
 from mkobi.db.repositories.dashboard_repo import DashboardRepository
+from mkobi.db.repositories.graph_repo import GraphRepository
 from mkobi.models.enums import DashboardPermission
+from mkobi.models.graph import GraphCreate, GraphRead, GraphUpdate
 from mkobi.services.dashboard_service import DashboardService
 from mkobi.services.graph_service import GraphService
-from mkobi.db.repositories.graph_repo import GraphRepository
-from mkobi.models.graph import GraphCreate, GraphRead, GraphUpdate
 from mkobi.utils.exceptions import AppException
 
 
@@ -339,7 +339,6 @@ async def _setup_dashboard_with_layout_precedence_graphs(
     return dashboard.id, graph_ids
 
 
-
 # Graph A's stored layout, written out by hand rather than derived from
 # ``ChartLayoutConfig.__annotations__`` or a source constant. The literal is the
 # pin: a derivation would drift silently with the source it guards.
@@ -584,8 +583,7 @@ class TestAggregateReadStatementCount:
         # Pinned budget: the projection and the intended read, nothing else.
         # The pre-fix count was 14; a ceiling of 2 admits exactly this pair.
         assert len(counter.statements) <= 2, (
-            f"aggregate read issued {len(counter.statements)} statements, "
-            f"target is 2"
+            f"aggregate read issued {len(counter.statements)} statements, target is 2"
         )
 
     async def test_read_all_graphs_does_not_cascade(
@@ -632,7 +630,6 @@ class TestAggregateReadStatementCount:
         ):
             assert counter.count_matching(f"FROM {table}") == 0
         assert len(counter.statements) <= 2
-
 
     async def test_unfiltered_admissibility_adds_no_readiness_statement(
         self, async_db_session, test_user: dict
@@ -805,9 +802,7 @@ class TestAggregateReadStatementCount:
         _assert_dimension_presence_probe(
             _normalize(
                 next(
-                    s
-                    for s in counter.statements
-                    if "from aggregated_data" in s.lower()
+                    s for s in counter.statements if "from aggregated_data" in s.lower()
                 )
             )
         )
@@ -858,9 +853,7 @@ class TestAggregateReadStatementCount:
         _assert_dimension_presence_probe(
             _normalize(
                 next(
-                    s
-                    for s in counter.statements
-                    if "from aggregated_data" in s.lower()
+                    s for s in counter.statements if "from aggregated_data" in s.lower()
                 )
             )
         )
@@ -975,12 +968,14 @@ class TestSharedConfigProjection:
 
         null_config_id = uuid4()
         missing_id = uuid4()
-        async_db_session.add(Dashboard(
-            id=null_config_id,
-            name=f"null-config-{null_config_id.hex[:8]}",
-            config=None,
-            created_by=test_user["id"],
-        ))
+        async_db_session.add(
+            Dashboard(
+                id=null_config_id,
+                name=f"null-config-{null_config_id.hex[:8]}",
+                config=None,
+                created_by=test_user["id"],
+            )
+        )
         await async_db_session.flush()
 
         service = DataService(
@@ -997,9 +992,7 @@ class TestSharedConfigProjection:
                     returned = await call(dashboard_id, async_db_session)
                 assert returned is None
                 assert len(counter.statements) == 1, counter.statements
-                _assert_compatibility_projection(
-                    _normalize(counter.statements[0])
-                )
+                _assert_compatibility_projection(_normalize(counter.statements[0]))
 
 
 class TestAggregateResponseShape:
@@ -1030,8 +1023,17 @@ class TestAggregateResponseShape:
         assert len(body["graphs"]) == 1
         graph = body["graphs"][0]
         assert set(graph.keys()) == {
-            "graph_id", "type", "name", "data", "metrics", "dimensions",
-            "returned_rows", "total_rows", "rows_truncated", "layout", "config",
+            "graph_id",
+            "type",
+            "name",
+            "data",
+            "metrics",
+            "dimensions",
+            "returned_rows",
+            "total_rows",
+            "rows_truncated",
+            "layout",
+            "config",
         }
         assert graph["graph_id"] == str(graph_id)
         assert graph["type"] == "bar"
@@ -1335,13 +1337,16 @@ class TestServedRowKeys:
             graph_repo=GraphRepository(),
         )
 
-        records, total_rows, metric_keys, dimension_keys = (
-            await service.get_bounded_aggregated_data(
-                dashboard_id=dashboard_id,
-                graph_id=graph_id,
-                db=async_db_session,
-                max_rows=10,
-            )
+        (
+            records,
+            total_rows,
+            metric_keys,
+            dimension_keys,
+        ) = await service.get_bounded_aggregated_data(
+            dashboard_id=dashboard_id,
+            graph_id=graph_id,
+            db=async_db_session,
+            max_rows=10,
         )
 
         assert total_rows == 3
@@ -1437,10 +1442,12 @@ class TestServedGraphLayout:
         self, authenticated_client: AsyncClient, async_db_session, test_user: dict
     ) -> None:
         """The single-graph branch serves graph A's stored layout as stored."""
-        dashboard_id, graph_a_id, _graph_b_id = (
-            await _setup_dashboard_with_two_layout_graphs(
-                async_db_session, test_user["id"]
-            )
+        (
+            dashboard_id,
+            graph_a_id,
+            _graph_b_id,
+        ) = await _setup_dashboard_with_two_layout_graphs(
+            async_db_session, test_user["id"]
         )
 
         response = await authenticated_client.get(
@@ -1458,10 +1465,12 @@ class TestServedGraphLayout:
         self, authenticated_client: AsyncClient, async_db_session, test_user: dict
     ) -> None:
         """The all-graphs branch serves A's layout and B's ``None``."""
-        dashboard_id, graph_a_id, graph_b_id = (
-            await _setup_dashboard_with_two_layout_graphs(
-                async_db_session, test_user["id"]
-            )
+        (
+            dashboard_id,
+            graph_a_id,
+            graph_b_id,
+        ) = await _setup_dashboard_with_two_layout_graphs(
+            async_db_session, test_user["id"]
         )
 
         response = await authenticated_client.get(
@@ -1483,10 +1492,12 @@ class TestServedGraphLayout:
         ``R2``): graph B stores only config-level axes and no title/showlegend,
         so the projection has nothing to lift and stays ``None``.
         """
-        dashboard_id, _graph_a_id, graph_b_id = (
-            await _setup_dashboard_with_two_layout_graphs(
-                async_db_session, test_user["id"]
-            )
+        (
+            dashboard_id,
+            _graph_a_id,
+            graph_b_id,
+        ) = await _setup_dashboard_with_two_layout_graphs(
+            async_db_session, test_user["id"]
         )
 
         response = await authenticated_client.get(
@@ -1736,9 +1747,10 @@ class TestAggregateGraphScoping:
         )
         assert outsider is not None
         await async_db_session.flush()
-        token = create_access_token(
-            {"user_id": str(outsider.id), "email": outsider.email}
-        )
+        token = create_access_token({
+            "user_id": str(outsider.id),
+            "email": outsider.email,
+        })
 
         # The outsider has no grant on B and asks for B's graph on B's endpoint.
         # The response must be a refusal, and must not be GRAPH_NOT_FOUND: the
@@ -1816,9 +1828,7 @@ class TestDashboardMetadataReads:
             .values(layout_id=layout.id)
         )
         await async_db_session.commit()
-        return dashboard_id, DashboardService(
-            DashboardRepository(), AccessRepository()
-        )
+        return dashboard_id, DashboardService(DashboardRepository(), AccessRepository())
 
     @staticmethod
     def _assert_metadata_only(
@@ -1949,10 +1959,7 @@ class TestDashboardMetadataReads:
         # the missing-dimension state and never a silent "ready".
         definition = detail.effective_filters.definitions[0]
         assert definition.availability is FilterAvailability.UNAVAILABLE
-        assert (
-            definition.unavailable_reason
-            is FilterUnavailableReason.DIMENSION_ABSENT
-        )
+        assert definition.unavailable_reason is FilterUnavailableReason.DIMENSION_ABSENT
 
         statements = [_normalize(statement) for statement in counter.statements]
         binding = [s for s in statements if " from filters " in f" {s.lower()} "]
@@ -2286,7 +2293,9 @@ class TestGraphMetadataReads:
             with _StatementCounter(connection) as counter:
                 result = await read()
             assert result is not None
-            assert counter.count_matching("from aggregated_data") == 0, counter.statements
+            assert counter.count_matching("from aggregated_data") == 0, (
+                counter.statements
+            )
             assert counter.count_matching("from dashboards") == 0, counter.statements
             loaded = result if isinstance(result, list) else [result]
             # ``get_all`` is not scoped to this fixture: other committed rows in
@@ -2342,8 +2351,12 @@ class TestGraphMetadataReads:
         asserted to be the plain graph row -- the refused ``dashboard`` hop is
         absent from it.
         """
-        dashboard_id, graph_a_id, graph_b_id = (
-            await _setup_dashboard_with_two_layout_graphs(async_db_session, test_user["id"])
+        (
+            dashboard_id,
+            graph_a_id,
+            graph_b_id,
+        ) = await _setup_dashboard_with_two_layout_graphs(
+            async_db_session, test_user["id"]
         )
         assert await self._count_rows(async_db_session, graph_a_id) == 2
         assert await self._count_rows(async_db_session, graph_b_id) == 2
@@ -2363,9 +2376,12 @@ class TestGraphMetadataReads:
         # The owned rows are gone with the graph; the sibling's are untouched.
         assert await self._count_rows(async_db_session, graph_a_id) == 0
         assert await self._count_rows(async_db_session, graph_b_id) == 2
-        assert await async_db_session.scalar(
-            select(Dashboard.id).where(Dashboard.id == dashboard_id)
-        ) == dashboard_id
+        assert (
+            await async_db_session.scalar(
+                select(Dashboard.id).where(Dashboard.id == dashboard_id)
+            )
+            == dashboard_id
+        )
 
     async def test_both_route_branches_issue_no_aggregate_relationship_read(
         self, authenticated_client: AsyncClient, async_db_session, test_user: dict
@@ -2395,7 +2411,8 @@ class TestGraphMetadataReads:
         # none (its rows are bounded by ROW_NUMBER, not a variable LIMIT).
         assert counter.count_matching("limit") == 1, counter.statements
         page_statements = [
-            statement for statement in counter.statements
+            statement
+            for statement in counter.statements
             if "row_number" in statement.lower()
         ]
         assert len(page_statements) == 1, counter.statements
@@ -2450,10 +2467,12 @@ class TestGraphCreationMetadataReads:
         second statement this used to emit was the post-flush ``refresh``, so
         the count of exactly one statement is the gate.
         """
-        dashboard_id, _graph_a, _graph_b = (
-            await _setup_dashboard_with_two_layout_graphs(
-                async_db_session, test_user["id"]
-            )
+        (
+            dashboard_id,
+            _graph_a,
+            _graph_b,
+        ) = await _setup_dashboard_with_two_layout_graphs(
+            async_db_session, test_user["id"]
         )
         async_db_session.expunge_all()
         supplied = uuid4()
@@ -2493,7 +2512,9 @@ class TestGraphCreationMetadataReads:
         # The commit must not expire-and-reload the row either.
         with _StatementCounter(connection) as commit_counter:
             await async_db_session.commit()
-        assert commit_counter.count_matching("from graphs") == 0, commit_counter.statements
+        assert commit_counter.count_matching("from graphs") == 0, (
+            commit_counter.statements
+        )
         assert created.created_at is not None
 
     async def test_public_create_path_reads_no_aggregate_rows(
@@ -2505,10 +2526,12 @@ class TestGraphCreationMetadataReads:
         refusal inspects ``config`` -- but as metadata only: no relationship
         select, no ``aggregated_data`` statement, no ``IN (…)`` row read.
         """
-        dashboard_id, _graph_a, _graph_b = (
-            await _setup_dashboard_with_two_layout_graphs(
-                async_db_session, test_user["id"]
-            )
+        (
+            dashboard_id,
+            _graph_a,
+            _graph_b,
+        ) = await _setup_dashboard_with_two_layout_graphs(
+            async_db_session, test_user["id"]
         )
         async_db_session.expunge_all()
 
@@ -2544,7 +2567,9 @@ class TestGraphCreationMetadataReads:
         # relationship select riding along.
         assert counter.count_matching("from dashboards") == 1, statements
         guard_read = next(
-            statement for statement in statements if " from dashboards" in statement.lower()
+            statement
+            for statement in statements
+            if " from dashboards" in statement.lower()
         )
         assert " JOIN " not in guard_read, guard_read
         assert "processing_logs" not in guard_read.lower(), guard_read
@@ -2588,25 +2613,25 @@ class TestGraphCreationMetadataReads:
         original_create = service.graph_repo.create
         try:
             async with async_session_maker() as db:
-                first = await service.apply("theiss", DashboardPackageApplyRequest(), db)
+                first = await service.apply(
+                    "theiss", DashboardPackageApplyRequest(), db
+                )
                 await db.commit()
             dashboard_id = first.dashboard_id
             graph_ids = list(first.binding.runtime_ids.graphs.values())
 
             # Retained volume on the live instance, as an import leaves it.
             async with async_session_maker() as db:
-                db.add_all(
-                    [
-                        AggregatedData(
-                            dashboard_id=dashboard_id,
-                            graph_id=graph_id,
-                            dims={"category": f"seam-{index}"},
-                            metrics={"value": index},
-                        )
-                        for graph_id in graph_ids
-                        for index in range(2)
-                    ]
-                )
+                db.add_all([
+                    AggregatedData(
+                        dashboard_id=dashboard_id,
+                        graph_id=graph_id,
+                        dims={"category": f"seam-{index}"},
+                        metrics={"value": index},
+                    )
+                    for graph_id in graph_ids
+                    for index in range(2)
+                ])
                 await db.commit()
 
             async with async_session_maker() as db:
@@ -2917,25 +2942,25 @@ class TestDashboardUpdateMetadataReads:
         original_update = service.dashboard_repo.update
         try:
             async with async_session_maker() as db:
-                first = await service.apply("theiss", DashboardPackageApplyRequest(), db)
+                first = await service.apply(
+                    "theiss", DashboardPackageApplyRequest(), db
+                )
                 await db.commit()
             dashboard_id = first.dashboard_id
             graph_ids = list(first.binding.runtime_ids.graphs.values())
 
             # Retained volume on the live instance, as an import leaves it.
             async with async_session_maker() as db:
-                db.add_all(
-                    [
-                        AggregatedData(
-                            dashboard_id=dashboard_id,
-                            graph_id=graph_id,
-                            dims={"category": f"seam-{index}"},
-                            metrics={"value": index},
-                        )
-                        for graph_id in graph_ids
-                        for index in range(4)
-                    ]
-                )
+                db.add_all([
+                    AggregatedData(
+                        dashboard_id=dashboard_id,
+                        graph_id=graph_id,
+                        dims={"category": f"seam-{index}"},
+                        metrics={"value": index},
+                    )
+                    for graph_id in graph_ids
+                    for index in range(4)
+                ])
                 await db.commit()
 
             async with async_session_maker() as db:
@@ -2990,7 +3015,9 @@ class TestDashboardUpdateMetadataReads:
                 "from registration_requests",
             ):
                 assert not [s for s in statements if fragment in s.lower()], statements
-            assert [s for s in statements if s.startswith("UPDATE dashboards")], statements
+            assert [s for s in statements if s.startswith("UPDATE dashboards")], (
+                statements
+            )
             assert (
                 len([s for s in statements if s.startswith("SELECT dashboards")]) == 2
             ), statements
@@ -3264,7 +3291,9 @@ class TestSiblingMetadataRelationshipRefusals:
                     loaded_types.add(type(instance).__name__)
 
                 event.listen(
-                    identity_session.sync_session, "loaded_as_persistent", _record_loaded
+                    identity_session.sync_session,
+                    "loaded_as_persistent",
+                    _record_loaded,
                 )
                 try:
                     with _StatementCounter(connection) as gate_counter:
@@ -3278,8 +3307,8 @@ class TestSiblingMetadataRelationshipRefusals:
                         _record_loaded,
                     )
 
-        app.dependency_overrides[get_identity_session_factory] = (
-            lambda: instrumented_identity_session
+        app.dependency_overrides[get_identity_session_factory] = lambda: (
+            instrumented_identity_session
         )
 
         request_connection = (await async_db_session.connection()).sync_connection
@@ -3307,7 +3336,9 @@ class TestSiblingMetadataRelationshipRefusals:
             f"request={request_identity} gate={gate_identity}"
         )
 
-        normalized_gate = [_normalize(statement) for statement in gate_counter.statements]
+        normalized_gate = [
+            _normalize(statement) for statement in gate_counter.statements
+        ]
         identity_sql = next(
             statement
             for statement in normalized_gate
@@ -3391,10 +3422,10 @@ class TestSiblingMetadataRelationshipRefusals:
             with _StatementCounter(connection) as counter:
                 result = await read()
             self._assert_no_aggregate_statements(counter)
-            assert "Dashboard" not in self._loaded_types(
-                async_db_session
-            ), (name, counter.statements)
+            assert "Dashboard" not in self._loaded_types(async_db_session), (
+                name,
+                counter.statements,
+            )
             entries = result if isinstance(result, list) else [result]
             target = next(entry for entry in entries if entry.id == ids["log_id"])
             assert target.dashboard_name == dashboard_name, (name, counter.statements)
-

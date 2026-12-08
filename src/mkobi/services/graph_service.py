@@ -12,13 +12,11 @@ from uuid import UUID
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from mkobi.config import get_config
+from mkobi.db.models import graphs as graph_model
 from mkobi.interfaces.repository_interfaces import IGraphRepository
 from mkobi.interfaces.service_interfaces import IGraphService
-from mkobi.models.graph import GraphCreate, GraphRead, GraphUpdate
 from mkobi.models.enums import DashboardPermission, ErrorCode, GraphType
-from mkobi.db.models import graphs as graph_model
-
-
+from mkobi.models.graph import GraphCreate, GraphRead, GraphUpdate
 from mkobi.services.managed_dashboard_guard import ManagedDashboardGuard
 from mkobi.utils.exceptions import AppException
 
@@ -32,7 +30,9 @@ class GraphService(IGraphService):
     for data access.
     """
 
-    def __init__(self, graph_repo: IGraphRepository, guard: ManagedDashboardGuard | None = None) -> None:
+    def __init__(
+        self, graph_repo: IGraphRepository, guard: ManagedDashboardGuard | None = None
+    ) -> None:
         """Initialize service with injected repository.
 
         Args:
@@ -41,12 +41,11 @@ class GraphService(IGraphService):
         self.guard = guard or ManagedDashboardGuard()
 
         self.graph_repo = graph_repo
-        logger.info(
-            "GraphService initialized with injected repository"
-        )
+        logger.info("GraphService initialized with injected repository")
 
     async def _to_read_model(
-        self, graph_obj: graph_model.Graph,
+        self,
+        graph_obj: graph_model.Graph,
     ) -> GraphRead:
         """Convert DB object to Pydantic model.
 
@@ -79,9 +78,7 @@ class GraphService(IGraphService):
                 f"Allowed values: {', '.join([e.value for e in GraphType])}"
             ) from e
 
-    async def create(
-        self, data: GraphCreate, db: AsyncSession
-    ) -> GraphRead:
+    async def create(self, data: GraphCreate, db: AsyncSession) -> GraphRead:
         """Create new graph, refusing a dashboard already at its chart ceiling.
 
         The ceiling is enforced here rather than at either public route: both
@@ -145,9 +142,7 @@ class GraphService(IGraphService):
         logger.info("Graph created: id=%s, name=%s", graph_obj.id, graph_obj.name)
         return await self._to_read_model(graph_obj)
 
-    async def get(
-        self, graph_id: UUID, db: AsyncSession
-    ) -> GraphRead | None:
+    async def get(self, graph_id: UUID, db: AsyncSession) -> GraphRead | None:
         """Get graph by ID.
 
         Args:
@@ -180,7 +175,9 @@ class GraphService(IGraphService):
         """
         existing = await self.graph_repo.get(graph_id, db)
         if existing is not None:
-            await self.guard.mutation(existing.dashboard_id, db, DashboardPermission.EDIT)
+            await self.guard.mutation(
+                existing.dashboard_id, db, DashboardPermission.EDIT
+            )
             await db.refresh(existing)
         logger.info("Updating graph: id=%s", graph_id)
 
@@ -216,7 +213,9 @@ class GraphService(IGraphService):
         """
         existing = await self.graph_repo.get(graph_id, db)
         if existing is not None:
-            await self.guard.mutation(existing.dashboard_id, db, DashboardPermission.EDIT)
+            await self.guard.mutation(
+                existing.dashboard_id, db, DashboardPermission.EDIT
+            )
             await db.refresh(existing)
         logger.info("Deleting graph: id=%s", graph_id)
 
@@ -229,8 +228,11 @@ class GraphService(IGraphService):
         return result
 
     async def list_by_dashboard(
-        self, dashboard_id: UUID, db: AsyncSession,
-        limit: int | None = None, skip: int = 0,
+        self,
+        dashboard_id: UUID,
+        db: AsyncSession,
+        limit: int | None = None,
+        skip: int = 0,
     ) -> list[GraphRead]:
         """Get graphs by dashboard ID, optionally bounded.
 
@@ -251,17 +253,20 @@ class GraphService(IGraphService):
         return [await self._to_read_model(obj) for obj in graph_objs]
 
     async def get_graphs_by_dashboard(
-        self, dashboard_id: UUID, db: AsyncSession,
-        limit: int | None = None, skip: int = 0,
+        self,
+        dashboard_id: UUID,
+        db: AsyncSession,
+        limit: int | None = None,
+        skip: int = 0,
     ) -> list[GraphRead]:
         """Get graphs by dashboard ID (IGraphService interface method)."""
-        return await self.list_by_dashboard(
-            dashboard_id, db=db, limit=limit, skip=skip
-        )
+        return await self.list_by_dashboard(dashboard_id, db=db, limit=limit, skip=skip)
 
     async def get_all_graphs(
-        self, db: AsyncSession,
-        limit: int | None = None, skip: int = 0,
+        self,
+        db: AsyncSession,
+        limit: int | None = None,
+        skip: int = 0,
     ) -> list[GraphRead]:
         """Get all graphs (IGraphService interface method)."""
         logger.info("Getting all graphs")
@@ -269,8 +274,11 @@ class GraphService(IGraphService):
         return [await self._to_read_model(obj) for obj in graph_objs]
 
     async def get_graphs_by_dashboard_ids(
-        self, dashboard_ids: list[UUID], db: AsyncSession,
-        limit: int | None = None, skip: int = 0,
+        self,
+        dashboard_ids: list[UUID],
+        db: AsyncSession,
+        limit: int | None = None,
+        skip: int = 0,
     ) -> list[GraphRead]:
         """Get graphs for a set of dashboards (IGraphService interface method)."""
         logger.info("Getting graphs for dashboard_ids: count=%d", len(dashboard_ids))
@@ -349,8 +357,6 @@ class GraphService(IGraphService):
         )
         return await self.update(graph_id, data, db=db)
 
-    async def delete_graph(
-        self, graph_id: UUID, db: AsyncSession
-    ) -> bool:
+    async def delete_graph(self, graph_id: UUID, db: AsyncSession) -> bool:
         """Delete graph (IGraphService interface method)."""
         return await self.delete(graph_id, db=db)

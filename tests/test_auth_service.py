@@ -10,7 +10,6 @@ from uuid import UUID, uuid4
 import pytest
 from sqlalchemy import delete, func, select
 from sqlalchemy.exc import IntegrityError
-
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from mkobi.core.security import hash_password
@@ -69,17 +68,19 @@ class TestAuthService:
         )
 
         result = await auth_service.register_user(
-                email="test@example.com",
-                password="TestPass123!",
-                db=mock_db,
-                role="viewer",
-            )
+            email="test@example.com",
+            password="TestPass123!",
+            db=mock_db,
+            role="viewer",
+        )
 
         assert isinstance(result, UserRead)
         assert result.email == "test@example.com"
         mock_user_repo.create.assert_called_once()
 
-    async def test_register_user_admin_role(self, auth_service, mock_user_repo, mock_db):
+    async def test_register_user_admin_role(
+        self, auth_service, mock_user_repo, mock_db
+    ):
         """Test registration with admin role."""
         mock_user_repo.create.return_value = MagicMock(
             id=uuid4(),
@@ -118,7 +119,9 @@ class TestAuthService:
                 role="invalid_role",
             )
 
-    async def test_register_user_duplicate_email(self, auth_service, mock_user_repo, mock_db):
+    async def test_register_user_duplicate_email(
+        self, auth_service, mock_user_repo, mock_db
+    ):
         """Test registration fails when email already exists."""
         mock_user_repo.get_by_email.return_value = MagicMock(
             id=uuid4(), email="existing@example.com"
@@ -132,7 +135,9 @@ class TestAuthService:
                 role="viewer",
             )
 
-    async def test_register_user_empty_password(self, auth_service, mock_user_repo, mock_db):
+    async def test_register_user_empty_password(
+        self, auth_service, mock_user_repo, mock_db
+    ):
         """Test registration rejects empty password.
 
         Password validation requires non-empty passwords with digits and letters.
@@ -162,7 +167,9 @@ class TestAuthService:
         mock_user.created_at = datetime.now()
         mock_user_repo.get_by_email_with_hash.return_value = mock_user
 
-        result = await auth_service.login_user("test@example.com", test_password, mock_db)
+        result = await auth_service.login_user(
+            "test@example.com", test_password, mock_db
+        )
 
         assert result is not None
         assert "access_token" in result
@@ -172,13 +179,17 @@ class TestAuthService:
         assert hasattr(result["user"], "display_name")
         assert result["user"].display_name == "test"
 
-    async def test_login_user_wrong_password(self, auth_service, mock_user_repo, mock_db):
+    async def test_login_user_wrong_password(
+        self, auth_service, mock_user_repo, mock_db
+    ):
         """Test login with wrong password returns None."""
         mock_user = MagicMock()
         mock_user.password_hash = hash_password("CorrectPassword")
         mock_user_repo.get_by_email_with_hash.return_value = mock_user
 
-        result = await auth_service.login_user("test@example.com", "WrongPassword", db=mock_db)
+        result = await auth_service.login_user(
+            "test@example.com", "WrongPassword", db=mock_db
+        )
 
         assert result is None
 
@@ -186,7 +197,9 @@ class TestAuthService:
         """Test login with non-existent email returns None."""
         mock_user_repo.get_by_email_with_hash.return_value = None
 
-        result = await auth_service.login_user("nonexistent@example.com", "AnyPassword", db=mock_db)
+        result = await auth_service.login_user(
+            "nonexistent@example.com", "AnyPassword", db=mock_db
+        )
 
         assert result is None
 
@@ -223,7 +236,9 @@ class TestAuthService:
         for _ in range(3):
             mock_user_repo.get_by_email_with_hash.return_value = None
             start = time.perf_counter()
-            await auth_service.login_user("nobody@example.com", "SomePassword123!", db=mock_db)
+            await auth_service.login_user(
+                "nobody@example.com", "SomePassword123!", db=mock_db
+            )
             miss_times.append(time.perf_counter() - start)
 
         real_user = MagicMock()
@@ -232,7 +247,9 @@ class TestAuthService:
         for _ in range(3):
             mock_user_repo.get_by_email_with_hash.return_value = real_user
             start = time.perf_counter()
-            await auth_service.login_user("real@example.com", "WrongPassword123!", db=mock_db)
+            await auth_service.login_user(
+                "real@example.com", "WrongPassword123!", db=mock_db
+            )
             real_times.append(time.perf_counter() - start)
 
         miss_median = sorted(miss_times)[len(miss_times) // 2]
@@ -240,7 +257,9 @@ class TestAuthService:
         # Generous bound: the miss path must not be an order of magnitude faster.
         assert miss_median >= 0.1 * real_median
 
-    async def test_login_user_empty_password(self, auth_service, mock_user_repo, mock_db):
+    async def test_login_user_empty_password(
+        self, auth_service, mock_user_repo, mock_db
+    ):
         """Test login with empty password."""
         mock_user = MagicMock()
         mock_user.password_hash = hash_password("ActualPassword")
@@ -287,7 +306,9 @@ class TestAuthService:
         assert isinstance(result, UserRead)
         assert result.id == expected_user.id
 
-    async def test_get_user_by_id_not_found(self, auth_service, mock_user_repo, mock_db):
+    async def test_get_user_by_id_not_found(
+        self, auth_service, mock_user_repo, mock_db
+    ):
         """Test getting user by ID when user doesn't exist."""
         mock_user_repo.get.return_value = None
 
@@ -300,7 +321,9 @@ class TestAuthService:
     async def test_create_user_success(self, auth_service, mock_user_repo, mock_db):
         """Test admin creates user successfully."""
         mock_user_repo.create.return_value = MagicMock(
-            id=uuid4(), email="new@example.com", role=UserRole.VIEWER,
+            id=uuid4(),
+            email="new@example.com",
+            role=UserRole.VIEWER,
             is_active=True,
             password_hash=hash_password("ValidPass123"),
         )
@@ -317,14 +340,18 @@ class TestAuthService:
 
     # --- register_request tests ---
 
-    async def test_register_request_success(self, auth_service, mock_reg_request_repo, mock_db):
+    async def test_register_request_success(
+        self, auth_service, mock_reg_request_repo, mock_db
+    ):
         """Test successful registration request."""
         mock_reg_request_repo.get_by_email.return_value = None
         mock_reg_request_repo.create.return_value = MagicMock(
             id=uuid4(), email="request@example.com", status=MagicMock(value="pending")
         )
 
-        result = await auth_service.register_request("request@example.com", db=mock_db, ip="127.0.0.1")
+        result = await auth_service.register_request(
+            "request@example.com", db=mock_db, ip="127.0.0.1"
+        )
 
         assert "id" in result
         assert result["email"] == "request@example.com"
@@ -332,34 +359,48 @@ class TestAuthService:
     async def test_register_request_invalid_email(self, auth_service, mock_db):
         """Test registration request rejects invalid email."""
         with pytest.raises(ValueError, match="Invalid email format"):
-            await auth_service.register_request("invalid-email", db=mock_db, ip="127.0.0.1")
+            await auth_service.register_request(
+                "invalid-email", db=mock_db, ip="127.0.0.1"
+            )
 
-    async def test_register_request_duplicate(self, auth_service, mock_reg_request_repo, mock_db):
+    async def test_register_request_duplicate(
+        self, auth_service, mock_reg_request_repo, mock_db
+    ):
         """Test registration request fails for duplicate email (PENDING status)."""
         mock_request = MagicMock()
         mock_request.status = RegistrationStatus.PENDING
         mock_reg_request_repo.get_by_email.return_value = mock_request
 
         with pytest.raises(ValueError, match="Unable to process registration request"):
-            await auth_service.register_request("duplicate@example.com", db=mock_db, ip="127.0.0.1")
+            await auth_service.register_request(
+                "duplicate@example.com", db=mock_db, ip="127.0.0.1"
+            )
 
-    async def test_register_request_duplicate_rejected(self, auth_service, mock_reg_request_repo, mock_db):
+    async def test_register_request_duplicate_rejected(
+        self, auth_service, mock_reg_request_repo, mock_db
+    ):
         """Test registration request fails with rejected status message."""
         mock_request = MagicMock()
         mock_request.status = RegistrationStatus.REJECTED
         mock_reg_request_repo.get_by_email.return_value = mock_request
 
         with pytest.raises(ValueError, match="Unable to process registration request"):
-            await auth_service.register_request("rejected@example.com", db=mock_db, ip="127.0.0.1")
+            await auth_service.register_request(
+                "rejected@example.com", db=mock_db, ip="127.0.0.1"
+            )
 
-    async def test_register_request_duplicate_approved(self, auth_service, mock_reg_request_repo, mock_db):
+    async def test_register_request_duplicate_approved(
+        self, auth_service, mock_reg_request_repo, mock_db
+    ):
         """Test registration request fails with approved status message."""
         mock_request = MagicMock()
         mock_request.status = RegistrationStatus.APPROVED
         mock_reg_request_repo.get_by_email.return_value = mock_request
 
         with pytest.raises(ValueError, match="Unable to process registration request"):
-            await auth_service.register_request("approved@example.com", db=mock_db, ip="127.0.0.1")
+            await auth_service.register_request(
+                "approved@example.com", db=mock_db, ip="127.0.0.1"
+            )
 
     async def test_register_request_blocked_domain(
         self, auth_service, mock_reg_request_repo, mock_db
@@ -367,14 +408,16 @@ class TestAuthService:
         """Test registration request rejects blocked email domains."""
         mock_reg_request_repo.get_by_email.return_value = None
 
-        with pytest.raises(
-            ValueError, match="Unable to process registration request"
-        ):
-            await auth_service.register_request("user@tempmail.com", db=mock_db, ip="127.0.0.1")
+        with pytest.raises(ValueError, match="Unable to process registration request"):
+            await auth_service.register_request(
+                "user@tempmail.com", db=mock_db, ip="127.0.0.1"
+            )
 
     # --- reset_password_admin tests ---
 
-    async def test_reset_password_admin_success(self, auth_service, mock_user_repo, mock_db):
+    async def test_reset_password_admin_success(
+        self, auth_service, mock_user_repo, mock_db
+    ):
         """Test successful admin password reset."""
         target_user_id = uuid4()
         admin_user_id = uuid4()
@@ -407,7 +450,9 @@ class TestAuthService:
 
         mock_db.commit.assert_called_once()
 
-    async def test_reset_password_admin_db_commit_called(self, auth_service, mock_user_repo, mock_db):
+    async def test_reset_password_admin_db_commit_called(
+        self, auth_service, mock_user_repo, mock_db
+    ):
         """Test db.commit() is called during reset."""
         target_user_id = uuid4()
         admin_user_id = uuid4()
@@ -424,7 +469,9 @@ class TestAuthService:
 
         mock_db.commit.assert_called_once()
 
-    async def test_reset_password_admin_update_params(self, auth_service, mock_user_repo, mock_db):
+    async def test_reset_password_admin_update_params(
+        self, auth_service, mock_user_repo, mock_db
+    ):
         """Test user_repo.update called with correct parameters."""
         target_user_id = uuid4()
         admin_user_id = uuid4()
@@ -456,7 +503,9 @@ class TestAuthService:
         mock_temp_password_store = AsyncMock(spec=TempPasswordStore)
         mock_temp_password_store.store.return_value = True
         auth_service = AuthService(
-            mock_user_repo, mock_reg_request_repo, temp_password_store=mock_temp_password_store
+            mock_user_repo,
+            mock_reg_request_repo,
+            temp_password_store=mock_temp_password_store,
         )
 
         target_user_id = uuid4()
@@ -479,7 +528,9 @@ class TestAuthService:
         call_args = mock_temp_password_store.store.call_args
         assert call_args[0][0] == result["retrieval_token"]  # token passed as first arg
 
-    async def test_reset_password_admin_self_guard(self, auth_service, mock_user_repo, mock_db):
+    async def test_reset_password_admin_self_guard(
+        self, auth_service, mock_user_repo, mock_db
+    ):
         """Test self-reset guard raises ValueError."""
         same_id = uuid4()
 
@@ -490,7 +541,9 @@ class TestAuthService:
                 db=mock_db,
             )
 
-    async def test_reset_password_admin_user_not_found(self, auth_service, mock_user_repo, mock_db):
+    async def test_reset_password_admin_user_not_found(
+        self, auth_service, mock_user_repo, mock_db
+    ):
         """Test returns None for non-existent user."""
         mock_user_repo.get_with_hash = AsyncMock(return_value=None)
 
@@ -527,10 +580,7 @@ class TestAuthService:
 
     async def test_generate_temp_password_different_each_time(self, auth_service):
         """Test multiple invocations produce different passwords."""
-        passwords = [
-            auth_service._generate_temp_password()
-            for _ in range(100)
-        ]
+        passwords = [auth_service._generate_temp_password() for _ in range(100)]
 
         # With 62 possible chars and 16 positions, we expect all to be unique
         unique_passwords = set(passwords)
@@ -575,6 +625,7 @@ class TestAuthService:
         mock_user_repo.update = AsyncMock()
 
         db = AsyncMock(spec=AsyncSession)
+
         async def _commit() -> None:
             order.append("commit")
 
@@ -662,7 +713,6 @@ class TestAuthService:
         assert order == ["commit", "store"]
         db.commit.assert_called_once()
         store.store.assert_called_once()
-
 
     async def test_approve_registration_request_failed_commit_leaves_no_credential(
         self, mock_user_repo, mock_reg_request_repo
@@ -820,9 +870,7 @@ class TestAuthService:
 
     # --- interface conformance ---
 
-    async def test_auth_service_implements_iauth_service(
-        self, auth_service
-    ):
+    async def test_auth_service_implements_iauth_service(self, auth_service):
         """AuthService must be a complete IAuthService implementation.
 
         A method added to the ABC but missed on the class is caught here.
@@ -1161,7 +1209,12 @@ class TestApproveRegistrationRouteOrdering:
         return req.id
 
     async def test_failed_commit_returns_rfc7807_and_no_credential(
-        self, async_client, async_db_session, test_user, mock_user_repo, mock_reg_request_repo
+        self,
+        async_client,
+        async_db_session,
+        test_user,
+        mock_user_repo,
+        mock_reg_request_repo,
     ):
         """A commit failure yields the documented error and never stores a credential."""
         from mkobi.api.deps import (
@@ -1212,8 +1265,8 @@ class TestApproveRegistrationRouteOrdering:
 
         async_db_session.commit = _commit
 
-        app.dependency_overrides[get_registration_request_repository] = (
-            lambda: mock_reg_request_repo
+        app.dependency_overrides[get_registration_request_repository] = lambda: (
+            mock_reg_request_repo
         )
         app.dependency_overrides[get_auth_service] = lambda: failing_service
 
@@ -1230,7 +1283,12 @@ class TestApproveRegistrationRouteOrdering:
         store.store.assert_not_called()
 
     async def test_store_failure_after_commit_returns_success(
-        self, async_client, async_db_session, test_user, mock_user_repo, mock_reg_request_repo
+        self,
+        async_client,
+        async_db_session,
+        test_user,
+        mock_user_repo,
+        mock_reg_request_repo,
     ):
         """A fail-open store after a successful commit must not turn the endpoint into a 500."""
         from mkobi.api.deps import (
@@ -1272,8 +1330,8 @@ class TestApproveRegistrationRouteOrdering:
             mock_user_repo, mock_reg_request_repo, temp_password_store=store
         )
 
-        app.dependency_overrides[get_registration_request_repository] = (
-            lambda: mock_reg_request_repo
+        app.dependency_overrides[get_registration_request_repository] = lambda: (
+            mock_reg_request_repo
         )
         app.dependency_overrides[get_auth_service] = lambda: service
 
@@ -1351,14 +1409,19 @@ class TestIdentityLookupsStayOutOfAggregates:
             db=db,
         )
         await AccessRepository().grant_access(
-            db=db, user_id=owner_id, dashboard_id=dashboard.id,
+            db=db,
+            user_id=owner_id,
+            dashboard_id=dashboard.id,
             permission=DashboardPermission.VIEW,
         )
         await StorageManager(db=db).save_aggregates(
             dashboard_id=dashboard.id,
             aggregates=[
-                {"graph_id": graph.id, "dims": {"category": f"cat-{i}"},
-                 "metrics": {"revenue": i}}
+                {
+                    "graph_id": graph.id,
+                    "dims": {"category": f"cat-{i}"},
+                    "metrics": {"revenue": i},
+                }
                 for i in range(5)
             ],
             clear_old=True,
@@ -1366,7 +1429,9 @@ class TestIdentityLookupsStayOutOfAggregates:
         await db.commit()
         return dashboard.id
 
-    async def test_identity_lookup_never_selects_aggregates(self, async_db_session, test_user):
+    async def test_identity_lookup_never_selects_aggregates(
+        self, async_db_session, test_user
+    ):
         """``get`` resolves the identity with one statement and no aggregate read.
 
         Pre-fix this method issued 14 statements including
@@ -1386,9 +1451,7 @@ class TestIdentityLookupsStayOutOfAggregates:
             remove()
 
         assert user is not None and user.id == user_id
-        aggregate_reads = [
-            s for s in statements if "aggregated_data" in s.lower()
-        ]
+        aggregate_reads = [s for s in statements if "aggregated_data" in s.lower()]
         assert aggregate_reads == []
         assert len(statements) == 1
         assert "from users" in " ".join(statements[0].split()).lower()
@@ -1408,7 +1471,10 @@ class TestIdentityLookupsStayOutOfAggregates:
                 "get_by_email_with_hash",
                 lambda: repository.get_by_email_with_hash(email, async_db_session),
             ),
-            ("get_with_hash", lambda: repository.get_with_hash(such_id, async_db_session)),
+            (
+                "get_with_hash",
+                lambda: repository.get_with_hash(such_id, async_db_session),
+            ),
         )
         for name, call in cases:
             statements, remove = self._counter(

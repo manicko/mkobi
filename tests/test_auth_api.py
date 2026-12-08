@@ -18,8 +18,8 @@ from uuid import uuid4
 from fastapi import status
 from httpx import AsyncClient
 from jose import jwt
-from sqlalchemy.exc import IntegrityError
 from sqlalchemy import delete
+from sqlalchemy.exc import IntegrityError
 
 import mkobi.core.security as security
 from mkobi.config import get_config
@@ -140,7 +140,10 @@ class TestCookieAuthFlow:
         set_cookie = response.headers.get("set-cookie", "")
         assert "mkobi_refresh_token" in set_cookie
         # Cookie should be cleared (empty value or max-age=0)
-        assert "max-age=0" in set_cookie.lower() or "mkobi_refresh_token=;" in set_cookie.lower()
+        assert (
+            "max-age=0" in set_cookie.lower()
+            or "mkobi_refresh_token=;" in set_cookie.lower()
+        )
 
     async def test_refresh_fails_without_cookie(
         self, async_client: AsyncClient
@@ -188,6 +191,7 @@ class TestCookieAuthFlow:
         assert "access_token" in data
         # Verify the token is valid by decoding it
         from mkobi.core.security import decode_token
+
         payload = decode_token(data["access_token"])
         assert payload is not None
         assert payload["user_id"] == str(test_user["id"])
@@ -302,9 +306,7 @@ class TestCookieAuthFlow:
         final_refresh = await async_client.post("/auth/refresh")
         assert final_refresh.status_code == status.HTTP_401_UNAUTHORIZED
 
-    async def test_refresh_with_expired_token(
-        self, async_client: AsyncClient
-    ) -> None:
+    async def test_refresh_with_expired_token(self, async_client: AsyncClient) -> None:
         """Test refresh with expired token returns 401."""
         from datetime import UTC, datetime, timedelta
 
@@ -569,7 +571,8 @@ class TestRegistrationApprovalForcePasswordChange:
         )
         # Manually set the flag (simulating approved registration state)
         await user_repo.update(
-            user.id, async_db_session,
+            user.id,
+            async_db_session,
             force_password_change=True,
         )
         await async_db_session.commit()
@@ -1027,8 +1030,8 @@ class TestDisplayNameComputation:
         Given: user@example.com
         Expected: user
         """
-        from mkobi.models.user import UserRead
         from mkobi.models.enums import UserRole
+        from mkobi.models.user import UserRead
 
         user = UserRead(
             id="550e8400-e29b-41d4-a716-446655440000",
@@ -1045,8 +1048,8 @@ class TestDisplayNameComputation:
         Given: john.smith123@company.org
         Expected: john.smith123
         """
-        from mkobi.models.user import UserRead
         from mkobi.models.enums import UserRole
+        from mkobi.models.user import UserRead
 
         user = UserRead(
             id="550e8400-e29b-41d4-a716-446655440000",
@@ -1063,8 +1066,8 @@ class TestDisplayNameComputation:
         Given: user+tag@example.com
         Expected: user+tag
         """
-        from mkobi.models.user import UserRead
         from mkobi.models.enums import UserRole
+        from mkobi.models.user import UserRead
 
         user = UserRead(
             id="550e8400-e29b-41d4-a716-446655440000",
@@ -1081,8 +1084,8 @@ class TestDisplayNameComputation:
         Given: user123@company.org
         Expected: user123
         """
-        from mkobi.models.user import UserRead
         from mkobi.models.enums import UserRole
+        from mkobi.models.user import UserRead
 
         user = UserRead(
             id="550e8400-e29b-41d4-a716-446655440000",
@@ -1099,8 +1102,8 @@ class TestDisplayNameComputation:
         Given: user@sub.domain.com
         Expected: user (subdomain does not affect prefix extraction)
         """
-        from mkobi.models.user import UserRead
         from mkobi.models.enums import UserRole
+        from mkobi.models.user import UserRead
 
         user = UserRead(
             id="550e8400-e29b-41d4-a716-446655440000",
@@ -1113,8 +1116,8 @@ class TestDisplayNameComputation:
 
     def test_display_name_serialization(self) -> None:
         """Test that display_name is included in model serialization."""
-        from mkobi.models.user import UserRead
         from mkobi.models.enums import UserRole
+        from mkobi.models.user import UserRead
 
         user = UserRead(
             id="550e8400-e29b-41d4-a716-446655440000",
@@ -1128,6 +1131,7 @@ class TestDisplayNameComputation:
         json_data = user.model_dump(mode="json")
         assert "display_name" in json_data
         assert json_data["display_name"] == "jane.doe"
+
 
 class TestIdentityPathStaysBounded:
     """Login and an authenticated status read never touch the aggregate volume.
@@ -1147,9 +1151,7 @@ class TestIdentityPathStaysBounded:
         def _record(conn, cursor, statement, parameters, context, executemany):
             statements.append(statement)
 
-        event.listen(
-            async_test_engine.sync_engine, "before_cursor_execute", _record
-        )
+        event.listen(async_test_engine.sync_engine, "before_cursor_execute", _record)
         return statements, lambda: event.remove(
             async_test_engine.sync_engine, "before_cursor_execute", _record
         )
@@ -1191,14 +1193,19 @@ class TestIdentityPathStaysBounded:
             db=db,
         )
         await AccessRepository().grant_access(
-            db=db, user_id=owner_id, dashboard_id=dashboard.id,
+            db=db,
+            user_id=owner_id,
+            dashboard_id=dashboard.id,
             permission=DashboardPermission.VIEW,
         )
         await StorageManager(db=db).save_aggregates(
             dashboard_id=dashboard.id,
             aggregates=[
-                {"graph_id": graph.id, "dims": {"category": f"cat-{i}"},
-                 "metrics": {"revenue": i}}
+                {
+                    "graph_id": graph.id,
+                    "dims": {"category": f"cat-{i}"},
+                    "metrics": {"revenue": i},
+                }
                 for i in range(5)
             ],
             clear_old=True,
@@ -1206,7 +1213,11 @@ class TestIdentityPathStaysBounded:
         await db.commit()
 
     async def test_login_does_not_read_aggregates(
-        self, async_client: AsyncClient, async_db_session, async_test_engine, test_user: dict
+        self,
+        async_client: AsyncClient,
+        async_db_session,
+        async_test_engine,
+        test_user: dict,
     ) -> None:
         """A login for a dashboard owner never selects from ``aggregated_data``."""
         await self._owned_dashboard_with_rows(async_db_session, test_user["id"])
@@ -1227,7 +1238,11 @@ class TestIdentityPathStaysBounded:
         assert [s for s in statements if "aggregated_data" in s.lower()] == []
 
     async def test_authenticated_status_read_does_not_read_aggregates(
-        self, authenticated_client: AsyncClient, async_db_session, async_test_engine, test_user: dict
+        self,
+        authenticated_client: AsyncClient,
+        async_db_session,
+        async_test_engine,
+        test_user: dict,
     ) -> None:
         """The auth gate + batch status answer without an aggregate SELECT."""
         from uuid import uuid4
@@ -1246,8 +1261,10 @@ class TestIdentityPathStaysBounded:
         # Any status is acceptable as long as the identity path is bounded; a
         # missing dashboard must not make the gate read the aggregate volume.
         assert response.status_code in {
-            status.HTTP_200_OK, status.HTTP_403_FORBIDDEN,
-            status.HTTP_404_NOT_FOUND, status.HTTP_422_UNPROCESSABLE_CONTENT,
+            status.HTTP_200_OK,
+            status.HTTP_403_FORBIDDEN,
+            status.HTTP_404_NOT_FOUND,
+            status.HTTP_422_UNPROCESSABLE_CONTENT,
         }
         assert [s for s in statements if "aggregated_data" in s.lower()] == []
 

@@ -509,7 +509,9 @@ def _resolve_field(
     conflicts = list(type_conflicts)
 
     if len(bindings) >= 2:
-        storage_types = _ordered_distinct([_raw_label(bound.type) for bound in bindings])
+        storage_types = _ordered_distinct([
+            _raw_label(bound.type) for bound in bindings
+        ])
         if not declarations and len(storage_types) > 1:
             conflicts.append(
                 _conflict(
@@ -765,7 +767,9 @@ def _normalize_options(
     """Normalize stored options into one labeled model, deduped by identity."""
     if not isinstance(raw_options, list):
         if raw_options:
-            logger.warning("Ignoring non-list dashboard filter options: %r", raw_options)
+            logger.warning(
+                "Ignoring non-list dashboard filter options: %r", raw_options
+            )
         return []
     options: list[EffectiveFilterOption] = []
     for entry in raw_options:

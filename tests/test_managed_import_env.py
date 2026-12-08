@@ -140,23 +140,19 @@ _NEW_ENV_NAMES = (
 _SERVICE_NEW_KEYS = {
     "app": frozenset(_OPERATIONAL_FIELDS)
     | frozenset(_DATABASE_FIELDS)
-    | frozenset(
-        {
-            "DATA__MAX_ROWS_PER_GRAPH",
-            "DATA__MAX_ROWS_TOTAL",
-            "DATA__MANAGED_QUERY_TIMEOUT_SECONDS",
-            "DATA__MANAGED_QUERY_TEARDOWN_GRACE_SECONDS",
-            "UPLOAD__ALLOWED_EXTENSIONS",
-        }
-    ),
+    | frozenset({
+        "DATA__MAX_ROWS_PER_GRAPH",
+        "DATA__MAX_ROWS_TOTAL",
+        "DATA__MANAGED_QUERY_TIMEOUT_SECONDS",
+        "DATA__MANAGED_QUERY_TEARDOWN_GRACE_SECONDS",
+        "UPLOAD__ALLOWED_EXTENSIONS",
+    }),
     "rq-worker": frozenset(_OPERATIONAL_FIELDS)
     | frozenset(_DATABASE_FIELDS)
-    | frozenset(
-        {
-            "DATA__MAX_FILTER_DIM_VALUES",
-            "UPLOAD__LAZY_THRESHOLD_MB",
-        }
-    ),
+    | frozenset({
+        "DATA__MAX_FILTER_DIM_VALUES",
+        "UPLOAD__LAZY_THRESHOLD_MB",
+    }),
 }
 
 _ALL_ENV_NAMES = (*_CAPACITY_FIELDS, *_RESOURCE_NAMES, *_NEW_ENV_NAMES)
@@ -342,7 +338,9 @@ def _render(
         argv.extend(["--profile", "ci"])
     argv.extend(["config", "--format", "json"])
     if form != "b07":
-        assert str(_B07_OVERLAY) not in argv, "the env workflow must not use the overlay"
+        assert str(_B07_OVERLAY) not in argv, (
+            "the env workflow must not use the overlay"
+        )
 
     env = {
         key: value
@@ -416,11 +414,15 @@ def _assert_resources(
     assert services["rq-worker"]["deploy"]["resources"]["reservations"]["memory"] == (
         "268435456"
     )
-    assert services["db"]["deploy"]["resources"]["reservations"]["memory"] == "536870912"
+    assert (
+        services["db"]["deploy"]["resources"]["reservations"]["memory"] == "536870912"
+    )
     app_limits = services["app"]["deploy"]["resources"]["limits"]
     assert app_limits["memory"] == "1073741824"
     assert float(app_limits["cpus"]) == 1.0
-    assert services["app"]["deploy"]["resources"]["reservations"]["memory"] == "536870912"
+    assert (
+        services["app"]["deploy"]["resources"]["reservations"]["memory"] == "536870912"
+    )
 
 
 def _template_example(path: Path) -> dict[str, str]:
@@ -455,7 +457,11 @@ def test_unset_render_matches_application_defaults(
         rendered, _ = _render(tmp_path, form)
         assert _managed(rendered, "app") == expected, form
         assert _managed(rendered, "rq-worker") == expected, form
-        _assert_resources(rendered, worker=(536870912, 1073741824, 0.5), database=(1073741824, 2147483648, 1.0))
+        _assert_resources(
+            rendered,
+            worker=(536870912, 1073741824, 0.5),
+            database=(1073741824, 2147483648, 1.0),
+        )
 
 
 @_requires_docker
@@ -463,7 +469,9 @@ def test_coherent_custom_capacity_is_configurable(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A non-default, non-B07 configuration renders and passes the real validator."""
-    assert len({frozenset(item.items()) for item in (_DEFAULTS, _CUSTOM, _APPROVED)}) == 3
+    assert (
+        len({frozenset(item.items()) for item in (_DEFAULTS, _CUSTOM, _APPROVED)}) == 3
+    )
 
     rendered, _ = _render(tmp_path, "dev", _CUSTOM)
     expected = {name: _CUSTOM[name] for name in _CAPACITY_FIELDS}
@@ -475,7 +483,11 @@ def test_coherent_custom_capacity_is_configurable(
     for name, field in _CAPACITY_FIELDS.items():
         assert getattr(batch, field) == int(_CUSTOM[name]), name
 
-    _assert_resources(rendered, worker=(2147483648, 3221225472, 2.5), database=(1610612736, 1610612736, 1.5))
+    _assert_resources(
+        rendered,
+        worker=(2147483648, 3221225472, 2.5),
+        database=(1610612736, 1610612736, 1.5),
+    )
 
 
 @_requires_docker
@@ -493,7 +505,11 @@ def test_approved_example_matches_templates_and_render(
     assert _managed(rendered, "app") == expected_capacity
     assert _managed(rendered, "rq-worker") == expected_capacity
 
-    _assert_resources(rendered, worker=(5368709120, 5368709120, 4.0), database=(2147483648, 2147483648, 2.0))
+    _assert_resources(
+        rendered,
+        worker=(5368709120, 5368709120, 4.0),
+        database=(2147483648, 2147483648, 2.0),
+    )
 
     settings = _settings_from_values(monkeypatch, _managed(rendered, "rq-worker"))
     batch = settings.managed_batch
@@ -525,7 +541,10 @@ def test_base_production_and_dev_render_the_same_capacity(tmp_path: Path) -> Non
 
     assert "nginx" in base["services"]
     assert "nginx" not in dev["services"]
-    assert not any(key.startswith("MANAGED_BATCH__") for key in base["services"]["nginx"].get("environment", {}))
+    assert not any(
+        key.startswith("MANAGED_BATCH__")
+        for key in base["services"]["nginx"].get("environment", {})
+    )
 
 
 @_requires_docker
@@ -558,7 +577,9 @@ def test_new_controls_render_only_to_their_consumers(tmp_path: Path) -> None:
     assert "UPLOAD__LAZY_THRESHOLD_MB" not in app
 
     for service in set(services) - {"app", "rq-worker"}:
-        leaked = sorted(key for key in _NEW_ENV_NAMES if key in _environment(base, service))
+        leaked = sorted(
+            key for key in _NEW_ENV_NAMES if key in _environment(base, service)
+        )
         assert leaked == [], (service, leaked)
 
 
@@ -677,13 +698,19 @@ def test_capacity_stays_out_of_unrelated_services(tmp_path: Path) -> None:
     """No supported key leaks, and no service opts into an env_file."""
     rendered, _ = _render(tmp_path, "dev-ci", _CUSTOM_NEW)
     services = rendered["services"]
-    assert {"tools", "frontend", "migrate", "redis", "app", "rq-worker"} <= set(services)
+    assert {"tools", "frontend", "migrate", "redis", "app", "rq-worker"} <= set(
+        services
+    )
 
     for name, service in services.items():
         assert "env_file" not in service, name
         if name not in {"app", "rq-worker"}:
             environment = service.get("environment") or {}
-            leaked = [key for key in (*_CAPACITY_FIELDS, *_NEW_ENV_NAMES) if key in environment]
+            leaked = [
+                key
+                for key in (*_CAPACITY_FIELDS, *_NEW_ENV_NAMES)
+                if key in environment
+            ]
             assert leaked == [], (name, leaked)
         if name not in {"rq-worker", "db"}:
             assert "mem_limit" not in service, name
@@ -692,9 +719,14 @@ def test_capacity_stays_out_of_unrelated_services(tmp_path: Path) -> None:
     for service, expected in _SERVICE_NEW_KEYS.items():
         environment = _environment(rendered, service)
         assert sorted(key for key in expected if key in environment) == sorted(expected)
-        assert sorted(
-            key for key in _NEW_ENV_NAMES if key not in expected and key in environment
-        ) == []
+        assert (
+            sorted(
+                key
+                for key in _NEW_ENV_NAMES
+                if key not in expected and key in environment
+            )
+            == []
+        )
 
 
 def test_member_capacity_is_bounded_by_the_derived_envelope(
@@ -713,18 +745,12 @@ def test_member_capacity_is_bounded_by_the_derived_envelope(
     )
 
     assert DERIVED_MAX_DESCRIPTOR_COUNT == 657
-    accepted = _settings_from_values(
-        monkeypatch, {"MANAGED_BATCH__MAX_MEMBERS": "80"}
-    )
+    accepted = _settings_from_values(monkeypatch, {"MANAGED_BATCH__MAX_MEMBERS": "80"})
     assert accepted.managed_batch.max_members == 80
     with pytest.raises(ValidationError):
         _settings_from_values(
             monkeypatch,
-            {
-                "MANAGED_BATCH__MAX_MEMBERS": str(
-                    DERIVED_MAX_DESCRIPTOR_COUNT + 1
-                )
-            },
+            {"MANAGED_BATCH__MAX_MEMBERS": str(DERIVED_MAX_DESCRIPTOR_COUNT + 1)},
         )
     with pytest.raises(ValidationError):
         _settings_from_values(
@@ -764,9 +790,11 @@ def test_hermetic_test_stack_declares_no_capacity() -> None:
     for name, service in document["services"].items():
         assert "env_file" not in service, name
         environment = service.get("environment") or {}
-        keys = set(environment) if isinstance(environment, dict) else {
-            entry.split("=", 1)[0] for entry in environment
-        }
+        keys = (
+            set(environment)
+            if isinstance(environment, dict)
+            else {entry.split("=", 1)[0] for entry in environment}
+        )
         assert keys.isdisjoint(_ALL_ENV_NAMES), name
 
 
@@ -866,6 +894,7 @@ def test_shipped_capacity_values_fit_the_loader_ceiling() -> None:
         max_member_expanded_bytes=ceiling,
         max_total_expanded_bytes=max(total_values),
     )
+
 
 # --- deployment configuration verification (task 230) -----------------------
 #
@@ -1032,9 +1061,7 @@ def _container_record(
     }
 
 
-def _runtime_runner(
-    records: list[dict[str, Any]], *, max_connections: str = "100"
-):
+def _runtime_runner(records: list[dict[str, Any]], *, max_connections: str = "100"):
     """Answer the read-only Docker commands runtime mode issues."""
 
     def run(
@@ -1155,8 +1182,7 @@ def test_verifier_rendered_scrubs_secrets_from_the_render_environment(
     monkeypatch.setenv("DATABASE__PASSWORD", "caller-db-secret-value")
     monkeypatch.setenv("JWT__SECRET_KEY", "caller-jwt-secret-value")
     documents = {
-        form: _rendered_document()
-        for form in ("base", "base+dev", "base+production")
+        form: _rendered_document() for form in ("base", "base+dev", "base+production")
     }
     runner = _RenderRunner(documents)
 
@@ -1165,17 +1191,16 @@ def test_verifier_rendered_scrubs_secrets_from_the_render_environment(
     printed = capsys.readouterr().out
     assert "caller-db-secret-value" not in printed
     assert "caller-jwt-secret-value" not in printed
-    for arguments, environment in zip(
-        runner.calls, runner.environments, strict=True
-    ):
+    for arguments, environment in zip(runner.calls, runner.environments, strict=True):
         if arguments[:2] != ["docker", "compose"]:
             continue
         assert environment["DATABASE__PASSWORD"] == "config-verify-placeholder"
         assert environment["JWT__SECRET_KEY"] != "caller-jwt-secret-value"
     assert "DATABASE__PASSWORD" not in printed
-    sanitized = verifier._sanitize_environment(
-        {"DATABASE__PASSWORD": "x", "MANAGED_BATCH__MAX_MEMBERS": "64"}
-    )
+    sanitized = verifier._sanitize_environment({
+        "DATABASE__PASSWORD": "x",
+        "MANAGED_BATCH__MAX_MEMBERS": "64",
+    })
     assert sanitized == {"MANAGED_BATCH__MAX_MEMBERS": "64"}
 
 
@@ -1214,16 +1239,18 @@ def test_verifier_local_detects_a_stale_schema_target(
     shutil.copy(
         _REPO_ROOT
         / "alembic/versions/000000000006_relax_managed_batch_inventory_constraints.py",
-        root / "alembic" / "versions"
+        root
+        / "alembic"
+        / "versions"
         / "000000000006_relax_managed_batch_inventory_constraints.py",
     )
     shutil.copy(
         _REPO_ROOT / "src/mkobi/db/models/ingestion_batch.py",
         root / "src" / "mkobi" / "db" / "models" / "ingestion_batch.py",
     )
-    (root / "tests" / "dashboard_packages" / "theiss_installed_release_check.py").write_text(
-        'PINNED_MIGRATION_HEAD = "000000000005"\n', encoding="utf-8"
-    )
+    (
+        root / "tests" / "dashboard_packages" / "theiss_installed_release_check.py"
+    ).write_text('PINNED_MIGRATION_HEAD = "000000000005"\n', encoding="utf-8")
 
     exit_code = verifier.main(["local"], process_runner=_git_runner, repo_root=root)
 
@@ -1272,7 +1299,13 @@ def test_verifier_runtime_unavailable_is_never_clean(
     runner = _runtime_runner([])
 
     exit_code = verifier.main(
-        ["runtime", "-Project", "mkobi-config-verify-probe", "-ExpectedMemoryBytes", "1"],
+        [
+            "runtime",
+            "-Project",
+            "mkobi-config-verify-probe",
+            "-ExpectedMemoryBytes",
+            "1",
+        ],
         process_runner=runner,
         repo_root=_REPO_ROOT,
     )
@@ -1289,9 +1322,7 @@ def test_verifier_runtime_distinguishes_mismatch_from_agreement(
 ) -> None:
     """The same owned probe is a finding when it drifts and clean when it agrees."""
     _trust_host_runtime(verifier)
-    records = [
-        _container_record("db", memory=536870912, swap=1073741824, cpus=0.5)
-    ]
+    records = [_container_record("db", memory=536870912, swap=1073741824, cpus=0.5)]
     runner = _runtime_runner(records)
 
     mismatched = verifier.main(

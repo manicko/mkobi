@@ -12,11 +12,11 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from mkobi.api.deps import (
-    get_db_dependency,
     AdminUser,
     CurrentUser,
-    get_layout_service,
     get_accessible_dashboard_ids,
+    get_db_dependency,
+    get_layout_service,
 )
 from mkobi.api.schemas.responses import (
     auth_protected_responses,
@@ -31,12 +31,12 @@ from mkobi.api.schemas.responses import (
 )
 from mkobi.core.permissions import LayoutReadability, resolve_layout_readability
 from mkobi.models.enums import ErrorCode
-from mkobi.models.list_pagination import list_limit_query, list_skip_query
 from mkobi.models.layout import (
+    LayoutCreate,
     LayoutRead,
     LayoutUpdate,
-    LayoutCreate,
 )
+from mkobi.models.list_pagination import list_limit_query, list_skip_query
 from mkobi.services.layout_service import LayoutService
 from mkobi.utils.exceptions import AppException
 
@@ -142,9 +142,7 @@ async def get_layouts_endpoint(
     current_user: CurrentUser,
     db: AsyncSession = Depends(get_db_dependency),
     layout_service: LayoutService = Depends(get_layout_service),
-    accessible_dashboards: list[UUID] | None = Depends(
-        get_accessible_dashboard_ids
-    ),
+    accessible_dashboards: list[UUID] | None = Depends(get_accessible_dashboard_ids),
     skip: int = list_skip_query(),
     limit: int = list_limit_query(),
 ) -> list[LayoutRead]:

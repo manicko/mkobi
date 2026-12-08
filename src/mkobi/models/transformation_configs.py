@@ -5,7 +5,9 @@ for filtering, aggregation, YoY calculation, share calculation and custom metric
 """
 
 from typing import Any
+
 from pydantic import BaseModel, ConfigDict, Field
+
 from mkobi.models.enums import AggregationFunctionEnum, FilterOperatorEnum
 
 

@@ -384,9 +384,7 @@ class GraphRepository(IGraphRepository):
             logger.error("Error getting graph by name and dashboard: %s", e)
             raise
 
-    async def count_by_dashboard_id(
-        self, dashboard_id: UUID, db: AsyncSession
-    ) -> int:
+    async def count_by_dashboard_id(self, dashboard_id: UUID, db: AsyncSession) -> int:
         """Return the number of graphs stored for one dashboard.
 
         A single ``COUNT(*)`` over ``graphs``, used by the chart-count ceiling at
@@ -408,7 +406,5 @@ class GraphRepository(IGraphRepository):
             )
             return int(result.scalar_one())
         except SQLAlchemyError as e:
-            logger.error(
-                "Error counting graphs dashboard_id=%s: %s", dashboard_id, e
-            )
+            logger.error("Error counting graphs dashboard_id=%s: %s", dashboard_id, e)
             raise

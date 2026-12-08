@@ -828,9 +828,7 @@ class TestEnqueueWithDeterministicJobId:
         assert call.args[0] is _dummy_job
         assert call.kwargs == {"width": 7, "job_id": "legacy-upload-task-1"}
 
-    async def test_enqueue_job_leaves_the_identity_to_rq_when_absent(
-        self, monkeypatch
-    ):
+    async def test_enqueue_job_leaves_the_identity_to_rq_when_absent(self, monkeypatch):
         """A caller that passes no id still gets RQ's own random identity."""
         mock_queue = MagicMock()
         mock_queue.enqueue.return_value = MagicMock(id="rq-random-id")
@@ -1022,9 +1020,7 @@ class TestLegacyDeliveryProgress:
         task_id = str(uuid4())
         dashboard_id = str(uuid4())
         # The id belongs to this task, but the payload carries another one.
-        job_id = self._enqueue(
-            queue, task_id=str(uuid4()), dashboard_id=dashboard_id
-        )
+        job_id = self._enqueue(queue, task_id=str(uuid4()), dashboard_id=dashboard_id)
         try:
             progress = await task_queue.legacy_delivery_status(
                 job_id, task_id=task_id, dashboard_id=dashboard_id
@@ -1041,7 +1037,9 @@ class TestLegacyDeliveryProgress:
                 queue, [job_id], extra_queue_names=(task_queue.DEFAULT_QUEUE_NAME,)
             )
 
-    async def test_an_unreachable_broker_is_unavailable(self, coherent_config, monkeypatch):
+    async def test_an_unreachable_broker_is_unavailable(
+        self, coherent_config, monkeypatch
+    ):
         """A broker error is unverifiable, never absent and never terminal."""
 
         def unavailable(*_args, **_kwargs):
@@ -1227,9 +1225,7 @@ class TestAdmissionDecision:
         assert exc_info.value.code is ErrorCode.UPLOAD_QUEUE_UNAVAILABLE
         assert exc_info.value.status_code == 503
 
-    async def test_exactly_full_refuses_without_minting_a_permit(
-        self, admission_queue
-    ):
+    async def test_exactly_full_refuses_without_minting_a_permit(self, admission_queue):
         queue = admission_queue
         limit = _admission_deadline()
         _fill_waiting(queue, limit)
@@ -1388,4 +1384,3 @@ class TestAdmissionBurstAcrossClients:
         finally:
             observer.connection.delete(observer.key, permit_key, refusal_key)
             observer.connection.close()
-

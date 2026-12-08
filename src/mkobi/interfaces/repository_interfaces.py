@@ -18,45 +18,148 @@ from mkobi.models.enums import DashboardPermission, ProcessingStatus
 from mkobi.models.processing_logs import ProcessingLogFilter, ProcessingLogRead
 
 if TYPE_CHECKING:
-    from mkobi.db.repositories.dashboard_query_repo import (
-        AnnualShare, AnnualTotal, FamilyRatio, OptionVocabularyRequest, RowScope,
-        SegmentShare, WeeklyTotal,
-    )
     from mkobi.config import ManagedBatchSettings
     from mkobi.db.models.ingestion_batch import IngestionBatch, IngestionBatchMember
+    from mkobi.db.repositories.dashboard_query_repo import (
+        AnnualShare,
+        AnnualTotal,
+        FamilyRatio,
+        OptionVocabularyRequest,
+        RowScope,
+        SegmentShare,
+        WeeklyTotal,
+    )
     from mkobi.models.ingestion_batch import (
-        BatchAdmission, BatchFailure, BatchPreparation, BatchPublicationResult,
-        CleanupClaim, ExecutionClaim, RecoveryObservation,
+        BatchAdmission,
+        BatchFailure,
+        BatchPreparation,
+        BatchPublicationResult,
+        CleanupClaim,
+        ExecutionClaim,
+        RecoveryObservation,
     )
 
 
 class IIngestionBatchRepository(Protocol):
     """Typed commit-free managed-ingestion persistence boundary."""
 
-    async def get(self, batch_id: UUID, db: AsyncSession) -> "IngestionBatch | None": ...
-    async def members(self, batch_id: UUID, db: AsyncSession) -> "list[IngestionBatchMember]": ...
-    async def create_admission(self, admission: "BatchAdmission", settings: "ManagedBatchSettings", db: AsyncSession) -> "IngestionBatch": ...
-    async def admission_is_live(self, batch_id: UUID, member_id: UUID, db: AsyncSession) -> bool: ...
-    async def record_uploaded_member(self, batch_id: UUID, member_id: UUID, compressed_bytes: int, db: AsyncSession) -> bool: ...
+    async def get(
+        self, batch_id: UUID, db: AsyncSession
+    ) -> "IngestionBatch | None": ...
+    async def members(
+        self, batch_id: UUID, db: AsyncSession
+    ) -> "list[IngestionBatchMember]": ...
+    async def create_admission(
+        self,
+        admission: "BatchAdmission",
+        settings: "ManagedBatchSettings",
+        db: AsyncSession,
+    ) -> "IngestionBatch": ...
+    async def admission_is_live(
+        self, batch_id: UUID, member_id: UUID, db: AsyncSession
+    ) -> bool: ...
+    async def record_uploaded_member(
+        self, batch_id: UUID, member_id: UUID, compressed_bytes: int, db: AsyncSession
+    ) -> bool: ...
     async def accept_admission(self, batch_id: UUID, db: AsyncSession) -> bool: ...
-    async def claim_execution(self, batch_id: UUID, generation: int, settings: "ManagedBatchSettings", db: AsyncSession) -> "ExecutionClaim | None": ...
-    async def renew_execution(self, claim: "ExecutionClaim", lease_seconds: int, db: AsyncSession) -> bool: ...
-    async def start_member(self, claim: "ExecutionClaim", member_id: UUID, db: AsyncSession) -> bool: ...
-    async def record_prepared_member(self, claim: "ExecutionClaim", member_id: UUID, preparation: "BatchPreparation", db: AsyncSession) -> bool: ...
-    async def record_member_failure(self, claim: "ExecutionClaim", member_id: UUID, failure: "BatchFailure", db: AsyncSession) -> bool: ...
-    async def await_confirmation(self, claim: "ExecutionClaim", incoming_dates: tuple["date", ...], revision: int, db: AsyncSession) -> bool: ...
-    async def confirm_load(self, batch_id: UUID, generation: int, warning_revision: int, db: AsyncSession) -> bool: ...
-    async def enter_publication(self, claim: "ExecutionClaim", db: AsyncSession) -> bool: ...
-    async def complete_publication(self, claim: "ExecutionClaim", result: "BatchPublicationResult", db: AsyncSession) -> bool: ...
-    async def fail(self, observation: "RecoveryObservation", failure: "BatchFailure", db: AsyncSession) -> bool: ...
-    async def cancel(self, observation: "RecoveryObservation", db: AsyncSession) -> bool: ...
-    async def expire(self, observation: "RecoveryObservation", db: AsyncSession) -> bool: ...
-    async def revoke_and_redeliver(self, observation: "RecoveryObservation", settings: "ManagedBatchSettings", db: AsyncSession) -> bool: ...
-    async def recovery_candidates(self, db: AsyncSession, limit: int = 100, *, after: tuple[datetime, UUID] | None = None, upper: datetime | None = None) -> "list[IngestionBatch]": ...
-    async def cleanup_candidates(self, db: AsyncSession, limit: int = 100, *, after: tuple[datetime, UUID] | None = None, upper: datetime | None = None) -> "list[IngestionBatch]": ...
-    async def claim_cleanup(self, batch_id: UUID, lease_seconds: int, db: AsyncSession, *, observed_token: UUID | None = None, observed_deadline: datetime | None = None) -> "CleanupClaim | None": ...
-    async def renew_cleanup(self, claim: "CleanupClaim", lease_seconds: int, db: AsyncSession) -> bool: ...
-    async def finish_cleanup(self, claim: "CleanupClaim", db: AsyncSession, failure: "BatchFailure | None" = None) -> bool: ...
+    async def claim_execution(
+        self,
+        batch_id: UUID,
+        generation: int,
+        settings: "ManagedBatchSettings",
+        db: AsyncSession,
+    ) -> "ExecutionClaim | None": ...
+    async def renew_execution(
+        self, claim: "ExecutionClaim", lease_seconds: int, db: AsyncSession
+    ) -> bool: ...
+    async def start_member(
+        self, claim: "ExecutionClaim", member_id: UUID, db: AsyncSession
+    ) -> bool: ...
+    async def record_prepared_member(
+        self,
+        claim: "ExecutionClaim",
+        member_id: UUID,
+        preparation: "BatchPreparation",
+        db: AsyncSession,
+    ) -> bool: ...
+    async def record_member_failure(
+        self,
+        claim: "ExecutionClaim",
+        member_id: UUID,
+        failure: "BatchFailure",
+        db: AsyncSession,
+    ) -> bool: ...
+    async def await_confirmation(
+        self,
+        claim: "ExecutionClaim",
+        incoming_dates: tuple["date", ...],
+        revision: int,
+        db: AsyncSession,
+    ) -> bool: ...
+    async def confirm_load(
+        self, batch_id: UUID, generation: int, warning_revision: int, db: AsyncSession
+    ) -> bool: ...
+    async def enter_publication(
+        self, claim: "ExecutionClaim", db: AsyncSession
+    ) -> bool: ...
+    async def complete_publication(
+        self,
+        claim: "ExecutionClaim",
+        result: "BatchPublicationResult",
+        db: AsyncSession,
+    ) -> bool: ...
+    async def fail(
+        self,
+        observation: "RecoveryObservation",
+        failure: "BatchFailure",
+        db: AsyncSession,
+    ) -> bool: ...
+    async def cancel(
+        self, observation: "RecoveryObservation", db: AsyncSession
+    ) -> bool: ...
+    async def expire(
+        self, observation: "RecoveryObservation", db: AsyncSession
+    ) -> bool: ...
+    async def revoke_and_redeliver(
+        self,
+        observation: "RecoveryObservation",
+        settings: "ManagedBatchSettings",
+        db: AsyncSession,
+    ) -> bool: ...
+    async def recovery_candidates(
+        self,
+        db: AsyncSession,
+        limit: int = 100,
+        *,
+        after: tuple[datetime, UUID] | None = None,
+        upper: datetime | None = None,
+    ) -> "list[IngestionBatch]": ...
+    async def cleanup_candidates(
+        self,
+        db: AsyncSession,
+        limit: int = 100,
+        *,
+        after: tuple[datetime, UUID] | None = None,
+        upper: datetime | None = None,
+    ) -> "list[IngestionBatch]": ...
+    async def claim_cleanup(
+        self,
+        batch_id: UUID,
+        lease_seconds: int,
+        db: AsyncSession,
+        *,
+        observed_token: UUID | None = None,
+        observed_deadline: datetime | None = None,
+    ) -> "CleanupClaim | None": ...
+    async def renew_cleanup(
+        self, claim: "CleanupClaim", lease_seconds: int, db: AsyncSession
+    ) -> bool: ...
+    async def finish_cleanup(
+        self,
+        claim: "CleanupClaim",
+        db: AsyncSession,
+        failure: "BatchFailure | None" = None,
+    ) -> bool: ...
 
 
 class IRepository(abc.ABC):
@@ -219,7 +322,11 @@ class IAccessRepository(abc.ABC):
 
     @abc.abstractmethod
     async def get_by_dashboard(
-        self, dashboard_id: UUID, db: AsyncSession, limit: int | None = None, skip: int = 0
+        self,
+        dashboard_id: UUID,
+        db: AsyncSession,
+        limit: int | None = None,
+        skip: int = 0,
     ) -> list[Any]:
         """Get access records for a dashboard, optionally bounded."""
         pass
@@ -311,11 +418,15 @@ class IAggregatedDataRepository(abc.ABC):
     """Aggregated data repository interface."""
 
     async def represented_dates_for_graph(
-        self, dashboard_id: UUID, graph_id: UUID, db: AsyncSession,
+        self,
+        dashboard_id: UUID,
+        graph_id: UUID,
+        db: AsyncSession,
         incoming_dates: tuple[date, ...],
     ) -> set[date]:
         """Return uncapped date intersection for one verified retained base."""
         raise NotImplementedError
+
     @abc.abstractmethod
     async def bulk_insert(
         self,
@@ -512,8 +623,11 @@ class ILayoutRepository(IRepository):
 
     @abc.abstractmethod
     async def get_layouts_by_dashboard_ids(
-        self, dashboard_ids: list[UUID], db: AsyncSession,
-        limit: int | None = None, skip: int = 0,
+        self,
+        dashboard_ids: list[UUID],
+        db: AsyncSession,
+        limit: int | None = None,
+        skip: int = 0,
     ) -> list[Any]:
         """Get layouts by dashboard IDs, optionally bounded.
 
@@ -543,15 +657,22 @@ class IGraphRepository(IRepository):
 
     @abc.abstractmethod
     async def get_by_dashboard_id(
-        self, dashboard_id: UUID, db: AsyncSession, limit: int | None = None, skip: int = 0
+        self,
+        dashboard_id: UUID,
+        db: AsyncSession,
+        limit: int | None = None,
+        skip: int = 0,
     ) -> list[Any]:
         """Get graphs by dashboard ID, optionally bounded."""
         pass
 
     @abc.abstractmethod
     async def get_by_dashboard_ids(
-        self, dashboard_ids: list[UUID], db: AsyncSession,
-        limit: int | None = None, skip: int = 0,
+        self,
+        dashboard_ids: list[UUID],
+        db: AsyncSession,
+        limit: int | None = None,
+        skip: int = 0,
     ) -> list[Any]:
         """Get graphs by multiple dashboard IDs, optionally bounded."""
         pass
@@ -564,9 +685,7 @@ class IGraphRepository(IRepository):
         pass
 
     @abc.abstractmethod
-    async def count_by_dashboard_id(
-        self, dashboard_id: UUID, db: AsyncSession
-    ) -> int:
+    async def count_by_dashboard_id(self, dashboard_id: UUID, db: AsyncSession) -> int:
         """Return the number of graphs stored for one dashboard."""
         pass
 
@@ -576,8 +695,12 @@ class IDashboardFilterValuesRepository(abc.ABC):
 
     @abc.abstractmethod
     async def get_filter_values(
-        self, dashboard_id: UUID, filter_name: str, db: AsyncSession,
-        limit: int | None = None, skip: int = 0,
+        self,
+        dashboard_id: UUID,
+        filter_name: str,
+        db: AsyncSession,
+        limit: int | None = None,
+        skip: int = 0,
     ) -> list[str]:
         """Get filter values by dashboard ID and filter name, optionally bounded."""
         pass
@@ -612,9 +735,7 @@ class IDashboardFilterValuesRepository(abc.ABC):
         pass
 
     @abc.abstractmethod
-    async def clear_dashboard_values(
-        self, dashboard_id: UUID, db: AsyncSession
-    ) -> int:
+    async def clear_dashboard_values(self, dashboard_id: UUID, db: AsyncSession) -> int:
         """Clear all filter values for a dashboard."""
         pass
 
@@ -723,101 +844,210 @@ class IProcessingLogRepository(abc.ABC):
         pass
 
 
-
 class IDashboardQueryRepository(Protocol):
     """Complete reductions counted before bounded transfer in the caller's snapshot."""
 
     async def observed_range(
-        self, graph_id: UUID, dashboard_id: UUID, audience: str | None, db: AsyncSession,
+        self,
+        graph_id: UUID,
+        dashboard_id: UUID,
+        audience: str | None,
+        db: AsyncSession,
     ) -> tuple[date | None, date | None, int]: ...
 
     async def market_entity_rank(
-        self, graph_id: UUID, dashboard_id: UUID, scope: "RowScope", budget: int, db: AsyncSession,
+        self,
+        graph_id: UUID,
+        dashboard_id: UUID,
+        scope: "RowScope",
+        budget: int,
+        db: AsyncSession,
     ) -> tuple[int, list[str]]: ...
 
     async def annual_totals(
-        self, graph_id: UUID, dashboard_id: UUID, scope: "RowScope", budget: int, db: AsyncSession,
+        self,
+        graph_id: UUID,
+        dashboard_id: UUID,
+        scope: "RowScope",
+        budget: int,
+        db: AsyncSession,
     ) -> tuple[int, list["AnnualTotal"]]: ...
 
     async def annual_shares(
-        self, graph_id: UUID, dashboard_id: UUID, scope: "RowScope", budget: int, db: AsyncSession,
+        self,
+        graph_id: UUID,
+        dashboard_id: UUID,
+        scope: "RowScope",
+        budget: int,
+        db: AsyncSession,
     ) -> tuple[int, list["AnnualShare"]]: ...
 
     async def comparable_ytd_bounds(
-        self, graph_id: UUID, dashboard_id: UUID, scope: "RowScope", db: AsyncSession,
+        self,
+        graph_id: UUID,
+        dashboard_id: UUID,
+        scope: "RowScope",
+        db: AsyncSession,
     ) -> tuple[date | None, date | None]: ...
 
     async def comparable_ytd_totals(
-        self, graph_id: UUID, dashboard_id: UUID, scope: "RowScope",
-        first_year: int, cutoff: date, budget: int, db: AsyncSession,
+        self,
+        graph_id: UUID,
+        dashboard_id: UUID,
+        scope: "RowScope",
+        first_year: int,
+        cutoff: date,
+        budget: int,
+        db: AsyncSession,
     ) -> tuple[int, list[tuple[int, str, str | None, float | None, date, date]]]: ...
 
     async def comparable_ytd_census(
-        self, graph_id: UUID, dashboard_id: UUID, scope: "RowScope",
-        first_year: int, cutoff: date, db: AsyncSession,
+        self,
+        graph_id: UUID,
+        dashboard_id: UUID,
+        scope: "RowScope",
+        first_year: int,
+        cutoff: date,
+        db: AsyncSession,
     ) -> tuple[int, int, bool]: ...
 
     async def weekly_current(
-        self, graph_id: UUID, dashboard_id: UUID, scope: "RowScope", budget: int, db: AsyncSession,
+        self,
+        graph_id: UUID,
+        dashboard_id: UUID,
+        scope: "RowScope",
+        budget: int,
+        db: AsyncSession,
     ) -> tuple[int, list["WeeklyTotal"]]: ...
 
     async def weekly_prior(
-        self, graph_id: UUID, dashboard_id: UUID, scope: "RowScope",
-        iso_pairs: tuple[tuple[int, int], ...], db: AsyncSession,
+        self,
+        graph_id: UUID,
+        dashboard_id: UUID,
+        scope: "RowScope",
+        iso_pairs: tuple[tuple[int, int], ...],
+        db: AsyncSession,
     ) -> dict[tuple[int, int], float | None]: ...
 
     async def profile_segments(
-        self, graph_id: UUID, dashboard_id: UUID, scope: "RowScope",
-        segment_key: str, budget: int, db: AsyncSession, *, rank_segments: bool = False,
+        self,
+        graph_id: UUID,
+        dashboard_id: UUID,
+        scope: "RowScope",
+        segment_key: str,
+        budget: int,
+        db: AsyncSession,
+        *,
+        rank_segments: bool = False,
     ) -> tuple[int, list["SegmentShare"]]: ...
 
     async def group_missing_dimension_facts(
-        self, graph_id: UUID, dashboard_id: UUID, scope: "RowScope",
-        segment_key: str, db: AsyncSession,
+        self,
+        graph_id: UUID,
+        dashboard_id: UUID,
+        scope: "RowScope",
+        segment_key: str,
+        db: AsyncSession,
     ) -> dict[tuple[str, str | None], int]: ...
 
     async def duration_family_totals(
-        self, graph_id: UUID, dashboard_id: UUID, scope: "RowScope",
-        raw_measure: str, standard_measure: str, group_budget: int, db: AsyncSession,
+        self,
+        graph_id: UUID,
+        dashboard_id: UUID,
+        scope: "RowScope",
+        raw_measure: str,
+        standard_measure: str,
+        group_budget: int,
+        db: AsyncSession,
     ) -> dict[tuple[str, str | None], "FamilyRatio"]: ...
 
     async def latest_profile_year(
-        self, graph_id: UUID, dashboard_id: UUID, scope: "RowScope", db: AsyncSession,
+        self,
+        graph_id: UUID,
+        dashboard_id: UUID,
+        scope: "RowScope",
+        db: AsyncSession,
     ) -> int | None: ...
 
     async def scope_census(
-        self, graph_id: UUID, dashboard_id: UUID,
-        scope: "RowScope | None", db: AsyncSession, *,
-        date_start: date | None = None, date_end: date | None = None,
+        self,
+        graph_id: UUID,
+        dashboard_id: UUID,
+        scope: "RowScope | None",
+        db: AsyncSession,
+        *,
+        date_start: date | None = None,
+        date_end: date | None = None,
     ) -> tuple[int, int, bool]: ...
 
     async def profile_scatter(
-        self, graph_id: UUID, dashboard_id: UUID, scope: "RowScope", budget: int, db: AsyncSession,
-    ) -> tuple[int, tuple[int, float, int, int, int, int], list[tuple[str, float, int, int, int, int]]]: ...
+        self,
+        graph_id: UUID,
+        dashboard_id: UUID,
+        scope: "RowScope",
+        budget: int,
+        db: AsyncSession,
+    ) -> tuple[
+        int,
+        tuple[int, float, int, int, int, int],
+        list[tuple[str, float, int, int, int, int]],
+    ]: ...
 
     async def option_page(
-        self, graph_id: UUID, dashboard_id: UUID, dim_key: str, context: "RowScope",
-        exclude_values: tuple[str, ...], selected_values: tuple[str, ...],
-        offset: int, limit: int, db: AsyncSession, *, search: str | None = None,
+        self,
+        graph_id: UUID,
+        dashboard_id: UUID,
+        dim_key: str,
+        context: "RowScope",
+        exclude_values: tuple[str, ...],
+        selected_values: tuple[str, ...],
+        offset: int,
+        limit: int,
+        db: AsyncSession,
+        *,
+        search: str | None = None,
     ) -> tuple[int, list[str], list[str]]: ...
 
     async def option_vocabularies(
-        self, graph_id: UUID, dashboard_id: UUID, context: "RowScope",
-        requests: Sequence["OptionVocabularyRequest"], db: AsyncSession, *,
+        self,
+        graph_id: UUID,
+        dashboard_id: UUID,
+        context: "RowScope",
+        requests: Sequence["OptionVocabularyRequest"],
+        db: AsyncSession,
+        *,
         finite_date_bounds: bool,
     ) -> list[tuple[int, list[str], list[str]]]: ...
 
     async def scatter_group_count(
-        self, graph_id: UUID, dashboard_id: UUID, scope: "RowScope",
-        windows: tuple[tuple[int, date, date], ...], db: AsyncSession,
+        self,
+        graph_id: UUID,
+        dashboard_id: UUID,
+        scope: "RowScope",
+        windows: tuple[tuple[int, date, date], ...],
+        db: AsyncSession,
     ) -> int: ...
 
     async def scatter_window_census(
-        self, graph_id: UUID, dashboard_id: UUID, scope: "RowScope",
-        windows: tuple[tuple[int, date, date], ...], db: AsyncSession,
+        self,
+        graph_id: UUID,
+        dashboard_id: UUID,
+        scope: "RowScope",
+        windows: tuple[tuple[int, date, date], ...],
+        db: AsyncSession,
     ) -> tuple[int, int, bool]: ...
 
     async def scatter_weekly(
-        self, graph_id: UUID, dashboard_id: UUID, scope: "RowScope", window_start: date,
-        window_end: date, iso_year: int, weekly_budget: int, db: AsyncSession,
-    ) -> tuple[list[tuple[str, str | None, int, float | None]], list[tuple[str, str | None, int, int]]]: ...
+        self,
+        graph_id: UUID,
+        dashboard_id: UUID,
+        scope: "RowScope",
+        window_start: date,
+        window_end: date,
+        iso_year: int,
+        weekly_budget: int,
+        db: AsyncSession,
+    ) -> tuple[
+        list[tuple[str, str | None, int, float | None]],
+        list[tuple[str, str | None, int, int]],
+    ]: ...

@@ -639,9 +639,7 @@ class ReconcilerLease:
         token = secrets.token_urlsafe(32)
         try:
             acquired = await asyncio.wait_for(
-                self._client.set(
-                    LEASE_KEY, token, nx=True, ex=self._ttl_seconds
-                ),
+                self._client.set(LEASE_KEY, token, nx=True, ex=self._ttl_seconds),
                 timeout=ACQUIRE_TIMEOUT_SECONDS,
             )
         except (RedisError, OSError, TimeoutError):
@@ -688,9 +686,7 @@ class ReconcilerLease:
         token = secrets.token_urlsafe(32)
         try:
             acquired = await asyncio.wait_for(
-                self._client.set(
-                    LEASE_KEY, token, nx=True, ex=self._ttl_seconds
-                ),
+                self._client.set(LEASE_KEY, token, nx=True, ex=self._ttl_seconds),
                 timeout=ACQUIRE_TIMEOUT_SECONDS,
             )
         except (RedisError, OSError, TimeoutError):

@@ -54,8 +54,10 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import load_only, noload
 
-from mkobi.db.models import aggregated_data as aggregated_data_model
-from mkobi.db.models import graphs as graph_model
+from mkobi.db.models import (
+    aggregated_data as aggregated_data_model,
+    graphs as graph_model,
+)
 from mkobi.interfaces.repository_interfaces import IAggregatedDataRepository
 from mkobi.models.enums import ErrorCode
 from mkobi.utils.dimension_identity import render_dimension_scalar
@@ -135,8 +137,12 @@ class AggregatedDataRepository(IAggregatedDataRepository):
     write path is :class:`mkobi.data.storage.manager.StorageManager`.
     Implements IAggregatedDataRepository interface.
     """
+
     async def represented_dates_for_graph(
-        self, dashboard_id: UUID, graph_id: UUID, db: AsyncSession,
+        self,
+        dashboard_id: UUID,
+        graph_id: UUID,
+        db: AsyncSession,
         incoming_dates: tuple[date, ...],
     ) -> set[date]:
         """Query all candidate dates in bounded predicates without display limits."""
@@ -144,12 +150,20 @@ class AggregatedDataRepository(IAggregatedDataRepository):
         value = model.dims["date"].astext
         represented: set[date] = set()
         for offset in range(0, len(incoming_dates), 1000):
-            rows = await db.scalars(select(value).where(
-                model.dashboard_id == dashboard_id, model.graph_id == graph_id,
-                value.in_([d.isoformat() for d in incoming_dates[offset:offset + 1000]]),
-            ).distinct())
+            rows = await db.scalars(
+                select(value)
+                .where(
+                    model.dashboard_id == dashboard_id,
+                    model.graph_id == graph_id,
+                    value.in_([
+                        d.isoformat() for d in incoming_dates[offset : offset + 1000]
+                    ]),
+                )
+                .distinct()
+            )
             represented.update(date.fromisoformat(row) for row in rows)
         return represented
+
     async def bulk_insert(
         self,
         db: AsyncSession,
@@ -197,6 +211,7 @@ class AggregatedDataRepository(IAggregatedDataRepository):
                 "canonicalised and the conflict target matches (DP-110)."
             ),
         )
+
     async def get_by_dashboard_id(
         self, dashboard_id: UUID, db: AsyncSession
     ) -> list[aggregated_data_model.AggregatedData]:
@@ -218,7 +233,9 @@ class AggregatedDataRepository(IAggregatedDataRepository):
             result = await db.execute(
                 select(aggregated_data_model.AggregatedData)
                 .options(*_response_columns_only())
-                .where(aggregated_data_model.AggregatedData.dashboard_id == dashboard_id)
+                .where(
+                    aggregated_data_model.AggregatedData.dashboard_id == dashboard_id
+                )
                 .order_by(aggregated_data_model.AggregatedData.id)
             )
             data = list(result.scalars().all())
@@ -235,6 +252,7 @@ class AggregatedDataRepository(IAggregatedDataRepository):
                 e,
             )
             raise
+
     @staticmethod
     def _dashboard_filter_conditions(
         dashboard_id: UUID | None,
@@ -297,9 +315,7 @@ class AggregatedDataRepository(IAggregatedDataRepository):
                 aggregated_data_model.AggregatedData.dashboard_id == dashboard_id
             )
         if graph_id is not None:
-            conditions.append(
-                aggregated_data_model.AggregatedData.graph_id == graph_id
-            )
+            conditions.append(aggregated_data_model.AggregatedData.graph_id == graph_id)
         if filters:
             for key, value in filters.items():
                 value_expr = aggregated_data_model.AggregatedData.dims[key].astext
@@ -518,6 +534,7 @@ class AggregatedDataRepository(IAggregatedDataRepository):
                 e,
             )
             raise
+
     async def dimension_presence(
         self,
         dashboard_id: UUID,
@@ -750,9 +767,7 @@ class AggregatedDataRepository(IAggregatedDataRepository):
         graph_totals = totals_query.cte("graph_totals")
 
         consumed = func.coalesce(
-            func.sum(
-                func.least(graph_totals.c.total, literal(per_graph_rows))
-            ).over(
+            func.sum(func.least(graph_totals.c.total, literal(per_graph_rows))).over(
                 order_by=graph_totals.c.graph_id,
                 rows=(None, -1),
             ),
@@ -776,7 +791,8 @@ class AggregatedDataRepository(IAggregatedDataRepository):
                 model.id.label("id"),
                 model.dims.label("dims"),
                 model.metrics.label("metrics"),
-                func.row_number()
+                func
+                .row_number()
                 .over(partition_by=model.graph_id, order_by=model.id)
                 .label("row_number"),
             )
@@ -833,17 +849,14 @@ class AggregatedDataRepository(IAggregatedDataRepository):
         )
 
         page = union_all(kept, degenerate).subquery("page")
-        return (
-            select(
-                page.c.graph_id,
-                page.c.total,
-                page.c.allocation,
-                page.c.id,
-                page.c.dims,
-                page.c.metrics,
-            )
-            .order_by(page.c.graph_id, page.c.id)
-        )
+        return select(
+            page.c.graph_id,
+            page.c.total,
+            page.c.allocation,
+            page.c.id,
+            page.c.dims,
+            page.c.metrics,
+        ).order_by(page.c.graph_id, page.c.id)
 
     async def delete_by_graph_id(
         self,
@@ -861,10 +874,11 @@ class AggregatedDataRepository(IAggregatedDataRepository):
         """
         try:
             result = await db.execute(
-                delete(aggregated_data_model.AggregatedData)
-                .where(aggregated_data_model.AggregatedData.graph_id == graph_id)
+                delete(aggregated_data_model.AggregatedData).where(
+                    aggregated_data_model.AggregatedData.graph_id == graph_id
+                )
             )
-            count = result.rowcount if hasattr(result, 'rowcount') else 0
+            count = result.rowcount if hasattr(result, "rowcount") else 0
             logger.info(
                 "Data deleted: graph_id=%s, count=%s",
                 graph_id,
@@ -878,6 +892,7 @@ class AggregatedDataRepository(IAggregatedDataRepository):
                 e,
             )
             raise
+
     async def delete_by_dashboard_id(
         self,
         dashboard_id: UUID,
@@ -894,10 +909,11 @@ class AggregatedDataRepository(IAggregatedDataRepository):
         """
         try:
             result = await db.execute(
-                delete(aggregated_data_model.AggregatedData)
-                .where(aggregated_data_model.AggregatedData.dashboard_id == dashboard_id)
+                delete(aggregated_data_model.AggregatedData).where(
+                    aggregated_data_model.AggregatedData.dashboard_id == dashboard_id
+                )
             )
-            count = result.rowcount if hasattr(result, 'rowcount') else 0
+            count = result.rowcount if hasattr(result, "rowcount") else 0
             logger.info(
                 "Data deleted: dashboard_id=%s, count=%s",
                 dashboard_id,
@@ -911,6 +927,7 @@ class AggregatedDataRepository(IAggregatedDataRepository):
                 e,
             )
             raise
+
     async def get_dims_values(
         self,
         graph_id: UUID,
@@ -963,9 +980,7 @@ class AggregatedDataRepository(IAggregatedDataRepository):
                     value_expr.label("value_name"),
                     func.min(aggregated_data_model.AggregatedData.id).label("first_id"),
                 )
-                .where(
-                    aggregated_data_model.AggregatedData.graph_id == graph_id
-                )
+                .where(aggregated_data_model.AggregatedData.graph_id == graph_id)
                 .group_by(value_expr)
                 .subquery()
             )

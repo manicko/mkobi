@@ -7,24 +7,23 @@ import pytest
 from jose import jwt
 
 import mkobi.core.security as security
+from mkobi.config import get_config
 from mkobi.core.security import (
+    MAX_PASSWORD_LENGTH,
     SESSION_STARTED_AT_CLAIM,
     InvalidSessionOriginError,
+    _truncate_password,
+    create_access_token,
+    create_refresh_token,
+    decode_token,
     hash_password,
     remaining_session_lifetime_seconds,
     session_deadline_millis,
     session_lifetime_expired,
     session_origin_from_claims,
-    verify_password,
-    create_access_token,
-    create_refresh_token,
-    decode_token,
     validate_refresh_token,
-    _truncate_password,
+    verify_password,
 )
-from mkobi.config import get_config
-from mkobi.core.security import MAX_PASSWORD_LENGTH
-
 
 
 class TestTruncatePassword:
@@ -288,7 +287,8 @@ class TestValidateRefreshToken:
     def test_expired_refresh_token_returns_none(self):
         """Expired refresh token should return None."""
         # Create expired token manually
-        from datetime import datetime, UTC
+        from datetime import UTC, datetime
+
         expired_payload = {
             "user_id": "1",
             "exp": datetime.now(UTC) - timedelta(seconds=1),  # Already expired
@@ -367,7 +367,6 @@ class TestIntegration:
         decoded = decode_token(token)
         assert decoded is not None
         assert decoded["user_id"] == "999"
-
 
 
 class TestVerifyTruncationUnchanged:

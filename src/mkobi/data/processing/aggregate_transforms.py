@@ -81,6 +81,7 @@ def calculate_aggregations(
         logger.debug("Custom metrics: %s", custom_metrics)
         # Import here to avoid circular import
         from mkobi.data.processing.filter_transforms import _add_computed_fields
+
         result = _add_computed_fields(result, custom_metrics)
 
     logger.info("Aggregations calculated: %d rows", result.shape[0])
@@ -176,7 +177,11 @@ def _apply_groupby_aggregations(
             func_str = getattr(agg, "function", None)
 
         try:
-            func_enum = AggregationFunctionEnum(func_str) if isinstance(func_str, str) else func_str
+            func_enum = (
+                AggregationFunctionEnum(func_str)
+                if isinstance(func_str, str)
+                else func_str
+            )
         except ValueError:
             logger.warning("Unknown aggregation function: %s", func_str)
             continue
@@ -311,16 +316,21 @@ def _calculate_yoy(
         ])
 
         year_diff = pl.col(year_column) - pl.col("__prev_year")
-        prev_value_expr = pl.when(year_diff == 1).then(pl.col("__prev_value")).otherwise(None)
+        prev_value_expr = (
+            pl.when(year_diff == 1).then(pl.col("__prev_value")).otherwise(None)
+        )
     else:
         shift_lag = 1
         if shift_group_cols:
-            prev_value_expr = pl.col(value_column).shift(shift_lag).over(shift_group_cols)
+            prev_value_expr = (
+                pl.col(value_column).shift(shift_lag).over(shift_group_cols)
+            )
         else:
             prev_value_expr = pl.col(value_column).shift(shift_lag)
 
     result = result.with_columns([
-        pl.when(prev_value_expr.is_null() | (prev_value_expr == 0))
+        pl
+        .when(prev_value_expr.is_null() | (prev_value_expr == 0))
         .then(None)
         .otherwise((pl.col(value_column) - prev_value_expr) / prev_value_expr * 100)
         .alias(alias)
@@ -329,7 +339,8 @@ def _calculate_yoy(
     result = result.with_columns([pl.col(alias).fill_nan(None)])
     # Handle infinity values from division by zero edge cases
     result = result.with_columns(
-        pl.when(pl.col(alias).is_infinite())
+        pl
+        .when(pl.col(alias).is_infinite())
         .then(None)
         .otherwise(pl.col(alias))
         .alias(alias)
@@ -360,10 +371,13 @@ def _calculate_share(
         pl.DataFrame: DataFrame with share column.
     """
     if group_cols:
-        total_df = df.group_by(group_cols).agg(pl.col(value_column).sum().alias("total"))
+        total_df = df.group_by(group_cols).agg(
+            pl.col(value_column).sum().alias("total")
+        )
         result = df.join(total_df, on=group_cols)
         result = result.with_columns(
-            pl.when(pl.col("total") == 0)
+            pl
+            .when(pl.col("total") == 0)
             .then(0.0)
             .otherwise(pl.col(value_column) / pl.col("total") * 100)
             .alias(alias)

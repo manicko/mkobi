@@ -51,6 +51,7 @@ class ProcessingConfigRepository(IProcessingConfigRepository):
     separate database session with automatic transaction management.
     Implements IProcessingConfigRepository interface.
     """
+
     async def get(
         self, id: UUID, db: AsyncSession
     ) -> processing_config_model.ProcessingConfig | None:
@@ -70,27 +71,19 @@ class ProcessingConfigRepository(IProcessingConfigRepository):
         try:
             result = await db.execute(
                 select(processing_config_model.ProcessingConfig)
-                .where(
-                    processing_config_model.ProcessingConfig.dashboard_id
-                    == id
-                )
+                .where(processing_config_model.ProcessingConfig.dashboard_id == id)
                 .options(*_metadata_only())
             )
             config = result.scalar_one_or_none()
             if config:
-                logger.info(
-                    "Processing config retrieved: dashboard_id=%s", id
-                )
+                logger.info("Processing config retrieved: dashboard_id=%s", id)
             else:
-                logger.warning(
-                    "Processing config not found: dashboard_id=%s", id
-                )
+                logger.warning("Processing config not found: dashboard_id=%s", id)
             return cast(processing_config_model.ProcessingConfig | None, config)
         except SQLAlchemyError as e:
-            logger.error(
-                "Error getting config dashboard_id=%s: %s", id, e
-            )
+            logger.error("Error getting config dashboard_id=%s: %s", id, e)
             raise
+
     async def create(
         self, db: AsyncSession, **kwargs: Any
     ) -> processing_config_model.ProcessingConfig | None:
@@ -115,6 +108,7 @@ class ProcessingConfigRepository(IProcessingConfigRepository):
         except SQLAlchemyError as e:
             logger.error("Error creating processing config: %s", e)
             raise
+
     async def update(
         self, id: UUID, db: AsyncSession, **kwargs: Any
     ) -> processing_config_model.ProcessingConfig | None:
@@ -131,17 +125,12 @@ class ProcessingConfigRepository(IProcessingConfigRepository):
         try:
             result = await db.execute(
                 select(processing_config_model.ProcessingConfig)
-                .where(
-                    processing_config_model.ProcessingConfig.dashboard_id
-                    == id
-                )
+                .where(processing_config_model.ProcessingConfig.dashboard_id == id)
                 .options(*_metadata_only())
             )
             config_obj = result.scalar_one_or_none()
             if not config_obj:
-                logger.warning(
-                    "Config not found for update: dashboard_id=%s", id
-                )
+                logger.warning("Config not found for update: dashboard_id=%s", id)
                 return None
             for key, value in kwargs.items():
                 if hasattr(config_obj, key):
@@ -151,10 +140,9 @@ class ProcessingConfigRepository(IProcessingConfigRepository):
             logger.info("Processing config updated: dashboard_id=%s", id)
             return cast(processing_config_model.ProcessingConfig | None, config_obj)
         except SQLAlchemyError as e:
-            logger.error(
-                "Error updating config dashboard_id=%s: %s", id, e
-            )
+            logger.error("Error updating config dashboard_id=%s: %s", id, e)
             raise
+
     async def delete(self, id: UUID, db: AsyncSession) -> bool:
         """Delete processing config.
 
@@ -168,27 +156,21 @@ class ProcessingConfigRepository(IProcessingConfigRepository):
         try:
             result = await db.execute(
                 select(processing_config_model.ProcessingConfig)
-                .where(
-                    processing_config_model.ProcessingConfig.dashboard_id
-                    == id
-                )
+                .where(processing_config_model.ProcessingConfig.dashboard_id == id)
                 .options(*_metadata_only())
             )
             config_obj = result.scalar_one_or_none()
             if not config_obj:
-                logger.warning(
-                    "Config not found for deletion: dashboard_id=%s", id
-                )
+                logger.warning("Config not found for deletion: dashboard_id=%s", id)
                 return False
             await db.delete(config_obj)
             await db.flush()
             logger.info("Processing config deleted: dashboard_id=%s", id)
             return True
         except SQLAlchemyError as e:
-            logger.error(
-                "Error deleting config dashboard_id=%s: %s", id, e
-            )
+            logger.error("Error deleting config dashboard_id=%s: %s", id, e)
             raise
+
     async def get_all(
         self, db: AsyncSession, limit: int | None = None, skip: int = 0
     ) -> list[processing_config_model.ProcessingConfig]:

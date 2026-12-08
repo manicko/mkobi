@@ -18,8 +18,8 @@ from sqlalchemy.exc import (
     InvalidRequestError,
     OperationalError,
     StatementError,
+    TimeoutError as SATimeoutError,
 )
-from sqlalchemy.exc import TimeoutError as SATimeoutError
 from sqlalchemy.ext.asyncio import (
     AsyncSession,
     async_sessionmaker,

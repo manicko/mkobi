@@ -10,7 +10,6 @@ import re
 import secrets
 import string
 from typing import TYPE_CHECKING, Any, cast
-
 from uuid import UUID, uuid4
 
 from sqlalchemy.exc import IntegrityError
@@ -29,6 +28,8 @@ from mkobi.interfaces.repository_interfaces import (
     RegistrationTransition,
 )
 from mkobi.interfaces.service_interfaces import IAuthService
+from mkobi.models.enums import ErrorCode, RegistrationStatus, UserRole
+from mkobi.models.user import UserRead
 from mkobi.utils.exceptions import AppException
 from mkobi.utils.validators import (
     EMAIL_REGEX,
@@ -36,8 +37,6 @@ from mkobi.utils.validators import (
     validate_password_or_raise,
     validate_user_role,
 )
-from mkobi.models.enums import ErrorCode, RegistrationStatus, UserRole
-from mkobi.models.user import UserRead
 
 if TYPE_CHECKING:
     from mkobi.core.temp_password_store import TempPasswordStore
@@ -109,9 +108,12 @@ class AuthService(IAuthService):
         # Store config and preprocess blocked domains for efficient lookup
         if config is None:
             from mkobi.config import get_config
+
             config = get_config()
         self.config = config
-        self.blocked_domains_set = set(domain.lower() for domain in config.email.blocked_domains)
+        self.blocked_domains_set = set(
+            domain.lower() for domain in config.email.blocked_domains
+        )
 
     def _validate_email_format(self, email: str) -> str:
         """Validate email format using regular expression.
@@ -252,9 +254,7 @@ class AuthService(IAuthService):
         # api/routes/auth.py::_handle_login turns into AUTHENTICATION_FAILED.
         # Compare the ORM row, not the projected UserRead.
         if not user_obj.is_active:
-            logger.info(
-                "Login refused for deactivated user", extra={"email": email}
-            )
+            logger.info("Login refused for deactivated user", extra={"email": email})
             return None
 
         logger.info("User successfully authenticated", extra={"email": email})
@@ -279,7 +279,6 @@ class AuthService(IAuthService):
             "user": user_read,
         }
 
-
     def create_access_token(self, user_id: UUID, role: str) -> str:
         """Create access token for user.
 
@@ -290,11 +289,11 @@ class AuthService(IAuthService):
         Returns:
             str: JWT token string.
         """
-        return str(create_access_token({"user_id": str(user_id), "email": "", "role": role}))
+        return str(
+            create_access_token({"user_id": str(user_id), "email": "", "role": role})
+        )
 
-    async def get_user_by_id(
-        self, user_id: UUID, db: AsyncSession
-    ) -> UserRead | None:
+    async def get_user_by_id(self, user_id: UUID, db: AsyncSession) -> UserRead | None:
         """Get user by ID.
 
         Args:
@@ -386,10 +385,10 @@ class AuthService(IAuthService):
         logger.info("Creating registration request", extra={"email": email, "ip": ip})
 
         # Guard against malformed email addresses
-        if '@' not in email:
+        if "@" not in email:
             logger.warning(
                 "Registration attempt with invalid email (missing '@')",
-                extra={"email": email}
+                extra={"email": email},
             )
             raise ValueError("Invalid email format")
 
@@ -406,13 +405,13 @@ class AuthService(IAuthService):
             ):
                 logger.warning(
                     "Registration request already exists (active)",
-                    extra={"email": email, "status": existing_request.status.value}
+                    extra={"email": email, "status": existing_request.status.value},
                 )
                 raise ValueError("Unable to process registration request")
             if existing_request.status == RegistrationStatus.REJECTED:
                 logger.warning(
                     "Registration request already exists (rejected)",
-                    extra={"email": email, "status": existing_request.status.value}
+                    extra={"email": email, "status": existing_request.status.value},
                 )
                 raise ValueError("Unable to process registration request")
 
@@ -420,7 +419,7 @@ class AuthService(IAuthService):
         if email_domain in self.blocked_domains_set:
             logger.warning(
                 "Registration attempt with blocked email domain",
-                extra={"email": email, "domain": email_domain}
+                extra={"email": email, "domain": email_domain},
             )
             raise ValueError("Unable to process registration request")
 
@@ -487,7 +486,9 @@ class AuthService(IAuthService):
         # Get user by ID with hash for verification
         user_obj = await self.user_repo.get_with_hash(user_id, db)
         if user_obj is None:
-            logger.warning("User not found for password change", extra={"user_id": str(user_id)})
+            logger.warning(
+                "User not found for password change", extra={"user_id": str(user_id)}
+            )
             raise ValueError("User not found")
 
         if not verify_password(current_password, user_obj.password_hash):
@@ -560,19 +561,22 @@ class AuthService(IAuthService):
         """
         logger.info(
             "Admin password reset: user_id=%s, admin_id=%s",
-            user_id, admin_user_id,
+            user_id,
+            admin_user_id,
         )
 
         if user_id == admin_user_id:
             logger.warning(
-                "Admin attempted self-password-reset: %s", admin_user_id,
+                "Admin attempted self-password-reset: %s",
+                admin_user_id,
             )
             raise ValueError("Admin cannot reset own password")
 
         user_obj = await self.user_repo.get_with_hash(user_id, db)
         if user_obj is None:
             logger.warning(
-                "User not found for password reset: %s", user_id,
+                "User not found for password reset: %s",
+                user_id,
             )
             return None
 
@@ -581,7 +585,8 @@ class AuthService(IAuthService):
         password_hash = hash_password(temp_password)
 
         await self.user_repo.update(
-            user_id, db,
+            user_id,
+            db,
             password_hash=password_hash,
             force_password_change=True,
         )
@@ -658,7 +663,8 @@ class AuthService(IAuthService):
         """
         logger.info(
             "Approving registration request: id=%s, admin_id=%s",
-            request_id, admin_user_id,
+            request_id,
+            admin_user_id,
         )
 
         transition = await self.reg_request_repo.update_status(
@@ -729,7 +735,8 @@ class AuthService(IAuthService):
 
         logger.info(
             "Registration request approved: id=%s, user_id=%s",
-            request_id, user.id,
+            request_id,
+            user.id,
         )
         return {
             "message": "Registration request approved",

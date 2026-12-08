@@ -30,7 +30,20 @@ activate = lifecycle.activate
 package_env = lifecycle.package_env
 
 
-@pytest.mark.parametrize("operation", ["dashboard", "graph_create", "graph_update", "graph_delete", "filter", "layout", "processing", "binding", "attachment"])
+@pytest.mark.parametrize(
+    "operation",
+    [
+        "dashboard",
+        "graph_create",
+        "graph_update",
+        "graph_delete",
+        "filter",
+        "layout",
+        "processing",
+        "binding",
+        "attachment",
+    ],
+)
 async def test_generic_managed_mutation_rejected(package_env, operation):
     maker, _, service = package_env
     result = await activate(package_env)
@@ -51,17 +64,27 @@ async def test_generic_managed_mutation_rejected(package_env, operation):
                     config={"graph_types": ["bar"]},
                 )
             elif operation == "graph_create":
-                await GraphService(GraphRepository(), guard).create_graph(result.dashboard_id, "New", "bar", {}, db, dimensions=[], metrics=[])
+                await GraphService(GraphRepository(), guard).create_graph(
+                    result.dashboard_id, "New", "bar", {}, db, dimensions=[], metrics=[]
+                )
             elif operation == "graph_update":
-                await GraphService(GraphRepository(), guard).update_graph(graph_id, db, name="New")
+                await GraphService(GraphRepository(), guard).update_graph(
+                    graph_id, db, name="New"
+                )
             elif operation == "graph_delete":
                 await GraphService(GraphRepository(), guard).delete_graph(graph_id, db)
             elif operation == "filter":
-                await FilterService(guard.filter_repo, guard).update_filter(filter_id, FilterUpdate(name="Changed"), db)
+                await FilterService(guard.filter_repo, guard).update_filter(
+                    filter_id, FilterUpdate(name="Changed"), db
+                )
             elif operation == "layout":
-                await LayoutService(guard.layout_repo, guard).update_layout(layout_id, LayoutUpdate(name="Changed"), db)
+                await LayoutService(guard.layout_repo, guard).update_layout(
+                    layout_id, LayoutUpdate(name="Changed"), db
+                )
             elif operation == "processing":
-                await ProcessingConfigService(ProcessingConfigRepository(), guard).delete(result.dashboard_id, db)
+                await ProcessingConfigService(
+                    ProcessingConfigRepository(), guard
+                ).delete(result.dashboard_id, db)
             elif operation == "binding":
                 await guard.mutation(result.dashboard_id, db)
             else:
@@ -100,12 +123,14 @@ async def test_mutation_returns_a_scalar_only_dashboard(package_env):
         )
         db.add_all([dashboard, graph])
         await db.flush()
-        db.add(AggregatedData(
-            dashboard_id=populated_id,
-            graph_id=graph.id,
-            dims={"category": "a"},
-            metrics={"revenue": 1},
-        ))
+        db.add(
+            AggregatedData(
+                dashboard_id=populated_id,
+                graph_id=graph.id,
+                dims={"category": "a"},
+                metrics={"revenue": 1},
+            )
+        )
         await db.flush()
 
         returned = await guard.mutation(populated_id, db)
@@ -121,10 +146,7 @@ async def test_mutation_returns_a_scalar_only_dashboard(package_env):
         with pytest.raises(AppException) as refusal:
             await guard.mutation(result.dashboard_id, db)
         assert refusal.value.code is ErrorCode.PERMISSION_DENIED
-        assert (
-            refusal.value.detail
-            == "Use package apply to change managed definitions"
-        )
+        assert refusal.value.detail == "Use package apply to change managed definitions"
         await db.rollback()
 
 
@@ -134,9 +156,18 @@ async def test_shared_reference_guard_checks_all_dashboards(package_env, layout)
     result = await activate(package_env)
     guard = service.guard
     async with maker() as db:
-        ordinary = Dashboard(id=uuid4(), name="Ordinary", created_by=actor, config={"graph_types": ["bar"]})
+        ordinary = Dashboard(
+            id=uuid4(),
+            name="Ordinary",
+            created_by=actor,
+            config={"graph_types": ["bar"]},
+        )
         db.add(ordinary)
-        obj = Layout(name=f"shared-{uuid4()}", definition={}) if layout else Filter(name=f"shared_{uuid4().hex}", type="select", config={})
+        obj = (
+            Layout(name=f"shared-{uuid4()}", definition={})
+            if layout
+            else Filter(name=f"shared_{uuid4().hex}", type="select", config={})
+        )
         db.add(obj)
         await db.flush()
         if layout:
@@ -144,7 +175,9 @@ async def test_shared_reference_guard_checks_all_dashboards(package_env, layout)
             await guard.dashboard_repo.update(result.dashboard_id, db, layout_id=obj.id)
         else:
             await guard.dashboard_filter_repo.bind_filter(ordinary.id, obj.id, db)
-            await guard.dashboard_filter_repo.bind_filter(result.dashboard_id, obj.id, db)
+            await guard.dashboard_filter_repo.bind_filter(
+                result.dashboard_id, obj.id, db
+            )
         object_id = obj.id
         await db.commit()
         try:
@@ -160,7 +193,9 @@ async def test_reserved_names_and_metadata_rejected(package_env):
     maker, _, service = package_env
     async with maker() as db:
         with pytest.raises(AppException):
-            await FilterService(service.guard.filter_repo, service.guard).create_filter("pkg.fake.field", "select", {}, db)
+            await FilterService(service.guard.filter_repo, service.guard).create_filter(
+                "pkg.fake.field", "select", {}, db
+            )
         with pytest.raises(AppException):
             service.guard.reject_metadata({"package_binding": {"forged": True}})
 
@@ -186,10 +221,15 @@ async def test_owned_global_delete_is_atomic(package_env, monkeypatch, fail_clea
         else:
             assert await service.delete_dashboard(result.dashboard_id, db)
     async with maker() as observer:
-        assert (await observer.get(Dashboard, result.dashboard_id) is not None) == fail_cleanup
+        assert (
+            await observer.get(Dashboard, result.dashboard_id) is not None
+        ) == fail_cleanup
         for identity in result.binding.runtime_ids.filters.values():
             assert (await observer.get(Filter, identity) is not None) == fail_cleanup
-        assert (await observer.get(Layout, result.binding.runtime_ids.layouts["layout"]) is not None) == fail_cleanup
+        assert (
+            await observer.get(Layout, result.binding.runtime_ids.layouts["layout"])
+            is not None
+        ) == fail_cleanup
 
 
 async def test_deletion_preserves_shared_and_unrelated_globals(package_env):
@@ -199,8 +239,15 @@ async def test_deletion_preserves_shared_and_unrelated_globals(package_env):
     filter_id = next(iter(result.binding.runtime_ids.filters.values()))
     layout_id = result.binding.runtime_ids.layouts["layout"]
     async with maker() as db:
-        ordinary = Dashboard(name="Shared layout holder", created_by=actor, config={"graph_types": ["bar"]}, layout_id=layout_id)
-        unrelated_filter = Filter(name=f"unrelated_{uuid4().hex}", type="select", config={})
+        ordinary = Dashboard(
+            name="Shared layout holder",
+            created_by=actor,
+            config={"graph_types": ["bar"]},
+            layout_id=layout_id,
+        )
+        unrelated_filter = Filter(
+            name=f"unrelated_{uuid4().hex}", type="select", config={}
+        )
         unrelated_layout = Layout(name=f"unrelated-{uuid4()}", definition={})
         db.add_all([ordinary, unrelated_filter, unrelated_layout])
         await db.flush()

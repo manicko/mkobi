@@ -1,4 +1,5 @@
 """Unit tests for GraphService business logic."""
+
 from unittest.mock import AsyncMock, MagicMock
 from uuid import uuid4
 
@@ -35,8 +36,16 @@ class TestGraphService:
 
     # --- Helper ---
 
-    def _make_graph_obj(self, graph_id=None, name="Test Graph", dashboard_id=None,
-                         type_=GraphType.BAR, config=None, dimensions=None, metrics=None):
+    def _make_graph_obj(
+        self,
+        graph_id=None,
+        name="Test Graph",
+        dashboard_id=None,
+        type_=GraphType.BAR,
+        config=None,
+        dimensions=None,
+        metrics=None,
+    ):
         """Create a mock graph DB object."""
         obj = MagicMock()
         obj.id = graph_id or uuid4()
@@ -111,7 +120,9 @@ class TestGraphService:
         mock_graph_repo.create.assert_not_called()
         mock_db.commit.assert_not_called()
 
-    async def test_create_graph_empty_name_raises(self, graph_service, mock_graph_repo, mock_db):
+    async def test_create_graph_empty_name_raises(
+        self, graph_service, mock_graph_repo, mock_db
+    ):
         """Test graph creation fails with empty name.
 
         ``GraphCreate`` refuses a blank name at the request boundary, so a blank
@@ -131,14 +142,18 @@ class TestGraphService:
         with pytest.raises(ValueError, match="Graph name cannot be empty"):
             await graph_service.create(data, db=mock_db)
 
-    async def test_create_graph_invalid_type_raises(self, graph_service, mock_graph_repo, mock_db):
+    async def test_create_graph_invalid_type_raises(
+        self, graph_service, mock_graph_repo, mock_db
+    ):
         """Test graph creation fails with invalid type via direct dict bypass."""
         with pytest.raises(ValueError, match="Invalid graph type"):
             await graph_service._validate_graph_data(
                 MagicMock(name="Test", type="invalid_type", dashboard_id=uuid4())
             )
 
-    async def test_create_graph_repo_returns_none_raises(self, graph_service, mock_graph_repo, mock_db):
+    async def test_create_graph_repo_returns_none_raises(
+        self, graph_service, mock_graph_repo, mock_db
+    ):
         """Test graph creation fails when repo returns None."""
         mock_graph_repo.create.return_value = None
 
@@ -189,7 +204,9 @@ class TestGraphService:
         assert isinstance(result, GraphRead)
         assert result.name == "Updated Graph"
 
-    async def test_update_graph_not_found(self, graph_service, mock_graph_repo, mock_db):
+    async def test_update_graph_not_found(
+        self, graph_service, mock_graph_repo, mock_db
+    ):
         """Test update returns None when graph not found."""
         mock_graph_repo.update.return_value = None
 
@@ -221,7 +238,9 @@ class TestGraphService:
 
         assert result is True
 
-    async def test_delete_graph_not_found(self, graph_service, mock_graph_repo, mock_db):
+    async def test_delete_graph_not_found(
+        self, graph_service, mock_graph_repo, mock_db
+    ):
         """Test deletion returns False when graph not found."""
         mock_graph_repo.delete.return_value = False
 
@@ -231,7 +250,9 @@ class TestGraphService:
 
     # --- list_by_dashboard tests ---
 
-    async def test_list_by_dashboard_with_graphs(self, graph_service, mock_graph_repo, mock_db):
+    async def test_list_by_dashboard_with_graphs(
+        self, graph_service, mock_graph_repo, mock_db
+    ):
         """Test listing graphs for a dashboard with results."""
         dashboard_id = uuid4()
         mock_graph_repo.get_by_dashboard_id.return_value = [
@@ -244,7 +265,9 @@ class TestGraphService:
         assert len(result) == 2
         assert all(isinstance(g, GraphRead) for g in result)
 
-    async def test_list_by_dashboard_empty(self, graph_service, mock_graph_repo, mock_db):
+    async def test_list_by_dashboard_empty(
+        self, graph_service, mock_graph_repo, mock_db
+    ):
         """Test listing graphs for dashboard with no graphs."""
         mock_graph_repo.get_by_dashboard_id.return_value = []
 
@@ -254,7 +277,9 @@ class TestGraphService:
 
     # --- get_graphs_by_dashboard tests ---
 
-    async def test_get_graphs_by_dashboard(self, graph_service, mock_graph_repo, mock_db):
+    async def test_get_graphs_by_dashboard(
+        self, graph_service, mock_graph_repo, mock_db
+    ):
         """Test get_graphs_by_dashboard alias method."""
         dashboard_id = uuid4()
         mock_graph_repo.get_by_dashboard_id.return_value = [
@@ -267,23 +292,31 @@ class TestGraphService:
 
     # --- get_graph_by_name_and_dashboard tests ---
 
-    async def test_get_graph_by_name_and_dashboard_found(self, graph_service, mock_graph_repo, mock_db):
+    async def test_get_graph_by_name_and_dashboard_found(
+        self, graph_service, mock_graph_repo, mock_db
+    ):
         """Test finding graph by name and dashboard."""
         dashboard_id = uuid4()
         mock_graph_repo.get_by_name_and_dashboard.return_value = self._make_graph_obj(
             name="Revenue Chart", dashboard_id=dashboard_id
         )
 
-        result = await graph_service.get_graph_by_name_and_dashboard("Revenue Chart", dashboard_id, db=mock_db)
+        result = await graph_service.get_graph_by_name_and_dashboard(
+            "Revenue Chart", dashboard_id, db=mock_db
+        )
 
         assert isinstance(result, GraphRead)
         assert result.name == "Revenue Chart"
 
-    async def test_get_graph_by_name_and_dashboard_not_found(self, graph_service, mock_graph_repo, mock_db):
+    async def test_get_graph_by_name_and_dashboard_not_found(
+        self, graph_service, mock_graph_repo, mock_db
+    ):
         """Test finding graph by name returns None when missing."""
         mock_graph_repo.get_by_name_and_dashboard.return_value = None
 
-        result = await graph_service.get_graph_by_name_and_dashboard("Missing", uuid4(), db=mock_db)
+        result = await graph_service.get_graph_by_name_and_dashboard(
+            "Missing", uuid4(), db=mock_db
+        )
 
         assert result is None
 

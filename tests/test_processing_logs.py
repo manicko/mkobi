@@ -1087,14 +1087,10 @@ class TestProcessingLogListTotalOrder:
         assert [log.id for log in second] == expected
 
         # ``get_by_dashboard`` publishes the same total order.
-        by_dashboard = await repo.get_by_dashboard(
-            dashboard.id, db=async_db_session
-        )
+        by_dashboard = await repo.get_by_dashboard(dashboard.id, db=async_db_session)
         assert [log.id for log in by_dashboard] == expected
 
         # "Latest" keeps its meaning on a tie: the last-written row wins.
-        latest = await repo.get_latest_by_dashboard(
-            dashboard.id, db=async_db_session
-        )
+        latest = await repo.get_latest_by_dashboard(dashboard.id, db=async_db_session)
         assert latest is not None
         assert latest.id == expected[0]

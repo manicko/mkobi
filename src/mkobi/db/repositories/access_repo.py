@@ -6,17 +6,15 @@ All methods use contextual session management and handle errors.
 
 import logging
 from collections.abc import Sequence
-from uuid import UUID
 from typing import cast
+from uuid import UUID
 
 from sqlalchemy import select
-from sqlalchemy.dialects.postgresql import Insert as PGInsert
-from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.dialects.postgresql import Insert as PGInsert, insert as pg_insert
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from mkobi.db.models import access as access_model
-from mkobi.db.models import dashboard as dashboard_model
+from mkobi.db.models import access as access_model, dashboard as dashboard_model
 from mkobi.interfaces.repository_interfaces import IAccessRepository
 from mkobi.models.enums import DashboardPermission
 
@@ -144,7 +142,9 @@ class AccessRepository(IAccessRepository):
             )
             raise
 
-    async def revoke_access(self, user_id: UUID, dashboard_id: UUID, db: AsyncSession) -> bool:
+    async def revoke_access(
+        self, user_id: UUID, dashboard_id: UUID, db: AsyncSession
+    ) -> bool:
         """Revoke user access to dashboard.
 
         Args:
@@ -323,7 +323,11 @@ class AccessRepository(IAccessRepository):
             raise
 
     async def get_by_dashboard(
-        self, dashboard_id: UUID, db: AsyncSession, limit: int | None = None, skip: int = 0
+        self,
+        dashboard_id: UUID,
+        db: AsyncSession,
+        limit: int | None = None,
+        skip: int = 0,
     ) -> list[access_model.DashboardAccess]:
         """Get access records for a dashboard, optionally bounded.
 

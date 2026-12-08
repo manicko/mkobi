@@ -4,8 +4,8 @@ Provides CRUD methods for Dashboard model.
 All methods use contextual session management and handle errors.
 """
 
-from uuid import UUID
 from typing import Any, cast
+from uuid import UUID
 
 from sqlalchemy import delete, select
 from sqlalchemy.exc import SQLAlchemyError
@@ -56,8 +56,10 @@ def _metadata_only(*, with_layout: bool = False):
     not suppress the load, so a caller that truly must not read ``layout`` needs
     a different helper.
     """
-    options = [raiseload(getattr(dashboard_model.Dashboard, name))
-               for name in _UNUSED_RELATIONSHIPS]
+    options = [
+        raiseload(getattr(dashboard_model.Dashboard, name))
+        for name in _UNUSED_RELATIONSHIPS
+    ]
     if with_layout:
         options.append(selectinload(dashboard_model.Dashboard.layout))
     return options
@@ -151,7 +153,9 @@ class DashboardRepository(IDashboardRepository):
                 return [(d, None) for d in dashboards]
 
             query = (
-                select(dashboard_model.Dashboard, access_model.DashboardAccess.permission)
+                select(
+                    dashboard_model.Dashboard, access_model.DashboardAccess.permission
+                )
                 .join(access_model.DashboardAccess)
                 .where(access_model.DashboardAccess.user_id == user_id)
                 .options(*_metadata_only())

@@ -6,17 +6,16 @@ All methods use async session and handle errors.
 
 import logging
 from collections.abc import Sequence
-from uuid import UUID
 from typing import Any, cast
+from uuid import UUID
 
 from sqlalchemy import delete, select
 from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import raiseload
 
 from mkobi.db.models import layout as layout_model
 from mkobi.interfaces.repository_interfaces import ILayoutRepository
-from sqlalchemy.ext.asyncio import AsyncSession
-
 
 logger = logging.getLogger(__name__)
 
@@ -43,8 +42,7 @@ def _metadata_only() -> list[Any]:
     keep their own refresh semantics.
     """
     return [
-        raiseload(getattr(layout_model.Layout, name))
-        for name in _UNUSED_RELATIONSHIPS
+        raiseload(getattr(layout_model.Layout, name)) for name in _UNUSED_RELATIONSHIPS
     ]
 
 
@@ -56,7 +54,9 @@ class LayoutRepository(ILayoutRepository):
     async session with error handling.
     """
 
-    async def get(self, layout_id: UUID, db: AsyncSession) -> layout_model.Layout | None:
+    async def get(
+        self, layout_id: UUID, db: AsyncSession
+    ) -> layout_model.Layout | None:
         """Get layout by ID, refusing the ``dashboards`` back-reference.
 
         ``LayoutRead`` declares scalars only, so the owning dashboards -- and,
@@ -89,7 +89,9 @@ class LayoutRepository(ILayoutRepository):
             logger.error("Error getting layout id=%s: %s", layout_id, e)
             raise
 
-    async def get_by_name(self, name: str, db: AsyncSession) -> layout_model.Layout | None:
+    async def get_by_name(
+        self, name: str, db: AsyncSession
+    ) -> layout_model.Layout | None:
         """Get layout by name.
 
         Args:
@@ -169,7 +171,9 @@ class LayoutRepository(ILayoutRepository):
             db.add(layout_obj)
             await db.flush()
             await db.refresh(layout_obj)
-            logger.info("Layout created: id=%s, name=%s", layout_obj.id, layout_obj.name)
+            logger.info(
+                "Layout created: id=%s, name=%s", layout_obj.id, layout_obj.name
+            )
             return cast(layout_model.Layout | None, layout_obj)
         except SQLAlchemyError as e:
             logger.error("Error creating layout: %s", e)
@@ -280,10 +284,9 @@ class LayoutRepository(ILayoutRepository):
         """
         try:
             from mkobi.db.models.dashboard import Dashboard
+
             result = await db.execute(
-                select(Dashboard.id)
-                .where(Dashboard.layout_id == layout_id)
-                .limit(1)
+                select(Dashboard.id).where(Dashboard.layout_id == layout_id).limit(1)
             )
             dashboard_id_raw = result.scalar_one_or_none()
             if dashboard_id_raw:
@@ -296,9 +299,7 @@ class LayoutRepository(ILayoutRepository):
             logger.debug("No dashboard found for layout: id=%s", layout_id)
             return None
         except SQLAlchemyError as e:
-            logger.error(
-                "Error getting dashboard for layout id=%s: %s", layout_id, e
-            )
+            logger.error("Error getting dashboard for layout id=%s: %s", layout_id, e)
             raise
 
     async def get_dashboard_ids_for_layout(
@@ -307,7 +308,9 @@ class LayoutRepository(ILayoutRepository):
         """Enumerate all references; the singular legacy helper is insufficient for writes."""
         from mkobi.db.models.dashboard import Dashboard
 
-        result = await db.execute(select(Dashboard.id).where(Dashboard.layout_id == layout_id))
+        result = await db.execute(
+            select(Dashboard.id).where(Dashboard.layout_id == layout_id)
+        )
         return list(result.scalars().all())
 
     async def get_dashboard_ids_by_layout_ids(
@@ -352,8 +355,11 @@ class LayoutRepository(ILayoutRepository):
         return references
 
     async def get_layouts_by_dashboard_ids(
-        self, dashboard_ids: list[UUID], db: AsyncSession,
-        limit: int | None = None, skip: int = 0,
+        self,
+        dashboard_ids: list[UUID],
+        db: AsyncSession,
+        limit: int | None = None,
+        skip: int = 0,
     ) -> list[layout_model.Layout]:
         """Get layouts by dashboard IDs, optionally bounded.
 
@@ -375,6 +381,7 @@ class LayoutRepository(ILayoutRepository):
         """
         try:
             from mkobi.db.models.dashboard import Dashboard
+
             query = (
                 select(layout_model.Layout)
                 .join(Dashboard, layout_model.Layout.id == Dashboard.layout_id)
@@ -385,9 +392,7 @@ class LayoutRepository(ILayoutRepository):
                 query = query.offset(skip).limit(limit)
             result = await db.execute(query)
             layouts = list(result.scalars().all())
-            logger.info(
-                "Layouts retrieved for dashboards: count=%s", len(layouts)
-            )
+            logger.info("Layouts retrieved for dashboards: count=%s", len(layouts))
             return layouts
         except SQLAlchemyError as e:
             logger.error("Error getting layouts by dashboard ids: %s", e)

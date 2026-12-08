@@ -4,9 +4,9 @@ Tests use the async_db_session fixture from conftest.py and real repositories
 without mocking. Every service method call explicitly passes db=async_db_session.
 """
 
-import pytest
 from uuid import uuid4
 
+import pytest
 from sqlalchemy import delete, select
 from sqlalchemy.exc import IntegrityError
 
@@ -15,33 +15,33 @@ from mkobi.core.security import hash_password
 from mkobi.db.models.dashboard import Dashboard
 from mkobi.db.models.filters import Filter as FilterModel
 from mkobi.db.models.layout import Layout as LayoutModel
-from mkobi.db.models.user import User as UserModel
 from mkobi.db.models.processing_configs import ProcessingConfig
-from mkobi.db.repositories.user_repo import UserRepository
-from mkobi.db.repositories.dashboard_repo import DashboardRepository
+from mkobi.db.models.user import User as UserModel
 from mkobi.db.repositories.access_repo import AccessRepository
-from mkobi.db.repositories.graph_repo import GraphRepository
+from mkobi.db.repositories.aggregated_data_repo import AggregatedDataRepository
+from mkobi.db.repositories.dashboard_repo import DashboardRepository
 from mkobi.db.repositories.filter_repo import FilterRepository
+from mkobi.db.repositories.graph_repo import GraphRepository
 from mkobi.db.repositories.layout_repo import LayoutRepository
 from mkobi.db.repositories.processing_config_repo import ProcessingConfigRepository
 from mkobi.db.repositories.processing_log_repo import ProcessingLogRepository
-from mkobi.db.repositories.aggregated_data_repo import AggregatedDataRepository
+from mkobi.db.repositories.user_repo import UserRepository
+from mkobi.models.enums import DashboardPermission, ErrorCode, GraphType, UserRole
+from mkobi.models.filters import FilterUpdate
+from mkobi.models.graph import GraphCreate
+from mkobi.models.layout import LayoutUpdate
 from mkobi.services.auth_service import AuthService
 from mkobi.services.dashboard_service import DashboardService
-from mkobi.services.graph_service import GraphService
 from mkobi.services.filter_service import FilterService
+from mkobi.services.graph_service import GraphService
 from mkobi.services.layout_service import LayoutService
+from mkobi.services.managed_dashboard_guard import ManagedDashboardGuard
 from mkobi.services.processing_config_service import ProcessingConfigService
 from mkobi.services.processing_log_service import ProcessingLogService
-from mkobi.models.graph import GraphCreate
-from mkobi.models.enums import ErrorCode, UserRole, GraphType, DashboardPermission
-from mkobi.models.layout import LayoutUpdate
-from mkobi.models.filters import FilterUpdate
-from mkobi.services.managed_dashboard_guard import ManagedDashboardGuard
 from mkobi.utils.exceptions import AppException, PermissionDeniedException
 
-
 # ========== AuthService Integration Tests ==========
+
 
 @pytest.mark.asyncio
 class TestAuthServiceIntegration:
@@ -50,7 +50,10 @@ class TestAuthServiceIntegration:
     @pytest.fixture
     def auth_service(self):
         """Create AuthService with real repositories."""
-        from mkobi.db.repositories.registration_request_repo import RegistrationRequestRepository
+        from mkobi.db.repositories.registration_request_repo import (
+            RegistrationRequestRepository,
+        )
+
         user_repo = UserRepository()
         reg_request_repo = RegistrationRequestRepository()
         return AuthService(user_repo, reg_request_repo)
@@ -68,7 +71,9 @@ class TestAuthServiceIntegration:
         assert result.email == unique_email
         assert result.role == UserRole.VIEWER
 
-    async def test_register_user_invalid_email_raises(self, auth_service, async_db_session):
+    async def test_register_user_invalid_email_raises(
+        self, auth_service, async_db_session
+    ):
         """Test registration with invalid email raises ValueError."""
         with pytest.raises(ValueError, match="Invalid email format"):
             await auth_service.register_user(
@@ -78,7 +83,9 @@ class TestAuthServiceIntegration:
                 db=async_db_session,
             )
 
-    async def test_register_user_duplicate_email_raises(self, auth_service, async_db_session):
+    async def test_register_user_duplicate_email_raises(
+        self, auth_service, async_db_session
+    ):
         """Test registration with duplicate email raises ValueError."""
         unique_email = f"dup_user_{uuid4().hex[:8]}@example.com"
         # First registration
@@ -151,6 +158,7 @@ class TestAuthServiceIntegration:
 
 # ========== DashboardService Integration Tests ==========
 
+
 @pytest.mark.asyncio
 class TestDashboardServiceIntegration:
     """Integration tests for DashboardService with real database."""
@@ -166,6 +174,7 @@ class TestDashboardServiceIntegration:
     async def owner_id(self, async_db_session):
         """Create and return a valid owner user ID."""
         from mkobi.core.security import hash_password
+
         unique_email = f"owner_{uuid4().hex[:8]}@example.com"
         user = await UserRepository().create(
             db=async_db_session,
@@ -188,7 +197,9 @@ class TestDashboardServiceIntegration:
         )
         return result
 
-    async def test_create_dashboard_with_db(self, dashboard_service, async_db_session, owner_id):
+    async def test_create_dashboard_with_db(
+        self, dashboard_service, async_db_session, owner_id
+    ):
         """Test dashboard creation with real database."""
         result = await dashboard_service.create_dashboard(
             name="New Dashboard",
@@ -201,7 +212,9 @@ class TestDashboardServiceIntegration:
         assert result.name == "New Dashboard"
         assert result.description == "Test description"
 
-    async def test_get_dashboard_with_db(self, dashboard_service, async_db_session, dashboard, owner_id):
+    async def test_get_dashboard_with_db(
+        self, dashboard_service, async_db_session, dashboard, owner_id
+    ):
         """Test getting dashboard by ID."""
         result = await dashboard_service.get_dashboard(
             dashboard_id=dashboard.id,
@@ -214,7 +227,9 @@ class TestDashboardServiceIntegration:
         # dashboard name now uses unique suffix
         assert result.name.startswith("Test Dashboard")
 
-    async def test_list_dashboards_with_db(self, dashboard_service, async_db_session, owner_id):
+    async def test_list_dashboards_with_db(
+        self, dashboard_service, async_db_session, owner_id
+    ):
         """Test listing dashboards."""
         # Create multiple dashboards
         await dashboard_service.create_dashboard(
@@ -345,7 +360,9 @@ class TestDashboardServiceIntegration:
                 assert updated is not None
                 assert updated.permission is expected
 
-    async def test_delete_dashboard_with_db(self, dashboard_service, async_db_session, owner_id):
+    async def test_delete_dashboard_with_db(
+        self, dashboard_service, async_db_session, owner_id
+    ):
         """Test deleting dashboard."""
         dashboard = await dashboard_service.create_dashboard(
             name="To Delete",
@@ -629,6 +646,7 @@ class TestReferenceIntegrityClassifier:
 
 # ========== GraphService Integration Tests ==========
 
+
 @pytest.mark.asyncio
 class TestGraphServiceIntegration:
     """Integration tests for GraphService with real database."""
@@ -647,6 +665,7 @@ class TestGraphServiceIntegration:
     async def dashboard_id(self, async_db_session):
         """Create and return a valid dashboard ID."""
         from mkobi.core.security import hash_password
+
         user_repo = UserRepository()
         unique_email = f"owner_{uuid4().hex[:8]}@example.com"
         user = await user_repo.create(
@@ -680,7 +699,9 @@ class TestGraphServiceIntegration:
         )
         return await graph_service.create(data, db=async_db_session)
 
-    async def test_create_graph_with_db(self, graph_service, async_db_session, dashboard_id):
+    async def test_create_graph_with_db(
+        self, graph_service, async_db_session, dashboard_id
+    ):
         """Test graph creation with real database."""
         data = GraphCreate(
             name="New Graph",
@@ -705,15 +726,24 @@ class TestGraphServiceIntegration:
     async def test_update_graph_with_db(self, graph_service, async_db_session, graph):
         """Test updating graph."""
         from mkobi.models.graph import GraphUpdate
+
         result = await graph_service.update(
             graph.id,
-            GraphUpdate(name="Updated Graph", type=None, config=None, dimensions=None, metrics=None),
+            GraphUpdate(
+                name="Updated Graph",
+                type=None,
+                config=None,
+                dimensions=None,
+                metrics=None,
+            ),
             db=async_db_session,
         )
         assert result is not None
         assert result.name == "Updated Graph"
 
-    async def test_delete_graph_with_db(self, graph_service, async_db_session, dashboard_id):
+    async def test_delete_graph_with_db(
+        self, graph_service, async_db_session, dashboard_id
+    ):
         """Test deleting graph."""
         data = GraphCreate(
             name="To Delete Graph",
@@ -727,7 +757,9 @@ class TestGraphServiceIntegration:
         result = await graph_service.delete(graph.id, db=async_db_session)
         assert result is True
 
-    async def test_list_by_dashboard_with_db(self, graph_service, async_db_session, dashboard_id):
+    async def test_list_by_dashboard_with_db(
+        self, graph_service, async_db_session, dashboard_id
+    ):
         """Test listing graphs by dashboard."""
         # Create multiple graphs
         await graph_service.create(
@@ -752,11 +784,14 @@ class TestGraphServiceIntegration:
             ),
             db=async_db_session,
         )
-        results = await graph_service.list_by_dashboard(dashboard_id, db=async_db_session)
+        results = await graph_service.list_by_dashboard(
+            dashboard_id, db=async_db_session
+        )
         assert len(results) == 2
 
 
 # ========== FilterService Integration Tests ==========
+
 
 @pytest.mark.asyncio
 class TestFilterServiceIntegration:
@@ -829,13 +864,19 @@ class TestFilterServiceIntegration:
                 db=async_db_session,
             )
 
-    async def test_get_filter_with_db(self, filter_service, async_db_session, test_filter):
+    async def test_get_filter_with_db(
+        self, filter_service, async_db_session, test_filter
+    ):
         """Test getting filter by ID."""
-        result = await filter_service.get_filter_by_id(test_filter.id, db=async_db_session)
+        result = await filter_service.get_filter_by_id(
+            test_filter.id, db=async_db_session
+        )
         assert result is not None
         assert result.id == test_filter.id
 
-    async def test_update_filter_with_db(self, filter_service, async_db_session, test_filter):
+    async def test_update_filter_with_db(
+        self, filter_service, async_db_session, test_filter
+    ):
         """Test updating filter."""
         unique_name = f"Updated Filter {uuid4().hex[:8]}"
         result = await filter_service.update_filter(
@@ -859,6 +900,7 @@ class TestFilterServiceIntegration:
 
 
 # ========== LayoutService Integration Tests ==========
+
 
 @pytest.mark.asyncio
 class TestLayoutServiceIntegration:
@@ -922,7 +964,9 @@ class TestLayoutServiceIntegration:
         assert result is not None
         assert result.id == layout.id
 
-    async def test_update_layout_with_db(self, layout_service, async_db_session, layout):
+    async def test_update_layout_with_db(
+        self, layout_service, async_db_session, layout
+    ):
         """Test updating layout."""
         result = await layout_service.update_layout(
             layout.id,
@@ -945,6 +989,7 @@ class TestLayoutServiceIntegration:
 
 # ========== ProcessingConfigService Integration Tests ==========
 
+
 @pytest.mark.asyncio
 class TestProcessingConfigServiceIntegration:
     """Integration tests for ProcessingConfigService with real database."""
@@ -963,6 +1008,7 @@ class TestProcessingConfigServiceIntegration:
     async def dashboard_id(self, async_db_session):
         """Create and return a valid dashboard ID."""
         from mkobi.core.security import hash_password
+
         user_repo = UserRepository()
         unique_email = f"owner_{uuid4().hex[:8]}@example.com"
         user = await user_repo.create(
@@ -991,7 +1037,12 @@ class TestProcessingConfigServiceIntegration:
         return ProcessingSettingsModel(separator=",", encoding="UTF-8")
 
     async def test_create_config_with_db(
-        self, config_service, async_db_session, async_session_maker, dashboard_id, valid_settings
+        self,
+        config_service,
+        async_db_session,
+        async_session_maker,
+        dashboard_id,
+        valid_settings,
     ):
         """Test processing config creation and its durability.
 
@@ -1030,7 +1081,12 @@ class TestProcessingConfigServiceIntegration:
             await fresh.commit()
 
     async def test_delete_config_is_durable(
-        self, config_service, async_db_session, async_session_maker, dashboard_id, valid_settings
+        self,
+        config_service,
+        async_db_session,
+        async_session_maker,
+        dashboard_id,
+        valid_settings,
     ):
         """A DELETE removes the row durably, visible from a fresh session."""
         await config_service.upsert(
@@ -1050,7 +1106,12 @@ class TestProcessingConfigServiceIntegration:
         assert still_there is None
 
     async def test_upsert_update_is_durable(
-        self, config_service, async_db_session, async_session_maker, dashboard_id, valid_settings
+        self,
+        config_service,
+        async_db_session,
+        async_session_maker,
+        dashboard_id,
+        valid_settings,
     ):
         """The upsert-update branch commits: a fresh session sees the new settings."""
         from mkobi.models.types import ProcessingSettingsModel
@@ -1083,7 +1144,9 @@ class TestProcessingConfigServiceIntegration:
             )
             await fresh.commit()
 
-    async def test_create_config_invalid_settings(self, config_service, async_db_session, dashboard_id):
+    async def test_create_config_invalid_settings(
+        self, config_service, async_db_session, dashboard_id
+    ):
         """Test config creation with empty settings raises."""
         from mkobi.models.types import ProcessingSettingsModel
 
@@ -1095,43 +1158,59 @@ class TestProcessingConfigServiceIntegration:
                 db=async_db_session,
             )
 
-    async def test_create_config_non_model_settings(self, config_service, async_db_session, dashboard_id):
+    async def test_create_config_non_model_settings(
+        self, config_service, async_db_session, dashboard_id
+    ):
         """Test config creation with a non-model settings value raises."""
-        with pytest.raises(ValueError, match="Settings must be a ProcessingSettingsModel"):
+        with pytest.raises(
+            ValueError, match="Settings must be a ProcessingSettingsModel"
+        ):
             await config_service.create_processing_config(
                 dashboard_id=dashboard_id,
                 settings="not a model",  # type: ignore[arg-type]
                 db=async_db_session,
             )
 
-    async def test_create_config_invalid_separator_type(self, async_db_session, dashboard_id):
+    async def test_create_config_invalid_separator_type(
+        self, async_db_session, dashboard_id
+    ):
         """A non-string separator is rejected by the boundary model."""
-        from mkobi.models.types import ProcessingSettingsModel
         from pydantic import ValidationError
+
+        from mkobi.models.types import ProcessingSettingsModel
 
         with pytest.raises(ValidationError):
             ProcessingSettingsModel.model_validate({"separator": 123})
 
-    async def test_create_config_invalid_decimal_separator_type(self, async_db_session, dashboard_id):
+    async def test_create_config_invalid_decimal_separator_type(
+        self, async_db_session, dashboard_id
+    ):
         """A non-string decimal_separator is rejected by the boundary model."""
-        from mkobi.models.types import ProcessingSettingsModel
         from pydantic import ValidationError
+
+        from mkobi.models.types import ProcessingSettingsModel
 
         with pytest.raises(ValidationError):
             ProcessingSettingsModel.model_validate({"decimal_separator": ["comma"]})
 
-    async def test_create_config_invalid_column_types_type(self, async_db_session, dashboard_id):
+    async def test_create_config_invalid_column_types_type(
+        self, async_db_session, dashboard_id
+    ):
         """A non-dict column_types is rejected by the boundary model."""
-        from mkobi.models.types import ProcessingSettingsModel
         from pydantic import ValidationError
+
+        from mkobi.models.types import ProcessingSettingsModel
 
         with pytest.raises(ValidationError):
             ProcessingSettingsModel.model_validate({"column_types": "not_a_dict"})
 
-    async def test_create_config_invalid_date_format_type(self, async_db_session, dashboard_id):
+    async def test_create_config_invalid_date_format_type(
+        self, async_db_session, dashboard_id
+    ):
         """A non-string date_format is rejected by the boundary model."""
-        from mkobi.models.types import ProcessingSettingsModel
         from pydantic import ValidationError
+
+        from mkobi.models.types import ProcessingSettingsModel
 
         with pytest.raises(ValidationError):
             ProcessingSettingsModel.model_validate({"date_format": 2024})
@@ -1188,7 +1267,12 @@ class TestProcessingConfigServiceIntegration:
             await fresh.commit()
 
     async def test_get_config_with_db(
-        self, config_service, async_db_session, async_session_maker, dashboard_id, valid_settings
+        self,
+        config_service,
+        async_db_session,
+        async_session_maker,
+        dashboard_id,
+        valid_settings,
     ):
         """Test getting config by dashboard ID."""
         await config_service.create_processing_config(
@@ -1211,7 +1295,12 @@ class TestProcessingConfigServiceIntegration:
             await fresh.commit()
 
     async def test_update_config_with_db(
-        self, config_service, async_db_session, async_session_maker, dashboard_id, valid_settings
+        self,
+        config_service,
+        async_db_session,
+        async_session_maker,
+        dashboard_id,
+        valid_settings,
     ):
         """Test updating processing config."""
         from mkobi.models.types import ProcessingSettingsModel
@@ -1238,7 +1327,12 @@ class TestProcessingConfigServiceIntegration:
             await fresh.commit()
 
     async def test_delete_config_with_db(
-        self, config_service, async_db_session, async_session_maker, dashboard_id, valid_settings
+        self,
+        config_service,
+        async_db_session,
+        async_session_maker,
+        dashboard_id,
+        valid_settings,
     ):
         """Test deleting processing config."""
         await config_service.create_processing_config(
@@ -1264,6 +1358,7 @@ class TestProcessingConfigServiceIntegration:
 
 
 # ========== ProcessingLogService Integration Tests ==========
+
 
 @pytest.mark.asyncio
 class TestProcessingLogServiceIntegration:
@@ -1306,7 +1401,9 @@ class TestProcessingLogServiceIntegration:
         )
         return dashboard.id
 
-    async def test_create_log_with_db(self, log_service, async_db_session, dashboard_id):
+    async def test_create_log_with_db(
+        self, log_service, async_db_session, dashboard_id
+    ):
         """Test processing log creation."""
         result = await log_service.create_processing_log(
             dashboard_id=dashboard_id,
@@ -1331,7 +1428,9 @@ class TestProcessingLogServiceIntegration:
         assert len(result) == 1
         assert result[0].dashboard_id == dashboard_id
 
-    async def test_update_log_status_with_db(self, log_service, async_db_session, dashboard_id):
+    async def test_update_log_status_with_db(
+        self, log_service, async_db_session, dashboard_id
+    ):
         """Test updating log status."""
         log = await log_service.create_processing_log(
             dashboard_id=dashboard_id,
@@ -1367,6 +1466,7 @@ class TestProcessingLogServiceIntegration:
 
 # ========== DataService Integration Tests ==========
 
+
 @pytest.mark.asyncio
 class TestDataServiceIntegration:
     """Integration tests for DataService with real database."""
@@ -1375,13 +1475,16 @@ class TestDataServiceIntegration:
     def data_service(self):
         """Create DataService with real repositories."""
         from mkobi.services.data_service import DataService
+
         return DataService(
             agg_repo=AggregatedDataRepository(),
             log_repo=ProcessingLogRepository(),
             graph_repo=GraphRepository(),
         )
 
-    async def test_get_processing_status_missing_task(self, data_service, async_db_session):
+    async def test_get_processing_status_missing_task(
+        self, data_service, async_db_session
+    ):
         """Test getting processing status for non-existent task."""
         with pytest.raises(ValueError, match="not found"):
             await data_service.get_processing_status(
@@ -1418,6 +1521,7 @@ class TestDataServiceIntegration:
 
 # ========== Registration Approval Flow Integration Tests ==========
 
+
 @pytest.mark.asyncio
 class TestRegistrationApprovalFlow:
     """Integration tests for registration approval flow via admin API."""
@@ -1425,7 +1529,10 @@ class TestRegistrationApprovalFlow:
     @pytest.fixture
     async def registration_request_repo(self):
         """Create registration request repository."""
-        from mkobi.db.repositories.registration_request_repo import RegistrationRequestRepository
+        from mkobi.db.repositories.registration_request_repo import (
+            RegistrationRequestRepository,
+        )
+
         return RegistrationRequestRepository()
 
     async def test_approve_registration_creates_user_with_temp_password(

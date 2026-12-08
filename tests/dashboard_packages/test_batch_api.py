@@ -20,6 +20,8 @@ from mkobi.api.deps import (
 )
 from mkobi.api.routes.ingestion_batches import router
 from mkobi.api.routes.upload import router as upload_router
+from mkobi.config import clear_config_cache, get_config
+from mkobi.core import task_queue
 
 # Captured at import, before the autouse Redis double replaces the module
 # attribute. The managed upload quota is proven against the real test Redis, so
@@ -27,8 +29,6 @@ from mkobi.api.routes.upload import router as upload_router
 from mkobi.core.redis_client import (
     get_async_redis_client as _real_async_redis_client,
 )
-from mkobi.core import task_queue
-from mkobi.config import clear_config_cache, get_config
 from mkobi.db.models.access import DashboardAccess
 from mkobi.db.models.dashboard import Dashboard
 from mkobi.db.models.ingestion_batch import IngestionBatch, IngestionBatchMember
@@ -47,10 +47,10 @@ from mkobi.models.user import UserRead
 from mkobi.services.ingestion_batch_service import IngestionBatchService
 from mkobi.services.managed_dashboard_guard import ManagedDashboardGuard
 from mkobi.utils.exceptions import AppException, add_exception_handlers
+from tests import test_task_queue as legacy_queue
 from tests.dashboard_packages import test_batch_publication as publication
 from tests.dashboard_packages.test_batch_preparation import input_bytes
 from tests.dashboard_packages.test_theiss_preprocessing import source_row
-from tests import test_task_queue as legacy_queue
 
 managed_case = publication.managed_case
 package_env = publication.package_env
@@ -2011,9 +2011,7 @@ async def test_refused_load_keeps_generation_warning_and_prepared_references(
     """A full queue refuses load before confirm_load, preserving the retry tuple."""
     client, base, case = api_case
     maker, _, _, _ = case
-    await publication.run(
-        case, await publication.admit(case, [[source_row()]])
-    )
+    await publication.run(case, await publication.admit(case, [[source_row()]]))
     warning = await publication.run(
         case,
         await publication.admit(

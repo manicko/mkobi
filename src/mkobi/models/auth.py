@@ -1,7 +1,15 @@
 from datetime import datetime
 from typing import Final
-from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator, model_validator
 from uuid import UUID
+
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    EmailStr,
+    Field,
+    field_validator,
+    model_validator,
+)
 
 from mkobi.models.enums import RegistrationStatus, UserRole
 from mkobi.models.user import UserRead
@@ -10,7 +18,6 @@ from mkobi.utils.validators import (
     password_policy_schema_extra,
     validate_password_or_raise,
 )
-
 
 # 256 KiB ceiling for the whole credential envelope of the anonymous auth body
 # routes (JSON login, form login and registration request). It is an internal

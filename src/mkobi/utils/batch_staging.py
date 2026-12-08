@@ -1,11 +1,11 @@
 """Server-owned staging paths; lifecycle ownership stays in the database."""
 
-import os
 import importlib
+import os
 import sys
 import time
-from contextlib import contextmanager
 from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from enum import StrEnum
 from pathlib import Path, PurePosixPath
 from uuid import UUID
@@ -357,7 +357,12 @@ class BatchStaging:
                 names.append(name)
         return sorted(name for name in names if after is None or name > after)[:limit]
 
-    def cleanup_pass(self, max_entries: int, max_seconds: float, check_live: Callable[[], None] | None = None) -> bool:
+    def cleanup_pass(
+        self,
+        max_entries: int,
+        max_seconds: float,
+        check_live: Callable[[], None] | None = None,
+    ) -> bool:
         """Delete a bounded pass of the fixed namespace shape; refuse unsafe entries."""
         if max_entries <= 0 or max_seconds <= 0:
             raise ValueError("Cleanup bounds must be positive")
@@ -375,17 +380,27 @@ class BatchStaging:
                     path = Path(entry.path)
                     reference = path.relative_to(self.root).as_posix()
                     if entry.is_symlink():
-                        raise AppException(ErrorCode.VALIDATION_ERROR, detail="Unsafe batch cleanup entry")
+                        raise AppException(
+                            ErrorCode.VALIDATION_ERROR,
+                            detail="Unsafe batch cleanup entry",
+                        )
                     self.resolve(reference)
                     is_directory = entry.is_dir(follow_symlinks=False)
                     parts = path.relative_to(self.root).parts
                     valid = False
                     if depth == 0:
-                        valid = is_directory and entry.name in ("originals", "generations")
+                        valid = is_directory and entry.name in (
+                            "originals",
+                            "generations",
+                        )
                     elif parts[0] == "originals":
                         valid = depth == 1 and not is_directory
                     elif depth == 1:
-                        valid = is_directory and entry.name.isdigit() and int(entry.name) > 0
+                        valid = (
+                            is_directory
+                            and entry.name.isdigit()
+                            and int(entry.name) > 0
+                        )
                     elif depth == 2:
                         try:
                             valid = is_directory and str(UUID(entry.name)) == entry.name
@@ -394,7 +409,10 @@ class BatchStaging:
                     elif depth == 3:
                         valid = not is_directory
                     if not valid:
-                        raise AppException(ErrorCode.VALIDATION_ERROR, detail="Unexpected batch cleanup shape")
+                        raise AppException(
+                            ErrorCode.VALIDATION_ERROR,
+                            detail="Unexpected batch cleanup shape",
+                        )
                     if is_directory:
                         if not visit(path, depth + 1):
                             return False

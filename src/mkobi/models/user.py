@@ -1,6 +1,14 @@
 from datetime import datetime
-from pydantic import BaseModel, ConfigDict, EmailStr, Field, computed_field, field_validator
 from uuid import UUID
+
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    EmailStr,
+    Field,
+    computed_field,
+    field_validator,
+)
 
 from mkobi.models.enums import UserRole
 from mkobi.utils.validators import (

@@ -26,7 +26,6 @@ from httpx import ASGITransport, AsyncClient
 import mkobi.app as app_module
 from mkobi.api.deps import require_admin_role
 from mkobi.app import create_app, resolve_frontend_bundle
-
 from mkobi.config import clear_config_cache
 from mkobi.models.enums import UserRole
 from mkobi.models.user import UserRead
@@ -42,7 +41,9 @@ _ADMIN_USER = UserRead(
     email="health_static_admin@example.com",
     role=UserRole.ADMIN,
     is_active=True,
-    created_at=__import__("datetime").datetime(2026, 1, 1, tzinfo=__import__("datetime").UTC),
+    created_at=__import__("datetime").datetime(
+        2026, 1, 1, tzinfo=__import__("datetime").UTC
+    ),
     updated_at=None,
 )
 
@@ -54,6 +55,7 @@ def _authorise_admin(application) -> None:
         return _ADMIN_USER
 
     application.dependency_overrides[require_admin_role] = _stub_admin
+
 
 # The pre-FAB-7 health predicate checked the CWD-relative literal string
 # ``frontend/dist``. Pinning the configured directory here (and asserting below
@@ -67,7 +69,9 @@ def _set_test_credentials() -> None:
     os.environ.setdefault("ENV", "test")
     os.environ.setdefault("JWT__SECRET_KEY", "test_secret_key_change_in_production")
     os.environ.setdefault("DATABASE__HOST", "localhost")
-    os.environ.setdefault("DATABASE__PORT", os.environ.get("TEST_DB_HOST_PORT", "15434"))
+    os.environ.setdefault(
+        "DATABASE__PORT", os.environ.get("TEST_DB_HOST_PORT", "15434")
+    )
     os.environ.setdefault("DATABASE__DBNAME", "bidb_test")
     os.environ.setdefault("DATABASE__USER", "mkobi_app")
     os.environ.setdefault("DATABASE__PASSWORD", "StrongDbP@ss123!")
@@ -534,7 +538,9 @@ class TestStaticFilesHealthComponent:
         app = create_app()
         _authorise_admin(app)
         transport = ASGITransport(app=app)
-        async with AsyncClient(transport=transport, base_url="http://testserver") as client:
+        async with AsyncClient(
+            transport=transport, base_url="http://testserver"
+        ) as client:
             data = (await client.get("/health/detailed")).json()
         assert data["components"]["static_files"]["status"] == "unavailable"
 

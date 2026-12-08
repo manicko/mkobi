@@ -814,8 +814,10 @@ async def test_canonical_dims_length_matches_stored_index_key(
 
     stored_bytes = (
         await async_db_session.execute(
-            text("SELECT octet_length(dims::text) FROM aggregated_data"
-                 " WHERE dashboard_id = :dashboard_id"),
+            text(
+                "SELECT octet_length(dims::text) FROM aggregated_data"
+                " WHERE dashboard_id = :dashboard_id"
+            ),
             {"dashboard_id": dashboard.id},
         )
     ).scalar_one()

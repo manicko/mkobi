@@ -18,7 +18,9 @@ from mkobi.utils.exceptions import AppException
 logger = logging.getLogger(__name__)
 
 
-def _resolve_metric_agg(metric_agg: AggregationFunctionEnum | str) -> AggregationFunctionEnum:
+def _resolve_metric_agg(
+    metric_agg: AggregationFunctionEnum | str,
+) -> AggregationFunctionEnum:
     """Normalise and validate an aggregation function name.
 
     Accepts either an :class:`AggregationFunctionEnum` member or the stored
@@ -269,7 +271,8 @@ class AggregationService:
                 dims = {col: _coerce_dim_value(row[col]) for col in groupby_cols}
                 # Exclude helper columns (like _color_total) from metrics output
                 metrics = {
-                    k: v for k, v in row.items()
+                    k: v
+                    for k, v in row.items()
                     if k not in groupby_cols and not k.startswith("_")
                 }
                 record = {

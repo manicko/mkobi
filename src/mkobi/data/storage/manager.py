@@ -58,8 +58,7 @@ from sqlalchemy import (
     select,
     text,
 )
-from sqlalchemy.dialects.postgresql import JSONB, UUID as PG_UUID
-from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.dialects.postgresql import JSONB, UUID as PG_UUID, insert
 
 from mkobi.db.models.aggregated_data import AggregatedData
 from mkobi.models.enums import ErrorCode, UploadMode
@@ -820,16 +819,15 @@ class StorageManager:
             # The bind types are load-bearing: they render ``$1::UUID`` and
             # ``$2::JSONB``. The document is passed as the Python list --
             # ``json.dumps`` here would double-encode it into a JSON string.
-            dashboard_id_param = bindparam(
-                "dashboard_id", type_=PG_UUID(as_uuid=True)
-            )
+            dashboard_id_param = bindparam("dashboard_id", type_=PG_UUID(as_uuid=True))
             document_param = bindparam("document", type_=JSONB)
 
             # Declared record projection: PostgreSQL requires the column
             # definition list that ``with_types=True`` renders, which is why the
             # columns must be typed.
             recordset = (
-                func.jsonb_to_recordset(document_param)
+                func
+                .jsonb_to_recordset(document_param)
                 .table_valued(
                     column("graph_id", PG_UUID(as_uuid=True)),
                     column("dims", JSONB),

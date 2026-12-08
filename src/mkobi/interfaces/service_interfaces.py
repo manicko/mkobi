@@ -4,27 +4,41 @@ Defines contracts for all services in the system.
 """
 
 import abc
+from collections.abc import AsyncIterable
 from pathlib import Path
 from typing import Any, NamedTuple, Protocol
-from collections.abc import AsyncIterable
 from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from mkobi.models.ingestion_batch import BatchCreateRequest, BatchLoadRequest, BatchStatus, BatchClearResult
+from mkobi.core.permissions import DashboardSubject
+from mkobi.interfaces.repository_interfaces import RegistrationTransition
 from mkobi.models.dashboard import DashboardRead, DashboardSummary
+from mkobi.models.dashboard_package import (
+    DashboardPackageApplyRequest,
+    DashboardPackageApplyResult,
+    DashboardPackagePreview,
+    DashboardPackagePreviewRequest,
+)
 from mkobi.models.dashboard_query import (
     DashboardPackageQueryRequest,
     DashboardPackageQueryResponse,
 )
-from mkobi.models.dashboard_package import (
-    DashboardPackagePreviewRequest, DashboardPackagePreview,
-    DashboardPackageApplyRequest, DashboardPackageApplyResult,
+from mkobi.models.data import (
+    ProcessingResult,
+    ProcessingResultData,
+    ProcessingStatusResponse,
+    UploadResponse,
 )
-from mkobi.models.data import ProcessingResultData, ProcessingResult, ProcessingStatusResponse, UploadResponse
-from mkobi.models.enums import UploadMode, UserRole, DashboardPermission
+from mkobi.models.enums import DashboardPermission, UploadMode, UserRole
 from mkobi.models.filters import FilterRead, FilterUpdate
 from mkobi.models.graph import GraphRead
+from mkobi.models.ingestion_batch import (
+    BatchClearResult,
+    BatchCreateRequest,
+    BatchLoadRequest,
+    BatchStatus,
+)
 from mkobi.models.layout import LayoutRead, LayoutUpdate
 from mkobi.models.processing_configs import ProcessingConfigRead
 from mkobi.models.processing_logs import ProcessingLogRead
@@ -33,20 +47,43 @@ from mkobi.models.types import (
     ProcessingSettingsModel,
 )
 from mkobi.models.user import UserRead
-from mkobi.core.permissions import DashboardSubject
-from mkobi.interfaces.repository_interfaces import RegistrationTransition
 
 
 class IIngestionBatchService(Protocol):
     """Access-checked managed lifecycle; the service owns its short commits."""
 
-    async def create(self, dashboard_id: UUID, request: "BatchCreateRequest", db: AsyncSession) -> "BatchStatus": ...
-    async def status(self, dashboard_id: UUID, batch_id: UUID, db: AsyncSession) -> "BatchStatus": ...
-    async def upload_member(self, dashboard_id: UUID, batch_id: UUID, member_id: UUID, chunks: AsyncIterable[bytes], content_type: str | None, db: AsyncSession) -> "BatchStatus": ...
-    async def finalize(self, dashboard_id: UUID, batch_id: UUID, db: AsyncSession) -> "BatchStatus": ...
-    async def load(self, dashboard_id: UUID, batch_id: UUID, request: "BatchLoadRequest", db: AsyncSession) -> "BatchStatus": ...
-    async def cancel(self, dashboard_id: UUID, batch_id: UUID, db: AsyncSession) -> "BatchStatus": ...
-    async def clear(self, dashboard_id: UUID, db: AsyncSession) -> "BatchClearResult": ...
+    async def create(
+        self, dashboard_id: UUID, request: "BatchCreateRequest", db: AsyncSession
+    ) -> "BatchStatus": ...
+    async def status(
+        self, dashboard_id: UUID, batch_id: UUID, db: AsyncSession
+    ) -> "BatchStatus": ...
+    async def upload_member(
+        self,
+        dashboard_id: UUID,
+        batch_id: UUID,
+        member_id: UUID,
+        chunks: AsyncIterable[bytes],
+        content_type: str | None,
+        db: AsyncSession,
+    ) -> "BatchStatus": ...
+    async def finalize(
+        self, dashboard_id: UUID, batch_id: UUID, db: AsyncSession
+    ) -> "BatchStatus": ...
+    async def load(
+        self,
+        dashboard_id: UUID,
+        batch_id: UUID,
+        request: "BatchLoadRequest",
+        db: AsyncSession,
+    ) -> "BatchStatus": ...
+    async def cancel(
+        self, dashboard_id: UUID, batch_id: UUID, db: AsyncSession
+    ) -> "BatchStatus": ...
+    async def clear(
+        self, dashboard_id: UUID, db: AsyncSession
+    ) -> "BatchClearResult": ...
+
 
 class IAuthService(abc.ABC):
     """Authentication service interface."""
@@ -88,9 +125,7 @@ class IAuthService(abc.ABC):
         pass
 
     @abc.abstractmethod
-    async def get_user_by_id(
-        self, user_id: UUID, db: AsyncSession
-    ) -> UserRead | None:
+    async def get_user_by_id(self, user_id: UUID, db: AsyncSession) -> UserRead | None:
         """Get user by ID."""
         pass
 
@@ -733,9 +768,7 @@ class ILayoutService(abc.ABC):
         pass
 
     @abc.abstractmethod
-    async def get_layout(
-        self, layout_id: UUID, db: AsyncSession
-    ) -> LayoutRead | None:
+    async def get_layout(self, layout_id: UUID, db: AsyncSession) -> LayoutRead | None:
         """Get layout by ID."""
         pass
 
@@ -757,9 +790,7 @@ class ILayoutService(abc.ABC):
         pass
 
     @abc.abstractmethod
-    async def delete_layout(
-        self, layout_id: UUID, db: AsyncSession
-    ) -> bool:
+    async def delete_layout(self, layout_id: UUID, db: AsyncSession) -> bool:
         """Delete layout."""
         pass
 
@@ -796,8 +827,11 @@ class ILayoutService(abc.ABC):
 
     @abc.abstractmethod
     async def get_layouts_by_dashboard_ids(
-        self, dashboard_ids: list[UUID], db: AsyncSession,
-        limit: int | None = None, skip: int = 0,
+        self,
+        dashboard_ids: list[UUID],
+        db: AsyncSession,
+        limit: int | None = None,
+        skip: int = 0,
     ) -> list[LayoutRead]:
         """Get layouts by dashboard IDs, optionally bounded.
 
@@ -817,7 +851,9 @@ class IDashboardQueryService(Protocol):
     """One coherent managed generation through a dedicated snapshot."""
 
     async def query(
-        self, dashboard_id: UUID, request: DashboardPackageQueryRequest,
+        self,
+        dashboard_id: UUID,
+        request: DashboardPackageQueryRequest,
     ) -> DashboardPackageQueryResponse: ...
 
 
@@ -826,14 +862,20 @@ class IDashboardPackageService(abc.ABC):
 
     @abc.abstractmethod
     async def preview(
-        self, package_key: str, request: DashboardPackagePreviewRequest, db: AsyncSession,
+        self,
+        package_key: str,
+        request: DashboardPackagePreviewRequest,
+        db: AsyncSession,
     ) -> DashboardPackagePreview:
         """Validate and inspect without persistent writes."""
         pass
 
     @abc.abstractmethod
     async def apply(
-        self, package_key: str, request: DashboardPackageApplyRequest, db: AsyncSession,
+        self,
+        package_key: str,
+        request: DashboardPackageApplyRequest,
+        db: AsyncSession,
     ) -> DashboardPackageApplyResult:
         """Reconcile atomically without committing."""
         pass

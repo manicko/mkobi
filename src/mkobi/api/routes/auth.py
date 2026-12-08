@@ -23,10 +23,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from mkobi.api.deps import (
     get_auth_service,
     get_current_user_dependency,
+    get_db_dependency,
     get_redis_client_dependency,
     get_user_repository,
     require_admin_role,
-    get_db_dependency,
 )
 from mkobi.api.schemas.responses import (
     admin_responses,
@@ -34,30 +34,30 @@ from mkobi.api.schemas.responses import (
     auth_public_responses,
     error_503,
 )
-from mkobi.db.repositories.user_repo import UserRepository
 from mkobi.config import get_config
 from mkobi.core.logging_config import get_logger
 from mkobi.core.security import (
-    AsyncRateLimiter,
     COOKIE_NAME,
+    AsyncRateLimiter,
     InvalidSessionOriginError,
     RevocationStoreUnavailableError,
     create_access_token,
     create_refresh_token,
     decode_token,
+    delete_secure_cookie,
+    is_refresh_token_revoked,
+    is_user_tokens_revoked,
     remaining_session_lifetime_seconds,
+    revoke_all_user_tokens,
+    revoke_refresh_token,
+    revoke_token,
     session_deadline_millis,
     session_lifetime_expired,
     session_origin_from_claims,
-    validate_refresh_token,
-    delete_secure_cookie,
     set_secure_cookie,
-    revoke_token,
-    revoke_refresh_token,
-    revoke_all_user_tokens,
-    is_refresh_token_revoked,
-    is_user_tokens_revoked,
+    validate_refresh_token,
 )
+from mkobi.db.repositories.user_repo import UserRepository
 from mkobi.models.auth import (
     MAX_AUTH_ENVELOPE_BYTES,
     ChangePasswordRequest,
@@ -100,9 +100,7 @@ _CREDENTIAL_PEER_MAX_ATTEMPTS = 50
 _CREDENTIAL_RATE_LIMIT_TTL_SECONDS = 300
 
 
-def _rate_limit_keys(
-    site: str, peer: str | None, identifier: str
-) -> tuple[str, str]:
+def _rate_limit_keys(site: str, peer: str | None, identifier: str) -> tuple[str, str]:
     """Derive the dual rate-limit keys (per-peer, per-identifier) for a site.
 
     Every auth rate-limit site enforces two bounds at *different* thresholds: a
@@ -440,7 +438,10 @@ async def register(
             detail="Token creation error",
         ) from e
 
-    logger.info("User registered successfully by admin", extra={"email": register_data.email, "admin": admin_user.email})
+    logger.info(
+        "User registered successfully by admin",
+        extra={"email": register_data.email, "admin": admin_user.email},
+    )
     return Token(access_token=access_token, token_type="bearer")
 
 
@@ -929,7 +930,9 @@ async def change_password(
             ),
         ) from exc
 
-    logger.info("Password changed successfully", extra={"user_id": str(current_user.id)})
+    logger.info(
+        "Password changed successfully", extra={"user_id": str(current_user.id)}
+    )
     return SuccessResponse(message="Password changed successfully")
 
 

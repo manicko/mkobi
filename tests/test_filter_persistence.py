@@ -14,11 +14,13 @@ from httpx import AsyncClient
 
 from mkobi.core.security import hash_password
 from mkobi.db.repositories.access_repo import AccessRepository
+from mkobi.db.repositories.dashboard_filter_repo import DashboardFilterRepository
+from mkobi.db.repositories.dashboard_filter_values_repo import (
+    DashboardFilterValuesRepository,
+)
 from mkobi.db.repositories.dashboard_repo import DashboardRepository
-from mkobi.db.repositories.dashboard_filter_values_repo import DashboardFilterValuesRepository
 from mkobi.db.repositories.filter_repo import FilterRepository
 from mkobi.db.repositories.user_repo import UserRepository
-from mkobi.db.repositories.dashboard_filter_repo import DashboardFilterRepository
 from mkobi.models.dashboard import EffectiveFilterDefinition
 from mkobi.models.enums import DashboardPermission, FilterType, GraphType
 from mkobi.services.effective_filters import resolve_effective_filters
@@ -43,9 +45,7 @@ def per_user_upload_tree(tmp_path, monkeypatch):
     monkeypatch.setattr(
         "mkobi.services.file_processing.get_user_temp_dir", _get_user_temp_dir
     )
-    monkeypatch.setattr(
-        "mkobi.api.routes.upload.get_user_temp_dir", _get_user_temp_dir
-    )
+    monkeypatch.setattr("mkobi.api.routes.upload.get_user_temp_dir", _get_user_temp_dir)
     return base
 
 
@@ -68,8 +68,8 @@ async def dashboard_with_filters_setup(async_db_session, owner_user):
     dashboard_filter_repo = DashboardFilterRepository()
 
     from mkobi.db.repositories.graph_repo import GraphRepository
-    from mkobi.services.graph_service import GraphService
     from mkobi.models.graph import GraphCreate
+    from mkobi.services.graph_service import GraphService
 
     unique_suffix = uuid4().hex[:8]
 
@@ -186,6 +186,7 @@ class TestFilterStatePersistence:
 
         # Upload and process CSV
         import tempfile
+
         with tempfile.NamedTemporaryFile(mode="wb", suffix=".csv", delete=False) as f:
             f.write(filter_csv_content)
             tmp_path = Path(f.name)
@@ -225,7 +226,11 @@ class TestFilterStatePersistence:
             )
             assert category_values_response.status_code == status.HTTP_200_OK
             category_values = category_values_response.json()
-            assert set(category_values["values"]) == {"Electronics", "Clothing", "Books"}
+            assert set(category_values["values"]) == {
+                "Electronics",
+                "Clothing",
+                "Books",
+            }
         finally:
             tmp_path.unlink(missing_ok=True)
 
@@ -379,19 +384,19 @@ class TestEffectiveFilterOptionNormalization:
         self,
     ) -> None:
         """Historical scalars and ``{label, value}`` entries agree on the value."""
-        scalar = _projected_definition(
-            {"field": "scalar_year", "type": "select", "options": [2023, "2024"]}
-        )
-        labeled = _projected_definition(
-            {
-                "field": "labeled_year",
-                "type": "select",
-                "options": [
-                    {"label": "2023", "value": 2023},
-                    {"label": "2024", "value": "2024"},
-                ],
-            }
-        )
+        scalar = _projected_definition({
+            "field": "scalar_year",
+            "type": "select",
+            "options": [2023, "2024"],
+        })
+        labeled = _projected_definition({
+            "field": "labeled_year",
+            "type": "select",
+            "options": [
+                {"label": "2023", "value": 2023},
+                {"label": "2024", "value": "2024"},
+            ],
+        })
 
         assert [option.value for option in scalar.options] == [2023, "2024"]
         assert [option.value for option in labeled.options] == [2023, "2024"]
@@ -400,9 +405,12 @@ class TestEffectiveFilterOptionNormalization:
 
     def test_a_numeric_zero_option_and_default_are_retained(self) -> None:
         """Zero is a value, not an absence: no truthiness test may drop it."""
-        definition = _projected_definition(
-            {"field": "count", "type": "select", "options": [0, 1], "default": 0}
-        )
+        definition = _projected_definition({
+            "field": "count",
+            "type": "select",
+            "options": [0, 1],
+            "default": 0,
+        })
 
         assert [option.value for option in definition.options] == [0, 1]
         assert [option.label for option in definition.options] == ["0", "1"]
@@ -410,14 +418,12 @@ class TestEffectiveFilterOptionNormalization:
 
     def test_multiselect_option_values_and_defaults_are_text(self) -> None:
         """The aggregate array branch is ``list[str]``, so multiselect keys are text."""
-        definition = _projected_definition(
-            {
-                "field": "count",
-                "type": "multiselect",
-                "options": [0, 1],
-                "default": [0, 1],
-            }
-        )
+        definition = _projected_definition({
+            "field": "count",
+            "type": "multiselect",
+            "options": [0, 1],
+            "default": [0, 1],
+        })
 
         assert [option.value for option in definition.options] == ["0", "1"]
         assert [option.label for option in definition.options] == ["0", "1"]
@@ -426,13 +432,11 @@ class TestEffectiveFilterOptionNormalization:
 
     def test_duplicate_options_collapse_on_the_operand_text(self) -> None:
         """One selection identity keeps the first occurrence and its label."""
-        definition = _projected_definition(
-            {
-                "field": "year",
-                "type": "select",
-                "options": [2023, "2023", {"label": "third", "value": 2023}],
-            }
-        )
+        definition = _projected_definition({
+            "field": "year",
+            "type": "select",
+            "options": [2023, "2023", {"label": "third", "value": 2023}],
+        })
 
         assert len(definition.options) == 1
         assert definition.options[0].label == "2023"
@@ -440,9 +444,11 @@ class TestEffectiveFilterOptionNormalization:
 
     def test_an_explicitly_empty_default_differs_from_no_default(self) -> None:
         """``[]`` is an explicit clear; ``None`` is "no default declared"."""
-        explicit_clear = _projected_definition(
-            {"field": "region", "type": "select", "default": []}
-        )
+        explicit_clear = _projected_definition({
+            "field": "region",
+            "type": "select",
+            "default": [],
+        })
         none_declared = _projected_definition({"field": "region", "type": "select"})
 
         assert explicit_clear.default == []

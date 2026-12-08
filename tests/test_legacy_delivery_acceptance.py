@@ -241,9 +241,7 @@ class TestDefiniteRefusalIsCompensated:
         # broker is legitimately opened there; only the submission seam must stay
         # unused on a definite refusal.
         monkeypatch.setattr(file_processing, "enqueue_job", unpublished_submission)
-        monkeypatch.setattr(
-            file_processing, "inspect_legacy_delivery", verified_absent
-        )
+        monkeypatch.setattr(file_processing, "inspect_legacy_delivery", verified_absent)
 
         user_id = uuid4()
         with pytest.raises(AppException) as exc_info:
@@ -294,9 +292,7 @@ class TestDefiniteRefusalIsCompensated:
             ProcessingLogRepository, "update_status_if_current", lost_transition
         )
         monkeypatch.setattr(file_processing, "enqueue_job", unpublished_submission)
-        monkeypatch.setattr(
-            file_processing, "inspect_legacy_delivery", verified_absent
-        )
+        monkeypatch.setattr(file_processing, "inspect_legacy_delivery", verified_absent)
 
         user_id = uuid4()
         with pytest.raises(AppException) as exc_info:
@@ -360,9 +356,7 @@ class TestAmbiguousDeliveryIsRetained:
             assert exc_info.value.code is ErrorCode.FILE_PROCESSING_ERROR
             assert exc_info.value.detail == task_queue.ENQUEUE_FAILURE_DETAIL
 
-            rows = await _committed_rows(
-                async_session_maker, dashboard_with_graph.id
-            )
+            rows = await _committed_rows(async_session_maker, dashboard_with_graph.id)
             assert len(rows) == 1, f"expected exactly one accepted row, saw {rows}"
             assert rows[0]["status"] == ProcessingStatus.QUEUED
             task_id = rows[0]["id"]
@@ -396,9 +390,7 @@ class TestAmbiguousDeliveryIsRetained:
             # independent connection reads the outcome.
             await async_db_session.commit()
 
-            rows = await _committed_rows(
-                async_session_maker, dashboard_with_graph.id
-            )
+            rows = await _committed_rows(async_session_maker, dashboard_with_graph.id)
             assert rows[0]["status"] == ProcessingStatus.COMPLETED
             assert not admitted.exists()
         finally:
@@ -421,9 +413,7 @@ class TestAmbiguousDeliveryIsRetained:
             await release_submission.wait()
             return "never-reached"
 
-        monkeypatch.setattr(
-            file_processing, "enqueue_job", submission_that_hangs
-        )
+        monkeypatch.setattr(file_processing, "enqueue_job", submission_that_hangs)
         user_id = uuid4()
 
         try:
@@ -442,9 +432,7 @@ class TestAmbiguousDeliveryIsRetained:
         assert len(rows) == 1, f"expected exactly one accepted row, saw {rows}"
         assert rows[0]["status"] == ProcessingStatus.QUEUED
         # Nothing was compensated: the artefact stays where the move put it.
-        admitted = (
-            acceptance_tree / str(user_id) / f"{rows[0]['id']}.csv"
-        )
+        admitted = acceptance_tree / str(user_id) / f"{rows[0]['id']}.csv"
         assert admitted.exists()
 
     async def test_unlink_failure_does_not_replace_the_sanitized_error(
@@ -474,9 +462,7 @@ class TestAmbiguousDeliveryIsRetained:
             return "absent"
 
         monkeypatch.setattr(file_processing, "enqueue_job", unpublished_submission)
-        monkeypatch.setattr(
-            file_processing, "inspect_legacy_delivery", verified_absent
-        )
+        monkeypatch.setattr(file_processing, "inspect_legacy_delivery", verified_absent)
         monkeypatch.setattr(Path, "unlink", refusing_unlink)
 
         user_id = uuid4()
@@ -631,6 +617,7 @@ class TestAdmissionGateBeforeAcceptance:
         monkeypatch,
     ) -> None:
         """An unreachable broker is the same retryable 503, with no row."""
+
         def unavailable(*_args, **_kwargs):
             raise redis.exceptions.ConnectionError("broker unreachable")
 
@@ -724,9 +711,7 @@ class TestRowLockDiscipline:
         # The admission gate verifies the shared queue before acceptance, so the
         # broker is opened there; the submission seam must still never run once
         # the row has left QUEUED.
-        monkeypatch.setattr(
-            file_processing, "enqueue_job", submission_must_not_run
-        )
+        monkeypatch.setattr(file_processing, "enqueue_job", submission_must_not_run)
 
         user_id = uuid4()
         with pytest.raises(AppException) as exc_info:
@@ -786,12 +771,8 @@ class TestRowLockDiscipline:
         async def submission_must_not_run(*_args, **_kwargs) -> str:
             raise AssertionError("nothing may be submitted while the row is locked")
 
-        monkeypatch.setattr(
-            ProcessingLogRepository, "lock_row_status", contended_lock
-        )
-        monkeypatch.setattr(
-            file_processing, "enqueue_job", submission_must_not_run
-        )
+        monkeypatch.setattr(ProcessingLogRepository, "lock_row_status", contended_lock)
+        monkeypatch.setattr(file_processing, "enqueue_job", submission_must_not_run)
 
         user_id = uuid4()
         with pytest.raises(AppException) as exc_info:

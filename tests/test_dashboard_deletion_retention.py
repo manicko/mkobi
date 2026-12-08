@@ -29,8 +29,8 @@ route:
 * a non-admin uploader of a detached in-flight batch sees ``PERMISSION_DENIED``.
 """
 
-from datetime import UTC, datetime, timedelta
 import re
+from datetime import UTC, datetime, timedelta
 from uuid import UUID, uuid4
 
 import pytest
@@ -108,19 +108,22 @@ STATEMENT_CEILING = 25
 #: scalar and authorization reads one permission or role scalar. Those are
 #: identifier/permission reads, not cascade loads; a statement that loads
 #: dashboards *through* them is rejected by the ``dashboards`` table-set check.
-RETAINED_TABLES = frozenset(
-    {
-        "aggregated_data",
-        "dashboard_filter_values",
-        "graphs",
-        "ingestion_batch_members",
-        "ingestion_batches",
-        "processing_configs",
-        "processing_logs",
-    }
-)
+RETAINED_TABLES = frozenset({
+    "aggregated_data",
+    "dashboard_filter_values",
+    "graphs",
+    "ingestion_batch_members",
+    "ingestion_batches",
+    "processing_configs",
+    "processing_logs",
+})
 
-FK_DELETE_ACTIONS = {b"c": "CASCADE", b"n": "SET NULL", b"a": "NO ACTION", b"r": "RESTRICT"}
+FK_DELETE_ACTIONS = {
+    b"c": "CASCADE",
+    b"n": "SET NULL",
+    b"a": "NO ACTION",
+    b"r": "RESTRICT",
+}
 
 EXPECTED_CHILD_TABLES = {
     "aggregated_data": "CASCADE",
@@ -148,7 +151,9 @@ class _Recorder:
         def _record(conn, cursor, statement, parameters, context, executemany):
             self.statements.append((" ".join(statement.split()), bool(executemany)))
 
-        self._remove = lambda: event.remove(self.connection, "before_cursor_execute", _record)
+        self._remove = lambda: event.remove(
+            self.connection, "before_cursor_execute", _record
+        )
         return self
 
     def __exit__(self, exc_type, exc, tb):
@@ -182,26 +187,24 @@ _TABLE_TOKEN = re.compile(r"(?<![.\w])([a-z_][a-z0-9_]*)(?![\w.])")
 #: ``_Recorder`` sees the raw statement, so aliases still carry SQLAlchemy's
 #: ``_1`` suffix.
 _ALIAS_SUFFIX = re.compile(r"_\d+$")
-_CLAUSE_KEYWORDS = frozenset(
-    {
-        "and",
-        "as",
-        "cross",
-        "distinct",
-        "full",
-        "inner",
-        "join",
-        "lateral",
-        "left",
-        "natural",
-        "on",
-        "only",
-        "or",
-        "outer",
-        "right",
-        "using",
-    }
-)
+_CLAUSE_KEYWORDS = frozenset({
+    "and",
+    "as",
+    "cross",
+    "distinct",
+    "full",
+    "inner",
+    "join",
+    "lateral",
+    "left",
+    "natural",
+    "on",
+    "only",
+    "or",
+    "outer",
+    "right",
+    "using",
+})
 
 
 def _read_tables(statement: str) -> set[str]:
@@ -218,8 +221,7 @@ def _read_tables(statement: str) -> set[str]:
         return set()
     clause = match.group(1).replace(",", " ")
     return {
-        _ALIAS_SUFFIX.sub("", token)
-        for token in _TABLE_TOKEN.findall(clause)
+        _ALIAS_SUFFIX.sub("", token) for token in _TABLE_TOKEN.findall(clause)
     } - _CLAUSE_KEYWORDS
 
 
@@ -328,18 +330,16 @@ async def _populate(db, *, tag: str) -> dict:
     owned_filters = list(applied.binding.runtime_ids.filters.values())
     owned_layout = applied.binding.runtime_ids.layouts["layout"]
 
-    db.add_all(
-        [
-            AggregatedData(
-                dashboard_id=target_id,
-                graph_id=graph_id,
-                dims={"category": f"{tag}-{index}"},
-                metrics={"value": index},
-            )
-            for graph_id in kept_graphs
-            for index in range(ROWS_PER_GRAPH)
-        ]
-    )
+    db.add_all([
+        AggregatedData(
+            dashboard_id=target_id,
+            graph_id=graph_id,
+            dims={"category": f"{tag}-{index}"},
+            metrics={"value": index},
+        )
+        for graph_id in kept_graphs
+        for index in range(ROWS_PER_GRAPH)
+    ])
     for index in range(3):
         db.add(
             ProcessingLog(
@@ -364,28 +364,39 @@ async def _populate(db, *, tag: str) -> dict:
     viewer = await _make_user(db, role=UserRole.VIEWER)
     access = AccessRepository()
     await access.grant_access(
-        db=db, user_id=non_admin.id, dashboard_id=target_id,
+        db=db,
+        user_id=non_admin.id,
+        dashboard_id=target_id,
         permission=DashboardPermission.ADMIN,
     )
     await access.grant_access(
-        db=db, user_id=viewer.id, dashboard_id=target_id,
+        db=db,
+        user_id=viewer.id,
+        dashboard_id=target_id,
         permission=DashboardPermission.VIEW,
     )
 
     settled_batch = await _add_batch(
-        db, dashboard_id=target_id, uploader_id=non_admin.id,
+        db,
+        dashboard_id=target_id,
+        uploader_id=non_admin.id,
         status=IngestionBatchStatus.COMPLETED,
-        cleanup_status=IngestionCleanupStatus.PENDING, in_flight=False,
+        cleanup_status=IngestionCleanupStatus.PENDING,
+        in_flight=False,
         tag=f"{tag}-settled",
     )
     inflight_batch = await _add_batch(
-        db, dashboard_id=target_id, uploader_id=non_admin.id,
+        db,
+        dashboard_id=target_id,
+        uploader_id=non_admin.id,
         status=IngestionBatchStatus.PREPARING,
-        cleanup_status=IngestionCleanupStatus.PENDING, in_flight=True,
+        cleanup_status=IngestionCleanupStatus.PENDING,
+        in_flight=True,
         tag=f"{tag}-inflight",
     )
     settled_members = sorted(
-        str(value) for value in (
+        str(value)
+        for value in (
             await db.scalars(
                 select(IngestionBatchMember.id).where(
                     IngestionBatchMember.batch_id == settled_batch
@@ -394,7 +405,8 @@ async def _populate(db, *, tag: str) -> dict:
         ).all()
     )
     inflight_members = sorted(
-        str(value) for value in (
+        str(value)
+        for value in (
             await db.scalars(
                 select(IngestionBatchMember.id).where(
                     IngestionBatchMember.batch_id == inflight_batch
@@ -404,47 +416,60 @@ async def _populate(db, *, tag: str) -> dict:
     )
 
     sibling = await DashboardService(
-        DashboardRepository(), AccessRepository(),
+        DashboardRepository(),
+        AccessRepository(),
         guard=ManagedDashboardGuard(actor_user_id=actor.id),
     ).create_dashboard(
         name=f"{tag}-sibling-{uuid4().hex[:6]}",
         config={"graph_types": ["bar"]},
-        owner_id=actor.id, db=db,
+        owner_id=actor.id,
+        db=db,
     )
     sibling_id = sibling.id
     sibling_graph = await GraphService(GraphRepository()).create(
         GraphCreate(
-            name="Sibling Graph", type="bar", dashboard_id=sibling_id,
-            config={"title": "Sibling"}, dimensions=["category"], metrics=["value"],
+            name="Sibling Graph",
+            type="bar",
+            dashboard_id=sibling_id,
+            config={"title": "Sibling"},
+            dimensions=["category"],
+            metrics=["value"],
         ),
         db=db,
     )
-    db.add_all(
-        [
-            AggregatedData(
-                dashboard_id=sibling_id, graph_id=sibling_graph.id,
-                dims={"category": f"sibling-{index}"}, metrics={"value": index},
-            )
-            for index in range(4)
-        ]
-    )
+    db.add_all([
+        AggregatedData(
+            dashboard_id=sibling_id,
+            graph_id=sibling_graph.id,
+            dims={"category": f"sibling-{index}"},
+            metrics={"value": index},
+        )
+        for index in range(4)
+    ])
     db.add(
         ProcessingLog(
-            id=uuid4(), dashboard_id=sibling_id,
-            status=ProcessingStatus.COMPLETED, message=f"{tag} sibling log",
+            id=uuid4(),
+            dashboard_id=sibling_id,
+            status=ProcessingStatus.COMPLETED,
+            message=f"{tag} sibling log",
             started_at=datetime.now(UTC) - timedelta(minutes=5),
             finished_at=datetime.now(UTC) - timedelta(minutes=4),
         )
     )
     sibling_batch = await _add_batch(
-        db, dashboard_id=sibling_id, uploader_id=actor.id,
+        db,
+        dashboard_id=sibling_id,
+        uploader_id=actor.id,
         status=IngestionBatchStatus.COMPLETED,
-        cleanup_status=IngestionCleanupStatus.COMPLETED, in_flight=False,
+        cleanup_status=IngestionCleanupStatus.COMPLETED,
+        in_flight=False,
         tag=f"{tag}-sibling",
     )
     # The sibling references one owned filter and the owned layout.
     await db.execute(
-        update(Dashboard).where(Dashboard.id == sibling_id).values(layout_id=owned_layout)
+        update(Dashboard)
+        .where(Dashboard.id == sibling_id)
+        .values(layout_id=owned_layout)
     )
     await db.execute(
         insert(dashboard_filters).values(
@@ -489,20 +514,28 @@ async def _cleanup(maker, fixture: dict) -> None:
     ]
     async with maker() as db:
         await db.execute(
-            delete(IngestionBatchMember).where(IngestionBatchMember.batch_id.in_(batch_ids))
+            delete(IngestionBatchMember).where(
+                IngestionBatchMember.batch_id.in_(batch_ids)
+            )
         )
         await db.execute(delete(IngestionBatch).where(IngestionBatch.id.in_(batch_ids)))
         await db.execute(delete(Dashboard).where(Dashboard.id.in_([target, sibling])))
         await db.execute(
-            delete(ProcessingLog).where(ProcessingLog.message.like(f"%{fixture['tag']} %"))
+            delete(ProcessingLog).where(
+                ProcessingLog.message.like(f"%{fixture['tag']} %")
+            )
         )
-        await db.execute(delete(Filter).where(Filter.id.in_(fixture["owned_filter_ids"])))
+        await db.execute(
+            delete(Filter).where(Filter.id.in_(fixture["owned_filter_ids"]))
+        )
         await db.execute(delete(Layout).where(Layout.id == fixture["owned_layout_id"]))
         await db.execute(
             delete(User).where(
-                User.id.in_(
-                    [fixture["actor_id"], fixture["non_admin_id"], fixture["viewer_id"]]
-                )
+                User.id.in_([
+                    fixture["actor_id"],
+                    fixture["non_admin_id"],
+                    fixture["viewer_id"],
+                ])
             )
         )
         await db.commit()
@@ -512,6 +545,7 @@ async def _snapshot(maker, fixture: dict) -> dict:
     target = fixture["target_id"]
     sibling = fixture["sibling_id"]
     async with maker() as db:
+
         async def count(model, *criteria) -> int:
             stmt = select(func.count()).select_from(model)
             for criterion in criteria:
@@ -529,7 +563,9 @@ async def _snapshot(maker, fixture: dict) -> dict:
                 "target_exists": await db.get(Dashboard, target) is not None,
                 "sibling_exists": await db.get(Dashboard, sibling) is not None,
                 "sibling_layout_id": str(
-                    await db.scalar(select(Dashboard.layout_id).where(Dashboard.id == sibling))
+                    await db.scalar(
+                        select(Dashboard.layout_id).where(Dashboard.id == sibling)
+                    )
                 ),
             },
             "graphs": {
@@ -537,13 +573,17 @@ async def _snapshot(maker, fixture: dict) -> dict:
                 "sibling_ids": await ids(Graph.id, Graph.dashboard_id == sibling),
             },
             "aggregated_data": {
-                "target": await count(AggregatedData, AggregatedData.dashboard_id == target),
+                "target": await count(
+                    AggregatedData, AggregatedData.dashboard_id == target
+                ),
                 "sibling_ids": await ids(
                     AggregatedData.id, AggregatedData.dashboard_id == sibling
                 ),
             },
             "dashboard_access": {
-                "target": await count(DashboardAccess, DashboardAccess.dashboard_id == target),
+                "target": await count(
+                    DashboardAccess, DashboardAccess.dashboard_id == target
+                ),
                 "sibling_ids": await ids(
                     DashboardAccess.user_id, DashboardAccess.dashboard_id == sibling
                 ),
@@ -642,7 +682,8 @@ async def _snapshot(maker, fixture: dict) -> dict:
                 ),
             },
             "layouts": {
-                "owned_present": await db.get(Layout, fixture["owned_layout_id"]) is not None,
+                "owned_present": await db.get(Layout, fixture["owned_layout_id"])
+                is not None,
                 "owned_referencing_dashboards": await ids(
                     Dashboard.id, Dashboard.layout_id == fixture["owned_layout_id"]
                 ),
@@ -716,15 +757,20 @@ async def test_bounded_deletion_capture(
     # AC03/AC07: no executemany anywhere, and the two dashboard-owned deletes
     # are ordered processing_logs then dashboards.
     assert recorder.executemany_count == 0, recorder.statements
-    deletes = [statement for statement in statements if statement.lower().startswith("delete")]
+    deletes = [
+        statement for statement in statements if statement.lower().startswith("delete")
+    ]
     assert len(deletes) == 5, deletes
-    assert deletes[0].startswith("DELETE FROM processing_logs WHERE processing_logs.dashboard_id ="), deletes
-    assert deletes[1].startswith("DELETE FROM dashboards WHERE dashboards.id ="), deletes
+    assert deletes[0].startswith(
+        "DELETE FROM processing_logs WHERE processing_logs.dashboard_id ="
+    ), deletes
+    assert deletes[1].startswith("DELETE FROM dashboards WHERE dashboards.id ="), (
+        deletes
+    )
     for statement in deletes[2:]:
-        assert (
-            statement.startswith("DELETE FROM filters WHERE filters.id =")
-            or statement.startswith("DELETE FROM layouts WHERE layouts.id =")
-        ), statement
+        assert statement.startswith(
+            "DELETE FROM filters WHERE filters.id ="
+        ) or statement.startswith("DELETE FROM layouts WHERE layouts.id ="), statement
     for forbidden in (
         "DELETE FROM aggregated_data",
         "DELETE FROM graphs",
@@ -733,7 +779,9 @@ async def test_bounded_deletion_capture(
         "DELETE FROM dashboard_filter_values",
         "DELETE FROM processing_configs",
     ):
-        assert not any(statement.startswith(forbidden) for statement in statements), statements
+        assert not any(statement.startswith(forbidden) for statement in statements), (
+            statements
+        )
 
     # AC01: no statement after the advisory lock reads the retained aggregate
     # volume, and every statement that reads ``dashboards`` reads that table
@@ -743,14 +791,18 @@ async def test_bounded_deletion_capture(
     # ``FROM filters AS filters_1 JOIN ... JOIN dashboards``; both pass a
     # ``" from dashboards"`` check and neither is bounded.
     lock_index = _find(statements, "pg_advisory_xact_lock")
-    after_lock = statements[lock_index + 1:]
-    selects = [statement for statement in after_lock if statement.lower().startswith("select")]
+    after_lock = statements[lock_index + 1 :]
+    selects = [
+        statement for statement in after_lock if statement.lower().startswith("select")
+    ]
     for statement in selects:
         tables = _read_tables(statement)
         assert not (tables & RETAINED_TABLES), statement
         if "dashboards" in tables:
             assert tables == {"dashboards"}, statement
-    dashboard_reads = [statement for statement in selects if "dashboards" in _read_tables(statement)]
+    dashboard_reads = [
+        statement for statement in selects if "dashboards" in _read_tables(statement)
+    ]
     assert dashboard_reads, "expected the lock read and the cleanup layout read"
     for statement in dashboard_reads:
         lowered = statement.lower()
@@ -762,7 +814,7 @@ async def test_bounded_deletion_capture(
     # AC02: no eager relationship-loading shape between the lock and the first
     # DELETE. The two single-row authorize scalars are allowed and expected.
     first_delete = _find(statements, "DELETE FROM")
-    window = statements[lock_index + 1:first_delete]
+    window = statements[lock_index + 1 : first_delete]
     forbidden_shapes = (
         "dashboard_id in (",
         "graph_id in (",
@@ -775,11 +827,19 @@ async def test_bounded_deletion_capture(
         lowered = statement.lower()
         for shape in forbidden_shapes:
             assert shape not in lowered, statement
-        if "from processing_logs" in lowered or "from dashboard_filter_values" in lowered:
+        if (
+            "from processing_logs" in lowered
+            or "from dashboard_filter_values" in lowered
+        ):
             assert " in (" not in lowered, statement
-    assert sum(
-        1 for statement in window if "dashboard_access.permission" in statement.lower()
-    ) == 2, window
+    assert (
+        sum(
+            1
+            for statement in window
+            if "dashboard_access.permission" in statement.lower()
+        )
+        == 2
+    ), window
 
     # AC04/AC05/AC11: row disposition, shared globals and detached batches.
     after = await _snapshot(async_session_maker, fixture)
@@ -799,24 +859,35 @@ async def test_bounded_deletion_capture(
     assert after["ingestion_batches"]["inflight_dashboard_id"] == "None"
     assert after["ingestion_batches"]["settled_status"] == "completed"
     assert after["ingestion_batches"]["inflight_status"] == "preparing"
-    assert after["ingestion_batches"]["settled_context"] == before["ingestion_batches"]["settled_context"]
-    assert after["ingestion_batches"]["inflight_context"] == before["ingestion_batches"]["inflight_context"]
+    assert (
+        after["ingestion_batches"]["settled_context"]
+        == before["ingestion_batches"]["settled_context"]
+    )
+    assert (
+        after["ingestion_batches"]["inflight_context"]
+        == before["ingestion_batches"]["inflight_context"]
+    )
     assert after["ingestion_batch_members"] == before["ingestion_batch_members"]
 
     # AC05: the sibling keeps one owned filter and the owned layout alive; the
     # other three owned filters are removed.
     assert after["filters"]["owned_present"] == [str(fixture["shared_filter_id"])]
     assert after["layouts"]["owned_present"] is True
-    assert after["layouts"]["owned_referencing_dashboards"] == [str(fixture["sibling_id"])]
+    assert after["layouts"]["owned_referencing_dashboards"] == [
+        str(fixture["sibling_id"])
+    ]
     # AC04: the sibling itself is untouched row for row.
     assert _sibling_snapshot(after) == _sibling_snapshot(before)
 
     # AC11: no child row anywhere still references the deleted id.
     async with async_session_maker() as db:
+
         async def orphan_count(model, column) -> int:
             return int(
                 await db.scalar(
-                    select(func.count()).select_from(model).where(column == fixture["target_id"])
+                    select(func.count())
+                    .select_from(model)
+                    .where(column == fixture["target_id"])
                 )
                 or 0
             )
@@ -824,16 +895,13 @@ async def test_bounded_deletion_capture(
         assert await orphan_count(Graph, Graph.dashboard_id) == 0
         assert await orphan_count(AggregatedData, AggregatedData.dashboard_id) == 0
         assert await orphan_count(DashboardAccess, DashboardAccess.dashboard_id) == 0
-        assert await orphan_count(
-            DashboardFilterValue, DashboardFilterValue.dashboard_id
-        ) == 0
-        assert await orphan_count(
-            ProcessingConfig, ProcessingConfig.dashboard_id
-        ) == 0
+        assert (
+            await orphan_count(DashboardFilterValue, DashboardFilterValue.dashboard_id)
+            == 0
+        )
+        assert await orphan_count(ProcessingConfig, ProcessingConfig.dashboard_id) == 0
         assert await orphan_count(ProcessingLog, ProcessingLog.dashboard_id) == 0
-        assert await orphan_count(
-            IngestionBatch, IngestionBatch.dashboard_id
-        ) == 0
+        assert await orphan_count(IngestionBatch, IngestionBatch.dashboard_id) == 0
         link_count = await db.scalar(
             select(func.count())
             .select_from(dashboard_filters)
@@ -895,17 +963,15 @@ async def _seed_delete_target(db, *, tag: str) -> dict:
     )
     db.add(graph)
     await db.flush()
-    db.add_all(
-        [
-            AggregatedData(
-                dashboard_id=dashboard.id,
-                graph_id=graph.id,
-                dims={"category": f"{tag}-{index}"},
-                metrics={"value": index},
-            )
-            for index in range(ROWS_PER_GRAPH)
-        ]
-    )
+    db.add_all([
+        AggregatedData(
+            dashboard_id=dashboard.id,
+            graph_id=graph.id,
+            dims={"category": f"{tag}-{index}"},
+            metrics={"value": index},
+        )
+        for index in range(ROWS_PER_GRAPH)
+    ])
     db.add(
         ProcessingLog(
             id=uuid4(),
@@ -963,10 +1029,13 @@ async def _child_counts(maker, dashboard_id: UUID) -> dict[str, int]:
     load a relationship and mask what the delete did.
     """
     async with maker() as db:
+
         async def count(model, column) -> int:
             return int(
                 await db.scalar(
-                    select(func.count()).select_from(model).where(column == dashboard_id)
+                    select(func.count())
+                    .select_from(model)
+                    .where(column == dashboard_id)
                 )
                 or 0
             )
@@ -981,7 +1050,9 @@ async def _child_counts(maker, dashboard_id: UUID) -> dict[str, int]:
             "processing_configs": await count(
                 ProcessingConfig, ProcessingConfig.dashboard_id
             ),
-            "dashboard_access": await count(DashboardAccess, DashboardAccess.dashboard_id),
+            "dashboard_access": await count(
+                DashboardAccess, DashboardAccess.dashboard_id
+            ),
         }
 
 
@@ -1002,9 +1073,9 @@ async def test_bound_filter_delete_has_no_cascade_load(
         # One statement: no entity read, no flush-time ``Filter.dashboards``
         # load, and therefore none of the bound dashboard's retained volume.
         assert len(recorder.sql) == 1, recorder.sql
-        assert recorder.sql[0].startswith(
-            "DELETE FROM filters WHERE filters.id ="
-        ), recorder.sql
+        assert recorder.sql[0].startswith("DELETE FROM filters WHERE filters.id ="), (
+            recorder.sql
+        )
         assert not any(
             _read_tables(statement) & RETAINED_TABLES for statement in recorder.sql
         ), recorder.sql
@@ -1016,14 +1087,14 @@ async def test_bound_filter_delete_has_no_cascade_load(
                 .where(dashboard_filters.c.filter_id == seeded["filter_id"])
             )
             filter_count = await db.scalar(
-                select(func.count()).select_from(Filter).where(
-                    Filter.id == seeded["filter_id"]
-                )
+                select(func.count())
+                .select_from(Filter)
+                .where(Filter.id == seeded["filter_id"])
             )
             dashboard_count = await db.scalar(
-                select(func.count()).select_from(Dashboard).where(
-                    Dashboard.id == seeded["dashboard_id"]
-                )
+                select(func.count())
+                .select_from(Dashboard)
+                .where(Dashboard.id == seeded["dashboard_id"])
             )
         # The deployed ``dashboard_filters.filter_id -> filters.id ON DELETE
         # CASCADE`` rule drops the link; the filter row is gone.
@@ -1031,7 +1102,10 @@ async def test_bound_filter_delete_has_no_cascade_load(
         assert int(filter_count or 0) == 0
         # The dashboard and every child survive: nothing cascaded from the filter.
         assert int(dashboard_count or 0) == 1
-        assert await _child_counts(async_session_maker, seeded["dashboard_id"]) == SEEDED_CHILD_COUNTS
+        assert (
+            await _child_counts(async_session_maker, seeded["dashboard_id"])
+            == SEEDED_CHILD_COUNTS
+        )
 
         async with async_session_maker() as db:
             assert await FilterRepository().delete(seeded["filter_id"], db) is False
@@ -1057,23 +1131,23 @@ async def test_referenced_layout_delete_has_no_cascade_load(
         # One statement: no entity read, no flush-time ``Layout.dashboards``
         # load, and therefore none of the referencing dashboard's retained volume.
         assert len(recorder.sql) == 1, recorder.sql
-        assert recorder.sql[0].startswith(
-            "DELETE FROM layouts WHERE layouts.id ="
-        ), recorder.sql
+        assert recorder.sql[0].startswith("DELETE FROM layouts WHERE layouts.id ="), (
+            recorder.sql
+        )
         assert not any(
             _read_tables(statement) & RETAINED_TABLES for statement in recorder.sql
         ), recorder.sql
 
         async with async_session_maker() as db:
             layout_count = await db.scalar(
-                select(func.count()).select_from(Layout).where(
-                    Layout.id == seeded["layout_id"]
-                )
+                select(func.count())
+                .select_from(Layout)
+                .where(Layout.id == seeded["layout_id"])
             )
             dashboard_count = await db.scalar(
-                select(func.count()).select_from(Dashboard).where(
-                    Dashboard.id == seeded["dashboard_id"]
-                )
+                select(func.count())
+                .select_from(Dashboard)
+                .where(Dashboard.id == seeded["dashboard_id"])
             )
             layout_reference = await db.scalar(
                 select(Dashboard.layout_id).where(
@@ -1085,7 +1159,10 @@ async def test_referenced_layout_delete_has_no_cascade_load(
         assert int(layout_count or 0) == 0
         assert int(dashboard_count or 0) == 1
         assert layout_reference is None
-        assert await _child_counts(async_session_maker, seeded["dashboard_id"]) == SEEDED_CHILD_COUNTS
+        assert (
+            await _child_counts(async_session_maker, seeded["dashboard_id"])
+            == SEEDED_CHILD_COUNTS
+        )
 
         async with async_session_maker() as db:
             assert await LayoutRepository().delete(seeded["layout_id"], db) is False
@@ -1150,14 +1227,17 @@ async def test_unmanaged_delete_retains_plain_globals(
             assert await db.get(Dashboard, dashboard_id) is None
             assert await db.get(Filter, filter_id) is not None
             assert await db.get(Layout, layout_id) is not None
-            assert int(
-                await db.scalar(
-                    select(func.count())
-                    .select_from(dashboard_filters)
-                    .where(dashboard_filters.c.dashboard_id == dashboard_id)
+            assert (
+                int(
+                    await db.scalar(
+                        select(func.count())
+                        .select_from(dashboard_filters)
+                        .where(dashboard_filters.c.dashboard_id == dashboard_id)
+                    )
+                    or 0
                 )
-                or 0
-            ) == 0
+                == 0
+            )
 
         missing = await authenticated_client.delete(f"/dashboards/{uuid4()}")
         assert missing.status_code == status.HTTP_404_NOT_FOUND
@@ -1211,7 +1291,9 @@ async def test_bidirectional_fk_inventory(async_db_session) -> None:
     assert set(live) == set(declared), (live, declared)
     assert live == declared
     assert {table for table, _ in live} == set(EXPECTED_CHILD_TABLES)
-    assert {table: action for (table, _), (_, action) in live.items()} == EXPECTED_CHILD_TABLES
+    assert {
+        table: action for (table, _), (_, action) in live.items()
+    } == EXPECTED_CHILD_TABLES
 
 
 async def test_non_admin_detached_batch_is_permission_denied(
@@ -1235,9 +1317,7 @@ async def test_non_admin_detached_batch_is_permission_denied(
 
     async with async_session_maker() as db:
         with pytest.raises(AppException) as status_refusal:
-            await service.status(
-                fixture["target_id"], fixture["inflight_batch_id"], db
-            )
+            await service.status(fixture["target_id"], fixture["inflight_batch_id"], db)
         assert status_refusal.value.code is ErrorCode.PERMISSION_DENIED
         await db.rollback()
 
@@ -1247,7 +1327,9 @@ async def test_non_admin_detached_batch_is_permission_denied(
         assert batch.status == IngestionBatchStatus.PREPARING
         failed = await repo.fail(
             observation(batch),
-            BatchFailure(code=ErrorCode.PERMISSION_DENIED, detail="Insufficient permission"),
+            BatchFailure(
+                code=ErrorCode.PERMISSION_DENIED, detail="Insufficient permission"
+            ),
             db,
         )
         assert failed is True
@@ -1260,4 +1342,6 @@ async def test_non_admin_detached_batch_is_permission_denied(
         assert batch.dashboard_id is None
         assert batch.execution_token is None
         candidates = await repo.cleanup_candidates(db, limit=50)
-        assert fixture["inflight_batch_id"] in {candidate.id for candidate in candidates}
+        assert fixture["inflight_batch_id"] in {
+            candidate.id for candidate in candidates
+        }

@@ -14,7 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from mkobi.config import get_config
 from mkobi.core.logging_config import get_logger
-from mkobi.core.permissions import check_dashboard_access, DashboardPermissionError
+from mkobi.core.permissions import DashboardPermissionError, check_dashboard_access
 from mkobi.db.repositories.dashboard_filter_repo import DashboardFilterRepository
 from mkobi.db.repositories.dashboard_filter_values_repo import (
     DashboardFilterValuesRepository,
@@ -32,20 +32,31 @@ from mkobi.interfaces.service_interfaces import (
     IProcessingConfigService,
 )
 from mkobi.models.dashboard import EffectiveFilterDefinition, FilterAvailability
-from mkobi.models.data import ProcessingResultData, ProcessingResult, ProcessingStatusResponse, UploadResponse
-from mkobi.models.enums import DashboardPermission, ErrorCode, FilterType, ProcessingStatus, UploadMode
+from mkobi.models.data import (
+    ProcessingResult,
+    ProcessingResultData,
+    ProcessingStatusResponse,
+    UploadResponse,
+)
+from mkobi.models.enums import (
+    DashboardPermission,
+    ErrorCode,
+    FilterType,
+    ProcessingStatus,
+    UploadMode,
+)
 from mkobi.models.filters import FilterRead
 from mkobi.services.effective_filters import (
     canonical_filter_field,
     filter_fields_readiness,
     resolve_effective_filters,
 )
+from mkobi.services.file_processing import process_upload_with_session
 from mkobi.services.managed_dashboard_guard import (
     ManagedDashboardGuard,
     package_binding,
     read_dashboard_config,
 )
-from mkobi.services.file_processing import process_upload_with_session
 from mkobi.utils.exceptions import AppException
 
 logger = get_logger(__name__)
@@ -182,8 +193,13 @@ class DataService(IDataService):
         """
         file_path_obj = Path(file_path) if isinstance(file_path, str) else file_path
         return await self._execute_upload(
-            file_path_obj, dashboard_id, user_id,
-            filename, content_type, mode, db,
+            file_path_obj,
+            dashboard_id,
+            user_id,
+            filename,
+            content_type,
+            mode,
+            db,
         )
 
     async def _execute_upload(
@@ -220,7 +236,8 @@ class DataService(IDataService):
             if not has_access:
                 logger.warning(
                     "Processing denied: user_id=%s, dashboard_id=%s",
-                    user_id, dashboard_id,
+                    user_id,
+                    dashboard_id,
                 )
                 raise DashboardPermissionError(
                     "No permission to process data for this dashboard"
@@ -240,10 +257,14 @@ class DataService(IDataService):
         # Fetch processing config if config_service is available
         processing_config: dict[str, Any] | None = None
         if self.config_service is not None:
-            config_response = await self.config_service.get_processing_config_by_dashboard(
-                dashboard_id, db
+            config_response = (
+                await self.config_service.get_processing_config_by_dashboard(
+                    dashboard_id, db
+                )
             )
-            processing_config = dict(config_response.settings) if config_response else None
+            processing_config = (
+                dict(config_response.settings) if config_response else None
+            )
             if processing_config:
                 logger.info(
                     "Processing config fetched for dashboard: dashboard_id=%s",
@@ -291,7 +312,10 @@ class DataService(IDataService):
             List of aggregated data for graph.
         """
         return await self._get_aggregated_data_with_session(
-            dashboard_id, graph_id, db, filters,
+            dashboard_id,
+            graph_id,
+            db,
+            filters,
         )
 
     async def _get_aggregated_data_with_session(
@@ -314,7 +338,10 @@ class DataService(IDataService):
         """
         await self.guard.readable(dashboard_id, db)
         records = await self.agg_repo.get_by_graph_id(
-            graph_id, db, dashboard_id=dashboard_id, filters=filters,
+            graph_id,
+            db,
+            dashboard_id=dashboard_id,
+            filters=filters,
         )
         # Build only what the endpoint keeps. The route reads ``preview`` and
         # discards ``columns`` and ``rows``, so the two list allocations that
@@ -369,10 +396,17 @@ class DataService(IDataService):
         if not config_already_validated:
             await self.guard.readable(dashboard_id, db)
         records = await self.agg_repo.get_by_graph_id_limited(
-            graph_id, db, max_rows, dashboard_id=dashboard_id, filters=filters,
+            graph_id,
+            db,
+            max_rows,
+            dashboard_id=dashboard_id,
+            filters=filters,
         )
         total_rows = await self.agg_repo.count_by_graph_id(
-            graph_id, db, dashboard_id=dashboard_id, filters=filters,
+            graph_id,
+            db,
+            dashboard_id=dashboard_id,
+            filters=filters,
         )
         results = [
             ProcessingResultData(
@@ -705,9 +739,7 @@ class DataService(IDataService):
             )
 
     @staticmethod
-    def _refuse_filter_value(
-        key: str, declared_type: str, reason: str
-    ) -> None:
+    def _refuse_filter_value(key: str, declared_type: str, reason: str) -> None:
         """Raise the RFC 7807 refusal for one unevaluable filter value."""
         raise AppException(
             code=ErrorCode.VALIDATION_ERROR,
@@ -724,13 +756,17 @@ class DataService(IDataService):
         )
 
     async def get_available_metrics(
-        self, dashboard_id: UUID, db: AsyncSession,
+        self,
+        dashboard_id: UUID,
+        db: AsyncSession,
     ) -> list[str]:
         """Get available metrics for dashboard."""
         return await self._get_available_metrics_with_session(dashboard_id, db)
 
     async def _get_available_metrics_with_session(
-        self, dashboard_id: UUID, db: AsyncSession,
+        self,
+        dashboard_id: UUID,
+        db: AsyncSession,
     ) -> list[str]:
         """Collect metric names from all graphs in a dashboard."""
         await self.guard.readable(dashboard_id, db)
@@ -742,13 +778,17 @@ class DataService(IDataService):
         return list(metrics)
 
     async def get_available_dimensions(
-        self, dashboard_id: UUID, db: AsyncSession,
+        self,
+        dashboard_id: UUID,
+        db: AsyncSession,
     ) -> list[str]:
         """Get available dimensions for dashboard."""
         return await self._get_available_dimensions_with_session(dashboard_id, db)
 
     async def _get_available_dimensions_with_session(
-        self, dashboard_id: UUID, db: AsyncSession,
+        self,
+        dashboard_id: UUID,
+        db: AsyncSession,
     ) -> list[str]:
         """Collect dimension names from all graphs in a dashboard."""
         await self.guard.readable(dashboard_id, db)
@@ -776,8 +816,10 @@ class DataService(IDataService):
             )
         if user_id:
             has_access = await check_dashboard_access(
-                user_id=user_id, dashboard_id=log.dashboard_id,
-                required_permission=DashboardPermission.VIEW, db=db,
+                user_id=user_id,
+                dashboard_id=log.dashboard_id,
+                required_permission=DashboardPermission.VIEW,
+                db=db,
             )
             if not has_access:
                 raise DashboardPermissionError("No permission to view this dashboard")
@@ -791,7 +833,11 @@ class DataService(IDataService):
             status=log.status,
             # QUEUED (and the legacy UPLOADED) map to progress 0 — awaiting
             # processing. Only PROCESSING is mid-flight and COMPLETED is done.
-            progress=50 if log.status == ProcessingStatus.PROCESSING else 100 if log.status == ProcessingStatus.COMPLETED else 0,
+            progress=50
+            if log.status == ProcessingStatus.PROCESSING
+            else 100
+            if log.status == ProcessingStatus.COMPLETED
+            else 0,
             message=log.message,
             started_at=log.started_at,
             finished_at=log.finished_at,
@@ -816,15 +862,19 @@ class DataService(IDataService):
             )
         if user_id:
             has_access = await check_dashboard_access(
-                user_id=user_id, dashboard_id=log.dashboard_id,
-                required_permission=DashboardPermission.VIEW, db=db,
+                user_id=user_id,
+                dashboard_id=log.dashboard_id,
+                required_permission=DashboardPermission.VIEW,
+                db=db,
             )
             if not has_access:
                 raise DashboardPermissionError("No permission to view this dashboard")
         if log.status != ProcessingStatus.COMPLETED:
             return ProcessingResult(
-                success=False, task_id=task_id,
-                dashboard_id=log.dashboard_id, rows_processed=0,
+                success=False,
+                task_id=task_id,
+                dashboard_id=log.dashboard_id,
+                rows_processed=0,
                 message=f"Processing not complete. Status: {log.status}",
             )
         # The authoritative "rows processed" figure is the dashboard-wide true
@@ -839,7 +889,9 @@ class DataService(IDataService):
             log.dashboard_id, db
         )
         return ProcessingResult(
-            success=True, task_id=task_id,
-            dashboard_id=log.dashboard_id, rows_processed=rows_processed,
+            success=True,
+            task_id=task_id,
+            dashboard_id=log.dashboard_id,
+            rows_processed=rows_processed,
             message="Processing completed successfully",
         )

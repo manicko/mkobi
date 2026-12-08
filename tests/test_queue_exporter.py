@@ -121,7 +121,7 @@ class TestCollectSnapshot:
             f"{expected_limit}" in text
         )
         assert (
-            f'mkobi_rq_queue_admission_refusals_total'
+            f"mkobi_rq_queue_admission_refusals_total"
             f'{{queue="{DEFAULT_QUEUE_NAME}"}} 0' in text
         )
         # An empty queue has no oldest job, so the age family is absent rather
@@ -197,7 +197,7 @@ class TestAdmissionSeries:
             in text
         )
         assert (
-            f'mkobi_rq_queue_admission_refusals_total'
+            f"mkobi_rq_queue_admission_refusals_total"
             f'{{queue="{DEFAULT_QUEUE_NAME}"}} 7' in text
         )
 

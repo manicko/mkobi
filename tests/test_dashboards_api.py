@@ -1367,8 +1367,7 @@ class TestDashboardEffectiveFilters:
         assert response.status_code == status.HTTP_200_OK
         projection = response.json()["effective_filters"]
         definitions = {
-            definition["field"]: definition
-            for definition in projection["definitions"]
+            definition["field"]: definition for definition in projection["definitions"]
         }
         # Declaration order first, then binding-only fields by (name, id).
         assert list(definitions) == ["config_only", "shared", "binding_only"]
@@ -1516,7 +1515,6 @@ class TestDashboardEffectiveFilters:
             detail_after_update.json()["effective_filters"]["definitions"][0]["type"]
             == "multiselect"
         )
-
 
 
 class TestEffectiveDashboardPermission:
@@ -1725,9 +1723,10 @@ class TestDashboardListTotalOrder:
             )
         await async_db_session.flush()
 
-        token = create_access_token(
-            {"user_id": str(paging_user.id), "email": paging_user.email}
-        )
+        token = create_access_token({
+            "user_id": str(paging_user.id),
+            "email": paging_user.email,
+        })
         async_client.headers["Authorization"] = f"Bearer {token}"
 
         first = await self._walk_my_dashboards(async_client, self._PAGE_SIZE)
@@ -1767,9 +1766,7 @@ class TestDashboardListTotalOrder:
             rows: list[dashboard_model.Dashboard] = []
             skip = 0
             while True:
-                page = await repo.get_all(
-                    async_db_session, limit=page_size, skip=skip
-                )
+                page = await repo.get_all(async_db_session, limit=page_size, skip=skip)
                 rows.extend(page)
                 if len(page) < page_size:
                     return rows

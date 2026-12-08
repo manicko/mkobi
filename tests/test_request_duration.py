@@ -75,20 +75,18 @@ _SECRETS = (
 # data. The application record must name none of them; ``$status``,
 # ``$body_bytes_sent``, ``$request_method`` and ``$server_protocol`` are omitted
 # because they are server- or protocol-derived.
-_USER_CARRYING_EDGE_PROPERTIES = frozenset(
-    {
-        "uri",
-        "request_uri",
-        "args",
-        "query_string",
-        "request",
-        "http_referer",
-        "http_user_agent",
-        "http_cookie",
-        "remote_user",
-        "remote_addr",
-    }
-)
+_USER_CARRYING_EDGE_PROPERTIES = frozenset({
+    "uri",
+    "request_uri",
+    "args",
+    "query_string",
+    "request",
+    "http_referer",
+    "http_user_agent",
+    "http_cookie",
+    "remote_user",
+    "remote_addr",
+})
 
 
 class _ListHandler(logging.Handler):

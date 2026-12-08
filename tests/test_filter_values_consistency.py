@@ -15,11 +15,13 @@ from httpx import AsyncClient
 
 from mkobi.core.security import hash_password
 from mkobi.db.repositories.access_repo import AccessRepository
+from mkobi.db.repositories.dashboard_filter_repo import DashboardFilterRepository
+from mkobi.db.repositories.dashboard_filter_values_repo import (
+    DashboardFilterValuesRepository,
+)
 from mkobi.db.repositories.dashboard_repo import DashboardRepository
-from mkobi.db.repositories.dashboard_filter_values_repo import DashboardFilterValuesRepository
 from mkobi.db.repositories.filter_repo import FilterRepository
 from mkobi.db.repositories.user_repo import UserRepository
-from mkobi.db.repositories.dashboard_filter_repo import DashboardFilterRepository
 from mkobi.models.dashboard import (
     EffectiveFilterConflictReason,
     EffectiveFilterOrigin,
@@ -55,9 +57,7 @@ def per_user_upload_tree(tmp_path, monkeypatch):
     monkeypatch.setattr(
         "mkobi.services.file_processing.get_user_temp_dir", _get_user_temp_dir
     )
-    monkeypatch.setattr(
-        "mkobi.api.routes.upload.get_user_temp_dir", _get_user_temp_dir
-    )
+    monkeypatch.setattr("mkobi.api.routes.upload.get_user_temp_dir", _get_user_temp_dir)
     return base
 
 
@@ -80,8 +80,8 @@ async def dashboard_with_filters(async_db_session, owner_user):
     dashboard_filter_repo = DashboardFilterRepository()
 
     from mkobi.db.repositories.graph_repo import GraphRepository
-    from mkobi.services.graph_service import GraphService
     from mkobi.models.graph import GraphCreate
+    from mkobi.services.graph_service import GraphService
 
     unique_suffix = uuid4().hex[:8]
 
@@ -191,9 +191,7 @@ class TestEffectiveFilterResolution:
 
     def test_config_only_declaration_publishes_a_definition(self) -> None:
         """A declared field with no binding is a config-only definition."""
-        result = resolve_effective_filters(
-            [{"field": "year", "type": "select"}], []
-        )
+        result = resolve_effective_filters([{"field": "year", "type": "select"}], [])
 
         assert [definition.field for definition in result.definitions] == ["year"]
         definition = result.definitions[0]
@@ -402,7 +400,9 @@ class TestEffectiveFilterResolution:
             _bound_filter("region", field="region", filter_id=early),
         ]
 
-        forward = resolve_effective_filters([{"field": "year", "type": "date"}], bindings)
+        forward = resolve_effective_filters(
+            [{"field": "year", "type": "date"}], bindings
+        )
         backward = resolve_effective_filters(
             [{"field": "year", "type": "date"}], list(reversed(bindings))
         )
@@ -466,9 +466,7 @@ class TestSubmittedKeyAlias:
         """An old bound-name key maps to the one field its binding names."""
         bound = _bound_filter("Region Control", field="region")
 
-        assert (
-            canonical_filter_field("Region Control", ["region"], [bound]) == "region"
-        )
+        assert canonical_filter_field("Region Control", ["region"], [bound]) == "region"
 
     def test_two_bindings_for_one_field_resolve(self) -> None:
         """Two bindings under one name but the same field are not ambiguous."""
@@ -476,9 +474,7 @@ class TestSubmittedKeyAlias:
         second = _bound_filter("Region Control", field="region")
 
         assert (
-            canonical_filter_field(
-                "Region Control", ["region"], [first, second]
-            )
+            canonical_filter_field("Region Control", ["region"], [first, second])
             == "region"
         )
 
@@ -539,6 +535,7 @@ class TestFilterValuesConsistency:
 
         # Upload CSV file in OVERWRITE mode
         import tempfile
+
         with tempfile.NamedTemporaryFile(mode="wb", suffix=".csv", delete=False) as f:
             f.write(filter_csv_content)
             tmp_path = Path(f.name)
@@ -662,7 +659,9 @@ Electronics,West,150,37
             )
 
             # Upload second file in APPEND mode
-            with tempfile.NamedTemporaryFile(mode="wb", suffix=".csv", delete=False) as f:
+            with tempfile.NamedTemporaryFile(
+                mode="wb", suffix=".csv", delete=False
+            ) as f:
                 f.write(second_csv)
                 second_tmp = Path(f.name)
 
@@ -770,13 +769,11 @@ class TestCanonicalFieldRoundTrip:
 
         # ``region`` is a filter-only field: it is not on the chart's axes.
         await _store_aggregates(
-            df=pl.DataFrame(
-                {
-                    "category": ["A", "A", "B"],
-                    "region": ["North", "South", "North"],
-                    "sales": [10, 20, 30],
-                }
-            ),
+            df=pl.DataFrame({
+                "category": ["A", "A", "B"],
+                "region": ["North", "South", "North"],
+                "sales": [10, 20, 30],
+            }),
             dashboard_id=dashboard.id,
             task_id=str(uuid4()),
             mode="overwrite",
@@ -785,12 +782,16 @@ class TestCanonicalFieldRoundTrip:
         await async_db_session.commit()
 
         stored = (
-            await async_db_session.execute(
-                select(AggregatedData.dims).where(
-                    AggregatedData.dashboard_id == dashboard.id
+            (
+                await async_db_session.execute(
+                    select(AggregatedData.dims).where(
+                        AggregatedData.dashboard_id == dashboard.id
+                    )
                 )
             )
-        ).scalars().all()
+            .scalars()
+            .all()
+        )
         assert stored, "the upload must store rows"
         assert all("region" in dims for dims in stored), (
             "a filter-only field must enter every chart's group-by"
@@ -803,9 +804,10 @@ class TestCanonicalFieldRoundTrip:
         assert await repo.get_filter_values(
             dashboard.id, "region", async_db_session
         ) == ["North", "South"]
-        assert await repo.get_filter_values(
-            dashboard.id, control_name, async_db_session
-        ) == []
+        assert (
+            await repo.get_filter_values(dashboard.id, control_name, async_db_session)
+            == []
+        )
 
         options = await authenticated_client.get(
             f"/dashboards/{dashboard.id}/filter-values",
@@ -1030,7 +1032,9 @@ class TestFilterReadinessEnforcement:
         """Old generation: the filtered read is a named 409, unfiltered stays 200."""
         subject = await _readiness_subject(async_db_session, test_user["id"])
         # The stored rows predate the canonical key: they carry ``category`` only.
-        await _store_rows(async_db_session, subject, [{"category": "A"}, {"category": "B"}])
+        await _store_rows(
+            async_db_session, subject, [{"category": "A"}, {"category": "B"}]
+        )
         dashboard_id = subject["dashboard"].id
 
         definition = await _detail_definition(authenticated_client, dashboard_id)
@@ -1077,7 +1081,10 @@ class TestFilterReadinessEnforcement:
         await _store_rows(
             async_db_session,
             subject,
-            [{"category": "A", "region": "North"}, {"category": "B", "region": "South"}],
+            [
+                {"category": "A", "region": "North"},
+                {"category": "B", "region": "South"},
+            ],
         )
         dashboard_id = subject["dashboard"].id
 
@@ -1180,7 +1187,10 @@ class TestFilterReadinessEnforcement:
         await _store_rows(
             async_db_session,
             subject,
-            [{"category": "A", "region": "North"}, {"category": "B", "region": "South"}],
+            [
+                {"category": "A", "region": "North"},
+                {"category": "B", "region": "South"},
+            ],
         )
         await _publish_vocabulary(async_db_session, subject, ["North", "South"])
         dashboard_id = subject["dashboard"].id
@@ -1335,7 +1345,10 @@ class TestReadinessProbePlans:
         await _store_rows(
             async_db_session,
             subject,
-            [{"category": "A", "region": "North"}, {"category": "B", "region": "South"}],
+            [
+                {"category": "A", "region": "North"},
+                {"category": "B", "region": "South"},
+            ],
         )
         await _publish_vocabulary(async_db_session, subject, ["North", "South"])
         dashboard_id = subject["dashboard"].id
@@ -1370,9 +1383,7 @@ class TestReadinessProbePlans:
         )
         key_plan = await _explain(
             select(literal(1))
-            .where(
-                AggregatedData.dims.op("?")(literal(subject["field"], Text))
-            )
+            .where(AggregatedData.dims.op("?")(literal(subject["field"], Text)))
             .limit(1)
         )
 

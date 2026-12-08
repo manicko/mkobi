@@ -15,8 +15,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from mkobi.api.deps import (
     AdminUser,
     CurrentUser,
-    get_db_dependency,
     get_dashboard_service,
+    get_db_dependency,
     require_dashboard_admin_access,
     require_dashboard_write_access,
 )
@@ -31,17 +31,17 @@ from mkobi.api.schemas.responses import (
     error_429,
     error_500,
 )
+from mkobi.core.permissions import DashboardSubject
 from mkobi.models.dashboard import (
     DashboardAdmin,
-    DashboardRead,
     DashboardCreate,
-    DashboardUpdate,
+    DashboardRead,
     DashboardSummary,
+    DashboardUpdate,
 )
 from mkobi.models.enums import ErrorCode
 from mkobi.models.list_pagination import list_limit_query, list_skip_query
 from mkobi.models.user import UserRead
-from mkobi.core.permissions import DashboardSubject
 from mkobi.services.dashboard_service import DashboardService
 from mkobi.utils.exceptions import AppException
 
@@ -236,8 +236,11 @@ async def get_my_dashboards_endpoint(
 
     try:
         dashboards = await dashboard_service.get_user_dashboards(
-            user_id=current_user.id, user_role=current_user.role, db=db,
-            limit=limit, skip=skip,
+            user_id=current_user.id,
+            user_role=current_user.role,
+            db=db,
+            limit=limit,
+            skip=skip,
         )
         logger.info(
             "Retrieved dashboards for user: user_id=%s, count=%s",

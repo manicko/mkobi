@@ -23,7 +23,14 @@ from mkobi.api import routes
 from mkobi.api.deps import require_admin_role
 from mkobi.config import get_config
 from mkobi.core.logging_config import setup_logging
-from mkobi.core.redis_client import get_async_redis_client, close_async_redis_client
+from mkobi.core.reconciler_lease import (
+    DEFAULT_LEASE_TTL_SECONDS,
+    ReconcilerHeartbeatRead,
+    ReconcilerLease,
+    ReconcilerStatus,
+    read_reconciler_heartbeat,
+)
+from mkobi.core.redis_client import close_async_redis_client, get_async_redis_client
 from mkobi.core.request_body_admission import RequestBodyAdmissionMiddleware
 from mkobi.core.request_duration import RequestDurationMiddleware
 from mkobi.core.security_headers import SecurityHeadersMiddleware
@@ -31,12 +38,12 @@ from mkobi.core.temp_password_store import (
     DEFAULT_EXPIRY_CLEANUP_INTERVAL_SECONDS,
     TempPasswordStore,
 )
-from mkobi.core.reconciler_lease import (
-    DEFAULT_LEASE_TTL_SECONDS,
-    ReconcilerHeartbeatRead,
-    ReconcilerLease,
-    ReconcilerStatus,
-    read_reconciler_heartbeat,
+from mkobi.db.session import dispose_engine, get_session
+from mkobi.db.starter import (
+    DatabaseNotFoundError,
+    DatabaseStarter,
+    DatabaseStarterConfig,
+    SchemaNotFoundError,
 )
 from mkobi.models.enums import (
     EnvironmentEnum,
@@ -48,15 +55,7 @@ from mkobi.models.enums import (
 from mkobi.models.error_response import ErrorResponse
 from mkobi.utils import staging_capacity
 from mkobi.utils.exceptions import get_error_title
-from mkobi.db.session import get_session
-from mkobi.db.starter import (
-    DatabaseStarter,
-    DatabaseStarterConfig,
-    DatabaseNotFoundError,
-    SchemaNotFoundError,
-)
 from mkobi.workers.data_worker import start_stale_processing_cleanup_task
-from mkobi.db.session import dispose_engine
 
 # Get configuration and setup logging
 config = get_config()
@@ -82,9 +81,14 @@ API_PREFIX: Final[str] = "/api/v1"
 # guard in ``.ai/tools/config_check.py`` compares the two, so a declared deep
 # link cannot silently start 404ing. Paths in StaticFiles context arrive
 # without a leading slash.
-SPA_TOP_LEVEL_SEGMENTS: Final[frozenset[str]] = frozenset(
-    {"login", "register", "dashboards", "dashboard", "admin", "profile"}
-)
+SPA_TOP_LEVEL_SEGMENTS: Final[frozenset[str]] = frozenset({
+    "login",
+    "register",
+    "dashboards",
+    "dashboard",
+    "admin",
+    "profile",
+})
 
 
 def _terminate_process() -> None:
@@ -116,7 +120,7 @@ def _terminate_process() -> None:
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> Any:
     """Application lifecycle manager.
-    
+
     Handles startup and shutdown events with proper error handling.
     Logs all errors with context and ensures clean shutdown on startup failure.
     """
@@ -185,7 +189,11 @@ async def lifespan(app: FastAPI) -> Any:
         logger.info("Started temporary credential expiry cleanup task")
 
         lease = ReconcilerLease(
-            get_async_redis_client(), ttl_seconds=min(DEFAULT_LEASE_TTL_SECONDS, config.stale_processing_cleanup_interval_seconds // 3)
+            get_async_redis_client(),
+            ttl_seconds=min(
+                DEFAULT_LEASE_TTL_SECONDS,
+                config.stale_processing_cleanup_interval_seconds // 3,
+            ),
         )
 
         # Elect the reconciler holder at boot. The boot path never raises on
@@ -387,7 +395,9 @@ def create_app() -> FastAPI:
 
     # Validate JWT secret key is configured
     if not config.jwt.secret_key:
-        logger.error("JWT secret key is not configured. Set JWT__SECRET_KEY environment variable.")
+        logger.error(
+            "JWT secret key is not configured. Set JWT__SECRET_KEY environment variable."
+        )
         raise ValueError("JWT_SECRET_KEY must be set")
 
     # Refuse an empty CORS origin list in every guarded tier. The predicate is
@@ -629,7 +639,9 @@ def create_app() -> FastAPI:
                     else HealthStatus.STARTING.value
                 ),
                 "lease_state": status_snapshot.lease_state.value,
-                "last_success_at": last_success.isoformat() if last_success is not None else None,
+                "last_success_at": last_success.isoformat()
+                if last_success is not None
+                else None,
                 "last_swept_count": status_snapshot.last_swept_count,
                 "last_failed_count": status_snapshot.last_failed_count,
                 "sweep_count": status_snapshot.sweep_count,
@@ -688,7 +700,11 @@ def create_app() -> FastAPI:
         }
 
     # Register exception handlers before static files
-    from mkobi.utils.exceptions import add_exception_handlers, install_problem_json_openapi
+    from mkobi.utils.exceptions import (
+        add_exception_handlers,
+        install_problem_json_openapi,
+    )
+
     add_exception_handlers(application)
     install_problem_json_openapi(application)
 
@@ -747,10 +763,11 @@ def _setup_static_files(application: FastAPI) -> None:
     Nothing is installed when the shared ``resolve_frontend_bundle()`` predicate
     reports the bundle unservable, so the router keeps its built-in 404 handler.
     """
-    from starlette.staticfiles import StaticFiles as BaseStaticFiles
-    from starlette.responses import FileResponse
     from starlette.exceptions import HTTPException
+    from starlette.responses import FileResponse
+    from starlette.staticfiles import StaticFiles as BaseStaticFiles
     from starlette.types import Receive, Scope, Send
+
     from mkobi.utils.exceptions import NotFoundException
 
     static_dir, bundle_available = resolve_frontend_bundle()

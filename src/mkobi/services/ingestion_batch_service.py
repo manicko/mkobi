@@ -5,28 +5,32 @@ import logging
 import time
 from collections.abc import AsyncIterable
 from datetime import date
-from uuid import UUID, uuid4
 from typing import BinaryIO, cast
+from uuid import UUID, uuid4
 
 from sqlalchemy import func, select, text
-from sqlalchemy.orm import raiseload
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import raiseload
 
 from mkobi.config import Settings, get_config
 from mkobi.core import redis_client
 from mkobi.core.security import AsyncRateLimiter
-from mkobi.core.task_queue import admit_intake, effective_deadline, ensure_batch_delivery
+from mkobi.core.task_queue import (
+    admit_intake,
+    effective_deadline,
+    ensure_batch_delivery,
+)
 from mkobi.db.models.dashboard import Dashboard
-from mkobi.db.models.graphs import Graph
 from mkobi.db.models.filters import Filter, dashboard_filters
+from mkobi.db.models.graphs import Graph
+from mkobi.db.models.ingestion_batch import IngestionBatch
 from mkobi.db.models.layout import Layout
 from mkobi.db.models.processing_configs import ProcessingConfig
-from mkobi.db.models.ingestion_batch import IngestionBatch
-from mkobi.db.repositories.ingestion_batch_repo import IngestionBatchRepository
 from mkobi.db.repositories.aggregated_data_repo import AggregatedDataRepository
 from mkobi.db.repositories.dashboard_filter_values_repo import (
     DashboardFilterValuesRepository,
 )
+from mkobi.db.repositories.ingestion_batch_repo import IngestionBatchRepository
 from mkobi.interfaces.repository_interfaces import IIngestionBatchRepository
 from mkobi.interfaces.service_interfaces import IIngestionBatchService
 from mkobi.models.dashboard_package import (
@@ -42,6 +46,7 @@ from mkobi.models.enums import (
     PackageDataStatus,
 )
 from mkobi.models.ingestion_batch import (
+    MANAGED_BATCH_EXTENSIONS,
     OBSERVATION_SETTLEMENT_ALLOWANCE_SECONDS,
     AcceptedExecutionPolicy,
     AcceptedExecutionPolicyError,
@@ -56,7 +61,6 @@ from mkobi.models.ingestion_batch import (
     BatchPublicationResult,
     BatchStatus,
     FrozenBatchContext,
-    MANAGED_BATCH_EXTENSIONS,
     RecoveryObservation,
     blank_diagnostics_of,
     effective_execution_policy_snapshot,
@@ -65,8 +69,8 @@ from mkobi.models.ingestion_batch import (
     member_counts_of,
 )
 from mkobi.services.dashboard_package_service import (
-    _graph_projection,
     _filter_projection,
+    _graph_projection,
     _processing_projection,
 )
 from mkobi.services.file_processing import validate_file

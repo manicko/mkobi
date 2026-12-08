@@ -15,8 +15,8 @@ identical with and without the index.
 
 from __future__ import annotations
 
-import asyncio
 import ast
+import asyncio
 import importlib.util
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -27,7 +27,6 @@ from typing import Any
 from uuid import UUID, uuid4
 
 import pytest
-from alembic import command
 from alembic.config import Config
 from sqlalchemy import text
 from sqlalchemy.engine import make_url
@@ -39,6 +38,7 @@ from sqlalchemy.ext.asyncio import (
     create_async_engine,
 )
 
+from alembic import command
 from mkobi.config import get_config
 from mkobi.db.models.ingestion_batch import IngestionBatch
 from mkobi.db.repositories.ingestion_batch_repo import IngestionBatchRepository

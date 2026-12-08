@@ -5,8 +5,8 @@ All methods use contextual session management and handle errors.
 """
 
 import logging
-from uuid import UUID
 from typing import Any, cast
+from uuid import UUID
 
 from sqlalchemy import delete as sa_delete, func, select
 from sqlalchemy.exc import SQLAlchemyError
@@ -89,6 +89,7 @@ class UserRepository(IUserRepository):
     separate database session with automatic transaction management.
     Implements IUserRepository interface.
     """
+
     async def get(self, id: UUID, db: AsyncSession) -> UserRead | None:
         """Get user by ID.
 
@@ -112,6 +113,7 @@ class UserRepository(IUserRepository):
         except SQLAlchemyError as e:
             logger.error("Error getting user id=%s: %s", id, e)
             raise
+
     async def get_by_email(self, email: str, db: AsyncSession) -> UserRead | None:
         """Get user by email.
 
@@ -139,7 +141,10 @@ class UserRepository(IUserRepository):
         except SQLAlchemyError as e:
             logger.error("Error getting user email=%s: %s", canonical, e)
             raise
-    async def get_by_email_with_hash(self, email: str, db: AsyncSession) -> user_model.User | None:
+
+    async def get_by_email_with_hash(
+        self, email: str, db: AsyncSession
+    ) -> user_model.User | None:
         """Get user by email with password hash for authentication.
 
         The lookup uses the canonical account identity (stripped and
@@ -181,7 +186,9 @@ class UserRepository(IUserRepository):
             result = await db.execute(
                 _identity_select().where(user_model.User.id == id)
             )
-            user: user_model.User | None = cast(user_model.User | None, result.scalar_one_or_none())
+            user: user_model.User | None = cast(
+                user_model.User | None, result.scalar_one_or_none()
+            )
             if user:
                 logger.info("User retrieved by id (with hash): %s", id)
                 return user
@@ -279,9 +286,7 @@ class UserRepository(IUserRepository):
             logger.error("Error checking for other users: %s", e)
             raise
 
-    async def create(
-        self, db: AsyncSession, **kwargs: Any
-    ) -> UserRead | None:
+    async def create(self, db: AsyncSession, **kwargs: Any) -> UserRead | None:
         """Create new user.
 
         A supplied ``email`` is stored in canonical form (stripped and
@@ -307,6 +312,7 @@ class UserRepository(IUserRepository):
         except SQLAlchemyError as e:
             logger.error("Error creating user: %s", e)
             raise
+
     async def update(
         self, id: UUID, db: AsyncSession, **kwargs: Any
     ) -> UserRead | None:
@@ -343,6 +349,7 @@ class UserRepository(IUserRepository):
         except SQLAlchemyError as e:
             logger.error("Error updating user id=%s: %s", id, e)
             raise
+
     async def delete(self, id: UUID, db: AsyncSession) -> bool:
         """Delete user with a single database-level statement.
 

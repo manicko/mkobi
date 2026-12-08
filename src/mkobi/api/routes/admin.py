@@ -11,16 +11,21 @@ from mkobi.api.deps import (
     AdminUser,
     get_auth_service,
     get_db_dependency,
-    get_registration_request_repository,
-    get_user_service,
     get_redis_client_dependency,
+    get_registration_request_repository,
     get_temp_password_store,
+    get_user_service,
 )
 from mkobi.api.schemas.responses import (
     admin_responses,
     error_403_permission_denied,
     error_422_invalid_role,
     error_503,
+)
+from mkobi.core.security import RevocationStoreUnavailableError, revoke_all_user_tokens
+from mkobi.core.temp_password_store import (
+    TempPasswordStore,
+    TempPasswordStoreUnavailableError,
 )
 from mkobi.db.repositories.registration_request_repo import (
     RegistrationRequestRepository,
@@ -30,10 +35,6 @@ from mkobi.interfaces.repository_interfaces import (
     RegistrationTransition,
     RegistrationTransitionOutcome,
 )
-from mkobi.models.enums import ErrorCode, RegistrationStatus
-from mkobi.models.list_pagination import list_limit_query, list_skip_query
-from mkobi.utils.exceptions import AppException
-from mkobi.models.user import UserRead, UserUpdateRequest, UserUpdateActiveRequest
 from mkobi.models.auth import (
     CredentialIssuedResponse,
     RegistrationRequestItem,
@@ -41,12 +42,11 @@ from mkobi.models.auth import (
     TempPasswordResponse,
     TempPasswordRetrievalRequest,
 )
+from mkobi.models.enums import ErrorCode, RegistrationStatus
+from mkobi.models.list_pagination import list_limit_query, list_skip_query
+from mkobi.models.user import UserRead, UserUpdateActiveRequest, UserUpdateRequest
 from mkobi.services.auth_service import AuthService
-from mkobi.core.security import RevocationStoreUnavailableError, revoke_all_user_tokens
-from mkobi.core.temp_password_store import (
-    TempPasswordStore,
-    TempPasswordStoreUnavailableError,
-)
+from mkobi.utils.exceptions import AppException
 
 logger = logging.getLogger(__name__)
 
@@ -104,9 +104,13 @@ async def update_user_role_admin_endpoint(
     db: AsyncSession = Depends(get_db_dependency),
 ) -> UserRead:
     """Update user role (admin endpoint)."""
-    logger.info("Admin: updating user role: id=%s, new_role=%s", user_id, user_data.role)
+    logger.info(
+        "Admin: updating user role: id=%s, new_role=%s", user_id, user_data.role
+    )
     try:
-        updated = await user_service.update_user_role(user_id=user_id, role=user_data.role, db=db)
+        updated = await user_service.update_user_role(
+            user_id=user_id, role=user_data.role, db=db
+        )
         if updated is None:
             raise AppException(
                 code=ErrorCode.USER_NOT_FOUND,
@@ -323,7 +327,8 @@ async def reset_user_password_admin_endpoint(
 
     logger.info(
         "Admin: resetting password for user: id=%s, admin=%s",
-        user_id, admin_user.email,
+        user_id,
+        admin_user.email,
     )
     try:
         result = await auth_service.reset_password_admin(

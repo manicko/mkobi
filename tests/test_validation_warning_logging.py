@@ -112,9 +112,7 @@ class TestWarningReachesProcessingLogMessage:
 
         dashboard, _graph, task_id = await _seed_dashboard(async_db_session)
         settings: dict[str, Any] = {}
-        csv_path = _write_csv(
-            b"category,revenue\nAlpha,10\nAlpha,10\nBeta,20\n"
-        )
+        csv_path = _write_csv(b"category,revenue\nAlpha,10\nAlpha,10\nBeta,20\n")
 
         try:
             await _run_processing(
@@ -158,7 +156,7 @@ class TestWarningSummaryCap:
         # the final ``len(marker)`` characters of the message.
         prefix_len = len(f"{sentence} | Warnings: ")
         keep = PROCESSING_LOG_MESSAGE_MAX_LENGTH - prefix_len - len(marker)
-        assert message[prefix_len:-len(marker)] == summary[:keep]
+        assert message[prefix_len : -len(marker)] == summary[:keep]
 
     def test_summary_that_fits_is_not_marked_truncated(self) -> None:
         """A summary within budget is written whole, with no truncation marker."""
@@ -195,7 +193,6 @@ class TestFloatCastFix:
         from pathlib import Path
 
         from mkobi.db.repositories.processing_log_repo import ProcessingLogRepository
-
         from tests.test_processing_config_boundary import (
             _capture_logs,
             _release_logs,

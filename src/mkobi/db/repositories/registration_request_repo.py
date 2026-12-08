@@ -4,8 +4,8 @@ Provides methods for creating, reading, updating and deleting
 registration requests in the database.
 """
 
-from uuid import UUID
 from typing import Any, cast
+from uuid import UUID
 
 from sqlalchemy import func, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
@@ -44,8 +44,7 @@ def _metadata_only() -> list[Any]:
     dashboard/aggregate tree. The option is scoped to the select it decorates.
     """
     return [
-        raiseload(getattr(RegistrationRequest, name))
-        for name in _UNUSED_RELATIONSHIPS
+        raiseload(getattr(RegistrationRequest, name)) for name in _UNUSED_RELATIONSHIPS
     ]
 
 

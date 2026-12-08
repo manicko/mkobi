@@ -286,7 +286,10 @@ class TestSettingsFromYaml(TestSettingsBase):
         parsed = yaml.safe_load(_PACKAGED_APP_YAML.read_text(encoding="utf-8")) or {}
         assert "email" not in parsed
         settings = Settings(_env_file=None)
-        assert settings.email.blocked_domains == config_module.EmailSettings().blocked_domains
+        assert (
+            settings.email.blocked_domains
+            == config_module.EmailSettings().blocked_domains
+        )
 
     def test_packaged_yaml_adds_no_effective_override(self, monkeypatch, tmp_path):
         """The packaged document resolves identically to an empty YAML document.
@@ -304,7 +307,9 @@ class TestSettingsFromYaml(TestSettingsBase):
         no_overrides = Settings(_env_file=None)
         assert packaged.model_dump() == no_overrides.model_dump()
 
-    def test_explicit_synthetic_yaml_beats_the_code_default(self, monkeypatch, tmp_path):
+    def test_explicit_synthetic_yaml_beats_the_code_default(
+        self, monkeypatch, tmp_path
+    ):
         """A synthetic YAML value outranks the owning code default."""
         _clear_ambient_settings_env(monkeypatch)
         yaml_path = _synthetic_yaml(tmp_path, "app:\n  name: synthetic-yaml-name\n")
@@ -340,7 +345,10 @@ class TestSettingsFromYaml(TestSettingsBase):
         projected = Settings(_env_file=None)
         assert projected.upload.max_file_size_mb == 321
         assert projected.upload.max_file_size_mb != packaged.upload.max_file_size_mb
-        assert packaged.upload.max_file_size_mb == config_module.UploadSettings().max_file_size_mb
+        assert (
+            packaged.upload.max_file_size_mb
+            == config_module.UploadSettings().max_file_size_mb
+        )
 
     def test_database_user_defaults_to_least_privileged_role(self, monkeypatch):
         """database.user falls back to the least-privileged role when unset (CFG-103)."""
@@ -453,7 +461,9 @@ class TestSettingsDockerSecrets(TestSettingsBase):
 
         assert SecretsFileSource(Settings)() == {}
 
-    def test_docker_secret_lowercase_variable_name_still_loads(self, tmp_path, monkeypatch):
+    def test_docker_secret_lowercase_variable_name_still_loads(
+        self, tmp_path, monkeypatch
+    ):
         """A lower/mixed-case *_FILE name loads, per case_sensitive=False."""
         secret_file = tmp_path / "jwt_secret"
         secret_file.write_text("secret-from-file-32-characters-long")
@@ -1176,11 +1186,8 @@ class TestOwnedStagingRootRemoval:
         return root
 
     @staticmethod
-    def _bind_staging(
-        monkeypatch: pytest.MonkeyPatch, base: Path, root: Path
-    ) -> None:
+    def _bind_staging(monkeypatch: pytest.MonkeyPatch, base: Path, root: Path) -> None:
         from mkobi.services import file_cleanup
-
         from tests import conftest as harness
 
         monkeypatch.setattr(harness, "HARNESS_STAGING_BASE", base)
@@ -1390,7 +1397,9 @@ class TestCORSOrigins(TestSettingsBase):
 
     def test_cors_origins_from_env_multiple(self, monkeypatch):
         """Test CORS origins parsing from JSON array in env var."""
-        monkeypatch.setenv("CORS_ORIGINS", '["http://localhost:3000", "https://app.example.com"]')
+        monkeypatch.setenv(
+            "CORS_ORIGINS", '["http://localhost:3000", "https://app.example.com"]'
+        )
         settings = Settings()
         assert "http://localhost:3000" in settings.cors_origins
         assert "https://app.example.com" in settings.cors_origins
@@ -1398,7 +1407,9 @@ class TestCORSOrigins(TestSettingsBase):
     def test_cors_origins_from_env_comma_separated(self, monkeypatch):
         """Test CORS origins parsing from comma-separated string."""
         # CORS_ORIGINS expects JSON format, not comma-separated
-        monkeypatch.setenv("CORS_ORIGINS", '["http://localhost:3000", "http://example.com"]')
+        monkeypatch.setenv(
+            "CORS_ORIGINS", '["http://localhost:3000", "http://example.com"]'
+        )
         settings = Settings()
         assert "http://localhost:3000" in settings.cors_origins
         assert "http://example.com" in settings.cors_origins
@@ -1421,9 +1432,10 @@ class TestCORSOrigins(TestSettingsBase):
 class TestWeakCredentialDetection(TestSettingsBase):
     """Tests for weak admin credential detection."""
 
-    @pytest.mark.parametrize("weak_username", [
-        "admin", "administrator", "root", "test", "user", "admin@example.com"
-    ])
+    @pytest.mark.parametrize(
+        "weak_username",
+        ["admin", "administrator", "root", "test", "user", "admin@example.com"],
+    )
     def test_weak_username_rejected(self, monkeypatch, weak_username):
         """Verify known-weak usernames are rejected in production."""
         monkeypatch.setenv("ENV", "production")
@@ -1432,9 +1444,18 @@ class TestWeakCredentialDetection(TestSettingsBase):
         with pytest.raises(ValueError, match="too common"):
             Settings()
 
-    @pytest.mark.parametrize("weak_password", [
-        "password", "123456", "admin", "secret", "test", "admin@example.com", "CHANGE_ME_ADMIN_PASSWORD"
-    ])
+    @pytest.mark.parametrize(
+        "weak_password",
+        [
+            "password",
+            "123456",
+            "admin",
+            "secret",
+            "test",
+            "admin@example.com",
+            "CHANGE_ME_ADMIN_PASSWORD",
+        ],
+    )
     def test_weak_password_rejected(self, monkeypatch, weak_password):
         """Verify known-weak passwords are rejected in production."""
         monkeypatch.setenv("ENV", "production")
@@ -1454,11 +1475,14 @@ class TestWeakCredentialDetection(TestSettingsBase):
         assert settings.admin_username == "secure-admin@example.com"
         assert settings.admin_password == "StrongP@ss1"
 
-    @pytest.mark.parametrize("placeholder_password", [
-        "CHANGE_ME_GENERATE_STRONG_PASSWORD",
-        "change_me_generate_strong_password",
-        "CHANGE_ME_ADMIN_USERNAME",
-    ])
+    @pytest.mark.parametrize(
+        "placeholder_password",
+        [
+            "CHANGE_ME_GENERATE_STRONG_PASSWORD",
+            "change_me_generate_strong_password",
+            "CHANGE_ME_ADMIN_USERNAME",
+        ],
+    )
     def test_change_me_placeholder_password_rejected_in_production(
         self, monkeypatch, placeholder_password
     ):
@@ -1506,6 +1530,7 @@ class TestWeakCredentialDetection(TestSettingsBase):
         monkeypatch.setenv("ADMIN_USERNAME", "CHANGE_ME_ADMIN_USERNAME")
         monkeypatch.setenv("ADMIN_PASSWORD", "StrongP@ss1")
         from mkobi.config import clear_config_cache
+
         clear_config_cache()
         settings = Settings()
         assert settings.admin_username == "CHANGE_ME_ADMIN_USERNAME"
@@ -1609,10 +1634,13 @@ class TestWeakCredentialDetection(TestSettingsBase):
 class TestJWTSecretValidation(TestSettingsBase):
     """Tests for JWT secret key validation and loading."""
 
-    @pytest.mark.parametrize("weak_long_secret", [
-        "dev-secret-key-for-local-development",
-        "change_me_use_openssl_rand_hex_32",
-    ])
+    @pytest.mark.parametrize(
+        "weak_long_secret",
+        [
+            "dev-secret-key-for-local-development",
+            "change_me_use_openssl_rand_hex_32",
+        ],
+    )
     def test_reachable_weak_jwt_secret_refused_by_membership(
         self, monkeypatch, weak_long_secret
     ):
@@ -1656,13 +1684,17 @@ class TestJWTSecretValidation(TestSettingsBase):
 
     def test_env_jwt_secret_accepted(self, monkeypatch):
         """Verify JWT__SECRET_KEY from env var is loaded into settings."""
-        monkeypatch.setenv("JWT__SECRET_KEY", "test-jwt-secret-key-for-unit-tests-32-chars!")
+        monkeypatch.setenv(
+            "JWT__SECRET_KEY", "test-jwt-secret-key-for-unit-tests-32-chars!"
+        )
         settings = Settings()
         assert settings.jwt.secret_key == "test-jwt-secret-key-for-unit-tests-32-chars!"
 
     def test_strong_jwt_secret_accepted(self, monkeypatch):
         """Verify strong JWT secret passes validation."""
-        monkeypatch.setenv("JWT__SECRET_KEY", "strong-jwt-secret-key-32-characters-long!")
+        monkeypatch.setenv(
+            "JWT__SECRET_KEY", "strong-jwt-secret-key-32-characters-long!"
+        )
         settings = Settings()
         assert settings.jwt.secret_key == "strong-jwt-secret-key-32-characters-long!"
 
@@ -1672,7 +1704,7 @@ class TestGetConfigReload:
 
     def test_get_config_returns_singleton(self, monkeypatch):
         """Test that get_config returns the same instance by default."""
-        from mkobi.config import get_config, clear_config_cache
+        from mkobi.config import clear_config_cache, get_config
 
         # Clear cache first to start fresh
         clear_config_cache()
@@ -1683,7 +1715,7 @@ class TestGetConfigReload:
 
     def test_get_config_reload_returns_new_instance(self, monkeypatch):
         """Test that get_config(reload=True) returns a new instance."""
-        from mkobi.config import get_config, clear_config_cache
+        from mkobi.config import clear_config_cache, get_config
 
         # Clear cache first to start fresh
         clear_config_cache()
@@ -1694,7 +1726,7 @@ class TestGetConfigReload:
 
     def test_clear_config_cache_allows_new_instance(self, monkeypatch):
         """Test that clear_config_cache allows creating a new config instance."""
-        from mkobi.config import get_config, clear_config_cache
+        from mkobi.config import clear_config_cache, get_config
 
         # Clear cache first to start fresh
         clear_config_cache()
@@ -1706,7 +1738,7 @@ class TestGetConfigReload:
 
     def test_get_config_reload_with_different_env(self, monkeypatch):
         """Test reload picks up new environment variables."""
-        from mkobi.config import get_config, clear_config_cache
+        from mkobi.config import clear_config_cache, get_config
 
         # Clear cache first
         clear_config_cache()
@@ -1729,19 +1761,24 @@ class TestGetConfigReload:
 class TestDatabaseUrlPasswordValidation(TestSettingsBase):
     """Tests for DATABASE_URL password validation."""
 
-    def test_database_url_returns_none_without_password_in_development(self, monkeypatch):
+    def test_database_url_returns_none_without_password_in_development(
+        self, monkeypatch
+    ):
         """Test DATABASE_URL returns None when password is missing in development."""
         # Override password to empty string to simulate missing password
         monkeypatch.setenv("DATABASE__PASSWORD", "")
         monkeypatch.setenv("ENV", "development")
         from mkobi.config import clear_config_cache
+
         clear_config_cache()
         settings = Settings()
         # Password is empty string (which is falsy), so DATABASE_URL should return None
         assert settings.database.password == ""
         assert settings.DATABASE_URL is None
 
-    def test_database_url_raises_error_without_password_in_production(self, monkeypatch):
+    def test_database_url_raises_error_without_password_in_production(
+        self, monkeypatch
+    ):
         """Test DATABASE_URL raises ValueError when password is missing in production."""
         # Override password to empty string to simulate missing password
         monkeypatch.setenv("DATABASE__PASSWORD", "")
@@ -1750,10 +1787,13 @@ class TestDatabaseUrlPasswordValidation(TestSettingsBase):
         monkeypatch.setenv("ADMIN_PASSWORD", "StrongP@ss1")
         monkeypatch.setenv("CORS_ORIGINS", '["https://production.example.com"]')
         from mkobi.config import clear_config_cache
+
         clear_config_cache()
         settings = Settings()
         # Should raise ValueError in production without password
-        with pytest.raises(ValueError, match="DATABASE__PASSWORD is required in production"):
+        with pytest.raises(
+            ValueError, match="DATABASE__PASSWORD is required in production"
+        ):
             _ = settings.DATABASE_URL
 
     def test_database_url_returns_url_with_password(self, monkeypatch):
@@ -1898,6 +1938,7 @@ class TestDebugModeValidation(TestSettingsBase):
         monkeypatch.setenv("ADMIN_USERNAME", "prodadmin@example.com")
         monkeypatch.setenv("ADMIN_PASSWORD", "StrongP@ss1")
         from mkobi.config import clear_config_cache
+
         clear_config_cache()
         with pytest.raises(ValueError, match="debug=True is not allowed in production"):
             Settings()
@@ -1910,6 +1951,7 @@ class TestDebugModeValidation(TestSettingsBase):
         monkeypatch.setenv("ADMIN_PASSWORD", "StrongP@ss1")
         monkeypatch.setenv("CORS_ORIGINS", '["https://production.example.com"]')
         from mkobi.config import clear_config_cache
+
         clear_config_cache()
         # Should not raise
         settings = Settings()
@@ -1920,6 +1962,7 @@ class TestDebugModeValidation(TestSettingsBase):
         monkeypatch.setenv("ENV", "development")
         monkeypatch.setenv("DEBUG", "true")
         from mkobi.config import clear_config_cache
+
         clear_config_cache()
         # Should not raise
         settings = Settings()
@@ -1934,6 +1977,7 @@ class TestDebugModeValidation(TestSettingsBase):
         monkeypatch.setenv("ENV", "staging")
         monkeypatch.setenv("DEBUG", "true")
         from mkobi.config import clear_config_cache
+
         clear_config_cache()
         with pytest.raises(ValueError, match="debug=True is not allowed in staging"):
             Settings()
@@ -1943,6 +1987,7 @@ class TestDebugModeValidation(TestSettingsBase):
         monkeypatch.setenv("ENV", "development")
         # DEBUG not set, should use default
         from mkobi.config import clear_config_cache
+
         clear_config_cache()
         settings = Settings()
         assert settings.debug is False
@@ -1963,9 +2008,12 @@ class TestStagingParityWithProduction(TestSettingsBase):
         monkeypatch.setenv("ADMIN_USERNAME", "stageadmin@example.com")
         monkeypatch.setenv("ADMIN_PASSWORD", "StrongP@ss1")
         monkeypatch.setenv("DATABASE__PASSWORD", "StrongDbP@ss123")
-        monkeypatch.setenv("JWT__SECRET_KEY", "strong-jwt-secret-key-32-characters-long!")
+        monkeypatch.setenv(
+            "JWT__SECRET_KEY", "strong-jwt-secret-key-32-characters-long!"
+        )
         monkeypatch.setenv("CORS_ORIGINS", '["*", "https://real.example.com"]')
         from mkobi.config import clear_config_cache
+
         clear_config_cache()
         with pytest.raises(
             ValueError, match=r"wildcard '\*' is not allowed in staging"
@@ -1978,9 +2026,12 @@ class TestStagingParityWithProduction(TestSettingsBase):
         monkeypatch.setenv("ADMIN_USERNAME", "admin")
         monkeypatch.setenv("ADMIN_PASSWORD", "admin")
         monkeypatch.setenv("DATABASE__PASSWORD", "postgres")
-        monkeypatch.setenv("JWT__SECRET_KEY", "strong-jwt-secret-key-32-characters-long!")
+        monkeypatch.setenv(
+            "JWT__SECRET_KEY", "strong-jwt-secret-key-32-characters-long!"
+        )
         monkeypatch.setenv("CORS_ORIGINS", '["https://staging.example.com"]')
         from mkobi.config import clear_config_cache
+
         clear_config_cache()
         with pytest.raises(ValueError, match="too common"):
             Settings()
@@ -1991,9 +2042,14 @@ class TestStagingParityWithProduction(TestSettingsBase):
         monkeypatch.setenv("ADMIN_USERNAME", "stageadmin@example.com")
         monkeypatch.setenv("ADMIN_PASSWORD", "StrongP@ss1")
         monkeypatch.setenv("DATABASE__PASSWORD", "StrongDbP@ss123")
-        monkeypatch.setenv("JWT__SECRET_KEY", "strong-jwt-secret-key-32-characters-long!")
-        monkeypatch.setenv("CORS_ORIGINS", '["https://example.com", "https://real-domain.com"]')
+        monkeypatch.setenv(
+            "JWT__SECRET_KEY", "strong-jwt-secret-key-32-characters-long!"
+        )
+        monkeypatch.setenv(
+            "CORS_ORIGINS", '["https://example.com", "https://real-domain.com"]'
+        )
         from mkobi.config import clear_config_cache
+
         clear_config_cache()
         with pytest.raises(
             ValueError, match="Placeholder CORS origins not allowed in staging"
@@ -2091,8 +2147,11 @@ class TestCORsOriginUrlValidation(TestSettingsBase):
 
     def test_valid_http_origin_accepted(self, monkeypatch):
         """Test that valid http:// origins are accepted."""
-        monkeypatch.setenv("CORS_ORIGINS", '["http://localhost:3000", "http://example.com"]')
+        monkeypatch.setenv(
+            "CORS_ORIGINS", '["http://localhost:3000", "http://example.com"]'
+        )
         from mkobi.config import clear_config_cache
+
         clear_config_cache()
         settings = Settings()
         assert "http://localhost:3000" in settings.cors_origins
@@ -2100,8 +2159,11 @@ class TestCORsOriginUrlValidation(TestSettingsBase):
 
     def test_valid_https_origin_accepted(self, monkeypatch):
         """Test that valid https:// origins are accepted."""
-        monkeypatch.setenv("CORS_ORIGINS", '["https://app.example.com", "https://secure.app.com"]')
+        monkeypatch.setenv(
+            "CORS_ORIGINS", '["https://app.example.com", "https://secure.app.com"]'
+        )
         from mkobi.config import clear_config_cache
+
         clear_config_cache()
         settings = Settings()
         assert "https://app.example.com" in settings.cors_origins
@@ -2111,6 +2173,7 @@ class TestCORsOriginUrlValidation(TestSettingsBase):
         """Test that invalid origins (not http/https URLs) are rejected."""
         monkeypatch.setenv("CORS_ORIGINS", '["not-a-url", "http://localhost:3000"]')
         from mkobi.config import clear_config_cache
+
         clear_config_cache()
         settings = Settings()
         # Valid origin should be accepted
@@ -2122,6 +2185,7 @@ class TestCORsOriginUrlValidation(TestSettingsBase):
         """Test that wildcard '*' origin is rejected."""
         monkeypatch.setenv("CORS_ORIGINS", '["*", "http://localhost:3000"]')
         from mkobi.config import clear_config_cache
+
         clear_config_cache()
         settings = Settings()
         # Valid origin should be accepted
@@ -2131,8 +2195,11 @@ class TestCORsOriginUrlValidation(TestSettingsBase):
 
     def test_origin_without_scheme_rejected(self, monkeypatch):
         """Test that origins without scheme are rejected."""
-        monkeypatch.setenv("CORS_ORIGINS", '["localhost:3000", "http://localhost:3000"]')
+        monkeypatch.setenv(
+            "CORS_ORIGINS", '["localhost:3000", "http://localhost:3000"]'
+        )
         from mkobi.config import clear_config_cache
+
         clear_config_cache()
         settings = Settings()
         # Valid origin should be accepted
@@ -2142,8 +2209,11 @@ class TestCORsOriginUrlValidation(TestSettingsBase):
 
     def test_all_invalid_origins_returns_empty(self, monkeypatch):
         """Test that all invalid origins result in empty list."""
-        monkeypatch.setenv("CORS_ORIGINS", '["*", "not-a-url", "ftp://files.example.com"]')
+        monkeypatch.setenv(
+            "CORS_ORIGINS", '["*", "not-a-url", "ftp://files.example.com"]'
+        )
         from mkobi.config import clear_config_cache
+
         clear_config_cache()
         settings = Settings()
         assert settings.cors_origins == []
@@ -2154,17 +2224,23 @@ class TestCORsOriginUrlValidation(TestSettingsBase):
         monkeypatch.setenv("ADMIN_USERNAME", "prodadmin@example.com")
         monkeypatch.setenv("ADMIN_PASSWORD", "StrongP@ss1")
         monkeypatch.setenv("DATABASE__PASSWORD", "StrongDbP@ss123")
-        monkeypatch.setenv("JWT__SECRET_KEY", "strong-jwt-secret-key-32-characters-long!")
+        monkeypatch.setenv(
+            "JWT__SECRET_KEY", "strong-jwt-secret-key-32-characters-long!"
+        )
         monkeypatch.setenv("CORS_ORIGINS", '["*", "https://real.example.com"]')
         from mkobi.config import clear_config_cache
+
         clear_config_cache()
-        with pytest.raises(ValueError, match=r"wildcard '\*' is not allowed in production"):
+        with pytest.raises(
+            ValueError, match=r"wildcard '\*' is not allowed in production"
+        ):
             Settings()
 
     def test_wildcard_filtered_in_non_production_tier(self, monkeypatch):
         """The default tier still filters the wildcard out and keeps valid origins."""
         monkeypatch.setenv("CORS_ORIGINS", '["*", "https://real.example.com"]')
         from mkobi.config import clear_config_cache
+
         clear_config_cache()
         settings = Settings()
         assert "*" not in settings.cors_origins
@@ -2174,14 +2250,19 @@ class TestCORsOriginUrlValidation(TestSettingsBase):
         """Test that empty CORS origins list is valid."""
         monkeypatch.setenv("CORS_ORIGINS", "[]")
         from mkobi.config import clear_config_cache
+
         clear_config_cache()
         settings = Settings()
         assert settings.cors_origins == []
 
     def test_non_http_scheme_rejected(self, monkeypatch):
         """Test that non-http schemes like ftp, file, ws are rejected."""
-        monkeypatch.setenv("CORS_ORIGINS", '["ftp://files.example.com", "ws://socket.example.com", "http://valid.com"]')
+        monkeypatch.setenv(
+            "CORS_ORIGINS",
+            '["ftp://files.example.com", "ws://socket.example.com", "http://valid.com"]',
+        )
         from mkobi.config import clear_config_cache
+
         clear_config_cache()
         settings = Settings()
         # Only http:// should be accepted
@@ -2193,21 +2274,31 @@ class TestCORsOriginUrlValidation(TestSettingsBase):
 class TestCORsOriginsPlaceholderValidation(TestSettingsBase):
     """Tests for CORS origins placeholder validation in production."""
 
-    @pytest.mark.parametrize("placeholder_origin", [
-        "http://localhost:3000",
-        "http://localhost:5173",
-        "https://example.com",
-        "https://your-domain.com",
-    ])
-    def test_placeholder_origin_rejected_in_production(self, monkeypatch, placeholder_origin):
+    @pytest.mark.parametrize(
+        "placeholder_origin",
+        [
+            "http://localhost:3000",
+            "http://localhost:5173",
+            "https://example.com",
+            "https://your-domain.com",
+        ],
+    )
+    def test_placeholder_origin_rejected_in_production(
+        self, monkeypatch, placeholder_origin
+    ):
         """Verify placeholder CORS origins are rejected in production."""
         monkeypatch.setenv("ENV", "production")
         monkeypatch.setenv("ADMIN_USERNAME", "prodadmin@example.com")
         monkeypatch.setenv("ADMIN_PASSWORD", "StrongP@ss1")
-        monkeypatch.setenv("CORS_ORIGINS", f'["{placeholder_origin}", "https://real-domain.com"]')
+        monkeypatch.setenv(
+            "CORS_ORIGINS", f'["{placeholder_origin}", "https://real-domain.com"]'
+        )
         from mkobi.config import clear_config_cache
+
         clear_config_cache()
-        with pytest.raises(ValueError, match="Placeholder CORS origins not allowed in production"):
+        with pytest.raises(
+            ValueError, match="Placeholder CORS origins not allowed in production"
+        ):
             Settings()
 
 
@@ -2294,7 +2385,9 @@ class TestCorsOriginsPlaceholdersCoverTemplates(TestSettingsBase):
 
         assert self._discovered_origins() & CorsOriginsPlaceholder.values()
 
-    def test_discovered_placeholders_are_rejected_in_production(self, monkeypatch) -> None:
+    def test_discovered_placeholders_are_rejected_in_production(
+        self, monkeypatch
+    ) -> None:
         """Every placeholder origin a template ships is refused in production.
 
         Behavioural half of the coverage check: the vocabulary being complete is
@@ -2318,15 +2411,28 @@ class TestCorsOriginsPlaceholdersCoverTemplates(TestSettingsBase):
             monkeypatch.setenv("ADMIN_PASSWORD", "StrongP@ss1")
             monkeypatch.setenv("CORS_ORIGINS", f'["{origin}"]')
             clear_config_cache()
-            with pytest.raises(ValueError, match="Placeholder CORS origins not allowed"):
+            with pytest.raises(
+                ValueError, match="Placeholder CORS origins not allowed"
+            ):
                 Settings(_env_file=None)
 
     """Tests for production credential validation (database password and JWT secret)."""
 
-    @pytest.mark.parametrize("weak_db_password", [
-        "password", "123456", "admin", "secret", "test", "postgres", "CHANGE_ME",
-    ])
-    def test_weak_database_password_rejected_in_production(self, monkeypatch, weak_db_password):
+    @pytest.mark.parametrize(
+        "weak_db_password",
+        [
+            "password",
+            "123456",
+            "admin",
+            "secret",
+            "test",
+            "postgres",
+            "CHANGE_ME",
+        ],
+    )
+    def test_weak_database_password_rejected_in_production(
+        self, monkeypatch, weak_db_password
+    ):
         """Verify weak database passwords are rejected in production."""
         monkeypatch.setenv("ENV", "production")
         monkeypatch.setenv("DATABASE__PASSWORD", weak_db_password)
@@ -2337,8 +2443,11 @@ class TestCorsOriginsPlaceholdersCoverTemplates(TestSettingsBase):
         monkeypatch.setenv("ADMIN_PASSWORD", "StrongP@ss1")
         monkeypatch.setenv("CORS_ORIGINS", '["https://production.example.com"]')
         from mkobi.config import clear_config_cache
+
         clear_config_cache()
-        with pytest.raises(ValueError, match="DATABASE__PASSWORD is a known weak/placeholder value"):
+        with pytest.raises(
+            ValueError, match="DATABASE__PASSWORD is a known weak/placeholder value"
+        ):
             Settings()
 
     def test_strong_database_password_accepted_in_production(self, monkeypatch):
@@ -2352,15 +2461,22 @@ class TestCorsOriginsPlaceholdersCoverTemplates(TestSettingsBase):
         monkeypatch.setenv("ADMIN_PASSWORD", "StrongP@ss1")
         monkeypatch.setenv("CORS_ORIGINS", '["https://production.example.com"]')
         from mkobi.config import clear_config_cache
+
         clear_config_cache()
         # Should not raise
         settings = Settings()
         assert settings.database.password == "StrongDbP@ssw0rd123!"
 
-    @pytest.mark.parametrize("weak_jwt_secret", [
-        "dev-secret-key-for-local-development", "change_me_in_production",
-        "change_me_use_openssl_rand_hex_32", "change_me", "default",
-    ])
+    @pytest.mark.parametrize(
+        "weak_jwt_secret",
+        [
+            "dev-secret-key-for-local-development",
+            "change_me_in_production",
+            "change_me_use_openssl_rand_hex_32",
+            "change_me",
+            "default",
+        ],
+    )
     def test_weak_jwt_secret_rejected_in_production(self, monkeypatch, weak_jwt_secret):
         """Verify weak JWT secrets are rejected in production."""
         monkeypatch.setenv("ENV", "production")
@@ -2370,9 +2486,13 @@ class TestCorsOriginsPlaceholdersCoverTemplates(TestSettingsBase):
         monkeypatch.setenv("ADMIN_PASSWORD", "StrongP@ss1")
         monkeypatch.setenv("CORS_ORIGINS", '["https://production.example.com"]')
         from mkobi.config import clear_config_cache
+
         clear_config_cache()
         # Either too short (< 32 chars) or too common - both are rejected
-        with pytest.raises(ValueError, match="JWT secret key (must be at least 32 characters|is too common)"):
+        with pytest.raises(
+            ValueError,
+            match="JWT secret key (must be at least 32 characters|is too common)",
+        ):
             Settings()
 
     def test_strong_jwt_secret_accepted_in_production(self, monkeypatch):
@@ -2386,6 +2506,7 @@ class TestCorsOriginsPlaceholdersCoverTemplates(TestSettingsBase):
         monkeypatch.setenv("ADMIN_PASSWORD", "StrongP@ss1")
         monkeypatch.setenv("CORS_ORIGINS", '["https://production.example.com"]')
         from mkobi.config import clear_config_cache
+
         clear_config_cache()
         # Should not raise
         settings = Settings()
@@ -2395,8 +2516,11 @@ class TestCorsOriginsPlaceholdersCoverTemplates(TestSettingsBase):
         """Verify weak db password passes validation in development (warning only)."""
         monkeypatch.setenv("ENV", "development")
         monkeypatch.setenv("DATABASE__PASSWORD", "CHANGE_ME_GENERATE_STRONG_SECRET")
-        monkeypatch.setenv("JWT__SECRET_KEY", "strong-jwt-secret-key-32-characters-long!")
+        monkeypatch.setenv(
+            "JWT__SECRET_KEY", "strong-jwt-secret-key-32-characters-long!"
+        )
         from mkobi.config import clear_config_cache
+
         clear_config_cache()
         # Should not raise - development allows weak db credentials
         settings = Settings()
@@ -2413,11 +2537,16 @@ class TestCorsOriginsPlaceholdersCoverTemplates(TestSettingsBase):
         monkeypatch.setenv("ADMIN_PASSWORD", "StrongP@ss1")
         monkeypatch.setenv("CORS_ORIGINS", '["https://production.example.com"]')
         from mkobi.config import clear_config_cache
+
         clear_config_cache()
-        with pytest.raises(ValueError, match="DATABASE__PASSWORD is a known placeholder value"):
+        with pytest.raises(
+            ValueError, match="DATABASE__PASSWORD is a known placeholder value"
+        ):
             Settings()
 
-    def test_db_password_placeholder_rejection_message_does_not_leak_submitted_value(self, monkeypatch):
+    def test_db_password_placeholder_rejection_message_does_not_leak_submitted_value(
+        self, monkeypatch
+    ):
         """The construction-time placeholder rejection never echoes the secret.
 
         The weak/placeholder database password is refused during Settings
@@ -2435,6 +2564,7 @@ class TestCorsOriginsPlaceholdersCoverTemplates(TestSettingsBase):
         monkeypatch.setenv("ADMIN_PASSWORD", "StrongP@ss1")
         monkeypatch.setenv("CORS_ORIGINS", '["https://production.example.com"]')
         from mkobi.config import clear_config_cache
+
         clear_config_cache()
         with pytest.raises(ValueError) as exc_info:
             Settings()
@@ -2443,10 +2573,13 @@ class TestCorsOriginsPlaceholdersCoverTemplates(TestSettingsBase):
         assert submitted_password not in message
         assert submitted_password[:8] not in message
 
-    @pytest.mark.parametrize("placeholder_admin_password", [
-        "CHANGE_ME_GENERATE_STRONG_SECRET",
-        "change_me_generate_strong_secret",
-    ])
+    @pytest.mark.parametrize(
+        "placeholder_admin_password",
+        [
+            "CHANGE_ME_GENERATE_STRONG_SECRET",
+            "change_me_generate_strong_secret",
+        ],
+    )
     def test_placeholder_db_admin_password_rejected_in_production(
         self, monkeypatch, placeholder_admin_password
     ):
@@ -2466,8 +2599,11 @@ class TestCorsOriginsPlaceholdersCoverTemplates(TestSettingsBase):
         monkeypatch.setenv("ADMIN_PASSWORD", "StrongP@ss1")
         monkeypatch.setenv("CORS_ORIGINS", '["https://production.example.com"]')
         from mkobi.config import clear_config_cache
+
         clear_config_cache()
-        with pytest.raises(ValueError, match="DATABASE__ADMIN_PASSWORD is a known placeholder value"):
+        with pytest.raises(
+            ValueError, match="DATABASE__ADMIN_PASSWORD is a known placeholder value"
+        ):
             Settings()
 
     def test_empty_db_admin_password_rejected_in_production(self, monkeypatch):
@@ -2482,15 +2618,23 @@ class TestCorsOriginsPlaceholdersCoverTemplates(TestSettingsBase):
         monkeypatch.setenv("ADMIN_PASSWORD", "StrongP@ss1")
         monkeypatch.setenv("CORS_ORIGINS", '["https://production.example.com"]')
         from mkobi.config import clear_config_cache
+
         clear_config_cache()
-        with pytest.raises(ValueError, match="DATABASE__ADMIN_PASSWORD must not be empty"):
+        with pytest.raises(
+            ValueError, match="DATABASE__ADMIN_PASSWORD must not be empty"
+        ):
             Settings()
 
-    def test_placeholder_db_admin_password_accepted_outside_production(self, monkeypatch):
+    def test_placeholder_db_admin_password_accepted_outside_production(
+        self, monkeypatch
+    ):
         """Verify the placeholder guard on the db admin password is production-gated."""
         monkeypatch.setenv("ENV", "development")
-        monkeypatch.setenv("DATABASE__ADMIN_PASSWORD", "CHANGE_ME_GENERATE_STRONG_SECRET")
+        monkeypatch.setenv(
+            "DATABASE__ADMIN_PASSWORD", "CHANGE_ME_GENERATE_STRONG_SECRET"
+        )
         from mkobi.config import clear_config_cache
+
         clear_config_cache()
         settings = Settings()
         assert settings.database.admin_password == "CHANGE_ME_GENERATE_STRONG_SECRET"
@@ -2503,8 +2647,11 @@ class TestCorsOriginsPlaceholdersCoverTemplates(TestSettingsBase):
         value remains usable outside production.
         """
         monkeypatch.setenv("ENV", "development")
-        monkeypatch.setenv("JWT__SECRET_KEY", "CHANGE_ME_GENERATE_WITH_OPENSSL_RAND_HEX_32")
+        monkeypatch.setenv(
+            "JWT__SECRET_KEY", "CHANGE_ME_GENERATE_WITH_OPENSSL_RAND_HEX_32"
+        )
         from mkobi.config import clear_config_cache
+
         clear_config_cache()
         settings = Settings()
         assert settings.jwt.secret_key == "CHANGE_ME_GENERATE_WITH_OPENSSL_RAND_HEX_32"
@@ -2520,9 +2667,12 @@ class TestCorsOriginsPlaceholdersCoverTemplates(TestSettingsBase):
         monkeypatch.setenv("ADMIN_USERNAME", "stageadmin@example.com")
         monkeypatch.setenv("ADMIN_PASSWORD", "StrongP@ss1")
         monkeypatch.setenv("DATABASE__PASSWORD", "postgres")
-        monkeypatch.setenv("JWT__SECRET_KEY", "strong-jwt-secret-key-32-characters-long!")
+        monkeypatch.setenv(
+            "JWT__SECRET_KEY", "strong-jwt-secret-key-32-characters-long!"
+        )
         monkeypatch.setenv("CORS_ORIGINS", '["https://staging.example.com"]')
         from mkobi.config import clear_config_cache
+
         clear_config_cache()
         with pytest.raises(
             ValueError,
@@ -2548,6 +2698,7 @@ class TestCorsOriginsPlaceholdersCoverTemplates(TestSettingsBase):
         monkeypatch.setenv("ADMIN_PASSWORD", "StrongP@ss1")
         monkeypatch.setenv("CORS_ORIGINS", '["https://production.example.com"]')
         from mkobi.config import clear_config_cache
+
         clear_config_cache()
         with pytest.raises(
             ValueError,
@@ -2574,6 +2725,7 @@ class TestCorsOriginsPlaceholdersCoverTemplates(TestSettingsBase):
         monkeypatch.setenv("ADMIN_PASSWORD", "StrongP@ss1")
         monkeypatch.setenv("CORS_ORIGINS", '["https://production.example.com"]')
         from mkobi.config import clear_config_cache
+
         clear_config_cache()
         with pytest.raises(ValueError, match="at least 8 characters"):
             Settings()
@@ -2596,6 +2748,7 @@ class TestCorsOriginsPlaceholdersCoverTemplates(TestSettingsBase):
         monkeypatch.setenv("ADMIN_PASSWORD", "StrongP@ss1")
         monkeypatch.setenv("CORS_ORIGINS", '["https://production.example.com"]')
         from mkobi.config import clear_config_cache
+
         clear_config_cache()
         settings = Settings()
         assert settings.database.admin_password == "Str0ngDbAdm1n!"
@@ -2694,6 +2847,7 @@ class TestSecurityWarningSingleSourcing(TestSettingsBase):
         monkeypatch.setenv("ENV", "development")
         monkeypatch.setenv("DATABASE__PASSWORD", "CHANGE_ME_GENERATE_STRONG_SECRET")
         from mkobi.config import clear_config_cache
+
         clear_config_cache()
         captured, restore = self._collect_config_warnings()
         try:
@@ -2710,6 +2864,7 @@ class TestSecurityWarningSingleSourcing(TestSettingsBase):
         monkeypatch.setenv("ENV", "development")
         monkeypatch.setenv("ADMIN_PASSWORD", "CHANGE_ME_GENERATE_STRONG_PASSWORD")
         from mkobi.config import clear_config_cache
+
         clear_config_cache()
         captured, restore = self._collect_config_warnings()
         try:
@@ -2726,6 +2881,7 @@ class TestSecurityWarningSingleSourcing(TestSettingsBase):
         monkeypatch.setenv("ENV", "development")
         monkeypatch.setenv("DATABASE__PASSWORD", "postgres")
         from mkobi.config import clear_config_cache
+
         clear_config_cache()
         captured, restore = self._collect_config_warnings()
         try:
@@ -2736,7 +2892,6 @@ class TestSecurityWarningSingleSourcing(TestSettingsBase):
             "DATABASE__PASSWORD uses a known weak/placeholder value" in message
             for message in captured
         ), captured
-
 
 
 class TestProductionServiceSettingsSurface(TestSettingsBase):
@@ -2781,6 +2936,7 @@ class TestProductionServiceSettingsSurface(TestSettingsBase):
         # Settings-constructing production service.
         monkeypatch.setenv("CORS_ORIGINS", '["https://service.example.com"]')
         from mkobi.config import clear_config_cache
+
         clear_config_cache()
         settings = Settings(_env_file=None)
         assert settings.environment == EnvironmentEnum.PRODUCTION
@@ -2806,6 +2962,7 @@ class TestProductionServiceSettingsSurface(TestSettingsBase):
         monkeypatch.setenv("ADMIN_PASSWORD", "StrongP@ss1")
         monkeypatch.delenv("CORS_ORIGINS", raising=False)
         from mkobi.config import clear_config_cache
+
         clear_config_cache()
         settings = Settings(_env_file=None)
         assert settings.cors_origins == []
@@ -2849,8 +3006,8 @@ class TestSecretsFileFieldNameWarning(TestSettingsBase):
         # measures only the non-secret *_FILE names under test.
         monkeypatch.delenv("REDIS__PASSWORD_FILE", raising=False)
 
-        target_logger, collector, captured, original_level, was_disabled = self._collect(
-            "mkobi.config", logging.WARNING
+        target_logger, collector, captured, original_level, was_disabled = (
+            self._collect("mkobi.config", logging.WARNING)
         )
         try:
             from mkobi.config import SecretsFileSource
@@ -2862,7 +3019,9 @@ class TestSecretsFileFieldNameWarning(TestSettingsBase):
             target_logger.disabled = was_disabled
 
         warnings = [r.getMessage() for r in captured if r.levelno == logging.WARNING]
-        assert any("DATABASE__USER_FILE" in m and "DATABASE__USER" in m for m in warnings)
+        assert any(
+            "DATABASE__USER_FILE" in m and "DATABASE__USER" in m for m in warnings
+        )
         # The field that resolves to nothing stays quiet at warning level.
         assert not any("LOGGING__LOG_FILE" in m for m in warnings)
 
@@ -2879,8 +3038,8 @@ class TestSecretsFileFieldNameWarning(TestSettingsBase):
         # it so the only *_FILE name this test measures is the quiet one.
         monkeypatch.delenv("REDIS__PASSWORD_FILE", raising=False)
 
-        target_logger, collector, captured, original_level, was_disabled = self._collect(
-            "mkobi.config", logging.DEBUG
+        target_logger, collector, captured, original_level, was_disabled = (
+            self._collect("mkobi.config", logging.DEBUG)
         )
         try:
             from mkobi.config import SecretsFileSource
@@ -3145,7 +3304,9 @@ class TestLocallyBuiltImageIdentity:
             override_image = override_images[service].get("image")
             assert base_image is not None, f"base:{service}"
             assert override_image is not None, f"override:{service}"
-            assert base_image == override_image, f"{service}: {base_image} != {override_image}"
+            assert base_image == override_image, (
+                f"{service}: {base_image} != {override_image}"
+            )
 
 
 class TestLogFileNotSetByCompose:
@@ -3238,7 +3399,10 @@ class TestRateLimiterOverrideWiring:
         for service in ("app", "rq-worker"):
             environment = services[service].get("environment", {})
             assert "RATE_LIMITER_FAIL_CLOSED" in environment, service
-            assert environment["RATE_LIMITER_FAIL_CLOSED"] == "${RATE_LIMITER_FAIL_CLOSED:-true}", service
+            assert (
+                environment["RATE_LIMITER_FAIL_CLOSED"]
+                == "${RATE_LIMITER_FAIL_CLOSED:-true}"
+            ), service
 
     def test_base_still_declares_the_key_for_both_services(self) -> None:
         """The base tier keeps the key, so the override matches rather than diverges."""
@@ -3294,7 +3458,9 @@ class TestQualityGateToolsService:
 
     def test_tools_service_exists_in_dev_override(self) -> None:
         """The dev override declares a ``tools`` service."""
-        assert "tools" in _load_compose("override")["services"], "tools service not found"
+        assert "tools" in _load_compose("override")["services"], (
+            "tools service not found"
+        )
 
     def test_tools_service_is_profiled_so_up_wait_does_not_block_on_it(self) -> None:
         """The ``tools`` service carries a profile so ``up --wait`` never waits on it.
@@ -3320,7 +3486,9 @@ class TestQualityGateToolsService:
         declared = set(self._APPLICATION_CREDENTIALS) & _service_env_keys(
             _service("override", "tools")
         )
-        assert not declared, f"tools declares application credentials: {sorted(declared)}"
+        assert not declared, (
+            f"tools declares application credentials: {sorted(declared)}"
+        )
 
     def test_tools_service_keeps_caches_off_the_working_tree(self) -> None:
         """RUFF_CACHE_DIR / MYPY_CACHE_DIR point inside the container, not /app.
@@ -3377,7 +3545,7 @@ def _function_body(makefile_text: str, function_name: str) -> str:
             break
     assert start is not None, f"function {function_name} not found"
     body = [lines[start]]
-    for line in lines[start + 1:]:
+    for line in lines[start + 1 :]:
         body.append(line)
         if line.rstrip() == "}":
             break
@@ -3409,7 +3577,9 @@ class TestRuntimeBoundaryAndSupervision:
         services = _load_compose("base")["services"]
         for service in ("rq-worker", "migrate"):
             svc = services[service]
-            assert "no-new-privileges:true" in svc.get("security_opt", []), f"base:{service}"
+            assert "no-new-privileges:true" in svc.get("security_opt", []), (
+                f"base:{service}"
+            )
             assert svc.get("cap_drop") == ["ALL"], f"base:{service}"
 
     def test_dev_override_does_not_relax_the_boundary(self) -> None:
@@ -3590,9 +3760,9 @@ class TestDevMigrateAlembicMount:
         """Both dev services that need live migrations mount the same host paths."""
         for service in ("migrate", "app"):
             entries = _service("override", service).get("volumes", [])
-            assert any(
-                "../alembic:/app/alembic" in e for e in entries
-            ), f"{service}: {entries}"
+            assert any("../alembic:/app/alembic" in e for e in entries), (
+                f"{service}: {entries}"
+            )
 
 
 class TestBuildInputPinning:
@@ -3700,7 +3870,9 @@ class TestBuildInputPinning:
         """
         text = self._dockerfile_text()
         # The old pipe-to-shell form must be gone entirely.
-        assert "curl -LsSf https://astral.sh/uv/${UV_VERSION}/install.sh | sh" not in text
+        assert (
+            "curl -LsSf https://astral.sh/uv/${UV_VERSION}/install.sh | sh" not in text
+        )
         # The download-then-verify mechanism must be present for the pinned version.
         assert "UV_INSTALLER_SHA256" in text
         assert "sha256sum -c -" in text
@@ -3746,7 +3918,9 @@ class TestBuildInputPinning:
                 value = self._uv_version_arg(services[service])
                 assert value is not None, f"{name}:{service} declares no UV_VERSION arg"
                 values.add(value)
-            assert len(values) == 1, f"{name}: UV_VERSION diverges across services: {values}"
+            assert len(values) == 1, (
+                f"{name}: UV_VERSION diverges across services: {values}"
+            )
 
 
 class TestDeploymentProcessContract:
@@ -4034,7 +4208,7 @@ class TestEdgeLogStreamAndSizeBound:
         assert value.startswith("${NGINX_CLIENT_MAX_BODY_SIZE:-"), value
         assert value.endswith("}"), value
         # The default is non-empty, so the rendered ceiling is never blank.
-        assert value[len("${NGINX_CLIENT_MAX_BODY_SIZE:-"):-1], value
+        assert value[len("${NGINX_CLIENT_MAX_BODY_SIZE:-") : -1], value
 
     def test_render_script_substitution_list_is_explicit(self) -> None:
         """AZ-14: the render script must not run a bare ``envsubst``.
@@ -4247,9 +4421,12 @@ class TestLogsRetentionDefaultHasOneSource:
         from mkobi.db.starter import DatabaseStarterConfig
 
         settings_default = Settings.model_fields["logs_retention_days"].default
-        starter_default = inspect.signature(DatabaseStarterConfig).parameters[
-            "logs_retention_days"
-        ].default
+        starter_default = (
+            inspect
+            .signature(DatabaseStarterConfig)
+            .parameters["logs_retention_days"]
+            .default
+        )
         assert starter_default == settings_default
 
     def test_both_defaults_resolve_to_the_single_shared_constant(self) -> None:
@@ -4261,18 +4438,41 @@ class TestLogsRetentionDefaultHasOneSource:
         assert Settings.model_fields["logs_retention_days"].default == (
             LOGS_RETENTION_DAYS_DEFAULT
         )
-        assert inspect.signature(DatabaseStarterConfig).parameters[
-            "logs_retention_days"
-        ].default == LOGS_RETENTION_DAYS_DEFAULT
+        assert (
+            inspect
+            .signature(DatabaseStarterConfig)
+            .parameters["logs_retention_days"]
+            .default
+            == LOGS_RETENTION_DAYS_DEFAULT
+        )
 
 
 class TestManagedBatchSettings(TestSettingsBase):
     """Managed limits are finite refusal guards independent of legacy uploads."""
 
-    @pytest.mark.parametrize("field", ["max_members", "max_member_compressed_bytes", "max_total_compressed_bytes", "max_member_expanded_bytes", "max_total_expanded_bytes", "max_intermediate_bytes", "max_aggregate_rows", "chunk_rows", "job_timeout_seconds", "admission_timeout_seconds", "execution_lease_seconds", "heartbeat_seconds", "lifetime_seconds", "max_attempts"])
+    @pytest.mark.parametrize(
+        "field",
+        [
+            "max_members",
+            "max_member_compressed_bytes",
+            "max_total_compressed_bytes",
+            "max_member_expanded_bytes",
+            "max_total_expanded_bytes",
+            "max_intermediate_bytes",
+            "max_aggregate_rows",
+            "chunk_rows",
+            "job_timeout_seconds",
+            "admission_timeout_seconds",
+            "execution_lease_seconds",
+            "heartbeat_seconds",
+            "lifetime_seconds",
+            "max_attempts",
+        ],
+    )
     @pytest.mark.parametrize("value", [0, -1, float("inf"), float("nan")])
     def test_rejects_unbounded_or_nonpositive(self, field, value):
         from mkobi.config import ManagedBatchSettings
+
         with pytest.raises(ValueError):
             ManagedBatchSettings(**{field: value})
 
@@ -4308,13 +4508,20 @@ class TestManagedBatchSettings(TestSettingsBase):
         with pytest.raises(ValidationError):
             Settings(_env_file=None)
 
-    @pytest.mark.parametrize("values", [
-        {"heartbeat_seconds": 120}, {"execution_lease_seconds": 86400},
-        {"admission_timeout_seconds": 86401}, {"chunk_rows": 250001},
-        {"max_member_compressed_bytes": 1024**3}, {"max_member_expanded_bytes": 101 * 1024**2},
-    ])
+    @pytest.mark.parametrize(
+        "values",
+        [
+            {"heartbeat_seconds": 120},
+            {"execution_lease_seconds": 86400},
+            {"admission_timeout_seconds": 86401},
+            {"chunk_rows": 250001},
+            {"max_member_compressed_bytes": 1024**3},
+            {"max_member_expanded_bytes": 101 * 1024**2},
+        ],
+    )
     def test_rejects_incoherent_limits(self, values):
         from mkobi.config import ManagedBatchSettings
+
         with pytest.raises(ValueError):
             ManagedBatchSettings(**values)
 
@@ -4366,10 +4573,11 @@ class TestManagedBatchSettings(TestSettingsBase):
         assert effective.max_file_size == ceiling
 
     def test_one_byte_over_the_shared_ceiling_is_refused_by_both_models(self):
+        from pydantic import ValidationError
+
         from mkobi.config import ManagedBatchSettings
         from mkobi.models.data import LoaderConfig
         from mkobi.models.enums import CsvLoaderLimit
-        from pydantic import ValidationError
 
         over = CsvLoaderLimit.MAX_FILE_BYTES + 1
         with pytest.raises(ValidationError) as loader_error:
@@ -4391,9 +4599,10 @@ class TestManagedBatchSettings(TestSettingsBase):
         self, monkeypatch
     ):
         """A coherent total is mandatory: the upper bound, not coherence, refuses."""
+        from pydantic import ValidationError
+
         from mkobi.config import Settings
         from mkobi.models.enums import CsvLoaderLimit
-        from pydantic import ValidationError
 
         for key in (
             "MANAGED_BATCH__MAX_MEMBERS",
@@ -4467,20 +4676,39 @@ class TestManagedBatchSettings(TestSettingsBase):
         )
         assert batch.admission_timeout_seconds <= batch.lifetime_seconds
 
-@pytest.mark.parametrize("field", ["db_statement_timeout_seconds", "db_lock_timeout_seconds", "lease_safety_margin_seconds", "reconciliation_page_size", "recovery_candidates_per_tick", "cleanup_candidates_per_tick", "cleanup_entries_per_pass", "cleanup_pass_seconds"])
+
+@pytest.mark.parametrize(
+    "field",
+    [
+        "db_statement_timeout_seconds",
+        "db_lock_timeout_seconds",
+        "lease_safety_margin_seconds",
+        "reconciliation_page_size",
+        "recovery_candidates_per_tick",
+        "cleanup_candidates_per_tick",
+        "cleanup_entries_per_pass",
+        "cleanup_pass_seconds",
+    ],
+)
 @pytest.mark.parametrize("value", [0, -1, float("inf"), float("nan")])
 def test_managed_batch_lifecycle_bounds_are_positive_and_finite(field, value):
     from mkobi.config import ManagedBatchSettings
+
     with pytest.raises(ValueError):
         ManagedBatchSettings(**{field: value})
 
-@pytest.mark.parametrize("values", [
-    {"db_lock_timeout_seconds": 31},
-    {"db_statement_timeout_seconds": 110},
-    {"heartbeat_seconds": 110},
-])
+
+@pytest.mark.parametrize(
+    "values",
+    [
+        {"db_lock_timeout_seconds": 31},
+        {"db_statement_timeout_seconds": 110},
+        {"heartbeat_seconds": 110},
+    ],
+)
 def test_managed_batch_timeouts_leave_live_lease_safety_margin(values):
     from mkobi.config import ManagedBatchSettings
+
     with pytest.raises(ValueError):
         ManagedBatchSettings(**values)
 
@@ -4497,9 +4725,11 @@ class TestQueueSettings(TestSettingsBase):
         assert settings.queue.retry_after_seconds == 30
         # The derived depth the shipped defaults produce.
         assert settings.managed_batch.job_timeout_seconds == 900
-        assert settings.queue.waiting_budget_seconds // (
-            settings.managed_batch.job_timeout_seconds
-        ) == 4
+        assert (
+            settings.queue.waiting_budget_seconds
+            // (settings.managed_batch.job_timeout_seconds)
+            == 4
+        )
         # The published retry interval leaves at least three retries inside the
         # managed admission window (120 >= 3 * 30).
         assert (
@@ -4785,7 +5015,8 @@ class TestConfigurationCatalogArtifacts:
         generator = _load_catalog_generator()
         catalog = generator.build_catalog()
         record = next(
-            item for item in catalog["settings"]
+            item
+            for item in catalog["settings"]
             if item["concept"] == "data.max_graphs_per_dashboard"
         )
 
@@ -4808,7 +5039,8 @@ class TestConfigurationCatalogArtifacts:
         # service stays a real consumer.
         for concept in ("data.max_rows_per_graph", "data.max_rows_total"):
             consumers = next(
-                item["consumers"] for item in catalog["settings"]
+                item["consumers"]
+                for item in catalog["settings"]
                 if item["concept"] == concept
             )
             assert "api/routes/data.py" in consumers
@@ -4829,7 +5061,10 @@ class TestConfigurationCatalogArtifacts:
         generator = _load_catalog_generator()
         docs_root = tmp_path / "docs"
         catalog_path = tmp_path / "context" / "config-catalog.json"
-        for relative in ("06-backend/configuration.md", "99-reference/configuration-reference.md"):
+        for relative in (
+            "06-backend/configuration.md",
+            "99-reference/configuration-reference.md",
+        ):
             target = docs_root / "docs" / relative
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_text(
@@ -4837,7 +5072,9 @@ class TestConfigurationCatalogArtifacts:
                 encoding="utf-8",
             )
         catalog_path.parent.mkdir(parents=True, exist_ok=True)
-        catalog_path.write_text(_CATALOG_JSON.read_text(encoding="utf-8"), encoding="utf-8")
+        catalog_path.write_text(
+            _CATALOG_JSON.read_text(encoding="utf-8"), encoding="utf-8"
+        )
 
         reference = docs_root / "docs" / "99-reference" / "configuration-reference.md"
         mutated = reference.read_text(encoding="utf-8").replace(
@@ -4849,9 +5086,13 @@ class TestConfigurationCatalogArtifacts:
         reference.write_text(mutated, encoding="utf-8")
         before = hashlib.sha256(reference.read_bytes()).hexdigest()
 
-        exit_code = generator.main(
-            ["--check", "--catalog", str(catalog_path), "--docs-root", str(docs_root)]
-        )
+        exit_code = generator.main([
+            "--check",
+            "--catalog",
+            str(catalog_path),
+            "--docs-root",
+            str(docs_root),
+        ])
 
         assert exit_code == 1, "drift in a generated block must fail the check"
         assert hashlib.sha256(reference.read_bytes()).hexdigest() == before, (
@@ -4951,11 +5192,15 @@ class TestConfigurationCatalogArtifacts:
             assert records[concept]["default"] == "[redacted]", concept
             assert records[concept]["default_kind"] == "redacted", concept
 
-        rendered = json.dumps(catalog) + _generated_block(
-            _REFERENCE_DOC.read_text(encoding="utf-8"), "configuration-catalog"
-        ) + _generated_block(
-            _CONFIGURATION_DOC.read_text(encoding="utf-8"),
-            "configuration-deployment-matrix",
+        rendered = (
+            json.dumps(catalog)
+            + _generated_block(
+                _REFERENCE_DOC.read_text(encoding="utf-8"), "configuration-catalog"
+            )
+            + _generated_block(
+                _CONFIGURATION_DOC.read_text(encoding="utf-8"),
+                "configuration-deployment-matrix",
+            )
         )
         for leaked in (
             "CHANGE_ME_ADMIN_PASSWORD",
@@ -4994,7 +5239,13 @@ class TestConfigurationCatalogArtifacts:
         assert catalog["exclusions"], "the reviewed exclusions must not be empty"
 
         classes = {entry["classification"] for entry in catalog["exclusions"]}
-        assert {"internal", "derived", "contract", "design", "infrastructure"} <= classes
+        assert {
+            "internal",
+            "derived",
+            "contract",
+            "design",
+            "infrastructure",
+        } <= classes
 
         for entry in catalog["exclusions"]:
             source = _REPO_ROOT / entry["source"]
@@ -5262,13 +5513,17 @@ def _build_offline_fixture(tmp_path: Path) -> Path:
         shutil.copy2(_REPO_ROOT / relative, root / relative)
 
     generated = root / "frontend" / "src" / "shared" / "api" / "generated"
-    committed_generated = _REPO_ROOT / "frontend" / "src" / "shared" / "api" / "generated"
+    committed_generated = (
+        _REPO_ROOT / "frontend" / "src" / "shared" / "api" / "generated"
+    )
     if committed_generated.is_dir():
         for name in ("api.ts", "constraints.ts"):
             shutil.copy2(committed_generated / name, generated / name)
     else:
         module = _load_config_check()
-        document = json.loads((root / ".ai/context/openapi.json").read_text(encoding="utf-8"))
+        document = json.loads(
+            (root / ".ai/context/openapi.json").read_text(encoding="utf-8")
+        )
         expected, problems = module.projected_values(document)
         assert problems == [], problems
         _write_generated_modules(generated, expected)
@@ -5383,7 +5638,9 @@ class TestConfigCheckLanes:
         """A generator that completed and found drift stays a finding."""
         module = _load_config_check()
         root = _build_offline_fixture(tmp_path)
-        drift = "Configuration catalog is out of date:\n  config-catalog.json: concept x"
+        drift = (
+            "Configuration catalog is out of date:\n  config-catalog.json: concept x"
+        )
 
         exit_code = module.main(
             ["--offline"],
@@ -5423,7 +5680,15 @@ class TestConfigCheckLanes:
         """A removed projected export is a finding and the tree stays unchanged."""
         module = _load_config_check()
         root = _build_offline_fixture(tmp_path)
-        target = root / "frontend" / "src" / "shared" / "api" / "generated" / "constraints.ts"
+        target = (
+            root
+            / "frontend"
+            / "src"
+            / "shared"
+            / "api"
+            / "generated"
+            / "constraints.ts"
+        )
         target.write_text(
             target.read_text(encoding="utf-8").replace(
                 "export const MANAGED_MAX_VALUE_LENGTH = 256;\n", ""
@@ -5451,7 +5716,7 @@ class TestConfigCheckLanes:
         compose = root / "docker" / "docker-compose.yml"
         text = compose.read_text(encoding="utf-8")
         dropped = (
-            '      MANAGED_BATCH__LEASE_SAFETY_MARGIN_SECONDS: '
+            "      MANAGED_BATCH__LEASE_SAFETY_MARGIN_SECONDS: "
             '"${MANAGED_BATCH__LEASE_SAFETY_MARGIN_SECONDS:-10}"\n'
         )
         assert dropped in text
@@ -5485,9 +5750,9 @@ class TestConfigCheckLanes:
         """Each known hardcoded UI policy copy fails with an actionable message."""
         module = _load_config_check()
         root = _build_offline_fixture(tmp_path)
-        (root / "frontend" / "src" / "features" / "upload" / "model" / "hardcoded.ts").write_text(
-            snippet, encoding="utf-8"
-        )
+        (
+            root / "frontend" / "src" / "features" / "upload" / "model" / "hardcoded.ts"
+        ).write_text(snippet, encoding="utf-8")
 
         exit_code = module.main(
             ["--offline"],
@@ -5560,8 +5825,7 @@ class TestConfigCheckLanes:
         routes.write_text(
             text.replace(
                 anchor,
-                '<Route path="/billing" element={<NotFound />} />\n          '
-                + anchor,
+                '<Route path="/billing" element={<NotFound />} />\n          ' + anchor,
                 1,
             ),
             encoding="utf-8",
@@ -5647,9 +5911,7 @@ class TestConfigCheckLanes:
         text = app_module.read_text(encoding="utf-8")
         assert annotated in text
         app_module.write_text(
-            text.replace(
-                annotated, "SPA_TOP_LEVEL_SEGMENTS = frozenset(", 1
-            ),
+            text.replace(annotated, "SPA_TOP_LEVEL_SEGMENTS = frozenset(", 1),
             encoding="utf-8",
         )
 
@@ -5711,7 +5973,9 @@ class TestConfigCheckLanes:
         assert "[unavailable] offline.spa-route-segments" in output
         assert "frontend/src/app/routes.tsx" in output
 
-    def test_offline_without_a_full_checkout_is_unavailable(self, tmp_path: Path) -> None:
+    def test_offline_without_a_full_checkout_is_unavailable(
+        self, tmp_path: Path
+    ) -> None:
         """A partial checkout is ``2``: the lane never reports clean after skipping."""
         module = _load_config_check()
         root = _build_offline_fixture(tmp_path)
@@ -5761,9 +6025,7 @@ class TestConfigCheckLanes:
             calls.append(list(argv))
             return 1, "", "Cannot connect to the Docker daemon"
 
-        exit_code = module.main(
-            ["--contracts"], process_runner=runner, repo_root=root
-        )
+        exit_code = module.main(["--contracts"], process_runner=runner, repo_root=root)
 
         assert exit_code == 2
         assert len(calls) == 1
@@ -5780,7 +6042,11 @@ class TestConfigCheckLanes:
             if argv[:2] == ["docker", "info"]:
                 return 0, "29.9.2", ""
             if "compose" in argv:
-                return 1, "", "OpenAPI document is out of date: .ai/context/openapi.json"
+                return (
+                    1,
+                    "",
+                    "OpenAPI document is out of date: .ai/context/openapi.json",
+                )
             return 0, "Generated API contract is current: constraints.ts", ""
 
         assert module.main(["--contracts"], process_runner=runner, repo_root=root) == 1

@@ -11,13 +11,13 @@ Email-format validation is exercised through ``AuthService`` (see
 
 import pytest
 
+from mkobi.core.security import MAX_PASSWORD_LENGTH
 from mkobi.models.enums import UserRole
 from mkobi.utils.validators import (
     canonical_email,
     validate_password_or_raise,
     validate_user_role,
 )
-from mkobi.core.security import MAX_PASSWORD_LENGTH
 
 
 class TestValidateUserRole:
@@ -108,9 +108,10 @@ class TestPasswordByteBudget:
         assert len(password.encode("utf-8")) == MAX_PASSWORD_LENGTH + 1
         with pytest.raises(ValueError) as exc_info:
             validate_password_or_raise(password)
-        assert "too long" in str(exc_info.value).lower() or "byte" in str(
-            exc_info.value
-        ).lower()
+        assert (
+            "too long" in str(exc_info.value).lower()
+            or "byte" in str(exc_info.value).lower()
+        )
 
     def test_72_character_multibyte_password_refused(self):
         """A 72-character password over 72 bytes is refused.
@@ -140,7 +141,10 @@ class TestFormContractServiceBoundaries:
         from mkobi.models.dashboard import DashboardCreate, DashboardUpdate
 
         description = "a" * 200
-        assert DashboardCreate(name="Valid name", description=description).description == description
+        assert (
+            DashboardCreate(name="Valid name", description=description).description
+            == description
+        )
         assert DashboardUpdate(description=description).description == description
 
     def test_dashboard_description_of_201_code_points_is_refused(self):
@@ -167,7 +171,10 @@ class TestFormContractServiceBoundaries:
 
         accepted = "😀" * 200
         assert len(accepted) == 200
-        assert DashboardCreate(name="Valid name", description=accepted).description == accepted
+        assert (
+            DashboardCreate(name="Valid name", description=accepted).description
+            == accepted
+        )
 
         refused = "😀" * 201
         with pytest.raises(ValidationError):

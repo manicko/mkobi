@@ -1,27 +1,19 @@
 """Tests for data worker background functions."""
+
 import asyncio
 import os
 import threading
 from collections.abc import Callable
 from contextlib import ExitStack
-from datetime import datetime, timedelta, UTC
+from datetime import UTC, datetime, timedelta
 from unittest.mock import AsyncMock, MagicMock, patch
 from uuid import uuid4
 
-import pytest
 import polars as pl
+import pytest
 from redis.exceptions import RedisError
+from sqlalchemy.exc import DBAPIError
 
-from mkobi.models.enums import (
-    AggregationFunctionEnum,
-    LeaseAcquisitionResult,
-    ProcessingStatus,
-    ReconcilerLeaseState,
-    ReconcilerOperation,
-    FilterType,
-)
-from mkobi.models.data import ProcessingConfig
-from mkobi.models.types import ProcessingSettingsModel
 from mkobi.core.reconciler_lease import (
     HEARTBEAT_KEY,
     HOLDER_KEY,
@@ -31,6 +23,16 @@ from mkobi.core.reconciler_lease import (
     ReconcilerStatus,
 )
 from mkobi.db.advisory_lock import LOCK_TIMEOUT_SQLSTATE
+from mkobi.models.data import ProcessingConfig
+from mkobi.models.enums import (
+    AggregationFunctionEnum,
+    FilterType,
+    LeaseAcquisitionResult,
+    ProcessingStatus,
+    ReconcilerLeaseState,
+    ReconcilerOperation,
+)
+from mkobi.models.types import ProcessingSettingsModel
 from mkobi.services.file_cleanup import CleanupResult
 from mkobi.services.ingestion_batch_reconciliation import IngestionBatchReconciler
 from mkobi.utils.exceptions import AppException, ErrorCode
@@ -38,15 +40,14 @@ from mkobi.workers.data_worker import (
     DEFAULT_STALE_PROCESSING_TIMEOUT_MINUTES,
     _durable_failure_message,
     _map_processing_error_to_code,
+    _store_aggregates,
     _update_processing_log_status,
+    _validate_processing_config,
     cleanup_stale_processing_logs,
     mark_orphaned_uploaded_logs_failed,
     process_csv_background,
     start_stale_processing_cleanup_task,
-    _store_aggregates,
-    _validate_processing_config,
 )
-from sqlalchemy.exc import DBAPIError
 
 
 class FakeAsyncRedis:
@@ -176,7 +177,9 @@ class _VirtualClock:
         try:
             await future
         except asyncio.CancelledError:
-            self._waiters = [waiter for waiter in self._waiters if waiter[1] is not future]
+            self._waiters = [
+                waiter for waiter in self._waiters if waiter[1] is not future
+            ]
             raise
 
     def pending(self) -> bool:
@@ -420,13 +423,13 @@ class TestReconcilerLoop:
         def file_sweep(max_age_hours=None):
             return CleanupResult()
 
-        with patch(
-            "mkobi.workers.data_worker.cleanup_stale_processing_logs", new=sweep
-        ), patch(
-            "mkobi.workers.data_worker.settle_abandoned_legacy_deliveries",
-            new=settlement_sweep,
-        ), patch(
-            "mkobi.workers.data_worker.cleanup_stale_temp_files", new=file_sweep
+        with (
+            patch("mkobi.workers.data_worker.cleanup_stale_processing_logs", new=sweep),
+            patch(
+                "mkobi.workers.data_worker.settle_abandoned_legacy_deliveries",
+                new=settlement_sweep,
+            ),
+            patch("mkobi.workers.data_worker.cleanup_stale_temp_files", new=file_sweep),
         ):
             yield calls
 
@@ -518,9 +521,7 @@ class TestReconcilerLoop:
         except asyncio.CancelledError:
             pass
 
-    async def test_two_contenders_exactly_one_sweeps(
-        self, status, sweep_recorder
-    ):
+    async def test_two_contenders_exactly_one_sweeps(self, status, sweep_recorder):
         """Two independent contenders: exactly one wins and only it sweeps."""
         client = FakeAsyncRedis()
         winner_lease = ReconcilerLease(client)
@@ -591,7 +592,10 @@ class TestReconcilerLoop:
         assert LeaseAcquisitionResult.NOT_ACQUIRED != LeaseAcquisitionResult.UNREACHABLE
 
         holder_client = FakeAsyncRedis()
-        assert await ReconcilerLease(holder_client).acquire() == LeaseAcquisitionResult.ACQUIRED
+        assert (
+            await ReconcilerLease(holder_client).acquire()
+            == LeaseAcquisitionResult.ACQUIRED
+        )
 
         # Share the held key with a contender that will reach Redis and lose.
         contender_lease = ReconcilerLease(holder_client)
@@ -626,9 +630,7 @@ class TestReconcilerLoop:
         finally:
             await self._stop(task)
 
-    async def test_renewal_failure_does_not_kill_loop(
-        self, status, sweep_recorder
-    ):
+    async def test_renewal_failure_does_not_kill_loop(self, status, sweep_recorder):
         """Consecutive renewal failures: the sweep count still increments and the task lives."""
         client = FakeAsyncRedis()
         lease = ReconcilerLease(client)
@@ -664,7 +666,9 @@ class TestReconcilerLoop:
                     assert await self._run_until(
                         lambda: len(sweep_recorder) >= 3, ticks=4000
                     )
-                    assert len(sweep_recorder) >= 3, "sweep must keep running after renewal failure"
+                    assert len(sweep_recorder) >= 3, (
+                        "sweep must keep running after renewal failure"
+                    )
                     assert not task.done(), "renewal failure must not kill the loop"
                     assert await self._run_until(
                         lambda: status.lease_state == ReconcilerLeaseState.UNPROTECTED,
@@ -810,6 +814,7 @@ class TestReconcilerLoop:
         meaning -- the failure is never summed into it. The settlement sweep is
         patched so the tick cannot depend on a broker or on the cohort setting.
         """
+
         async def sweep(timeout_minutes=5, session=None):
             return 0
 
@@ -957,11 +962,20 @@ class TestReconcilerLoop:
                         )
                         try:
                             await self._run_for(60)
-                            assert sweeps == [], "a non-holder must not run the PROCESSING sweep"
-                            assert orphans == [], "a non-holder must not run the orphan sweep"
-                            assert settlements == [], "a non-holder must not run the settlement sweep"
+                            assert sweeps == [], (
+                                "a non-holder must not run the PROCESSING sweep"
+                            )
+                            assert orphans == [], (
+                                "a non-holder must not run the orphan sweep"
+                            )
+                            assert settlements == [], (
+                                "a non-holder must not run the settlement sweep"
+                            )
                             assert files == [], "a non-holder must not sweep temp files"
-                            assert contender_status.lease_state == ReconcilerLeaseState.NOT_HOLDER
+                            assert (
+                                contender_status.lease_state
+                                == ReconcilerLeaseState.NOT_HOLDER
+                            )
                         finally:
                             await self._stop(task)
 
@@ -982,9 +996,7 @@ class TestReconcilerLoop:
             calls.append("files")
             return CleanupResult()
 
-        async def managed_tick(
-            self_, maker=None, should_continue=None, *, status=None
-        ):
+        async def managed_tick(self_, maker=None, should_continue=None, *, status=None):
             calls.append("managed")
             return (0, 0)
 
@@ -1010,9 +1022,9 @@ class TestReconcilerLoop:
                             )
                         )
                         try:
-                            assert await self._run_until(
-                                lambda: "managed" in calls
-                            ), "the last operation must run despite an earlier failure"
+                            assert await self._run_until(lambda: "managed" in calls), (
+                                "the last operation must run despite an earlier failure"
+                            )
                             await self._run_for(10)
                         finally:
                             await self._stop(task)
@@ -1069,9 +1081,7 @@ class TestReconcilerLoop:
                 return CleanupResult(deleted=3, failed=1)
             return CleanupResult()
 
-        async def managed_tick(
-            self_, maker=None, should_continue=None, *, status=None
-        ):
+        async def managed_tick(self_, maker=None, should_continue=None, *, status=None):
             managed_calls["n"] += 1
             call = managed_calls["n"]
             if call == 1:
@@ -1200,9 +1210,7 @@ class TestReconcilerLoop:
 
         def make_reconciler():
             class _Reconciler:
-                async def tick(
-                    self, maker=None, should_continue=None, *, status=None
-                ):
+                async def tick(self, maker=None, should_continue=None, *, status=None):
                     return 0, 0
 
             return _Reconciler()
@@ -1218,9 +1226,7 @@ class TestReconcilerLoop:
         lease = ReconcilerLease(FakeAsyncRedis())
         heartbeat_task = asyncio.create_task(heartbeat())
         with (
-            patch(
-                "mkobi.workers.data_worker.cleanup_stale_processing_logs", new=sweep
-            ),
+            patch("mkobi.workers.data_worker.cleanup_stale_processing_logs", new=sweep),
             patch(
                 "mkobi.workers.data_worker.mark_orphaned_uploaded_logs_failed",
                 new=orphan_sweep,
@@ -1257,9 +1263,7 @@ class TestReconcilerLoop:
                 )
                 assert status.last_swept_count == 0
                 release.set()
-                assert await self._run_until(
-                    lambda: status.last_success_at is not None
-                )
+                assert await self._run_until(lambda: status.last_success_at is not None)
             finally:
                 release.set()
                 await heartbeat_task
@@ -1310,17 +1314,13 @@ class TestReconcilerLoop:
 
         def make_reconciler():
             class _Reconciler:
-                async def tick(
-                    self, maker=None, should_continue=None, *, status=None
-                ):
+                async def tick(self, maker=None, should_continue=None, *, status=None):
                     return 0, 0
 
             return _Reconciler()
 
         with (
-            patch(
-                "mkobi.workers.data_worker.cleanup_stale_processing_logs", new=sweep
-            ),
+            patch("mkobi.workers.data_worker.cleanup_stale_processing_logs", new=sweep),
             patch(
                 "mkobi.workers.data_worker.mark_orphaned_uploaded_logs_failed",
                 new=orphan_sweep,
@@ -1339,9 +1339,7 @@ class TestReconcilerLoop:
             ),
         ):
             task = asyncio.create_task(
-                start_stale_processing_cleanup_task(
-                    interval_seconds=0, lease=lease
-                )
+                start_stale_processing_cleanup_task(interval_seconds=0, lease=lease)
             )
             try:
                 assert await self._wait_thread_event(started)
@@ -1350,9 +1348,7 @@ class TestReconcilerLoop:
                 # be waiting for the parked thread, not gone.
                 for _ in range(50):
                     await asyncio.sleep(0.002)
-                assert not task.done(), (
-                    "shutdown must wait for the offloaded sweep"
-                )
+                assert not task.done(), "shutdown must wait for the offloaded sweep"
                 assert not finished.is_set()
                 assert calls == [0], "the tick awaits exactly one sweep"
                 assert lease.is_holder
@@ -1414,9 +1410,7 @@ class TestReconcilerStatusSnapshot:
             ok=False,
             error_category="X" * (MAX_OPERATION_ERROR_CATEGORY_LENGTH + 20),
         )
-        outcome = status.operations[
-            ReconcilerOperation.CLEANUP_STALE_PROCESSING_LOGS
-        ]
+        outcome = status.operations[ReconcilerOperation.CLEANUP_STALE_PROCESSING_LOGS]
         assert outcome.error_category is not None
         assert len(outcome.error_category) == MAX_OPERATION_ERROR_CATEGORY_LENGTH
 
@@ -1460,7 +1454,9 @@ class TestReconcilerLeaseRenewalThroughoutTick:
                 await _stop_task(task)
 
         assert recorder.sweeps == 1
-        assert client.renewals >= 5, "renewal must run throughout the work, not only while idle"
+        assert client.renewals >= 5, (
+            "renewal must run throughout the work, not only while idle"
+        )
         assert client.expired_observed == 0, "the lease must never be observed expired"
         assert lease.is_holder
         assert status.lease_state == ReconcilerLeaseState.HOLDER
@@ -1885,9 +1881,7 @@ class TestDataWorker:
 
     # --- _update_processing_log_status tests ---
 
-    async def test_update_processing_log_status_started(
-        self, mock_session
-    ):
+    async def test_update_processing_log_status_started(self, mock_session):
         """Test updating status to PROCESSING adds started_at."""
         task_id = str(uuid4())
         mock_result = MagicMock()
@@ -1925,9 +1919,7 @@ class TestDataWorker:
         # Verify no commit in test mode (caller manages transaction)
         mock_session.commit.assert_not_called()
 
-    async def test_update_processing_log_status_completed(
-        self, mock_session
-    ):
+    async def test_update_processing_log_status_completed(self, mock_session):
         """Test updating status to COMPLETED sets finished_at.
 
         In test mode (session provided), no commit happens - caller manages transaction.
@@ -1967,9 +1959,7 @@ class TestDataWorker:
         # No commit in test mode - caller (SAVEPOINT) manages transaction
         mock_session.commit.assert_not_called()
 
-    async def test_update_processing_log_status_failed(
-        self, mock_session
-    ):
+    async def test_update_processing_log_status_failed(self, mock_session):
         """Test updating status to FAILED sets finished_at.
 
         In test mode (session provided), no commit happens - caller manages transaction.
@@ -2021,6 +2011,7 @@ class TestDataWorker:
         must not log the success line; the test-mode contract (no commit) holds.
         """
         import logging
+
         from mkobi.utils.exceptions import AppException, ErrorCode
 
         task_id = str(uuid4())
@@ -2037,9 +2028,9 @@ class TestDataWorker:
             )
 
         assert exc_info.value.code == ErrorCode.NOT_FOUND
-        assert (
-            "Processing log updated" not in caplog.text
-        ), "a zero-row update must not log the success line"
+        assert "Processing log updated" not in caplog.text, (
+            "a zero-row update must not log the success line"
+        )
         # Still a non-committing helper (the three commit.assert_not_called
         # assertions elsewhere pin this shape).
         mock_session.commit.assert_not_called()
@@ -2062,9 +2053,7 @@ class TestDataWorker:
         assert count == 3
         mock_session.execute.assert_called_once()
 
-    async def test_cleanup_stale_processing_logs_no_entries(
-        self, mock_session
-    ):
+    async def test_cleanup_stale_processing_logs_no_entries(self, mock_session):
         """Test cleanup returns 0 when no stale entries found."""
         mock_result = MagicMock()
         mock_result.rowcount = 0
@@ -2074,9 +2063,7 @@ class TestDataWorker:
 
         assert count == 0
 
-    async def test_cleanup_stale_processing_logs_custom_timeout(
-        self, mock_session
-    ):
+    async def test_cleanup_stale_processing_logs_custom_timeout(self, mock_session):
         """Test cleanup with custom timeout value."""
         mock_result = MagicMock()
         mock_result.rowcount = 5
@@ -2104,9 +2091,7 @@ class TestDataWorker:
         assert count == 2
         mock_session.execute.assert_called_once()
 
-    async def test_mark_orphaned_uploaded_logs_failed_no_entries(
-        self, mock_session
-    ):
+    async def test_mark_orphaned_uploaded_logs_failed_no_entries(self, mock_session):
         """Test marking returns 0 when no orphaned entries found."""
         mock_result = MagicMock()
         mock_result.rowcount = 0
@@ -2130,7 +2115,9 @@ class TestDataWorker:
             left = getattr(clause, "left", None)
             if getattr(left, "key", None) == "started_at":
                 return clause.right.value
-        raise AssertionError("no started_at comparison found in the marker WHERE clause")
+        raise AssertionError(
+            "no started_at comparison found in the marker WHERE clause"
+        )
 
     async def test_mark_orphaned_uploaded_logs_failed_uses_the_configured_stale_processing_horizon(
         self, mock_session
@@ -2154,7 +2141,11 @@ class TestDataWorker:
         # configured value (the configured value is the only correct answer).
         stale_candidates = {
             candidate
-            for candidate in (1, DEFAULT_STALE_PROCESSING_TIMEOUT_MINUTES, configured + 1)
+            for candidate in (
+                1,
+                DEFAULT_STALE_PROCESSING_TIMEOUT_MINUTES,
+                configured + 1,
+            )
             if candidate != configured
         }
 
@@ -2165,8 +2156,10 @@ class TestDataWorker:
         stmt = mock_session.execute.call_args[0][0]
         cutoff = self._cutoff_from_compiled_values(stmt)
 
-        assert before - timedelta(minutes=configured) <= cutoff <= after - timedelta(
-            minutes=configured
+        assert (
+            before - timedelta(minutes=configured)
+            <= cutoff
+            <= after - timedelta(minutes=configured)
         )
         for candidate in stale_candidates:
             assert not (
@@ -2219,7 +2212,10 @@ class TestProcessingErrorClassification:
     def test_lock_timeout_maps_to_processing_in_progress(self):
         """A contended rebuild (55P03) is reported as in-progress, not failed."""
         error = self._dbapi_error(LOCK_TIMEOUT_SQLSTATE)
-        assert _map_processing_error_to_code(error) == ErrorCode.PROCESSING_IN_PROGRESS.value
+        assert (
+            _map_processing_error_to_code(error)
+            == ErrorCode.PROCESSING_IN_PROGRESS.value
+        )
 
     def test_other_dbapi_error_still_maps_to_processing_failed(self):
         """Another sqlstate is untouched: the new branch is narrow."""
@@ -2234,7 +2230,10 @@ class TestProcessingErrorClassification:
             # substring the old table matched, so it was overwritten with
             # PROCESSING_FAILED. Type-first must report the code it carries.
             pytest.param(
-                AppException(code=ErrorCode.VALIDATION_ERROR, detail="Processing config has empty groupby column name"),
+                AppException(
+                    code=ErrorCode.VALIDATION_ERROR,
+                    detail="Processing config has empty groupby column name",
+                ),
                 ErrorCode.VALIDATION_ERROR,
                 id="app_exception_validation_error",
             ),
@@ -2295,10 +2294,18 @@ class TestProcessingErrorClassification:
         """
         emitted = [
             _map_processing_error_to_code(self._dbapi_error(LOCK_TIMEOUT_SQLSTATE)),
-            _map_processing_error_to_code(AppException(code=ErrorCode.VALIDATION_ERROR, detail="x")),
-            _map_processing_error_to_code(AppException(code=ErrorCode.FILE_TOO_LARGE, detail="x")),
-            _map_processing_error_to_code(AppException(code=ErrorCode.FILE_PROCESSING_ERROR, detail="x")),
-            _map_processing_error_to_code(AppException(code=ErrorCode.INVALID_FILE_TYPE, detail="x")),
+            _map_processing_error_to_code(
+                AppException(code=ErrorCode.VALIDATION_ERROR, detail="x")
+            ),
+            _map_processing_error_to_code(
+                AppException(code=ErrorCode.FILE_TOO_LARGE, detail="x")
+            ),
+            _map_processing_error_to_code(
+                AppException(code=ErrorCode.FILE_PROCESSING_ERROR, detail="x")
+            ),
+            _map_processing_error_to_code(
+                AppException(code=ErrorCode.INVALID_FILE_TYPE, detail="x")
+            ),
             _map_processing_error_to_code(FileNotFoundError("x")),
             _map_processing_error_to_code(ValueError("unclassified text")),
             _map_processing_error_to_code(RuntimeError("unknown")),
@@ -2321,9 +2328,7 @@ class TestProcessingErrorClassification:
             ErrorCode.PROCESSING_IN_PROGRESS,
         ]
         for code in emitted_codes:
-            message = _durable_failure_message(
-                AppException(code=code, detail="x")
-            )
+            message = _durable_failure_message(AppException(code=code, detail="x"))
             assert message != "Processing failed", code
             assert code.value not in message
 
@@ -2353,15 +2358,24 @@ class TestDurableFailureMessage:
         )
         # The loader now raises FILE_TOO_LARGE typed at the source, so the
         # durable sentence is chosen by the carried code, not by message text.
-        assert _durable_failure_message(
-            AppException(code=ErrorCode.FILE_TOO_LARGE, detail="999MB")
-        ) == "Processing failed: file too large"
-        assert _durable_failure_message(
-            AppException(code=ErrorCode.INVALID_FILE_TYPE, detail="png")
-        ) == "Processing failed: the upload is not a supported file type"
-        assert _durable_failure_message(
-            AppException(code=ErrorCode.PROCESSING_IN_PROGRESS, detail="lock")
-        ) == "Processing failed: another run holds the dashboard"
+        assert (
+            _durable_failure_message(
+                AppException(code=ErrorCode.FILE_TOO_LARGE, detail="999MB")
+            )
+            == "Processing failed: file too large"
+        )
+        assert (
+            _durable_failure_message(
+                AppException(code=ErrorCode.INVALID_FILE_TYPE, detail="png")
+            )
+            == "Processing failed: the upload is not a supported file type"
+        )
+        assert (
+            _durable_failure_message(
+                AppException(code=ErrorCode.PROCESSING_IN_PROGRESS, detail="lock")
+            )
+            == "Processing failed: another run holds the dashboard"
+        )
 
     def test_durable_failure_message_empty_selection(self):
         """DP-104: the empty-selection class gets a DISTINCT fixed sentence.
@@ -2548,9 +2562,7 @@ class TestStoreAggregates:
         session.execute = AsyncMock()
         return session
 
-    async def test_store_aggregates_no_graphs(
-        self, mock_session
-    ):
+    async def test_store_aggregates_no_graphs(self, mock_session):
         """A graph-less dashboard fails; it does not return and report COMPLETED.
 
         DP-105: the zero-graph early return was removed and folded into the
@@ -2567,11 +2579,12 @@ class TestStoreAggregates:
         mock_result.scalars.return_value.all.return_value = []
         mock_session.execute.return_value = mock_result
 
-        with patch(
-            "mkobi.data.storage.manager.StorageManager"
-        ) as mock_storage, patch(
-            "mkobi.db.repositories.dashboard_filter_values_repo.DashboardFilterValuesRepository"
-        ) as mock_repo:
+        with (
+            patch("mkobi.data.storage.manager.StorageManager") as mock_storage,
+            patch(
+                "mkobi.db.repositories.dashboard_filter_values_repo.DashboardFilterValuesRepository"
+            ) as mock_repo,
+        ):
             mock_manager_instance = AsyncMock()
             mock_storage.return_value = mock_manager_instance
             mock_repo_instance = AsyncMock()
@@ -2592,9 +2605,7 @@ class TestStoreAggregates:
             mock_manager_instance.save_aggregates.assert_not_called()
             mock_repo_instance.clear_dashboard_values.assert_not_called()
 
-    async def test_store_aggregates_with_graphs(
-        self, mock_session
-    ):
+    async def test_store_aggregates_with_graphs(self, mock_session):
         """Test _store_aggregates processes data when graphs exist."""
         from mkobi.models.enums import GraphType
 
@@ -2631,13 +2642,15 @@ class TestStoreAggregates:
         mock_session.execute.side_effect = [mock_graph_result, mock_filter_result]
 
         # Patch the classes that are imported inside the function
-        with patch(
-            "mkobi.services.aggregation_service.AggregationService"
-        ) as mock_agg_service, patch(
-            "mkobi.data.storage.manager.StorageManager"
-        ) as mock_storage, patch(
-            "mkobi.db.repositories.dashboard_filter_values_repo.DashboardFilterValuesRepository"
-        ) as mock_repo:
+        with (
+            patch(
+                "mkobi.services.aggregation_service.AggregationService"
+            ) as mock_agg_service,
+            patch("mkobi.data.storage.manager.StorageManager") as mock_storage,
+            patch(
+                "mkobi.db.repositories.dashboard_filter_values_repo.DashboardFilterValuesRepository"
+            ) as mock_repo,
+        ):
             mock_service_instance = AsyncMock()
             mock_service_instance.aggregate_for_dashboard = AsyncMock(
                 return_value=[
@@ -2673,16 +2686,28 @@ class TestStoreAggregates:
 
             # Verify aggregate_for_dashboard called with correct arguments
             agg_call = mock_service_instance.aggregate_for_dashboard.call_args
-            assert agg_call is not None, "aggregate_for_dashboard should have been called"
-            assert agg_call[0][0] is df, "aggregate_for_dashboard should receive the DataFrame"
-            assert agg_call[1]["metric_agg"] == "sum", "aggregate_for_dashboard should use default metric_agg='sum'"
+            assert agg_call is not None, (
+                "aggregate_for_dashboard should have been called"
+            )
+            assert agg_call[0][0] is df, (
+                "aggregate_for_dashboard should receive the DataFrame"
+            )
+            assert agg_call[1]["metric_agg"] == "sum", (
+                "aggregate_for_dashboard should use default metric_agg='sum'"
+            )
 
             # Verify save_aggregates called with correct arguments
             save_call = mock_manager_instance.save_aggregates.call_args
             assert save_call is not None, "save_aggregates should have been called"
-            assert save_call[1]["dashboard_id"] == dashboard_id, "save_aggregates should receive dashboard_id"
-            assert save_call[1]["clear_old"] is True, "OVERWRITE mode should set clear_old=True"
-            assert "aggregates" in save_call[1], "save_aggregates should receive aggregates list"
+            assert save_call[1]["dashboard_id"] == dashboard_id, (
+                "save_aggregates should receive dashboard_id"
+            )
+            assert save_call[1]["clear_old"] is True, (
+                "OVERWRITE mode should set clear_old=True"
+            )
+            assert "aggregates" in save_call[1], (
+                "save_aggregates should receive aggregates list"
+            )
             aggregates_arg = save_call[1]["aggregates"]
 
             # Assert the WHOLE translated record, not merely its length. The
@@ -2702,9 +2727,7 @@ class TestStoreAggregates:
                 "{'graph_id', 'dims', 'metrics'} verbatim"
             )
 
-    async def test_store_aggregates_append_mode(
-        self, mock_session
-    ):
+    async def test_store_aggregates_append_mode(self, mock_session):
         """Test _store_aggregates uses append mode correctly (clear_old=False).
 
         Per SPEC.md, filter values are rebuilt on each upload (idempotent overwrite),
@@ -2740,13 +2763,15 @@ class TestStoreAggregates:
 
         mock_session.execute.side_effect = [mock_graph_result, mock_filter_result] * 3
 
-        with patch(
-            "mkobi.services.aggregation_service.AggregationService"
-        ) as mock_agg_service, patch(
-            "mkobi.data.storage.manager.StorageManager"
-        ) as mock_storage, patch(
-            "mkobi.db.repositories.dashboard_filter_values_repo.DashboardFilterValuesRepository"
-        ) as mock_repo:
+        with (
+            patch(
+                "mkobi.services.aggregation_service.AggregationService"
+            ) as mock_agg_service,
+            patch("mkobi.data.storage.manager.StorageManager") as mock_storage,
+            patch(
+                "mkobi.db.repositories.dashboard_filter_values_repo.DashboardFilterValuesRepository"
+            ) as mock_repo,
+        ):
             mock_service_instance = AsyncMock()
             mock_service_instance.aggregate_for_dashboard = AsyncMock(
                 return_value=[
@@ -2858,13 +2883,15 @@ class TestStoreAggregates:
 
         mock_session.execute.side_effect = [mock_graph_result, mock_filter_result] * 3
 
-        with patch(
-            "mkobi.services.aggregation_service.AggregationService"
-        ) as mock_agg_service, patch(
-            "mkobi.data.storage.manager.StorageManager"
-        ) as mock_storage, patch(
-            "mkobi.db.repositories.dashboard_filter_values_repo.DashboardFilterValuesRepository"
-        ) as mock_repo:
+        with (
+            patch(
+                "mkobi.services.aggregation_service.AggregationService"
+            ) as mock_agg_service,
+            patch("mkobi.data.storage.manager.StorageManager") as mock_storage,
+            patch(
+                "mkobi.db.repositories.dashboard_filter_values_repo.DashboardFilterValuesRepository"
+            ) as mock_repo,
+        ):
             mock_service_instance = AsyncMock()
             mock_service_instance.aggregate_for_dashboard = AsyncMock(
                 return_value=[{"graph_id": mock_graph.id, "dims": {}, "metrics": {}}]
@@ -2896,7 +2923,9 @@ class TestStoreAggregates:
             )
 
             agg_call = mock_service_instance.aggregate_for_dashboard.call_args
-            assert agg_call is not None, "aggregate_for_dashboard should have been called"
+            assert agg_call is not None, (
+                "aggregate_for_dashboard should have been called"
+            )
             handed = agg_call[1]["metric_agg"]
             assert handed == "mean", (
                 "metric_agg must be read from the top-level producer shape, not ['settings']"
@@ -2960,9 +2989,7 @@ class TestStoreAggregates:
             ErrorCode.VALIDATION_ERROR.value
         )
 
-    async def test_store_aggregates_logs_processed_count(
-        self, mock_session
-    ):
+    async def test_store_aggregates_logs_processed_count(self, mock_session):
         """Test _store_aggregates saves filter values when present."""
         from mkobi.models.enums import GraphType
 
@@ -2994,16 +3021,20 @@ class TestStoreAggregates:
 
         mock_session.execute.side_effect = [mock_graph_result, mock_filter_result] * 3
 
-        with patch(
-            "mkobi.services.aggregation_service.AggregationService"
-        ) as mock_agg_service, patch(
-            "mkobi.data.storage.manager.StorageManager"
-        ) as mock_storage, patch(
-            "mkobi.db.repositories.dashboard_filter_values_repo.DashboardFilterValuesRepository"
-        ) as mock_repo:
+        with (
+            patch(
+                "mkobi.services.aggregation_service.AggregationService"
+            ) as mock_agg_service,
+            patch("mkobi.data.storage.manager.StorageManager") as mock_storage,
+            patch(
+                "mkobi.db.repositories.dashboard_filter_values_repo.DashboardFilterValuesRepository"
+            ) as mock_repo,
+        ):
             mock_service_instance = AsyncMock()
             mock_service_instance.aggregate_for_dashboard = AsyncMock(
-                return_value=[{"graph_id": mock_graph.id, "dims": {"a": [1]}, "metrics": {"b": 1}}]
+                return_value=[
+                    {"graph_id": mock_graph.id, "dims": {"a": [1]}, "metrics": {"b": 1}}
+                ]
             )
             mock_service_instance.extract_filter_values = AsyncMock(
                 return_value={"b": ["x", "y"]}
@@ -3033,6 +3064,7 @@ class TestStoreAggregates:
 
 # --- Concurrent APPEND upload tests (unit tests with mocks) ---
 
+
 @pytest.mark.asyncio
 class TestConcurrentAppendUploads:
     """Tests for concurrent APPEND mode uploads in _store_aggregates.
@@ -3049,9 +3081,7 @@ class TestConcurrentAppendUploads:
         session.execute = AsyncMock()
         return session
 
-    async def test_concurrent_append_uploads_completes_successfully(
-        self, mock_session
-    ):
+    async def test_concurrent_append_uploads_completes_successfully(self, mock_session):
         """Verify two concurrent APPEND uploads complete without errors.
 
         Both uploads use clear_old=False (append mode) and should complete
@@ -3091,15 +3121,19 @@ class TestConcurrentAppendUploads:
         mock_filter_result = MagicMock()
         mock_filter_result.all.return_value = [mock_filter]
 
-        mock_session.execute.side_effect = ([mock_graph_result, mock_filter_result] * 3)[:6]
+        mock_session.execute.side_effect = (
+            [mock_graph_result, mock_filter_result] * 3
+        )[:6]
 
-        with patch(
-            "mkobi.services.aggregation_service.AggregationService"
-        ) as mock_agg_service, patch(
-            "mkobi.data.storage.manager.StorageManager"
-        ) as mock_storage, patch(
-            "mkobi.db.repositories.dashboard_filter_values_repo.DashboardFilterValuesRepository"
-        ) as mock_repo:
+        with (
+            patch(
+                "mkobi.services.aggregation_service.AggregationService"
+            ) as mock_agg_service,
+            patch("mkobi.data.storage.manager.StorageManager") as mock_storage,
+            patch(
+                "mkobi.db.repositories.dashboard_filter_values_repo.DashboardFilterValuesRepository"
+            ) as mock_repo,
+        ):
             mock_service_instance = AsyncMock()
             mock_service_instance.aggregate_for_dashboard = AsyncMock(
                 return_value=[
@@ -3151,23 +3185,25 @@ class TestConcurrentAppendUploads:
             # now RETURNS its stored count (the mocked save_aggregates value of
             # 1), rather than None, so the check is on a successful return of the
             # authoritative figure, not on a None result.
-            assert all(not isinstance(r, BaseException) for r in results), \
+            assert all(not isinstance(r, BaseException) for r in results), (
                 f"Both uploads should complete without exceptions, got: {results}"
-            assert all(r == 1 for r in results), \
+            )
+            assert all(r == 1 for r in results), (
                 f"Each call must return its stored count, got: {results}"
+            )
 
             assert mock_manager_instance.save_aggregates.call_count == 2
             for call in mock_manager_instance.save_aggregates.call_args_list:
-                assert call[1]["clear_old"] is False, "APPEND mode should use clear_old=False"
+                assert call[1]["clear_old"] is False, (
+                    "APPEND mode should use clear_old=False"
+                )
 
             # Each APPEND run consulted the stored measure keys before writing.
             assert mock_manager_instance.find_measure_key_mismatches.call_count == 2, (
                 "every APPEND run must probe the stored measure keys"
             )
 
-    async def test_concurrent_append_uploads_data_integrity(
-        self, mock_session
-    ):
+    async def test_concurrent_append_uploads_data_integrity(self, mock_session):
         """Verify data from both concurrent APPEND uploads is preserved.
 
         Tests that the UPSERT mechanism correctly handles concurrent calls
@@ -3207,21 +3243,37 @@ class TestConcurrentAppendUploads:
         task_id1 = str(uuid4())
         task_id2 = str(uuid4())
 
-        with patch(
-            "mkobi.services.aggregation_service.AggregationService"
-        ) as mock_agg_service, patch(
-            "mkobi.data.storage.manager.StorageManager"
-        ) as mock_storage, patch(
-            "mkobi.db.repositories.dashboard_filter_values_repo.DashboardFilterValuesRepository"
-        ) as mock_repo:
+        with (
+            patch(
+                "mkobi.services.aggregation_service.AggregationService"
+            ) as mock_agg_service,
+            patch("mkobi.data.storage.manager.StorageManager") as mock_storage,
+            patch(
+                "mkobi.db.repositories.dashboard_filter_values_repo.DashboardFilterValuesRepository"
+            ) as mock_repo,
+        ):
             mock_service_instance = AsyncMock()
             mock_service_instance.aggregate_for_dashboard = AsyncMock(
                 side_effect=[
-                    [{"graph_id": graph_id, "dims": {"category": "A"}, "metrics": {"revenue_sum": 100}}],
-                    [{"graph_id": graph_id, "dims": {"category": "B"}, "metrics": {"revenue_sum": 200}}],
+                    [
+                        {
+                            "graph_id": graph_id,
+                            "dims": {"category": "A"},
+                            "metrics": {"revenue_sum": 100},
+                        }
+                    ],
+                    [
+                        {
+                            "graph_id": graph_id,
+                            "dims": {"category": "B"},
+                            "metrics": {"revenue_sum": 200},
+                        }
+                    ],
                 ]
             )
-            mock_service_instance.extract_filter_values = AsyncMock(return_value={"category": ["A", "B"]})
+            mock_service_instance.extract_filter_values = AsyncMock(
+                return_value={"category": ["A", "B"]}
+            )
             mock_agg_service.return_value = mock_service_instance
 
             processed_counts = []
@@ -3232,7 +3284,9 @@ class TestConcurrentAppendUploads:
                 return len(aggregates)
 
             mock_manager_instance = AsyncMock()
-            mock_manager_instance.save_aggregates = AsyncMock(side_effect=save_aggregates_side_effect)
+            mock_manager_instance.save_aggregates = AsyncMock(
+                side_effect=save_aggregates_side_effect
+            )
             # The APPEND filter-value rebuild reads per-key distinct values
             # through this manager method (DP-109), not ``get_aggregates``.
             mock_manager_instance.get_distinct_dim_values = AsyncMock(
@@ -3275,6 +3329,7 @@ class TestConcurrentAppendUploads:
 
 # --- Integration tests for concurrent APPEND uploads with real database ---
 
+
 @pytest.mark.asyncio
 class TestConcurrentAppendUploadsIntegration:
     """Integration tests for concurrent APPEND mode uploads with real database.
@@ -3285,9 +3340,7 @@ class TestConcurrentAppendUploadsIntegration:
     """
 
     @pytest.fixture
-    async def test_dashboard(
-        self, async_db_session, test_user: dict
-    ):
+    async def test_dashboard(self, async_db_session, test_user: dict):
         """Create a test dashboard for integration tests."""
         from mkobi.db.repositories.access_repo import AccessRepository
         from mkobi.db.repositories.dashboard_repo import DashboardRepository
@@ -3313,12 +3366,10 @@ class TestConcurrentAppendUploadsIntegration:
         return dashboard
 
     @pytest.fixture
-    async def graph_for_dashboard(
-        self, async_db_session, test_dashboard
-    ):
+    async def graph_for_dashboard(self, async_db_session, test_dashboard):
         """Create a graph for the dashboard."""
-        from mkobi.models.enums import GraphType
         from mkobi.db.repositories.graph_repo import GraphRepository
+        from mkobi.models.enums import GraphType
 
         graph_repo = GraphRepository()
         graph = await graph_repo.create(
@@ -3344,26 +3395,30 @@ class TestConcurrentAppendUploadsIntegration:
         and the final aggregated data should contain records from both uploads.
         """
         from mkobi.data.storage.manager import StorageManager
-        from mkobi.models.graph import GraphRead
-        from mkobi.models.filters import FilterRead
-        from mkobi.services.aggregation_service import AggregationService
         from mkobi.models.enums import GraphType
+        from mkobi.models.filters import FilterRead
+        from mkobi.models.graph import GraphRead
+        from mkobi.services.aggregation_service import AggregationService
 
         dashboard_id = test_dashboard.id
         graph_id = graph_for_dashboard.id
 
         # Build graph_reads and filter_reads for aggregation
-        graph_reads = [GraphRead(
-            id=graph_id,
-            name="Test Graph",
-            type=GraphType.BAR,
-            dashboard_id=dashboard_id,
-            config={},
-            dimensions=["category"],
-            metrics=["sales"],
-            created_at=datetime.now(UTC),
-        )]
-        filter_reads: list[FilterRead] = []  # No filters to avoid duplicate column names in groupby
+        graph_reads = [
+            GraphRead(
+                id=graph_id,
+                name="Test Graph",
+                type=GraphType.BAR,
+                dashboard_id=dashboard_id,
+                config={},
+                dimensions=["category"],
+                metrics=["sales"],
+                created_at=datetime.now(UTC),
+            )
+        ]
+        filter_reads: list[
+            FilterRead
+        ] = []  # No filters to avoid duplicate column names in groupby
 
         # Initialize services with real database session
         agg_service = AggregationService()
@@ -3450,7 +3505,9 @@ class TestStoreAggregatesDtypeMatrix:
     @pytest.fixture
     async def matrix_dashboard(self, async_db_session):
         """Create a dashboard, graph and bound filter for the dtype matrix."""
-        from mkobi.db.repositories.dashboard_filter_repo import DashboardFilterRepository
+        from mkobi.db.repositories.dashboard_filter_repo import (
+            DashboardFilterRepository,
+        )
         from mkobi.db.repositories.dashboard_repo import DashboardRepository
         from mkobi.db.repositories.filter_repo import FilterRepository
         from mkobi.db.repositories.graph_repo import GraphRepository
@@ -3679,9 +3736,10 @@ class TestFilterVocabularyRebuild:
         # live setting for this test only.
         monkeypatch.setattr(get_config().data, "max_filter_dim_values", cap)
 
-        frame = pl.DataFrame(
-            {"category": ["alpha", "beta", "gamma"], "sales": [1, 2, 3]}
-        )
+        frame = pl.DataFrame({
+            "category": ["alpha", "beta", "gamma"],
+            "sales": [1, 2, 3],
+        })
 
         overwrite_dashboard, _, _ = await self._create_dashboard_with_filter(
             async_db_session
@@ -3773,9 +3831,10 @@ class TestFilterVocabularyRebuild:
             db_session=async_db_session,
         )
 
-        assert await repo.get_filter_values(
-            dashboard.id, "category", async_db_session
-        ) == [], "the stale option list must be cleared even with no filters"
+        assert (
+            await repo.get_filter_values(dashboard.id, "category", async_db_session)
+            == []
+        ), "the stale option list must be cleared even with no filters"
 
         # Reusing the filter name exposes zero stale values.
         await DashboardFilterRepository().bind_filter(
@@ -3784,9 +3843,10 @@ class TestFilterVocabularyRebuild:
             db=async_db_session,
         )
         await async_db_session.commit()
-        assert await repo.get_filter_values(
-            dashboard.id, "category", async_db_session
-        ) == [], "a reused filter name must not resurrect stale values"
+        assert (
+            await repo.get_filter_values(dashboard.id, "category", async_db_session)
+            == []
+        ), "a reused filter name must not resurrect stale values"
 
     async def test_option_rebuild_failure_rolls_back_aggregates_and_options(
         self, async_db_session
@@ -3805,9 +3865,7 @@ class TestFilterVocabularyRebuild:
             DashboardFilterValuesRepository,
         )
 
-        dashboard, graph, _ = await self._create_dashboard_with_filter(
-            async_db_session
-        )
+        dashboard, graph, _ = await self._create_dashboard_with_filter(async_db_session)
         # ``rollback()`` expires loaded instances; keep the plain identifiers so
         # the assertions after the failure never trigger a lazy refresh.
         dashboard_id = dashboard.id
@@ -3850,9 +3908,7 @@ class TestFilterVocabularyRebuild:
         await async_db_session.rollback()
 
         stored = await async_db_session.execute(
-            select(AggregatedData).where(
-                AggregatedData.dashboard_id == dashboard_id
-            )
+            select(AggregatedData).where(AggregatedData.dashboard_id == dashboard_id)
         )
         stored_rows = list(stored.scalars().all())
         assert [(row.dims, row.metrics) for row in stored_rows] == [
@@ -3938,9 +3994,7 @@ class TestAppendMeasureContract:
         from mkobi.db.models.aggregated_data import AggregatedData
 
         result = await async_db_session.execute(
-            select(AggregatedData).where(
-                AggregatedData.dashboard_id == dashboard_id
-            )
+            select(AggregatedData).where(AggregatedData.dashboard_id == dashboard_id)
         )
         return sorted(
             (tuple(sorted(row.dims.items())), tuple(sorted(row.metrics.items())))
@@ -4042,9 +4096,7 @@ class TestAppendMeasureContract:
 
         with pytest.raises(AppException) as exc_info:
             await _store_aggregates(
-                df=pl.DataFrame(
-                    {"category": ["B"], "sales": [5], "profit": [1]}
-                ),
+                df=pl.DataFrame({"category": ["B"], "sales": [5], "profit": [1]}),
                 dashboard_id=dashboard.id,
                 task_id=str(uuid4()),
                 mode="append",
@@ -4063,9 +4115,7 @@ class TestAppendMeasureContract:
             async_db_session, ["Revenue"], metrics=["sales", "profit"]
         )
         await _store_aggregates(
-            df=pl.DataFrame(
-                {"category": ["A"], "sales": [10], "profit": [1]}
-            ),
+            df=pl.DataFrame({"category": ["A"], "sales": [10], "profit": [1]}),
             dashboard_id=dashboard.id,
             task_id=str(uuid4()),
             mode="overwrite",
@@ -4181,21 +4231,15 @@ class TestAppendMeasureContract:
         assert processed == 1
         keys_by_dim = {
             dims[0][1]: {key for key, _ in metrics}
-            for dims, metrics in await self._stored_rows(
-                async_db_session, dashboard.id
-            )
+            for dims, metrics in await self._stored_rows(async_db_session, dashboard.id)
         }
         assert keys_by_dim == {
             "A": {"profit_sum", "sales_sum", COVERAGE_KEY},
             "B": {"profit_sum", "sales_sum"},
         }
 
-    @pytest.mark.parametrize(
-        "case", ["coverage-key-only", "empty-metrics"]
-    )
-    async def test_stored_row_without_measures_is_refused(
-        self, async_db_session, case
-    ):
+    @pytest.mark.parametrize("case", ["coverage-key-only", "empty-metrics"])
+    async def test_stored_row_without_measures_is_refused(self, async_db_session, case):
         """A stored row with no measure key is a mismatch, not "no stored rows"."""
         from mkobi.models.ingestion_batch import COVERAGE_KEY
 
@@ -4261,9 +4305,9 @@ class TestAppendMeasureContract:
         detail = exc_info.value.detail
         assert exc_info.value.code == ErrorCode.VALIDATION_ERROR
         assert all(name in detail for name in ("'Alpha'", "'Mike'", "'Zulu'")), detail
-        assert detail.index("'Alpha'") < detail.index("'Mike'") < detail.index("'Zulu'"), (
-            "affected charts must be named in a deterministic (sorted) order"
-        )
+        assert (
+            detail.index("'Alpha'") < detail.index("'Mike'") < detail.index("'Zulu'")
+        ), "affected charts must be named in a deterministic (sorted) order"
 
     async def test_full_overwrite_replaces_keys_then_same_contract_appends_preserve(
         self, async_db_session
@@ -4288,9 +4332,11 @@ class TestAppendMeasureContract:
 
         # The operator's repair: a full OVERWRITE from complete inputs.
         repaired = await _store_aggregates(
-            df=pl.DataFrame(
-                {"category": ["A", "B"], "sales": [10, 20], "profit": [1, 2]}
-            ),
+            df=pl.DataFrame({
+                "category": ["A", "B"],
+                "sales": [10, 20],
+                "profit": [1, 2],
+            }),
             dashboard_id=dashboard.id,
             task_id=str(uuid4()),
             mode="overwrite",
@@ -4332,9 +4378,7 @@ class TestAppendMeasureContract:
             ),
         ]
 
-    async def test_overwrite_never_probes_the_stored_measures(
-        self, async_db_session
-    ):
+    async def test_overwrite_never_probes_the_stored_measures(self, async_db_session):
         """OVERWRITE replaces the rows outright, so the APPEND probe never runs."""
         from mkobi.data.storage.manager import StorageManager
 
@@ -4394,10 +4438,7 @@ class TestAppendMeasureContract:
             graph_id=graph.id, db=async_db_session
         )
         published_keys = {
-            key
-            for row in rows
-            for key in row.metrics
-            if key != COVERAGE_KEY
+            key for row in rows for key in row.metrics if key != COVERAGE_KEY
         }
         assert published_keys == {"profit_sum", "sales_sum"}
 
@@ -4424,7 +4465,9 @@ class TestEmptySelectionGuard:
 
         from mkobi.db.models.aggregated_data import AggregatedData
         from mkobi.db.models.dashboard_filter_values import DashboardFilterValue
-        from mkobi.db.repositories.dashboard_filter_repo import DashboardFilterRepository
+        from mkobi.db.repositories.dashboard_filter_repo import (
+            DashboardFilterRepository,
+        )
         from mkobi.db.repositories.dashboard_repo import DashboardRepository
         from mkobi.db.repositories.filter_repo import FilterRepository
         from mkobi.db.repositories.graph_repo import GraphRepository
@@ -4532,7 +4575,9 @@ class TestEmptySelectionGuard:
             assert refreshed_log.message == (
                 "Processing failed: no aggregates produced for one or more charts"
             )
-            assert refreshed_log.error_code == ErrorCode.PROCESSING_EMPTY_SELECTION.value
+            assert (
+                refreshed_log.error_code == ErrorCode.PROCESSING_EMPTY_SELECTION.value
+            )
             assert "Skipped Graph" in (refreshed_log.detail or "")
 
             # Previous aggregate rows are preserved, never silently cleared.
@@ -4743,7 +4788,9 @@ class TestGraphPreflightBeforePersistence:
 
         from mkobi.db.models.aggregated_data import AggregatedData
         from mkobi.db.models.dashboard_filter_values import DashboardFilterValue
-        from mkobi.db.repositories.dashboard_filter_repo import DashboardFilterRepository
+        from mkobi.db.repositories.dashboard_filter_repo import (
+            DashboardFilterRepository,
+        )
         from mkobi.db.repositories.dashboard_repo import DashboardRepository
         from mkobi.db.repositories.filter_repo import FilterRepository
         from mkobi.db.repositories.graph_repo import GraphRepository
@@ -4858,9 +4905,7 @@ class TestGraphPreflightBeforePersistence:
         finally:
             csv_path.unlink(missing_ok=True)
 
-    async def test_graph_metric_absent_from_frame_fails_the_run(
-        self, async_db_session
-    ):
+    async def test_graph_metric_absent_from_frame_fails_the_run(self, async_db_session):
         """A declared metric absent from the frame fails before any write."""
         import tempfile
         from pathlib import Path
@@ -5395,11 +5440,12 @@ class TestStoreAggregatesCoercesPresentNoneMetricAgg:
             mock_clear_result,
         ]
 
-        with patch(
-            "mkobi.services.aggregation_service.AggregationService"
-        ) as mock_agg_service, patch(
-            "mkobi.data.storage.manager.StorageManager"
-        ) as mock_storage:
+        with (
+            patch(
+                "mkobi.services.aggregation_service.AggregationService"
+            ) as mock_agg_service,
+            patch("mkobi.data.storage.manager.StorageManager") as mock_storage,
+        ):
             mock_service_instance = AsyncMock()
             mock_service_instance.aggregate_for_dashboard = AsyncMock(
                 return_value=[{"graph_id": mock_graph.id, "dims": {}, "metrics": {}}]
@@ -5431,7 +5477,6 @@ class TestStoreAggregatesCoercesPresentNoneMetricAgg:
             )
 
 
-
 class TestAuthoritativeStoredRowsFigure:
     """DP-106: the stored count is the single authoritative "rows processed" figure.
 
@@ -5448,7 +5493,9 @@ class TestAuthoritativeStoredRowsFigure:
         """The producer's settings shape (``dict(model)``), as the worker reads it."""
         return dict(ProcessingSettingsModel.model_validate({}))
 
-    async def test_store_aggregates_returns_stored_count(self, async_db_session) -> None:
+    async def test_store_aggregates_returns_stored_count(
+        self, async_db_session
+    ) -> None:
         """``_store_aggregates`` returns the count ``save_aggregates`` produced."""
         from mkobi.db.repositories.dashboard_repo import DashboardRepository
         from mkobi.db.repositories.graph_repo import GraphRepository
@@ -5474,16 +5521,18 @@ class TestAuthoritativeStoredRowsFigure:
         task_id = str(uuid4())
         stored_count = 7
 
-        with patch(
-            "mkobi.services.aggregation_service.AggregationService"
-        ) as mock_agg_service, patch(
-            "mkobi.data.storage.manager.StorageManager"
-        ) as mock_storage, patch(
-            "mkobi.db.repositories.dashboard_filter_values_repo.DashboardFilterValuesRepository"
-        ) as mock_filter_values_repository:
+        with (
+            patch(
+                "mkobi.services.aggregation_service.AggregationService"
+            ) as mock_agg_service,
+            patch("mkobi.data.storage.manager.StorageManager") as mock_storage,
+            patch(
+                "mkobi.db.repositories.dashboard_filter_values_repo.DashboardFilterValuesRepository"
+            ) as mock_filter_values_repository,
+        ):
             # The vocabulary clear is unconditional now (DP-206/DP-207).
-            mock_filter_values_repository.return_value.clear_dashboard_values = AsyncMock(
-                return_value=0
+            mock_filter_values_repository.return_value.clear_dashboard_values = (
+                AsyncMock(return_value=0)
             )
             mock_service_instance = AsyncMock()
             mock_service_instance.aggregate_for_dashboard = AsyncMock(
@@ -5563,11 +5612,12 @@ class TestAuthoritativeStoredRowsFigure:
             csv_path = Path(handle.name)
 
         try:
-            with patch(
-                "mkobi.data.storage.manager.StorageManager"
-            ) as mock_storage, patch(
-                "mkobi.db.repositories.dashboard_filter_values_repo.DashboardFilterValuesRepository"
-            ) as mock_filter_values_repository:
+            with (
+                patch("mkobi.data.storage.manager.StorageManager") as mock_storage,
+                patch(
+                    "mkobi.db.repositories.dashboard_filter_values_repo.DashboardFilterValuesRepository"
+                ) as mock_filter_values_repository,
+            ):
                 # The vocabulary clear is unconditional now (DP-206/DP-207).
                 mock_filter_values_repository.return_value.clear_dashboard_values = (
                     AsyncMock(return_value=0)
@@ -5642,7 +5692,10 @@ class TestAggregateRebuildLockWaitPolicy:
     def test_helper_accepts_a_finite_bound(self, monkeypatch):
         from mkobi.workers.data_worker import require_finite_rebuild_lock_wait
 
-        assert require_finite_rebuild_lock_wait(self._settings(monkeypatch, 180_000)) is None
+        assert (
+            require_finite_rebuild_lock_wait(self._settings(monkeypatch, 180_000))
+            is None
+        )
 
     async def test_production_path_refuses_before_the_lock_and_any_session(
         self, monkeypatch, tmp_path
@@ -5657,10 +5710,10 @@ class TestAggregateRebuildLockWaitPolicy:
         async def spy_status(**kwargs):
             status_calls.append(kwargs)
 
-        with patch.object(data_worker, "get_config", return_value=config), patch.object(
-            data_worker, "acquire_dashboard_rebuild_lock", new=lock
-        ), patch.object(
-            data_worker, "_update_processing_log_status", new=spy_status
+        with (
+            patch.object(data_worker, "get_config", return_value=config),
+            patch.object(data_worker, "acquire_dashboard_rebuild_lock", new=lock),
+            patch.object(data_worker, "_update_processing_log_status", new=spy_status),
         ):
             with pytest.raises(AppException) as raised:
                 await data_worker._process_csv_file_async(

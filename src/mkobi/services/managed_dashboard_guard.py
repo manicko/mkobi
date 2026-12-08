@@ -4,8 +4,8 @@ from typing import Any, cast
 from uuid import UUID
 
 from sqlalchemy import select
-from sqlalchemy.orm import raiseload
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import raiseload
 
 from mkobi.core.permissions import LayoutReadability, resolve_layout_readability
 from mkobi.db.advisory_lock import acquire_dashboard_rebuild_lock
@@ -15,15 +15,26 @@ from mkobi.db.models.filters import Filter
 from mkobi.db.models.layout import Layout
 from mkobi.db.models.user import User
 from mkobi.db.repositories.access_repo import AccessRepository
-from mkobi.db.repositories.dashboard_repo import DashboardRepository
 from mkobi.db.repositories.dashboard_filter_repo import DashboardFilterRepository
+from mkobi.db.repositories.dashboard_repo import DashboardRepository
 from mkobi.db.repositories.filter_repo import FilterRepository
 from mkobi.db.repositories.layout_repo import LayoutRepository
 from mkobi.interfaces.repository_interfaces import (
-    IAccessRepository, IDashboardRepository, IFilterRepository, ILayoutRepository,
+    IAccessRepository,
+    IDashboardRepository,
+    IFilterRepository,
+    ILayoutRepository,
 )
-from mkobi.models.dashboard_package import DashboardPackageBinding, DashboardPackageDataState
-from mkobi.models.enums import DashboardPermission, ErrorCode, PackageDataStatus, UserRole
+from mkobi.models.dashboard_package import (
+    DashboardPackageBinding,
+    DashboardPackageDataState,
+)
+from mkobi.models.enums import (
+    DashboardPermission,
+    ErrorCode,
+    PackageDataStatus,
+    UserRole,
+)
 from mkobi.utils.exceptions import AppException
 
 
@@ -32,13 +43,19 @@ def package_binding(config: dict[str, Any] | None) -> DashboardPackageBinding | 
     import json
 
     value = config.get("package_binding") if isinstance(config, dict) else None
-    return DashboardPackageBinding.model_validate_json(json.dumps(value)) if value else None
+    return (
+        DashboardPackageBinding.model_validate_json(json.dumps(value))
+        if value
+        else None
+    )
 
 
 def package_data_state(config: dict[str, Any] | None) -> DashboardPackageDataState:
     """Read the separate publication state without inventing a published contract."""
     value = config.get("package_data_state") if isinstance(config, dict) else None
-    return cast(DashboardPackageDataState, DashboardPackageDataState.model_validate(value or {}))
+    return cast(
+        DashboardPackageDataState, DashboardPackageDataState.model_validate(value or {})
+    )
 
 
 def owned_name(dashboard_id: UUID, local_key: str) -> str:
@@ -65,15 +82,21 @@ def assert_readable_configuration(
     state = package_data_state(config)
     if binding and (
         state.status == PackageDataStatus.REUPLOAD_REQUIRED
-        or (state.published_contract_fingerprint is not None
-            and state.published_contract_fingerprint != binding.data_contract_fingerprint)
+        or (
+            state.published_contract_fingerprint is not None
+            and state.published_contract_fingerprint
+            != binding.data_contract_fingerprint
+        )
     ):
-        raise AppException(code=ErrorCode.DASHBOARD_PACKAGE_DATA_INCOMPATIBLE,
-                           detail="Dashboard data requires reupload")
+        raise AppException(
+            code=ErrorCode.DASHBOARD_PACKAGE_DATA_INCOMPATIBLE,
+            detail="Dashboard data requires reupload",
+        )
 
 
 async def read_dashboard_config(
-    dashboard_id: UUID, db: AsyncSession,
+    dashboard_id: UUID,
+    db: AsyncSession,
 ) -> dict[str, Any] | None:
     """Read one dashboard's stored config and apply the compatibility rule.
 
@@ -98,9 +121,9 @@ async def read_dashboard_config(
     ``DataService.dashboard_config`` runs after the route has already answered
     authentication. It owns the read and the rule, nothing else.
     """
-    row = (await db.execute(
-        select(Dashboard.config).where(Dashboard.id == dashboard_id)
-    )).one_or_none()
+    row = (
+        await db.execute(select(Dashboard.config).where(Dashboard.id == dashboard_id))
+    ).one_or_none()
     config = row.config if row is not None else None
     assert_readable_configuration(config)
     return config
@@ -120,73 +143,116 @@ class ManagedDashboardGuard:
     ) -> None:
         self.actor_user_id = actor_user_id
         self.dashboard_repo = dashboard_repo or DashboardRepository()
-        self.dashboard_filter_repo = dashboard_filter_repo or DashboardFilterRepository()
+        self.dashboard_filter_repo = (
+            dashboard_filter_repo or DashboardFilterRepository()
+        )
         self.filter_repo = filter_repo or FilterRepository()
         self.layout_repo = layout_repo or LayoutRepository()
         self.access_repo = access_repo or AccessRepository()
 
     async def authorize(
-        self, db: AsyncSession, dashboard_id: UUID | None = None,
+        self,
+        db: AsyncSession,
+        dashboard_id: UUID | None = None,
         permission: DashboardPermission = DashboardPermission.ADMIN,
-        *, required: bool = True,
+        *,
+        required: bool = True,
     ) -> None:
         """Column queries bypass stale ORM identity-map user and ACL snapshots."""
         if self.actor_user_id is None:
             if required:
-                raise AppException(code=ErrorCode.PERMISSION_DENIED, detail="Authenticated actor required")
+                raise AppException(
+                    code=ErrorCode.PERMISSION_DENIED,
+                    detail="Authenticated actor required",
+                )
             return
-        row = (await db.execute(select(User.role, User.is_active, User.force_password_change).where(
-            User.id == self.actor_user_id
-        ))).one_or_none()
+        row = (
+            await db.execute(
+                select(User.role, User.is_active, User.force_password_change).where(
+                    User.id == self.actor_user_id
+                )
+            )
+        ).one_or_none()
         if row is None or not row.is_active or row.force_password_change:
-            raise AppException(code=ErrorCode.PERMISSION_DENIED, detail="Active authorized actor required")
+            raise AppException(
+                code=ErrorCode.PERMISSION_DENIED,
+                detail="Active authorized actor required",
+            )
         if row.role == UserRole.ADMIN:
             return
         if dashboard_id is not None:
-            effective = await db.scalar(select(DashboardAccess.permission).where(
-                DashboardAccess.user_id == self.actor_user_id,
-                DashboardAccess.dashboard_id == dashboard_id,
-            ))
-            levels = {DashboardPermission.VIEW: 0, DashboardPermission.EDIT: 1, DashboardPermission.ADMIN: 2}
+            effective = await db.scalar(
+                select(DashboardAccess.permission).where(
+                    DashboardAccess.user_id == self.actor_user_id,
+                    DashboardAccess.dashboard_id == dashboard_id,
+                )
+            )
+            levels = {
+                DashboardPermission.VIEW: 0,
+                DashboardPermission.EDIT: 1,
+                DashboardPermission.ADMIN: 2,
+            }
             if effective is not None and levels[effective] >= levels[permission]:
                 return
-        raise AppException(code=ErrorCode.PERMISSION_DENIED, detail="Insufficient package or dashboard permission")
+        raise AppException(
+            code=ErrorCode.PERMISSION_DENIED,
+            detail="Insufficient package or dashboard permission",
+        )
 
     async def lock_dashboard(
-        self, dashboard_id: UUID, db: AsyncSession,
+        self,
+        dashboard_id: UUID,
+        db: AsyncSession,
         permission: DashboardPermission = DashboardPermission.ADMIN,
-        *, authorize: bool = True, timeout_ms: int | None = None,
+        *,
+        authorize: bool = True,
+        timeout_ms: int | None = None,
         load_relationships: bool = True,
     ) -> Dashboard | None:
         """Authoritative reload follows bounded coordination, never the reverse."""
         if timeout_ms is None:
             await acquire_dashboard_rebuild_lock(db, dashboard_id)
         else:
-            await acquire_dashboard_rebuild_lock(db, dashboard_id, timeout_ms=timeout_ms)
+            await acquire_dashboard_rebuild_lock(
+                db, dashboard_id, timeout_ms=timeout_ms
+            )
         query = select(Dashboard).where(Dashboard.id == dashboard_id)
         if not load_relationships:
             query = query.options(raiseload("*"))
         # The typecheck gate runs with follow_imports = "skip", so SQLAlchemy
         # results are Any here; the annotation asserts the runtime model contract.
         dashboard: Dashboard | None = await db.scalar(
-            query.execution_options(populate_existing=True))
+            query.execution_options(populate_existing=True)
+        )
         if authorize:
             await self.authorize(db, dashboard_id, permission, required=False)
         return dashboard
+
     @staticmethod
     def reject_reserved_name(name: str | None) -> None:
         """Reserve the complete owned namespace even for system administrators."""
         if isinstance(name, str) and name.startswith("pkg."):
-            raise AppException(code=ErrorCode.PERMISSION_DENIED, detail="Package-owned names are reserved")
+            raise AppException(
+                code=ErrorCode.PERMISSION_DENIED,
+                detail="Package-owned names are reserved",
+            )
 
     @staticmethod
     def reject_metadata(config: dict[str, Any] | None) -> None:
         """Generic configuration cannot supply lifecycle state, including explicit nulls."""
-        if config and any(config.get(key) is not None for key in ("package_binding", "package_data_state")):
-            raise AppException(code=ErrorCode.PERMISSION_DENIED, detail="Package metadata requires package apply")
+        if config and any(
+            config.get(key) is not None
+            for key in ("package_binding", "package_data_state")
+        ):
+            raise AppException(
+                code=ErrorCode.PERMISSION_DENIED,
+                detail="Package metadata requires package apply",
+            )
 
     async def mutation(
-        self, dashboard_id: UUID, db: AsyncSession,
+        self,
+        dashboard_id: UUID,
+        db: AsyncSession,
         permission: DashboardPermission = DashboardPermission.ADMIN,
     ) -> Dashboard | None:
         """Protect all generic dashboard-owned mutations, including legacy aliases.
@@ -210,11 +276,18 @@ class ManagedDashboardGuard:
             dashboard_id, db, permission, load_relationships=False
         )
         if dashboard is not None and package_binding(dashboard.config) is not None:
-            raise AppException(code=ErrorCode.PERMISSION_DENIED, detail="Use package apply to change managed definitions")
+            raise AppException(
+                code=ErrorCode.PERMISSION_DENIED,
+                detail="Use package apply to change managed definitions",
+            )
         return dashboard
 
     async def global_mutation(
-        self, object_id: UUID, db: AsyncSession, *, layout: bool = False,
+        self,
+        object_id: UUID,
+        db: AsyncSession,
+        *,
+        layout: bool = False,
         name: str | None = None,
     ) -> None:
         """Inspect every shared reference and acquire dashboard locks in UUID order."""
@@ -225,17 +298,22 @@ class ManagedDashboardGuard:
             await db.refresh(obj)
             self.reject_reserved_name(obj.name)
         references = (
-            await self.layout_repo.get_dashboard_ids_for_layout(object_id, db) if layout
+            await self.layout_repo.get_dashboard_ids_for_layout(object_id, db)
+            if layout
             else await self.dashboard_filter_repo.get_filter_dashboards(object_id, db)
         )
         for dashboard_id in sorted(set(references), key=str):
             await self.mutation(dashboard_id, db)
         current = (
-            await self.layout_repo.get_dashboard_ids_for_layout(object_id, db) if layout
+            await self.layout_repo.get_dashboard_ids_for_layout(object_id, db)
+            if layout
             else await self.dashboard_filter_repo.get_filter_dashboards(object_id, db)
         )
         if set(current) != set(references):
-            raise AppException(code=ErrorCode.VALIDATION_ERROR, detail="References changed; retry mutation")
+            raise AppException(
+                code=ErrorCode.VALIDATION_ERROR,
+                detail="References changed; retry mutation",
+            )
         await self.authorize(db, required=False)
 
     async def attachment(
@@ -252,7 +330,9 @@ class ManagedDashboardGuard:
         """
         if object_id is None:
             return
-        obj = await (self.layout_repo if layout else self.filter_repo).get(object_id, db)
+        obj = await (self.layout_repo if layout else self.filter_repo).get(
+            object_id, db
+        )
         if obj is not None:
             await db.refresh(obj)
             self.reject_reserved_name(obj.name)
@@ -310,20 +390,28 @@ class ManagedDashboardGuard:
         """
         await read_dashboard_config(dashboard_id, db)
 
-    async def legacy_upload(self, dashboard_id: UUID, db: AsyncSession) -> Dashboard | None:
+    async def legacy_upload(
+        self, dashboard_id: UUID, db: AsyncSession
+    ) -> Dashboard | None:
         """Used at admission and independently under the worker rebuild lock."""
         # The typecheck gate runs with follow_imports = "skip", so SQLAlchemy
         # results are Any here; the annotation asserts the runtime model contract.
         dashboard: Dashboard | None = await db.scalar(
-            select(Dashboard).where(Dashboard.id == dashboard_id)
-            .execution_options(populate_existing=True))
+            select(Dashboard)
+            .where(Dashboard.id == dashboard_id)
+            .execution_options(populate_existing=True)
+        )
         if dashboard is not None:
             if package_binding(dashboard.config) is not None:
-                raise AppException(code=ErrorCode.PERMISSION_DENIED,
-                                   detail="Managed dashboard ingestion is not available through legacy uploads")
+                raise AppException(
+                    code=ErrorCode.PERMISSION_DENIED,
+                    detail="Managed dashboard ingestion is not available through legacy uploads",
+                )
         return dashboard
 
-    async def capture_owned_globals(self, dashboard: Dashboard, db: AsyncSession) -> tuple[list[UUID], list[UUID]]:
+    async def capture_owned_globals(
+        self, dashboard: Dashboard, db: AsyncSession
+    ) -> tuple[list[UUID], list[UUID]]:
         """Capture only mapped objects verified against their instance ownership.
 
         The check needs two scalars per owned global -- its id and its name -- so
@@ -345,23 +433,32 @@ class ManagedDashboardGuard:
                 (binding.runtime_ids.layouts, Layout, layouts),
             ):
                 for key, object_id in mapping.items():
-                    row = (await db.execute(
-                        select(model.id, model.name).where(model.id == object_id)
-                    )).one_or_none()
+                    row = (
+                        await db.execute(
+                            select(model.id, model.name).where(model.id == object_id)
+                        )
+                    ).one_or_none()
                     if row is None:
                         continue
                     if row.name != owned_name(dashboard.id, key):
-                        raise AppException(code=ErrorCode.VALIDATION_ERROR, detail="Package ownership drift")
+                        raise AppException(
+                            code=ErrorCode.VALIDATION_ERROR,
+                            detail="Package ownership drift",
+                        )
                     captured.append(object_id)
         return filters, layouts
 
     async def cleanup_owned_globals(
-        self, captured: tuple[list[UUID], list[UUID]], db: AsyncSession,
+        self,
+        captured: tuple[list[UUID], list[UUID]],
+        db: AsyncSession,
     ) -> None:
         """Delete only captured owned globals with no remaining references; caller commits."""
         filters, layouts = captured
         for object_id in filters:
-            if not await self.dashboard_filter_repo.get_filter_dashboards(object_id, db):
+            if not await self.dashboard_filter_repo.get_filter_dashboards(
+                object_id, db
+            ):
                 await self.filter_repo.delete(object_id, db)
         for object_id in layouts:
             if not await self.layout_repo.get_dashboard_ids_for_layout(object_id, db):

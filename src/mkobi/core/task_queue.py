@@ -584,7 +584,9 @@ async def admit_intake() -> AsyncIterator[AdmissionPermit]:
             token,
         )
     except Exception as exc:
-        logger.warning("Queue admission decision failed; refusing intake", exc_info=True)
+        logger.warning(
+            "Queue admission decision failed; refusing intake", exc_info=True
+        )
         raise queue_unavailable_error(
             config.queue.retry_after_seconds,
             "the shared queue could not be verified",
