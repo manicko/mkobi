@@ -10,7 +10,7 @@ from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
 from pathlib import Path
-from typing import Any, NamedTuple
+from typing import Any, NamedTuple, cast
 from uuid import UUID
 
 import polars as pl
@@ -34,6 +34,8 @@ from mkobi.models.enums import (
     ReconcilerLeaseState,
     ReconcilerOperation,
 )
+from mkobi.models.graph import GraphRead
+from mkobi.models.measure_keys import build_measure_key, resolve_metric_agg
 from mkobi.services.file_cleanup import CleanupResult, cleanup_stale_temp_files
 from mkobi.utils.exceptions import AppException
 
@@ -625,14 +627,15 @@ async def _queued_legacy_delivery_candidates(
 async def _settle_queued_legacy_row(
     log_id: UUID, *, session: AsyncSession | None
 ) -> bool:
-    """Transition one still-``QUEUED`` row to ``FAILED``, conditionally.
+    """Settle one still-``QUEUED`` row to ``FAILED``, conditionally.
 
-    The write is the same conditional ``QUEUED -> FAILED`` transition the
-    acceptance path's compensation uses: it applies only while the row still
-    carries ``QUEUED``, so a worker that claimed the row first wins and this
-    settle loses. It never consults ``ProcessingStatus.valid_transitions()`` --
-    the closed map carries no ``QUEUED -> FAILED`` edge by design, and this is a
-    compare-and-set, not a state-machine step.
+    The write is the ``QUEUED -> FAILED`` compare-and-set declared once in
+    :meth:`ProcessingStatus.compare_and_set_transitions` -- a deliberate bypass of
+    the closed transition map, not a state-machine step. It applies only while the
+    row still carries ``QUEUED``, so a worker that claimed the row first wins and
+    this settle loses. The edge is read from that declaration rather than
+    hard-coded, so an undeclared write is refused instead of silently reaching
+    the table.
 
     Args:
         log_id: The processing-log id.
@@ -642,15 +645,29 @@ async def _settle_queued_legacy_row(
 
     Returns:
         bool: True when this call won the transition.
+
+    Raises:
+        AppException: ``INVALID_TRANSITION`` when the declaration no longer
+            carries the ``QUEUED -> FAILED`` edge this settlement relies on.
     """
+    settle_edge = (ProcessingStatus.QUEUED, ProcessingStatus.FAILED)
+    if settle_edge not in ProcessingStatus.compare_and_set_transitions():
+        raise AppException(
+            code=ErrorCode.INVALID_TRANSITION,
+            detail=(
+                "Undeclared compare-and-set transition: "
+                f"{settle_edge[0].value} -> {settle_edge[1].value}"
+            ),
+        )
+    settle_from, settle_to = settle_edge
     outcome = await _update_processing_log_status(
         task_id=str(log_id),
-        status=ProcessingStatus.FAILED,
+        status=settle_to,
         message=LEGACY_DELIVERY_SETTLEMENT_MESSAGE,
         session=session,
         error_code=ErrorCode.FILE_PROCESSING_ERROR.value,
         detail=LEGACY_DELIVERY_SETTLEMENT_DETAIL,
-        expected_status=(ProcessingStatus.QUEUED,),
+        expected_status=(settle_from,),
     )
     return outcome is ClaimOutcome.CLAIMED
 
@@ -1338,6 +1355,17 @@ def _measure_contract_detail(affected_chart_names: list[str]) -> str:
     return detail
 
 
+def _to_graph_read(g: Graph) -> GraphRead:
+    """Project an ORM ``Graph`` row onto the declared ``GraphRead`` model.
+
+    ``GraphRead`` declares ``from_attributes``, so ``model_validate`` maps every
+    declared field from the ORM row and a field added to the model is projected
+    without editing this function. This deliberately keeps no hand-built field
+    list: a second list can silently fall behind the model (task 297).
+    """
+    return cast(GraphRead, GraphRead.model_validate(g))
+
+
 async def _store_aggregates(
     df: pl.DataFrame,
     dashboard_id: UUID,
@@ -1414,29 +1442,12 @@ async def _store_aggregates(
         DashboardFilterValuesRepository,
     )
     from mkobi.models.enums import UploadMode
-    from mkobi.models.graph import GraphRead
-    from mkobi.services.aggregation_service import (
-        AggregationService,
-        _resolve_metric_agg,
-    )
+    from mkobi.services.aggregation_service import AggregationService
     from mkobi.services.effective_filters import resolve_effective_filters
     from mkobi.services.managed_dashboard_guard import ManagedDashboardGuard
 
     guard = ManagedDashboardGuard()
     dashboard = await guard.legacy_upload(dashboard_id, db_session)
-
-    # Helper to convert ORM Graph to GraphRead
-    def _to_graph_read(g: Graph) -> GraphRead:
-        return GraphRead(
-            id=g.id,
-            name=g.name,
-            type=g.type,
-            dashboard_id=g.dashboard_id,
-            config=g.config or {},
-            dimensions=g.dimensions or [],
-            metrics=g.metrics or [],
-            created_at=g.created_at,
-        )
 
     # Query graphs for the dashboard. db_session is the caller's session, which
     # holds the rebuild exclusion; StorageManager does not commit/rollback here.
@@ -1497,9 +1508,9 @@ async def _store_aggregates(
     # would reach the service resolver and raise (DP-101). Truthiness also
     # normalizes an empty-string value.
     #
-    # The stored value is handed to the service unchanged. The service's
-    # module-level ``_resolve_metric_agg`` is the single normalization point: it
-    # strips, case-folds and resolves the name against
+    # The stored value is handed to the service unchanged. The shared
+    # ``resolve_metric_agg`` in ``models/measure_keys.py`` is the single
+    # normalization point: it strips, case-folds and resolves the name against
     # ``AggregationFunctionEnum``, and raises ``AppException`` with
     # ``VALIDATION_ERROR`` for an unrecognised value. The worker therefore
     # neither inspects the type nor constructs the enum here, so the measure keys
@@ -1564,23 +1575,23 @@ async def _store_aggregates(
     # rows the incoming dimensions would touch. OVERWRITE replaces the rows
     # outright and is never checked.
     if not clear_old:
-        # Expected keys per affected chart. The writer emits one
-        # ``f"{metric}_{agg_name}"`` column per declared metric and drops
-        # ``_``-prefixed helper aliases from the stored record, so this mirrors
-        # exactly what a successful append would store. Computed metrics
-        # (yoy/share/custom) are declared graph metrics and are covered by the
-        # same formula.
+        # Expected keys per affected chart. The writer emits one measure key per
+        # declared metric through ``build_measure_key`` and drops ``_``-prefixed
+        # helper aliases from the stored record, so this mirrors exactly what a
+        # successful append would store. Computed metrics (yoy/share/custom) are
+        # declared graph metrics and are covered by the same builder.
         #
-        # The suffix comes from the aggregation service's own resolver, not a
-        # second ``AggregationFunctionEnum(...)``: the stored value is handed to
-        # ``aggregate_for_dashboard`` unchanged, so deriving the expected names
-        # through anything but that one resolver could compare the stored rows
-        # against a vocabulary the writer never emits (DP-212, QLT-009).
-        agg_name = _resolve_metric_agg(metric_agg).value
+        # Both the suffix and the key come from ``models/measure_keys.py``: the
+        # resolver and the builder are the same pair the aggregation service
+        # writes with, so the stored rows are never compared against a vocabulary
+        # the writer could not emit (DP-212, QLT-009).
+        agg_name = resolve_metric_agg(metric_agg).value
         expected_by_graph: dict[UUID, set[str]] = {
             graph.id: {
                 key
-                for key in (f"{metric}_{agg_name}" for metric in graph.metrics)
+                for key in (
+                    build_measure_key(metric, agg_name) for metric in graph.metrics
+                )
                 if not key.startswith("_")
             }
             for graph in graph_reads

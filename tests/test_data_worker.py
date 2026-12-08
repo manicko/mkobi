@@ -2840,6 +2840,93 @@ class TestStoreAggregates:
                 "expected keys must come from the declared graph metrics"
             )
 
+    async def test_append_expected_keys_come_from_the_shared_builder(
+        self, mock_session
+    ):
+        """The APPEND expected set is the shared builder's keys, alias dropped.
+
+        The probe receives exactly ``build_measure_key`` output for the declared
+        metrics, minus the ``_``-prefixed helper alias -- the same spelling the
+        aggregation service writes. Changing either side alone fails here.
+        """
+        from mkobi.models.enums import GraphType
+        from mkobi.models.measure_keys import build_measure_key
+
+        df = pl.DataFrame({"a": [1], "b": ["x"]})
+        dashboard_id = uuid4()
+
+        mock_graph = MagicMock()
+        mock_graph.id = uuid4()
+        mock_graph.name = "Revenue"
+        mock_graph.type = GraphType.BAR
+        mock_graph.dashboard_id = dashboard_id
+        mock_graph.config = {}
+        mock_graph.dimensions = []
+        mock_graph.metrics = ["sales", "profit", "_helper"]
+
+        mock_filter = MagicMock()
+        mock_filter.id = uuid4()
+        mock_filter.name = "region"
+        mock_filter.type = FilterType.SELECT
+        mock_filter.config = {}
+        mock_filter.created_at = datetime.now(UTC)
+
+        mock_graph_result = MagicMock()
+        mock_graph_result.scalars.return_value.all.return_value = [mock_graph]
+        mock_filter_result = MagicMock()
+        mock_filter_result.all.return_value = [mock_filter]
+        mock_session.execute.side_effect = [mock_graph_result, mock_filter_result] * 3
+
+        with (
+            patch(
+                "mkobi.services.aggregation_service.AggregationService"
+            ) as mock_agg_service,
+            patch("mkobi.data.storage.manager.StorageManager") as mock_storage,
+            patch(
+                "mkobi.db.repositories.dashboard_filter_values_repo.DashboardFilterValuesRepository"
+            ) as mock_repo,
+        ):
+            mock_service_instance = AsyncMock()
+            mock_service_instance.aggregate_for_dashboard = AsyncMock(
+                return_value=[
+                    {"graph_id": mock_graph.id, "dims": {}, "metrics": {"sales": 1}}
+                ]
+            )
+            mock_service_instance.extract_filter_values = AsyncMock(return_value={})
+            mock_agg_service.return_value = mock_service_instance
+
+            mock_manager_instance = AsyncMock()
+            mock_manager_instance.save_aggregates = AsyncMock(return_value=1)
+            mock_manager_instance.get_distinct_dim_values = AsyncMock(return_value={})
+            mock_manager_instance.find_measure_key_mismatches = AsyncMock(
+                return_value=[]
+            )
+            mock_storage.return_value = mock_manager_instance
+
+            mock_repo_instance = AsyncMock()
+            mock_repo.return_value = mock_repo_instance
+
+            await _store_aggregates(
+                df=df,
+                dashboard_id=dashboard_id,
+                task_id=str(uuid4()),
+                mode="append",
+                db_session=mock_session,
+                processing_config_dict={"metric_agg": "mean"},
+            )
+
+            probe_args = mock_manager_instance.find_measure_key_mismatches.call_args
+            assert probe_args is not None, "APPEND must probe the stored measure keys"
+            expected = {
+                build_measure_key("sales", "mean"),
+                build_measure_key("profit", "mean"),
+            }
+            assert probe_args[0][1] == {mock_graph.id: expected}
+            assert (
+                build_measure_key("_helper", "mean")
+                not in probe_args[0][1][mock_graph.id]
+            ), "the _-prefixed helper alias must be excluded from the stored set"
+
     async def test_store_aggregates_reads_metric_agg_from_producer_shape(
         self, mock_session
     ):
@@ -2942,7 +3029,7 @@ class TestStoreAggregates:
 
         The worker no longer normalises ``metric_agg``, so an unrecognised
         stored value reaches ``AggregationService.aggregate_for_dashboard``
-        unchanged and the service's ``_resolve_metric_agg`` raises
+        unchanged and the service's ``resolve_metric_agg`` raises
         ``AppException`` with ``VALIDATION_ERROR``. The worker never inspects or
         translates it, and the existing code-first classifier reports
         ``validation_error`` for it. The typed classification owned by plan 05
@@ -5165,7 +5252,7 @@ class TestInvalidStoredMetricAggFailsDurably:
     The type-first chain is pinned end-to-end here, from the stored job payload
     to the row an operator reads. An unrecognised aggregation name in the
     stored ``processing_config`` reaches ``AggregationService`` unchanged, the
-    service's ``_resolve_metric_agg`` raises its typed ``AppException`` with
+    service's ``resolve_metric_agg`` raises its typed ``AppException`` with
     ``VALIDATION_ERROR``, and the worker's failure handler writes that same
     classification to ``processing_logs``.
 
@@ -5727,3 +5814,134 @@ class TestAggregateRebuildLockWaitPolicy:
         assert lock.await_count == 0, "the refusal must precede the rebuild lock"
         # The compensation still records the terminal state, and nothing else ran.
         assert [call["status"] for call in status_calls] == [ProcessingStatus.FAILED]
+
+
+class TestGraphReadProjection:
+    """``_to_graph_read`` loads the declared model, not a hand-built field list.
+
+    Task 297 replaces the eight-field constructor with ``GraphRead.model_validate``
+    so a field added to the model is projected without editing the worker.
+    """
+
+    @staticmethod
+    def _stored_graph(config):
+        """Build a ``Graph``-shaped object carrying the declared fields."""
+        from types import SimpleNamespace
+
+        from mkobi.models.enums import GraphType
+
+        return SimpleNamespace(
+            id=uuid4(),
+            name="Seeded chart",
+            type=GraphType.BAR,
+            dashboard_id=uuid4(),
+            config=config,
+            dimensions=["month"],
+            metrics=["sales"],
+            created_at=datetime.now(UTC),
+        )
+
+    @pytest.mark.parametrize(
+        "config",
+        [
+            {"x": "month", "color": "brand", "metrics": ["sales"]},
+            {},
+            {"xaxis": {"title": "Month"}, "yaxis": {"title": "Sales"}},
+        ],
+    )
+    def test_accepts_every_stored_config_shape(self, config):
+        """The seeded dev shape, an empty config and reserved keys all validate."""
+        from mkobi.workers.data_worker import _to_graph_read
+
+        projected = _to_graph_read(self._stored_graph(config))
+
+        assert projected.config == config
+        assert projected.dimensions == ["month"]
+        assert projected.metrics == ["sales"]
+
+    def test_a_field_added_to_the_model_is_projected_without_editing_the_worker(
+        self, monkeypatch
+    ):
+        """A field declared on the model appears with no change to the worker."""
+        import mkobi.workers.data_worker as data_worker
+        from mkobi.models.graph import GraphRead
+
+        class ExtendedGraphRead(GraphRead):
+            served_measure: str
+
+        graph = self._stored_graph({"x": "month"})
+        graph.served_measure = "sales_sum"
+        monkeypatch.setattr(data_worker, "GraphRead", ExtendedGraphRead)
+
+        projected = data_worker._to_graph_read(graph)
+
+        assert isinstance(projected, ExtendedGraphRead)
+        assert projected.served_measure == "sales_sum"
+
+
+class TestCompareAndSetDeclaration:
+    """The deliberate ``QUEUED -> FAILED`` bypass is declared once (task 297)."""
+
+    def test_declaration_is_the_single_bypass_edge(self):
+        """The one CAS edge is declared apart from the closed state machine."""
+        assert ProcessingStatus.compare_and_set_transitions() == frozenset(
+            {(ProcessingStatus.QUEUED, ProcessingStatus.FAILED)}
+        )
+        # The closed map must NOT carry the edge; the bypass is declared apart.
+        assert (
+            ProcessingStatus.FAILED
+            not in ProcessingStatus.valid_transitions()[ProcessingStatus.QUEUED]
+        )
+
+    async def test_settlement_refuses_an_undeclared_edge(self, monkeypatch):
+        """Emptying the declaration breaks the worker's write with a typed code."""
+        import mkobi.workers.data_worker as data_worker
+
+        monkeypatch.setattr(
+            ProcessingStatus,
+            "compare_and_set_transitions",
+            classmethod(lambda cls: frozenset()),
+        )
+
+        with pytest.raises(AppException) as raised:
+            await data_worker._settle_queued_legacy_row(uuid4(), session=None)
+
+        assert raised.value.code == ErrorCode.INVALID_TRANSITION
+
+    async def test_repository_refuses_an_undeclared_edge(self):
+        """Emptying the declaration breaks the repository's write too."""
+        from mkobi.db.repositories.processing_log_repo import ProcessingLogRepository
+
+        db = AsyncMock()
+
+        with pytest.raises(AppException) as raised:
+            await ProcessingLogRepository().update_status_if_current(
+                uuid4(),
+                current=ProcessingStatus.PROCESSING,
+                status=ProcessingStatus.COMPLETED,
+                message=None,
+                db=db,
+            )
+
+        assert raised.value.code == ErrorCode.INVALID_TRANSITION
+        db.execute.assert_not_awaited()
+
+    async def test_repository_applies_the_declared_edge(self):
+        """The declared edge still runs the unchanged conditional UPDATE."""
+        from types import SimpleNamespace
+
+        from mkobi.db.repositories.processing_log_repo import ProcessingLogRepository
+
+        db = AsyncMock()
+        db.execute = AsyncMock(return_value=SimpleNamespace(rowcount=1))
+        db.flush = AsyncMock()
+
+        won = await ProcessingLogRepository().update_status_if_current(
+            uuid4(),
+            current=ProcessingStatus.QUEUED,
+            status=ProcessingStatus.FAILED,
+            message=None,
+            db=db,
+        )
+
+        assert won is True

@@ -153,9 +153,10 @@ Upload → Parse (Polars) → Transform (processing_config) → Aggregate → Sa
 - **`APPEND`**: the new aggregates are **upserted** onto the existing rows (every prior
   row is kept) rather than rebuilding from the file, so the result accumulates across
   appends. Before writing, it enforces a **stored measure-key contract**: for each
-  affected chart the expected keys — one `f"{metric}_{agg_name}"` per declared metric,
-  using the configured aggregation function, with computed metrics included and
-  `_`-prefixed helper aliases excluded — are compared against the measure-key set of
+  affected chart the expected keys — one `models/measure_keys.py::build_measure_key`
+  result per declared metric, the same `f"{metric}_{agg}"` builder the aggregation
+  service writes with, with computed metrics included and `_`-prefixed helper
+  aliases excluded — are compared against the measure-key set of
   **every** stored row, including rows the append would not touch. Key order is
   irrelevant, and the managed `__mkobi_coverage` key is excluded. Any differing
   row fails the run with `VALIDATION_ERROR` **before any aggregate row or filter
@@ -295,7 +296,7 @@ CSV loading and processing runs asynchronously through a background task queue.
 ```
 started → queued → processing → completed/failed
 started → uploaded → processing → completed/failed   (legacy: `uploaded` is retained but not written by new admissions)
-queued  → failed  (settlement/compensation: a deliberate conditional compare-and-set, not a state-machine edge)
+queued  → failed  (settlement/compensation: a deliberate conditional compare-and-set declared as ProcessingStatus.compare_and_set_transitions(), not a state-machine edge)
 ```
 
 The worker's entry transition is a **conditional claim**: it moves a row from `queued`
@@ -312,8 +313,10 @@ A still-`queued` row can also be settled directly to `failed` — by the accepta
 compensation after a **definite** delivery refusal, or by the cohort-gated settlement sweep
 when the row's derived job is conclusively absent or terminal. That write is a deliberate
 **conditional compare-and-set** (`queued` → `failed`, applied only while the row is still
-`queued`) that bypasses `ProcessingStatus.valid_transitions()`; the closed map intentionally
-has no `queued → failed` edge, so it must not be "fixed" into one. A `pending` or `running`
+`queued`) declared once beside the closed map as
+`ProcessingStatus.compare_and_set_transitions()`, which both writers read; it bypasses
+`ProcessingStatus.valid_transitions()`, whose closed map intentionally has no
+`queued → failed` edge, so it must not be "fixed" into one. A `pending` or `running`
 job, an unreachable broker and any other unverifiable delivery are left untouched. The
 sweep is disabled unless `UPLOAD__LEGACY_DELIVERY_COHORT_STARTED_AT` names a timezone-aware
 cutover, and it settles rows only — the accepted file is reclaimed by the age sweep. See

@@ -13,41 +13,10 @@ import polars as pl
 from mkobi.data.processing.aggregate_transforms import AGG_FUNC_MAP
 from mkobi.models.enums import AggregationFunctionEnum, ErrorCode
 from mkobi.models.graph import GraphRead
+from mkobi.models.measure_keys import build_measure_key, resolve_metric_agg
 from mkobi.utils.exceptions import AppException
 
 logger = logging.getLogger(__name__)
-
-
-def _resolve_metric_agg(
-    metric_agg: AggregationFunctionEnum | str,
-) -> AggregationFunctionEnum:
-    """Normalise and validate an aggregation function name.
-
-    Accepts either an :class:`AggregationFunctionEnum` member or the stored
-    string. The string is normalised (``strip()`` + ``lower()``) and resolved
-    against the enum. An unrecognised name **fails loudly** with
-    :class:`AppException` and ``VALIDATION_ERROR`` rather than silently falling
-    back to ``sum`` under the requested name (DP-018).
-
-    Args:
-        metric_agg: Aggregation function as an enum member or a string.
-
-    Returns:
-        The matching AggregationFunctionEnum member.
-
-    Raises:
-        AppException: If the name is not a member of AggregationFunctionEnum.
-    """
-    if isinstance(metric_agg, AggregationFunctionEnum):
-        return metric_agg
-    normalised = str(metric_agg).strip().lower()
-    try:
-        return AggregationFunctionEnum(normalised)
-    except ValueError:
-        raise AppException(
-            code=ErrorCode.VALIDATION_ERROR,
-            detail=f"Unsupported aggregation function: '{metric_agg}'",
-        ) from None
 
 
 def _coerce_dim_value(value: Any) -> str | int | float | bool | None:
@@ -183,7 +152,7 @@ class AggregationService:
                 latter fails with ``PROCESSING_EMPTY_SELECTION`` naming every
                 affected graph and the fields it is missing, before any write.
         """
-        agg_enum = _resolve_metric_agg(metric_agg)
+        agg_enum = resolve_metric_agg(metric_agg)
         agg_name = agg_enum.value
         # The resolver publishes an ordered, deduplicated field list; de-duplicate
         # once more so a repeated field can never repeat a Polars group key.
@@ -251,7 +220,8 @@ class AggregationService:
             # which already implements all ten AggregationFunctionEnum members.
             # The value is keyed by the enum and called with a column name.
             agg_exprs = [
-                AGG_FUNC_MAP[agg_enum](m).alias(f"{m}_{agg_name}") for m in metric_cols
+                AGG_FUNC_MAP[agg_enum](m).alias(build_measure_key(m, agg_enum))
+                for m in metric_cols
             ]
 
             # Perform GROUP BY aggregation
@@ -373,7 +343,7 @@ class AggregationService:
         # For color dimension sorting by metric total
         # Calculate and add _color_total column for sorting
         if color_col and color_col in df.columns and metric_cols:
-            primary_metric = f"{metric_cols[0]}_{metric_agg}"
+            primary_metric = build_measure_key(metric_cols[0], metric_agg)
             if primary_metric in df.columns:
                 # Calculate total metric per color value
                 color_totals = df.group_by(color_col).agg(

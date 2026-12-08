@@ -87,6 +87,31 @@ class ProcessingStatus(StrEnum):
             cls.FAILED: set(),
         }
 
+    @classmethod
+    def compare_and_set_transitions(
+        cls,
+    ) -> frozenset[tuple["ProcessingStatus", "ProcessingStatus"]]:
+        """Return the deliberate compare-and-set edges applied outside the state machine.
+
+        ``valid_transitions`` is the state machine the service validates against.
+        Two writers settle a row with a conditional UPDATE that must not be a
+        state-machine step:
+
+        * the cohort-gated legacy-delivery settlement
+          (``workers/data_worker.py::_settle_queued_legacy_row``), and
+        * the acceptance-path compensation
+          (``db/repositories/processing_log_repo.py::update_status_if_current``).
+
+        Both move a still-``QUEUED`` row to ``FAILED`` only while it still
+        carries ``QUEUED`` -- a compare-and-set that loses the race rather than
+        overwriting a row another actor already moved on. That
+        ``QUEUED -> FAILED`` edge is therefore deliberately absent from
+        ``valid_transitions`` and declared here once, so the bypass is named
+        rather than inferred from an inline comment. It adds no new state and is
+        unreachable through the state machine.
+        """
+        return frozenset({(cls.QUEUED, cls.FAILED)})
+
 
 class LeaseAcquisitionResult(StrEnum):
     """Outcome of attempting to acquire the reconciler lease.

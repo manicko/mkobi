@@ -9,6 +9,7 @@ import polars as pl
 import pytest
 
 from mkobi.models.enums import AggregationFunctionEnum, ErrorCode
+from mkobi.models.measure_keys import build_measure_key
 from mkobi.services.aggregation_service import (
     _MAX_MISSING_CHART_NAMES,
     _MAX_MISSING_FIELD_NAMES_PER_GRAPH,
@@ -795,6 +796,78 @@ class TestAggregationService:
         assert result["brand"][7] == "A"
         assert result["year"][7] == 2024
         assert result["month"][7] == 3
+
+
+class TestMeasureKeyBuilder:
+    """The measure key is built once, in the vocabulary layer (task 297)."""
+
+    @pytest.fixture
+    def aggregation_service(self):
+        """Create AggregationService instance."""
+        return AggregationService()
+
+    @staticmethod
+    def _graph(metrics, dimensions=("category",)):
+        """Build a minimal ``GraphRead``-like object for the aggregation call."""
+        graph = MagicMock()
+        graph.id = uuid4()
+        graph.dashboard_id = uuid4()
+        graph.name = "Keys"
+        graph.dimensions = list(dimensions)
+        graph.metrics = list(metrics)
+        return graph
+
+    def test_builder_is_the_single_formula(self) -> None:
+        """``build_measure_key`` is the one ``f"{metric}_{agg}"`` spelling."""
+        assert build_measure_key("sales", "MEAN") == "sales_mean"
+        assert build_measure_key("sales", AggregationFunctionEnum.MEAN) == "sales_mean"
+        assert build_measure_key("sales", "  mean  ") == "sales_mean"
+
+    def test_builder_rejects_an_unknown_aggregation(self) -> None:
+        """An unrecognised function fails typed, never silently as ``sum``."""
+        with pytest.raises(AppException) as exc_info:
+            build_measure_key("sales", "not_a_function")
+        assert exc_info.value.code == ErrorCode.VALIDATION_ERROR
+
+    async def test_service_measure_keys_match_the_builder(
+        self, aggregation_service
+    ) -> None:
+        """The service writes exactly the builder's keys for the same inputs.
+
+        The APPEND contract derives its expected set from this same builder, so
+        one assertion pins the writer's spelling to the shared formula.
+        """
+        df = pl.DataFrame({"category": ["A", "B"], "sales": [1, 2], "profit": [3, 4]})
+        graph = self._graph(["sales", "profit"])
+
+        records = await aggregation_service.aggregate_for_dashboard(
+            df=df, graphs=[graph], filter_fields=[], metric_agg="  MEAN  "
+        )
+
+        produced = set(records[0]["metrics"])
+        expected = {
+            build_measure_key("sales", "mean"),
+            build_measure_key("profit", "mean"),
+        }
+        assert produced == expected
+
+    async def test_helper_alias_is_excluded_like_the_append_contract(
+        self, aggregation_service
+    ) -> None:
+        """``_``-prefixed helper aliases never reach the stored measure set.
+
+        The APPEND expected set drops them with the same ``startswith("_")``
+        filter; the service's stored-record projection drops them here.
+        """
+        df = pl.DataFrame({"category": ["A"], "sales": [1], "_helper": [9]})
+        graph = self._graph(["sales", "_helper"])
+
+        records = await aggregation_service.aggregate_for_dashboard(
+            df=df, graphs=[graph], filter_fields=[], metric_agg="sum"
+        )
+
+        assert set(records[0]["metrics"]) == {build_measure_key("sales", "sum")}
+        assert "_helper_sum" not in records[0]["metrics"]
 
 
 class TestCoerceDimValue:

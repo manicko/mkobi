@@ -18,8 +18,9 @@ from mkobi.db.models import processing_logs as processing_log_model
 from mkobi.db.models.dashboard import Dashboard
 from mkobi.db.models.processing_logs import ProcessingLog
 from mkobi.interfaces.repository_interfaces import IProcessingLogRepository
-from mkobi.models.enums import ProcessingStatus
+from mkobi.models.enums import ErrorCode, ProcessingStatus
 from mkobi.models.processing_logs import ProcessingLogFilter, ProcessingLogRead
+from mkobi.utils.exceptions import AppException
 
 logger = logging.getLogger(__name__)
 
@@ -209,9 +210,12 @@ class ProcessingLogRepository(IProcessingLogRepository):
         """Transition a row only while it still carries ``current``.
 
         This is a compare-and-set, not a state-machine step: it deliberately does
-        not consult ``ProcessingStatus.valid_transitions()``. The compensation
-        that uses it settles a row it has itself just committed, and the closed
-        transition map carries no ``QUEUED -> FAILED`` edge by design.
+        not consult ``ProcessingStatus.valid_transitions()``. The accepted
+        transition is read from
+        :meth:`ProcessingStatus.compare_and_set_transitions`, the one declaration
+        of the deliberate bypass its caller relies on (a still-``QUEUED`` row it
+        has itself just committed is settled to ``FAILED``). An edge outside that
+        declaration is refused rather than reaching the table.
 
         Args:
             log_id: Log identifier.
@@ -227,8 +231,18 @@ class ProcessingLogRepository(IProcessingLogRepository):
                 is gone or already carries another status.
 
         Raises:
+            AppException: ``INVALID_TRANSITION`` when ``(current, status)`` is not
+                a declared compare-and-set edge.
             SQLAlchemyError: If the statement fails.
         """
+        if (current, status) not in ProcessingStatus.compare_and_set_transitions():
+            raise AppException(
+                code=ErrorCode.INVALID_TRANSITION,
+                detail=(
+                    "Undeclared compare-and-set transition: "
+                    f"{current.value} -> {status.value}"
+                ),
+            )
         values: dict[str, Any] = {"status": status}
         if message is not None:
             values["message"] = message
