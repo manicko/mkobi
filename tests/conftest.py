@@ -156,15 +156,18 @@ def _host_test_database_port() -> str:
 def _apply_test_environment() -> None:
     """Set the environment variables the test process depends on.
     Every variable here is assigned with ``setdefault`` except the two database
-    names, the upload temp dir and the data-volume reserve, which are assigned
-    unconditionally: ``docker/docker-compose.test.yml`` hardcodes ``bidb_test``
-    for both database names on the ``test-app`` service, so a ``setdefault``
-    would always lose and every run would collide on the same database; a
-    pre-set ``UPLOAD__TEMP_DIR`` must not redirect test writes -- or the
-    session-end sweep -- to a real staging directory (see
-    ``_configure_upload_staging_isolation``); and a non-zero
+    names, the upload temp dir, the data-volume reserve and the queue waiting
+    budget, which are assigned unconditionally: ``docker/docker-compose.test.yml``
+    hardcodes ``bidb_test`` for both database names on the ``test-app`` service, so
+    a ``setdefault`` would always lose and every run would collide on the same
+    database; a pre-set ``UPLOAD__TEMP_DIR`` must not redirect test writes -- or
+    the session-end sweep -- to a real staging directory (see
+    ``_configure_upload_staging_isolation``); a non-zero
     ``UPLOAD__DATA_VOLUME_RESERVE_BYTES`` would make the upload preflight
-    depend on the host's free space. Both database names are set because the
+    depend on the host's free space; and an ambient
+    ``QUEUE__WAITING_BUDGET_SECONDS`` (the documented production value derives
+    depth 4) would run every non-gate intake test against the shared, never-drained
+    queue at the production depth. Both database names are set because the
     database URL used by the health tests is built from ``DATABASE__DBNAME``.
     """
     os.environ.setdefault("ENV", "test")
@@ -188,7 +191,11 @@ def _apply_test_environment() -> None:
     # above any residue and the gate admits. The refusal behaviour is proven
     # explicitly with a dedicated queue and a realistic depth (see
     # ``tests/test_task_queue.py`` and the gate cases in the legacy/batch suites).
-    os.environ.setdefault("QUEUE__WAITING_BUDGET_SECONDS", "36000000")
+    # Assigned unconditionally - see docstring. Never setdefault: an ambient
+    # ``QUEUE__WAITING_BUDGET_SECONDS`` (the documented production value is 3600,
+    # i.e. depth 4) would otherwise win and every non-gate intake test would run
+    # against the never-drained shared queue at the production depth.
+    os.environ["QUEUE__WAITING_BUDGET_SECONDS"] = "36000000"
     # Redirect BOTH upload staging bases under this run's root; see the helper.
     _configure_upload_staging_isolation()
     # Assigned unconditionally - see docstring. Never setdefault.
@@ -693,8 +700,8 @@ def _reset_config_cache():
     configuration, including a foreign ``JWT__SECRET_KEY``.
 
     Setup discards any cache inherited from a previous test, so the suite's
-    canonical configuration - the environment captured at import by the
-    ``setdefault`` block above - is what this test sees regardless of ordering.
+    canonical configuration - the environment captured at import by the setup
+    block above - is what this test sees regardless of ordering.
     Teardown restores the environment snapshot taken at setup and rebuilds the
     singleton from it, so the cache cannot survive a test and the next test
     starts from the baseline rather than from ``None`` reconstructed out of a
