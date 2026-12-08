@@ -1,0 +1,87 @@
+# Review design: units, axes, lanes and briefs
+
+This document decides how a delivery is cut into review work. Do it once per review, before dispatch, and keep the result as the review contract in the consolidated report.
+
+## Units
+
+A unit is what the plan or task file promised as one deliverable: a plan block, a task id, or an explicitly named plan item. Build one row per unit.
+
+| Field | Content |
+| --- | --- |
+| Unit | block id or task id |
+| Promised | acceptance criteria quoted from the plan or task, with path and section |
+| Claimed evidence | commits, test runs, documents the implementor reported |
+| Changed | paths and symbols taken from the delivery diff |
+| External blockers | named research or implementation work that must land first |
+| Risk | `high` / `medium` / `low` |
+| Verdict | filled at aggregation, never at dispatch |
+
+A unit with no quoted criterion is `unverifiable`. Report it; do not substitute your own reading of the intent.
+
+Risk: `high` covers cross-layer change, published contracts, error vocabulary, migrations, concurrency and lifecycle, publication or transaction boundaries, and anything a client already consumes. `medium` is a single layer with tests. `low` is documentation, configuration values, verification-only work.
+
+## Axes
+
+The three axes exist because a delivery can pass one and fail another. Keep their reports separate; never rerank them into one score.
+
+**Delivery.** Promised versus delivered, in both directions: a promised item that is missing, an item delivered differently from the quoted criterion, and behavior present that the plan never asked for. Every finding quotes the plan line it is judged against. Scope creep is a finding, not a bonus.
+
+**Quality.** Architecture boundaries and dependency direction, layering, semantic stability (symbol identity, lifecycle, transaction and publication boundaries), typing, naming, duplication, abstraction cost, and UI/UX where the delivery has a user surface: accessibility, responsive behavior, loading/error/empty states, and consistency with `frontend-design-standards.md`. Repository standards and `AGENTS.md` win over general taste. A named code smell (Fowler, ch. 3) is a labelled judgement call, never a hard violation, and is suppressed where a repository standard endorses the shape.
+
+**Evidence.** Whether the proof is real: do tests exercise the promised behavior or only the implementation's own shape, were the checks executed at the pinned revision, are documents, contracts, generated artifacts and inventories synchronized, is rollout ordering and rollback safe, are failure and refusal paths covered. A green suite does not move this axis on its own.
+
+A high-risk unit is normally reviewed by two lanes on different axes; the same lane never mixes axes for one unit, because a single report per axis is what keeps one axis from masking another.
+
+## Partition algorithm
+
+1. Group units by their changed paths.
+2. Union paths into clusters by module family, not by unit: one unit may span clusters, and one cluster may serve several units.
+3. A lane owns one cluster on one axis. Keep a lane within one module family and at most twenty files; split anything larger, because a lane that cannot be read in one context produces guesses.
+4. When a unit spans clusters, split it by cluster across lanes and rejoin it at aggregation under one verdict.
+5. Four lanes per wave at most. Queue the remainder; order waves by (unblocked gates, risk, cheapness).
+6. A lane that cannot answer without a decision returns `needs-decision`; the Tech Lead routes it to a researcher or validator in the next wave instead of stalling the whole review.
+
+Reject these shapes: one lane that reviews everything, two lanes over the same files in one wave, a lane per unit when the units share a module, and any lane with an axis it cannot answer.
+
+A gate lane follows the same rule: it owns the files its check reads, and a gate that would read files already owned by a lane in the current wave waits one wave rather than sharing them.
+
+## Lane brief
+
+Every brief is self-contained; the lane starts with a fresh context. The Tech Lead writes it to `<repo-root>/.ai/tmp/validate-impl/<batch>/brief-<lane>.md` and passes absolute paths inside it, because a lane session may run from another working directory.
+
+- Role and axis, in one sentence.
+- Unit ids and the quoted criteria being judged.
+- Pinned revision, and the read form for it: `git show <rev>:<path>`, `git diff <base>..<rev> -- <path>`.
+- Scope: absolute paths, symbols and plan sections. A short explicit out-of-scope list.
+- Evidence rules: cite file plus symbol and the command with its output; label every claim `static`, `runtime` or `reproduced`.
+- Required output: the findings table with the schema from [findings and tasks](findings-and-tasks.md#finding-schema), the unit verdict, and checks run versus not run.
+- Write path `<repo-root>/.ai/tmp/validate-impl/<batch>/<lane>.md`, or `gate-<id>.md` for a gate lane, where `<repo-root>` is the absolute path of the session's working tree, never the main checkout when the work happens in a worktree. Append-only, including reproductions; no other writes.
+- Limits: 400–600 words, never above 800; no fixes, no tasks, no roadmap edits.
+- One escape hatch: if a premise in the brief is false, say so, cite the evidence and stop. A false premise in a brief is itself a finding.
+
+## Roles
+
+| Question | Role |
+| --- | --- |
+| Does the behavior exist, and how does it actually work? | auditor |
+| Does it satisfy the quoted criteria, and nothing more? | validator |
+| Is this the right approach, or is a credible alternative better? | researcher |
+| Is the proof real: coverage, reliability, flakiness, execution evidence? | test-engineer |
+| Did the change invalidate a document, contract or operating step? | docs-specialist |
+| What should be done about it? | planner, at step 6, never as a lane |
+
+A finding's `impact` names the specialist that owns its rework task: `architecture` → auditor or researcher for design, `behavior` → implementor with test-engineer, `operability` → implementor, `docs` → docs-specialist.
+
+## Evidence labels
+
+- `static` — read from the pinned revision at a named file and symbol.
+- `runtime` — produced by executing a command, suite, or live check in this session, with the command recorded.
+- `reproduced` — a second agent re-ran it and got the same result, recorded as an addendum in its own lane report. A finding with `confidence: low` cannot block acceptance until a second lane reproduces it and the consolidated report relabels that row `reproduced`.
+
+Anything else is `not run`, with the reason and the owner who could run it. An unlabeled claim is treated as not run.
+
+Runtime evidence needs the test stack from `.ai/context/commands.md`: `.\Makefile.ps1 test-up` before suites that need PostgreSQL or Redis, `.\Makefile.ps1 test-select` for the changed contract. When the stack cannot start, record the failing command and label every dependent claim `not run`; a skipped suite is not a passed suite.
+
+## Revision drift
+
+Re-resolve HEAD immediately before aggregation. If it moved, a finding survives when `git diff <old>..<new> -- <path>` leaves its cited symbol and behavior untouched; otherwise re-run the lane. Never publish one verdict that mixes revisions, and never validate a moved fixed point silently.

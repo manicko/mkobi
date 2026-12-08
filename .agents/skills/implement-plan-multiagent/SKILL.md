@@ -9,11 +9,13 @@ Act only as the Tech Lead. Require an existing plan file before execution. Deleg
 
 For configuration/contract work follow the [project configuration standard](../../../docs/06-backend/configuration-management-standard.md): one authority, derived dependencies, validated ENV propagation, safe capabilities/generated contracts and inventory/drift/override checks. Read-only audit tasks authorize reports only; honor reserved approval of consolidated findings/final architecture before refactoring.
 
+Planning, status and validation rules live in [the development process](../../../docs/00-overview/development-process.md); this skill adds only its own procedure.
+
 ## Prepare the execution plan
 
 1. Launch an auditor with the plan path and project rules to verify existing behavior, architectural fit, dependencies, constraints, discrepancies, and risks. The auditor must not change code or audit definitions.
 2. If the input plan is not already implementation-ready, launch a planner to create the next-numbered execution plan under `.ai/plans`. Decompose it into dependency-ordered blocks, assess implementation, rollout, regression, and compatibility risks, and identify the agents each block requires. Preserve the original plan and avoid speculative redesign.
-   For meaningful design choices, use the architecture check in [validate-batch-and-plan](../validate-batch-and-plan/SKILL.md#validate-a-batch-and-plan-the-next-one) before finalizing task boundaries.
+   For meaningful design choices, use the [design boundary check](../validate-implementation/references/findings-and-tasks.md#design-boundary-check) before finalizing task boundaries.
 3. Ask the user only about unresolved product or business behavior. Do not ask them to decide technical implementation. Offer concise options with a recommended choice, then incorporate the answer into the execution plan.
 4. Align any new implementation task with its roadmap milestone, acceptance evidence, and `.ai/tasks/templates/task_template.yaml`.
 
@@ -28,7 +30,7 @@ Run blocks in dependency order.
 3. Use a planner when detailed design or tests are needed. Define scope using semantic code units, never line numbers, and require tests of behavior and component interaction rather than implementation trivia.
 4. For high-risk blocks, require all applicable investigation roles and an independent validator review before implementation.
 5. Launch one implementor with the plan block and relevant findings. It owns implementation, required tests, focused quality checks, introduced-failure fixes, local validation, and one scoped conventional commit. It must stage explicit files only, preserve unrelated changes, and never reset, checkout, restore, or rewrite history.
-6. Record verified progress, evidence, blockers, next actions, and signed findings in the execution plan and owning roadmap. Count a milestone only after its outcome passes acceptance.
+6. Record verified progress, evidence, blockers, next actions and signed findings in the execution plan as order, decisions and constraints; the plan carries no task status. Record milestone state only in `.ai/roadmap.yaml`, and an implementor never accepts a milestone: it reports the evidence and leaves `status` to the validator or the maintainer at an acceptance gate.
 
 ## Complete the plan
 
