@@ -5,8 +5,9 @@ name the matched route template, the request method, the response status and the
 duration in milliseconds -- and nothing else. A concrete path, a query value, a
 header, a credential or a user-supplied identifier must never appear, because
 this channel is the application half of the same redaction rule the edge access
-log already follows: ``docker/nginx/nginx.conf.template`` logs ``$uri`` and never
-``$request_uri``, so a ``filters=`` payload cannot reach the log line.
+log already follows: ``docker/nginx/nginx.conf.template`` logs ``$loggable_uri``
+(a ``map`` of ``$uri``) and never ``$request_uri``, so a ``filters=`` payload
+cannot reach the log line.
 
 The tests therefore pin three properties rather than the implementation:
 
@@ -258,8 +259,13 @@ class TestEdgeRedactionRemainsEffective:
 
         assert match is not None, "the redacted access-log format is missing"
         format_body = match.group(1)
-        assert "$uri" in format_body
+        # The format logs the redacted path, which the map derives from ``$uri``
+        # (the path only), never ``$request_uri`` with its query string.
+        assert "$loggable_uri" in format_body
         assert "$request_uri" not in format_body
+        # The redaction map that produces ``$loggable_uri`` is sourced from the
+        # path-only ``$uri``, so no query string can reach the log line.
+        assert re.search(r"map\s+\$uri\s+\$loggable_uri\s*\{", text) is not None
 
     def test_record_fields_never_name_a_user_carrying_edge_property(self) -> None:
         assert set(DURATION_RECORD_FIELDS).isdisjoint(_USER_CARRYING_EDGE_PROPERTIES)

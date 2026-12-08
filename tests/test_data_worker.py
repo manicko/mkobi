@@ -1163,6 +1163,213 @@ class TestReconcilerLoop:
             finally:
                 await self._stop(task)
 
+    async def test_slow_file_sweep_does_not_block_the_event_loop(
+        self, status, setup_test_database
+    ):
+        """PERF-205: a blocked filesystem sweep must not stall other coroutines.
+
+        The sweep double parks its worker thread until the test releases it.
+        While it is parked, the heartbeat coroutine below - which shares this
+        event loop with the reconciler - must keep running, and the tick must
+        not have recorded success yet. Once the sweep returns, the tick reports
+        the unchanged result contract: ``deleted`` plus the two database sweep
+        counts in ``last_swept_count``, and ``files.failed`` alone in
+        ``last_failed_count``.
+
+        The settlement sweep and the managed-batch reconciler ride the same tick
+        as the file sweep (the loop runs five operations), so they are stubbed
+        here too: this test isolates the filesystem sweep's off-loop behaviour,
+        not a real broker or database reconciliation.
+        """
+        started = threading.Event()
+        release = threading.Event()
+
+        async def sweep(timeout_minutes=5, session=None):
+            return 1
+
+        async def orphan_sweep(timeout_minutes=None, session=None):
+            return 2
+
+        async def settlement_sweep(*, status=None, session=None, now=None):
+            return 0
+
+        def file_sweep(max_age_hours=None):
+            started.set()
+            assert release.wait(timeout=10), "the test never released the sweep"
+            return CleanupResult(deleted=4, failed=3)
+
+        def make_reconciler():
+            class _Reconciler:
+                async def tick(
+                    self, maker=None, should_continue=None, *, status=None
+                ):
+                    return 0, 0
+
+            return _Reconciler()
+
+        beats = 0
+
+        async def heartbeat() -> None:
+            nonlocal beats
+            while not release.is_set():
+                beats += 1
+                await asyncio.sleep(0.001)
+
+        lease = ReconcilerLease(FakeAsyncRedis())
+        heartbeat_task = asyncio.create_task(heartbeat())
+        with (
+            patch(
+                "mkobi.workers.data_worker.cleanup_stale_processing_logs", new=sweep
+            ),
+            patch(
+                "mkobi.workers.data_worker.mark_orphaned_uploaded_logs_failed",
+                new=orphan_sweep,
+            ),
+            patch(
+                "mkobi.workers.data_worker.settle_abandoned_legacy_deliveries",
+                new=settlement_sweep,
+            ),
+            patch(
+                "mkobi.workers.data_worker.cleanup_stale_temp_files",
+                new=file_sweep,
+            ),
+            patch(
+                "mkobi.services.ingestion_batch_reconciliation.IngestionBatchReconciler",
+                new=make_reconciler,
+            ),
+        ):
+            task = asyncio.create_task(
+                start_stale_processing_cleanup_task(
+                    interval_seconds=0, lease=lease, status=status
+                )
+            )
+            try:
+                assert await self._wait_thread_event(started)
+                # The sweep is parked in its worker thread. This coroutine and
+                # the heartbeat share the loop, so both advancing proves the loop
+                # was not blocked by the filesystem work.
+                for _ in range(20):
+                    await asyncio.sleep(0.002)
+                assert beats > 0, "the heartbeat must run during the sweep"
+                assert not task.done()
+                assert status.last_success_at is None, (
+                    "the tick must not report success before its sweep ends"
+                )
+                assert status.last_swept_count == 0
+                release.set()
+                assert await self._run_until(
+                    lambda: status.last_success_at is not None
+                )
+            finally:
+                release.set()
+                await heartbeat_task
+                await self._stop(task)
+
+        assert status.last_swept_count == 7
+        assert status.last_failed_count == 3
+
+    async def test_shutdown_waits_for_the_offloaded_sweep_before_the_lease_is_released(
+        self,
+    ):
+        """PERF-205: a cancelled loop does not outlive the offloaded sweep.
+
+        The sweep parks its worker thread and records its completion. Cancelling
+        the loop task models the lifespan's shutdown: the task must stay running
+        - and the lease held - until the thread exits, so the owner cannot
+        release the lease while the sweep is still touching the filesystem.
+
+        The settlement sweep and the managed-batch reconciler ride the same tick,
+        so they are stubbed as well; only the filesystem sweep is exercised.
+        """
+        client = FakeAsyncRedis()
+        lease = ReconcilerLease(client)
+        assert await lease.acquire() == LeaseAcquisitionResult.ACQUIRED
+
+        started = threading.Event()
+        release = threading.Event()
+        finished = threading.Event()
+        calls: list[int] = []
+
+        async def sweep(timeout_minutes=5, session=None):
+            return 0
+
+        async def orphan_sweep(timeout_minutes=None, session=None):
+            return 0
+
+        async def settlement_sweep(*, status=None, session=None, now=None):
+            return 0
+
+        def file_sweep(max_age_hours=None):
+            calls.append(len(calls))
+            started.set()
+            try:
+                assert release.wait(timeout=10), "the test never released the sweep"
+            finally:
+                finished.set()
+            return CleanupResult()
+
+        def make_reconciler():
+            class _Reconciler:
+                async def tick(
+                    self, maker=None, should_continue=None, *, status=None
+                ):
+                    return 0, 0
+
+            return _Reconciler()
+
+        with (
+            patch(
+                "mkobi.workers.data_worker.cleanup_stale_processing_logs", new=sweep
+            ),
+            patch(
+                "mkobi.workers.data_worker.mark_orphaned_uploaded_logs_failed",
+                new=orphan_sweep,
+            ),
+            patch(
+                "mkobi.workers.data_worker.settle_abandoned_legacy_deliveries",
+                new=settlement_sweep,
+            ),
+            patch(
+                "mkobi.workers.data_worker.cleanup_stale_temp_files",
+                new=file_sweep,
+            ),
+            patch(
+                "mkobi.services.ingestion_batch_reconciliation.IngestionBatchReconciler",
+                new=make_reconciler,
+            ),
+        ):
+            task = asyncio.create_task(
+                start_stale_processing_cleanup_task(
+                    interval_seconds=0, lease=lease
+                )
+            )
+            try:
+                assert await self._wait_thread_event(started)
+                task.cancel()
+                # Give the cancellation time to be delivered; the task must then
+                # be waiting for the parked thread, not gone.
+                for _ in range(50):
+                    await asyncio.sleep(0.002)
+                assert not task.done(), (
+                    "shutdown must wait for the offloaded sweep"
+                )
+                assert not finished.is_set()
+                assert calls == [0], "the tick awaits exactly one sweep"
+                assert lease.is_holder
+                assert LEASE_KEY in client._data
+            finally:
+                release.set()
+                try:
+                    await task
+                except asyncio.CancelledError:
+                    pass
+
+        assert finished.is_set()
+        # The loop never released the lease; the lifespan owner releases it, and
+        # only now that the offloaded sweep has exited.
+        assert lease.is_holder
+        assert LEASE_KEY in client._data
+
 
 class TestReconcilerStatusSnapshot:
     """The bounded per-operation snapshot plan 10 will serialize."""
@@ -1514,162 +1721,6 @@ class TestReconcilerLeaseRenewalThroughoutTick:
         assert lease.is_holder, "the loop must not release its own lease"
         assert LEASE_KEY in client._data
         assert client.expired_observed == 0
-
-    async def test_slow_file_sweep_does_not_block_the_event_loop(
-        self, status, setup_test_database
-    ):
-        """PERF-205: a blocked filesystem sweep must not stall other coroutines.
-
-        The sweep double parks its worker thread until the test releases it.
-        While it is parked, the heartbeat coroutine below - which shares this
-        event loop with the reconciler - must keep running, and the tick must
-        not have recorded success yet. Once the sweep returns, the tick reports
-        the unchanged result contract: ``deleted`` plus the two database sweep
-        counts in ``last_swept_count``, and ``files.failed`` alone in
-        ``last_failed_count``.
-        """
-        started = threading.Event()
-        release = threading.Event()
-
-        async def sweep(timeout_minutes=5, session=None):
-            return 1
-
-        async def orphan_sweep(timeout_minutes=None, session=None):
-            return 2
-
-        def file_sweep(max_age_hours=None):
-            started.set()
-            assert release.wait(timeout=10), "the test never released the sweep"
-            return CleanupResult(deleted=4, failed=3)
-
-        beats = 0
-
-        async def heartbeat() -> None:
-            nonlocal beats
-            while not release.is_set():
-                beats += 1
-                await asyncio.sleep(0.001)
-
-        lease = ReconcilerLease(FakeAsyncRedis())
-        heartbeat_task = asyncio.create_task(heartbeat())
-        with patch(
-            "mkobi.workers.data_worker.cleanup_stale_processing_logs", new=sweep
-        ):
-            with patch(
-                "mkobi.workers.data_worker.mark_orphaned_uploaded_logs_failed",
-                new=orphan_sweep,
-            ):
-                with patch(
-                    "mkobi.workers.data_worker.cleanup_stale_temp_files",
-                    new=file_sweep,
-                ):
-                    task = asyncio.create_task(
-                        start_stale_processing_cleanup_task(
-                            interval_seconds=0, lease=lease, status=status
-                        )
-                    )
-                    try:
-                        assert await self._wait_thread_event(started)
-                        # The sweep is parked in its worker thread. This
-                        # coroutine and the heartbeat share the loop, so both
-                        # advancing proves the loop was not blocked by the
-                        # filesystem work.
-                        for _ in range(20):
-                            await asyncio.sleep(0.002)
-                        assert beats > 0, "the heartbeat must run during the sweep"
-                        assert not task.done()
-                        assert status.last_success_at is None, (
-                            "the tick must not report success before its sweep ends"
-                        )
-                        assert status.last_swept_count == 0
-                        release.set()
-                        assert await self._run_until(
-                            lambda: status.last_success_at is not None
-                        )
-                    finally:
-                        release.set()
-                        await heartbeat_task
-                        await self._stop(task)
-
-        assert status.last_swept_count == 7
-        assert status.last_failed_count == 3
-
-    async def test_shutdown_waits_for_the_offloaded_sweep_before_the_lease_is_released(
-        self,
-    ):
-        """PERF-205: a cancelled loop does not outlive the offloaded sweep.
-
-        The sweep parks its worker thread and records its completion. Cancelling
-        the loop task models the lifespan's shutdown: the task must stay running
-        - and the lease held - until the thread exits, so the owner cannot
-        release the lease while the sweep is still touching the filesystem.
-        """
-        client = FakeAsyncRedis()
-        lease = ReconcilerLease(client)
-        assert await lease.acquire() == LeaseAcquisitionResult.ACQUIRED
-
-        started = threading.Event()
-        release = threading.Event()
-        finished = threading.Event()
-        calls: list[int] = []
-
-        async def sweep(timeout_minutes=5, session=None):
-            return 0
-
-        async def orphan_sweep(timeout_minutes=None, session=None):
-            return 0
-
-        def file_sweep(max_age_hours=None):
-            calls.append(len(calls))
-            started.set()
-            try:
-                assert release.wait(timeout=10), "the test never released the sweep"
-            finally:
-                finished.set()
-            return CleanupResult()
-
-        with patch(
-            "mkobi.workers.data_worker.cleanup_stale_processing_logs", new=sweep
-        ):
-            with patch(
-                "mkobi.workers.data_worker.mark_orphaned_uploaded_logs_failed",
-                new=orphan_sweep,
-            ):
-                with patch(
-                    "mkobi.workers.data_worker.cleanup_stale_temp_files",
-                    new=file_sweep,
-                ):
-                    task = asyncio.create_task(
-                        start_stale_processing_cleanup_task(
-                            interval_seconds=0, lease=lease
-                        )
-                    )
-                    try:
-                        assert await self._wait_thread_event(started)
-                        task.cancel()
-                        # Give the cancellation time to be delivered; the task
-                        # must then be waiting for the parked thread, not gone.
-                        for _ in range(50):
-                            await asyncio.sleep(0.002)
-                        assert not task.done(), (
-                            "shutdown must wait for the offloaded sweep"
-                        )
-                        assert not finished.is_set()
-                        assert calls == [0], "the tick awaits exactly one sweep"
-                        assert lease.is_holder
-                        assert LEASE_KEY in client._data
-                    finally:
-                        release.set()
-                        try:
-                            await task
-                        except asyncio.CancelledError:
-                            pass
-
-        assert finished.is_set()
-        # The loop never released the lease; the lifespan owner releases it, and
-        # only now that the offloaded sweep has exited.
-        assert lease.is_holder
-        assert LEASE_KEY in client._data
 
 
 @pytest.mark.asyncio
