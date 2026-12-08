@@ -22,7 +22,11 @@ from mkobi.core.permissions import (
     resolve_effective_permission,
 )
 from mkobi.db.models import dashboard as dashboard_model
+from mkobi.db.repositories.aggregated_data_repo import AggregatedDataRepository
 from mkobi.db.repositories.dashboard_filter_repo import DashboardFilterRepository
+from mkobi.db.repositories.dashboard_filter_values_repo import (
+    DashboardFilterValuesRepository,
+)
 from mkobi.interfaces.service_interfaces import IDashboardService
 from mkobi.interfaces.repository_interfaces import (
     IDashboardRepository,
@@ -37,7 +41,10 @@ from mkobi.models.dashboard import (
 from mkobi.models.enums import DashboardPermission, ErrorCode, UserRole
 from mkobi.models.layout import LayoutRead
 from mkobi.utils.exceptions import AppException, PermissionDeniedException
-from mkobi.services.effective_filters import resolve_effective_filters
+from mkobi.services.effective_filters import (
+    publish_filter_readiness,
+    resolve_effective_filters,
+)
 from mkobi.services.managed_dashboard_guard import ManagedDashboardGuard, package_binding
 
 logger = logging.getLogger(__name__)
@@ -183,6 +190,8 @@ class DashboardService(IDashboardService):
         access_repo: IAccessRepository,
         guard: ManagedDashboardGuard | None = None,
         dashboard_filter_repo: DashboardFilterRepository | None = None,
+        dashboard_filter_values_repo: DashboardFilterValuesRepository | None = None,
+        aggregated_data_repo: AggregatedDataRepository | None = None,
     ) -> None:
         """Initialize service with injected repositories.
 
@@ -194,11 +203,23 @@ class DashboardService(IDashboardService):
             dashboard_filter_repo: Repository owning the bound-filter read. A
                 default instance is built when omitted, so existing direct
                 constructions keep working and ``api/deps.py`` needs no change.
+            dashboard_filter_values_repo: Repository owning the published-option
+                existence probe (the readiness rule's first arm). A stateless
+                default instance is built when omitted.
+            aggregated_data_repo: Repository owning the aggregate presence probe
+                (the readiness rule's degraded arm). A stateless default
+                instance is built when omitted.
         """
         self.guard = guard or ManagedDashboardGuard(dashboard_repo=dashboard_repo)
         self.dashboard_repo = dashboard_repo
         self.access_repo = access_repo
         self.dashboard_filter_repo = dashboard_filter_repo or DashboardFilterRepository()
+        self.dashboard_filter_values_repo = (
+            dashboard_filter_values_repo or DashboardFilterValuesRepository()
+        )
+        self.aggregated_data_repo = (
+            aggregated_data_repo or AggregatedDataRepository()
+        )
         logger.debug("DashboardService initialized with injected repositories")
 
     async def create_dashboard(
@@ -830,6 +851,14 @@ class DashboardService(IDashboardService):
         query: the package binding and the managed query API stay authoritative,
         and resolving package-owned filter rows as legacy definitions would
         publish a second, duplicate contract for the same fields.
+
+        The standalone path publishes the readiness verdict per definition from
+        the one rule in ``services.effective_filters``: the option vocabulary is
+        probed first (one indexed seek) and the aggregate presence statement
+        only when it is silent. Nothing is cached, so a rebuild needs no
+        invalidation protocol on the server; the client still invalidates the
+        cached detail on upload completion, because it would otherwise keep
+        rendering the availability the previous generation published.
         """
         if not include:
             return None
@@ -838,4 +867,13 @@ class DashboardService(IDashboardService):
         bound = await self.dashboard_filter_repo.get_bound_filter_definitions(
             dashboard_id, db
         )
-        return resolve_effective_filters(config.filters, bound)
+        resolved = resolve_effective_filters(config.filters, bound)
+        definitions = await publish_filter_readiness(
+            resolved.definitions,
+            dashboard_id=dashboard_id,
+            bound_filters=bound,
+            vocabulary=self.dashboard_filter_values_repo,
+            presence=self.aggregated_data_repo,
+            db=db,
+        )
+        return EffectiveFilters(definitions=definitions, conflicts=resolved.conflicts)

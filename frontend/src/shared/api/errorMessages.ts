@@ -19,6 +19,8 @@ export const sharedErrorMessages: Record<ErrorCode, string> = {
     'This dashboard has reached its chart limit; remove a chart before adding another',
   [ErrorCode.DASHBOARD_CHART_LIMIT_DRIFT]:
     'This dashboard holds more charts than the server currently supports; read charts individually and remove the excess',
+  [ErrorCode.DASHBOARD_FILTER_DIMENSION_UNAVAILABLE]:
+    'This filter is unavailable pending a rebuild of the dashboard data',
   // General errors
   [ErrorCode.INTERNAL_ERROR]: 'Internal server error',
   [ErrorCode.SERVICE_UNAVAILABLE]: 'Service temporarily unavailable',

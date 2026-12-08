@@ -166,6 +166,15 @@ async def get_aggregated_data_endpoint(
     The refusal runs after authentication, filter admissibility and any supplied
     graph's ownership check, and before the first `aggregated_data` statement.
 
+    A filtered request that selects a declared field the stored rows cannot
+    address yet is refused with `409 DASHBOARD_FILTER_DIMENSION_UNAVAILABLE`
+    before that package refusal. Its `details.state` is `dimension_absent` (the
+    stored rows do not carry the canonical key) or `generation_mixed` (the rows
+    hold both the pre-cutover bound-name key and the canonical key), the remedy
+    is re-running processing, and the unfiltered read of the same dashboard is
+    unaffected. A package-bound dashboard never receives it: the package refusal
+    stays authoritative.
+
     Args:
         dashboard_id: Dashboard ID.
         graph_id: Graph ID (optional). If absent, returns all dashboard graphs.
@@ -183,7 +192,9 @@ async def get_aggregated_data_endpoint(
         AppException 403: If user has no read access to dashboard.
         AppException 404: If dashboard or graph not found.
         AppException 409: If the dashboard is bound to a package; the legacy
-            projection cannot serve it and the package query must be used.
+            projection cannot serve it and the package query must be used. Also
+            when the selected declared filter dimension is not available in the
+            stored rows yet (`DASHBOARD_FILTER_DIMENSION_UNAVAILABLE`).
         AppException 500: If the dashboard holds more charts than the configured
             chart ceiling (externally drifted data); the all-graphs read is
             refused and single-graph or graph-management access is the recovery

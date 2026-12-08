@@ -3,10 +3,12 @@ import { render, screen, waitFor, fireEvent } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { Suspense } from 'react'
 
-// D-16-7: a completed upload replaces the file the dashboard was built from,
-// so the filter-option lists must be invalidated alongside the aggregated data.
-// This asserts on the invalidation *payload* (the hook call), not on rendering:
-// a rendered option list could be served from a stale cache and still look
+// D-16-7 + CHT-015: a completed upload replaces the file the dashboard was
+// built from and republishes the rows the detail readiness verdict is derived
+// from, so the filter-option lists, the aggregated data *and* the dashboard
+// detail must be invalidated together. This asserts on the invalidation
+// *payload* (the hook calls), not on rendering: a rendered option list or a
+// rendered availability marker could be served from a stale cache and still look
 // correct, which is exactly the defect.
 
 const mockNavigate = vi.fn()
@@ -42,9 +44,10 @@ vi.mock('../ui/DashboardFilters', () => ({
   DashboardFilters: () => <div data-testid="dashboard-filters" />,
 }))
 
-// The single hook both invalidations flow through. Spying on it proves the view
-// calls the filter-values invalidation with the dashboard id on upload.
+// The single hook all three invalidations flow through. Spying on it proves the
+// view calls each invalidation with the dashboard id on upload completion.
 const invalidatePayloads = vi.hoisted(() => ({
+  detail: [] as string[],
   aggregated: [] as string[],
   filterValues: [] as string[],
 }))
@@ -82,7 +85,10 @@ vi.mock('../api/dashboardApi', () => ({
     dataUpdatedAt: 1,
   }),
   useInvalidateDashboard: () => ({
-    invalidateDashboard: vi.fn(),
+    invalidateDashboard: (id: string) => {
+      invalidatePayloads.detail.push(id)
+      return Promise.resolve()
+    },
     invalidateAggregatedData: (id: string) => {
       invalidatePayloads.aggregated.push(id)
       return Promise.resolve()
@@ -109,14 +115,16 @@ const createWrapper = () => {
 
 describe('DashboardView - upload completion invalidation', () => {
   beforeEach(() => {
+    invalidatePayloads.detail.length = 0
     invalidatePayloads.aggregated.length = 0
     invalidatePayloads.filterValues.length = 0
     sessionStorage.clear()
   })
 
-  it('invalidates both the aggregated data and the filter values on upload', async () => {
-    // Discriminates the fix: at HEAD the view only calls
-    // invalidateAggregatedData, so `filterValues` stays empty and fails here.
+  it('invalidates the aggregated data, the filter values and the detail on upload', async () => {
+    // Discriminates both halves of the contract: before D-16-7 the view only
+    // called invalidateAggregatedData; before CHT-015 readiness it never
+    // invalidated the detail, so a rebuild left stale availability cached.
     const Wrapper = createWrapper()
     render(
       <Wrapper>
@@ -140,5 +148,6 @@ describe('DashboardView - upload completion invalidation', () => {
       expect(invalidatePayloads.filterValues).toEqual(['test-dashboard-id'])
     })
     expect(invalidatePayloads.aggregated).toEqual(['test-dashboard-id'])
+    expect(invalidatePayloads.detail).toEqual(['test-dashboard-id'])
   })
 })

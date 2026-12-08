@@ -420,6 +420,13 @@ class ErrorCode(StrEnum):
     # configured chart ceiling. A client error: the caller must remove charts or
     # raise the deployment ceiling.
     DASHBOARD_CHART_LIMIT_EXCEEDED = "DASHBOARD_CHART_LIMIT_EXCEEDED"
+    # A declared filter field cannot be evaluated against the dashboard's stored
+    # rows yet: the dimension is absent from the stored generation, or the rows
+    # mix the pre-cutover bound-name key with the canonical field. One code for
+    # both states, discriminated by ``details.state``, because both have the
+    # same remedy (re-run processing) and the same client behaviour (mark the
+    # control unavailable while the unfiltered chart stays readable).
+    DASHBOARD_FILTER_DIMENSION_UNAVAILABLE = "DASHBOARD_FILTER_DIMENSION_UNAVAILABLE"
 
     # Processing errors
     PROCESSING_FAILED = "PROCESSING_FAILED"

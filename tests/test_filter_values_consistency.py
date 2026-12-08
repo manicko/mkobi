@@ -24,11 +24,14 @@ from mkobi.models.dashboard import (
     EffectiveFilterConflictReason,
     EffectiveFilterOrigin,
     EvaluableFilterType,
+    FilterAvailability,
+    FilterUnavailableReason,
 )
 from mkobi.models.enums import DashboardPermission, FilterType, GraphType
 from mkobi.models.filters import FilterRead
 from mkobi.services.effective_filters import (
     canonical_filter_field,
+    filter_readiness,
     resolve_effective_filters,
 )
 
@@ -834,3 +837,554 @@ class TestCanonicalFieldRoundTrip:
         )
         assert by_name.status_code == status.HTTP_200_OK
         assert by_name.json()["graphs"][0]["returned_rows"] == 2
+
+
+# ---------------------------------------------------------------------------
+# CHT-015 readiness: one rule, two surfaces, four distinct answers
+# ---------------------------------------------------------------------------
+
+
+async def _readiness_subject(
+    async_db_session,
+    user_id: UUID,
+    *,
+    field: str = "region",
+    control_name: str | None = None,
+) -> dict[str, Any]:
+    """A standalone dashboard with one bound filter stored under ``field``.
+
+    The bound filter's ``name`` deliberately differs from its field, so the
+    pre-cutover storage key is knowable and a mixed generation is detectable.
+    """
+    from mkobi.db.repositories.graph_repo import GraphRepository
+
+    suffix = uuid4().hex[:8]
+    name = control_name or f"Control {suffix}"
+    dashboard = await DashboardRepository().create(
+        db=async_db_session,
+        name=f"readiness_{suffix}",
+        config={
+            "graph_types": ["bar"],
+            "filters": [{"field": field, "type": "select"}],
+        },
+    )
+    assert dashboard is not None
+    graph = await GraphRepository().create(
+        db=async_db_session,
+        dashboard_id=dashboard.id,
+        name=f"readiness_graph_{suffix}",
+        type=GraphType.TABLE,
+        config={"x": "category"},
+        dimensions=["category"],
+        metrics=["sales"],
+    )
+    assert graph is not None
+    bound = await FilterRepository().create(
+        db=async_db_session,
+        name=name,
+        type=FilterType.SELECT,
+        config={"field": field},
+    )
+    assert bound is not None
+    await DashboardFilterRepository().bind_filter(
+        dashboard_id=dashboard.id, filter_id=bound.id, db=async_db_session
+    )
+    await AccessRepository().grant_access(
+        db=async_db_session,
+        user_id=user_id,
+        dashboard_id=dashboard.id,
+        permission=DashboardPermission.VIEW,
+    )
+    await async_db_session.commit()
+    return {
+        "dashboard": dashboard,
+        "graph": graph,
+        "field": field,
+        "control_name": name,
+    }
+
+
+async def _store_rows(
+    async_db_session, subject: dict[str, Any], dims_rows: list[dict[str, Any]]
+) -> None:
+    """Store one aggregate row per ``dims`` mapping through the canonical store."""
+    from mkobi.data.storage.manager import StorageManager
+
+    await StorageManager(db=async_db_session).save_aggregates(
+        dashboard_id=subject["dashboard"].id,
+        aggregates=[
+            {
+                "graph_id": subject["graph"].id,
+                "dims": dims,
+                "metrics": {"sales": 10 + index},
+            }
+            for index, dims in enumerate(dims_rows)
+        ],
+        clear_old=True,
+    )
+    await async_db_session.commit()
+
+
+async def _publish_vocabulary(
+    async_db_session, subject: dict[str, Any], values: list[str]
+) -> None:
+    """Publish the option vocabulary the worker would have written for the field."""
+    await DashboardFilterValuesRepository().save_filter_values(
+        subject["dashboard"].id, subject["field"], values, async_db_session
+    )
+    await async_db_session.commit()
+
+
+async def _detail_definition(
+    authenticated_client: AsyncClient, dashboard_id: UUID
+) -> dict[str, Any]:
+    """The one published definition on the dashboard detail read."""
+    response = await authenticated_client.get(f"/dashboards/{dashboard_id}")
+    assert response.status_code == status.HTTP_200_OK, response.text
+    definitions = response.json()["effective_filters"]["definitions"]
+    assert len(definitions) == 1, definitions
+    return definitions[0]
+
+
+async def _filtered_response(
+    authenticated_client: AsyncClient, dashboard_id: UUID, filters: dict[str, Any]
+) -> Any:
+    import json
+
+    return await authenticated_client.get(
+        "/data/aggregated",
+        params={"dashboard_id": str(dashboard_id), "filters": json.dumps(filters)},
+    )
+
+
+class TestFilterReadinessVerdict:
+    """The pure readiness rule: vocabulary first, degraded evidence only on silence."""
+
+    def test_published_vocabulary_is_ready_without_degraded_evidence(self) -> None:
+        """One indexed seek settles readiness; the aggregate probe is not needed."""
+        verdict = filter_readiness(vocabulary_present=True)
+
+        assert verdict.availability is FilterAvailability.READY
+        assert verdict.reason is None
+
+    def test_no_stored_rows_is_no_data_not_unavailable(self) -> None:
+        """Zero rows is the ordinary empty answer, never a conflict."""
+        verdict = filter_readiness(
+            vocabulary_present=False,
+            has_rows=False,
+            key_present=False,
+            legacy_key_present=False,
+        )
+
+        assert verdict.availability is FilterAvailability.NO_DATA
+        assert verdict.reason is None
+
+    def test_rows_without_the_key_is_the_absent_dimension(self) -> None:
+        """Rows exist but the canonical key does not: the old generation."""
+        verdict = filter_readiness(
+            vocabulary_present=False,
+            has_rows=True,
+            key_present=False,
+            legacy_key_present=False,
+        )
+
+        assert verdict.availability is FilterAvailability.UNAVAILABLE
+        assert verdict.reason is FilterUnavailableReason.DIMENSION_ABSENT
+
+    def test_rows_with_a_null_key_and_no_legacy_key_is_ready(self) -> None:
+        """A present key holding only JSON null is a real, addressable dimension."""
+        verdict = filter_readiness(
+            vocabulary_present=False,
+            has_rows=True,
+            key_present=True,
+            legacy_key_present=False,
+        )
+
+        assert verdict.availability is FilterAvailability.READY
+        assert verdict.reason is None
+
+    def test_both_generations_present_is_generation_mixed(self) -> None:
+        """A known old key alongside the canonical key is a mixed generation."""
+        verdict = filter_readiness(
+            vocabulary_present=False,
+            has_rows=True,
+            key_present=True,
+            legacy_key_present=True,
+        )
+
+        assert verdict.availability is FilterAvailability.UNAVAILABLE
+        assert verdict.reason is FilterUnavailableReason.GENERATION_MIXED
+
+    def test_missing_degraded_evidence_is_refused(self) -> None:
+        """A silent vocabulary without the aggregate probe must not guess."""
+        with pytest.raises(ValueError, match="presence probe is required"):
+            filter_readiness(vocabulary_present=False)
+
+
+class TestFilterReadinessEnforcement:
+    """The four answers stay distinct, and the detail verdict equals the refusal."""
+
+    async def test_missing_canonical_key_refuses_filtered_and_keeps_unfiltered(
+        self, authenticated_client: AsyncClient, async_db_session, test_user: dict
+    ) -> None:
+        """Old generation: the filtered read is a named 409, unfiltered stays 200."""
+        subject = await _readiness_subject(async_db_session, test_user["id"])
+        # The stored rows predate the canonical key: they carry ``category`` only.
+        await _store_rows(async_db_session, subject, [{"category": "A"}, {"category": "B"}])
+        dashboard_id = subject["dashboard"].id
+
+        definition = await _detail_definition(authenticated_client, dashboard_id)
+        assert definition["availability"] == FilterAvailability.UNAVAILABLE.value
+        assert (
+            definition["unavailable_reason"]
+            == FilterUnavailableReason.DIMENSION_ABSENT.value
+        )
+
+        filtered = await _filtered_response(
+            authenticated_client, dashboard_id, {"region": "North"}
+        )
+        assert filtered.status_code == status.HTTP_409_CONFLICT
+        assert filtered.headers["content-type"].startswith("application/problem+json")
+        problem = filtered.json()
+        assert problem["code"] == "DASHBOARD_FILTER_DIMENSION_UNAVAILABLE"
+        assert problem["title"] == "Filter dimension unavailable pending rebuild"
+        # The denied detail names exactly these members: no row count and no
+        # configured limit travels with the refusal.
+        assert set(problem["details"]) == {
+            "dashboard_id",
+            "field",
+            "declared_type",
+            "state",
+            "remedy",
+        }
+        assert problem["details"]["dashboard_id"] == str(dashboard_id)
+        assert problem["details"]["field"] == "region"
+        assert problem["details"]["declared_type"] == "select"
+        assert problem["details"]["state"] == "dimension_absent"
+        assert "re-run processing" in problem["details"]["remedy"].lower()
+
+        unfiltered = await authenticated_client.get(
+            "/data/aggregated", params={"dashboard_id": str(dashboard_id)}
+        )
+        assert unfiltered.status_code == status.HTTP_200_OK
+        assert unfiltered.json()["graphs"][0]["returned_rows"] == 2
+
+    async def test_rebuilt_data_with_an_unmatched_value_is_an_empty_chart(
+        self, authenticated_client: AsyncClient, async_db_session, test_user: dict
+    ) -> None:
+        """A legitimate value with no matches is an ordinary empty result."""
+        subject = await _readiness_subject(async_db_session, test_user["id"])
+        await _store_rows(
+            async_db_session,
+            subject,
+            [{"category": "A", "region": "North"}, {"category": "B", "region": "South"}],
+        )
+        dashboard_id = subject["dashboard"].id
+
+        definition = await _detail_definition(authenticated_client, dashboard_id)
+        assert definition["availability"] == FilterAvailability.READY.value
+        assert definition["unavailable_reason"] is None
+
+        response = await _filtered_response(
+            authenticated_client, dashboard_id, {"region": "West"}
+        )
+        assert response.status_code == status.HTTP_200_OK
+        assert response.json()["graphs"][0]["returned_rows"] == 0
+
+    async def test_no_stored_rows_is_no_data_on_both_surfaces(
+        self, authenticated_client: AsyncClient, async_db_session, test_user: dict
+    ) -> None:
+        """Zero rows is published as ``no_data`` and never refused."""
+        subject = await _readiness_subject(async_db_session, test_user["id"])
+        dashboard_id = subject["dashboard"].id
+
+        definition = await _detail_definition(authenticated_client, dashboard_id)
+        assert definition["availability"] == FilterAvailability.NO_DATA.value
+        assert definition["unavailable_reason"] is None
+
+        response = await _filtered_response(
+            authenticated_client, dashboard_id, {"region": "North"}
+        )
+        assert response.status_code == status.HTTP_200_OK
+        assert response.json()["graphs"][0]["returned_rows"] == 0
+
+    async def test_all_null_vocabulary_is_ready_and_a_concrete_value_is_empty(
+        self, authenticated_client: AsyncClient, async_db_session, test_user: dict
+    ) -> None:
+        """An all-null dimension is addressable: vocabulary empty but the key exists."""
+        subject = await _readiness_subject(async_db_session, test_user["id"])
+        await _store_rows(
+            async_db_session,
+            subject,
+            [
+                {"category": "A", "region": None},
+                {"category": "B", "region": None},
+            ],
+        )
+        dashboard_id = subject["dashboard"].id
+
+        definition = await _detail_definition(authenticated_client, dashboard_id)
+        assert definition["availability"] == FilterAvailability.READY.value
+        assert definition["unavailable_reason"] is None
+
+        response = await _filtered_response(
+            authenticated_client, dashboard_id, {"region": "North"}
+        )
+        assert response.status_code == status.HTTP_200_OK
+        assert response.json()["graphs"][0]["returned_rows"] == 0
+
+    async def test_mixed_generation_is_refused_with_the_known_old_key(
+        self, authenticated_client: AsyncClient, async_db_session, test_user: dict
+    ) -> None:
+        """Both the canonical key and the known old key exist: generation_mixed.
+
+        The canonical rows here carry a JSON ``null`` value, so the option
+        vocabulary is silent and the degraded arm runs; the old bound-name key is
+        still present on the same rows, which is exactly the undetectable-in-append
+        hazard the predicate closes where the old key is knowable.
+        """
+        subject = await _readiness_subject(async_db_session, test_user["id"])
+        legacy_key = subject["control_name"]
+        await _store_rows(
+            async_db_session,
+            subject,
+            [
+                {"category": "A", "region": None, legacy_key: "North"},
+                {"category": "B", "region": None, legacy_key: "South"},
+            ],
+        )
+        dashboard_id = subject["dashboard"].id
+
+        definition = await _detail_definition(authenticated_client, dashboard_id)
+        assert definition["availability"] == FilterAvailability.UNAVAILABLE.value
+        assert (
+            definition["unavailable_reason"]
+            == FilterUnavailableReason.GENERATION_MIXED.value
+        )
+
+        # Submitting the old bound name resolves to the field and still refuses.
+        response = await _filtered_response(
+            authenticated_client, dashboard_id, {legacy_key: "North"}
+        )
+        assert response.status_code == status.HTTP_409_CONFLICT
+        details = response.json()["details"]
+        assert details["state"] == "generation_mixed"
+        assert details["field"] == "region"
+        assert details["submitted_key"] == legacy_key
+
+    async def test_published_vocabulary_is_ready_and_serves_the_filtered_rows(
+        self, authenticated_client: AsyncClient, async_db_session, test_user: dict
+    ) -> None:
+        """The normal arm: a published option vocabulary answers readiness at once."""
+        subject = await _readiness_subject(async_db_session, test_user["id"])
+        await _store_rows(
+            async_db_session,
+            subject,
+            [{"category": "A", "region": "North"}, {"category": "B", "region": "South"}],
+        )
+        await _publish_vocabulary(async_db_session, subject, ["North", "South"])
+        dashboard_id = subject["dashboard"].id
+
+        definition = await _detail_definition(authenticated_client, dashboard_id)
+        assert definition["availability"] == FilterAvailability.READY.value
+
+        response = await _filtered_response(
+            authenticated_client, dashboard_id, {"region": "North"}
+        )
+        assert response.status_code == status.HTTP_200_OK
+        assert response.json()["graphs"][0]["returned_rows"] == 1
+
+    async def test_one_rule_two_surfaces_agree_on_every_dataset(
+        self, authenticated_client: AsyncClient, async_db_session, test_user: dict
+    ) -> None:
+        """The published availability and the enforced answer are one verdict.
+
+        Each dataset is probed twice: the detail read's ``availability`` and the
+        filtered request's status. An ``unavailable`` verdict must be refused
+        with the 409; ``ready`` and ``no_data`` must be served.
+        """
+        datasets: list[tuple[str, list[dict[str, Any]]]] = [
+            ("absent", [{"category": "A"}]),
+            ("null", [{"category": "A", "region": None}]),
+            ("ready", [{"category": "A", "region": "North"}]),
+        ]
+
+        for label, rows in datasets:
+            subject = await _readiness_subject(async_db_session, test_user["id"])
+            await _store_rows(async_db_session, subject, [dict(row) for row in rows])
+            dashboard_id = subject["dashboard"].id
+
+            definition = await _detail_definition(authenticated_client, dashboard_id)
+            response = await _filtered_response(
+                authenticated_client, dashboard_id, {"region": "North"}
+            )
+
+            if definition["availability"] == FilterAvailability.UNAVAILABLE.value:
+                assert response.status_code == status.HTTP_409_CONFLICT, label
+            else:
+                assert response.status_code == status.HTTP_200_OK, label
+
+            if label == "absent":
+                assert definition["availability"] == "unavailable"
+                assert response.status_code == status.HTTP_409_CONFLICT
+            elif label == "null":
+                assert definition["availability"] == "ready"
+                assert response.status_code == status.HTTP_200_OK
+            else:
+                assert definition["availability"] == "ready"
+                assert response.json()["graphs"][0]["returned_rows"] == 1
+
+    async def test_package_bound_dashboard_never_answers_the_dimension_refusal(
+        self, authenticated_client: AsyncClient, async_db_session, test_user: dict
+    ) -> None:
+        """The package refusal keeps precedence over the readiness refusal."""
+        from mkobi.dashboard_packages.registry import load_dashboard_package
+        from mkobi.models.dashboard_package import (
+            DashboardPackageBinding,
+            DashboardPackageRuntimeIds,
+        )
+
+        suffix = uuid4().hex[:8]
+        snapshot = load_dashboard_package("theiss")
+        binding = DashboardPackageBinding(
+            package_key="theiss",
+            schema_version=snapshot.manifest.schema_version,
+            version=snapshot.manifest.version,
+            processor_key=snapshot.manifest.processor,
+            processor_version=snapshot.manifest.processor_version,
+            snapshot=snapshot,
+            fingerprint="0" * 64,
+            data_contract_fingerprint="0" * 64,
+            definition_revision=1,
+            runtime_ids=DashboardPackageRuntimeIds(),
+        )
+        dashboard = await DashboardRepository().create(
+            db=async_db_session,
+            name=f"readiness_package_{suffix}",
+            config={
+                "graph_types": ["bar"],
+                "filters": [{"field": "region", "type": "select"}],
+                "package_binding": binding.model_dump(mode="json"),
+            },
+        )
+        assert dashboard is not None
+        await AccessRepository().grant_access(
+            db=async_db_session,
+            user_id=test_user["id"],
+            dashboard_id=dashboard.id,
+            permission=DashboardPermission.VIEW,
+        )
+        await async_db_session.commit()
+
+        response = await _filtered_response(
+            authenticated_client, dashboard.id, {"region": "North"}
+        )
+
+        assert response.status_code == status.HTTP_409_CONFLICT
+        assert response.json()["code"] == "DASHBOARD_PACKAGE_QUERY_REQUIRED"
+        assert response.json()["details"]["use"]["path"].endswith("/package-query")
+
+    async def test_unfiltered_read_never_pays_a_readiness_probe(
+        self, authenticated_client: AsyncClient, async_db_session, test_user: dict
+    ) -> None:
+        """A dashboard with declared filters still serves its unfiltered chart."""
+        subject = await _readiness_subject(async_db_session, test_user["id"])
+        await _store_rows(async_db_session, subject, [{"category": "A"}])
+        dashboard_id = subject["dashboard"].id
+
+        response = await authenticated_client.get(
+            "/data/aggregated", params={"dashboard_id": str(dashboard_id)}
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        assert response.json()["graphs"][0]["returned_rows"] == 1
+
+
+class TestReadinessProbePlans:
+    """Real-PostgreSQL access paths for both probe arms (T-B28-8).
+
+    The assertion is on the plan's chosen access path, never on latency. The
+    vocabulary arm must reach ``idx_dashboard_filter_values_lookup``. The
+    presence arm must stay index-bounded and scan-free: on the real schema the
+    planner bounds the three existence subqueries with the existing
+    ``dashboard_id`` index prefix and applies the jsonb key test as a filter, so
+    the dashboard's slice is what bounds the probe. The key predicate's own GIN
+    access path is recorded separately, without the dashboard prefix, because
+    that is the statement shape where the planner can only choose
+    ``idx_aggregated_data_dims_gin``. ``seqscan`` is disabled for the session so
+    each plan states the index the schema offers instead of the scan a
+    three-row table would otherwise invite.
+    """
+
+    async def test_both_probe_arms_reach_their_indexes(
+        self, async_db_session, test_user: dict
+    ) -> None:
+        import json
+
+        from sqlalchemy import Text, literal, select, text
+
+        from mkobi.db.models.aggregated_data import AggregatedData
+        from mkobi.db.repositories.aggregated_data_repo import (
+            AggregatedDataRepository,
+        )
+        from mkobi.db.repositories.dashboard_filter_values_repo import (
+            DashboardFilterValuesRepository,
+        )
+
+        subject = await _readiness_subject(async_db_session, test_user["id"])
+        await _store_rows(
+            async_db_session,
+            subject,
+            [{"category": "A", "region": "North"}, {"category": "B", "region": "South"}],
+        )
+        await _publish_vocabulary(async_db_session, subject, ["North", "South"])
+        dashboard_id = subject["dashboard"].id
+
+        await async_db_session.execute(text("SET LOCAL enable_seqscan = off"))
+
+        def _plan(statement: Any) -> str:
+            compiled = statement.compile(
+                dialect=async_db_session.bind.dialect,
+                compile_kwargs={"literal_binds": True},
+            )
+            return str(compiled)
+
+        async def _explain(statement: Any) -> str:
+            sql = _plan(statement)
+            explained = await async_db_session.execute(
+                text(f"EXPLAIN (FORMAT JSON) {sql}")
+            )
+            return json.dumps(explained.scalar_one())
+
+        vocabulary_plan = await _explain(
+            DashboardFilterValuesRepository.values_presence_statement(
+                dashboard_id, subject["field"]
+            )
+        )
+        presence_plan = await _explain(
+            AggregatedDataRepository.dimension_presence_statement(
+                dashboard_id,
+                subject["field"],
+                legacy_fields=(subject["control_name"],),
+            )
+        )
+        key_plan = await _explain(
+            select(literal(1))
+            .where(
+                AggregatedData.dims.op("?")(literal(subject["field"], Text))
+            )
+            .limit(1)
+        )
+
+        # Arm 1: the unique lookup index answers (dashboard_id, filter_name).
+        assert "idx_dashboard_filter_values_lookup" in vocabulary_plan, vocabulary_plan
+
+        # Arm 2: every subquery is index-bounded by the dashboard prefix and the
+        # jsonb key test rides as a filter; no sequential scan anywhere.
+        assert "Seq Scan" not in presence_plan, presence_plan
+        assert "Index" in presence_plan, presence_plan
+        assert "dashboard_id" in presence_plan, presence_plan
+        assert "dims ? " in presence_plan, presence_plan
+
+        # The key predicate's own access path: the existing jsonb GIN index.
+        assert "idx_aggregated_data_dims_gin" in key_plan, key_plan

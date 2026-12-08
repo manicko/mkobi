@@ -194,6 +194,7 @@ error.
 | `DASHBOARD_PACKAGE_DATA_INCOMPATIBLE` | 409 | Dashboard data requires reupload | Conflict |
 | `DASHBOARD_PACKAGE_GENERATION_CONFLICT` | 409 | Dashboard generation changed | Conflict |
 | `DASHBOARD_PACKAGE_QUERY_REQUIRED` | 409 | Managed dashboard requires package query | Conflict |
+| `DASHBOARD_FILTER_DIMENSION_UNAVAILABLE` | 409 | Filter dimension unavailable pending rebuild | Conflict |
 | `DASHBOARD_CHART_LIMIT_EXCEEDED` | 409 | Dashboard chart limit exceeded | Conflict |
 | `DASHBOARD_CHART_LIMIT_DRIFT` | 500 | Dashboard chart count exceeds the supported ceiling | Resource |
 | `PROCESSING_FAILED` | 500 | Processing failed | Processing |
@@ -218,6 +219,7 @@ responses:
 | `DASHBOARD_PACKAGE_GENERATION_CONFLICT` | The caller supplied `expected_generation` and it no longer matches the current published generation (binding, data state, or both changed since the client cached it). | **Recoverable.** Refetch the whole dashboard under the new generation. |
 | `DASHBOARD_PACKAGE_DATA_INCOMPATIBLE` | The retained aggregated data is incompatible with the activated dashboard definition (e.g. `REUPLOAD_REQUIRED`, or the published contract fingerprint does not match the binding's data-contract fingerprint). | **Unrecoverable via refetch.** Requires a reupload of data for that dashboard. |
 | `DASHBOARD_PACKAGE_QUERY_REQUIRED` | The legacy `GET /api/v1/data/aggregated` read was asked for a package-bound dashboard. Its flat scalar body has no field for a managed chart result or its coverage. | **Not retryable as issued.** Use `details.use`: `POST /api/v1/dashboards/{dashboard_id}/package-query`. |
+| `DASHBOARD_FILTER_DIMENSION_UNAVAILABLE` | A filtered `GET /api/v1/data/aggregated` request selected a declared filter field the stored rows cannot address yet. `details.state` is `dimension_absent` (the stored generation does not carry the canonical key) or `generation_mixed` (the rows carry both the pre-cutover bound-name key and the canonical key). | **Not retryable as issued.** Re-run processing for the dashboard, then retry; the unfiltered read stays available. `details` names `dashboard_id`, `field`, `declared_type`, `state` and `remedy`, never a row count or a configured limit. |
 
 A stale client simply refetches under the new generation; genuine data-state drift
 requires reupload. See the [Managed Dashboard Query endpoint](../02-dashboards/dashboards-managed-query-api.md#33-calculate-managed-dashboard-charts-and-contextual-options)

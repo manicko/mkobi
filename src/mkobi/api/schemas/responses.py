@@ -72,7 +72,12 @@ error_404 = {
 }
 
 error_409 = {
-    "description": "Conflict - Resource state conflict (e.g., duplicate)",
+    "description": (
+        "Conflict - The current resource state conflicts with the request: a "
+        "duplicate, a dashboard that must be read through the package query, or "
+        "a declared filter dimension that the stored rows cannot address yet "
+        "pending a rebuild"
+    ),
     "model": ErrorResponse,
 }
 

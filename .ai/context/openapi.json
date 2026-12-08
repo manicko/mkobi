@@ -3046,8 +3046,12 @@
         "type": "object"
       },
       "EffectiveFilterDefinition": {
-        "description": "One typed, renderable filter control for a dashboard.\n\n``field`` is the canonical key shared with the stored declaration, the bound\nfilter row and the aggregate read predicate; it is the stored/declared\nstring verbatim. ``name`` is display text only. ``type`` is always a member\nof :class:`EvaluableFilterType`, and ``multi`` is derived from it rather\nthan copied from a stored ``multi`` so the two cannot disagree. ``options``\nis required and never null (empty means \"no static options\"); ``default`` is\n``None`` when no default is declared and ``[]`` for an explicit clear.",
+        "description": "One typed, renderable filter control for a dashboard.\n\n``field`` is the canonical key shared with the stored declaration, the bound\nfilter row and the aggregate read predicate; it is the stored/declared\nstring verbatim. ``name`` is display text only. ``type`` is always a member\nof :class:`EvaluableFilterType`, and ``multi`` is derived from it rather\nthan copied from a stored ``multi`` so the two cannot disagree. ``options``\nis required and never null (empty means \"no static options\"); ``default`` is\n``None`` when no default is declared and ``[]`` for an explicit clear.\n\n``availability`` and ``unavailable_reason`` are the readiness verdict. The\nresolver itself is pure and cannot probe stored data, so it leaves the\ndefault (``ready``, no reason); the detail read overwrites both from the one\nreadiness rule before publishing, and the aggregate boundary enforces the\nsame rule. A consumer that publishes a definition straight from the resolver\nwould claim readiness it never proved, which is why the two members are only\never populated by ``services.effective_filters.publish_filter_readiness``.",
         "properties": {
+          "availability": {
+            "$ref": "#/components/schemas/FilterAvailability",
+            "default": "ready"
+          },
           "default": {
             "anyOf": [
               {
@@ -3133,6 +3137,16 @@
           },
           "type": {
             "$ref": "#/components/schemas/EvaluableFilterType"
+          },
+          "unavailable_reason": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FilterUnavailableReason"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -3254,6 +3268,7 @@
           "DASHBOARD_PACKAGE_GENERATION_CONFLICT",
           "DASHBOARD_PACKAGE_QUERY_REQUIRED",
           "DASHBOARD_CHART_LIMIT_EXCEEDED",
+          "DASHBOARD_FILTER_DIMENSION_UNAVAILABLE",
           "PROCESSING_FAILED",
           "PROCESSING_EMPTY_SELECTION",
           "PROCESSING_IN_PROGRESS",
@@ -3376,6 +3391,16 @@
         "title": "FileExtensionEnum",
         "type": "string"
       },
+      "FilterAvailability": {
+        "description": "Whether a published filter control can be evaluated against stored rows.\n\nThis is the readiness verdict, derived per request from published evidence\n(see ``services.effective_filters.filter_readiness``) and never stored:\n\n* ``ready`` -- the canonical field is addressable in the stored rows;\n* ``unavailable`` -- the rows exist but the field cannot be addressed yet,\n  so a filtered read would silently serve an empty chart;\n* ``no_data`` -- the dashboard has no stored rows at all, which is the\n  ordinary zero-row answer, not an unavailability.",
+        "enum": [
+          "ready",
+          "unavailable",
+          "no_data"
+        ],
+        "title": "FilterAvailability",
+        "type": "string"
+      },
       "FilterConfig": {
         "description": "Data filter configuration.",
         "example": {
@@ -3414,6 +3439,15 @@
           "<="
         ],
         "title": "FilterOperatorEnum",
+        "type": "string"
+      },
+      "FilterUnavailableReason": {
+        "description": "Why a published control is ``unavailable``, discriminated for the client.\n\n``dimension_absent`` -- the stored rows do not carry the canonical key:\ndata published before the field became canonical. ``generation_mixed`` --\nthe rows carry both the canonical key and the pre-cutover bound-name key,\nso a filtered read would serve only the post-cutover subset. Both have the\nsame remedy (re-run processing) and the same client behaviour, so they are\ntwo values of one reason rather than two error codes.",
+        "enum": [
+          "dimension_absent",
+          "generation_mixed"
+        ],
+        "title": "FilterUnavailableReason",
         "type": "string"
       },
       "FilterValuesResponse": {
@@ -9966,7 +10000,7 @@
                 }
               }
             },
-            "description": "Conflict - Resource state conflict (e.g., duplicate)"
+            "description": "Conflict - The current resource state conflicts with the request: a duplicate, a dashboard that must be read through the package query, or a declared filter dimension that the stored rows cannot address yet pending a rebuild"
           },
           "422": {
             "content": {
@@ -10309,7 +10343,7 @@
                 }
               }
             },
-            "description": "Conflict - Resource state conflict (e.g., duplicate)"
+            "description": "Conflict - The current resource state conflicts with the request: a duplicate, a dashboard that must be read through the package query, or a declared filter dimension that the stored rows cannot address yet pending a rebuild"
           },
           "422": {
             "content": {
@@ -11777,7 +11811,7 @@
                 }
               }
             },
-            "description": "Conflict - Resource state conflict (e.g., duplicate)"
+            "description": "Conflict - The current resource state conflicts with the request: a duplicate, a dashboard that must be read through the package query, or a declared filter dimension that the stored rows cannot address yet pending a rebuild"
           },
           "422": {
             "content": {
@@ -12527,7 +12561,7 @@
                 }
               }
             },
-            "description": "Conflict - Resource state conflict (e.g., duplicate)"
+            "description": "Conflict - The current resource state conflicts with the request: a duplicate, a dashboard that must be read through the package query, or a declared filter dimension that the stored rows cannot address yet pending a rebuild"
           },
           "422": {
             "content": {
@@ -12772,7 +12806,7 @@
                 }
               }
             },
-            "description": "Conflict - Resource state conflict (e.g., duplicate)"
+            "description": "Conflict - The current resource state conflicts with the request: a duplicate, a dashboard that must be read through the package query, or a declared filter dimension that the stored rows cannot address yet pending a rebuild"
           },
           "422": {
             "content": {
@@ -13078,7 +13112,7 @@
                 }
               }
             },
-            "description": "Conflict - Resource state conflict (e.g., duplicate)"
+            "description": "Conflict - The current resource state conflicts with the request: a duplicate, a dashboard that must be read through the package query, or a declared filter dimension that the stored rows cannot address yet pending a rebuild"
           },
           "422": {
             "content": {
@@ -13310,7 +13344,7 @@
                 }
               }
             },
-            "description": "Conflict - Resource state conflict (e.g., duplicate)"
+            "description": "Conflict - The current resource state conflicts with the request: a duplicate, a dashboard that must be read through the package query, or a declared filter dimension that the stored rows cannot address yet pending a rebuild"
           },
           "422": {
             "content": {
@@ -13658,7 +13692,7 @@
                 }
               }
             },
-            "description": "Conflict - Resource state conflict (e.g., duplicate)"
+            "description": "Conflict - The current resource state conflicts with the request: a duplicate, a dashboard that must be read through the package query, or a declared filter dimension that the stored rows cannot address yet pending a rebuild"
           },
           "422": {
             "content": {

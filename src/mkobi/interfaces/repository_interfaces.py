@@ -385,6 +385,26 @@ class IAggregatedDataRepository(abc.ABC):
         pass
 
     @abc.abstractmethod
+    async def dimension_presence(
+        self,
+        dashboard_id: UUID,
+        field: str,
+        db: AsyncSession,
+        *,
+        legacy_fields: Sequence[str] = (),
+    ) -> tuple[bool, bool, bool]:
+        """Answer ``(has_rows, key_present, legacy_key_present)`` in one statement.
+
+        ``has_rows`` reports whether the dashboard has any stored aggregate row
+        at all, ``key_present`` whether the canonical ``field`` key exists on a
+        stored row (a present key with a JSON ``null`` value counts), and
+        ``legacy_key_present`` whether any pre-cutover bound-name key from
+        ``legacy_fields`` still exists. One statement, because the readiness
+        predicate may only add one degraded-arm statement to a filtered read.
+        """
+        pass
+
+    @abc.abstractmethod
     async def get_dashboard_page(
         self,
         dashboard_id: UUID,
@@ -565,6 +585,18 @@ class IDashboardFilterValuesRepository(abc.ABC):
         self, dashboard_id: UUID, filter_name: str, db: AsyncSession
     ) -> int:
         """Return the true, untruncated count of values for a filter."""
+        pass
+
+    @abc.abstractmethod
+    async def has_values_for(
+        self, dashboard_id: UUID, filter_name: str, db: AsyncSession
+    ) -> bool:
+        """Whether the dashboard published any option value for one filter.
+
+        One existence seek over ``(dashboard_id, filter_name)``, served by
+        ``idx_dashboard_filter_values_lookup``; no value is materialised and no
+        count is taken. This is the readiness predicate's first arm.
+        """
         pass
 
     @abc.abstractmethod

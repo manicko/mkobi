@@ -77,6 +77,9 @@ _ERROR_CODE_STATUS_MAP: dict[ErrorCode, int] = {
     ErrorCode.DUPLICATE_RESOURCE: HTTP_409_CONFLICT,
     ErrorCode.DASHBOARD_PACKAGE_GENERATION_CONFLICT: HTTP_409_CONFLICT,
     ErrorCode.DASHBOARD_PACKAGE_QUERY_REQUIRED: HTTP_409_CONFLICT,
+    # The stored rows cannot answer the selected declared dimension yet, so the
+    # filtered read is refused instead of silently serving an empty chart.
+    ErrorCode.DASHBOARD_FILTER_DIMENSION_UNAVAILABLE: HTTP_409_CONFLICT,
     # Creating a chart at the configured ceiling is a client conflict.
     ErrorCode.DASHBOARD_CHART_LIMIT_EXCEEDED: HTTP_409_CONFLICT,
     # Processing errors
@@ -132,6 +135,9 @@ _ERROR_CODE_TITLE_MAP: dict[ErrorCode, str] = {
     ErrorCode.DUPLICATE_RESOURCE: "Duplicate resource",
     ErrorCode.DASHBOARD_PACKAGE_GENERATION_CONFLICT: "Dashboard generation changed",
     ErrorCode.DASHBOARD_PACKAGE_QUERY_REQUIRED: "Managed dashboard requires package query",
+    ErrorCode.DASHBOARD_FILTER_DIMENSION_UNAVAILABLE: (
+        "Filter dimension unavailable pending rebuild"
+    ),
     ErrorCode.DASHBOARD_CHART_LIMIT_EXCEEDED: "Dashboard chart limit exceeded",
     # Processing errors
     ErrorCode.PROCESSING_FAILED: "Processing failed",

@@ -5,10 +5,10 @@ All methods use contextual session management and handle errors.
 """
 
 import logging
-from typing import cast
+from typing import Any, cast
 from uuid import UUID
 
-from sqlalchemy import delete, func, insert, select
+from sqlalchemy import delete, func, insert, literal, select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -106,6 +106,58 @@ class DashboardFilterValuesRepository(IDashboardFilterValuesRepository):
                 e,
             )
             raise
+
+    async def has_values_for(
+        self, dashboard_id: UUID, filter_name: str, db: AsyncSession
+    ) -> bool:
+        """Whether the dashboard published any option value for one filter.
+
+        One existence seek, ``SELECT 1 ... LIMIT 1``, over the
+        ``(dashboard_id, filter_name)`` pair already served by
+        ``idx_dashboard_filter_values_lookup``: no value is materialised and no
+        count is taken, so the readiness predicate's normal arm costs one
+        indexed probe. It answers only "the vocabulary is not empty"; the
+        absence of rows is not the absence of the dimension, which is why the
+        caller needs the aggregate probe on silence.
+
+        Args:
+            dashboard_id: Dashboard identifier (UUID).
+            filter_name: Canonical filter field to look up.
+            db: Async database session.
+
+        Returns:
+            bool: ``True`` when at least one option value is published.
+        """
+        try:
+            result = await db.scalar(
+                self.values_presence_statement(dashboard_id, filter_name)
+            )
+            return result is not None
+        except SQLAlchemyError as e:
+            logger.error(
+                "Error checking filter values presence: dashboard_id=%s, "
+                "filter_name=%s: %s",
+                dashboard_id,
+                filter_name,
+                e,
+            )
+            raise
+
+    @staticmethod
+    def values_presence_statement(dashboard_id: UUID, filter_name: str) -> Any:
+        """Build the exact existence statement ``has_values_for`` executes.
+
+        Kept separate so a real-PostgreSQL plan check compiles and explains the
+        statement the read actually runs, never a hand-written lookalike.
+        """
+        return (
+            select(literal(1))
+            .where(
+                DashboardFilterValue.dashboard_id == dashboard_id,
+                DashboardFilterValue.filter_name == filter_name,
+            )
+            .limit(1)
+        )
 
     async def save_filter_values(
         self, dashboard_id: UUID, filter_name: str, values: list[str], db: AsyncSession

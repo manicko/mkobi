@@ -44,11 +44,12 @@ addresses the JSON-null identity through the null arm.
 """
 
 import logging
+from collections.abc import Sequence
 from datetime import date
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import delete, func, literal, null, or_, select, union_all
+from sqlalchemy import Text, delete, false, func, literal, null, or_, select, union_all
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import load_only, noload
@@ -517,6 +518,104 @@ class AggregatedDataRepository(IAggregatedDataRepository):
                 e,
             )
             raise
+    async def dimension_presence(
+        self,
+        dashboard_id: UUID,
+        field: str,
+        db: AsyncSession,
+        *,
+        legacy_fields: Sequence[str] = (),
+    ) -> tuple[bool, bool, bool]:
+        """Answer ``(has_rows, key_present, legacy_key_present)`` in one statement.
+
+        This is the readiness predicate's degraded arm: it runs only when the
+        published option vocabulary is silent for ``field``. One statement
+        answers all three questions with three ``EXISTS`` subqueries, so a
+        filtered read never grows by more than the single degraded statement:
+
+        * ``has_rows`` -- the dashboard stores any aggregate row at all;
+          ``False`` is the ordinary zero-row answer, never an unavailability.
+        * ``key_present`` -- the canonical ``field`` key exists on a stored row.
+          A present key whose value is JSON ``null`` counts: the null identity
+          is a real stored answer, so the field is addressable.
+        * ``legacy_key_present`` -- a pre-cutover bound-name key from
+          ``legacy_fields`` still exists on a stored row. Only meaningful where
+          the old key is knowable; both keys present is a mixed generation.
+
+        The key tests use the JSONB ``?`` operator (bind-typed as text), so the
+        planner can reach the existing ``idx_aggregated_data_dims_gin`` jsonb_ops
+        index for the predicate, while every arm is bounded by a dashboard-keyed
+        index on ``aggregated_data``. Each answer stops at the first matching
+        row, so the probe is never driven by the dashboard's stored row count
+        when the key is present; the negative branch scans the dashboard's slice,
+        which the design records as the accepted cost of the readiness rule.
+
+        Args:
+            dashboard_id: Dashboard identifier.
+            field: Canonical filter field to probe.
+            db: Async database session.
+            legacy_fields: Pre-cutover bound-name keys for this field, if known.
+
+        Returns:
+            tuple[bool, bool, bool]: ``(has_rows, key_present, legacy_key_present)``.
+        """
+        try:
+            row = (
+                await db.execute(
+                    self.dimension_presence_statement(
+                        dashboard_id, field, legacy_fields=legacy_fields
+                    )
+                )
+            ).one()
+        except SQLAlchemyError as e:
+            logger.error(
+                "Error probing dimension presence: dashboard_id=%s, field=%s: %s",
+                dashboard_id,
+                field,
+                e,
+            )
+            raise
+        has_rows, key_present, legacy_key_present = (bool(value) for value in row)
+        return has_rows, key_present, legacy_key_present
+
+    @staticmethod
+    def dimension_presence_statement(
+        dashboard_id: UUID,
+        field: str,
+        *,
+        legacy_fields: Sequence[str] = (),
+    ) -> Any:
+        """Build the exact presence statement ``dimension_presence`` executes.
+
+        Kept separate so the real-PostgreSQL plan check explains the statement
+        the readiness predicate actually runs.
+        """
+        model = aggregated_data_model.AggregatedData
+        scoped = model.dashboard_id == dashboard_id
+
+        def key_present(key: str) -> Any:
+            # ``?`` with a text-typed bind: the jsonb key-existence operator the
+            # existing jsonb_ops GIN index serves. ``JSONB.has_key`` would bind
+            # the key as jsonb (``jsonb ? jsonb`` is not an operator).
+            return model.dims.op("?")(literal(key, Text))
+
+        legacy_predicate = (
+            or_(*(key_present(key) for key in legacy_fields))
+            if legacy_fields
+            else false()
+        )
+        return select(
+            select(literal(1)).where(scoped).exists().label("has_rows"),
+            select(literal(1))
+            .where(scoped, key_present(field))
+            .exists()
+            .label("key_present"),
+            select(literal(1))
+            .where(scoped, legacy_predicate)
+            .exists()
+            .label("legacy_key_present"),
+        )
+
     async def get_dashboard_page(
         self,
         dashboard_id: UUID,

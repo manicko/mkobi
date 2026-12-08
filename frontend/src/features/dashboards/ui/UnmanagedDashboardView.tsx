@@ -175,7 +175,8 @@ export function UnmanagedDashboardView() {
     error: dataError,
     dataUpdatedAt,
   } = useAggregatedData(id || '', filters)
-  const { invalidateAggregatedData, invalidateFilterValues } = useInvalidateDashboard()
+  const { invalidateDashboard, invalidateAggregatedData, invalidateFilterValues } =
+    useInvalidateDashboard()
 
   // Save filters to sessionStorage whenever they change
   useEffect(() => {
@@ -381,9 +382,13 @@ export function UnmanagedDashboardView() {
           onUploadComplete={() => {
             setUploadModalOpen(false)
             if (id) {
-              // One upload replaces the file both caches describe. Invalidate
-              // the aggregated data and the filter-option lists through the
-              // single hook, so the two can never diverge.
+              // One upload replaces the file all three caches describe.
+              // Invalidate the aggregated data, the filter-option lists and the
+              // dashboard detail through the single hook, so the three can
+              // never diverge. The detail carries the per-definition filter
+              // availability (readiness), which a rebuild changes: leaving it
+              // cached would render the previous generation's availability.
+              void invalidateDashboard(id)
               void invalidateAggregatedData(id)
               void invalidateFilterValues(id)
             }

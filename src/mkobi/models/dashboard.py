@@ -51,6 +51,39 @@ class EffectiveFilterOrigin(StrEnum):
     BINDING = "binding"
 
 
+class FilterAvailability(StrEnum):
+    """Whether a published filter control can be evaluated against stored rows.
+
+    This is the readiness verdict, derived per request from published evidence
+    (see ``services.effective_filters.filter_readiness``) and never stored:
+
+    * ``ready`` -- the canonical field is addressable in the stored rows;
+    * ``unavailable`` -- the rows exist but the field cannot be addressed yet,
+      so a filtered read would silently serve an empty chart;
+    * ``no_data`` -- the dashboard has no stored rows at all, which is the
+      ordinary zero-row answer, not an unavailability.
+    """
+
+    READY = "ready"
+    UNAVAILABLE = "unavailable"
+    NO_DATA = "no_data"
+
+
+class FilterUnavailableReason(StrEnum):
+    """Why a published control is ``unavailable``, discriminated for the client.
+
+    ``dimension_absent`` -- the stored rows do not carry the canonical key:
+    data published before the field became canonical. ``generation_mixed`` --
+    the rows carry both the canonical key and the pre-cutover bound-name key,
+    so a filtered read would serve only the post-cutover subset. Both have the
+    same remedy (re-run processing) and the same client behaviour, so they are
+    two values of one reason rather than two error codes.
+    """
+
+    DIMENSION_ABSENT = "dimension_absent"
+    GENERATION_MIXED = "generation_mixed"
+
+
 class EffectiveFilterConflictReason(StrEnum):
     """Why a resolved field cannot be rendered or needs operator attention.
 
@@ -98,6 +131,14 @@ class EffectiveFilterDefinition(BaseModel):
     than copied from a stored ``multi`` so the two cannot disagree. ``options``
     is required and never null (empty means "no static options"); ``default`` is
     ``None`` when no default is declared and ``[]`` for an explicit clear.
+
+    ``availability`` and ``unavailable_reason`` are the readiness verdict. The
+    resolver itself is pure and cannot probe stored data, so it leaves the
+    default (``ready``, no reason); the detail read overwrites both from the one
+    readiness rule before publishing, and the aggregate boundary enforces the
+    same rule. A consumer that publishes a definition straight from the resolver
+    would claim readiness it never proved, which is why the two members are only
+    ever populated by ``services.effective_filters.publish_filter_readiness``.
     """
 
     field: str
@@ -109,6 +150,8 @@ class EffectiveFilterDefinition(BaseModel):
     origins: list[EffectiveFilterOrigin]
     options: list[EffectiveFilterOption]
     default: list[EffectiveFilterOptionValue] | None
+    availability: FilterAvailability = FilterAvailability.READY
+    unavailable_reason: FilterUnavailableReason | None = None
 
 
 class EffectiveFilterConflictSource(BaseModel):

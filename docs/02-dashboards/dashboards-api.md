@@ -131,6 +131,25 @@ package binding, and on the admin dashboard list. `config` is served unchanged:
 the projection is derived, never stored, and
 `GET /api/v1/dashboards/{dashboard_id}/filters` still returns filter IDs only.
 
+**Filter readiness.** Each published definition also carries `availability` and,
+when unavailable, `unavailable_reason`:
+
+| `availability` | Meaning | Aggregate read |
+| --- | --- | --- |
+| `ready` | The canonical field is addressable in the stored rows. | Filtered reads are served (a value with no matches is an ordinary empty chart). |
+| `unavailable` | Stored rows exist but the field cannot be addressed yet. `unavailable_reason` is `dimension_absent` or `generation_mixed`. | A filtered read is refused with `409 DASHBOARD_FILTER_DIMENSION_UNAVAILABLE`. |
+| `no_data` | The dashboard has no stored rows at all. | Ordinary zero-row answer; never a conflict. |
+
+Readiness is derived per request — the published option vocabulary first (one
+indexed seek), and a single aggregate presence statement only when the
+vocabulary is silent — so no rebuild-invalidation protocol exists on the server.
+The detail projection and the aggregate boundary are one rule: the
+`availability` a client renders is exactly the answer a direct API client
+receives. The unfiltered read of the same dashboard is never affected, and a
+package-bound dashboard keeps its
+[package-query refusal](#managed-dashboard-query) rather than a dimension
+refusal.
+
 ---
 
 ### 3. Create Dashboard
@@ -854,7 +873,12 @@ different layers:
 - **Admissibility**, in `DataService.validate_filter_values`: whether the *declared
   type* of the submitted key can evaluate the value at all. A `range`-declared key is
   refused **by name** whatever the shape; a `list` is refused **by name** on any key
-  not declared `multiselect`.
+  not declared `multiselect`. The same boundary refuses a submitted field whose
+  stored rows cannot address it yet with `409 DASHBOARD_FILTER_DIMENSION_UNAVAILABLE`
+  (`details.state` is `dimension_absent` or `generation_mixed`; the remedy is
+  re-running processing). That refusal is scoped to standalone dashboards: a
+  package-bound dashboard answers its package-query refusal instead, and an
+  unfiltered request is never refused by it.
 
 A **list** means *membership*: the returned rows are the union over the listed values.
 An **empty list** imposes **no** constraint and returns everything. A **scalar**

@@ -4,6 +4,7 @@ Provides business logic for uploading, processing and tracking
 data processing status for dashboards.
 """
 
+from collections.abc import Mapping, Sequence
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Protocol
@@ -15,8 +16,12 @@ from mkobi.config import get_config
 from mkobi.core.logging_config import get_logger
 from mkobi.core.permissions import check_dashboard_access, DashboardPermissionError
 from mkobi.db.repositories.dashboard_filter_repo import DashboardFilterRepository
+from mkobi.db.repositories.dashboard_filter_values_repo import (
+    DashboardFilterValuesRepository,
+)
 from mkobi.interfaces.repository_interfaces import (
     IAggregatedDataRepository,
+    IDashboardFilterValuesRepository,
     IDashboardRepository,
     IGraphRepository,
     IProcessingLogRepository,
@@ -26,11 +31,14 @@ from mkobi.interfaces.service_interfaces import (
     IDataService,
     IProcessingConfigService,
 )
+from mkobi.models.dashboard import EffectiveFilterDefinition, FilterAvailability
 from mkobi.models.data import ProcessingResultData, ProcessingResult, ProcessingStatusResponse, UploadResponse
 from mkobi.models.enums import DashboardPermission, ErrorCode, FilterType, ProcessingStatus, UploadMode
 from mkobi.models.filters import FilterRead
 from mkobi.services.effective_filters import (
     canonical_filter_field,
+    filter_field_readiness,
+    legacy_storage_keys,
     resolve_effective_filters,
 )
 from mkobi.services.managed_dashboard_guard import (
@@ -79,6 +87,14 @@ def _served_row_keys(records: list[_ServedRow]) -> tuple[list[str], list[str]]:
     return list(metric_keys), list(dimension_keys)
 
 
+#: The one remedy for a declared-but-unavailable dimension: the stored rows are
+#: republished under the canonical field by re-running the existing entry point.
+_FILTER_REBUILD_REMEDY = (
+    "Re-run processing for this dashboard (overwrite mode) to republish the "
+    "stored rows under the declared filter field, then retry the filtered read."
+)
+
+
 def _declared_filter_types(config: dict[str, Any] | None) -> dict[str, str]:
     """Return ``field -> declared type`` from a dashboard's stored config.
 
@@ -114,6 +130,7 @@ class DataService(IDataService):
         config_service: IProcessingConfigService | None = None,
         dashboard_repo: IDashboardRepository | None = None,
         guard: ManagedDashboardGuard | None = None,
+        filter_values_repo: IDashboardFilterValuesRepository | None = None,
     ) -> None:
         """Initialize service with injected repositories.
 
@@ -123,6 +140,11 @@ class DataService(IDataService):
             graph_repo: Graph repository.
             config_service: Optional processing config service for fetching configs.
             dashboard_repo: Optional dashboard repository for existence checks.
+            guard: Optional managed-dashboard guard.
+            filter_values_repo: Repository owning the published-option existence
+                probe (the readiness rule's first arm). A stateless default
+                instance is built when omitted, so ``api/deps.py`` and direct
+                constructions need no change.
         """
         self.guard = guard or ManagedDashboardGuard(dashboard_repo=dashboard_repo)
         self.agg_repo = agg_repo
@@ -130,6 +152,9 @@ class DataService(IDataService):
         self.graph_repo = graph_repo
         self.config_service = config_service
         self.dashboard_repo = dashboard_repo
+        self.filter_values_repo = (
+            filter_values_repo or DashboardFilterValuesRepository()
+        )
         self._max_file_size = get_config().max_file_size
 
     async def process_upload(
@@ -499,7 +524,7 @@ class DataService(IDataService):
         filters: dict[str, Any] | None,
         db: AsyncSession,
     ) -> dict[str, Any] | None:
-        """Canonicalise submitted filter keys, then refuse an unevaluable value.
+        """Canonicalise submitted filter keys, then refuse an unusable value.
 
         This is the **admissibility** rule, as distinct from the transport
         *shape* rule enforced by ``AggregatedFiltersRequest``. Per submitted key:
@@ -519,16 +544,29 @@ class DataService(IDataService):
            too; one rule, not two).
         4. declared type is not ``FilterType.MULTISELECT`` and the value is a
            ``list`` -> refuse **by name**.
-        5. otherwise -> permit.
+        5. a submitted field that publishes a control but whose stored rows
+           cannot address it yet -> refuse with
+           ``DASHBOARD_FILTER_DIMENSION_UNAVAILABLE`` (409). The readiness rule
+           is the same one the detail read publishes, so the control the UI
+           marks and the answer a direct API client receives cannot disagree.
+           This step is skipped entirely for a package-bound dashboard (the
+           route's package refusal owns that answer) and only a field with a
+           published definition is checked, so an unknown key stays permissive.
+        6. otherwise -> permit.
 
         The canonical key is written back into ``filters`` so the repository
         predicate reads the same field the rows were published under, which is
         what makes an unambiguous bound-name key keep working.
 
-        Refusal raises ``AppException`` with the existing
-        ``ErrorCode.VALIDATION_ERROR`` (422, already RFC 7807) and ``details``
-        naming the filter, its declared type and the reason -- so a client gets
-        a machine-readable pair without parsing prose.
+        The 422 refusal raises ``AppException`` with the existing
+        ``ErrorCode.VALIDATION_ERROR`` (already RFC 9457) and ``details`` naming
+        the filter, its declared type and the reason -- so a client gets a
+        machine-readable pair without parsing prose. The 409 refusal names the
+        dashboard, field, declared type, ``state`` and the remedy, and carries
+        no row count or configured limit.
+
+        An unfiltered request returns before any readiness work: the all-graphs
+        read then behaves exactly as it did before readiness existed.
 
         Returns the dashboard's stored config read once by
         :meth:`dashboard_config`, so the caller can apply the same value to its
@@ -558,17 +596,14 @@ class DataService(IDataService):
                     dashboard_id, db
                 )
             )
-            stored = config.get("filters") if isinstance(config, dict) else None
-            effective_fields = [
-                definition.field
-                for definition in resolve_effective_filters(
-                    stored if isinstance(stored, list) else None, bound_filters
-                ).definitions
-            ]
-        else:
-            effective_fields = list(declared)
+        stored = config.get("filters") if isinstance(config, dict) else None
+        definitions = resolve_effective_filters(
+            stored if isinstance(stored, list) else None, bound_filters
+        ).definitions
+        effective_fields = [definition.field for definition in definitions]
 
         canonical_filters: dict[str, Any] = {}
+        submitted_keys: dict[str, str] = {}
         for key, value in filters.items():
             field = canonical_filter_field(key, effective_fields, bound_filters)
             declared_type = declared.get(field)
@@ -593,11 +628,77 @@ class DataService(IDataService):
             # old bound name and its field together never overwrites one with the
             # other.
             canonical_filters.setdefault(field, value)
+            submitted_keys.setdefault(field, key)
+
+        await self._refuse_unavailable_dimension(
+            dashboard_id, config, definitions, submitted_keys, bound_filters, db
+        )
 
         if canonical_filters != filters:
             filters.clear()
             filters.update(canonical_filters)
         return config
+
+    async def _refuse_unavailable_dimension(
+        self,
+        dashboard_id: UUID,
+        config: dict[str, Any] | None,
+        definitions: Sequence[EffectiveFilterDefinition],
+        submitted_keys: Mapping[str, str],
+        bound_filters: Sequence[FilterRead],
+        db: AsyncSession,
+    ) -> None:
+        """Refuse a submitted field whose stored rows cannot address it yet.
+
+        Step 5 of :meth:`validate_filter_values`. The readiness rule is the one
+        owned by ``services.effective_filters``: the published option vocabulary
+        first (one indexed seek), and the aggregate presence statement only when
+        it is silent, so a filtered read adds exactly one statement and the
+        degraded read exactly one more.
+
+        A package-bound dashboard is skipped entirely: its answer is the route's
+        package refusal, and this check runs before it, so it must not pre-empt
+        that answer. Only a submitted field that publishes a definition is
+        checked, which keeps the permissive arm for an unknown key and leaves an
+        unevaluable declaration to its own refusal.
+        """
+        if package_binding(config) is not None:
+            return
+        by_field = {definition.field: definition for definition in definitions}
+        for field, submitted_key in submitted_keys.items():
+            definition = by_field.get(field)
+            if definition is None:
+                continue
+            verdict = await filter_field_readiness(
+                field,
+                dashboard_id=dashboard_id,
+                legacy_fields=legacy_storage_keys(field, bound_filters),
+                vocabulary=self.filter_values_repo,
+                presence=self.agg_repo,
+                db=db,
+            )
+            if verdict.availability is not FilterAvailability.UNAVAILABLE:
+                continue
+            state = verdict.reason.value if verdict.reason is not None else ""
+            details: dict[str, Any] = {
+                "dashboard_id": str(dashboard_id),
+                "field": field,
+                "declared_type": definition.type.value,
+                "state": state,
+                "remedy": _FILTER_REBUILD_REMEDY,
+            }
+            if submitted_key != field:
+                details["submitted_key"] = submitted_key
+            raise AppException(
+                code=ErrorCode.DASHBOARD_FILTER_DIMENSION_UNAVAILABLE,
+                detail=(
+                    f"Filter '{field}' is declared but its stored dimension "
+                    f"cannot be evaluated yet ({state}). The unfiltered chart "
+                    "remains readable. "
+                    f"{_FILTER_REBUILD_REMEDY}"
+                ),
+                details=details,
+            )
 
     @staticmethod
     def _refuse_filter_value(

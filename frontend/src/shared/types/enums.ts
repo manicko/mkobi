@@ -182,6 +182,9 @@ export const ErrorCode = {
   DASHBOARD_PACKAGE_QUERY_REQUIRED: 'DASHBOARD_PACKAGE_QUERY_REQUIRED',
   DASHBOARD_CHART_LIMIT_EXCEEDED: 'DASHBOARD_CHART_LIMIT_EXCEEDED',
   DASHBOARD_CHART_LIMIT_DRIFT: 'DASHBOARD_CHART_LIMIT_DRIFT',
+  // A declared filter dimension the stored rows cannot address yet; the remedy
+  // is a rebuild, so the control is marked unavailable pending rebuild.
+  DASHBOARD_FILTER_DIMENSION_UNAVAILABLE: 'DASHBOARD_FILTER_DIMENSION_UNAVAILABLE',
 } as const
 
 export type ErrorCode = (typeof ErrorCode)[keyof typeof ErrorCode]

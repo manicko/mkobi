@@ -33,13 +33,24 @@ Resolution contract (deterministic, total):
   (:func:`canonical_filter_field`): an exact effective field first, then a
   bound name that maps to exactly one field, else the key unchanged. The key is
   never trimmed, case-folded or passed through the value renderer.
+
+Readiness (CHT-015) is the second half of the same rule. :func:`filter_readiness`
+is the pure verdict; :func:`filter_field_readiness` applies it to the two
+bounded probes declared as protocols below, and
+:func:`publish_filter_readiness` stamps the verdict onto published definitions.
+The module still issues no query of its own and imports no ``mkobi.db.*``
+module: the probe implementations are passed in by the service that owns the
+session, so the detail read and the aggregate boundary share one rule without
+either of them owning a second copy of it.
 """
 
 from __future__ import annotations
 
 import logging
 from collections.abc import Mapping, Sequence
-from typing import Any, TypeGuard
+from dataclasses import dataclass
+from typing import Any, Protocol, TypeGuard
+from uuid import UUID
 
 from mkobi.models.dashboard import (
     EffectiveFilterConflict,
@@ -51,6 +62,8 @@ from mkobi.models.dashboard import (
     EffectiveFilterOrigin,
     EffectiveFilters,
     EvaluableFilterType,
+    FilterAvailability,
+    FilterUnavailableReason,
 )
 from mkobi.models.filters import FilterRead
 
@@ -165,6 +178,204 @@ def canonical_filter_field(
     if len(candidates) == 1:
         return candidates[0]
     return key
+
+
+# ---------------------------------------------------------------------------
+# Readiness: one verdict, two bounded probes, never cached
+# ---------------------------------------------------------------------------
+
+
+class FilterVocabularyProbe(Protocol):
+    """The published-option probe the readiness rule's first arm needs.
+
+    Implemented by ``db.repositories.dashboard_filter_values_repo`` and typed
+    structurally here so this module keeps its "no ``mkobi.db.*`` import" rule.
+    """
+
+    async def has_values_for(
+        self, dashboard_id: UUID, filter_name: str, db: Any
+    ) -> bool: ...
+
+
+class DimensionPresenceProbe(Protocol):
+    """The aggregate-presence probe the readiness rule's degraded arm needs."""
+
+    async def dimension_presence(
+        self,
+        dashboard_id: UUID,
+        field: str,
+        db: Any,
+        *,
+        legacy_fields: Sequence[str] = (),
+    ) -> tuple[bool, bool, bool]: ...
+
+
+@dataclass(frozen=True, slots=True)
+class FilterReadiness:
+    """One field's readiness verdict: the availability plus its reason."""
+
+    availability: FilterAvailability
+    reason: FilterUnavailableReason | None = None
+
+
+_READY = FilterReadiness(FilterAvailability.READY)
+_NO_DATA = FilterReadiness(FilterAvailability.NO_DATA)
+_DIMENSION_ABSENT = FilterReadiness(
+    FilterAvailability.UNAVAILABLE, FilterUnavailableReason.DIMENSION_ABSENT
+)
+_GENERATION_MIXED = FilterReadiness(
+    FilterAvailability.UNAVAILABLE, FilterUnavailableReason.GENERATION_MIXED
+)
+
+
+def filter_readiness(
+    *,
+    vocabulary_present: bool,
+    has_rows: bool | None = None,
+    key_present: bool | None = None,
+    legacy_key_present: bool | None = None,
+) -> FilterReadiness:
+    """Derive one field's readiness from published evidence (D7).
+
+    The order is the rule, and it is the mechanism that keeps four answers
+    distinct:
+
+    0. the option vocabulary is not empty -> **ready**. One indexed seek was
+       enough; the aggregate probe is never issued on this arm, which is why a
+       filtered read normally adds exactly one statement.
+    1. otherwise the degraded evidence decides:
+       - no stored rows -> **no_data**: the chart's ordinary zero-row answer
+         stands and nothing is refused;
+       - rows but no canonical key -> **unavailable** / ``dimension_absent``:
+         the stored generation predates the field becoming canonical;
+       - rows, the canonical key, and a known pre-cutover key -> **unavailable**
+         / ``generation_mixed``: the rows hold both generations, so a filtered
+         read would silently serve only the newer subset;
+       - rows and the canonical key -> **ready**: the vocabulary was empty
+         because every stored value is JSON ``null``, and the null identity is
+         a real stored answer.
+    2. nothing is cached, so a rebuild needs no invalidation protocol here.
+
+    The degraded evidence is required exactly when the vocabulary is silent;
+    passing it anyway is harmless, omitting it there is a programming error.
+
+    Args:
+        vocabulary_present: Whether the option vocabulary has a row for the
+            field (probe arm 1).
+        has_rows: Whether the dashboard stores any aggregate row.
+        key_present: Whether the canonical key exists on a stored row.
+        legacy_key_present: Whether a known pre-cutover bound-name key exists.
+
+    Returns:
+        FilterReadiness: The availability and, when unavailable, its reason.
+
+    Raises:
+        ValueError: If the vocabulary is silent and the degraded evidence is
+            missing, so a caller cannot publish a guessed verdict.
+    """
+    if vocabulary_present:
+        return _READY
+    if has_rows is None or key_present is None:
+        raise ValueError(
+            "the aggregate presence probe is required when the option "
+            "vocabulary is silent"
+        )
+    if not has_rows:
+        return _NO_DATA
+    if not key_present:
+        return _DIMENSION_ABSENT
+    if legacy_key_present:
+        return _GENERATION_MIXED
+    return _READY
+
+
+def legacy_storage_keys(
+    field: str, bound_filters: Sequence[FilterRead]
+) -> tuple[str, ...]:
+    """The pre-cutover storage keys a bound filter can address ``field`` under.
+
+    A bound filter whose ``name`` differs from its canonical field was stored
+    under that name before the canonical cutover. Where the binding set was not
+    read (a fully declared request) or the name equals the field, no old key is
+    knowable and the mixed-generation test is skipped -- a documented bound, not
+    a closed hole. Ordering follows the resolver's ``(name, id)`` rule so the
+    probed key is deterministic.
+    """
+    keys: list[str] = []
+    for bound in sorted(bound_filters, key=_binding_order_key):
+        if _canonical_field(bound) != field:
+            continue
+        if not bound.name or bound.name == field:
+            continue
+        if bound.name not in keys:
+            keys.append(bound.name)
+    return tuple(keys)
+
+
+async def filter_field_readiness(
+    field: str,
+    *,
+    dashboard_id: UUID,
+    legacy_fields: Sequence[str],
+    vocabulary: FilterVocabularyProbe,
+    presence: DimensionPresenceProbe,
+    db: Any,
+) -> FilterReadiness:
+    """Apply the readiness rule to one field through its two bounded probes.
+
+    Vocabulary first (one indexed seek). Only when it is silent is the one
+    aggregate presence statement issued, so the normal filtered read adds a
+    single statement and the degraded read adds exactly one more.
+    """
+    if await vocabulary.has_values_for(dashboard_id, field, db):
+        return filter_readiness(vocabulary_present=True)
+    has_rows, key_present, legacy_key_present = await presence.dimension_presence(
+        dashboard_id, field, db, legacy_fields=legacy_fields
+    )
+    return filter_readiness(
+        vocabulary_present=False,
+        has_rows=has_rows,
+        key_present=key_present,
+        legacy_key_present=legacy_key_present,
+    )
+
+
+async def publish_filter_readiness(
+    definitions: Sequence[EffectiveFilterDefinition],
+    *,
+    dashboard_id: UUID,
+    bound_filters: Sequence[FilterRead],
+    vocabulary: FilterVocabularyProbe,
+    presence: DimensionPresenceProbe,
+    db: Any,
+) -> list[EffectiveFilterDefinition]:
+    """Stamp every definition with its readiness verdict for this request.
+
+    This is the detail read's publication seam (D7): the same
+    :func:`filter_field_readiness` call the aggregate boundary makes, applied to
+    every published definition, so the control the UI renders and the answer a
+    direct API client receives can never disagree. Probes are per definition and
+    never cached.
+    """
+    published: list[EffectiveFilterDefinition] = []
+    for definition in definitions:
+        verdict = await filter_field_readiness(
+            definition.field,
+            dashboard_id=dashboard_id,
+            legacy_fields=legacy_storage_keys(definition.field, bound_filters),
+            vocabulary=vocabulary,
+            presence=presence,
+            db=db,
+        )
+        published.append(
+            definition.model_copy(
+                update={
+                    "availability": verdict.availability,
+                    "unavailable_reason": verdict.reason,
+                }
+            )
+        )
+    return published
 
 
 # ---------------------------------------------------------------------------

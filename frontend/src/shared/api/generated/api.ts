@@ -2002,8 +2002,18 @@ export interface components {
      * than copied from a stored ``multi`` so the two cannot disagree. ``options``
      * is required and never null (empty means "no static options"); ``default`` is
      * ``None`` when no default is declared and ``[]`` for an explicit clear.
+     *
+     * ``availability`` and ``unavailable_reason`` are the readiness verdict. The
+     * resolver itself is pure and cannot probe stored data, so it leaves the
+     * default (``ready``, no reason); the detail read overwrites both from the one
+     * readiness rule before publishing, and the aggregate boundary enforces the
+     * same rule. A consumer that publishes a definition straight from the resolver
+     * would claim readiness it never proved, which is why the two members are only
+     * ever populated by ``services.effective_filters.publish_filter_readiness``.
      */
     EffectiveFilterDefinition: {
+      /** @default ready */
+      availability?: components["schemas"]["FilterAvailability"];
       /** Default */
       default: ((string | number | boolean)[]) | null;
       /** Field */
@@ -2021,6 +2031,7 @@ export interface components {
       /** Source */
       source: string | null;
       type: components["schemas"]["EvaluableFilterType"];
+      unavailable_reason?: components["schemas"]["FilterUnavailableReason"] | null;
     };
     /**
      * EffectiveFilterOption
@@ -2072,7 +2083,7 @@ export interface components {
      * convention for type safety and easy serialization.
      * @enum {string}
      */
-    ErrorCode: "INTERNAL_ERROR" | "SERVICE_UNAVAILABLE" | "RATE_LIMIT_EXCEEDED" | "METHOD_NOT_ALLOWED" | "AUTHENTICATION_FAILED" | "TOKEN_REVOKED" | "INVALID_TOKEN" | "PERMISSION_DENIED" | "INSUFFICIENT_PERMISSIONS" | "ACCESS_DENIED" | "NOT_FOUND" | "DASHBOARD_NOT_FOUND" | "DASHBOARD_PACKAGE_DATA_INCOMPATIBLE" | "DASHBOARD_CHART_LIMIT_DRIFT" | "USER_NOT_FOUND" | "GRAPH_NOT_FOUND" | "FILTER_NOT_FOUND" | "LAYOUT_NOT_FOUND" | "PROCESSING_CONFIG_NOT_FOUND" | "VALIDATION_ERROR" | "INVALID_EMAIL" | "INVALID_PASSWORD" | "MISSING_REQUIRED_FIELD" | "INVALID_FIELD_VALUE" | "FILE_UPLOAD_ERROR" | "FILE_TOO_LARGE" | "INVALID_FILE_TYPE" | "FILE_PROCESSING_ERROR" | "UPLOAD_STORAGE_UNAVAILABLE" | "UPLOAD_QUEUE_UNAVAILABLE" | "EMAIL_ALREADY_EXISTS" | "FILTER_ALREADY_BOUND" | "DUPLICATE_RESOURCE" | "DASHBOARD_PACKAGE_GENERATION_CONFLICT" | "DASHBOARD_PACKAGE_QUERY_REQUIRED" | "DASHBOARD_CHART_LIMIT_EXCEEDED" | "PROCESSING_FAILED" | "PROCESSING_EMPTY_SELECTION" | "PROCESSING_IN_PROGRESS" | "INVALID_TRANSITION";
+    ErrorCode: "INTERNAL_ERROR" | "SERVICE_UNAVAILABLE" | "RATE_LIMIT_EXCEEDED" | "METHOD_NOT_ALLOWED" | "AUTHENTICATION_FAILED" | "TOKEN_REVOKED" | "INVALID_TOKEN" | "PERMISSION_DENIED" | "INSUFFICIENT_PERMISSIONS" | "ACCESS_DENIED" | "NOT_FOUND" | "DASHBOARD_NOT_FOUND" | "DASHBOARD_PACKAGE_DATA_INCOMPATIBLE" | "DASHBOARD_CHART_LIMIT_DRIFT" | "USER_NOT_FOUND" | "GRAPH_NOT_FOUND" | "FILTER_NOT_FOUND" | "LAYOUT_NOT_FOUND" | "PROCESSING_CONFIG_NOT_FOUND" | "VALIDATION_ERROR" | "INVALID_EMAIL" | "INVALID_PASSWORD" | "MISSING_REQUIRED_FIELD" | "INVALID_FIELD_VALUE" | "FILE_UPLOAD_ERROR" | "FILE_TOO_LARGE" | "INVALID_FILE_TYPE" | "FILE_PROCESSING_ERROR" | "UPLOAD_STORAGE_UNAVAILABLE" | "UPLOAD_QUEUE_UNAVAILABLE" | "EMAIL_ALREADY_EXISTS" | "FILTER_ALREADY_BOUND" | "DUPLICATE_RESOURCE" | "DASHBOARD_PACKAGE_GENERATION_CONFLICT" | "DASHBOARD_PACKAGE_QUERY_REQUIRED" | "DASHBOARD_CHART_LIMIT_EXCEEDED" | "DASHBOARD_FILTER_DIMENSION_UNAVAILABLE" | "PROCESSING_FAILED" | "PROCESSING_EMPTY_SELECTION" | "PROCESSING_IN_PROGRESS" | "INVALID_TRANSITION";
     /**
      * ErrorResponse
      * @description Standardized error response model following RFC 7807 Problem Details format.
@@ -2154,6 +2165,21 @@ export interface components {
      */
     FileExtensionEnum: "csv" | "csv.gz";
     /**
+     * FilterAvailability
+     * @description Whether a published filter control can be evaluated against stored rows.
+     *
+     * This is the readiness verdict, derived per request from published evidence
+     * (see ``services.effective_filters.filter_readiness``) and never stored:
+     *
+     * * ``ready`` -- the canonical field is addressable in the stored rows;
+     * * ``unavailable`` -- the rows exist but the field cannot be addressed yet,
+     *   so a filtered read would silently serve an empty chart;
+     * * ``no_data`` -- the dashboard has no stored rows at all, which is the
+     *   ordinary zero-row answer, not an unavailability.
+     * @enum {string}
+     */
+    FilterAvailability: "ready" | "unavailable" | "no_data";
+    /**
      * FilterConfig
      * @description Data filter configuration.
      * @example {
@@ -2175,6 +2201,19 @@ export interface components {
      * @enum {string}
      */
     FilterOperatorEnum: "==" | "!=" | ">" | "<" | ">=" | "<=";
+    /**
+     * FilterUnavailableReason
+     * @description Why a published control is ``unavailable``, discriminated for the client.
+     *
+     * ``dimension_absent`` -- the stored rows do not carry the canonical key:
+     * data published before the field became canonical. ``generation_mixed`` --
+     * the rows carry both the canonical key and the pre-cutover bound-name key,
+     * so a filtered read would serve only the post-cutover subset. Both have the
+     * same remedy (re-run processing) and the same client behaviour, so they are
+     * two values of one reason rather than two error codes.
+     * @enum {string}
+     */
+    FilterUnavailableReason: "dimension_absent" | "generation_mixed";
     /**
      * FilterValuesResponse
      * @description Model for filter values response.
@@ -5500,7 +5539,7 @@ export interface operations {
           "application/problem+json": components["schemas"]["ErrorResponse"];
         };
       };
-      /** @description Conflict - Resource state conflict (e.g., duplicate) */
+      /** @description Conflict - The current resource state conflicts with the request: a duplicate, a dashboard that must be read through the package query, or a declared filter dimension that the stored rows cannot address yet pending a rebuild */
       409: {
         content: {
           "application/problem+json": components["schemas"]["ErrorResponse"];
@@ -5666,7 +5705,7 @@ export interface operations {
           "application/json": components["schemas"]["DashboardPackageApplyResult"];
         };
       };
-      /** @description Conflict - Resource state conflict (e.g., duplicate) */
+      /** @description Conflict - The current resource state conflicts with the request: a duplicate, a dashboard that must be read through the package query, or a declared filter dimension that the stored rows cannot address yet pending a rebuild */
       409: {
         content: {
           "application/problem+json": components["schemas"]["ErrorResponse"];
@@ -6420,7 +6459,7 @@ export interface operations {
           "application/problem+json": components["schemas"]["ErrorResponse"];
         };
       };
-      /** @description Conflict - Resource state conflict (e.g., duplicate) */
+      /** @description Conflict - The current resource state conflicts with the request: a duplicate, a dashboard that must be read through the package query, or a declared filter dimension that the stored rows cannot address yet pending a rebuild */
       409: {
         content: {
           "application/problem+json": components["schemas"]["ErrorResponse"];
@@ -6772,7 +6811,7 @@ export interface operations {
           "application/problem+json": components["schemas"]["ErrorResponse"];
         };
       };
-      /** @description Conflict - Resource state conflict (e.g., duplicate) */
+      /** @description Conflict - The current resource state conflicts with the request: a duplicate, a dashboard that must be read through the package query, or a declared filter dimension that the stored rows cannot address yet pending a rebuild */
       409: {
         content: {
           "application/problem+json": components["schemas"]["ErrorResponse"];
@@ -6903,7 +6942,7 @@ export interface operations {
           "application/problem+json": components["schemas"]["ErrorResponse"];
         };
       };
-      /** @description Conflict - Resource state conflict (e.g., duplicate) */
+      /** @description Conflict - The current resource state conflicts with the request: a duplicate, a dashboard that must be read through the package query, or a declared filter dimension that the stored rows cannot address yet pending a rebuild */
       409: {
         content: {
           "application/problem+json": components["schemas"]["ErrorResponse"];
@@ -7024,7 +7063,7 @@ export interface operations {
           "application/problem+json": components["schemas"]["ErrorResponse"];
         };
       };
-      /** @description Conflict - Resource state conflict (e.g., duplicate) */
+      /** @description Conflict - The current resource state conflicts with the request: a duplicate, a dashboard that must be read through the package query, or a declared filter dimension that the stored rows cannot address yet pending a rebuild */
       409: {
         content: {
           "application/problem+json": components["schemas"]["ErrorResponse"];
@@ -7196,7 +7235,7 @@ export interface operations {
           "application/problem+json": components["schemas"]["ErrorResponse"];
         };
       };
-      /** @description Conflict - Resource state conflict (e.g., duplicate) */
+      /** @description Conflict - The current resource state conflicts with the request: a duplicate, a dashboard that must be read through the package query, or a declared filter dimension that the stored rows cannot address yet pending a rebuild */
       409: {
         content: {
           "application/problem+json": components["schemas"]["ErrorResponse"];
@@ -7317,7 +7356,7 @@ export interface operations {
           "application/problem+json": components["schemas"]["ErrorResponse"];
         };
       };
-      /** @description Conflict - Resource state conflict (e.g., duplicate) */
+      /** @description Conflict - The current resource state conflicts with the request: a duplicate, a dashboard that must be read through the package query, or a declared filter dimension that the stored rows cannot address yet pending a rebuild */
       409: {
         content: {
           "application/problem+json": components["schemas"]["ErrorResponse"];
