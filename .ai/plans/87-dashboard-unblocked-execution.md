@@ -145,7 +145,7 @@ Source: `.ai/tmp/design-perf204-admission.md` §2. Verdict: go-with-changes.
 | P6 | **`UPLOAD_QUEUE_UNAVAILABLE` is added** to `ErrorCode` and to **both** maps (`_ERROR_CODE_STATUS_MAP` → 503, `_ERROR_CODE_TITLE_MAP` → *"Upload queue unavailable"*), RFC 9457 type `…/errors/upload_queue_unavailable`, finite `Retry-After = max(1, min(permit_wait, queue.retry_after_seconds))` derived by the same script that decided, so header and deadline cannot disagree. `SERVICE_UNAVAILABLE` is rejected: it carries no retry promise. | Plan 11 step 4 names the code verbatim; plan 05 B09 reserved it: *"Merge coordination with plan 11 `PERF-204` (`UPLOAD_QUEUE_UNAVAILABLE`) on the same two maps"*. |
 | P7 | **One 503 declaration per route.** FastAPI `responses` is keyed by status, so `upload_file_endpoint` keeps its single 503 entry with a description naming both codes, and `finalize_batch`/`load_batch` gain one shared retryable-503 entry (verified absent today: only `upload_member` declares 503). A second `503:` key silently overwrites and is forbidden. | Landed `api/schemas/responses.py` (`error_503`, `error_503_storage_unavailable`) and the route decorators. |
 | P8 | **Only API intake is gated.** `IngestionBatchReconciler._deliver`/`_redeliver` → `revoke_and_redeliver`, `services/file_processing.py::enqueue_processing_job`, the worker, `await_confirmation` and `status`/`cancel`/`clear` call no gate; a test must prove each still works at a full queue. Plan 86's `files` list naming `enqueue_processing_job` as a U04 target is **stale**; it must stay unchanged. | Plan 11 step 4: *"Count only new intake at this gate. A retry of already-admitted work follows idempotent delivery/reconciliation."* |
-| P9 | **Depth is derived, not enumerated**, by the pure `admission_depth = max(1, floor(waiting_budget_seconds / delivery_deadline_seconds))` with `delivery_deadline_seconds = managed_batch.job_timeout_seconds`; the enforced envelope is `waiting + permits + at most 1 running job ≤ depth`, and the `+1` is stated, not hidden. New `QueueSettings` group: `queue.waiting_budget_seconds` (default 3600), `queue.permit_ttl_seconds` (default 60, must exceed the statement + lock + socket bounds), `queue.retry_after_seconds` (default 30, `ge=1`), each with `setting_field_metadata(...)`. Shipped default ⇒ depth 4. **TECHNICAL CHOICE** (plan silent on the numbers); the per-tier value stays the operator's. | Plan 11 step 4: *"Use the configured delivery deadlines, one active worker and supported waiting budget to choose per-tier depths."*; plan 86 B26 out_of_scope: deployment-specific depths are the operator's. |
+| P9 | **Depth is derived, not enumerated**, by the pure `admission_depth = max(1, floor(waiting_budget_seconds / delivery_deadline_seconds))` with `delivery_deadline_seconds = managed_batch.job_timeout_seconds`; the script refuses iff `waiting + permits >= depth`, so the admitted intake envelope is `waiting + permits <= depth`, and the one running job that has already been dequeued is not observable by the script — at most `depth + 1` units are admitted, and the `+1` is stated, not hidden. New `QueueSettings` group: `queue.waiting_budget_seconds` (default 3600), `queue.permit_ttl_seconds` (default 60, must exceed the statement + lock + socket bounds), `queue.retry_after_seconds` (default 30, `ge=1`), each with `setting_field_metadata(...)`. Shipped default ⇒ depth 4. **TECHNICAL CHOICE** (plan silent on the numbers); the per-tier value stays the operator's. | Plan 11 step 4: *"Use the configured delivery deadlines, one active worker and supported waiting budget to choose per-tier depths."*; plan 86 B26 out_of_scope: deployment-specific depths are the operator's. |
 | P10 | **Counters go into plan 10's exporter, never a second surface.** `queue_exporter` gains `mkobi_rq_queue_admission_permits` (`ZCOUNT now..+inf`), `mkobi_rq_queue_admission_limit` (derived depth) and `mkobi_rq_queue_admission_refusals_total`; `mkobi_rq_queue_depth` keeps its exact "jobs waiting" meaning; on a failed scrape the new series are **absent**, never zero; `/health/detailed` gains nothing. | Plan 11 step 4: *"Emit queue-depth, permit and refusal counters for [plan 10]."* Plan 10 owns OPS-025; audit §4.2: *"B26 must not introduce a second depth definition."* |
 | P11 | **Client definite-refusal class.** `classifyIngestionBatchError` gains a retryable kind keyed on status 503 **and** code `UPLOAD_QUEUE_UNAVAILABLE`; `isDefiniteRefusal` treats that answered, documented refusal as definitive for the write fence (additive class, never a blanket "5xx is definite"); the retained batch replays the same `finalize` identity or the same (`generation`, `warning_revision`) tuple, never a re-`create`/re-`PUT`. | Plan 11 step 4: *"Update upload clients to display the retryable state and retain staged managed members for retry."* |
 
@@ -1292,7 +1292,7 @@ is the signed set. What remains is technical risk and documented bounds.
 | 4 | **Cardinality growth from declaration-only fields.** Including a declared field in every chart's group-by multiplies rows per plotted point. | B18's per-chart allocation bounds the read and `rows_truncated` reports the truth; U05's acceptance records the observed effect as rollout evidence instead of silently accepting it. |
 | 5 | **Managed storage alias divergence.** `rebuild_options` uses `substr(date,1,4)` while `dashboard_query_repo` uses `extract(year, ...)`. | U05 changes neither and does not delegate; a parity test pins both vocabularies for the same control so a later delegation cannot silently change behaviour. |
 | 6 | **`rebuild_options` hard-fails** ("Imported option has no retained base") when a mapped field is not a dimension of any chart, while the projection publishes declaration-only fields. | Compatible only because the resolver is fenced out of managed dashboards (D3). Any future reuse of the resolver on the managed path re-opens it; U05's fence is explicit, not incidental. |
-| 7 | **Statement budget drift.** Readiness adds one statement on the filtered path and one more on the degraded path. | U06 adds an admission-side count beside B18's read pins (2 aggregate statements) and never widens them; a regression shows as a failed assertion, not as a re-baseline. |
+| 7 | **Statement budget drift.** Readiness adds one grouped vocabulary statement per request and one aggregate presence probe per vocabulary-silent field. | U06 adds an admission-side count beside B18's read pins (2 aggregate statements) and never widens them; a regression shows as a failed assertion, not as a re-baseline. |
 | 8 | **Readiness on a read path.** The negative branch scans the dashboard's rows, so a genuinely absent field makes every detail read pay that scan until a rebuild. | Accepted because the alternative (learn by failing a chart) contradicts plan 16; the normal path stays one indexed seek. Record it if a monitoring signal appears. |
 | 9 | **Admission envelope is `waiting + permits <= depth`**, plus one running job (the single worker's in-flight job leaves the list on dequeue), so the worst case is `depth + 1` units. | Stated in the deployment docs (corrected after validation); the derived depth does not reserve the running slot, so the bound is explicit. |
 | 10 | **Ungated recovery can transiently exceed the envelope** by one unit per recovering batch, and a mass recovery can overshoot. | Plan 11 mandates ungated recovery; the envelope is an intake bound, not a hard ceiling. `recovery_candidates_per_tick` is the only limiter. |
@@ -1332,7 +1332,7 @@ Evidence must include the command and its result, closing plan 86 §H.2 R1 for t
 | U06 | done | `93053129` | One readiness rule with two bounded probes; detail availability and aggregate 409 proven to agree; `DASHBOARD_FILTER_DIMENSION_UNAVAILABLE` (409, `dimension_absent`/`generation_mixed`) with statement budget added not widened; upload completion invalidates the detail; no migration/index; 209 backend and 138 frontend tests | 2026-12-08 |
 | U07 | done | `bf30eb9c` | Envelope `{v:2, cleared, values}`; derived seed (restored ∩ ready → defaults, `[]` is explicit clear); gated first request carries defaults with zero unfiltered requests; reset persists `cleared: true`; unavailable control disabled and contributes no key; numeric zero and empty string survive; 2174 frontend tests | 2026-12-08 |
 | U08 | done | `a2dff6ef` | DP-205 certified: one `render_dimension_scalar`, byte budget measured over its output, five spelling fixtures re-derived and the census doc's false `str()`/mirror claims corrected; long-tick lease test re-opened (not skipped, proven to fail against an inline sweep); 228 tests, migration-check clean | 2026-12-08 |
-| U09 | done | `08a9c73e`, `c41bec18` | Total order `(created_at, id)` for both dashboard list arms and `(started_at DESC, id DESC)` for the three log reads; duplicate-key paging walks each record exactly once and repeats identically, with a negative control proving the tiebreak is load-bearing; 103 + 188 tests; the second commit only normalises LF blobs | 2026-12-08 |
+| U09 | done | `08a9c73e`, `c41bec18` | Total order `(created_at, id)` for both dashboard list arms and `(started_at DESC, id DESC)` for the three log reads; duplicate-key paging walks each record exactly once and repeats identically, with a negative control proving the tiebreak is load-bearing; 103 + 188 tests. `08a9c73e` stored CRLF blobs for three files and `c41bec18` normalises them to LF — the combined diff is the block | 2026-12-08 |
 
 ### G.1 Cross-block findings
 
@@ -1343,11 +1343,39 @@ Evidence must include the command and its result, closing plan 86 §H.2 R1 for t
 | G3 | Readiness performed one vocabulary seek per submitted field, not the grouped check plan 16 asked for | final validation F2 | One grouped `filter_name IN (...)` statement per request plus a presence probe per silent field; pins prove one seek for two controls (`825ecfaa`) |
 | G4 | The test harness set the queue waiting budget with `setdefault`, so an ambient value could defeat isolation | final validation F3 | Assigned unconditionally (`957393ce`); dedicated admission fixtures still pin `3600 / 900 => 4` and the refusal boundaries |
 
-### G.2 Validator verdict
+### G.2 Collateral paths and behaviour-vs-test corrections
+
+Paths touched by a block but not declared in its §C.2 `files` list (all reviewed; none is unrelated):
+
+| Block | Collateral path | Why |
+| --- | --- | --- |
+| U03 | `frontend/src/features/dashboards/api/dashboardApi.ts`; `__tests__/DashboardView.test.tsx`, `__tests__/dashboardApi.queryKey.test.tsx`, `__tests__/filter-persistence.test.tsx`, `__tests__/filter-range-removal.test.tsx` | the hook signature and the fixtures that hand-built the old config-derived shape |
+| U04 | `tests/conftest.py` | test-tier waiting-budget isolation (see G4) |
+| U06 | `src/mkobi/interfaces/repository_interfaces.py`, `src/mkobi/api/schemas/responses.py` | the two probe protocols and the route's 409 declaration |
+| U07 | `frontend/src/shared/types/api.types.ts` | the typed filter-state/value union used by the sealed operand contract |
+
+Behaviour-vs-test corrections (AGENTS rule 2 — production authoritative, reason recorded):
+
+| Block | Correction | Reason |
+| --- | --- | --- |
+| U06 | detail-read pin moved 4 → 6 statements; `_assert_metadata_only` call replaced by per-statement shape checks | the projection now performs grouped vocabulary + presence probes; each statement is asserted by shape, and the exact total is narrower than a tolerance |
+| U05 | `extract_filter_values` expectations follow the effective-field contract (absent field yields no key) | the canonical field list is the contract; downstream output is unchanged |
+| U04 | two `broker_must_not_be_used` assertions removed | the admission gate legitimately opens the broker before acceptance; replaced by `enqueue_job`-must-not-run plus dedicated refusal tests |
+| U04 | test-tier queue waiting budget override | ambient shared-queue residue would otherwise refuse unrelated intake suites; the dedicated admission fixtures still pin the real depth |
+
+### G.3 Validator verdict
 
 **Validator verdict (initial):** PASS-WITH-FINDINGS at `0b78272a` — gates green (`check` passed; `test-all`
 4691 passed / 132 skipped / 1 deselected in 1622.71 s; `config-check` both modes clean). Findings: the
 deployment envelope sentence contradicted the enforced rule (F1), readiness ran one vocabulary seek per
 submitted field although plan 16 asked for grouped checks (F2), `tests/conftest.py` set the test-tier queue
-budget with `setdefault` (F3), and record-keeping gaps (F4/F5). F1-F3 are being remediated in dedicated
-commits; the record-keeping corrections are applied here. Final verdict recorded after re-validation.
+budget with `setdefault` (F3), and record-keeping gaps (F4/F5).
+
+**Remediation:** F2 → `825ecfaa` (one grouped vocabulary statement + presence probes only for silent fields,
+two discriminating pins); F3 → `957393ce` (unconditional assignment); F1 → `ff4ce6c3` (docs) and §F.1 risk 9
+here; record-keeping → §G.2 and the U09 row here.
+
+**Re-validation at `97680cf0`:** PASS-WITH-FINDINGS, `test-all` 4693 passed / 132 skipped / 1 deselected in
+1627.98 s (the +2 are the new pins), `check` and `config-check` clean. Residuals were documentation-only and
+are closed in this section: P9 restated to the enforced envelope, the probe-prose sites corrected, and the
+collateral paths/corrections recorded. **Batch verdict: PASS after remediation.**
