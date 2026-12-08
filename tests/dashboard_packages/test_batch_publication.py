@@ -160,6 +160,14 @@ async def test_synthetic_service_worker_two_members_publish_all_graphs_and_years
     assert years == ["2024", "2025"]
     assert state.published_revision == 1
     assert all("year" not in row.dims for row in rows)
+    # Managed option keys stay the package-owned name; the raw control field has
+    # no option row, so the standalone resolver's key cannot leak in.
+    maker, _, activated, _ = managed_case
+    async with maker() as db:
+        raw_field_values = await DashboardFilterValuesRepository().get_filter_values(
+            activated.dashboard_id, "year", db
+        )
+    assert raw_field_values == []
 
 
 async def test_overlap_load_reprepares_upserts_once_and_preserves_absent_keys(

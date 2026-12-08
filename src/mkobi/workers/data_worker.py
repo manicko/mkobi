@@ -32,7 +32,6 @@ from mkobi.core.task_queue import legacy_delivery_status, legacy_job_id
 from mkobi.db.advisory_lock import acquire_dashboard_rebuild_lock, is_lock_timeout_error
 from mkobi.db.models.graphs import Graph
 from mkobi.db.models.processing_logs import ProcessingLog
-from mkobi.db.models.filters import Filter, dashboard_filters
 from mkobi.db.session import get_session
 from mkobi.models.data import LoaderConfig, ProcessingConfig
 from mkobi.models.enums import (
@@ -1696,10 +1695,18 @@ async def _store_aggregates(
 
     The filter vocabulary (``dashboard_filter_values``) is cleared unconditionally
     and then rebuilt from one bounded DISTINCT read in BOTH write modes, so a
-    dashboard with no bound filters drops its stale options and identical stored
-    data publishes identical option membership (DP-206/DP-207). Aggregates, the
-    vocabulary and the caller's terminal ``COMPLETED`` share the caller's
-    transaction, so any failure rolls all three back together.
+    dashboard with no declared or bound filters drops its stale options and
+    identical stored data publishes identical option membership (DP-206/DP-207).
+    Aggregates, the vocabulary and the caller's terminal ``COMPLETED`` share the
+    caller's transaction, so any failure rolls all three back together.
+
+    The effective filter definitions are resolved **once**, inside this call and
+    therefore inside the caller's transaction, from the ``config`` the rebuild
+    guard already loaded plus one dashboard-scoped
+    ``get_bound_filter_definitions`` read. The resulting ordered, deduplicated
+    canonical field list drives the aggregation group-by and the option keys, so
+    the stored dimension, the option key and the read predicate name one string.
+    This function opens no transaction and commits nothing.
 
     APPEND additionally enforces a measure-key contract (DP-212): because an
     APPEND only upserts the rows for the incoming dimension keys, a chart whose
@@ -1741,20 +1748,17 @@ async def _store_aggregates(
     from mkobi.data.storage.manager import StorageManager
     from mkobi.models.enums import UploadMode
     from mkobi.models.graph import GraphRead
-    from mkobi.models.filters import FilterRead
     from mkobi.services.aggregation_service import (
         AggregationService,
         _resolve_metric_agg,
     )
+    from mkobi.db.repositories.dashboard_filter_repo import DashboardFilterRepository
     from mkobi.db.repositories.dashboard_filter_values_repo import DashboardFilterValuesRepository
-
-    from mkobi.services.managed_dashboard_guard import (
-        ManagedDashboardGuard, canonical_filter_fields, package_binding,
-    )
+    from mkobi.services.effective_filters import resolve_effective_filters
+    from mkobi.services.managed_dashboard_guard import ManagedDashboardGuard
 
     guard = ManagedDashboardGuard()
     dashboard = await guard.legacy_upload(dashboard_id, db_session)
-    fields = canonical_filter_fields(package_binding(dashboard.config), dashboard_id) if dashboard else {}
 
     # Helper to convert ORM Graph to GraphRead
     def _to_graph_read(g: Graph) -> GraphRead:
@@ -1767,16 +1771,6 @@ async def _store_aggregates(
             dimensions=g.dimensions or [],
             metrics=g.metrics or [],
             created_at=g.created_at,
-        )
-
-    # Helper to convert ORM Filter to FilterRead
-    def _to_filter_read(f: Filter) -> FilterRead:
-        return FilterRead(
-            id=f.id,
-            name=f.name,
-            type=f.type,
-            config=f.config or {},
-            created_at=f.created_at,
         )
 
     # Query graphs for the dashboard. db_session is the caller's session, which
@@ -1804,13 +1798,27 @@ async def _store_aggregates(
             detail=_empty_dashboard_detail(),
         )
 
-    # Query dashboard filters via join table
-    result = await db_session.execute(
-        select(Filter).join(dashboard_filters).where(
-            dashboard_filters.c.dashboard_id == dashboard_id
-        )
+    # Resolve the effective filter definitions ONCE, inside the caller's
+    # transaction: the declarations come from the ``config`` the rebuild guard
+    # already loaded (never a second dashboards.config read) and the bindings
+    # from one dashboard-scoped ``get_bound_filter_definitions`` query. The
+    # resulting ordered, deduplicated field list is what the aggregation groups
+    # by and what the option writer keys on, so the stored dimension, the option
+    # key and the read predicate name one canonical string. The resolver is pure
+    # and this function opens no transaction and commits nothing.
+    config_data = dashboard.config if dashboard is not None else None
+    declared_filters = (
+        config_data.get("filters") if isinstance(config_data, dict) else None
     )
-    filter_reads = [_to_filter_read(f) for f in result.scalars().all()]
+    bound_filters = await DashboardFilterRepository().get_bound_filter_definitions(
+        dashboard_id, db_session
+    )
+    effective_fields = [
+        definition.field
+        for definition in resolve_effective_filters(
+            declared_filters, bound_filters
+        ).definitions
+    ]
 
     # The producer (DataService._execute_upload) builds
     # dict(config_response.settings), so metric_agg sits at the top level of
@@ -1837,7 +1845,7 @@ async def _store_aggregates(
     # Use AggregationService for per-chart GROUP BY aggregation
     agg_service = AggregationService()
     records = await agg_service.aggregate_for_dashboard(
-        df, graph_reads, filter_reads, metric_agg=metric_agg, canonical_fields=fields
+        df, graph_reads, effective_fields, metric_agg=metric_agg
     )
 
     # Convert records to StorageManager format
@@ -1948,7 +1956,7 @@ async def _store_aggregates(
     # reusing a filter name later would expose those stale values. Clearing here
     # sits in the caller's transaction (the aggregate write above and the
     # terminal COMPLETED below), so a failure still rolls all three back together.
-    filter_names = [f.name for f in filter_reads]
+    filter_names = effective_fields
     filter_values_repo = DashboardFilterValuesRepository()
     await filter_values_repo.clear_dashboard_values(dashboard_id, db_session)
 
@@ -1959,13 +1967,14 @@ async def _store_aggregates(
         # APPEND upserted into them). There is deliberately no second source --
         # the previous OVERWRITE branch read the in-memory, unbounded ``records``
         # list -- so identical stored data publishes identical option membership
-        # in either mode (DP-207). The read only needs each filter dimension's
+        # in either mode (DP-207). The read only needs each filter field's
         # distinct values, so it stays bounded by ``max_filter_dim_values``
-        # instead of reading every aggregate row (DP-109). ``extract_filter_values``
-        # collates the per-(key, value) records back into sorted value sets.
+        # instead of reading every aggregate row (DP-109). The list is already
+        # the canonical, deduplicated field list, so it is read and keyed
+        # verbatim -- no name-to-field mapping is applied here.
         distinct_values = await manager.get_distinct_dim_values(
             dashboard_id,
-            [fields.get(name, name) for name in filter_names],
+            filter_names,
             limit=get_config().data.max_filter_dim_values,
         )
         distinct_records = [
@@ -1975,7 +1984,7 @@ async def _store_aggregates(
         ]
 
         filter_values = await agg_service.extract_filter_values(
-            distinct_records, filter_names, canonical_fields=fields
+            distinct_records, filter_names
         )
         for fname, fvalues in filter_values.items():
             if fvalues:

@@ -9,7 +9,6 @@ import polars as pl
 import pytest
 
 from mkobi.models.enums import AggregationFunctionEnum, ErrorCode
-from mkobi.models.filters import FilterRead
 from mkobi.services.aggregation_service import (
     _MAX_MISSING_CHART_NAMES,
     _MAX_MISSING_FIELD_NAMES_PER_GRAPH,
@@ -61,16 +60,6 @@ class TestAggregationService:
         obj.metrics = ["sales"] if metrics is None else metrics
         return obj
 
-    def _make_filter_read(self, name, filter_id=None):
-        """Create FilterRead model for testing."""
-        return FilterRead(
-            id=filter_id or uuid4(),
-            name=name,
-            type="select",
-            config={"field": name},
-            created_at=None,
-        )
-
     # --- aggregate_for_dashboard tests ---
 
     async def test_aggregate_for_dashboard_basic(
@@ -88,7 +77,7 @@ class TestAggregationService:
         results = await aggregation_service.aggregate_for_dashboard(
             df=sample_dataframe,
             graphs=[graph],
-            dashboard_filters=[],
+            filter_fields=[],
         )
 
         assert len(results) > 0
@@ -118,7 +107,7 @@ class TestAggregationService:
         results = await aggregation_service.aggregate_for_dashboard(
             df=sample_dataframe,
             graphs=[graph1, graph2],
-            dashboard_filters=[],
+            filter_fields=[],
         )
 
         # Should have results from both graphs
@@ -135,12 +124,10 @@ class TestAggregationService:
             dimensions=["category"],
             metrics=["sales"],
         )
-        dashboard_filter = self._make_filter_read(name="region")
-
         results = await aggregation_service.aggregate_for_dashboard(
             df=sample_dataframe,
             graphs=[graph],
-            dashboard_filters=[dashboard_filter],
+            filter_fields=["region"],
         )
 
         assert len(results) > 0
@@ -163,12 +150,11 @@ class TestAggregationService:
             dimensions=["region"],
             metrics=["sales"],
         )
-        dashboard_filter = self._make_filter_read(name="region")
 
         results = await aggregation_service.aggregate_for_dashboard(
             df=sample_dataframe,
             graphs=[graph],
-            dashboard_filters=[dashboard_filter],
+            filter_fields=["region"],
         )
 
         # Aggregation completes and yields exactly one row per distinct region.
@@ -194,12 +180,11 @@ class TestAggregationService:
             dimensions=["region", "category"],
             metrics=["sales"],
         )
-        dashboard_filter = self._make_filter_read(name="category")
 
         results = await aggregation_service.aggregate_for_dashboard(
             df=sample_dataframe,
             graphs=[graph],
-            dashboard_filters=[dashboard_filter],
+            filter_fields=["category"],
         )
 
         assert len(results) > 0
@@ -218,16 +203,44 @@ class TestAggregationService:
             dimensions=["category"],
             metrics=["sales"],
         )
-        dashboard_filter = self._make_filter_read(name="region")
 
         results = await aggregation_service.aggregate_for_dashboard(
             df=sample_dataframe,
             graphs=[graph],
-            dashboard_filters=[dashboard_filter],
+            filter_fields=["region"],
         )
 
         # No overlap: both distinct dims are kept in first-seen order, so the
         # de-duplication is a no-op for the common case (3 categories x 2 regions).
+        assert len(results) == 6
+        for r in results:
+            assert list(r["dims"].keys()) == ["category", "region"]
+
+    async def test_aggregate_for_dashboard_declaration_only_field_enters_group_by(
+        self, aggregation_service, sample_dataframe
+    ):
+        """A declared-but-unbound field enters every chart's group-by.
+
+        The field list is the resolver's effective set, not the bound-filter
+        list: a declaration with no binding still supplies a dimension, so its
+        key is stored even for a chart whose own axes exclude it. A field absent
+        from the frame adds nothing.
+        """
+        dashboard_id = uuid4()
+        graph = self._make_graph_read(
+            graph_id=uuid4(),
+            dashboard_id=dashboard_id,
+            dimensions=["category"],
+            metrics=["sales"],
+        )
+
+        results = await aggregation_service.aggregate_for_dashboard(
+            df=sample_dataframe,
+            graphs=[graph],
+            filter_fields=["region", "not_in_frame"],
+        )
+
+        # category x region, and the absent field is dropped rather than failing.
         assert len(results) == 6
         for r in results:
             assert list(r["dims"].keys()) == ["category", "region"]
@@ -256,7 +269,7 @@ class TestAggregationService:
             await aggregation_service.aggregate_for_dashboard(
                 df=sample_dataframe,
                 graphs=[graph],
-                dashboard_filters=[],
+                filter_fields=[],
             )
 
         assert exc_info.value.code == ErrorCode.PROCESSING_EMPTY_SELECTION
@@ -285,7 +298,7 @@ class TestAggregationService:
             await aggregation_service.aggregate_for_dashboard(
                 df=sample_dataframe,
                 graphs=[graph],
-                dashboard_filters=[],
+                filter_fields=[],
             )
 
         assert exc_info.value.code == ErrorCode.PROCESSING_EMPTY_SELECTION
@@ -309,12 +322,11 @@ class TestAggregationService:
             dimensions=[],
             metrics=["sales"],
         )
-        dashboard_filter = self._make_filter_read(name="category")
 
         results = await aggregation_service.aggregate_for_dashboard(
             df=sample_dataframe,
             graphs=[graph],
-            dashboard_filters=[dashboard_filter],
+            filter_fields=["category"],
         )
 
         # Grouped by the filter column: A, B, C in the sample frame.
@@ -337,7 +349,7 @@ class TestAggregationService:
         results = await aggregation_service.aggregate_for_dashboard(
             df=sample_dataframe,
             graphs=[graph],
-            dashboard_filters=[],
+            filter_fields=[],
         )
 
         for r in results:
@@ -366,14 +378,14 @@ class TestAggregationService:
         assert sorted(result["status"]) == ["active", "inactive"]
 
     async def test_extract_filter_values_empty_records(self, aggregation_service):
-        """Test extraction with empty records list."""
+        """No records means no observed field, so no key is produced."""
         result = await aggregation_service.extract_filter_values([], ["region"])
-        assert result == {"region": []}
+        assert result == {}
 
     async def test_extract_filter_values_missing_filter_in_dims(
         self, aggregation_service
     ):
-        """Test extraction when some filters not present in records."""
+        """A field absent from every record's dims yields no key, not ``[]``."""
         records = [
             {"dims": {"region": "North"}},
         ]
@@ -382,7 +394,7 @@ class TestAggregationService:
         result = await aggregation_service.extract_filter_values(records, filter_names)
 
         assert sorted(result["region"]) == ["North"]
-        assert result["missing_filter"] == []
+        assert "missing_filter" not in result
 
     async def test_extract_filter_values_no_dims_key(self, aggregation_service):
         """Test extraction handles records without dims key gracefully."""
@@ -429,7 +441,7 @@ class TestAggregationService:
         records = await aggregation_service.aggregate_for_dashboard(
             df=df,
             graphs=[graph],
-            dashboard_filters=[],
+            filter_fields=[],
             metric_agg="sum",
         )
 
@@ -455,7 +467,7 @@ class TestAggregationService:
         results = await aggregation_service.aggregate_for_dashboard(
             df=sample_dataframe,
             graphs=[graph],
-            dashboard_filters=[],
+            filter_fields=[],
             metric_agg="mean",
         )
 
@@ -479,7 +491,7 @@ class TestAggregationService:
         results = await aggregation_service.aggregate_for_dashboard(
             df=sample_dataframe,
             graphs=[graph],
-            dashboard_filters=[],
+            filter_fields=[],
             metric_agg="min",
         )
 
@@ -503,7 +515,7 @@ class TestAggregationService:
         results = await aggregation_service.aggregate_for_dashboard(
             df=sample_dataframe,
             graphs=[graph],
-            dashboard_filters=[],
+            filter_fields=[],
             metric_agg="max",
         )
 
@@ -527,7 +539,7 @@ class TestAggregationService:
         results = await aggregation_service.aggregate_for_dashboard(
             df=sample_dataframe,
             graphs=[graph],
-            dashboard_filters=[],
+            filter_fields=[],
             metric_agg="count",
         )
 
@@ -568,7 +580,7 @@ class TestAggregationService:
         results = await aggregation_service.aggregate_for_dashboard(
             df=sample_dataframe,
             graphs=[graph],
-            dashboard_filters=[],
+            filter_fields=[],
             metric_agg=metric_agg,
         )
 
@@ -602,7 +614,7 @@ class TestAggregationService:
             await aggregation_service.aggregate_for_dashboard(
                 df=sample_dataframe,
                 graphs=[graph],
-                dashboard_filters=[],
+                filter_fields=[],
                 metric_agg="unknown_func",
             )
 
@@ -623,7 +635,7 @@ class TestAggregationService:
         results = await aggregation_service.aggregate_for_dashboard(
             df=sample_dataframe,
             graphs=[graph],
-            dashboard_filters=[],
+            filter_fields=[],
             metric_agg="  MEAN  ",
         )
 
@@ -652,13 +664,13 @@ class TestAggregationService:
         enum_results = await aggregation_service.aggregate_for_dashboard(
             df=sample_dataframe,
             graphs=[graph],
-            dashboard_filters=[],
+            filter_fields=[],
             metric_agg=AggregationFunctionEnum.MEAN,
         )
         string_results = await aggregation_service.aggregate_for_dashboard(
             df=sample_dataframe,
             graphs=[graph],
-            dashboard_filters=[],
+            filter_fields=[],
             metric_agg="mean",
         )
 

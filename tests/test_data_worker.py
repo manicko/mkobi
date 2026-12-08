@@ -2501,7 +2501,7 @@ class TestStoreAggregates:
         mock_graph_result.scalars.return_value.all.return_value = [mock_graph]
 
         mock_filter_result = MagicMock()
-        mock_filter_result.scalars.return_value.all.return_value = [mock_filter]
+        mock_filter_result.all.return_value = [mock_filter]
 
         # For OVERWRITE mode, no get_aggregates call is needed
         mock_session.execute.side_effect = [mock_graph_result, mock_filter_result]
@@ -2612,7 +2612,7 @@ class TestStoreAggregates:
         mock_graph_result.scalars.return_value.all.return_value = [mock_graph]
 
         mock_filter_result = MagicMock()
-        mock_filter_result.scalars.return_value.all.return_value = [mock_filter]
+        mock_filter_result.all.return_value = [mock_filter]
 
         mock_session.execute.side_effect = [mock_graph_result, mock_filter_result] * 3
 
@@ -2729,7 +2729,7 @@ class TestStoreAggregates:
         mock_graph_result.scalars.return_value.all.return_value = [mock_graph]
 
         mock_filter_result = MagicMock()
-        mock_filter_result.scalars.return_value.all.return_value = [mock_filter]
+        mock_filter_result.all.return_value = [mock_filter]
 
         mock_session.execute.side_effect = [mock_graph_result, mock_filter_result] * 3
 
@@ -2806,7 +2806,7 @@ class TestStoreAggregates:
         mock_graph_result.scalars.return_value.all.return_value = [mock_graph]
 
         mock_filter_result = MagicMock()
-        mock_filter_result.scalars.return_value.all.return_value = [mock_filter]
+        mock_filter_result.all.return_value = [mock_filter]
 
         mock_session.execute.side_effect = [mock_graph_result, mock_filter_result] * 3
 
@@ -2905,7 +2905,7 @@ class TestConcurrentAppendUploads:
         mock_graph_result.scalars.return_value.all.return_value = [mock_graph]
 
         mock_filter_result = MagicMock()
-        mock_filter_result.scalars.return_value.all.return_value = [mock_filter]
+        mock_filter_result.all.return_value = [mock_filter]
 
         mock_session.execute.side_effect = ([mock_graph_result, mock_filter_result] * 3)[:6]
 
@@ -3014,7 +3014,7 @@ class TestConcurrentAppendUploads:
         mock_graph_result.scalars.return_value.all.return_value = [mock_graph]
 
         mock_filter_result = MagicMock()
-        mock_filter_result.scalars.return_value.all.return_value = [mock_filter]
+        mock_filter_result.all.return_value = [mock_filter]
 
         mock_session.execute.side_effect = [mock_graph_result, mock_filter_result] * 3
 
@@ -5088,7 +5088,7 @@ class TestStoreAggregatesCoercesPresentNoneMetricAgg:
         mock_graph_result.scalars.return_value.all.return_value = [mock_graph]
 
         mock_filter_result = MagicMock()
-        mock_filter_result.scalars.return_value.all.return_value = []
+        mock_filter_result.all.return_value = []
 
         # The vocabulary clear is unconditional now (DP-206/DP-207), so a
         # filter-less run issues one DELETE after the graph and filter reads.

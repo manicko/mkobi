@@ -27,7 +27,10 @@ from mkobi.models.dashboard import (
 )
 from mkobi.models.enums import DashboardPermission, FilterType, GraphType
 from mkobi.models.filters import FilterRead
-from mkobi.services.effective_filters import resolve_effective_filters
+from mkobi.services.effective_filters import (
+    canonical_filter_field,
+    resolve_effective_filters,
+)
 
 
 @pytest.fixture(autouse=True)
@@ -449,6 +452,52 @@ class TestEffectiveFilterResolution:
         assert result.conflicts == []
 
 
+class TestSubmittedKeyAlias:
+    """The D4 submitted-key alias: exact field, unambiguous name, else unchanged."""
+
+    def test_exact_field_is_unchanged(self) -> None:
+        """A key that already names an effective field passes through."""
+        assert canonical_filter_field("region", ["region"], []) == "region"
+
+    def test_unambiguous_bound_name_resolves_to_its_field(self) -> None:
+        """An old bound-name key maps to the one field its binding names."""
+        bound = _bound_filter("Region Control", field="region")
+
+        assert (
+            canonical_filter_field("Region Control", ["region"], [bound]) == "region"
+        )
+
+    def test_two_bindings_for_one_field_resolve(self) -> None:
+        """Two bindings under one name but the same field are not ambiguous."""
+        first = _bound_filter("Region Control", field="region")
+        second = _bound_filter("Region Control", field="region")
+
+        assert (
+            canonical_filter_field(
+                "Region Control", ["region"], [first, second]
+            )
+            == "region"
+        )
+
+    def test_ambiguous_bound_name_is_never_guessed(self) -> None:
+        """A name two bindings map to two different fields passes through."""
+        first = _bound_filter("Region Control", field="region")
+        second = _bound_filter("Region Control", field="area")
+
+        assert (
+            canonical_filter_field(
+                "Region Control", ["region", "area"], [first, second]
+            )
+            == "Region Control"
+        )
+
+    def test_unknown_key_passes_through(self) -> None:
+        """A key naming no field and no binding stays verbatim (permissive)."""
+        bound = _bound_filter("Region Control", field="region")
+
+        assert canonical_filter_field("unknown", ["region"], [bound]) == "unknown"
+
+
 class TestFilterValuesConsistency:
     """Tests for filter values consistency after upload in different modes."""
 
@@ -662,3 +711,126 @@ Electronics,West,150,37
                 second_tmp.unlink(missing_ok=True)
         finally:
             first_tmp.unlink(missing_ok=True)
+
+
+class TestCanonicalFieldRoundTrip:
+    """T-B27-1/T-B27-6: storage, options, wire key and predicate name one field.
+
+    A bound filter whose ``name`` differs from its ``config.field`` must publish
+    the field end to end: the stored ``dims`` key, the
+    ``dashboard_filter_values.filter_name`` option key, the
+    ``GET /filter-values?filter_name=<field>`` answer, the aggregate request key
+    and the repository predicate. The filter-only field is deliberately absent
+    from the chart's own axes so the grouping rule is exercised too.
+    """
+
+    async def test_bound_name_differs_from_field_round_trips(
+        self, authenticated_client: AsyncClient, async_db_session
+    ) -> None:
+        import json
+
+        import polars as pl
+        from sqlalchemy import select
+
+        from mkobi.db.models.aggregated_data import AggregatedData
+        from mkobi.db.repositories.graph_repo import GraphRepository
+        from mkobi.workers.data_worker import _store_aggregates
+
+        suffix = uuid4().hex[:8]
+        control_name = f"Region Control {suffix}"
+        dashboard = await DashboardRepository().create(
+            db=async_db_session,
+            name=f"canonical_round_trip_{suffix}",
+            description="canonical field round trip",
+        )
+        await GraphRepository().create(
+            db=async_db_session,
+            dashboard_id=dashboard.id,
+            name=f"canonical_graph_{suffix}",
+            type=GraphType.TABLE,
+            config={"x": "category"},
+            dimensions=["category"],
+            metrics=["sales"],
+        )
+        region_filter = await FilterRepository().create(
+            db=async_db_session,
+            name=control_name,
+            type=FilterType.SELECT,
+            config={"field": "region"},
+        )
+        await DashboardFilterRepository().bind_filter(
+            dashboard_id=dashboard.id,
+            filter_id=region_filter.id,
+            db=async_db_session,
+        )
+        await async_db_session.commit()
+
+        # ``region`` is a filter-only field: it is not on the chart's axes.
+        await _store_aggregates(
+            df=pl.DataFrame(
+                {
+                    "category": ["A", "A", "B"],
+                    "region": ["North", "South", "North"],
+                    "sales": [10, 20, 30],
+                }
+            ),
+            dashboard_id=dashboard.id,
+            task_id=str(uuid4()),
+            mode="overwrite",
+            db_session=async_db_session,
+        )
+        await async_db_session.commit()
+
+        stored = (
+            await async_db_session.execute(
+                select(AggregatedData.dims).where(
+                    AggregatedData.dashboard_id == dashboard.id
+                )
+            )
+        ).scalars().all()
+        assert stored, "the upload must store rows"
+        assert all("region" in dims for dims in stored), (
+            "a filter-only field must enter every chart's group-by"
+        )
+        assert all(control_name not in dims for dims in stored), (
+            "the bound filter's display name is never a storage key"
+        )
+
+        repo = DashboardFilterValuesRepository()
+        assert await repo.get_filter_values(
+            dashboard.id, "region", async_db_session
+        ) == ["North", "South"]
+        assert await repo.get_filter_values(
+            dashboard.id, control_name, async_db_session
+        ) == []
+
+        options = await authenticated_client.get(
+            f"/dashboards/{dashboard.id}/filter-values",
+            params={"filter_name": "region"},
+        )
+        assert options.status_code == status.HTTP_200_OK
+        assert set(options.json()["values"]) == {"North", "South"}
+
+        # The canonical field is accepted as an aggregate request key.
+        by_field = await authenticated_client.get(
+            "/data/aggregated",
+            params={
+                "dashboard_id": str(dashboard.id),
+                "filters": json.dumps({"region": "North"}),
+            },
+        )
+        assert by_field.status_code == status.HTTP_200_OK
+        by_field_graphs = by_field.json()["graphs"]
+        assert by_field_graphs[0]["returned_rows"] == 2
+        assert "region" in by_field_graphs[0]["dimensions"]
+
+        # The old bound-name key resolves through the D4 alias to the same field.
+        by_name = await authenticated_client.get(
+            "/data/aggregated",
+            params={
+                "dashboard_id": str(dashboard.id),
+                "filters": json.dumps({control_name: "North"}),
+            },
+        )
+        assert by_name.status_code == status.HTTP_200_OK
+        assert by_name.json()["graphs"][0]["returned_rows"] == 2

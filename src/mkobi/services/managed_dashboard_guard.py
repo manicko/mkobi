@@ -106,17 +106,6 @@ async def read_dashboard_config(
     return config
 
 
-def canonical_filter_fields(binding: DashboardPackageBinding | None, dashboard_id: UUID) -> dict[str, str]:
-    """Resolve only mapped names; legacy config.field has no global new interpretation."""
-    if binding is None:
-        return {}
-    return {
-        owned_name(dashboard_id, item.id): item.field
-        for item in binding.snapshot.filters
-        if item.id in binding.runtime_ids.filters and item.field is not None
-    }
-
-
 class ManagedDashboardGuard:
     """Share the rebuild lock through the caller's eventual commit or rollback."""
 

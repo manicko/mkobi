@@ -14,6 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from mkobi.config import get_config
 from mkobi.core.logging_config import get_logger
 from mkobi.core.permissions import check_dashboard_access, DashboardPermissionError
+from mkobi.db.repositories.dashboard_filter_repo import DashboardFilterRepository
 from mkobi.interfaces.repository_interfaces import (
     IAggregatedDataRepository,
     IDashboardRepository,
@@ -27,6 +28,11 @@ from mkobi.interfaces.service_interfaces import (
 )
 from mkobi.models.data import ProcessingResultData, ProcessingResult, ProcessingStatusResponse, UploadResponse
 from mkobi.models.enums import DashboardPermission, ErrorCode, FilterType, ProcessingStatus, UploadMode
+from mkobi.models.filters import FilterRead
+from mkobi.services.effective_filters import (
+    canonical_filter_field,
+    resolve_effective_filters,
+)
 from mkobi.services.managed_dashboard_guard import (
     ManagedDashboardGuard,
     package_binding,
@@ -493,11 +499,17 @@ class DataService(IDataService):
         filters: dict[str, Any] | None,
         db: AsyncSession,
     ) -> dict[str, Any] | None:
-        """Refuse a submitted filter value the declared type cannot evaluate.
+        """Canonicalise submitted filter keys, then refuse an unevaluable value.
 
         This is the **admissibility** rule, as distinct from the transport
         *shape* rule enforced by ``AggregatedFiltersRequest``. Per submitted key:
 
+        0. the key is canonicalised first (D4): an exact declared field is used
+           as-is, else a bound filter's ``name`` that maps to exactly one field
+           is rewritten to that field, else the key passes through unchanged.
+           The bound-filter read is issued **only** when a key is unresolved
+           after the exact match, so an unfiltered or fully declared request
+           pays nothing. Keys are never passed through the value renderer.
         1. dashboard unreadable, or its stored ``config["filters"]`` absent /
            empty / not a list -> **permissive**.
         2. key not declared among the stored filter elements' ``field`` ->
@@ -508,6 +520,10 @@ class DataService(IDataService):
         4. declared type is not ``FilterType.MULTISELECT`` and the value is a
            ``list`` -> refuse **by name**.
         5. otherwise -> permit.
+
+        The canonical key is written back into ``filters`` so the repository
+        predicate reads the same field the rows were published under, which is
+        what makes an unambiguous bound-name key keep working.
 
         Refusal raises ``AppException`` with the existing
         ``ErrorCode.VALIDATION_ERROR`` (422, already RFC 7807) and ``details``
@@ -529,28 +545,58 @@ class DataService(IDataService):
         """
         config = await self.dashboard_config(dashboard_id, db)
         declared = _declared_filter_types(config)
-        if not declared or not filters:
+        if not filters:
             return config
+
+        bound_filters: list[FilterRead] = []
+        if any(key not in declared for key in filters):
+            # The bound read is conditional (D4): only an unresolved submitted
+            # key needs the binding set, because the resolver's canonical field
+            # is what an old bound-name key must be rewritten to.
+            bound_filters = (
+                await DashboardFilterRepository().get_bound_filter_definitions(
+                    dashboard_id, db
+                )
+            )
+            stored = config.get("filters") if isinstance(config, dict) else None
+            effective_fields = [
+                definition.field
+                for definition in resolve_effective_filters(
+                    stored if isinstance(stored, list) else None, bound_filters
+                ).definitions
+            ]
+        else:
+            effective_fields = list(declared)
+
+        canonical_filters: dict[str, Any] = {}
         for key, value in filters.items():
-            declared_type = declared.get(key)
-            if declared_type is None:
-                continue
-            if declared_type == FilterType.RANGE.value:
-                self._refuse_filter_value(
-                    key,
-                    declared_type,
-                    "the 'range' filter type has been removed and no range "
-                    "definition exists",
-                )
-            if declared_type != FilterType.MULTISELECT.value and isinstance(
-                value, list
-            ):
-                self._refuse_filter_value(
-                    key,
-                    declared_type,
-                    "a list value is only valid for a filter declared "
-                    "'multiselect'",
-                )
+            field = canonical_filter_field(key, effective_fields, bound_filters)
+            declared_type = declared.get(field)
+            if declared_type is not None:
+                if declared_type == FilterType.RANGE.value:
+                    self._refuse_filter_value(
+                        field,
+                        declared_type,
+                        "the 'range' filter type has been removed and no range "
+                        "definition exists",
+                    )
+                if declared_type != FilterType.MULTISELECT.value and isinstance(
+                    value, list
+                ):
+                    self._refuse_filter_value(
+                        field,
+                        declared_type,
+                        "a list value is only valid for a filter declared "
+                        "'multiselect'",
+                    )
+            # Keep the first value seen for a canonical field, so submitting an
+            # old bound name and its field together never overwrites one with the
+            # other.
+            canonical_filters.setdefault(field, value)
+
+        if canonical_filters != filters:
+            filters.clear()
+            filters.update(canonical_filters)
         return config
 
     @staticmethod

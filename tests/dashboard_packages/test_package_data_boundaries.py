@@ -14,16 +14,12 @@ from mkobi.api.routes.filter_values import router as options_router
 from mkobi.db.models.aggregated_data import AggregatedData
 from mkobi.db.models.dashboard import Dashboard
 from mkobi.db.models.filters import Filter
-from mkobi.db.models.graphs import Graph
 from mkobi.db.models.processing_logs import ProcessingLog
 from mkobi.db.repositories.dashboard_filter_values_repo import DashboardFilterValuesRepository
 from mkobi.models.enums import ErrorCode, ProcessingStatus
-from mkobi.models.filters import FilterRead
-from mkobi.models.graph import GraphRead
-from mkobi.services.aggregation_service import AggregationService
 from mkobi.services.data_service import DataService
 from mkobi.services.filter_values_service import FilterValuesService
-from mkobi.services.managed_dashboard_guard import canonical_filter_fields
+from mkobi.services.managed_dashboard_guard import owned_name
 from mkobi.utils.exceptions import AppException, add_exception_handlers
 from mkobi.workers.data_worker import _process_csv_file_async, _store_aggregates
 from tests.dashboard_packages import test_package_lifecycle as lifecycle
@@ -32,27 +28,36 @@ activate = lifecycle.activate
 package_env = lifecycle.package_env
 
 
-async def test_namespaced_grouping_and_option_extraction(package_env):
-    maker, _, service = package_env
+async def test_managed_identity_is_unchanged_and_legacy_upload_refused(package_env):
+    """The package control identity is untouched and the legacy path still refuses.
+
+    A materialized package ``Filter`` row keeps ``name = pkg.<dashboard>.<control
+    id>`` and ``config.field = control.field``; the standalone resolver is fenced
+    out of it (its ``field`` would be the raw control field, while the stored
+    dimension is the managed alias). The legacy upload path for the same
+    package-bound dashboard still raises ``PERMISSION_DENIED`` (403).
+    """
+    maker, _, _ = package_env
     result = await activate(package_env)
-    fields = canonical_filter_fields(result.binding, result.dashboard_id)
-    name, column = next(iter(fields.items()))
+    filter_ids = result.binding.runtime_ids.filters
     async with maker() as db:
-        stored = await db.get(Filter, next(iter(result.binding.runtime_ids.filters.values())))
-        filter_model = FilterRead.model_validate(stored)
-        graph = await db.get(Graph, next(iter(result.binding.runtime_ids.graphs.values())))
-        graph_model = GraphRead.model_validate(graph).model_copy(update={"dimensions": ["other"], "metrics": ["value"]})
-        records = await AggregationService().aggregate_for_dashboard(
-            pl.DataFrame({"other": ["x", "x"], column: ["a", "b"], "value": [1, 2]}),
-            [graph_model], [filter_model], canonical_fields=fields)
-        assert len(records) == 2
-        values = await AggregationService().extract_filter_values(records, [name], canonical_fields=fields)
-        assert values == {name: ["a", "b"]}
-        assert name not in records[0]["dims"]
-        legacy = filter_model.model_copy(update={"name": column})
-        legacy_records = await AggregationService().aggregate_for_dashboard(
-            pl.DataFrame({"other": ["x", "x"], column: ["a", "b"], "value": [1, 2]}), [graph_model], [legacy])
-        assert sorted(legacy_records, key=lambda row: row["dims"][column]) == sorted(records, key=lambda row: row["dims"][column])
+        for control in result.binding.snapshot.filters:
+            if control.id not in filter_ids:
+                continue
+            stored = await db.get(Filter, filter_ids[control.id])
+            assert stored is not None
+            assert stored.name == owned_name(result.dashboard_id, control.id)
+            assert (stored.config or {}).get("field") == control.field
+
+        with pytest.raises(AppException) as error:
+            await _store_aggregates(
+                pl.DataFrame({"category": ["a"], "value": [1]}),
+                result.dashboard_id,
+                str(uuid4()),
+                db,
+                mode="overwrite",
+            )
+        assert error.value.code == ErrorCode.PERMISSION_DENIED
 
 
 @pytest.mark.parametrize("read", ["aggregates", "bounded", "page", "count", "metrics", "dimensions", "validate", "options"])

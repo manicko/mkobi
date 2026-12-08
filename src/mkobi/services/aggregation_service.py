@@ -13,7 +13,6 @@ import polars as pl
 from mkobi.data.processing.aggregate_transforms import AGG_FUNC_MAP
 from mkobi.models.enums import AggregationFunctionEnum, ErrorCode
 from mkobi.models.graph import GraphRead
-from mkobi.models.filters import FilterRead
 from mkobi.utils.exceptions import AppException
 
 logger = logging.getLogger(__name__)
@@ -157,21 +156,21 @@ class AggregationService:
         self,
         df: pl.DataFrame,
         graphs: list[GraphRead],
-        dashboard_filters: list[FilterRead],
+        filter_fields: list[str],
         metric_agg: AggregationFunctionEnum | str = "sum",
-        canonical_fields: dict[str, str] | None = None,
     ) -> list[dict[str, Any]]:
         """Aggregate data for each graph in dashboard.
 
         Args:
             df: Polars DataFrame with source data (post-transform frame).
             graphs: List of GraphRead models for the dashboard.
-            dashboard_filters: List of FilterRead models for the dashboard.
+            filter_fields: The ordered, deduplicated effective filter fields the
+                resolver publishes for this dashboard. A field present in the
+                frame enters every chart's group-by, so a declaration-only field
+                is stored even on a chart whose own axes exclude it. A field
+                absent from the frame adds nothing.
             metric_agg: Aggregation function as an AggregationFunctionEnum
                 member or its string value (default: "sum").
-            canonical_fields: Optional canonical filter name -> frame column map.
-                Applied only to dashboard filter names when they supply the
-                effective grouping; graph dimensions are never alias-mapped.
 
         Returns:
             List of dicts with {dashboard_id, graph_id, dims: {native types}, metrics: {}}.
@@ -184,10 +183,9 @@ class AggregationService:
         """
         agg_enum = _resolve_metric_agg(metric_agg)
         agg_name = agg_enum.value
-        field_names = canonical_fields or {}
-        dashboard_filter_dim_names = [
-            field_names.get(f.name, f.name) for f in dashboard_filters
-        ]
+        # The resolver publishes an ordered, deduplicated field list; de-duplicate
+        # once more so a repeated field can never repeat a Polars group key.
+        filter_dim_fields = list(dict.fromkeys(filter_fields))
 
         # Preflight: every declared graph dimension and metric must exist in the
         # post-transform frame before any intersection. A declared field that is
@@ -196,9 +194,8 @@ class AggregationService:
         # affected graph and the fields it is missing, BEFORE either write table
         # is cleared. An empty declared dimension list and an empty declared
         # metric list are both valid for validation and never raise. Dashboard
-        # filter names are resolved only for the effective grouping below and
-        # introduce no failure class here; graph dimensions are never
-        # alias-mapped.
+        # filter fields join the effective grouping below and introduce no
+        # failure class here; graph dimensions are never alias-mapped.
         frame_columns = set(df.columns)
         missing_by_graph: list[tuple[str, list[str]]] = []
         for graph in graphs:
@@ -215,14 +212,15 @@ class AggregationService:
         results: list[dict[str, Any]] = []
 
         for graph in graphs:
-            # Collect columns for GROUP BY from graph dimensions and dashboard
-            # filters. De-duplicate in first-seen order so a filter named like a
-            # graph dimension does not repeat the key (Polars DuplicateError);
-            # graph dimensions stay ahead of filter-only names.
+            # Collect columns for GROUP BY from graph dimensions and the
+            # dashboard's effective filter fields. De-duplicate in first-seen
+            # order so a filter field named like a graph dimension does not
+            # repeat the key (Polars DuplicateError); graph dimensions stay
+            # ahead of filter-only fields.
             groupby_cols = list(
                 dict.fromkeys(
                     d
-                    for d in (graph.dimensions + dashboard_filter_dim_names)
+                    for d in (graph.dimensions + filter_dim_fields)
                     if d in frame_columns
                 )
             )
@@ -287,14 +285,21 @@ class AggregationService:
     async def extract_filter_values(
         self,
         aggregated_records: list[dict[str, Any]],
-        dashboard_filter_names: list[str],
-        canonical_fields: dict[str, str] | None = None,
+        filter_fields: list[str],
     ) -> dict[str, list[str | int | float | bool]]:
-        """Extract distinct values for each filter dimension from aggregated records.
+        """Extract distinct values for each effective filter field.
+
+        The result is keyed by the **canonical field** and reads ``dims[field]``,
+        so the vocabulary a caller persists shares the key the rows were written
+        under. A field absent from every record yields **no key** -- never an
+        empty list -- because the caller writes one option set per present field
+        and an absent field has nothing to publish. A field that is present but
+        carries only a ``None`` value yields an empty list: the dimension exists
+        and every stored value is the JSON ``null`` identity.
 
         A ``None`` dimension value (a stored JSON ``null``, read back as Python
-        ``None``) is **skipped**: it is not a meaningful filter value, and
-        including it would raise ``TypeError`` in the ``sorted()`` below
+        ``None``) is **skipped** as a value: it is not a meaningful filter value,
+        and including it would raise ``TypeError`` in the ``sorted()`` below
         (comparing ``None`` to ``str``) and would otherwise persist the literal
         string ``"None"`` at the worker's ``str()`` step (DP-103). The null
         value is simply absent from the returned list; the declared
@@ -302,35 +307,33 @@ class AggregationService:
 
         Args:
             aggregated_records: List of aggregated data records.
-            dashboard_filter_names: List of filter dimension names.
+            filter_fields: The ordered effective filter fields.
 
         Returns:
-            Dict with {filter_name: [sorted unique values preserving native types]},
-            excluding null values.
+            Dict with {field: [sorted unique values preserving native types]},
+            excluding null values and absent fields.
         """
-        field_names = canonical_fields or {}
-        # Initialize sets for each filter name
-        value_sets: dict[str, set[Any]] = {
-            name: set() for name in dashboard_filter_names
-        }
-
-        # Collect values from each record's dims. A JSON-null dimension (Python
+        value_sets: dict[str, set[Any]] = {}
+        # Collect values from each record's dims. A field absent from ``dims``
+        # never creates a key; a field present with only null values creates an
+        # empty set (and therefore an empty list). A JSON-null dimension (Python
         # None) is skipped so it never reaches sorted() (mixing None and str
         # raises TypeError) and never becomes the string "None".
         for record in aggregated_records:
             dims = record.get("dims", {})
-            for filter_name in dashboard_filter_names:
-                column = field_names.get(filter_name, filter_name)
-                if column in dims:
-                    value = dims[column]
-                    if value is not None:
-                        value_sets[filter_name].add(value)
+            for field in filter_fields:
+                if field not in dims:
+                    continue
+                values = value_sets.setdefault(field, set())
+                value = dims[field]
+                if value is not None:
+                    values.add(value)
 
         # Return sorted lists with native types preserved
         # Empty string ("") needs special handling for sorting
         return {
-            name: sorted(list(values), key=lambda v: (isinstance(v, str), v))
-            for name, values in value_sets.items()
+            field: sorted(list(values), key=lambda v: (isinstance(v, str), v))
+            for field, values in value_sets.items()
         }
 
     def _apply_chart_sorting(

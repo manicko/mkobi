@@ -29,6 +29,10 @@ Resolution contract (deterministic, total):
   legacy JSONB.
 * Ordering is declaration order, then binding-only fields by ``(name, id)``;
   conflicts by field. No ``hash()`` and no set iteration.
+* A submitted request key is resolved by the same canonical-field rule
+  (:func:`canonical_filter_field`): an exact effective field first, then a
+  bound name that maps to exactly one field, else the key unchanged. The key is
+  never trimmed, case-folded or passed through the value renderer.
 """
 
 from __future__ import annotations
@@ -112,6 +116,55 @@ def resolve_effective_filters(
 
     conflicts.sort(key=lambda conflict: (conflict.field, conflict.reason))
     return EffectiveFilters(definitions=definitions, conflicts=conflicts)
+
+
+def canonical_filter_field(
+    key: str,
+    effective_fields: Sequence[str],
+    bound_filters: Sequence[FilterRead],
+) -> str:
+    """Resolve one submitted filter key to its canonical field.
+
+    This is the submitted-key alias (D4): the read-side counterpart of the
+    canonical field :func:`resolve_effective_filters` publishes for storage,
+    options and the repository predicate. The rule is deterministic and total:
+
+    * an exact match against an effective field is returned unchanged;
+    * otherwise a bound filter's ``name`` that maps to **exactly one** effective
+      field resolves to that field, so an old bound-name request key keeps
+      working;
+    * every other key -- unknown, or a name two bindings map to two different
+      fields -- passes through unchanged, preserving the permissive
+      admissibility contract.
+
+    The caller issues the bound-filter read only when a submitted key is
+    unresolved after the exact match, so an unfiltered or fully declared
+    request pays nothing. Keys are compared verbatim: no trimming, no case
+    folding, and a key is never passed through the value renderer.
+
+    Args:
+        key: One submitted aggregate-request filter key.
+        effective_fields: The ordered fields published by
+            :func:`resolve_effective_filters` (or the declared fields when no
+            bound read was needed).
+        bound_filters: The dashboard's bound filters, or an empty sequence when
+            the read was not issued.
+
+    Returns:
+        The canonical field to key the predicate on.
+    """
+    if key in effective_fields:
+        return key
+    candidates: list[str] = []
+    for bound in bound_filters:
+        if bound.name != key:
+            continue
+        field = _canonical_field(bound)
+        if field and field not in candidates:
+            candidates.append(field)
+    if len(candidates) == 1:
+        return candidates[0]
+    return key
 
 
 # ---------------------------------------------------------------------------
