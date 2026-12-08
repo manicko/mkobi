@@ -67,6 +67,10 @@ files:
     targets:
       - type: function
         name: useManagedV2DashboardControls
+  - path: frontend/src/features/dashboards/model/__tests__/managedV2DraftState.test.tsx
+    targets:
+      - type: suite
+        name: managed V2 draft state invariants
   - path: docs/07-frontend/pages.md
 changes:
   - >-
@@ -108,5 +112,76 @@ acceptance_evidence:
 out_of_scope:
   - Task 301 owns panel order. Task 216 verifies task 215's general rollout. Task 288 owns session-cache behavior.
 tests_to_run:
-  - '.\Makefile.ps1 fe-test-fast ManagedDashboardView.test.tsx ManagedDashboardFilters.test.tsx'
+  - '.\Makefile.ps1 fe-test-fast ManagedDashboardView.test.tsx ManagedDashboardFilters.test.tsx managedV2DraftState.test.tsx'
+  - '.\Makefile.ps1 fe-lint'
+  - '.\Makefile.ps1 test-select "tests/dashboard_packages/test_dashboard_query_calculations.py::test_g11_profile_year_selects_the_calendar_window" -q'
   - 'npm --prefix frontend run build'
+amendments:
+  - date: '2026-12-08'
+    attributed: 'Tech lead; .ai/tmp/audit-306.md (§4.1-§4.4, §6, D1-D9); .ai/research/312-theiss-profile-year-request-lifecycle.md §4.6-§4.7'
+    supersedes: >-
+      Authoritative over `acceptance_criteria`, `acceptance_evidence`,
+      `changes`, `files` and the `unblocked.handoff` note wherever they leave a
+      behavioural edge open, demand a browser check, or state one of the four
+      pins as if it lived in the named suite.
+    restore_pending: >-
+      A year commit while `restorePending` must be rejected, not promoted. During
+      restore the applied audience is empty, the commit dispatches nothing, and
+      `settleRestore` promotes the whole draft, so a commit in that window would
+      let dirty main-filter edits reach `applied` without Apply. Pin it: a year
+      click during restore writes no record, issues no request, and the restore
+      still settles.
+    deselect: >-
+      The "reject a value equal to the applied year" guard must reject only a
+      non-null value that equals the applied year. `null` is a legal transition
+      today (`transitionManagedV2Selection` accepts `value === null`), and the
+      `SegmentedControl` emits `onChange(null)` when the pressed year is clicked;
+      commit `null` as "no explicit year", leaving the structure key without
+      `profile_year` so the server resolves the default. Add the test for it.
+    record_guard: >-
+      Write the saved record from the commit only when `applied.audience` is set
+      (or when the commit actually changes a request key); never overwrite a valid
+      record with a null audience before the first Apply. Also decide and state the
+      applied-year prune's record behaviour: when `applyValidity` clears the
+      applied year, either rewrite the record in the same prune or record the
+      one-reload-cycle lag as accepted.
+    construction: >-
+      The criterion is stated as "`applied`, never `draft`": with a dirty draft
+      main filter and a year click, the structure body carries `applied`'s
+      category ids and the draft keeps the dirty value. Make it an explicit
+      assertion rather than prose.
+    acceptance_restated:
+      - >-
+        AC1 is replaced by: at most one structure read per newly requested year
+        key and never a market read; a revisited, already accepted year key is
+        not refetched. The structure body carries `profile_year` and the applied
+        `date_interval`, with the fixture modelling the server's intersection so
+        "year applied" is distinguishable from "interval intersected"; the
+        server's `profile_year` intersected with the applied interval is already
+        shipped and covered by
+        `tests/dashboard_packages/test_dashboard_query_calculations.py`.
+      - >-
+        AC2 is replaced by: after an immediate year commit, a later main-scope
+        Apply carries the committed year; the whole-draft retained-year rule
+        stays a regression, not new work.
+      - >-
+        AC4 is replaced by: request-count and request-scope assertions only. Drop
+        the browser check; task 315 owns the live observation.
+      - >-
+        Added criteria: the commit's copy-from-`applied` invariant, the restore
+        rejection, the `null` deselect, and the record write/no-write rules above.
+    pins_and_home: >-
+      All four pins live in `ManagedDashboardView.test.tsx`, but P1 is in the
+      `V2 request and authority integration` suite and P2 in the
+      `managed read admission (task 182)` suite, not the
+      `staged filters and options-first restore` suite the card names. `files:`
+      now also lists `model/__tests__/managedV2DraftState.test.tsx` for the three
+      model-level invariants (commit copies `applied`, the year leaves the dirty
+      diff, the record is written exactly once), because `makeV2Response` cannot
+      express the interval intersection; upgrade that fixture to derive
+      `date_start`/`date_end` as `_resolve_v2_structure_scope` does.
+    gates: >-
+      `tests_to_run` adds `.\Makefile.ps1 fe-lint`, the model-level suite to the
+      `fe-test-fast` selection, and the recorded container re-run of the G11
+      profile-year test as evidence for the intersection claim; no Python change
+      belongs to this task.

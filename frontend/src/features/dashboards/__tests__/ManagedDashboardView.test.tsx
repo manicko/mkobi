@@ -199,8 +199,24 @@ function makeV2Response(request: DashboardPackageQueryRequest, dashboard: Dashbo
     generation: buildManagedGeneration(dashboard.id, binding, dashboard.config.package_data_state),
     charts: (request.chart_ids ?? []).map((id) => {
       const original = response.charts[0]
-      return id === 'annual' ? original : {
-        ...original, chart_id: id, scope: { ...original.scope, profile_year: year ?? 2026 },
+      if (id === 'annual') return original
+      // Model the server's structure-year intersection
+      // (`_resolve_v2_structure_scope`): the year window clipped by the applied
+      // date interval, so "year applied" is distinguishable from "interval
+      // intersected". An omitted year resolves to the fixture's latest year.
+      const resolvedYear = year ?? 2026
+      const yearStart = `${String(resolvedYear).padStart(4, '0')}-01-01`
+      const yearEnd = `${String(resolvedYear).padStart(4, '0')}-12-31`
+      const interval = request.date_interval ?? null
+      const start = interval && interval.start > yearStart ? interval.start : yearStart
+      const end = interval && interval.end < yearEnd ? interval.end : yearEnd
+      const intersects = start <= end
+      return {
+        ...original, chart_id: id,
+        scope: {
+          ...original.scope, profile_year: resolvedYear,
+          date_start: intersects ? start : null, date_end: intersects ? end : null,
+        },
         rows: [{ key: { group: 'brand:Acme', channel: 'First' }, values: { share: { value: 1, reason: null } } }],
       }
     }),
@@ -1323,16 +1339,18 @@ describe('ManagedDashboardView V2 request and authority integration', () => {
     expect(structureReads()).toBe(1)
 
     await userEvent.click(await screen.findByRole('button', { name: '2025' }))
-    // A year edit dispatches nothing; only its Apply re-reads the structure block.
-    expect(chartBodies()).toHaveLength(2)
-    await applyFilters()
+    // A year commit is its own applied change: exactly one structure read, no
+    // market read, and no Apply click. The market pairing (and its export) is
+    // unchanged.
     await waitFor(() => expect(structureReads()).toBe(2))
     expect(marketReads()).toBe(1)
+    expect(chartBodies()).toHaveLength(3)
     expect(chartBodies().at(-1)).toMatchObject({ chart_ids: ['channels'], profile_year: 2025 })
+    expect(chartBodies().at(-1)!.entity_scope!.category_ids).toEqual([])
     expect(screen.getByText('Annual volume')).toBe(market)
     // A legacy fingerprint-only record proves no scope, so it is never read or rewritten.
     expect(sessionStorage.getItem(managedSelectionsStorageKey(dashboard.id))).toBe(legacy)
-    // Only an accepted Apply persists the applied selection.
+    // The year commit itself persists the applied selection (no Apply follows).
     expect(JSON.parse(sessionStorage.getItem(managedV2SelectionsStorageKey(authority.actorId, dashboard.id))!))
       .toMatchObject({ selections: { audience: 'Adults 18+', profile: 2025 } })
   })
@@ -2587,15 +2605,12 @@ describe('ManagedDashboardView managed read admission (task 182)', () => {
     renderView(dashboard)
     expect(await screen.findByTestId('managed-chart-card-channels')).toBeInTheDocument()
 
-    // A year edit dispatches nothing; its Apply re-reads the structure group
-    // only, so that read owns the lease while the market group (and its accepted
-    // option pages) stays intact.
+    // The year commit re-reads the structure group only, so that read owns the
+    // lease while the market group (and its accepted option pages) stays intact.
     await user.click(await screen.findByRole('button', { name: '2025' }))
-    expect(state.dispatched.some((request) =>
-      readLabel(request) === 'structure' && request.profile_year === 2025)).toBe(false)
-    await applyFilters()
     await waitFor(() => expect(state.dispatched.some((request) =>
       readLabel(request) === 'structure' && request.profile_year === 2025)).toBe(true))
+    expect(state.dispatched.filter((request) => readLabel(request) === 'market')).toHaveLength(1)
     expect(state.active).toBe(1)
 
     await user.click(screen.getByRole('combobox', { name: 'Entities' }))
@@ -2754,7 +2769,7 @@ describe('ManagedDashboardView staged filters and options-first restore', () => 
     }
   }, CONTENDED_INTERACTION_TIMEOUT_MS)
 
-  it('re-reads exactly one structure body and no market body for a year-only Apply', async () => {
+  it('refreshes exactly one structure body and no market body when the year changes', async () => {
     const dashboard = makeV2Dashboard()
     post.mockImplementation((_url, request) => Promise.resolve({ data: makeV2Response(request, dashboard) }))
     renderView(dashboard)
@@ -2767,21 +2782,60 @@ describe('ManagedDashboardView staged filters and options-first restore', () => 
 
     const user = userEvent.setup()
     await user.click(await screen.findByRole('button', { name: '2025' }))
-    expect(chartBodies()).toHaveLength(2)
-    await applyFilters()
     await waitFor(() => expect(structureReads()).toBe(2))
     expect(marketReads()).toBe(1)
     expect(chartBodies().at(-1)).toMatchObject({ chart_ids: ['channels'], profile_year: 2025 })
+    // The year is no longer a discardable draft diff; only main edits are.
+    expect(screen.getByRole('button', { name: 'Discard' })).toBeDisabled()
+    // A main-filter Apply still needs the current option snapshot (unchanged rule).
+    await expectOptionStoreSettled()
+    expect(screen.getByTestId('managed-apply')).toBeEnabled()
   })
 
   /**
-   * One Apply carries a global control and a local one together.
+   * An immediate year change uses the last applied main scope.
+   *
+   * The category edit stays in the draft, so the structure body carries the
+   * applied category ids (empty), not the dirty draft value, and no market read
+   * is issued for the year.
+   */
+  it('uses the last applied main scope for an immediate year change and leaves the draft main edits untouched', async () => {
+    const dashboard = makeV2Dashboard()
+    post.mockImplementation((_url, request) => Promise.resolve({ data: makeV2Response(request, dashboard) }))
+    const user = userEvent.setup()
+    renderView(dashboard)
+    await expectOptionStoreSettled()
+    await choose('Audience', 'Adults 18+')
+    await applyFilters()
+    await waitFor(() => expect(chartBodies()).toHaveLength(2))
+    const marketReads = () => chartBodies().filter((body) => body.chart_ids?.includes('annual')).length
+    const structureReads = () => chartBodies().filter((body) => body.chart_ids?.includes('channels')).length
+
+    // Edit Category = Retail in the draft only, then click a year.
+    await user.click(screen.getByRole('combobox', { name: 'Category' }))
+    const category = await screen.findByRole('listbox', { name: 'Category' })
+    await user.click(within(category).getByRole('option', { name: 'Retail' }))
+    await user.keyboard('{Escape}')
+
+    await user.click(await screen.findByRole('button', { name: '2025' }))
+    await waitFor(() => expect(structureReads()).toBe(2))
+    expect(marketReads()).toBe(1)
+    const structure = chartBodies().filter((body) => body.chart_ids?.includes('channels'))
+    expect(structure.at(-1)).toMatchObject({ profile_year: 2025 })
+    // The applied selection, not the dirty draft, supplied the main filter.
+    expect(structure.at(-1)!.entity_scope!.category_ids).toEqual([])
+    // The dirty main edit stays pending and discardable.
+    expect(screen.getByRole('button', { name: 'Discard' })).toBeEnabled()
+  })
+
+  /**
+   * One Apply carries a global control and the retained year together.
    *
    * Category is global and the profile year belongs to the structure section, so
-   * a single Apply must dispatch exactly one market read without the local year
-   * and one structure read with it, both carrying the staged category id.
+   * a single Apply dispatches exactly one market read without the local year and
+   * one structure read with it, both carrying the staged category id.
    */
-  it('carries a global category and a local profile year in one Apply', async () => {
+  it('still carries a global category and the retained year in one Apply', async () => {
     const dashboard = makeV2Dashboard()
     post.mockImplementation((_url, request) => Promise.resolve({ data: makeV2Response(request, dashboard) }))
     const user = userEvent.setup()
@@ -2793,30 +2847,21 @@ describe('ManagedDashboardView staged filters and options-first restore', () => 
     const category = await screen.findByRole('listbox', { name: 'Category' })
     await user.click(within(category).getByRole('option', { name: 'Retail' }))
     await user.keyboard('{Escape}')
-    await user.click(await screen.findByRole('button', { name: '2025' }))
-
-    // Three draft edits dispatched no chart-bearing read, so the two reads below
-    // are attributable to the single Apply alone.
-    expect(chartBodies()).toEqual([])
-    expect(optionBodies().length).toBeGreaterThan(0)
-
     await applyFilters()
     await waitFor(() => expect(chartBodies()).toHaveLength(2))
 
+    // The year commits immediately (its own structure read).
+    await user.click(await screen.findByRole('button', { name: '2025' }))
+    await waitFor(() => expect(chartBodies().at(-1)).toMatchObject({ chart_ids: ['channels'], profile_year: 2025 }))
+
     const market = chartBodies().filter((body) => body.chart_ids?.includes('annual'))
     const structure = chartBodies().filter((body) => body.chart_ids?.includes('channels'))
-    expect(market).toHaveLength(1)
-    expect(structure).toHaveLength(1)
-    expect(market[0].chart_ids).toEqual(['annual'])
-    expect(structure[0].chart_ids).toEqual(['channels'])
     // The market scope never carries the local year; the structure scope does.
     expect(market[0]).not.toHaveProperty('profile_year')
-    expect(structure[0]).toMatchObject({ profile_year: 2025 })
-    for (const body of chartBodies()) {
-      expect(body.audience).toBe('Adults 18+')
-      expect(body.entity_scope?.category_ids).toEqual(['Retail'])
-      expect(body.options).toEqual([])
-    }
+    expect(market[0].entity_scope?.category_ids).toEqual(['Retail'])
+    expect(structure[0].entity_scope?.category_ids).toEqual(['Retail'])
+    expect(structure.at(-1)).toMatchObject({ profile_year: 2025 })
+    expect(structure.at(-1)!.entity_scope!.category_ids).toEqual(['Retail'])
   })
 
   it('performs no request and writes no storage record for an unchanged Apply', async () => {

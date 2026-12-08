@@ -4,6 +4,7 @@ import { beginAuthenticatedSession, getAuthenticatedSessionAuthority } from '../
 import type { DashboardPackageBinding, DashboardPackageDataState } from '../../../../shared/types/api.types'
 import { DashboardQueryDimensionMode } from '../../../../shared/types/enums'
 import type { OptionPage } from '../../../../shared/types/managedDashboard.types'
+import { buildManagedV2ChartRequest } from '../../api/managedDashboardApi'
 import {
   MANAGED_V2_SAVED_CONTROL_VERSION,
   audienceSelectionValidity,
@@ -284,6 +285,178 @@ describe('managed v2 draft and applied selections', () => {
     expect(result.current.applied.audience).toBeNull()
     expect(result.current.restorePending).toBe(false)
     expect(writes).toEqual([])
+  })
+})
+
+describe('managed v2 profile-year commit', () => {
+  /** A binding with a date-interval control so the applied interval can be asserted. */
+  function requestBinding(): DashboardPackageBinding {
+    const base = binding()
+    base.snapshot.filters.push({
+      id: 'period', label: 'Period', kind: 'date_interval', binding: 'row', field: 'date',
+      scope: 'global', chart_ids: [],
+    })
+    return base
+  }
+
+  const expectedGeneration = {
+    published_revision: 3, reset_epoch: 2, definition_revision: 7, fingerprint: 'fp-abc',
+  }
+
+  /** Mount a hook, then Apply a valid audience so a year commit can write. */
+  function mountWithAudience(b: DashboardPackageBinding, storage: ManagedSavedControlStorage) {
+    const hook = renderHook(() => useManagedV2DashboardControls(b, scope(), dataState, storage))
+    act(() => { hook.result.current.setSelection('audience', 'Adults 18+') })
+    act(() => { hook.result.current.applyValidity([page('audience', ['Adults 18+'])], accept) })
+    act(() => { hook.result.current.apply() })
+    return hook
+  }
+
+  /** The saved record body for this scope, as the last commit wrote it. */
+  function savedSelections(storage: ManagedSavedControlStorage): Record<string, unknown> {
+    const raw = storage.getItem(managedV2SelectionsStorageKey('actor-1', DASHBOARD_ID))!
+    return (JSON.parse(raw) as { selections: Record<string, unknown> }).selections
+  }
+
+  it('commits only the applied profile year, copying applied and leaving the dirty draft edit', () => {
+    const b = binding()
+    const { storage, writes } = memoryStorage()
+    const { result } = mountWithAudience(b, storage)
+    // A main-filter edit stays in the draft and never reaches `applied`.
+    act(() => { result.current.setSelection('category', ['Retail']) })
+    expect(result.current.applied.category).toEqual([])
+    expect(result.current.draft.category).toEqual(['Retail'])
+    const writesBefore = writes.length
+
+    act(() => { result.current.commitProfileYear(2025) })
+
+    // The commit copies every applied slot from `applied`, never the dirty draft.
+    expect(result.current.applied.profile).toBe(2025)
+    expect(result.current.applied.category).toEqual([])
+    expect(result.current.draft.profile).toBe(2025)
+    expect(result.current.draft.category).toEqual(['Retail'])
+    expect(result.current.dirty).toBe(true)
+    // The structure body carries the applied category ids and the new year.
+    const structure = buildManagedV2ChartRequest({
+      binding: b, selections: result.current.applied, scope: 'structure', expectedGeneration,
+    })
+    expect(structure.profile_year).toBe(2025)
+    expect(structure.entity_scope.category_ids).toEqual([])
+    expect(writes).toHaveLength(writesBefore + 1)
+    expect(savedSelections(storage)).toMatchObject({ audience: 'Adults 18+', category: [], profile: 2025 })
+  })
+
+  it('leaves the profile year out of the dirty diff', () => {
+    const { storage } = memoryStorage()
+    const { result } = mountWithAudience(binding(), storage)
+    act(() => { result.current.commitProfileYear(2025) })
+    expect(result.current.draft.profile).toBe(2025)
+    expect(result.current.draft.profile).toBe(result.current.applied.profile)
+    expect(result.current.dirty).toBe(false)
+  })
+
+  it('writes the saved record exactly once for a year commit when an audience is applied', () => {
+    const { storage, writes } = memoryStorage()
+    const { result } = mountWithAudience(binding(), storage)
+    expect(writes).toHaveLength(1)
+    act(() => { result.current.commitProfileYear(2025) })
+    expect(writes).toHaveLength(2)
+    expect(savedSelections(storage)).toMatchObject({ audience: 'Adults 18+', profile: 2025 })
+  })
+
+  it('does not write a record for a year commit before the first Apply (null audience)', () => {
+    const { storage, writes } = memoryStorage()
+    const { result } = mount(storage)
+    expect(result.current.applied.audience).toBeNull()
+    act(() => { result.current.commitProfileYear(2025) })
+    // The year moves in `applied`, but with no audience no chart key dispatches
+    // and the previously valid record is never overwritten with a null audience.
+    expect(result.current.applied.profile).toBe(2025)
+    expect(writes).toEqual([])
+  })
+
+  it('rejects a year commit while an options-first restore is pending', () => {
+    const { storage, writes } = memoryStorage(savedRecord({ audience: 'Adults 18+' }))
+    const { result } = mount(storage)
+    expect(result.current.restorePending).toBe(true)
+
+    act(() => { result.current.commitProfileYear(2025) })
+
+    // No promotion, no record write, no request; the restore still settles.
+    expect(result.current.applied.profile).toBeNull()
+    expect(result.current.draft.profile).toBeNull()
+    expect(writes).toEqual([])
+    act(() => { result.current.applyValidity([page('audience', ['Adults 18+'])], accept) })
+    act(() => { result.current.settleRestore(true) })
+    expect(result.current.applied.audience).toBe('Adults 18+')
+    expect(result.current.restorePending).toBe(false)
+  })
+
+  it('commits a null deselect as no explicit year and refreshes the record', () => {
+    const b = binding()
+    const { storage, writes } = memoryStorage()
+    const { result } = mountWithAudience(b, storage)
+    act(() => { result.current.commitProfileYear(2025) })
+    expect(result.current.applied.profile).toBe(2025)
+    const writesBefore = writes.length
+
+    act(() => { result.current.commitProfileYear(null) })
+
+    expect(result.current.applied.profile).toBeNull()
+    expect(result.current.draft.profile).toBeNull()
+    expect(writes).toHaveLength(writesBefore + 1)
+    expect(savedSelections(storage).profile).toBeNull()
+    const structure = buildManagedV2ChartRequest({
+      binding: b, selections: result.current.applied, scope: 'structure', expectedGeneration,
+    })
+    // No explicit year: the structure key omits it and the server resolves the default.
+    expect(structure).not.toHaveProperty('profile_year')
+  })
+
+  it('moves only the structure request per new year and reuses the applied state on a repeat', () => {
+    const b = binding()
+    const { storage } = memoryStorage()
+    const { result } = mountWithAudience(b, storage)
+    const marketBefore = buildManagedV2ChartRequest({
+      binding: b, selections: result.current.applied, scope: 'market', expectedGeneration,
+    })
+    expect(marketBefore).not.toHaveProperty('profile_year')
+
+    act(() => { result.current.commitProfileYear(2025) })
+    const appliedYear = result.current.applied
+    const marketAfter = buildManagedV2ChartRequest({
+      binding: b, selections: result.current.applied, scope: 'market', expectedGeneration,
+    })
+    // The market body is byte-identical across the year, so no market read is due:
+    // only the structure key carries the year and moves (a single structure read).
+    expect(marketAfter).toEqual(marketBefore)
+    const structure = buildManagedV2ChartRequest({
+      binding: b, selections: result.current.applied, scope: 'structure', expectedGeneration,
+    })
+    expect(structure.profile_year).toBe(2025)
+
+    // A repeat of the already applied year is a no-op, so the same key is reused.
+    act(() => { result.current.commitProfileYear(2025) })
+    expect(result.current.applied).toBe(appliedYear)
+  })
+
+  it('carries the applied date interval, not the draft, in the structure body', () => {
+    const b = requestBinding()
+    const { storage } = memoryStorage()
+    const { result } = renderHook(() => useManagedV2DashboardControls(b, scope(), dataState, storage))
+    const interval = { start: '2025-03-01', end: '2026-09-30' }
+    act(() => { result.current.setSelection('audience', 'Adults 18+') })
+    act(() => { result.current.setSelection('period', interval) })
+    act(() => { result.current.applyValidity([page('audience', ['Adults 18+'])], accept) })
+    act(() => { result.current.apply() })
+
+    act(() => { result.current.commitProfileYear(2025) })
+
+    const structure = buildManagedV2ChartRequest({
+      binding: b, selections: result.current.applied, scope: 'structure', expectedGeneration,
+    })
+    expect(structure.profile_year).toBe(2025)
+    expect(structure.date_interval).toEqual(interval)
   })
 })
 

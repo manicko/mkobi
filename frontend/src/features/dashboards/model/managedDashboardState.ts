@@ -1093,6 +1093,21 @@ export interface ManagedV2DashboardControls {
    */
   apply: () => ManagedV2ApplyOutcome
   /**
+   * Commit only the profile-year slot into `applied` immediately, without an
+   * Apply click.
+   *
+   * The new `applied` copies every other slot from `applied` (never from
+   * `draft`), so a dirty main filter stays pending and the last applied main
+   * filters build the structure request; a dirty `draft` main value is left
+   * untouched. `null` is a legal transition ("no explicit year"): the structure
+   * key then omits `profile_year` and the server resolves the default. A
+   * non-null value that already equals the applied year is a no-op. Rejected
+   * while an options-first restore is pending. The saved record is rewritten,
+   * but only when an audience is already applied, so a commit before the first
+   * Apply cannot overwrite a valid record with a null audience.
+   */
+  commitProfileYear: (value: ManagedControlValue) => void
+  /**
    * Settle a pending initial restore. `accepted` must come from the
    * authoritative validity of the restored audience, never from a page.
    */
@@ -1220,10 +1235,17 @@ interface ManagedV2RecordedValidity {
  * initial `applied` selection clears the required audience, so a saved or
  * declared audience never reaches a request before its validity is known.
  *
+ * The profile year is the one slot that may move in `applied` without an Apply:
+ * {@link ManagedV2DashboardControls.commitProfileYear} promotes only that slot,
+ * constructed from `applied`, because the structure query key carries the year
+ * and the market query key does not, so a year change dispatches one structure
+ * read and no market read.
+ *
  * A reset epoch change rebuilds the declared defaults and never re-requests with
  * a value made against the previous data, and the stored record it replaced is
- * removed so a later return cannot resurrect it. The stored record is written
- * only when an Apply or an accepted restore is committed, never on an edit.
+ * removed so a later return cannot resurrect it. The stored record is written by
+ * an Apply, an accepted restore, or a year commit that already has an applied
+ * audience, and never on an ordinary edit.
  */
 export function useManagedV2DashboardControls(
   binding: DashboardPackageBinding,
@@ -1289,6 +1311,36 @@ export function useManagedV2DashboardControls(
     return 'applied'
   }, [filters, savedScope, storage, update])
 
+  const commitProfileYear = useCallback((value: ManagedControlValue) => {
+    const current = stateRef.current
+    // A year committed while a restore is pending would be overwritten by, and
+    // would let a dirty main-filter edit reach `applied` with, the whole-draft
+    // promotion in `settleRestore`. The charts are disabled during the restore,
+    // so such a commit has no visible effect; reject it instead.
+    if (current.pendingRestore) return
+    const yearControl = filters.find((filter) => resolveRequestSlot(filter, true) === ManagedRequestSlot.PROFILE_YEAR)
+    if (!yearControl) return
+    const appliedValue = current.applied[yearControl.id]
+    // `null` is a legal transition ("no explicit year"); only a non-null value
+    // that already equals the applied year, or an unset re-selection, is a no-op.
+    const unchanged = value === null ? appliedValue == null : value === appliedValue
+    if (unchanged) return
+    // The civil-year transition validates the shape and returns the same
+    // selection for an illegal value, so an out-of-range edit is refused.
+    const applied = transitionManagedV2Selection(binding, current.applied, yearControl.id, value)
+    if (applied === current.applied) return
+    // The draft keeps its dirty main values and only this slot follows the
+    // applied year, so the year leaves the dirty diff.
+    const draft = transitionManagedV2Selection(binding, current.draft, yearControl.id, value)
+    update({ draft, applied, pendingRestore: false })
+    // No Apply follows, so persist now; only with an applied audience, so a
+    // commit before the first Apply cannot overwrite a valid record with a null
+    // audience (the structure read is disabled then, so no key is dispatched).
+    if (audienceChosen(filters, applied)) {
+      writeManagedV2Selections(storage, savedScope, savedManagedV2Controls(filters, applied))
+    }
+  }, [binding, filters, savedScope, storage, update])
+
   const settleRestore = useCallback((accepted: boolean) => {
     const current = stateRef.current
     if (!current.pendingRestore) return
@@ -1329,10 +1381,18 @@ export function useManagedV2DashboardControls(
     const next = revalidateSelections(filters, current.draft, pages, true)
     validityRef.current = { draft: next.selections, pages }
     if (!Object.keys(next.removed).length) return
-    // Only the draft is pruned: an invalid value never becomes a request value,
-    // and the stored record keeps whatever the last accepted Apply committed.
-    update({ draft: next.selections, applied: current.applied, pendingRestore: current.pendingRestore })
-  }, [filters, update])
+    // A pruned year leaves `applied` in the same update, or the structure read
+    // would keep asking for a year the accepted page reported invalid. The stored
+    // record is rewritten with the cleared year when an audience is applied, so a
+    // reload does not restore the invalid year and repeat the prune.
+    const yearControl = filters.find((filter) => resolveRequestSlot(filter, true) === ManagedRequestSlot.PROFILE_YEAR)
+    const pruneAppliedYear = !!yearControl && yearControl.id in next.removed
+    const applied = pruneAppliedYear ? { ...current.applied, [yearControl.id]: null } : current.applied
+    update({ draft: next.selections, applied, pendingRestore: current.pendingRestore })
+    if (pruneAppliedYear && audienceChosen(filters, applied)) {
+      writeManagedV2Selections(storage, savedScope, savedManagedV2Controls(filters, applied))
+    }
+  }, [filters, savedScope, storage, update])
 
   const resetAll = useCallback(() => {
     clearManagedV2Selections(storage, actorId, dashboardId)
@@ -1363,6 +1423,7 @@ export function useManagedV2DashboardControls(
     restorePending: state.pendingRestore,
     setSelection,
     apply,
+    commitProfileYear,
     settleRestore,
     discard,
     applyValidity,

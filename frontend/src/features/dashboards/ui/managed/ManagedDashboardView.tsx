@@ -1368,14 +1368,21 @@ function ManagedV2DashboardView({
     }
     // An explicit audience choice replaces any rejected saved value.
     if (audienceControl && id === audienceControl.id) setAudienceRejected(false)
-    // Editing only mutates the draft; it never dispatches a chart read. A
-    // checkbox edit clears the searched panel's pages, so its retained terms are
-    // re-issued in the resulting context; another edit does not.
+    // A main-filter edit only mutates the draft; it never dispatches a chart
+    // read. A checkbox edit clears the searched panel's pages, so its retained
+    // terms are re-issued in the resulting context; another edit does not. The
+    // profile year is the one exception: it commits its own applied slot
+    // immediately (one structure read, no market read, no Apply click) while the
+    // other draft edits stay pending.
     const editedControl = filters.find((control) => control.id === id)
     setReissueFor(editedControl?.kind === 'multiselect' ? optionStoreId : null)
     if (operation.current) stopOption()
     setApplyNotice(null)
-    controls.setSelection(id, value)
+    if (yearControl && id === yearControl.id) {
+      controls.commitProfileYear(value)
+    } else {
+      controls.setSelection(id, value)
+    }
   }
   const hasMoreOptions: Record<string, boolean> = {}
   for (const page of Object.values(pages)) {

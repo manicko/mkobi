@@ -263,18 +263,23 @@ render and edit; the **applied** selection is the only input to chart requests,
 the saved record, the caption and the export capture. Editing a control changes
 the draft only, so a sequence of edits dispatches no chart request at all.
 
-One **Apply** action commits the whole draft, so the top panel and a chart
-section's own filters (the profile year) are applied together; **Discard**
-returns the draft to the applied selection. Apply is disabled while the draft's
-validity check is still pending or a required audience is missing, and a refusal
-is surfaced next to the control instead of being silently ignored. Applying an
-unchanged draft sends no request and writes no storage record. An accepted Apply
-re-reads only the scopes whose request actually changed:
+One **Apply** action commits the whole draft for the top panel and a chart
+section's main filters; **Discard** returns the draft to the applied selection.
+The **profile year** is the one exception: selecting it commits its own applied
+slot immediately, without an Apply click. Only the year slot moves, built from
+the applied selection, so one structure read is issued with the last applied
+main filters while any dirty main-filter edit stays in the draft. Deselecting
+the pressed year commits "no explicit year": the structure key omits
+`profile_year` and the server resolves the default. Apply is disabled while the
+draft's validity check is still pending or a required audience is missing, and a
+refusal is surfaced next to the control instead of being silently ignored.
+Applying an unchanged draft sends no request and writes no storage record. An
+accepted change re-reads only the scopes whose request actually changed:
 
 | Applied change | Scopes re-read |
 | --- | --- |
-| profile year only | structure |
-| measure, date interval, audience, category or entity selection | market and structure |
+| profile year only (committed immediately) | structure |
+| measure, date interval, audience, category or entity selection (Apply) | market and structure |
 | unchanged draft | none |
 
 Chart requests carry no option block. Option pages come from a separate
