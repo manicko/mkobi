@@ -273,7 +273,7 @@ relation so a reader does not have to find it.
 | `upload.max_file_size_mb` | `Settings.max_file_size` | `services/data_service.py`, `workers/data_worker.py`, `workers/ingestion_batch_worker.py` |
 | `upload.spool_capacity_bytes` | `upload.spool_parser_slots`, `upload.max_file_size_mb` | — |
 | `upload.spool_dir` | `upload.spool_capacity_bytes` | — |
-| `upload.spool_parser_slots` | `upload.max_file_size_mb`, `upload.spool_capacity_bytes` | — |
+| `upload.spool_parser_slots` | `upload.max_file_size_mb`, `upload.spool_capacity_bytes` | `app.py`, `api/multipart_spool_slots.py` |
 | `upload.temp_dir` | — | `api/routes/upload.py`, `services/file_cleanup.py`, `workers/ingestion_batch_worker.py` |
 <!-- END GENERATED: configuration-coherence -->
 

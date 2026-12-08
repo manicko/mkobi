@@ -21,6 +21,9 @@ from starlette.status import HTTP_503_SERVICE_UNAVAILABLE
 
 from mkobi.api import routes
 from mkobi.api.deps import require_admin_role
+from mkobi.api.multipart_spool_slots import (
+    install as install_multipart_spool_slots,
+)
 from mkobi.config import get_config
 from mkobi.core.logging_config import setup_logging
 from mkobi.core.reconciler_lease import (
@@ -441,6 +444,16 @@ def create_app() -> FastAPI:
         redirect_slashes=False,
         lifespan=lifespan,
     )
+
+    # One multipart parser-slot limiter per process, sized from the same count
+    # the startup capacity check sized the spool from, so the declared and the
+    # enforced number are one number. FastAPI reads a multipart body inside the
+    # generated route handler -- before the endpoint and before any Depends --
+    # so the bound cannot live in the handler; the guarded route class on the two
+    # multipart admissions takes it before the body is parsed
+    # (``mkobi.api.multipart_spool_slots``). It bounds concurrent parsers only:
+    # the pre-parse byte ceiling for one body belongs to plan 10.
+    install_multipart_spool_slots(application, config.upload.spool_parser_slots)
 
     # Bound the anonymous body routes before FastAPI parses them. This is
     # registered before the CORS/GZip/SecurityHeaders layers because Starlette

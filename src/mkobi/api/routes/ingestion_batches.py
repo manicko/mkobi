@@ -13,6 +13,7 @@ from mkobi.api.deps import (
     get_ingestion_batch_service,
     require_dashboard_write_access,
 )
+from mkobi.api.multipart_spool_slots import MultipartSpoolSlotRoute
 from mkobi.api.schemas.responses import (
     error_503_queue_unavailable,
     error_503_storage_unavailable,
@@ -163,11 +164,6 @@ async def batch_status(
     return await service.status(dashboard_id, batch_id, db)
 
 
-@router.put(
-    "/ingestion-batches/{batch_id}/members/{member_id}",
-    response_model=BatchStatus,
-    responses={503: error_503_storage_unavailable},
-)
 async def upload_member(
     dashboard_id: UUID,
     batch_id: UUID,
@@ -192,6 +188,23 @@ async def upload_member(
         )
     finally:
         await file.close()
+
+
+# Registered through ``add_api_route`` instead of the decorator: only that form
+# accepts ``route_class_override``, which installs the parser-slot guard ahead of
+# the multipart body read. The guard holds one slot from before the body is read
+# until the handler returns, so managed admissions share the legacy upload's
+# ``upload.spool_parser_slots`` bound and an over-capacity admission is refused
+# with the retryable storage problem. The published operation is unchanged: no
+# explicit description is added, so FastAPI keeps deriving none from a docstring.
+router.add_api_route(
+    "/ingestion-batches/{batch_id}/members/{member_id}",
+    upload_member,
+    methods=["PUT"],
+    response_model=BatchStatus,
+    responses={503: error_503_storage_unavailable},
+    route_class_override=MultipartSpoolSlotRoute,
+)
 
 
 @router.post(

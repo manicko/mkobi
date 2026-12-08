@@ -20,6 +20,7 @@ from mkobi.api.deps import (
     get_data_service,
     get_db_dependency,
 )
+from mkobi.api.multipart_spool_slots import MultipartSpoolSlotRoute
 from mkobi.api.schemas.responses import (
     auth_protected_responses,
     error_400,
@@ -203,24 +204,6 @@ async def _write_admitted_block(
         ) from error
 
 
-@router.post(
-    "/{dashboard_id}",
-    response_model=UploadResponse,
-    status_code=status.HTTP_201_CREATED,
-    summary="Upload file",
-    description="Uploads a CSV file for processing. Available to editors and admins only.",
-    responses={
-        400: error_400,
-        401: error_401,
-        403: error_403,
-        413: error_413,
-        415: error_415,
-        422: error_422,
-        429: error_429,
-        500: error_500,
-        503: error_503_storage_unavailable,
-    },
-)
 async def upload_file_endpoint(
     dashboard_id: UUID,
     current_user: EditorUser,
@@ -238,6 +221,10 @@ async def upload_file_endpoint(
     ``UPLOAD_STORAGE_UNAVAILABLE`` problem and leaves no partial behind, while
     the existing byte, rate and format limits are unchanged -- the reserve is
     additive to them.
+
+    The route also holds one multipart parser slot from before the body is read
+    until this function returns (``MultipartSpoolSlotRoute``), so a burst of
+    admissions cannot spool more parts than ``upload.spool_parser_slots`` allows.
     """
     logger.info(
         "File upload started",
@@ -421,6 +408,34 @@ async def upload_file_endpoint(
             code=ErrorCode.INTERNAL_ERROR,
             detail="Error during file upload",
         ) from e
+
+
+# Registered through ``add_api_route`` instead of the decorator: only that form
+# accepts ``route_class_override``, and the parser-slot guard has to wrap the
+# generated handler to run before FastAPI reads the multipart body. Every
+# argument is the one the decorator carried, so the published operation is
+# unchanged.
+router.add_api_route(
+    "/{dashboard_id}",
+    upload_file_endpoint,
+    methods=["POST"],
+    response_model=UploadResponse,
+    status_code=status.HTTP_201_CREATED,
+    summary="Upload file",
+    description="Uploads a CSV file for processing. Available to editors and admins only.",
+    responses={
+        400: error_400,
+        401: error_401,
+        403: error_403,
+        413: error_413,
+        415: error_415,
+        422: error_422,
+        429: error_429,
+        500: error_500,
+        503: error_503_storage_unavailable,
+    },
+    route_class_override=MultipartSpoolSlotRoute,
+)
 
 
 @router.get(

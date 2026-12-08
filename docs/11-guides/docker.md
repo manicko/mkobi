@@ -1094,10 +1094,14 @@ exception: the multipart spool.
   is this tmpfs. tmpfs pages are charged to the
   container's memory cgroup, so the spool ceiling is inside the app's declared
   memory limit rather than extra headroom.
-- **Parser limits arrive with plan 07:** the route-level concurrent-parser
-  guard and the streamed ASGI body ceiling are not implemented here. Today the
-  mount size is the only enforcement, so an oversized stream fails mid-request
-  with `ENOSPC` instead of an early `413`.
+- **Parser slots are enforced; the per-body byte ceiling is not:** both
+  multipart routes take one of `UPLOAD__SPOOL_PARSER_SLOTS` (default 2) parser
+  slots before the body is read and refuse the extra concurrent admission with
+  the retryable `UPLOAD_STORAGE_UNAVAILABLE` problem, so the mount can never be
+  asked to spool more parts at once than the startup check proved sufficient.
+  The streamed pre-parse body ceiling for a *single* request is still unimplemented
+  and belongs to plan 10: nginx accepts up to `512m` at the edge, so one oversized
+  stream can still fail mid-request with `ENOSPC` instead of an early `413`.
 
 ## Performance Tips
 

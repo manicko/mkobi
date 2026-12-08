@@ -208,9 +208,11 @@ services:
       # spool cannot hold every parser slot at the per-file ceiling.
       TMPDIR: /run/mkobi-upload-spool
       UPLOAD__SPOOL_DIR: /run/mkobi-upload-spool
-      # Multipart parsers allowed to hold a spooled part at once. The
-      # route-level guard that enforces the count arrives with plan 07; this
-      # value only sizes the capacity check today.
+      # Multipart parsers allowed to hold a spooled part at once. The API
+      # enforces this count at admission: both multipart routes take a slot
+      # before the body is parsed and refuse the extra admission with the
+      # retryable UPLOAD_STORAGE_UNAVAILABLE problem. The value also sizes the
+      # startup capacity check below.
       UPLOAD__SPOOL_PARSER_SLOTS: "${UPLOAD__SPOOL_PARSER_SLOTS:-2}"
       # The application's declared spool ceiling, checked at startup against
       # slots x (per-file ceiling + multipart overhead). It is deliberately

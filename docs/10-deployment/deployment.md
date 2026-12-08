@@ -888,10 +888,15 @@ is part of the app's declared 1 GiB limit, not extra headroom: a filled spool
 leaves roughly 768 MiB for the process. Sizing that limit is a separate capacity
 decision; the spool's own ceiling is what keeps the worst case bounded.
 
-**Parser limits arrive with plan 07.** The route-level concurrent-parser guard
-and the streamed ASGI request-body ceiling belong to plan 07 and are not
-implemented here. Today the tmpfs size is the only enforcement, so an oversized
-stream fails mid-request with `ENOSPC` rather than an early `413`.
+**Parser slots are enforced; the per-body byte ceiling is not.** Both multipart
+routes take one of `UPLOAD__SPOOL_PARSER_SLOTS` (default `2`) parser slots before
+the body is read and refuse the extra concurrent admission with the retryable
+`UPLOAD_STORAGE_UNAVAILABLE` problem (HTTP 503 with `Retry-After`), so the mount
+is never asked to spool more parts at once than the startup check proved
+sufficient. The streamed pre-parse ceiling for a *single* request belongs to plan
+10 and is not implemented here: nginx accepts up to `512m` at the edge, so one
+oversized stream can still fail mid-request with `ENOSPC` rather than an early
+`413`.
 
 ### Development broker: Redis 8.2
 

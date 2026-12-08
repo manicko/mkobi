@@ -252,6 +252,44 @@ accepts a positive value. `docker/docker-compose.yml` expands the key to the
 4 GiB default, so a deployment that does not override it is accepted; only an
 explicit `0` is refused in a guarded tier.
 
+### Multipart parser slots in a deployed tier
+
+`UPLOAD__SPOOL_PARSER_SLOTS` (`upload.spool_parser_slots`, default `2`) is
+enforced at admission, not merely declared. One process-wide limiter is created
+by the application factory (`create_app`, published on the application state as
+`app.state.multipart_spool_slots`) and both multipart admissions take a slot from
+it: the legacy `POST /api/v1/upload/{dashboard_id}` and the managed
+`PUT /api/v1/dashboards/{dashboard_id}/ingestion-batches/{batch_id}/members/{member_id}`.
+
+The slot is acquired before FastAPI reads the multipart body and released only
+when the request handler returns, so a spooled part is never resident without a
+slot. Two consequences follow:
+
+- At most `UPLOAD__SPOOL_PARSER_SLOTS` admissions of those two routes are in
+  flight at once. That caps their throughput at the slot count (2 by default);
+  it does not affect any other route.
+- The `(N+1)`th concurrent admission is refused immediately rather than queued.
+  The refusal is the published retryable capacity problem: RFC 9457
+  `UPLOAD_STORAGE_UNAVAILABLE` (HTTP 503) with `Retry-After: 30`. It is emitted
+  before the body is parsed, so a refusal leaves no staged file behind and is
+  never reported as an `ENOSPC` or another spool write failure. It is built by
+  the same constructor as a volume-capacity refusal, so it increments the
+  process-wide `refusal_count` published on `/health/detailed`; a slot refusal
+  is therefore not by itself evidence that the volume lacks free space.
+
+`UPLOAD__SPOOL_CAPACITY_BYTES` and this count are one number in two roles. The
+startup check (`UploadSettings.validate_spool_capacity`) requires the declared
+capacity to hold `spool_parser_slots x (UPLOAD__MAX_FILE_SIZE_MB + 1 MiB of
+multipart framing)` -- 202 MiB for the shipped 100 MiB per-file ceiling -- and
+the runtime limiter admits exactly that many concurrent parsers, so the mount
+the check proved sufficient can never be asked to spool more parts at once.
+
+This is a **concurrency bound only**. There is no pre-parse byte ceiling in the
+application: one multipart body larger than the spool can still fail mid-request
+with a spool write error regardless of the slot count. The per-body limit is the
+edge's `client_max_body_size` (`512m` in `docker/docker-compose.yml`) and the
+streaming multipart limits owned by plan 10, which is where that ceiling ships.
+
 ## Configuration and Contract Checks
 
 `.\Makefile.ps1 config-check` is a standalone drift check. It is deliberately

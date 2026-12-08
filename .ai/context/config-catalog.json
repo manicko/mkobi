@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "generated_at": "2026-12-08T21:11:25Z",
+  "generated_at": "2026-12-08T21:39:59Z",
   "generator": ".ai/tools/generate_config_catalog.py",
   "source": "src/mkobi/config.py",
   "compose_files": [
@@ -3515,7 +3515,10 @@
         "upload.max_file_size_mb",
         "upload.spool_capacity_bytes"
       ],
-      "consumers": [],
+      "consumers": [
+        "app.py",
+        "api/multipart_spool_slots.py"
+      ],
       "compose": {
         "services": [
           "app"

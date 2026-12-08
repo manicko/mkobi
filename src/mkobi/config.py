@@ -1102,9 +1102,13 @@ class UploadSettings(BaseModel):
             "dependencies": ("upload.spool_capacity_bytes",),
         }),
     )
-    # Stated here as the size the capacity check below is computed from. The
-    # route-level guard that refuses more concurrent parsers than this arrives
-    # with plan 07; nothing in this process enforces the count yet.
+    # The concurrency bound the API enforces: ``api/multipart_spool_slots.py``
+    # takes one slot per multipart admission before the body is parsed and
+    # refuses the one that finds none with the retryable
+    # ``UPLOAD_STORAGE_UNAVAILABLE`` problem. The capacity check below sizes the
+    # declared spool from this same count, so the declared and the enforced
+    # number are one number. It bounds concurrent parsers only: the pre-parse
+    # byte ceiling for a single body belongs to plan 10.
     spool_parser_slots: int = Field(
         default=DEFAULT_MULTIPART_PARSER_SLOTS,
         ge=1,
@@ -1114,6 +1118,10 @@ class UploadSettings(BaseModel):
             "dependencies": (
                 "upload.max_file_size_mb",
                 "upload.spool_capacity_bytes",
+            ),
+            "consumers": (
+                "app.py",
+                "api/multipart_spool_slots.py",
             ),
             "valid_range": ">= 1",
         }),
