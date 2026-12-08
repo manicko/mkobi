@@ -1156,7 +1156,14 @@ class UploadSettings(BaseModel):
                 "api/routes/upload.py",
                 "services/ingestion_batch_service.py",
             ),
-            "valid_range": ">= 0; 0 disables the free-space reserve",
+            # The positive lower bound is a deployed-tier policy owned by task
+            # 294, so this field's own constraint stays ``ge=0`` and the range
+            # states the split instead of pretending the field refuses zero.
+            "valid_range": (
+                ">= 0; plan 06 requires a positive reserve in a deployed tier; "
+                "0 is a non-guarded-tier escape; task 294 owns the guarded "
+                "refusal"
+            ),
         }),
     )
     # Automatic settlement of abandoned legacy deliveries is gated on this

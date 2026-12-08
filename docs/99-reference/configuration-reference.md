@@ -168,7 +168,7 @@ from this document.
 | `stale_processing_timeout_minutes` | `STALE_PROCESSING_TIMEOUT_MINUTES` | operational | integer | minutes | `30` | — | operator | process | — |
 | `temp_password_ttl_seconds` | `TEMP_PASSWORD_TTL_SECONDS` | operational | integer | seconds | `86400` | 60..unbounded; the lower bound is enforced by validate_temp_password_ttl | operator | process | — |
 | `upload.allowed_extensions` | `UPLOAD__ALLOWED_EXTENSIONS` | operational | array<enum> | extension | `["csv.gz", "csv"]` | — | public | service | app |
-| `upload.data_volume_reserve_bytes` | `UPLOAD__DATA_VOLUME_RESERVE_BYTES` | operational | integer | bytes | `4294967296` | >= 0; 0 disables the free-space reserve | operator | service | app |
+| `upload.data_volume_reserve_bytes` | `UPLOAD__DATA_VOLUME_RESERVE_BYTES` | operational | integer | bytes | `4294967296` | >= 0; plan 06 requires a positive reserve in a deployed tier; 0 is a non-guarded-tier escape; task 294 owns the guarded refusal | operator | service | app |
 | `upload.lazy_threshold_mb` | `UPLOAD__LAZY_THRESHOLD_MB` | operational | number | MiB | `10.0` | — | operator | service | rq-worker |
 | `upload.legacy_delivery_cohort_started_at` | `UPLOAD__LEGACY_DELIVERY_COHORT_STARTED_AT` | operational | datetime (optional) | timestamp | `null` | ISO-8601 timestamp with an explicit timezone offset (for example 2026-12-01T00:00:00Z); unset or empty disables automatic settlem… | operator | service | app |
 | `upload.max_file_size_mb` | `UPLOAD__MAX_FILE_SIZE_MB` | operational | integer | MiB | `100` | 1..MAX_UPLOAD_SIZE_MB MiB (derived from CsvLoaderLimit.MAX_FILE_BYTES); enforced by validate_max_file_size_mb | operator | service | app, rq-worker |

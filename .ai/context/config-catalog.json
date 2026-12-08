@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "generated_at": "2026-12-07T23:49:49Z",
+  "generated_at": "2026-12-08T19:26:04Z",
   "generator": ".ai/tools/generate_config_catalog.py",
   "source": "src/mkobi/config.py",
   "compose_files": [
@@ -3279,7 +3279,7 @@
       "constraints": {
         "ge": 0
       },
-      "valid_range": ">= 0; 0 disables the free-space reserve",
+      "valid_range": ">= 0; plan 06 requires a positive reserve in a deployed tier; 0 is a non-guarded-tier escape; task 294 owns the guarded refusal",
       "visibility": "operator",
       "owner": "mkobi.config.UploadSettings",
       "source": "src/mkobi/config.py#UploadSettings.data_volume_reserve_bytes",
