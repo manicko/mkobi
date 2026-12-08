@@ -112,6 +112,11 @@ class DashboardRepository(IDashboardRepository):
     ) -> list[tuple[dashboard_model.Dashboard, str | None]]:
         """Get dashboards available to user with their access permission.
 
+        The page is a **total order**: ``created_at`` ascending, then ``id``.
+        ``created_at`` is the user-visible column both list DTOs publish, and
+        the primary key breaks a tie, so offset paging over dashboards created
+        in the same instant can neither repeat nor skip a row.
+
         Args:
             user_id: User identifier (UUID).
             db: Async database session.
@@ -126,8 +131,13 @@ class DashboardRepository(IDashboardRepository):
         try:
             if is_admin:
                 # Admin bypass: return all dashboards without access check
-                query = select(dashboard_model.Dashboard).options(
-                    *_metadata_only()
+                query = (
+                    select(dashboard_model.Dashboard)
+                    .options(*_metadata_only())
+                    .order_by(
+                        dashboard_model.Dashboard.created_at,
+                        dashboard_model.Dashboard.id,
+                    )
                 )
                 if limit is not None:
                     query = query.offset(skip).limit(limit)
@@ -145,6 +155,10 @@ class DashboardRepository(IDashboardRepository):
                 .join(access_model.DashboardAccess)
                 .where(access_model.DashboardAccess.user_id == user_id)
                 .options(*_metadata_only())
+                .order_by(
+                    dashboard_model.Dashboard.created_at,
+                    dashboard_model.Dashboard.id,
+                )
             )
             if limit is not None:
                 query = query.offset(skip).limit(limit)
@@ -327,6 +341,10 @@ class DashboardRepository(IDashboardRepository):
     ) -> list[dashboard_model.Dashboard]:
         """Get dashboards, optionally bounded.
 
+        The page is a **total order**: ``created_at`` ascending, then ``id``,
+        matching :meth:`get_by_user`, so offset paging never repeats or skips a
+        dashboard that shares a creation instant with another.
+
         Args:
             db: Async database session.
             limit: Optional maximum number of rows; ``None`` returns all.
@@ -336,8 +354,13 @@ class DashboardRepository(IDashboardRepository):
             List of dashboards.
         """
         try:
-            query = select(dashboard_model.Dashboard).options(
-                *_metadata_only()
+            query = (
+                select(dashboard_model.Dashboard)
+                .options(*_metadata_only())
+                .order_by(
+                    dashboard_model.Dashboard.created_at,
+                    dashboard_model.Dashboard.id,
+                )
             )
             if limit is not None:
                 query = query.offset(skip).limit(limit)

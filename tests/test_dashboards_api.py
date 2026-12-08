@@ -1,6 +1,7 @@
 """Tests for dashboards API endpoints."""
 
 import uuid
+from datetime import UTC, datetime
 
 from fastapi import status
 from httpx import AsyncClient
@@ -42,11 +43,11 @@ class TestGetMyDashboards:
         )
         await async_db_session.flush()
 
-        # The shared list contract pages 100 rows by default over an unordered
-        # select, so a created row can fall outside the default page once the
-        # session database holds more dashboards than that (other suites commit
-        # to the same database). Ask for the contract's maximum page instead of
-        # relying on the default window; the assertion itself is unchanged.
+        # The shared list contract pages 100 rows by default, so a created row
+        # can fall outside the default page once the session database holds more
+        # dashboards than that (other suites commit to the same database). Ask
+        # for the contract's maximum page instead of relying on the default
+        # window; the assertion itself is unchanged.
         response = await authenticated_client.get(
             "/dashboards/my", params={"limit": MAX_LIST_LIMIT}
         )
@@ -977,7 +978,7 @@ class TestGetDashboardsAdmin:
         )
         await async_db_session.flush()
 
-        # The contract's maximum page, not the unordered default window: the
+        # The contract's maximum page, not the default 100-row window: the
         # shared session database holds dashboards committed by other suites.
         response = await authenticated_client.get(
             "/dashboards/", params={"limit": MAX_LIST_LIMIT}
@@ -1043,7 +1044,7 @@ class TestAdminBypass:
         await async_db_session.flush()
 
         # Admin requests their dashboards - should include dashboard they have no access to.
-        # The contract's maximum page, not the unordered default window.
+        # The contract's maximum page, not the default 100-row window.
         response = await authenticated_client.get(
             "/dashboards/my", params={"limit": MAX_LIST_LIMIT}
         )
@@ -1636,3 +1637,141 @@ class TestEffectiveDashboardPermission:
 
         response = await async_client.delete(f"/dashboards/{dashboard.id}")
         assert response.status_code == status.HTTP_204_NO_CONTENT
+
+
+class TestDashboardListTotalOrder:
+    """The paginated dashboard lists have a deterministic total order.
+
+    Batch-86 residual R3: the list assertions were page-independent up to
+    ``MAX_LIST_LIMIT`` but the ordering was undefined, so offset paging could
+    repeat or skip a dashboard whenever two shared a ``created_at``.
+    ``get_by_user`` and ``get_all`` now order by ``created_at`` then ``id``;
+    these tests walk real pages over duplicate sort keys and pin the contract.
+    """
+
+    _PAGE_SIZE = 3
+
+    async def _walk_my_dashboards(
+        self, client: AsyncClient, page_size: int
+    ) -> list[dict]:
+        """Read ``/dashboards/my`` page by page until a short page is served."""
+        collected: list[dict] = []
+        skip = 0
+        while True:
+            response = await client.get(
+                "/dashboards/my", params={"limit": page_size, "skip": skip}
+            )
+            assert response.status_code == status.HTTP_200_OK
+            page = response.json()
+            collected.extend(page)
+            if len(page) < page_size:
+                return collected
+            skip += page_size
+
+    async def test_user_dashboard_pages_return_each_duplicate_key_row_exactly_once(
+        self, async_client: AsyncClient, async_db_session
+    ) -> None:
+        """Two ``created_at`` groups page as one total order, stably."""
+        from mkobi.core.security import create_access_token
+        from mkobi.db.repositories.user_repo import UserRepository
+
+        user_repo = UserRepository()
+        paging_user = await user_repo.create(
+            db=async_db_session,
+            email=f"paging_order_{uuid.uuid4().hex[:8]}@example.com",
+            password_hash="hash",
+            role=UserRole.VIEWER,
+        )
+        await async_db_session.flush()
+
+        repo = DashboardRepository()
+        access_repo = AccessRepository()
+        older = datetime(2025, 12, 1, 9, 0, tzinfo=UTC)
+        newer = datetime(2025, 12, 2, 9, 0, tzinfo=UTC)
+        # The duplicate keys are the point: only ``id`` can separate the rows
+        # inside a group, and only ``created_at`` separates one group from the
+        # other. Four rows per group cross every page boundary.
+        created: dict[datetime, list[uuid.UUID]] = {older: [], newer: []}
+        for index in range(8):
+            group = older if index % 2 == 0 else newer
+            dashboard = await repo.create(
+                db=async_db_session,
+                name=f"paging-order-{uuid.uuid4().hex[:8]}-{index}",
+                created_by=paging_user.id,
+                created_at=group,
+            )
+            created[group].append(dashboard.id)
+            await access_repo.grant_access(
+                db=async_db_session,
+                user_id=paging_user.id,
+                dashboard_id=dashboard.id,
+                permission=DashboardPermission.VIEW,
+            )
+        await async_db_session.flush()
+
+        token = create_access_token(
+            {"user_id": str(paging_user.id), "email": paging_user.email}
+        )
+        async_client.headers["Authorization"] = f"Bearer {token}"
+
+        first = await self._walk_my_dashboards(async_client, self._PAGE_SIZE)
+        second = await self._walk_my_dashboards(async_client, self._PAGE_SIZE)
+
+        expected = [
+            str(dashboard_id)
+            for group in (older, newer)
+            for dashboard_id in sorted(created[group])
+        ]
+        assert [row["id"] for row in first] == expected
+        # Every record exactly once, and the same order on a repeat run.
+        assert len({row["id"] for row in first}) == len(expected)
+        assert [row["id"] for row in second] == expected
+
+    async def test_admin_list_walk_is_one_total_order_over_the_whole_collection(
+        self, async_db_session, test_user: dict
+    ) -> None:
+        """``get_all`` and the admin bypass arm page in one stable order."""
+        repo = DashboardRepository()
+        shared_created_at = datetime(2025, 11, 15, 8, 0, tzinfo=UTC)
+        planted: list[uuid.UUID] = []
+        for index in range(6):
+            dashboard = await repo.create(
+                db=async_db_session,
+                name=f"all-order-{uuid.uuid4().hex[:8]}-{index}",
+                created_by=test_user["id"],
+                created_at=shared_created_at,
+            )
+            planted.append(dashboard.id)
+        await async_db_session.flush()
+
+        page_size = 10
+
+        async def walk() -> list[dashboard_model.Dashboard]:
+            """Walk every page of ``get_all`` until the collection is exhausted."""
+            rows: list[dashboard_model.Dashboard] = []
+            skip = 0
+            while True:
+                page = await repo.get_all(
+                    async_db_session, limit=page_size, skip=skip
+                )
+                rows.extend(page)
+                if len(page) < page_size:
+                    return rows
+                skip += page_size
+
+        first = await walk()
+        second = await walk()
+
+        keys = [(row.created_at, row.id) for row in first]
+        assert keys == sorted(keys), "the walk is not one total order"
+        assert len({row.id for row in first}) == len(first)
+        assert [row.id for row in second] == [row.id for row in first]
+        # The duplicate-key fixtures appear exactly once, in id order.
+        planted_ids = set(planted)
+        assert [row.id for row in first if row.id in planted_ids] == sorted(planted)
+
+        # The admin bypass arm of ``get_by_user`` publishes the same order.
+        admin_rows = await repo.get_by_user(
+            test_user["id"], async_db_session, is_admin=True
+        )
+        assert [row[0].id for row in admin_rows] == [row.id for row in first]

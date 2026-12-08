@@ -4,7 +4,7 @@ import pytest
 from datetime import datetime, timedelta, UTC
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from sqlalchemy import delete
 
@@ -1000,3 +1000,95 @@ class TestCompletionMessageSurvivesWarningTruncation:
             delete(ProcessingLog).where(ProcessingLog.id == task_id)
         )
         await async_db_session.commit()
+
+
+class TestProcessingLogListTotalOrder:
+    """Paginated log reads have a deterministic total order.
+
+    Batch-86 residual R3: the list assertions were page-independent up to
+    ``MAX_LIST_LIMIT`` but the ordering was undefined, so offset paging could
+    repeat or skip a row written in the same instant as another. All three list
+    reads now order by ``started_at`` descending then ``id`` descending.
+    """
+
+    _PAGE_SIZE = 4
+
+    async def test_walking_pages_over_duplicate_started_at_returns_each_log_once(
+        self, async_db_session
+    ) -> None:
+        """Two duplicate ``started_at`` groups page as one stable total order."""
+        from mkobi.db.repositories.dashboard_repo import DashboardRepository
+
+        dashboard = await DashboardRepository().create(
+            db=async_db_session,
+            name=f"log-order-{uuid4().hex[:8]}",
+            description="processing-log ordering",
+        )
+        await async_db_session.flush()
+
+        repo = ProcessingLogRepository()
+        older = datetime.now(UTC) - timedelta(hours=2)
+        newer = datetime.now(UTC) - timedelta(hours=1)
+        # Six rows share ``newer`` and three share ``older``: only ``id`` can
+        # separate the rows inside a group, so the tiebreak is observable.
+        planted: list[tuple[UUID, datetime]] = []
+        for index in range(9):
+            started_at = older if index % 3 == 0 else newer
+            log_id = uuid4()
+            await async_db_session.execute(
+                ProcessingLog.__table__.insert().values(
+                    id=log_id,
+                    dashboard_id=dashboard.id,
+                    status=ProcessingStatus.COMPLETED,
+                    message=f"order-{index}",
+                    started_at=started_at,
+                )
+            )
+            planted.append((log_id, started_at))
+        await async_db_session.flush()
+
+        async def walk() -> list[ProcessingLogRead]:
+            """Walk every ``get_filtered`` page until the rows are exhausted."""
+            rows: list[ProcessingLogRead] = []
+            skip = 0
+            while True:
+                page = await repo.get_filtered(
+                    ProcessingLogFilter(
+                        dashboard_id=dashboard.id,
+                        skip=skip,
+                        limit=self._PAGE_SIZE,
+                    ),
+                    db=async_db_session,
+                )
+                rows.extend(page)
+                if len(page) < self._PAGE_SIZE:
+                    return rows
+                skip += self._PAGE_SIZE
+
+        expected = [
+            log_id
+            for log_id, _ in sorted(
+                planted, key=lambda item: (item[1], item[0]), reverse=True
+            )
+        ]
+
+        first = await walk()
+        second = await walk()
+
+        assert [log.id for log in first] == expected
+        # Every record exactly once, and the same order on a repeat run.
+        assert len({log.id for log in first}) == len(planted)
+        assert [log.id for log in second] == expected
+
+        # ``get_by_dashboard`` publishes the same total order.
+        by_dashboard = await repo.get_by_dashboard(
+            dashboard.id, db=async_db_session
+        )
+        assert [log.id for log in by_dashboard] == expected
+
+        # "Latest" keeps its meaning on a tie: the last-written row wins.
+        latest = await repo.get_latest_by_dashboard(
+            dashboard.id, db=async_db_session
+        )
+        assert latest is not None
+        assert latest.id == expected[0]

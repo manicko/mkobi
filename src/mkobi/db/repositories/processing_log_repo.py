@@ -274,6 +274,11 @@ class ProcessingLogRepository(IProcessingLogRepository):
         The dashboard name is served from a joined scalar; the dashboard entity
         is refused (see ``_log_projection``).
 
+        The list is a **total order**: ``started_at`` descending, then ``id``
+        descending. ``started_at`` is the user-visible key and the primary key
+        breaks a tie, so offset paging over logs written in the same instant can
+        neither repeat nor skip a row.
+
         Args:
             dashboard_id: Dashboard identifier (can be None).
             db: Async database session.
@@ -291,7 +296,10 @@ class ProcessingLogRepository(IProcessingLogRepository):
                 query = query.where(
                     processing_log_model.ProcessingLog.dashboard_id.is_(None)
                 )
-            query = query.order_by(processing_log_model.ProcessingLog.started_at.desc())
+            query = query.order_by(
+                processing_log_model.ProcessingLog.started_at.desc(),
+                processing_log_model.ProcessingLog.id.desc(),
+            )
             result = await db.execute(query)
             rows = result.all()
             logger.info(
@@ -312,6 +320,12 @@ class ProcessingLogRepository(IProcessingLogRepository):
 
         The dashboard name is served from a joined scalar; the dashboard entity
         is refused (see ``_log_projection``).
+
+        The page is a **total order**: ``started_at`` descending, then ``id``
+        descending, so ``skip``/``limit`` paging over logs written in the same
+        instant can neither repeat nor skip a row. ``get_latest_by_dashboard``
+        uses the same order, so "latest" means the row written last among the
+        newest timestamp ties.
 
         Args:
             filters: Filter parameters.
@@ -346,7 +360,10 @@ class ProcessingLogRepository(IProcessingLogRepository):
                     processing_log_model.ProcessingLog.started_at <= end_of_day
                 )
 
-            query = query.order_by(processing_log_model.ProcessingLog.started_at.desc())
+            query = query.order_by(
+                processing_log_model.ProcessingLog.started_at.desc(),
+                processing_log_model.ProcessingLog.id.desc(),
+            )
 
             if filters.skip > 0:
                 query = query.offset(filters.skip)
@@ -374,6 +391,10 @@ class ProcessingLogRepository(IProcessingLogRepository):
         The dashboard name is served from a joined scalar; the dashboard entity
         is refused (see ``_log_projection``).
 
+        "Latest" is a total order -- ``started_at`` descending, then ``id``
+        descending -- so the answer is deterministic when several logs share a
+        timestamp: the row written last among them wins.
+
         Args:
             dashboard_id: Dashboard identifier.
             db: Async database session.
@@ -385,7 +406,10 @@ class ProcessingLogRepository(IProcessingLogRepository):
             result = await db.execute(
                 _log_projection()
                 .where(processing_log_model.ProcessingLog.dashboard_id == dashboard_id)
-                .order_by(processing_log_model.ProcessingLog.started_at.desc())
+                .order_by(
+                    processing_log_model.ProcessingLog.started_at.desc(),
+                    processing_log_model.ProcessingLog.id.desc(),
+                )
                 .limit(1)
             )
             row = result.one_or_none()
