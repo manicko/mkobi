@@ -888,15 +888,16 @@ that mutates its copy cannot change what a sibling reads. A case selected alone 
 runs the rehearsal it needs. The two cases that measure reconciler cleanup keep the
 function-scoped `rehearsed` fixture and never share the observation.
 
-## Known deliberate red signals
+## Historically known deliberate red signals
 
-One non-green signal is expected on this repository. It is documented so a
-future maintainer does not read it as a random failure, a flake, or a broken
-branch. It is not fixed by "making the test pass".
+No non-green signal is expected on this repository today. One bound was once
+expected to stay non-green and is recorded below so a future maintainer does
+not read its history as a random failure, a flake, or a broken branch. It was
+not "fixed" by making a test pass.
 
 | Signal | Where it appears | Status | Tracking |
 |---|---|---|---|
-| Task 028 blocker | no code or test change; `.ai/tasks/todo/028-apply-approved-import-bounds.yaml` stays `status: blocked` | **Blocked on an external input** — the Codex-owned `G-SIZING` sizing manifest does not exist | [Sizing gate](../../.ai/plans/codex/29-theiss-b07-sizing-gate.md), [roadmap](../../.ai/plans/codex/theiss-roadmap.md) |
+| Task 028 bound (historical) | no code or test change; the task lives at `.ai/tasks/done/028-apply-approved-import-bounds_DONE.yaml` with `status: done` | **Resolved** — accepted as a historical carry-forward (`codex_acceptance_recovery_20261124`; approved candidate `19038507`, bounds application `6268c023`) against the approved bounds manifest `.ai/plans/codex/29-theiss-b07-approved-bounds.json`; it was once blocked on the Codex-owned `G-SIZING` sizing manifest | [Sizing gate](../../.ai/plans/codex/29-theiss-b07-sizing-gate.md), [roadmap](../../.ai/plans/codex/theiss-roadmap.md) |
 
 Consequences for a targeted run:
 
@@ -904,9 +905,12 @@ Consequences for a targeted run:
   failure. The installed-release module is green: the wheel it builds and
   installs carries every package, the handlers and all six Theiss resources
   (below).
-- The 028 blocker produces no failing test. Its only evidence commit is a
-  coherence check of the existing limits (`tests/test_config.py`); the sizing
-  manifest it needs is a human/Codex decision, not an implementable change.
+- The 028 bound produced no failing test while it was blocked. Its only evidence
+  commit was a coherence check of the existing limits (`tests/test_config.py`),
+  and the sizing manifest it needed was a human/Codex decision, not an
+  implementable change. It was resolved later as the historical carry-forward
+  recorded in the row above (`codex_acceptance_recovery_20261124`, approved
+  candidate `19038507`, bounds application `6268c023`).
 - The default suite makes **no network request** for installed acceptance: the
   installed-release module is selected deterministically, and the one test that
   really builds and installs a wheel is marked `release` and deselected by

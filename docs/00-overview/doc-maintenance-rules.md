@@ -45,6 +45,7 @@ Do NOT update for:
 
 - Use `kebab-case` for all filenames.
 - Lowercase only; numbers for ordering.
+- Cross-cutting root entry points are the only uppercase exception: `SPEC.md` and `ROADMAP.md`.
 - Specific names at deeper levels (e.g., `schema-core.md`).
 - Avoid generic names like `misc.md` or `notes.md`.
 

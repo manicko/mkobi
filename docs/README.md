@@ -31,6 +31,7 @@ This directory contains the full project documentation for the mkobi BI Dashboar
 | File | Description |
 |------|-------------|
 | [`SPEC.md`](./SPEC.md) | Full project specification (technology stack, architecture, data flow) |
+| [`ROADMAP.md`](./ROADMAP.md) | Active milestone view: the generated `Now` block, tracks, gate diagram and the archive pointer |
 | [`99-reference/run-guide.md`](./99-reference/run-guide.md) | Application setup and launch instructions |
 | [`99-reference/swagger.md`](./99-reference/swagger.md) | Swagger/OpenAPI documentation guide |
 | [`99-reference/api-capability-inventory.md`](./99-reference/api-capability-inventory.md) | Complete API capability inventory: endpoints, gates, response models, and browserless test coverage |

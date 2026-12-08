@@ -452,7 +452,7 @@ The installed-release harness is green: the wheel it builds and installs carries
 every package, the handlers and all six Theiss resources, and the empty-artefact
 case stays as a negative unit test. No module in `tests/dashboard_packages/` is a
 deliberate red any more (see
-[Testing → Known deliberate red signals](../06-backend/testing.md#known-deliberate-red-signals)).
+[Testing → Historically known deliberate red signals](../06-backend/testing.md#historically-known-deliberate-red-signals)).
 
 > The operation tables above are **not** affected by that defect and were not
 > changed by the Theiss V2 resource work: no route was added, renamed or removed
