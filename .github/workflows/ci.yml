@@ -366,6 +366,13 @@ jobs:
       - name: Configuration drift (offline lane)
         run: pwsh -NoProfile -File ./Makefile.ps1 config-check --offline
 
+      # The roadmap contract is host-Python text as well: `.ai/roadmap.yaml`,
+      # the task queue and the generated Now block in `docs/ROADMAP.md`. It
+      # starts no service and runs in seconds, so a stale roadmap fails a normal
+      # run here, beside the other cheap contract lanes.
+      - name: Roadmap contract
+        run: pwsh -NoProfile -File ./Makefile.ps1 roadmap-check
+
       # The contracts lane needs the locked frontend dependencies
       # (`contracts.typescript-projection`) and a candidate `test-app` image.
       - name: Install the locked frontend dependencies

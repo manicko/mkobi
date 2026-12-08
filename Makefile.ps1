@@ -491,6 +491,9 @@ function Show-Help {
     Write-Host "                 --offline    catalog/ENV reference, OpenAPI artifact and policy guards (no Docker)"
     Write-Host "                 --contracts  OpenAPI->TypeScript drift (pinned test-app image + host Node)"
     Write-Host "                 exit 0 clean, 1 drift, 2 unavailable, 3 usage"
+    Write-Host "  roadmap-check  Verify .ai/roadmap.yaml, task milestone references and docs/ROADMAP.md"
+    Write-Host "                 exit 0 no FAIL (warnings printed), 1 a FAIL, 2 usage"
+    Write-Host "  roadmap-render Regenerate the Now block between the markers in docs/ROADMAP.md"
     Write-Host ""
     Write-Host "Database:" -ForegroundColor Yellow
     Write-Host "  migrate        Run alembic upgrade head (one-shot migrate service)"
@@ -1450,6 +1453,43 @@ function Invoke-ConfigCheck {
         else {
             uv run --no-sync python $scriptPath @Argv
         }
+    }
+    finally {
+        Pop-Location
+    }
+}
+
+function Invoke-RoadmapCheck {
+    # The roadmap contract lives in host Python: the registry, the task queue and
+    # the generated Now block are text, so no Docker and no services are needed.
+    # Exit 0 means no FAIL (warnings are printed and tolerated), 1 means a FAIL.
+    param([string[]] $Argv)
+    if (-not (Assert-HostPythonDeps)) {
+        $global:LASTEXITCODE = 1
+        return
+    }
+    $scriptPath = Join-Path $PSScriptRoot '.ai/tools/roadmap.py'
+    Push-Location -LiteralPath $CheckoutRoot
+    try {
+        uv run --no-sync python $scriptPath check @Argv
+    }
+    finally {
+        Pop-Location
+    }
+}
+
+function Invoke-RoadmapRender {
+    # Rewrites only the region between the Now markers in docs/ROADMAP.md and
+    # refuses to write when the markers are absent; nothing else is touched.
+    param([string[]] $Argv)
+    if (-not (Assert-HostPythonDeps)) {
+        $global:LASTEXITCODE = 1
+        return
+    }
+    $scriptPath = Join-Path $PSScriptRoot '.ai/tools/roadmap.py'
+    Push-Location -LiteralPath $CheckoutRoot
+    try {
+        uv run --no-sync python $scriptPath render @Argv
     }
     finally {
         Pop-Location
@@ -4201,6 +4241,8 @@ switch ($TargetKey) {
     'api-inventory'    { Invoke-ApiInventory -Argv $Rest }
     'scan'             { Invoke-Scan -Argv $Rest }
     'config-check'     { Invoke-ConfigCheck -Argv $Rest }
+    'roadmap-check'    { Invoke-RoadmapCheck -Argv $Rest }
+    'roadmap-render'   { Invoke-RoadmapRender -Argv $Rest }
     'lint'             { Invoke-Lint }
     'format'           { Invoke-Format }
     'typecheck'        { Invoke-Typecheck }

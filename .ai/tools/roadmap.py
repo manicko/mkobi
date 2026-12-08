@@ -1,0 +1,1276 @@
+"""Roadmap registry checks and the generated Now block.
+
+This module is the product behind ``.\\Makefile.ps1 roadmap-check`` and
+``.\\Makefile.ps1 roadmap-render``. The milestone registry
+``.ai/roadmap.yaml`` is the only machine-readable milestone state in the
+repository; task state is read from ``.ai/tasks/{todo,done}`` by the
+``roadmap_milestone`` field, so it keeps exactly one home. The prose under
+``docs/roadmap/`` links to the registry; it never duplicates it.
+
+``check``
+    Verifies that the registry, the task queue and the roadmap documents
+    agree, and that ``docs/ROADMAP.md`` carries the Now block the generator
+    would write. Prints one line per finding, then a verdict. Exit ``0`` when
+    nothing FAILs (warnings are printed and tolerated), exit ``1`` on any FAIL,
+    exit ``2`` on a usage or environment error.
+
+``render``
+    Rewrites *only* the lines between ``<!-- BEGIN:now -->`` and
+    ``<!-- END:now -->`` in ``docs/ROADMAP.md``: one table of
+    ``Milestone | Status | Owner | Open tasks | Next action`` for the
+    milestones that are ``in-progress``, ``blocked`` or ``planned``, in that
+    order. The milestone cell is a link built from the milestone's ``track``
+    through the registry's ``tracks:`` mapping, and ``Next action`` is the
+    ``blocked_by`` text for a blocked milestone and the lowest-numbered open
+    task's title otherwise. Output is deterministic and carries no timestamp,
+    so a second run is a no-op. Markers absent means refuse to write: the
+    generator never guesses where its region belongs and never touches the rest
+    of the document.
+
+Check vocabulary
+----------------
+
+FAIL (exit ``1``)
+    1. The registry is missing, unparsable, structurally unusable, or a
+       milestone id repeats.
+    2. A milestone status is outside
+       ``planned|in-progress|blocked|accepted|superseded|archived``.
+    3. A ``blocked`` milestone has no ``blocked_by``, or an
+       ``accepted``/``archived`` milestone still appears in the Now block.
+    4. An open task's ``roadmap_milestone`` is not in the registry.
+    5. Two task files under ``.ai/tasks/`` share the same numeric prefix.
+    6. The Now block in ``docs/ROADMAP.md`` differs from what ``render``
+       produces, or the markers are missing.
+    7. A relative link inside ``docs/ROADMAP.md`` or ``docs/roadmap/**/*.md``
+       does not resolve to an existing file or anchor.
+    8. A roadmap document under ``docs/roadmap/`` is linked from neither
+       ``docs/ROADMAP.md`` nor another roadmap file.
+    9. A milestone's ``track`` has no entry in the registry's ``tracks:``
+       mapping, or the document that entry names does not exist.
+
+WARN (printed, exit stays ``0``)
+    1. A milestone's ``review_by`` is in the past (or is not a date).
+    2. A file in ``.ai/tasks/done/`` does not carry ``status: done``.
+    3. A file in ``.ai/tmp/`` is older than 14 days and its name is not
+       referenced by any tracked file.
+
+Interpretation notes (deliberate, because the contract is silent):
+
+* the registry path is fixed: only ``.ai/roadmap.yaml`` is read. When that file
+  is absent while ``docs/roadmap/roadmap.yaml`` is present, the checkout points
+  at a retired location, and the message names it;
+* a "roadmap document" is a ``*.md`` file under ``docs/roadmap/``. Check 8 is
+  about unreachable documents, so a data file beside them is not an orphan;
+  checks 1-5 already own the registry's integrity;
+* the milestone link is written relative to the document that holds the table,
+  ``docs/ROADMAP.md``: the registry stores ``docs/roadmap/r-01-….md``, and the
+  cell carries ``roadmap/r-01-….md#<id>``. The root-relative form the registry
+  uses would resolve to ``docs/docs/roadmap/…`` from inside ``docs/`` and break
+  check 7, so the document-relative form is the one emitted;
+* an "open" task is unfinished work: it sits in the ``todo`` queue and its
+  declared status is not terminal (``done``, ``accepted``, ``superseded``,
+  ``archived``, ``cancelled``). A file under ``done/`` is finished by location;
+  a status there that disagrees is warn 2, never a second open task;
+* the Now block *counts* the ``todo`` queue only, because the registry's
+  write-authority comment names ``.ai/tasks/todo/*.yaml`` as the source of
+  ``roadmap_milestone``. Check 4 watches the same open set, so a task in any
+  other directory is a member only once it reaches ``todo/``;
+* every task directory that exists on disk under ``.ai/tasks/`` is scanned, not
+  a fixed list: a stale or reintroduced queue still collides loudly on a
+  duplicate prefix instead of being silently ignored. ``templates/`` (the
+  schema) and ``validation/`` (consolidated reports) are not task queues and
+  are skipped;
+* a task file without ``roadmap_milestone`` makes no membership claim, so it
+  is not a FAIL; an unparsable task file is reported on stderr as a diagnostic
+  and only its filename-derived prefix still participates in check 5;
+* links are read as Markdown ``[label](target)``; fenced blocks, inline code,
+  URL schemes and root-absolute targets are not relative links. Reference-style
+  links and raw HTML anchors are out of scope;
+* anchors are compared with the GitHub heading algorithm: strip emphasis and
+  punctuation, lower-case, then one hyphen per space. Duplicate-heading
+  suffixes (``-1``) are not modelled;
+* the numeric prefix is the leading digits of the filename, and a duplicate is
+  a duplicate regardless of which task directory holds it.
+"""
+
+from __future__ import annotations
+
+import argparse
+import logging
+import re
+import subprocess
+import sys
+import time
+from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import dataclass
+from datetime import date
+from pathlib import Path
+from typing import Any
+from urllib.parse import unquote
+
+import yaml
+
+logger = logging.getLogger(__name__)
+
+# Exit codes are part of the public contract.
+EXIT_OK = 0
+EXIT_FAIL = 1
+EXIT_USAGE = 2
+
+LEVEL_FAIL = "FAIL"
+LEVEL_WARN = "WARN"
+
+# The single accepted registry path, relative to the repository root. The
+# retired ``docs/roadmap/roadmap.yaml`` is never read; its presence only
+# explains a miss.
+REGISTRY_PATH = Path(".ai/roadmap.yaml")
+STALE_REGISTRY_PATH = Path("docs/roadmap/roadmap.yaml")
+ROADMAP_DOC = Path("docs/ROADMAP.md")
+ROADMAP_DIR = Path("docs/roadmap")
+# Task files live in the immediate subdirectories of ``.ai/tasks/``. That set is
+# discovered on disk rather than listed here, so a stale or reintroduced queue is
+# still scanned and a duplicate prefix in it still FAILs instead of being
+# silently ignored. ``templates/`` holds the schema and ``validation/`` the
+# consolidated reports; neither is a task queue.
+TASKS_ROOT = Path(".ai/tasks")
+NON_TASK_DIRECTORIES = frozenset({"templates", "validation"})
+DONE_DIRECTORY = Path(".ai/tasks/done")
+TMP_DIRECTORY = Path(".ai/tmp")
+
+BEGIN_MARKER = "<!-- BEGIN:now -->"
+END_MARKER = "<!-- END:now -->"
+# Must equal the line the document carries, byte for byte: a cosmetic difference
+# between generator and document would be a permanent staleness FAIL.
+GENERATED_COMMENT = (
+    "<!-- Generated by `.ai/tools/roadmap.py render` from "
+    "`.ai/roadmap.yaml` and open tasks. "
+    "Do not edit inside the markers. -->"
+)
+
+MILESTONE_STATUSES = (
+    "planned",
+    "in-progress",
+    "blocked",
+    "accepted",
+    "superseded",
+    "archived",
+)
+# The Now block lists current work only, in this order.
+NOW_STATUS_ORDER = ("in-progress", "blocked", "planned")
+HISTORICAL_STATUSES = frozenset({"accepted", "archived"})
+TERMINAL_TASK_STATUSES = frozenset({
+    "done",
+    "accepted",
+    "superseded",
+    "archived",
+    "cancelled",
+})
+# The queues that hold unfinished work. ``done`` is finished by location, and
+# ``plan/`` is no longer a queue: open work is ``todo/`` only.
+OPEN_QUEUES = frozenset({"todo"})
+# The membership source named by the registry's write-authority comment: task
+# membership is read from ``.ai/tasks/todo/*.yaml`` by ``roadmap_milestone``.
+MEMBERSHIP_QUEUES = frozenset({"todo"})
+TASK_SUFFIXES = frozenset({".yaml", ".yml", ".md"})
+TMP_RETENTION_DAYS = 14
+EMPTY_CELL = "-"
+TABLE_HEADER = ("Milestone", "Status", "Owner", "Open tasks", "Next action")
+
+_TASK_NUMBER = re.compile(r"^(\d+)")
+_ISO_DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+_SIMPLE_FIELD = re.compile(r"^(?P<key>[a-z_]+):[ \t]*(?P<value>.*)$")
+# ``[label](target "optional title")`` with an optional ``<...>`` target form.
+_MARKDOWN_LINK = re.compile(
+    r"\[[^\]]*\]\(\s*(<[^>]+>|[^()\s]+)(?:\s+[\"'][^\"']*[\"'])?\s*\)"
+)
+_INLINE_CODE = re.compile(r"`[^`\n]*`")
+_URL_SCHEME = re.compile(r"^[A-Za-z][A-Za-z0-9+.\-]*:")
+_HEADING = re.compile(r"^(#{1,6})\s+(.*?)\s*#*\s*$")
+_SLUG_DROP = re.compile(r"[^\w\s-]")
+
+# Reading a repository file can fail on permissions and on non-UTF-8 content;
+# both are reported where they happen, never raised into the verdict.
+READ_ERRORS = (OSError, UnicodeDecodeError)
+
+
+class RoadmapError(Exception):
+    """The registry or the checkout cannot be read at all."""
+
+
+class RegistryError(RoadmapError):
+    """The registry is missing, unparsable or structurally unusable."""
+
+
+@dataclass(frozen=True)
+class Finding:
+    """One check result, printed as ``[LEVEL] check: detail``."""
+
+    level: str
+    check: str
+    detail: str
+
+
+@dataclass(frozen=True)
+class Milestone:
+    """One registry entry, read by field."""
+
+    identifier: str
+    track: str
+    title: str
+    status: str
+    owner: str
+    blocked_by: str
+    review_by: date | None
+    review_by_text: str
+    order: int
+
+
+@dataclass(frozen=True)
+class Registry:
+    """The parsed registry: milestone entries and the track-to-document mapping."""
+
+    milestones: tuple[Milestone, ...]
+    tracks: Mapping[str, str]
+
+
+@dataclass(frozen=True)
+class TaskFile:
+    """One task file, read by field; the prefix comes from the filename."""
+
+    path: str
+    queue: str
+    prefix: str
+    number: int | None
+    identifier: str
+    title: str
+    status: str
+    milestone: str
+
+    @property
+    def is_open(self) -> bool:
+        """Return whether the task is still in flight.
+
+        A file under ``done/`` is finished work whatever its status field says;
+        contradicting that field is warn 2, not a second open task. Open work
+        therefore lives in the ``todo`` queue and is not terminal.
+        """
+        if self.queue not in OPEN_QUEUES:
+            return False
+        return self.status.strip().lower() not in TERMINAL_TASK_STATUSES
+
+    @property
+    def label(self) -> str:
+        """Return the stable display label: declared id, else filename prefix."""
+        return self.identifier or self.prefix or self.path
+
+
+@dataclass(frozen=True)
+class Region:
+    """Half-open line range of a marker-delimited region."""
+
+    start: int
+    stop: int
+
+
+# ---------------------------------------------------------------------------
+# Repository and document seams
+# ---------------------------------------------------------------------------
+
+
+def find_repo_root(start: Path) -> Path:
+    """Return the checkout that holds ``start``, walking up to ``.git``.
+
+    A linked worktree keeps ``.git`` as a file, so existence is enough; the
+    path is never hardcoded and the tool therefore behaves identically from a
+    primary checkout and from a worktree.
+    """
+    for candidate in (start, *start.parents):
+        if (candidate / ".git").exists():
+            return candidate
+    raise RoadmapError(f"no .git entry above {start}")
+
+
+def read_document(path: Path) -> tuple[list[str], str, bool]:
+    """Return ``(lines, newline, trailing_newline)`` for a Markdown document.
+
+    Line endings are remembered so a rewrite changes the generated region and
+    nothing else, not even the file's byte-level line-ending convention.
+    """
+    raw = path.read_bytes().decode("utf-8")
+    newline = "\r\n" if "\r\n" in raw else "\n"
+    lines = raw.replace("\r\n", "\n").split("\n")
+    trailing_newline = False
+    if lines and lines[-1] == "":
+        lines.pop()
+        trailing_newline = True
+    return lines, newline, trailing_newline
+
+
+def write_document(
+    path: Path, lines: Sequence[str], newline: str, trailing: bool
+) -> None:
+    """Write ``lines`` back with the document's own line ending."""
+    text = newline.join(lines)
+    if trailing or not text:
+        text += newline
+    path.write_bytes(text.encode("utf-8"))
+
+
+def marker_region(lines: Sequence[str]) -> Region | None:
+    """Return the Now block range, or ``None`` when the markers are absent."""
+    start = next(
+        (index for index, line in enumerate(lines) if line.strip() == BEGIN_MARKER),
+        None,
+    )
+    if start is None:
+        return None
+    stop = next(
+        (
+            index
+            for index, line in enumerate(lines[start + 1 :], start=start + 1)
+            if line.strip() == END_MARKER
+        ),
+        None,
+    )
+    if stop is None:
+        return None
+    return Region(start=start, stop=stop + 1)
+
+
+# ---------------------------------------------------------------------------
+# Registry
+# ---------------------------------------------------------------------------
+
+
+def _text(entry: Mapping[str, Any], key: str) -> str:
+    """Return one registry field as stripped text."""
+    value = entry.get(key)
+    return "" if value is None else str(value).strip()
+
+
+def _review_date(entry: Mapping[str, Any]) -> tuple[date | None, str]:
+    """Return the parsed ``review_by`` date and its raw text."""
+    raw = entry.get("review_by")
+    if isinstance(raw, date):
+        return raw, raw.isoformat()
+    text = _text(entry, "review_by")
+    if _ISO_DATE.match(text):
+        try:
+            return date.fromisoformat(text), text
+        except ValueError:
+            return None, text
+    return None, text
+
+
+def registry_missing_message(root: Path) -> str:
+    """Return the miss message, naming a retired location when one is detected."""
+    message = f"{REGISTRY_PATH.as_posix()} is missing"
+    if (root / STALE_REGISTRY_PATH).is_file():
+        message += (
+            f"; {STALE_REGISTRY_PATH.as_posix()} exists instead, which is a retired "
+            "location. The registry lives only at "
+            f"{REGISTRY_PATH.as_posix()}."
+        )
+    return message
+
+
+def _tracks(document: Mapping[str, Any]) -> dict[str, str]:
+    """Return the ``tracks:`` mapping, tolerating its absence but not its shape."""
+    raw = document.get("tracks")
+    if raw is None:
+        return {}
+    if not isinstance(raw, Mapping):
+        raise RegistryError(f"{REGISTRY_PATH.as_posix()} has a non-mapping 'tracks'")
+    return {str(key).strip(): str(value).strip() for key, value in raw.items()}
+
+
+def load_registry(root: Path) -> Registry:
+    """Return the parsed registry, or raise :class:`RegistryError`."""
+    path = root / REGISTRY_PATH
+    if not path.is_file():
+        raise RegistryError(registry_missing_message(root))
+    try:
+        document = yaml.safe_load(path.read_text(encoding="utf-8"))
+    except (OSError, yaml.YAMLError) as exc:
+        raise RegistryError(
+            f"{REGISTRY_PATH.as_posix()} is not a readable YAML mapping: {exc}"
+        ) from exc
+    if not isinstance(document, Mapping):
+        raise RegistryError(f"{REGISTRY_PATH.as_posix()} must be a mapping")
+    entries = document.get("milestones")
+    if not isinstance(entries, list):
+        raise RegistryError(f"{REGISTRY_PATH.as_posix()} has no 'milestones' list")
+    tracks = _tracks(document)
+
+    milestones: list[Milestone] = []
+    for order, entry in enumerate(entries):
+        if not isinstance(entry, Mapping):
+            raise RegistryError(f"milestone entry #{order + 1} is not a mapping")
+        identifier = _text(entry, "id")
+        if not identifier:
+            raise RegistryError(f"milestone entry #{order + 1} has no 'id'")
+        review_by, review_text = _review_date(entry)
+        milestones.append(
+            Milestone(
+                identifier=identifier,
+                track=_text(entry, "track"),
+                title=_text(entry, "title"),
+                status=_text(entry, "status"),
+                owner=_text(entry, "owner"),
+                blocked_by=_text(entry, "blocked_by"),
+                review_by=review_by,
+                review_by_text=review_text,
+                order=order,
+            )
+        )
+    return Registry(milestones=tuple(milestones), tracks=tracks)
+
+
+# ---------------------------------------------------------------------------
+# Tasks
+# ---------------------------------------------------------------------------
+
+
+def task_prefix(name: str) -> tuple[str, int | None]:
+    """Return the filename's numeric prefix as written, and as an integer."""
+    match = _TASK_NUMBER.match(name)
+    if match is None:
+        return "", None
+    return match.group(1), int(match.group(1))
+
+
+def _unquote(value: str) -> str:
+    """Return ``value`` without one surrounding pair of quotes."""
+    text = value.strip()
+    if len(text) >= 2 and text[0] == text[-1] and text[0] in "\"'":
+        return text[1:-1].strip()
+    return text
+
+
+def _line_fields(text: str) -> dict[str, str]:
+    """Return the scalar ``key: value`` fields of a task file, first wins."""
+    fields: dict[str, str] = {}
+    for line in text.splitlines():
+        match = _SIMPLE_FIELD.match(line)
+        if match and match.group("key") not in fields:
+            fields[match.group("key")] = _unquote(match.group("value"))
+    return fields
+
+
+def read_task_fields(path: Path) -> dict[str, str]:
+    """Return the task's scalar fields, read by name and never by position.
+
+    A task file may be YAML or Markdown. One whose YAML does not load is still
+    read line by line, so a status or title is reported as declared; the parse
+    failure itself is a diagnostic on stderr, not a finding class.
+    """
+    try:
+        text = path.read_text(encoding="utf-8")
+    except READ_ERRORS as exc:
+        logger.warning("cannot read %s: %s", path, exc)
+        return {}
+    if path.suffix in {".yaml", ".yml"}:
+        try:
+            document = yaml.safe_load(text)
+        except yaml.YAMLError as exc:
+            logger.warning(
+                "cannot parse %s as YAML (%s); reading its scalar lines instead",
+                path,
+                str(exc).splitlines()[0],
+            )
+            return _line_fields(text)
+        if not isinstance(document, Mapping):
+            logger.warning("cannot parse %s as a YAML mapping", path)
+            return _line_fields(text)
+        return {
+            str(key): "" if value is None else str(value).strip()
+            for key, value in document.items()
+            if not isinstance(value, (list, Mapping))
+        }
+    return _line_fields(text)
+
+
+def task_directories(root: Path) -> list[Path]:
+    """Return the task directories that exist on disk under ``.ai/tasks/``.
+
+    The queue set is discovered, not listed: a stale or reintroduced directory
+    is still scanned, so a duplicate prefix inside it is a FAIL rather than a
+    silent omission. Directories that hold the schema or reports are skipped.
+    """
+    base = root / TASKS_ROOT
+    if not base.is_dir():
+        return []
+    return sorted(
+        path
+        for path in base.iterdir()
+        if path.is_dir() and path.name not in NON_TASK_DIRECTORIES
+    )
+
+
+def load_tasks(root: Path) -> list[TaskFile]:
+    """Return every task file in every task directory under ``.ai/tasks/``."""
+    tasks: list[TaskFile] = []
+    for directory in task_directories(root):
+        for path in sorted(
+            candidate
+            for candidate in directory.iterdir()
+            if candidate.is_file() and candidate.suffix in TASK_SUFFIXES
+        ):
+            fields = read_task_fields(path)
+            prefix, number = task_prefix(path.name)
+            tasks.append(
+                TaskFile(
+                    path=path.relative_to(root).as_posix(),
+                    queue=directory.name,
+                    prefix=prefix,
+                    number=number,
+                    identifier=fields.get("id", ""),
+                    title=fields.get("title", ""),
+                    status=fields.get("status", ""),
+                    milestone=fields.get("roadmap_milestone", ""),
+                )
+            )
+    return tasks
+
+
+# ---------------------------------------------------------------------------
+# Rendering
+# ---------------------------------------------------------------------------
+
+
+def _cell(value: str) -> str:
+    """Return one Markdown table cell: single-line, pipe-escaped, never empty."""
+    text = " ".join(str(value).split())
+    if not text:
+        return EMPTY_CELL
+    return text.replace("|", "\\|")
+
+
+def table_row(values: Sequence[str]) -> str:
+    """Return one Markdown table row."""
+    return "| " + " | ".join(_cell(value) for value in values) + " |"
+
+
+def link_href(target: str) -> str:
+    """Return a registry document path expressed from ``docs/ROADMAP.md``.
+
+    The registry stores repository-root-relative paths, but the table lives in
+    ``docs/``, so ``docs/roadmap/r-01-….md`` must be emitted as
+    ``roadmap/r-01-….md``; the root-relative form would resolve to
+    ``docs/docs/roadmap/…`` and break the link check.
+    """
+    document_dir = ROADMAP_DOC.parent.as_posix()
+    if target.startswith(f"{document_dir}/"):
+        return target[len(document_dir) + 1 :]
+    return target
+
+
+def milestone_cell(milestone: Milestone, tracks: Mapping[str, str]) -> str:
+    """Return the milestone cell: a track link when mapped, else the bare id."""
+    target = tracks.get(milestone.track)
+    if not milestone.track or not target:
+        return milestone.identifier
+    anchor = slugify(milestone.identifier)
+    return f"[{milestone.identifier}]({link_href(target)}#{anchor})"
+
+
+def open_tasks_by_milestone(tasks: Iterable[TaskFile]) -> dict[str, list[TaskFile]]:
+    """Group the tasks that count as a milestone's open membership.
+
+    Membership is the ``todo`` queue, exactly what the registry's
+    write-authority comment names as the source of ``roadmap_milestone``.
+    """
+    grouped: dict[str, list[TaskFile]] = {}
+    for task in tasks:
+        if task.is_open and task.milestone and task.queue in MEMBERSHIP_QUEUES:
+            grouped.setdefault(task.milestone, []).append(task)
+    return grouped
+
+
+def _ordering_key(task: TaskFile) -> tuple[bool, int, str]:
+    """Sort missing prefixes last, then by number, then by path."""
+    return (task.number is None, task.number or 0, task.path)
+
+
+def next_action(open_tasks: Sequence[TaskFile]) -> str:
+    """Return the lowest-numbered open task's title, or ``-``."""
+    ordered = sorted(open_tasks, key=_ordering_key)
+    if not ordered:
+        return EMPTY_CELL
+    head = ordered[0]
+    if head.title:
+        return f"{head.label} - {head.title}"
+    return head.label
+
+
+def milestone_next_action(milestone: Milestone, open_tasks: Sequence[TaskFile]) -> str:
+    """Return what the milestone waits for next.
+
+    A blocked row exists to show the blocker, so it carries ``blocked_by``; an
+    open task id there would hide exactly the thing the row is for. Every other
+    row carries the lowest-numbered open task's title.
+    """
+    if milestone.status == "blocked":
+        return milestone.blocked_by or EMPTY_CELL
+    return next_action(open_tasks)
+
+
+def render_region(registry: Registry, tasks: Iterable[TaskFile]) -> list[str]:
+    """Return the Now block lines, markers included, in deterministic order."""
+    grouped = open_tasks_by_milestone(tasks)
+    lines = [
+        BEGIN_MARKER,
+        GENERATED_COMMENT,
+        "",
+        table_row(TABLE_HEADER),
+        table_row(tuple("---" for _ in TABLE_HEADER)),
+    ]
+    for status in NOW_STATUS_ORDER:
+        for milestone in registry.milestones:
+            if milestone.status != status:
+                continue
+            claimed = grouped.get(milestone.identifier, ())
+            lines.append(
+                table_row((
+                    milestone_cell(milestone, registry.tracks),
+                    milestone.status,
+                    milestone.owner,
+                    str(len(claimed)),
+                    milestone_next_action(milestone, claimed),
+                ))
+            )
+    lines.append(END_MARKER)
+    return lines
+
+
+# ---------------------------------------------------------------------------
+# Link reading
+# ---------------------------------------------------------------------------
+
+
+def _non_fenced_lines(text: str) -> list[str]:
+    """Return the document's lines with fenced code blocks removed."""
+    kept: list[str] = []
+    fenced = False
+    for line in text.splitlines():
+        stripped = line.lstrip()
+        if stripped.startswith("```") or stripped.startswith("~~~"):
+            fenced = not fenced
+            continue
+        if not fenced:
+            kept.append(line)
+    return kept
+
+
+def _without_code(text: str) -> str:
+    """Return ``text`` without fenced blocks and inline code spans."""
+    return _INLINE_CODE.sub("", "\n".join(_non_fenced_lines(text)))
+
+
+def link_targets(text: str) -> list[str]:
+    """Return the Markdown link targets of a document, in source order."""
+    return [
+        match.group(1).strip().strip("<>").strip()
+        for match in _MARKDOWN_LINK.finditer(_without_code(text))
+    ]
+
+
+def slugify(heading: str) -> str:
+    """Return the GitHub-style anchor slug of a heading."""
+    text = re.sub(r"[*_`]", "", heading.strip().lower())
+    text = _SLUG_DROP.sub("", text)
+    return re.sub(r"\s", "-", text)
+
+
+def heading_slugs(text: str) -> set[str]:
+    """Return the anchor slugs a document defines by its headings."""
+    slugs: set[str] = set()
+    for line in _non_fenced_lines(text):
+        match = _HEADING.match(line)
+        if match:
+            slugs.add(slugify(match.group(2)))
+    return slugs
+
+
+def relative_target(source: Path, target: str) -> tuple[Path, str] | None:
+    """Return ``(path, anchor)`` for a relative link, or ``None`` to skip it."""
+    if not target or _URL_SCHEME.match(target) or target.startswith("/"):
+        return None
+    path_part, _, anchor = target.partition("#")
+    path_part = unquote(path_part)
+    resolved = (source.parent / path_part).resolve() if path_part else source.resolve()
+    return resolved, anchor
+
+
+def roadmap_documents(root: Path) -> list[Path]:
+    """Return the documents that carry roadmap links: the hub, then the tree."""
+    documents: list[Path] = []
+    hub = root / ROADMAP_DOC
+    if hub.is_file():
+        documents.append(hub)
+    directory = root / ROADMAP_DIR
+    if directory.is_dir():
+        documents.extend(
+            sorted(path for path in directory.rglob("*.md") if path.is_file())
+        )
+    return documents
+
+
+def linked_paths(source: Path) -> set[Path]:
+    """Return the resolved local paths a document links to."""
+    try:
+        text = source.read_text(encoding="utf-8")
+    except READ_ERRORS as exc:
+        logger.warning("cannot read %s: %s", source, exc)
+        return set()
+    resolved: set[Path] = set()
+    for target in link_targets(text):
+        pair = relative_target(source, target)
+        if pair is not None:
+            resolved.add(pair[0])
+    return resolved
+
+
+# ---------------------------------------------------------------------------
+# Checks
+# ---------------------------------------------------------------------------
+
+
+def _check_registry(root: Path, findings: list[Finding]) -> Registry:
+    """Check 1: the registry exists, parses and has unique milestone ids."""
+    try:
+        registry = load_registry(root)
+    except RegistryError as exc:
+        findings.append(Finding(LEVEL_FAIL, "registry", str(exc)))
+        return Registry(milestones=(), tracks={})
+    seen: dict[str, int] = {}
+    for milestone in registry.milestones:
+        seen[milestone.identifier] = seen.get(milestone.identifier, 0) + 1
+    for identifier, count in seen.items():
+        if count > 1:
+            findings.append(
+                Finding(
+                    LEVEL_FAIL,
+                    "registry",
+                    f"milestone id {identifier!r} appears {count} times",
+                )
+            )
+    return registry
+
+
+def _check_tracks(root: Path, registry: Registry, findings: list[Finding]) -> None:
+    """Check 9: every milestone resolves to an existing track document."""
+    for milestone in registry.milestones:
+        if not milestone.track:
+            findings.append(
+                Finding(
+                    LEVEL_FAIL,
+                    "track",
+                    f"{milestone.identifier} declares no track",
+                )
+            )
+            continue
+        target = registry.tracks.get(milestone.track)
+        if not target:
+            findings.append(
+                Finding(
+                    LEVEL_FAIL,
+                    "track",
+                    f"{milestone.identifier} has track {milestone.track!r}, "
+                    "which has no entry in the registry's tracks mapping",
+                )
+            )
+            continue
+        if not (root / target).is_file():
+            findings.append(
+                Finding(
+                    LEVEL_FAIL,
+                    "track",
+                    f"track {milestone.track!r} maps to {target}, "
+                    f"which does not exist (needed by {milestone.identifier})",
+                )
+            )
+
+
+def _check_statuses(milestones: Sequence[Milestone], findings: list[Finding]) -> None:
+    """Check 2: every status belongs to the closed vocabulary."""
+    for milestone in milestones:
+        if milestone.status not in MILESTONE_STATUSES:
+            shown = milestone.status or "<missing>"
+            findings.append(
+                Finding(
+                    LEVEL_FAIL,
+                    "status",
+                    f"{milestone.identifier} has status {shown!r}, "
+                    f"expected one of {', '.join(MILESTONE_STATUSES)}",
+                )
+            )
+
+
+def _check_milestone_consistency(
+    root: Path,
+    milestones: Sequence[Milestone],
+    findings: list[Finding],
+) -> None:
+    """Check 3: blocked milestones are explained; history stays out of the Now block."""
+    for milestone in milestones:
+        if milestone.status == "blocked" and not milestone.blocked_by:
+            findings.append(
+                Finding(
+                    LEVEL_FAIL,
+                    "blocked-by",
+                    f"{milestone.identifier} is blocked but has no blocked_by",
+                )
+            )
+    historical = [m for m in milestones if m.status in HISTORICAL_STATUSES]
+    if not historical:
+        return
+    doc = root / ROADMAP_DOC
+    if not doc.is_file():
+        return
+    lines, _newline, _trailing = read_document(doc)
+    region = marker_region(lines)
+    if region is None:
+        return
+    block = "\n".join(lines[region.start : region.stop])
+    for milestone in historical:
+        pattern = re.compile(rf"(?<![\w-]){re.escape(milestone.identifier)}(?![\w-])")
+        if pattern.search(block):
+            findings.append(
+                Finding(
+                    LEVEL_FAIL,
+                    "now-block-history",
+                    f"{milestone.identifier} is {milestone.status} "
+                    "and must not appear in the Now block",
+                )
+            )
+
+
+def _check_task_milestones(
+    tasks: Sequence[TaskFile],
+    registry: Registry,
+    findings: list[Finding],
+) -> None:
+    """Check 4: an open task's declared milestone exists in the registry."""
+    known = {milestone.identifier for milestone in registry.milestones}
+    for task in tasks:
+        if not task.is_open or not task.milestone:
+            continue
+        if task.milestone not in known:
+            findings.append(
+                Finding(
+                    LEVEL_FAIL,
+                    "task-milestone",
+                    f"{task.path} claims unknown milestone {task.milestone!r}",
+                )
+            )
+
+
+def _check_task_prefixes(tasks: Sequence[TaskFile], findings: list[Finding]) -> None:
+    """Check 5: one numeric prefix, one task, across every task directory."""
+    grouped: dict[int, list[TaskFile]] = {}
+    for task in tasks:
+        if task.number is not None:
+            grouped.setdefault(task.number, []).append(task)
+    for number in sorted(grouped):
+        claims = grouped[number]
+        if len(claims) > 1:
+            paths = ", ".join(
+                task.path for task in sorted(claims, key=lambda t: t.path)
+            )
+            findings.append(
+                Finding(
+                    LEVEL_FAIL,
+                    "task-prefix",
+                    f"prefix {number:03d} is claimed by {len(claims)} files: {paths}",
+                )
+            )
+
+
+def _check_now_block(
+    root: Path,
+    registry: Registry,
+    tasks: Iterable[TaskFile],
+    findings: list[Finding],
+) -> None:
+    """Check 6: the Now block is present and matches what ``render`` produces."""
+    doc = root / ROADMAP_DOC
+    if not doc.is_file():
+        findings.append(
+            Finding(
+                LEVEL_FAIL,
+                "now-block",
+                f"{ROADMAP_DOC.as_posix()} is missing, so the "
+                f"{BEGIN_MARKER} / {END_MARKER} markers are absent; "
+                "create the document and run `roadmap render`",
+            )
+        )
+        return
+    lines, _newline, _trailing = read_document(doc)
+    region = marker_region(lines)
+    if region is None:
+        findings.append(
+            Finding(
+                LEVEL_FAIL,
+                "now-block",
+                f"{ROADMAP_DOC.as_posix()} has no {BEGIN_MARKER} / {END_MARKER} region",
+            )
+        )
+        return
+    expected = render_region(registry, tasks)
+    actual = [line.rstrip() for line in lines[region.start : region.stop]]
+    if actual == expected:
+        return
+    mismatch = next(
+        (
+            index
+            for index, (found, wanted) in enumerate(zip(actual, expected, strict=False))
+            if found != wanted
+        ),
+        min(len(actual), len(expected)),
+    )
+    found_line = actual[mismatch] if mismatch < len(actual) else "<end of block>"
+    wanted_line = expected[mismatch] if mismatch < len(expected) else "<end of block>"
+    findings.append(
+        Finding(
+            LEVEL_FAIL,
+            "now-block",
+            "the Now block is stale; run `roadmap render`. First difference in "
+            f"{ROADMAP_DOC.as_posix()}: found {found_line!r}, "
+            f"expected {wanted_line!r}",
+        )
+    )
+
+
+def _check_links(root: Path, findings: list[Finding]) -> None:
+    """Check 7: every relative link in a roadmap document resolves."""
+    for source in roadmap_documents(root):
+        relative = source.relative_to(root).as_posix()
+        try:
+            text = source.read_text(encoding="utf-8")
+        except READ_ERRORS as exc:
+            findings.append(
+                Finding(LEVEL_FAIL, "link", f"{relative} cannot be read: {exc}")
+            )
+            continue
+        slugs: dict[Path, set[str]] = {}
+        for target in link_targets(text):
+            pair = relative_target(source, target)
+            if pair is None:
+                continue
+            resolved, anchor = pair
+            if not resolved.exists():
+                findings.append(
+                    Finding(
+                        LEVEL_FAIL, "link", f"{relative} links to missing {target!r}"
+                    )
+                )
+                continue
+            if not anchor:
+                continue
+            if resolved not in slugs:
+                try:
+                    slugs[resolved] = (
+                        heading_slugs(resolved.read_text(encoding="utf-8"))
+                        if resolved.is_file()
+                        else set()
+                    )
+                except READ_ERRORS as exc:
+                    logger.warning("cannot read %s: %s", resolved, exc)
+                    slugs[resolved] = set()
+            if anchor not in slugs[resolved]:
+                findings.append(
+                    Finding(
+                        LEVEL_FAIL,
+                        "link",
+                        f"{relative} links to unknown anchor {target!r}",
+                    )
+                )
+
+
+def _check_orphans(root: Path, findings: list[Finding]) -> None:
+    """Check 8: every roadmap document is linked from another roadmap document."""
+    directory = root / ROADMAP_DIR
+    if not directory.is_dir():
+        return
+    documents = sorted(path for path in directory.rglob("*.md") if path.is_file())
+    if not documents:
+        return
+    linked: set[Path] = set()
+    for source in roadmap_documents(root):
+        linked |= linked_paths(source)
+    for path in documents:
+        if path.resolve() not in linked:
+            findings.append(
+                Finding(
+                    LEVEL_FAIL,
+                    "orphan",
+                    f"{path.relative_to(root).as_posix()} is linked from neither "
+                    f"{ROADMAP_DOC.as_posix()} nor another roadmap document",
+                )
+            )
+
+
+def _check_review_by(milestones: Sequence[Milestone], findings: list[Finding]) -> None:
+    """WARN 1: a milestone review date has passed."""
+    today = date.today()
+    for milestone in milestones:
+        if not milestone.review_by_text:
+            continue
+        if milestone.review_by is None:
+            findings.append(
+                Finding(
+                    LEVEL_WARN,
+                    "review-by",
+                    f"{milestone.identifier} has review_by "
+                    f"{milestone.review_by_text!r}, which is not an ISO date",
+                )
+            )
+        elif milestone.review_by < today:
+            findings.append(
+                Finding(
+                    LEVEL_WARN,
+                    "review-by",
+                    f"{milestone.identifier} passed its review_by "
+                    f"{milestone.review_by.isoformat()}",
+                )
+            )
+
+
+def _check_done_statuses(tasks: Sequence[TaskFile], findings: list[Finding]) -> None:
+    """WARN 2: a task archived under ``done/`` still claims another status."""
+    prefix = f"{DONE_DIRECTORY.as_posix()}/"
+    for task in tasks:
+        if not task.path.startswith(prefix):
+            continue
+        if task.status.strip().lower() != "done":
+            shown = task.status or "<missing>"
+            findings.append(
+                Finding(
+                    LEVEL_WARN,
+                    "done-status",
+                    f"{task.path} sits in the done queue with status {shown!r}",
+                )
+            )
+
+
+def _git_grep_candidates(root: Path, names: Sequence[str]) -> list[str] | None:
+    """Return tracked files that contain one of ``names``, or ``None`` if unknown."""
+    if not names:
+        return []
+    argv = ["git", "-C", str(root), "grep", "-l", "-F"]
+    for name in names:
+        argv.extend(["-e", name])
+    argv.append("--")
+    try:
+        completed = subprocess.run(argv, capture_output=True, text=True, check=False)
+    except OSError as exc:
+        logger.warning("git grep unavailable: %s", exc)
+        return None
+    if completed.returncode not in (0, 1):
+        logger.warning("git grep failed: %s", completed.stderr.strip())
+        return None
+    return [line for line in completed.stdout.splitlines() if line]
+
+
+def referenced_names(root: Path, names: Sequence[str]) -> set[str] | None:
+    """Return which of ``names`` appear inside a tracked file."""
+    candidates = _git_grep_candidates(root, names)
+    if candidates is None:
+        return None
+    contents: list[str] = []
+    for relative in candidates:
+        try:
+            contents.append(
+                (root / relative).read_text(encoding="utf-8", errors="ignore")
+            )
+        except OSError as exc:
+            logger.warning("cannot read tracked file %s: %s", relative, exc)
+    haystack = "\n".join(contents)
+    return {name for name in names if name in haystack}
+
+
+def _check_tmp_retention(root: Path, findings: list[Finding]) -> None:
+    """WARN 3: scratch files outlive the retention window and are unreferenced."""
+    directory = root / TMP_DIRECTORY
+    if not directory.is_dir():
+        return
+    cutoff = time.time() - TMP_RETENTION_DAYS * 86400
+    stale: list[Path] = []
+    for path in directory.rglob("*"):
+        if not path.is_file():
+            continue
+        try:
+            if path.stat().st_mtime < cutoff:
+                stale.append(path)
+        except OSError as exc:
+            logger.warning("cannot stat %s: %s", path, exc)
+    if not stale:
+        return
+    names: dict[Path, tuple[str, str]] = {
+        path: (path.relative_to(root).as_posix(), path.name) for path in stale
+    }
+    candidates = sorted({value for pair in names.values() for value in pair})
+    referenced = referenced_names(root, candidates)
+    if referenced is None:
+        findings.append(
+            Finding(
+                LEVEL_WARN,
+                "tmp-retention",
+                f"{len(stale)} file(s) under {TMP_DIRECTORY.as_posix()} are older "
+                f"than {TMP_RETENTION_DAYS} days; references could not be read",
+            )
+        )
+        return
+    for path in stale:
+        relative, name = names[path]
+        if relative in referenced or name in referenced:
+            continue
+        findings.append(
+            Finding(
+                LEVEL_WARN,
+                "tmp-retention",
+                f"{relative} is older than {TMP_RETENTION_DAYS} days and "
+                "referenced by no tracked file",
+            )
+        )
+
+
+def run_checks(root: Path) -> list[Finding]:
+    """Return every finding for ``root`` in check order."""
+    findings: list[Finding] = []
+    registry = _check_registry(root, findings)
+    tasks = load_tasks(root)
+    _check_statuses(registry.milestones, findings)
+    _check_milestone_consistency(root, registry.milestones, findings)
+    _check_tracks(root, registry, findings)
+    _check_task_milestones(tasks, registry, findings)
+    _check_task_prefixes(tasks, findings)
+    _check_now_block(root, registry, tasks, findings)
+    _check_links(root, findings)
+    _check_orphans(root, findings)
+    _check_review_by(registry.milestones, findings)
+    _check_done_statuses(tasks, findings)
+    _check_tmp_retention(root, findings)
+    return findings
+
+
+# ---------------------------------------------------------------------------
+# Commands
+# ---------------------------------------------------------------------------
+
+
+def _emit_check(root: Path, findings: Sequence[Finding]) -> int:
+    """Print every finding and return the exit code."""
+    failures = sum(1 for finding in findings if finding.level == LEVEL_FAIL)
+    warnings = sum(1 for finding in findings if finding.level == LEVEL_WARN)
+    sys.stdout.write(f"roadmap check ({root})\n")
+    for finding in findings:
+        sys.stdout.write(f"  [{finding.level}] {finding.check}: {finding.detail}\n")
+    exit_code = EXIT_FAIL if failures else EXIT_OK
+    sys.stdout.write(f"verdict: {failures} fail, {warnings} warn (exit {exit_code})\n")
+    return exit_code
+
+
+def command_check(root: Path) -> int:
+    """Run the checks and print the verdict."""
+    return _emit_check(root, run_checks(root))
+
+
+def command_render(root: Path) -> int:
+    """Regenerate the Now block; write nothing else and only when it changed."""
+    doc = root / ROADMAP_DOC
+    if not doc.is_file():
+        logger.error("%s is missing; refusing to write", ROADMAP_DOC.as_posix())
+        return EXIT_FAIL
+    try:
+        registry = load_registry(root)
+    except RegistryError as exc:
+        logger.error("%s; refusing to write", exc)
+        return EXIT_FAIL
+    lines, newline, trailing = read_document(doc)
+    region = marker_region(lines)
+    if region is None:
+        logger.error(
+            "%s has no %s / %s region; refusing to write",
+            ROADMAP_DOC.as_posix(),
+            BEGIN_MARKER,
+            END_MARKER,
+        )
+        return EXIT_FAIL
+    rendered = render_region(registry, load_tasks(root))
+    if [line.rstrip() for line in lines[region.start : region.stop]] == rendered:
+        sys.stdout.write("roadmap render: Now block already current\n")
+        return EXIT_OK
+    write_document(
+        doc,
+        [*lines[: region.start], *rendered, *lines[region.stop :]],
+        newline,
+        trailing,
+    )
+    sys.stdout.write("roadmap render: Now block updated\n")
+    return EXIT_OK
+
+
+# ---------------------------------------------------------------------------
+# Command line
+# ---------------------------------------------------------------------------
+
+
+def _build_parser() -> argparse.ArgumentParser:
+    """Return the CLI parser, accepting both PowerShell and POSIX spellings."""
+    parser = argparse.ArgumentParser(
+        prog="roadmap.py",
+        description="Check the roadmap registry and regenerate the Now block.",
+        allow_abbrev=False,
+    )
+    commands = parser.add_subparsers(dest="command", required=True)
+    for name, help_text in (
+        ("check", "Verify the registry, the task queue and the roadmap documents."),
+        ("render", "Regenerate the Now block between the markers in docs/ROADMAP.md."),
+    ):
+        subparser = commands.add_parser(name, help=help_text, allow_abbrev=False)
+        subparser.add_argument(
+            "-Root",
+            "--root",
+            dest="root",
+            type=Path,
+            default=None,
+            help="Repository root to use (default: the checkout holding this tool).",
+        )
+    return parser
+
+
+def main(argv: Sequence[str] | None = None, *, root: Path | None = None) -> int:
+    """Run the roadmap CLI and return its exit code."""
+    try:
+        options = _build_parser().parse_args(argv)
+    except SystemExit as exc:  # argparse already reported the usage problem
+        return EXIT_USAGE if exc.code else EXIT_OK
+    try:
+        base = root if root is not None else options.root
+        if base is not None:
+            resolved = Path(base).resolve()
+            if not resolved.is_dir():
+                logger.error("root %s is not a directory", resolved)
+                return EXIT_USAGE
+        else:
+            resolved = find_repo_root(Path(__file__).resolve().parent)
+        if options.command == "render":
+            return command_render(resolved)
+        return command_check(resolved)
+    except RoadmapError as exc:
+        logger.error("%s", exc)
+        return EXIT_USAGE
+    except Exception:  # noqa: BLE001 - the CLI must never crash into "clean"
+        logger.exception("roadmap command failed unexpectedly")
+        return EXIT_USAGE
+
+
+if __name__ == "__main__":
+    logging.basicConfig(
+        level=logging.INFO,
+        format="%(levelname)s %(message)s",
+        stream=sys.stderr,
+    )
+    raise SystemExit(main())

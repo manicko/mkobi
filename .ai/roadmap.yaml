@@ -1,0 +1,69 @@
+# The only machine-readable milestone state in this repository.
+#
+# Status vocabulary (closed set):
+#   planned | in-progress | blocked | accepted | superseded | archived
+#
+# Write authority:
+#   - `id`, `title`, `track`, `accepts_when`: a planner proposes, the maintainer accepts.
+#   - `status`: only a validator or the maintainer, at an acceptance gate. An agent never self-accepts.
+#   - Task membership is NOT stored here. It is read from `.ai/tasks/todo/*.yaml` by `roadmap_milestone`,
+#     so task state has exactly one home.
+#
+# Accepted history is frozen in `docs/roadmap/archive/<year>.md`; it is never re-edited, only appended.
+
+version: 1
+updated: 2026-12-08
+
+# Track to document mapping. `render` builds the milestone link as `<doc>#<milestone id, lowercased>`.
+tracks:
+  pa-ing: docs/roadmap/r-01-pa-ingestion.md
+  m03: docs/roadmap/r-02-m03-release.md
+
+milestones:
+  - id: PA-ING-05
+    track: pa-ing
+    title: Ingestion correctness and typed boundaries
+    status: in-progress
+    owner: implementor
+    plan: .ai/plans/86-ingestion-artifacts-execution-plan.md
+    review_by: 2026-12-22
+    accepts_when:
+      - Every failure class carries one domain code from source through admission and durable detail
+      - Year-over-year entity keys derive from the declared group-by keys
+      - Graph preflight blocks both write tables being cleared when a declared dimension or measure is missing
+      - One bounded vocabulary rebuild runs unconditionally in both write modes
+      - APPEND refuses an incompatible stored measure-key set before any mutation
+      - Writer and reader share one numeric renderer, with legacy data repaired as an operational step
+      - Legacy jobs carry a deterministic identity, refusal is inspected, claim is conditional and settlement is cohort-gated
+      - Operator documentation matches the shipped keys, expressions and field list
+
+  - id: PA-ING-06
+    track: pa-ing
+    title: Ingestion capacity, locks and residence
+    status: in-progress
+    owner: implementor
+    plan: .ai/plans/86-ingestion-artifacts-execution-plan.md
+    review_by: 2026-12-22
+    accepts_when:
+      - UPLOAD_STORAGE_UNAVAILABLE is published across every tier
+      - One volume guard primitive with a positive reserve setting
+      - Legacy uploads refuse above the reserve without leaving a partial
+      - Fixed stripes serialize open and acquire only; the per-batch mutex stays non-blocking
+      - Lock retirement is bounded and the historical pass is cursored and counted
+      - Managed members and worker intermediates respect the same reserve and leave no partial
+      - Staging residence resolves under the single configured root, with a non-creating resolver for the sweep
+      - Capacity and lock runbooks exist and the counters are published on the existing component
+      - Container and constrained-volume acceptance passes with plan 10 and plan 11
+
+  - id: M03
+    track: m03
+    title: Hosted CI, dependency reports and release qualification
+    status: blocked
+    owner: maintainer
+    plan: .ai/plans/codex/78-dependency-upgrade-roadmap.md
+    review_by: 2026-12-22
+    blocked_by: "Maintainer publishes the PR workflow, runs the hosted pilot, and supplies the registry and rollback inputs"
+    accepts_when:
+      - The hosted workflow runs the release gate on a pull request and reports a receipt
+      - Weekly dependency candidates are produced by an automatic workflow
+      - The release images qualify and roll back on a recorded run
