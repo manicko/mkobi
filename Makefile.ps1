@@ -3975,7 +3975,10 @@ function Invoke-WorktreeFinish {
     & git -C $CheckoutRoot merge-base --is-ancestor HEAD $targetRef
     if ($LASTEXITCODE -eq 1) {
         $worktrunk = if ($env:WORKTRUNK_BIN) { $env:WORKTRUNK_BIN } else { 'git-wt' }
-        & $worktrunk -C $CheckoutRoot merge --no-commit --no-remove -- $Argv[0]
+        # --no-commit skips Worktrunk's default commit and squash; --no-squash
+        # makes that guarantee explicit rather than implicit in --no-commit.
+        # The rebase and fast-forward still run.
+        & $worktrunk -C $CheckoutRoot merge --no-commit --no-squash --no-remove -- $Argv[0]
         if ($LASTEXITCODE -ne 0) { return }
         & git -C $CheckoutRoot merge-base --is-ancestor HEAD $targetRef
     }

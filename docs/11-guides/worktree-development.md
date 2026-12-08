@@ -18,7 +18,7 @@ related:
 | Worktree creation, registration, list refresh and removal | Native OpenCode. Project configuration selects `.worktrees` and disables the `worktrunk` strategy plugin. |
 | Session location and terminal state | OpenCode. Move the session at a turn boundary and close terminals using the source directory before removal. |
 | Branch attachment and local environment | Native OpenCode. Desktop runs `git worktree add --detach <dir> <ref>`, so the checkout starts detached. The project startup command (`commands.start`) then runs `Makefile.ps1 worktree-init` in that worktree; it attaches a branch only when the checkout is detached, then provisions local `.env` and locked dependencies. |
-| Review, commit, pre-merge checks and integration | Git and Worktrunk CLI. `worktree-finish` runs the single `pre-merge` hook (`Makefile.ps1 check`) and then `git-wt merge --no-commit --no-remove -- <target>`: it rebases the source branch onto the target, fast-forwards the target, creates no merge commit or squash, and keeps the worktree. There are no `pre-start` or `pre-remove` hooks. Use an explicit target and keep the worktree. |
+| Review, commit, pre-merge checks and integration | Git and Worktrunk CLI. `worktree-finish` runs the single `pre-merge` hook (`Makefile.ps1 check`) and then `git-wt merge --no-commit --no-squash --no-remove -- <target>`: it rebases the source branch onto the target, fast-forwards the target, creates no merge commit or squash (the source branch's individual commits are preserved), and keeps the worktree. There are no `pre-start` or `pre-remove` hooks. Use an explicit target and keep the worktree. |
 | Runtime cleanup | Operator, explicitly before removal; native Desktop removal runs no Makefile cleanup and no repository guard. `fullclean --yes --worktree-only` checks ownership and integration, then removes the associated containers, networks and volumes; `worktree-purge` deletes the branch after removal. |
 
 ## OpenCode setup and routine workflow
@@ -51,13 +51,14 @@ related:
    requires a linked worktree, an attached source branch, a clean tree, and an
    existing local target that differs from the source. Worktrunk runs the single
    `pre-merge` hook (`Makefile.ps1 check`) and then
-   `git-wt merge --no-commit --no-remove -- <target>`: `--no-commit` skips the
-   auto-commit and the squash, so the source branch is rebased onto the target
-   and the target is fast-forwarded without a merge commit; `--no-remove` keeps
-   the worktree. A hook-approval refusal is surfaced to the operator and must
-   never be bypassed with `--no-hooks`. `worktree-finish` resolves Worktrunk from
-   `git-wt` on PATH or `$env:WORKTRUNK_BIN`; both `wt` and `git-wt` v0.83.0 are
-   currently on PATH. An isolated check migrates its test database before
+   `git-wt merge --no-commit --no-squash --no-remove -- <target>`: `--no-commit`
+   skips the auto-commit and `--no-squash` preserves the individual commits,
+   while the rebase moves the source onto the target and the merge fast-forwards
+   it without a merge commit; `--no-remove` keeps the worktree. A hook-approval
+   refusal is surfaced to the operator and must never be bypassed with
+   `--no-hooks`. `worktree-finish` resolves Worktrunk from `git-wt` on PATH or
+   `$env:WORKTRUNK_BIN`; both `wt` and `git-wt` v0.83.0 are currently on PATH.
+   An isolated check migrates its test database before
    checking schema drift. After verifying integration, `worktree-finish` records
    the evidence and runs `fullclean --yes --worktree-only` for this worktree's
    Docker stacks. A failure before the evidence is written leaves the target

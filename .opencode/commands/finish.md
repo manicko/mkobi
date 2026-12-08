@@ -32,8 +32,9 @@ On a non-zero exit, name the stage before anything else:
 - Hook-approval refusal: surface it; never pass `--no-hooks`.
 
 On success the source branch was rebased onto the target and the target
-fast-forwarded (no merge commit or squash; the rebase is skipped when the source
-tip is already an ancestor) and the worktree was kept. Report the source tip, the
+fast-forwarded (no merge commit or squash, so the source branch's individual
+commits are preserved; the rebase is skipped when the source tip is already an
+ancestor) and the worktree was kept. Report the source tip, the
 target's before/after tips, the evidence ref
 `refs/mkobi/integrated/<sanitized-branch>` and the JSON record under
 `<primary-checkout>/.ai/tmp/worktree-integration/`; `<sanitized-branch>` replaces
