@@ -29,6 +29,12 @@ files:
     targets:
       - type: function
         name: buildManagedV2ChartRequest
+  - path: src/mkobi/services/dashboard_query_service.py
+    targets:
+      - type: method
+        name: DashboardQueryService._resolve_v2_structure_scope
+      - type: method
+        name: DashboardQueryService._profile_scatter_chart
 research_gate:
   question: Which existing transition can update only the applied profile-year scope while preserving pending main-filter edits and export consistency?
   alternatives:
@@ -42,12 +48,18 @@ research_gate:
 acceptance_criteria:
   - Show the current request sequence and which existing expectation pins deferred year application.
   - Trace effective year and eligibility from the accepted main scope through structure-only request, response, export and retry, including Apply, Discard, invalid year and out-of-order responses.
-  - Explain how the same-scope G11 fixed current ISO YTD computation stays independent of profile-year edits and how existing session and generation guards are reused.
+  - >-
+    Show that V2 G11 uses the selected profile_year intersected with the
+    applied global date interval, like G05–G10. Trace how a year change updates
+    the G11 profile_scatter result through the existing session and generation
+    guards. Use the V2 scope documented in dashboards-managed-query-api.md.
 acceptance_evidence:
   - The report includes a state transition and request matrix, fixture or revision, source anchors and the verdict with a precise acceptance test.
+  - The matrix covers two eligible years and records the effective V2 G11 interval and profile_scatter.year for each.
 deliverables:
   - .ai/research/312-theiss-profile-year-request-lifecycle.md
 out_of_scope:
   - Tasks 306 and 315 own implementation and acceptance. Task 288 owns session-cache repair and task 301 owns row layout.
 tests_to_run:
   - '.\Makefile.ps1 fe-test-fast ManagedDashboardView.test.tsx ManagedDashboardFilters.test.tsx'
+  - '.\Makefile.ps1 test-select tests/dashboard_packages/test_dashboard_query_calculations.py::test_g11_profile_year_selects_the_calendar_window -q'

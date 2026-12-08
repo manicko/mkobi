@@ -53,8 +53,9 @@ acceptance_criteria:
     Selecting an available year immediately updates the year-dependent charts
     and their displayed scope with no main Apply click. A different year
     issues a structure read or reuses an accepted exact-key result, with no
-    new market chart request. G11 keeps its fixed current ISO YTD window
-    when it shares the structure request envelope.
+    new market chart request. All V2 structure charts G05–G11 use the
+    selected profile_year intersected with the applied global date interval.
+    The visible G11 profile_scatter updates with that structure response.
   - >-
     With dirty main filters, the year change uses the last applied filters
     and leaves the draft and its Apply/Discard behavior intact. Applying
@@ -68,7 +69,7 @@ acceptance_criteria:
   - Record request-count assertions in a focused test and a browser check with a dirty main filter.
 acceptance_evidence:
   - Focused view tests record market and structure request counts and request scopes for immediate changes, dirty draft, Apply, Discard and stale responses.
-  - Task 315 records live observations for dirty draft, retained year, scoped retry and exported versus visible snapshot.
+  - Task 315 records live observations for dirty draft, retained year, scoped retry, G11 scope across two years and exported versus visible snapshot.
 out_of_scope:
   - Task 301 owns panel order. Task 216 verifies task 215's general rollout. Task 288 owns session-cache behavior.
 tests_to_run:
