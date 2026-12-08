@@ -347,7 +347,14 @@ class CSVLoader:
 
         Raises:
             FileNotFoundError: If file does not exist.
-            ValueError: If file cannot be read.
+            AppException: With a typed code per failure class, decided at the
+                reader rather than left for a boundary to infer from message
+                text: ``FILE_TOO_LARGE`` when the file (decompressed, for
+                .csv.gz) exceeds the ceiling, ``INVALID_FILE_TYPE`` when a
+                mislabelled file makes the reader panic,
+                ``FILE_PROCESSING_ERROR`` when the content cannot be decoded or
+                parsed as CSV, and ``VALIDATION_ERROR`` when a configured
+                required column is absent from the frame.
         """
         return self.load_csv(file_path)
 
