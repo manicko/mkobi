@@ -118,11 +118,13 @@ prepared_evidence:
     - >-
       No independent 11-chart value oracle exists for a grain change (task 307 states this explicitly);
       do not present theiss_v2_value_oracle.py as the gate. Parity rests on identical stored rows and
-      the 104-passed query/snapshot selection in .ai/tmp/evidence-89/309-arms.md.
+      the earlier adjacent query/snapshot selection (104 passed at c3fd81b9; not re-run in this lane),
+      recorded in .ai/tmp/evidence-89/309-arms.md.
   reuse:
-    - '.ai/tmp/validate-impl/codex-verification-prep/backend-gates.md'
-    - '.ai/tmp/validate-impl/codex-verification-prep/harness.md'
-    - '.ai/tmp/validate-impl/codex-verification-prep/head-package-query.json'
+    - '.ai/tmp/evidence-89/309-arms.md'
+    - '.ai/tmp/evidence-89/309-arms.json'
+    - '.ai/tmp/evidence-89/309-coverage.json'
+    - '.ai/tmp/evidence-89/309-measure.ps1'
   evidence_files:
     - '.ai/tmp/evidence-89/309-arms.md'
     - '.ai/tmp/evidence-89/309-arms.json'

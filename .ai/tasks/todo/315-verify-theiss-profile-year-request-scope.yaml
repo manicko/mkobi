@@ -42,13 +42,13 @@ prepared_evidence:
   gates_run:
     - command: npm test -- --coverage.enabled=false ManagedDashboardView.test.tsx ManagedDashboardFilters.test.tsx
       exit_code: 0
-      duration: 186.51 s (verbose rerun; first pass 233.70 s)
+      duration: 'not recorded as evidence (machine variance); first pass 233.70 s in the earlier lane'
       result: 3 files, 186 tests passed, 0 failed
       note: >-
         The filter is a case-insensitive substring match, so it also collects
         UnmanagedDashboardView.test.tsx — the selection is 3 files, not 2. The extra test passes.
         `.\Makefile.ps1 fe-test-fast` expands to this exact npm command (function
-        `Invoke-FeTestFast`, Makefile.ps1:2202-2218; dispatch entry :4272); the wrapper was denied
+        `Invoke-FeTestFast` and its dispatch entry); the wrapper was denied
         to the lane's allowlist, so the underlying command was run instead.
     - command: npm run build
       exit_code: 0
@@ -81,15 +81,16 @@ prepared_evidence:
     - 'managedDashboardExportSnapshot.ts:817-828 resolvedYear from the accepted response, year_unresolved refusal'
     - 'ManagedDashboardView.test.tsx:2802 immediate year change keeps the applied main scope; :1300 year-only read sequence; :3030 scoped retry; :3062 superseded response; :1519 invalid year pruned; :1861 G11 draws as its own section'
   not_yet_evidenced:
-    - 'Visible year switch (structure chart swaps while the market chart persists) — needs agent-browser.'
-    - 'Exported scatter equals the visible scatter, and the frozen structure_year round-trip.'
     - 'The year shown from resolvedYear (ManagedDashboardView.tsx:1518-1520).'
+    - 'A custom applied date interval intersected with the selected year; covered by the response contract and focused tests.'
+    - 'Numeric rows inside the exported PNG; the snapshot carries identity/state, and visible/export equality rests on the rendered points.'
   reuse:
-    - '.ai/tmp/validate-impl/codex-verification-prep/frontend-gates.md'
-    - '.ai/tmp/validate-impl/codex-verification-prep/static-contracts.md'
-    - '.ai/tmp/validate-impl/codex-verification-prep/head-package-query.json'
-    - '.ai/tmp/validate-impl/codex-verification-prep/harness.md'
-    - '.ai/tmp/validate-impl/codex-verification-prep/head-read.ps1 (repeatable probe; caches its token)'
+    - '.ai/tmp/evidence-89/315-scenarios.md'
+    - '.ai/tmp/evidence-89/315-structure-2025.json'
+    - '.ai/tmp/evidence-89/mkobi-g11-2025.png'
+    - '.ai/tmp/evidence-89/mkobi-g11-2025.snapshot.json'
+    - '.ai/tmp/evidence-89/309-coverage.json'
+    - '.ai/tmp/evidence-89/probe-structure.ps1'
   evidence_files:
     - '.ai/tmp/evidence-89/315-scenarios.md'
     - '.ai/tmp/evidence-89/315-structure-2025.json'

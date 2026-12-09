@@ -41,7 +41,7 @@ prepared_evidence:
       exit_code: 0
       duration: 9.14 s
       result: 3 files, 221 tests passed, 0 failed
-      note: '`.\Makefile.ps1 fe-test-fast` expands to this npm command (function `Invoke-FeTestFast`, Makefile.ps1:2202-2218; dispatch entry :4272); the wrapper was denied to the lane.'
+      note: '`.\Makefile.ps1 fe-test-fast` expands to this npm command (function `Invoke-FeTestFast` and its dispatch entry); the wrapper was denied to the lane.'
     - command: npm run build
       exit_code: 0
       result: 'tsc -b clean, 2198 modules, 23 chunks'
@@ -69,14 +69,12 @@ prepared_evidence:
     footprint_px: '16 screen / 23 PDF'
     clearance_px: 8
   not_yet_evidenced:
-    - The 130-week fixture with 65 readable dates, and the short fitting range, rendered at 1838 and 390.
-    - Pixel overlap, clipping and narrow page overflow (313 measured 6.83 px autoranged, 9.20 px pinned, on the host).
-    - The PNG-960 count (not in the test surface table) and real PNG/PDF artifacts.
-    - The TZ=America/New_York execution — that belongs to the task 310 gate, not this selection.
+    - 'The TZ=America/New_York execution; it belongs to the task 310 gate, not this selection.'
+    - 'Poppler text inspection of the exported PNG; it is a raster, so ticks are counted in the DOM before encoding.'
   reuse:
-    - '.ai/tmp/validate-impl/codex-verification-prep/frontend-gates.md'
-    - '.ai/tmp/validate-impl/codex-verification-prep/static-contracts.md'
-    - '.ai/tmp/validate-impl/codex-verification-prep/harness.md'
+    - '.ai/tmp/evidence-89/316-rendered.md'
+    - '.ai/tmp/evidence-89/316-weekly-960.png'
+    - '.ai/tmp/evidence-89/316-probe.html'
   evidence_files:
     - '.ai/tmp/evidence-89/316-rendered.md'
     - '.ai/tmp/evidence-89/316-weekly-960.png'

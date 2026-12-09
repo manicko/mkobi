@@ -26,8 +26,10 @@ remaining_verification:
     112 checks at b1eaf35d. The runtime now carries a published 7-archive PostgreSQL 19 dashboard,
     c99367a3-46d2-40b7-9642-a679a4a5170b, batch f6bc5419-b7c5-45dc-af23-7e3a471eb451 completed 7/7 with
     1,523,149 aggregate rows and 11 charts, so republishing is no longer the first step. All 35 source
-    files remain available for a fuller rebuild. Open: the matched three-sample timing campaign against
-    that one fixture and cache condition, plus the browser scenarios listed in not_yet_evidenced.
+    files remain available for a fuller rebuild. Delivered: the matched three-sample timing campaign
+    (216-timing.json) and the browser request-count scenarios (216-scenarios.md). Open: the
+    single-audience fixture, a saved valid/invalid audience, an empty publication, the pre-215 before
+    arm (not runnable at HEAD) and a screenshot record.
     Historical note (2026-12-04, b1eaf35d): an isolated copy of the stopped PostgreSQL 19 development
     volume held 11 aggregate rows and no populated dashboard. That described the eroded snapshot, not the
     current runtime, and no longer applies.
@@ -120,8 +122,9 @@ prepared_evidence:
       Matched campaign on this fixture: three samples per scenario after one discarded warm-up.
       Medians 0.52 s (options, seven controls), 0.35 s (options, category page), 2.61 s (broad
       market), 3.17 s (broad structure 2026), 0.61 s (narrow market 2025), 1.77 s (narrow structure
-      2025); every chart complete with strict coverage and zero missing-dimension facts. One request
-      returns all charts, so first-chart time is not claimed.
+      2025); every chart returned complete. The separate 11-chart capture (309-coverage.json) records
+      strict coverage and zero missing-dimension facts for the same fixture and audience.
+      One request returns all charts, so first-chart time is not claimed.
     caveat: >-
       The campaign reports median and range per scenario, not a before/after pair: the pre-215 arm is
       not runnable at HEAD, and the task 214 timings remain historical context only.
@@ -130,15 +133,18 @@ prepared_evidence:
     - 'Filter vocabulary is namespaced pkg.<dashboard_id>.<control>; the unprefixed name returns an empty list rather than an error.'
     - 'A package marked ENTITY_SCOPE_V2 rejects any explicitly set legacy field (category, advertisers, display_brands, active_week_threshold) even when null; send entity_scope and omit them.'
   not_yet_evidenced:
-    - Browser scenarios: multi-select categories and brands, search and paging, single-audience fixture, empty publication, saved valid and invalid audience, controlled failure with Retry, export/summary consistency.
-    - The matched three-sample before/after timing campaign against one fixture and cache condition.
-    - Request-count reconciliation for rapid edits, repeated Apply and stale responses on the live view (the focused tests cover them in simulation).
+    - 'Single-audience fixture with no saved selection (this fixture has 7 audiences).'
+    - 'Saved valid/invalid audience selection; creating one would mutate the shared filter state.'
+    - 'Empty publication state; no disposable empty publication exists on this target.'
+    - 'The pre-215 before arm cannot be run at HEAD; task 214 timings remain historical context.'
+    - 'No screenshot file was produced; the captures are the request-count table and the JSON files.'
   reuse:
-    - '.ai/tmp/validate-impl/codex-verification-prep/frontend-gates.md'
-    - '.ai/tmp/validate-impl/codex-verification-prep/backend-gates.md'
-    - '.ai/tmp/validate-impl/codex-verification-prep/harness.md'
-    - '.ai/tmp/validate-impl/codex-verification-prep/head-package-query.json'
-    - '.ai/tmp/validate-impl/codex-verification-prep/head-read.ps1'
+    - '.ai/tmp/evidence-89/216-scenarios.md'
+    - '.ai/tmp/evidence-89/216-timing.json'
+    - '.ai/tmp/evidence-89/216-export-consistency.json'
+    - '.ai/tmp/evidence-89/probe-options.ps1'
+    - '.ai/tmp/evidence-89/probe-structure.ps1'
+    - '.ai/tmp/evidence-89/timing-campaign.ps1'
   evidence_files:
     - '.ai/tmp/evidence-89/216-scenarios.md'
     - '.ai/tmp/evidence-89/216-timing.json'

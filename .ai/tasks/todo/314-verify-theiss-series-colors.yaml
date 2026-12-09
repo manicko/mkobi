@@ -43,7 +43,7 @@ prepared_evidence:
       result: 2 files, 199 tests passed, 0 failed
       note: >-
         `.\Makefile.ps1 fe-test-fast <filters>` expands to this exact npm command
-        (function `Invoke-FeTestFast`, Makefile.ps1:2202-2218; dispatch entry :4272); the wrapper
+        (function `Invoke-FeTestFast` and its dispatch entry); the wrapper
         itself was denied to the lane's allowlist, so the underlying command was run verbatim from
         frontend/ instead.
     - command: npm run build
@@ -66,14 +66,14 @@ prepared_evidence:
     - 'managedChartConversion.test.ts:821 reported pair separated in every palette, full and pooled; :831 every touching pair + swatch==fill; :850 PDF prefix and typography parity; :913 determinism incl. paletteId E; :885 overflow'
     - 'ManagedChartRenderer.test.tsx:1367 literal OTHERS vs pooled group; :1034 prior-year line'
   not_yet_evidenced:
-    - Rendered distinguishability of neighbouring marks and legend swatches (Plotly is mocked in the tests).
-    - The palette-E literal pair values and the same snapshot's real PNG/PDF artifact.
-    - A second real data category (the only real scope in the tests is the single toothpaste fixture).
-    - Totals preservation under the colour change (the P14 fixtures carry no stack totals).
+    - 'The exact pair named in the task 302 report; covered by the committed conversion tests, not re-rendered.'
+    - 'Legend entries beyond the first 14 of the 33 rendered G01 entries; the committed test covers every touching pair.'
+    - 'PDF text inspection: charts are embedded as images, so pdftotext finds no tick or label text.'
   reuse:
-    - '.ai/tmp/validate-impl/codex-verification-prep/frontend-gates.md'
-    - '.ai/tmp/validate-impl/codex-verification-prep/static-contracts.md'
-    - '.ai/tmp/validate-impl/codex-verification-prep/harness.md'
+    - '.ai/tmp/evidence-89/314-rendered.md'
+    - '.ai/tmp/evidence-89/314-palettes.json'
+    - '.ai/tmp/evidence-89/314-g01-palette-E.png'
+    - '.ai/tmp/evidence-89/314-dashboard.pdf'
   evidence_files:
     - '.ai/tmp/evidence-89/314-rendered.md'
     - '.ai/tmp/evidence-89/314-palettes.json'

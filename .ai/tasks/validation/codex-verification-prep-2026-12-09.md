@@ -26,6 +26,7 @@ evidence index also marks the cached token `credential`, which is not a claim):
 | `4748faca` | The draft this file replaces. It described evidence produced in the now-removed `lucky-otter` worktree, carried a per-arm timing table that no configuration reproduced, and named the wrong runner for one CI job. | Git history; it is the base revision of plan 89. |
 | `032eec8c` (B1) | Factual corrections to that draft: 13 dead plan 78 targets, the six `prepared_evidence` blocks, this file's identity and line count, §5 reduced to method only, §10 replaced by the unrecoverable-artefact statement. | Commit `032eec8c`, `.ai/plans/89-codex-verification-remediation-and-evidence.md` §3 B1. |
 | this revision (B7) | The authoritative report. Rewritten **in place** at the same path, because all six `prepared_evidence.report` links and the commits that cite this path would otherwise dangle; a successor file would force six link edits for no gain. | The commit that carries this file; plan 89 §6 logs it. |
+| corrective pass | After independent validation: the four stale `not_yet_evidenced` blocks and 216's "Open" sentence were reconciled with the delivered evidence; `314` states that only the first 14 of 33 rendered legend entries were sampled; `316` attributes `26 at 960` to research 313 rather than the test table; the 309 row counts are labelled as chart rows vs facts; the `reuse` lists point at `.ai/tmp/evidence-89`; the task anchors are symbol-only; red/green task 318 logs were added. | This commit. |
 
 **Worktree:** `C:\py_dev\mkobi\.worktrees\clever-nebula`
 (`mkobi-clever-nebula-42238540`). Base `4748faca`; batch commits B1 `032eec8c`, B2 `e0b2515b`,
@@ -59,12 +60,7 @@ their outputs are indexed in §7. Appendix A reproduces them with the surviving 
 
 ### 1.3 Line references drift after B2
 
-The `prepared_evidence` notes in tasks 314, 315 and 316 name `Makefile.ps1:2202-2218` for
-`Invoke-FeTestFast` and `:4272` for its dispatch. Those were exact at `032eec8c`; B2 added 11 lines
-to `Makefile.ps1` (the directory guard at `:393`), so at this revision the function is
-`Makefile.ps1:2213-2229` and the dispatch is `:4283` (`measured`, `Select-String` over the file at
-`e0b2515b`). Resolve these anchors by symbol, not by line. No task file is rewritten for this; the
-notes are inside `prepared_evidence` and this plan may only append to that block.
+The `prepared_evidence` notes in tasks 314, 315 and 316 name the function `Invoke-FeTestFast` and its dispatch entry without line numbers. B2 added 11 lines to `Makefile.ps1` (the directory guard at `:386-390` and the `-PathType Leaf` read at `:393`), so at this revision the function is `Makefile.ps1:2213-2229` and the dispatch is `:4283` (`measured`, `Select-String` over the file at `e0b2515b`). Resolve these anchors by symbol, not by line.
 
 ---
 
@@ -186,7 +182,9 @@ Compose model used for the re-provision: `docker/docker-compose.yml` +
   | E narrow market 2025 | 0.613 | 0.606-0.614 | 4/4 | 213 |
   | E narrow structure 2025 | 1.768 | 1.598-1.804 | 7/7 | 532 |
 
-  Every chart was `complete` with strict coverage and zero missing-dimension facts. One request
+  Every chart returned `complete`; the separate 11-chart capture
+  ([309-coverage.json](../../tmp/evidence-89/309-coverage.json)) records strict coverage and zero
+  missing-dimension facts for the same fixture and audience. One request
   returns all charts, so **first-chart time is not separable and is not claimed**. The campaign is
   also summarised inside 216's `prepared_evidence.timing_samples`, which now names this file instead
   of the withdrawn single sample.
@@ -240,13 +238,15 @@ the index present and `000000000009`.
 - **All-in-one coverage capture** ([309-coverage.json](../../tmp/evidence-89/309-coverage.json),
   produced by [probe-all.ps1](../../tmp/evidence-89/probe-all.ps1)): one `package-query` returning all
   11 charts at `all 18+` on the same fixture, `measured`, **one sample per arm** - profile 2026:
-  14.545 s, 11/11 `complete`, 1,233 rows; profile 2025: 8.903 s, 11/11 `complete`, 1,184 rows. Every
+  14.545 s, 11/11 `complete`, **1,233 chart rows (1,260 facts incl. 27 scatter points)**; profile 2025:
+  8.903 s, 11/11 `complete`, **1,184 chart rows (1,209 facts incl. 25 scatter points)**. Every
   chart reports `metric_coverage.strict = true` with `missing_dimension_facts = 0`, and G01's stack
   totals are identical in both arms: `6608.651505270999`, `19048.905973666`, `36041.705970145`.
   This is coverage, **not** the matched campaign, and it is the replacement for the lost
   `head-package-query.json`.
 - **Blocking gaps:** no independent 11-chart value oracle exists for a grain change (307 says so;
-  parity rests on identical stored rows and the 104-passed query/snapshot selection); the warm-cache
+  parity rests on identical stored rows and the earlier adjacent query/snapshot selection - 104 passed
+  at `c3fd81b9`, not re-run in this lane); the warm-cache
   disk-read difference 307 observed did **not** reproduce; an **application-level** rollback to a
   pre-308 release needs a pre-308 image, which is external (§8).
 
@@ -263,8 +263,8 @@ Files: [309-arms.md](../../tmp/evidence-89/309-arms.md),
 `measured` on the live SPA, palette switched through the dashboard control; legend fills read from
 the rendered Plotly SVG and trace colours from the same figure.
 
-- **Five palettes, real 41-brand G01 legend:** no two consecutive legend entries share a fill in
-  any palette. Repeats exist only at distance >= 2 (palette E repeats `rgb(182,89,84)` at indexes
+- **Five palettes, first 14 of the 33 rendered G01 legend entries (41 eligible brands):** no two
+  consecutive entries among them share a fill in any palette. Repeats exist only at distance >= 2 (palette E repeats `rgb(182,89,84)` at indexes
   1, 3, 12 and `rgb(28,94,154)` at 4, 10, 13 - never adjacent). Per-palette fills and legend order
   are in [314-palettes.json](../../tmp/evidence-89/314-palettes.json).
 - **Swatch == fill:** for the palette-E three-series scope (`Others`, `СЛАБИПРОКТ`, `СЛАБИЛЕН`)
@@ -343,8 +343,9 @@ the rendered Plotly SVG and trace colours from the same figure.
   | 960 px | 130 | **26** | 12.84 px | 0 | 0 | none |
 
   Research 313 measured 6.83 px autoranged / 9.20 px pinned at 1838; this run is 8.78 px pinned,
-  the same regime. The 65/7/26 counts match the committed `EXPECTED` table in
-  `managedWeeklyDisplayLabels.test.ts`.
+  the same regime. `65` and `7` match the committed `EXPECTED` table in
+  `managedWeeklyDisplayLabels.test.ts`; `26 at 960` is research 313's PNG-960 measurement, because
+  that table has no 960 surface (its `26` is the PDF-narrow 1151 one).
 - **Real export artifact:** [316-weekly-960.png](../../tmp/evidence-89/316-weekly-960.png)
   (101,042 bytes) produced by `Plotly.toImage` at 960x540 scale 2 from the same 130-week figure,
   showing the 26 labels with no overlap.
@@ -397,7 +398,7 @@ worktree cannot produce). Class: `dead-path`, `artefact-loss`, `vocabulary`, `st
 | **D11** 216 did not cite the prior verification | **fixed here** | `032eec8c`: 216's `prepared_evidence.prior_verification` names [the 2026-12-04 report](../../research/216-theiss-dashboard-read-and-filter-verification.md) and its `f60425aa` resolution, and records that commit as the acceptance record, not the implementation commit. Do not re-open the fixed search defect. | pointer |
 | **D12** §9 line count | **fixed here** | `032eec8c`: 340 task-file lines + 238 report lines = 578 added, 0 deleted (`git show --stat 4748faca`). | numeral |
 | **D13** `fe-test-fast` reference range | **fixed here** | `032eec8c`: 314/315/316 name the function `Invoke-FeTestFast` plus its dispatch entry. Line numbers drifted after B2 (§1.3); resolve by symbol - function at `Makefile.ps1:2213-2229`, dispatch `:4283`. | metadata |
-| **D14** task 282/318 missing test module | **fixed here** | Plan 89 B3 delivered it in commit `0ef5b0da`: `tests/test_container_legacy_upload_residence.py`, test-only, four tests. Red run (one-off `_configured_users_root` repoint at the platformdirs base, reverted): 4 failed on the residence assertion with the wrong base, not on import or fixture. Green: `.\Makefile.ps1 test-select tests/test_container_legacy_upload_residence.py -q` → 4 passed, exit 0. The module is present at this revision, so 282's file citation is satisfiable; 282 remains blocked only on its live constrained-volume joint stack and the plan 11 capacity evidence. | test-gap |
+| **D14** task 282/318 missing test module | **fixed here** | Plan 89 B3 delivered it in commit `0ef5b0da`: `tests/test_container_legacy_upload_residence.py`, test-only, four tests. Red run (one-off `_configured_users_root` repoint at the platformdirs base, reverted): 4 failed on the residence assertion with the wrong base, not on import or fixture. Green: `.\Makefile.ps1 test-select tests/test_container_legacy_upload_residence.py -q` → 4 passed, exit 0. The module is present at this revision, so 282's file citation is satisfiable; 282 remains blocked only on its live constrained-volume joint stack and the plan 11 capacity evidence. Red and green logs: [318-red.log](../../tmp/evidence-89/318-red.log), [318-green.log](../../tmp/evidence-89/318-green.log). | test-gap |
 
 ---
 
@@ -423,6 +424,7 @@ working here, not committed evidence, and it is never staged.
 | [314-palettes.json](../../tmp/evidence-89/314-palettes.json) | `measured` | Per-palette rendered legend fills and legend order for the 41-brand G01 legend, with the neighbour-duplicate check. |
 | [314-g01-palette-E.png](../../tmp/evidence-89/314-g01-palette-E.png) | `measured` | The real in-SPA PNG export of G01 at palette E (66,574 bytes) - one half of the "same snapshot, two surfaces" pair. |
 | [314-dashboard.pdf](../../tmp/evidence-89/314-dashboard.pdf) | `measured` | The real in-SPA dashboard PDF export of the same snapshot (pdfmake, 6 pages, A3 landscape, 534,717 bytes). |
+| [314-swatch-totals.json](../../tmp/evidence-89/314-swatch-totals.json) | `measured` | Swatch==fill pairs for palette E and the 0-mismatch counts for all five palettes on the three-series scope, plus the palette E vs D totals. |
 | [315-scenarios.md](../../tmp/evidence-89/315-scenarios.md) | `measured` | The dirty-draft year switch (2 requests, applied scope, draft survives), Apply (2) / Discard (0), G11 parity, and the reproduced test cases. |
 | [315-structure-2025.json](../../tmp/evidence-89/315-structure-2025.json) | `measured` | The structure-only response for `profile_year: 2025`: 7 charts `complete`, 25 observed-week G11 points, structure scope carrying the year. |
 | [mkobi-g11-2025.png](../../tmp/evidence-89/mkobi-g11-2025.png) | `measured` | The real in-SPA G11 PNG export (168,813 bytes) that embeds the export snapshot. |
@@ -430,6 +432,8 @@ working here, not committed evidence, and it is never staged.
 | [316-rendered.md](../../tmp/evidence-89/316-rendered.md) | `host-rendered` | Tick counts 65/7/26 at 1838/390/960, minimum gaps, zero overlaps/clipping/overflow, and the 130-week ceiling that forces a host render. |
 | [316-weekly-960.png](../../tmp/evidence-89/316-weekly-960.png) | `host-rendered` | The real `Plotly.toImage` PNG of the 130-week figure at 960x540 scale 2 (101,042 bytes). |
 | [316-probe.html](../../tmp/evidence-89/316-probe.html) | `host-rendered` | The probe page that renders `denseWeeks(130)` through the production figure compiler; kept out of `frontend/` and out of the tree. |
+| [318-red.log](../../tmp/evidence-89/318-red.log) | `measured` | The red run against the committed module with `_configured_users_root` repointed at the platformdirs base: 4 failed on the residence/subpath assertions, exit 1; the patch was reverted. |
+| [318-green.log](../../tmp/evidence-89/318-green.log) | `measured` | The green container-lane run of the task 318 module: 4 passed, exit 0. |
 | [gates.log](../../tmp/evidence-89/gates.log) | `measured` | The three frontend selections, lint, and their exit codes at this revision (199/2, 221/3, 186/3, lint 0). |
 | [backend-gates.log](../../tmp/evidence-89/backend-gates.log) | `measured` | The container-lane `test-select` run in `mkobi-test-clever-nebula-42238540`: 66 collected, 66 passed, exit 0. |
 | [probe-options.ps1](../../tmp/evidence-89/probe-options.ps1) | `static` | The option-page probe used for vocabulary counts; caches a token so it does not consume the login budget. |
