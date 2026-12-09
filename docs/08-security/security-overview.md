@@ -218,9 +218,17 @@ test migration job read the same per-stack secret through
 `REDISCLI_AUTH` sourced from that file inside the container, so the credential
 never appears in argv, `docker compose config` output or health output. The files
 must be provisioned before a raw `docker compose ... up`; `.\Makefile.ps1`
-generates them on start. The coordinated **production** credential cutover and
-the single-issuer topology remain pending release work, and enabling
-authentication for only some consumers is an outage, not a partial win.
+generates them on start. The coordinated **production** credential cutover
+remains pending release work, and enabling authentication for only some
+consumers is an outage, not a partial win.
+
+**The shipped API topology is one issuer process per container.** The production
+image's `CMD` (`docker/Dockerfile`) starts `uvicorn` with `--host` and `--port`
+only and carries no `--workers` fan-out, so a deployed container is
+single-issuer by construction. That is a **deployment gate**, not a runtime
+setting: running more issuer processes is what
+[Deployment Gate: Single Issuer](#deployment-gate-single-issuer) forbids, and
+the multi-issuer design that would lift it remains pending release work.
 
 - Nested variables use double underscore format: `DATABASE__HOST`, `DATABASE__PORT`, `JWT__SECRET_KEY`
 - The YAML source is for non-sensitive overrides only; the packaged `app.yaml` is comment-only and currently declares none.
@@ -505,7 +513,7 @@ as for a served handle.
 - **No Redis log entries**: the plaintext password is never logged by the application, and no log record carries the handle — not the whole value and not a prefix of it. The retrieval route logs only the administrator id and the outcome.
 - **Commit-then-store ordering**: the credential handoff happens **after** the database commit that makes the credential real. A credential written first would survive a database rollback and unlock a password for a user that does not exist; the chosen order inverts that into a recoverable state.
 - **Endpoints affected**: `POST /api/v1/admin/users/{id}/reset-password` and `POST /api/v1/admin/registration-requests/{id}/approve` — both return `retrieval_token` instead of `temp_password`.
-- **Partially fixed at the proxy**: The retrieval handle no longer reaches the application's request line on either operation, and the application access log redacts the deprecated `GET` path's handle segment. `docker/nginx/nginx.conf` still declares no `log_format` and writes the full request line to its **own** access log in the default `combined` format, so a legacy `GET` path still appears there. That file belongs to another phase; this is recorded as a hand-over, not as a closed finding.
+- **Retained at both logs, with no producing route**: the handle travels in the POST body, so it never reaches a request line. Two defences stay in place as defence in depth: the application filter `CredentialPathRedactionFilter` / `redact_credential_paths()` (`src/mkobi/core/logging_config.py`), and the edge template's `map $uri $loggable_uri`, which feeds `log_format mkobi_redacted` and `access_log /dev/stdout mkobi_redacted` in `docker/nginx/nginx.conf.template`. Neither has a producing route: they redact the handle segment of a replayed retired-path request exactly as for a served handle, so the edge log no longer carries a legacy `GET` handle either. There is no `docker/nginx/nginx.conf` — the template is the only edge configuration and is rendered to `/tmp/nginx.conf` at container start.
 
 ### Deployment Gate: Single Issuer
 
@@ -527,9 +535,17 @@ a hard release gate, not a runtime setting:
   (24 hours)**, that is the longest an outstanding handle can remain claimable, covering
   approved-but-unclaimed registrations and admin-reset credentials alike.
 
-Enabling the boundary in a deployed topology, the coordinated Redis credential cutover and the
-retirement of the legacy plaintext namespace are release-engineering work owned outside this
-document change.
+The shipped production image starts a single `uvicorn` process with no
+`--workers` fan-out (`docker/Dockerfile` `CMD`), which is exactly the topology
+the gate above requires, so a deployed container satisfies it as configured.
+Adding issuer processes — extra workers, replicas, or a second contending
+container — is what the gate forbids. The multi-issuer design that would lift it
+and the coordinated production Redis credential cutover remain
+release-engineering work owned outside this document.
+
+The retirement of the legacy plaintext namespace is **not** pending: the
+credential-bearing `GET` was retired (task 287) and only the POST with the handle
+in its body is served.
 
 
 ### Configuration

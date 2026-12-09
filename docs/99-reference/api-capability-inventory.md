@@ -73,7 +73,7 @@ dependency callables in `src/mkobi/api/deps.py` is:
 |---|---|
 | `anonymous` | no auth callable in the dependency graph; rate limiting only |
 | `authenticated` | `get_current_user_dependency`, or `require_editor_role` (editor or higher) |
-| `admin` | `require_admin_role` |
+| `admin` | `require_admin_role` (the `/admin`, `/users`, dashboard-create and package-catalog routes) and the layout-scoped `require_layout_admin_role` — the same admin role prerequisite, refused by the first with `INSUFFICIENT_PERMISSIONS`. They share the `admin` class, and only the layout writes use the scoped guard, which answers `403 PERMISSION_DENIED` instead (register row `DP-12-C`). |
 | `dashboard:view` | `require_dashboard_read_access` (VIEW) |
 | `dashboard:edit` | `require_dashboard_write_access` (EDIT) |
 | `dashboard:admin` | `require_dashboard_admin_access` (ADMIN) |
@@ -198,11 +198,11 @@ dependency callables in `src/mkobi/api/deps.py` is:
 
 | Method | Path (relative to the host) | Gate | Response model | Class | Verified by |
 |---|---|---|---|---|---|
-| POST | `/api/v1/layouts` | authenticated | `LayoutRead` | BO | `tests/test_layouts.py`, `tests/test_layout_service.py` |
+| POST | `/api/v1/layouts` | admin | `LayoutRead` | BO | `tests/test_layouts.py`, `tests/test_layout_service.py` |
 | GET | `/api/v1/layouts` | authenticated | `list[LayoutRead]` | DQ | `tests/test_layouts.py` |
 | GET | `/api/v1/layouts/{layout_id}` | authenticated | `LayoutRead` | DQ | `tests/test_layouts.py` |
-| PUT | `/api/v1/layouts/{layout_id}` | authenticated | `LayoutRead` | BO | `tests/test_layouts.py` |
-| DELETE | `/api/v1/layouts/{layout_id}` | authenticated | — | BO | `tests/test_layouts.py` |
+| PUT | `/api/v1/layouts/{layout_id}` | admin | `LayoutRead` | BO | `tests/test_layouts.py` |
+| DELETE | `/api/v1/layouts/{layout_id}` | admin | — | BO | `tests/test_layouts.py` |
 
 ### Package provisioning
 

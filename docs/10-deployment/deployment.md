@@ -972,13 +972,22 @@ raw `docker compose ... up`; `.\Makefile.ps1` generates them on start, and a
 missing secret file makes the affected path fail closed — Redis rejects the
 unauthenticated command — rather than run unauthenticated.
 
+**Shipped: one issuer process per container.** The production image's `CMD`
+(`docker/Dockerfile`) starts `uvicorn` with `--host` and `--port` only, with no
+`--workers` fan-out, so a deployed container is single-issuer by construction.
+That is current fact, not a pending release. Issuer locality nonetheless stays a
+**hard deployment gate, not a runtime setting**: delegated credential issuance
+must not be enabled in a deployment that runs more than one API issuer process —
+additional Uvicorn workers, replicas, or a second contending container — because
+a handle minted by one process is unreadable by another.
+
 **Pending release work (not delivered here).** The coordinated **production**
-Redis credential cutover (plan 15 step 3) and the **single-issuer topology**
-(plan 01) remain pending. Delegated credential issuance must not be enabled in a
-deployment that runs more than one API issuer process, because a handle minted by
-one process is unreadable by another. Retirement of the legacy credential `GET`
-route, its OpenAPI entry and its compatibility test is also pending with that
-cutover. Do not read this page as evidence that those releases have shipped.
+Redis credential cutover (plan 15 step 3) and the multi-issuer design that would
+lift the gate remain pending. The legacy credential `GET` route is no longer
+part of that backlog: it was retired together with its OpenAPI entry and its
+compatibility test (task 287), leaving the POST with the handle in the request
+body as the only retrieval path. Do not read this page as evidence that the
+cutover and the multi-issuer design have shipped.
 
 ### Development database: PostgreSQL 19
 

@@ -492,9 +492,14 @@ aggregation). It is part of the base stack, not a production-only service.
   them on each start, so a raw `docker compose ... up` requires a prior
   `.\Makefile.ps1 up`, `test`, or an equivalent provisioning step. A missing
   secret fails the affected path closed — Redis rejects the unauthenticated
-  command — instead of silently running without authentication. The coordinated **production** cutover (plan 15 step 3) and the
-  single-issuer topology (plan 01) are still pending, as is retirement of the
-  legacy credential `GET` route.
+  command — instead of silently running without authentication. The coordinated
+  **production** cutover (plan 15 step 3) is still pending, and so is the
+  multi-issuer design that would lift the issuer-locality gate. The topology
+  itself is not pending: the image `CMD` starts one `uvicorn` process with no
+  `--workers` (`docker/Dockerfile`), and the dev override runs `--reload` with no
+  worker fan-out, so both stacks run a single issuer. The legacy credential `GET`
+  route was retired (task 287), leaving the POST with the handle in the body as
+  the only retrieval path.
 
 > **Note:** the RQ worker is the only execution path for background work. There
 > is no in-process fallback queue; `core/task_queue.py` is an RQ submission seam
