@@ -28,3 +28,51 @@ failure_action: Return task 310 to rework with the failing viewport, range and r
 tests_to_run:
   - '.\Makefile.ps1 fe-test-fast managedWeeklyDisplayLabels.test.ts managedChartConversion.test.ts ManagedChartRenderer.test.tsx'
   - 'npm --prefix frontend run build'
+
+# Evidence prepared ahead of the Codex verifier (not an acceptance; validation remains Codex's).
+prepared_evidence:
+  prepared_at: '2026-12-09'
+  prepared_by: Tech Lead evidence lanes (DeepSeek V4.1 Flash) in worktree mkobi-lucky-otter-480bd771
+  pinned_revision: c3fd81b9
+  state: prepared, not accepted
+  report: .ai/tasks/validation/codex-verification-prep-2026-12-09.md
+  gates_run:
+    - command: npm test -- --coverage.enabled=false managedWeeklyDisplayLabels.test.ts managedChartConversion.test.ts ManagedChartRenderer.test.tsx
+      exit_code: 0
+      duration: 9.14 s
+      result: 3 files, 221 tests passed, 0 failed
+      note: '`.\Makefile.ps1 fe-test-fast` expands to this npm command (Makefile.ps1:2186-2226); the wrapper was denied to the lane.'
+    - command: npm run build
+      exit_code: 0
+      result: 'tsc -b clean, 2198 modules, 23 chunks'
+  runtime_target:
+    project: mkobi-codex-6728938-live
+    app: http://127.0.0.1:26870
+    app_image: mkobi/app:head-c3fd81b9
+    spa_bundle: assets/index-BanS2nhd.js
+    dashboard_id: c99367a3-46d2-40b7-9642-a679a4a5170b
+    note: >-
+      The weekly chart weekly-brand-comparison returned `complete` with 55 rows over 2024-01-01..
+      2026-09-30 (see head-package-query.json), so the rendered wide-axis capture can use this
+      dashboard; 55 ISO weeks is short of the 130-week fixture the 65-label rule needs.
+  static_anchors:
+    - 'managedChartV2Figure.ts:1149-1174 label budget (stride/capacity); :960-963 tickangle -90 and pinned range; :1068-1070 band 92 screen / 127 PDF'
+    - 'managedChartPlotValues.ts:71-82 UTC ISO week fallback; :92-96 textual split refuses time-bearing strings'
+    - 'managedWeeklyDisplayLabels.test.ts:164 and :191 exact counts 65@1838, 7@390, 44@1366, 33/26/1 PDF; :194-199 pitch clearance; :579 canonical Monday; :595 W53 and W01; :628 no local-getter helper'
+    - 'ManagedChartRenderer.test.tsx:1120 axis dates with bar/hover/prior still keyed by ISO week'
+  approved_values:
+    wide_reference_width: 1838 px (research 313)
+    narrow_width: 390 px
+    screen_axis_px: 12
+    pdf_axis_px: 17
+    footprint_px: '16 screen / 23 PDF'
+    clearance_px: 8
+  not_yet_evidenced:
+    - The 130-week fixture with 65 readable dates, and the short fitting range, rendered at 1838 and 390.
+    - Pixel overlap, clipping and narrow page overflow (313 measured 6.83 px autoranged, 9.20 px pinned, on the host).
+    - The PNG-960 count (not in the test surface table) and real PNG/PDF artifacts.
+    - The TZ=America/New_York execution — that belongs to the task 310 gate, not this selection.
+  reuse:
+    - '.ai/tmp/validate-impl/codex-verification-prep/frontend-gates.md'
+    - '.ai/tmp/validate-impl/codex-verification-prep/static-contracts.md'
+    - '.ai/tmp/validate-impl/codex-verification-prep/harness.md'

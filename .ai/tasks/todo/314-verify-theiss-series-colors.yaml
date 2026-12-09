@@ -28,3 +28,48 @@ failure_action: Return task 302 to rework with a minimal failing fixture.
 tests_to_run:
   - '.\Makefile.ps1 fe-test-fast managedChartConversion.test.ts ManagedChartRenderer.test.tsx'
   - 'npm --prefix frontend run build'
+
+# Evidence prepared ahead of the Codex verifier (not an acceptance; validation remains Codex's).
+prepared_evidence:
+  prepared_at: '2026-12-09'
+  prepared_by: Tech Lead evidence lanes (DeepSeek V4.1 Flash) in worktree mkobi-lucky-otter-480bd771
+  pinned_revision: c3fd81b9
+  state: prepared, not accepted
+  report: .ai/tasks/validation/codex-verification-prep-2026-12-09.md
+  gates_run:
+    - command: npm test -- --coverage.enabled=false managedChartConversion.test.ts ManagedChartRenderer.test.tsx
+      exit_code: 0
+      duration: 7.58 s
+      result: 2 files, 199 tests passed, 0 failed
+      note: >-
+        `.\Makefile.ps1 fe-test-fast <filters>` expands to this exact npm command
+        (Makefile.ps1:2186-2226); the wrapper itself was denied to the lane's allowlist, so the
+        underlying command was run verbatim from frontend/ instead.
+    - command: npm run build
+      exit_code: 0
+      result: 'tsc -b clean, 2198 modules, 23 chunks, only the pre-existing >500 kB chunk advisory'
+  runtime_target:
+    project: mkobi-codex-6728938-live
+    app: http://127.0.0.1:26870
+    app_image: mkobi/app:head-c3fd81b9
+    spa_bundle: assets/index-BanS2nhd.js (the build produced by the gate above)
+    dashboard_id: c99367a3-46d2-40b7-9642-a679a4a5170b
+    package: 'theiss 2.0.0, definition_revision 1, published_revision 1, reset_epoch 0'
+    fixture: 11 charts, 7 archives, 1,523,149 aggregate rows, PostgreSQL 19, alembic 000000000009
+    credentials: >-
+      C:\py_dev\mkobi\.ai\tmp\validate-impl\6728938-codex-queue\live.env (admin user; never copied
+      into this task file)
+  static_anchors:
+    - 'managedChartPalette.ts:247-274 neighbour-aware assignment; :109-113 palette E slot 8 #477B96; :180-225 overflow style'
+    - 'managedChartV2Figure.ts:765 swatch is marker.color; :896-919 order/totals/prior untouched'
+    - 'managedChartConversion.test.ts:821 reported pair separated in every palette, full and pooled; :831 every touching pair + swatch==fill; :850 PDF prefix and typography parity; :913 determinism incl. paletteId E; :885 overflow'
+    - 'ManagedChartRenderer.test.tsx:1367 literal OTHERS vs pooled group; :1034 prior-year line'
+  not_yet_evidenced:
+    - Rendered distinguishability of neighbouring marks and legend swatches (Plotly is mocked in the tests).
+    - The palette-E literal pair values and the same snapshot's real PNG/PDF artifact.
+    - A second real data category (the only real scope in the tests is the single toothpaste fixture).
+    - Totals preservation under the colour change (the P14 fixtures carry no stack totals).
+  reuse:
+    - '.ai/tmp/validate-impl/codex-verification-prep/frontend-gates.md'
+    - '.ai/tmp/validate-impl/codex-verification-prep/static-contracts.md'
+    - '.ai/tmp/validate-impl/codex-verification-prep/harness.md'

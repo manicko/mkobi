@@ -31,3 +31,61 @@ failure_action: Return task 306 to rework with the request sequence and failing 
 tests_to_run:
   - '.\Makefile.ps1 fe-test-fast ManagedDashboardView.test.tsx ManagedDashboardFilters.test.tsx'
   - 'npm --prefix frontend run build'
+
+# Evidence prepared ahead of the Codex verifier (not an acceptance; validation remains Codex's).
+prepared_evidence:
+  prepared_at: '2026-12-09'
+  prepared_by: Tech Lead evidence lanes (DeepSeek V4.1 Flash) in worktree mkobi-lucky-otter-480bd771
+  pinned_revision: c3fd81b9
+  state: prepared, not accepted
+  report: .ai/tasks/validation/codex-verification-prep-2026-12-09.md
+  gates_run:
+    - command: npm test -- --coverage.enabled=false ManagedDashboardView.test.tsx ManagedDashboardFilters.test.tsx
+      exit_code: 0
+      duration: 186.51 s (verbose rerun; first pass 233.70 s)
+      result: 3 files, 186 tests passed, 0 failed
+      note: >-
+        The filter is a case-insensitive substring match, so it also collects
+        UnmanagedDashboardView.test.tsx — the selection is 3 files, not 2. The extra test passes.
+        `.\Makefile.ps1 fe-test-fast` expands to this exact npm command (Makefile.ps1:2186-2226);
+        the wrapper was denied to the lane's allowlist, so the underlying command was run instead.
+    - command: npm run build
+      exit_code: 0
+      result: 'tsc -b clean, 2198 modules, 23 chunks'
+  runtime_target:
+    project: mkobi-codex-6728938-live
+    app: http://127.0.0.1:26870
+    app_image: mkobi/app:head-c3fd81b9
+    spa_bundle: assets/index-BanS2nhd.js
+    dashboard_id: c99367a3-46d2-40b7-9642-a679a4a5170b
+    package: 'theiss 2.0.0, definition_revision 1, published_revision 1, reset_epoch 0, fingerprint 742e3dde…'
+    fixture: 11 charts, 7 archives, 1,523,149 aggregate rows, PostgreSQL 19, alembic 000000000009; profile years 2024/2025/2026
+    credentials: C:\py_dev\mkobi\.ai\tmp\validate-impl\6728938-codex-queue\live.env (admin user)
+  runtime_observation:
+    method: POST /api/v1/dashboards/{id}/package-query with entity_scope brand mode, applied window 2024-01-01..2026-09-30
+    evidence_file: .ai/tmp/validate-impl/codex-verification-prep/head-package-query.json
+    summary: >-
+      Both runs returned all 11 charts `complete` with strict coverage and zero missing-dimension
+      facts. The structure charts carried the requested year and an intersected interval: profile
+      year 2026 produced 2026-01-01..2026-09-30, year 2025 produced 2025-01-01..2025-12-31, while
+      every market chart kept the full applied interval 2024-01-01..2026-09-30 and no year. The G11
+      chart weekly-weight-scatter was `complete` in both years (5 groups at 2026, 3 at 2025; ratio
+      observed weeks 27 and 9).
+    single_sample_seconds: '2026: 4.164 s, 2025: 3.863 s (one sample per arm; not the matched campaign)'
+  static_anchors:
+    - 'managedDashboardState.ts:1314-1342 commit copies applied, never draft; :1422 dirty diff'
+    - 'ManagedDashboardView.tsx:900-908 requests from applied; :1538-1543 scoped retry; :1085-1130 stale rejection'
+    - 'managedDashboardApi.ts:300-313 only the structure scope carries profile_year'
+    - 'dashboard_query_service.py:914-946 year ∩ applied interval; :1995-2005 ProfileScatter(year=...)'
+    - 'managedDashboardExportSnapshot.ts:817-828 resolvedYear from the accepted response, year_unresolved refusal'
+    - 'ManagedDashboardView.test.tsx:2802 immediate year change keeps the applied main scope; :1300 year-only read sequence; :3030 scoped retry; :3062 superseded response; :1519 invalid year pruned; :1861 G11 draws as its own section'
+  not_yet_evidenced:
+    - 'Visible year switch (structure chart swaps while the market chart persists) — needs agent-browser.'
+    - 'Exported scatter equals the visible scatter, and the frozen structure_year round-trip.'
+    - 'The year shown from resolvedYear (ManagedDashboardView.tsx:1518-1520).'
+  reuse:
+    - '.ai/tmp/validate-impl/codex-verification-prep/frontend-gates.md'
+    - '.ai/tmp/validate-impl/codex-verification-prep/static-contracts.md'
+    - '.ai/tmp/validate-impl/codex-verification-prep/head-package-query.json'
+    - '.ai/tmp/validate-impl/codex-verification-prep/harness.md'
+    - '.ai/tmp/validate-impl/codex-verification-prep/head-read.ps1 (repeatable probe; caches its token)'

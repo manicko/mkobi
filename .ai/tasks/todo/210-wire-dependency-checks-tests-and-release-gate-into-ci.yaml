@@ -42,3 +42,41 @@ acceptance_criteria:
     no developer-token or deployment secret in PR checkout, and cleanup scoped
     to the pilot. Record the maintainer's branch rule evidence separately from
     the job results. Hosted verification requires no release registry access.
+
+# Evidence prepared ahead of the Codex verifier (not an acceptance; validation remains Codex's).
+prepared_evidence:
+  prepared_at: '2026-12-09'
+  prepared_by: Tech Lead evidence lanes (DeepSeek V4.1 Flash) in worktree mkobi-lucky-otter-480bd771
+  pinned_revision: c3fd81b9
+  state: blocked on the maintainer input named in blockers.hosted_ci_inputs; local preparation complete
+  report: .ai/tasks/validation/codex-verification-prep-2026-12-09.md
+  local_prerequisites:
+    - 'Task 248 accepted locally at b1eaf35d (codex_acceptance in .ai/tasks/done/248-prepare-github-actions-pr-checks_DONE.yaml).'
+    - >-
+      Task 234 is recorded as accepted locally in .ai/plans/codex/78-dependency-upgrade-roadmap.md:70,
+      but its file is missing: .ai/tasks/done/234-qualify-hosted-configuration-checks_DONE.yaml does not
+      exist, so the dependency has no local acceptance artifact to cite. Resolve before citing 234.
+  workflow_under_test:
+    path: .github/workflows/ci.yml
+    triggers: [pull_request, workflow_dispatch]
+    permissions: 'workflow-level contents: read only; no job adds a write scope'
+    checkout_credential: 'persist-credentials: false in all six jobs (ci.yml:54, 132, 208, 329, 435, 697)'
+    runner: ubuntu-24.04
+    candidate_required_check_names:
+      - ci-static-and-frontend (ci.yml:47)
+      - ci-backend-tests (:125)
+      - ci-postgresql18-parity (:198)
+      - ci-config (:322)
+      - ci-deployable-images (:421)
+      - ci-host-contracts (:687)
+    naming_caveat: >-
+      These are the names declared in the workflow, not observed run receipts. The task asks for the
+      observed check names once the pilot has run; do not promote this list to branch rules before then.
+  still_missing:
+    - Maintainer-run hosted passing pilot receipt with the tested SHA, runner and tool versions.
+    - Maintainer-run deliberate failing pilot receipt on a branch kept for the pilot.
+    - Branch-rule evidence recorded separately from the job results.
+    - Read-only access path for Codex (GH_READ_TOKEN) or a sanitized local receipt handoff.
+  no_local_execution_reason: >-
+    Hosted execution cannot be produced from this machine: the pilot is maintainer-run by design
+    (task 248 ownership note) and involves remote workflow dispatch plus branch settings.

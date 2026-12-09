@@ -62,4 +62,71 @@ pass_criteria:
   - All task 215 behavior is verified through tests and the populated browser fixture. Report any blocked scenario explicitly.
   - The before-and-after evidence shows fewer chart requests for multiple edits and quantifies the effect of the measured performance fix. Report any remaining latency or regression with the affected stage and scenario.
 
+# Evidence prepared ahead of the Codex verifier (not an acceptance; validation remains Codex's).
+prepared_evidence:
+  prepared_at: '2026-12-09'
+  prepared_by: Tech Lead evidence lanes (DeepSeek V4.1 Flash) in worktree mkobi-lucky-otter-480bd771
+  pinned_revision: c3fd81b9
+  state: prepared, not accepted
+  report: .ai/tasks/validation/codex-verification-prep-2026-12-09.md
+  supersedes: >-
+    The remaining_verification note above records a PostgreSQL 19 copy with only 11 aggregate rows and
+    no populated dashboard. That is no longer the state: a disposable PG19 target now carries a
+    published 7-archive Theiss dashboard (see runtime_target). Republishing from the 35-file inventory
+    is no longer the first step; the matched before/after arms still have to be measured.
+  gates_run:
+    - command: npm test -- --coverage.enabled=false ManagedDashboardView.test.tsx ManagedDashboardFilters.test.tsx
+      exit_code: 0
+      result: 186 tests passed (3 files; the substring filter also collects UnmanagedDashboardView.test.tsx)
+      note: This is the focused dashboard view and filter suite the step asks for.
+    - command: npm run lint
+      exit_code: 0
+      result: 0 findings
+    - command: npm run build
+      exit_code: 0
+      result: 'tsc -b clean, 2198 modules; the served bundle is assets/index-BanS2nhd.js'
+    - command: >-
+        docker compose -p mkobi-test -f <worktree>\docker\docker-compose.test.yml run --rm --no-deps
+        test-app pytest tests/dashboard_packages/test_theiss_preprocessing.py
+        tests/dashboard_packages/test_dashboard_query_coverage.py -q
+      exit_code: 0
+      result: 66 passed (and 104 more in the adjacent parity/migration selection)
+  runtime_target:
+    project: mkobi-codex-6728938-live
+    app: http://127.0.0.1:26870
+    app_image: mkobi/app:head-c3fd81b9
+    spa_bundle: assets/index-BanS2nhd.js (HEAD build; /login and /dashboards return 200)
+    db: 127.0.0.1:26871 (PostgreSQL 19, alembic 000000000009)
+    dashboard_id: c99367a3-46d2-40b7-9642-a679a4a5170b
+    batch_id: f6bc5419-b7c5-45dc-af23-7e3a471eb451
+    fixture: >-
+      7 archives, 7/7 members completed, 1,523,149 aggregate rows, 11 charts, package theiss 2.0.0
+      revision 1; vocabulary audience 7, category 6, profile-year 2024/2025/2026, period 428.
+    what_it_does_not_satisfy: >-
+      The step that needs a fixture with only one available audience is not satisfied (7 audiences).
+      The 35-file populated dashboard is not rebuilt either; the 7-archive fixture is the available one.
+    credentials: C:\py_dev\mkobi\.ai\tmp\validate-impl\6728938-codex-queue\live.env
+  timing_samples:
+    method: 'POST /api/v1/dashboards/{id}/package-query, 11 chart ids, applied window 2024-01-01..2026-09-30'
+    evidence_file: .ai/tmp/validate-impl/codex-verification-prep/head-package-query.json
+    observed: 'profile year 2026: 4.164 s / 11 charts / 168 rows; profile year 2025: 3.863 s / 11 charts / 135 rows'
+    caveat: >-
+      Single warm sample per arm at HEAD. The task requires at least three samples per reported
+      scenario with cache conditions, first chart and full dashboard time, and the 214 table is
+      historical because the runtime differs.
+  blocking_facts_for_the_measurement_slot:
+    - 'Login is limited to 5 attempts per identifier per 300 s (auth.py:98-100); a successful login consumes an attempt. Cache one token or clear login:* in the owned target before a run, and record which.'
+    - 'Filter vocabulary is namespaced pkg.<dashboard_id>.<control>; the unprefixed name returns an empty list rather than an error.'
+    - 'A package marked ENTITY_SCOPE_V2 rejects any explicitly set legacy field (category, advertisers, display_brands, active_week_threshold) even when null; send entity_scope and omit them.'
+  not_yet_evidenced:
+    - Browser scenarios: multi-select categories and brands, search and paging, single-audience fixture, empty publication, saved valid and invalid audience, controlled failure with Retry, export/summary consistency.
+    - The matched three-sample before/after timing campaign against one fixture and cache condition.
+    - Request-count reconciliation for rapid edits, repeated Apply and stale responses on the live view (the focused tests cover them in simulation).
+  reuse:
+    - '.ai/tmp/validate-impl/codex-verification-prep/frontend-gates.md'
+    - '.ai/tmp/validate-impl/codex-verification-prep/backend-gates.md'
+    - '.ai/tmp/validate-impl/codex-verification-prep/harness.md'
+    - '.ai/tmp/validate-impl/codex-verification-prep/head-package-query.json'
+    - '.ai/tmp/validate-impl/codex-verification-prep/head-read.ps1'
+
 failure_action: Return task 215 to rework with the failing scenario and evidence.

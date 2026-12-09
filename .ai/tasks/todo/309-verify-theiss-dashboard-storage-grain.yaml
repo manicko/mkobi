@@ -35,3 +35,87 @@ out_of_scope:
 failure_action: Return task 308 to rework with the failing contract case or measured regression.
 tests_to_run:
   - '.\Makefile.ps1 test-select tests/dashboard_packages/test_theiss_preprocessing.py tests/dashboard_packages/test_dashboard_query_coverage.py -q'
+
+# Evidence prepared ahead of the Codex verifier (not an acceptance; validation remains Codex's).
+prepared_evidence:
+  prepared_at: '2026-12-09'
+  prepared_by: Tech Lead evidence lanes (DeepSeek V4.1 Flash) in worktree mkobi-lucky-otter-480bd771
+  pinned_revision: c3fd81b9
+  state: prepared, not accepted
+  report: .ai/tasks/validation/codex-verification-prep-2026-12-09.md
+  gates_run:
+    - command: >-
+        .\Makefile.ps1 test-select tests/dashboard_packages/test_theiss_preprocessing.py
+        tests/dashboard_packages/test_dashboard_query_coverage.py -q
+      exit_code: 0
+      duration: 25.4 s wall (pytest 15.91 s)
+      result: 66 passed, 0 failed, 0 skipped
+      note: >-
+        The canonical target, run from this linked worktree. The wrapper treated the worktree as an
+        isolated stack (project mkobi-test-lucky-otter-480bd771), built/refreshed its test-app image and
+        started its own test-db and test-redis before the one-shot pytest container.
+    - command: >-
+        same selection through the explicit project runner
+        (docker compose -p mkobi-test -f <worktree>\docker\docker-compose.test.yml run --rm --no-deps
+        -e COVERAGE_FILE=/tmp/.coverage test-app pytest -o cache_dir=/tmp/pytest_cache ... -q)
+      exit_code: 0
+      duration: 42.16 s
+      result: 66 passed, 0 failed, 0 skipped
+    - command: >-
+        same runner with tests/dashboard_packages/test_dashboard_query_structure.py
+        test_dashboard_query_snapshot.py test_aggregate_date_index_migration.py
+        test_theiss_v2_value_oracle.py -q
+      exit_code: 0
+      duration: 87.35 s
+      result: 104 passed, 0 failed, 0 skipped
+  wrapper_status:
+    verdict: the wrapper works in a linked worktree; an earlier draft of the report wrongly called it broken
+    earlier_failure_cause: >-
+      docker/secrets/test_redis_password existed as an empty directory in this worktree (Docker creates a
+      directory when a bind-mount source file is absent), so Initialize-RedisSecrets (Makefile.ps1:382-384)
+      called File::ReadAllText on a directory and the target exited 1 with "Access is denied" before pytest
+      ran. Removing the stray directory let the wrapper regenerate the file (64 bytes) and rewrite
+      test-redis.conf; the gate then passed as recorded above.
+    advisory: >-
+      Test-Path cannot distinguish a file from a directory at that path, so the failure reads as a
+      permissions problem rather than a corrupt workspace artefact. Treating a directory as absent, or
+      failing with a precise message, would need the maintainer's decision and is not part of task 309.
+  runner_scope_note: >-
+    The adjacent parity/migration selection ran through the explicit project runner; its test-app service
+    mounts this worktree's src/, tests/, alembic/, docs/, pyproject.toml and Makefile.ps1, so it grades
+    c3fd81b9 as well.
+  runtime_target:
+    project: mkobi-codex-6728938-live
+    app: http://127.0.0.1:26870
+    db: 127.0.0.1:26871 (PostgreSQL 19)
+    dashboard_id: c99367a3-46d2-40b7-9642-a679a4a5170b
+    batch_id: f6bc5419-b7c5-45dc-af23-7e3a471eb451
+    fixture: >-
+      7 of the 35 archives (data_table_20261023-114606_{1,13,19,25,27,30,33}.csv.gz), all 7 members
+      completed, source_rows 700000, eligible 459217, excluded 240783, aggregate_rows 1523149,
+      published_revision 1, alembic 000000000009 (the task 308 date index is applied).
+    source_inventory: C:\py_dev\mkobi\data\tmp_uploads\theiss\data (35 archives)
+    credentials: C:\py_dev\mkobi\.ai\tmp\validate-impl\6728938-codex-queue\live.env
+  threshold_to_measure:
+    source: .ai/research/307-theiss-dashboard-storage-grain.md section 8
+    adopted: >-
+      On a period clipped to <= 2 months: (a) zero shared-block disk reads, (b) at least 50 % lower
+      median EXPLAIN (ANALYZE) execution time against the shipped read at the same scope, (c) at least
+      as many result rows, unchanged at 1e-6. On full-span scopes the plan and shared-block count must
+      be identical (timing within 10 %).
+  coverage_observed:
+    method: 'POST /api/v1/dashboards/{id}/package-query, applied window 2024-01-01..2026-09-30'
+    evidence_file: .ai/tmp/validate-impl/codex-verification-prep/head-package-query.json
+    summary: >-
+      All 11 charts returned `complete` with strict coverage and zero missing-dimension facts for
+      profile years 2026 and 2025; the structure charts carried the requested year and an intersected
+      interval. This is a structural/coverage capture, not the before-and-after arm comparison.
+  not_yet_evidenced:
+    - The paired before/after arms. The live database already carries the task 308 index, so the baseline arm needs a target without it (drop the index, or a copy of the pre-308 revision).
+    - Row counts, storage bytes and median/range of upload and query timings per arm.
+    - Revision reads, deliberate failure and recovery, and the migration/backfill/rollback path.
+    - No independent 11-chart value oracle exists for a grain change (task 307 states this explicitly); do not present theiss_v2_value_oracle.py as the gate.
+  reuse:
+    - '.ai/tmp/validate-impl/codex-verification-prep/backend-gates.md'
+    - '.ai/tmp/validate-impl/codex-verification-prep/harness.md'
+    - '.ai/tmp/validate-impl/codex-verification-prep/head-package-query.json'
