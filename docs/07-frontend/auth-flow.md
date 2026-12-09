@@ -24,20 +24,36 @@ Authentication in the frontend is handled by the `auth` feature (`features/auth/
 
 ## JWT Token Storage
 
-Token storage behavior differs between production and development environments, controlled by `import.meta.env.PROD` in `shared/auth/tokenStore.ts`:
+Token storage is memory-first in every build, with one explicit development-only
+opt-in for browser storage. The predicate is
+`isDevelopmentTokenStorageEnabled()` in `shared/config/env.ts`, which is true only
+when `VITE_DEV_SESSION_TOKEN_STORAGE` is exactly `'true'` **and** the build is not
+a production build; `shared/auth/tokenStore.ts` resolves it once at module
+evaluation (`useDevelopmentStorage`) and every read, write, cleanup and listener
+consults that one value.
 
 ### Production (Memory-Only)
 
 - Tokens are stored in a **module-level JavaScript variable** (`memoryToken`).
-- Tokens are never written to `localStorage` or `sessionStorage`.
+- Tokens are never written to `localStorage` or `sessionStorage`. The production
+  conjunction is a hard negative: Vite compiles `import.meta.env.PROD` to a
+  literal `true`, so supplying the development flag in a production build cannot
+  enable persistence.
 - **Security benefit:** Not vulnerable to XSS-based token exfiltration via browser storage APIs.
 - **Trade-off:** The access token is lost on a full page reload. The session is then restored from the httpOnly refresh cookie when that cookie is still live (see [Silent Refresh on App Initialization](#silent-refresh-on-app-initialization)); without a live cookie the user signs in again.
+- **Stale development entries are discarded:** at module evaluation with the
+  opt-in off, `discardStaleDevelopmentEntry()` removes any `access_token` left in
+  `sessionStorage` by an earlier development build and never restores it into
+  memory.
 
-### Development (sessionStorage Fallback)
+### Development (Opt-In sessionStorage Fallback)
 
-- Tokens are stored in `sessionStorage` under the key `access_token`.
-- **Convenience benefit:** Tokens survive page refreshes and hot-reloads during development.
-- **Security trade-off:** `sessionStorage` is accessible to any JavaScript running on the page (XSS risk).
+- Setting `VITE_DEV_SESSION_TOKEN_STORAGE=true` in a non-production build is the
+  only way to enable it; the default and every production build write nothing to
+  browser storage.
+- With the opt-in on, tokens also fall back to `sessionStorage` under the key
+  `access_token`, so they survive page refreshes and hot-reloads.
+- **Security trade-off:** `sessionStorage` is accessible to any JavaScript running on the page (XSS risk), which is why a production build can never enable it.
 - Tokens are cleared when the tab is closed.
 
 ### Token Expiration Check
@@ -150,7 +166,6 @@ Browser              FastAPI              Database
 
 ### Steps
 
-1. User submits the registration form (`RegisterForm.tsx`) with email.
 1. User submits the registration form (`RegisterForm.tsx`) with email.
 2. Form is validated via Zod (`registerSchema`): **email syntax only**. The client holds no copy of the deployment blocklist, so a syntactically valid address always reaches the server.
 3. `POST /api/v1/auth/register-request` is called. The request opts out of the interceptor toast, so the form owns the one message.
