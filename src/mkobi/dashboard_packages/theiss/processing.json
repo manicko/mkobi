@@ -23,7 +23,7 @@
     {"source": "QuantitySum", "field": "placements", "parser": "decimal", "required": false}
   ],
   "derived_fields": ["year", "iso_year", "iso_week", "week_start", "channel"],
-  "base_grain": ["date", "audience", "category", "advertiser", "brand", "source_channel"],
+  "base_grain": ["date", "audience", "category", "advertiser", "brand"],
   "eligibility_field": "competitor",
   "eligibility_value": "yes",
   "channel_suffix": " (",

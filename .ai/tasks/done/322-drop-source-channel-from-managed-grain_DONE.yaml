@@ -1,0 +1,96 @@
+id: '322'
+title: Drop the raw channel from the managed aggregate grain and prove read parity
+executor: DeepSeek V4.1 Flash
+verification_owner: Codex
+type: implementation
+status: pending
+validate_gate: pending
+priority: high
+depends_on: ['319']
+source_reference: .ai/tmp/theiss-row-reduction/direction.md
+source_section: 'Findings table — TRR-2; owner ruling 1; conflict adjudications 2 and 4'
+source_findings: [TRR-2]
+description: >-
+  `source_channel` is read by no chart predicate, grouping, option vocabulary or
+  coverage projection, yet it multiplies the base grain 8.63× and accounts for −80.3 %
+  of all stored rows. Drop it from the stored grain while keeping the display
+  `channel`: the raw string stays a preprocessing input for the prefix-before-`(`
+  derivation, and G10 keeps the derived `channel` dimension. The change is exact on
+  every read path but it changes the definition fingerprint, so it is proved by a
+  parity harness, not by argument. Task 309 is the independent verification of task
+  308's date index and does not absorb this row reduction. This work is outside the
+  current roadmap milestones.
+files:
+  - path: src/mkobi/dashboard_packages/theiss/processing.json
+    targets:
+      - type: configuration
+        name: base_grain
+  - path: src/mkobi/dashboard_packages/theiss/charts.json
+    targets:
+      - type: configuration
+        name: Theiss chart definitions G01-G11 `dimensions`
+  - path: tests/dashboard_packages/test_theiss_grain_parity.py
+  - path: tests/dashboard_packages/test_theiss_preprocessing.py
+changes:
+  - >-
+    Remove `"source_channel"` from `processing.json`'s `base_grain` and from every
+    chart's `dimensions` in `charts.json`. Keep the `tvCompanyName` field mapping and
+    the `channel` derived field unchanged, so the raw string is still parsed and the
+    display channel is still derived exactly as today; keep `channel` in G10's
+    dimensions.
+  - >-
+    Add a parity harness that materialises both arms from one fixed source fixture —
+    the pre-change grain (carried inside the harness as an explicit constant, not read
+    from git history) and the shipped grain — and compares every chart's result rows,
+    the filter option vocabulary and the per-chart coverage metadata.
+  - >-
+    The compared scopes are: the full fixture span, an arbitrary partial week, a
+    limited profile year, G03's comparable YTD, G10's channel grouping and G11's
+    scatter. Values compare at the documented tolerance; every count and every
+    dimension value compares exactly.
+  - >-
+    Record per-graph distinct-key counts and `pg_total_relation_size` before and after
+    on the fixture, with the archive count named, beside the direction's measured
+    figures (base grain 557,557 → 64,638; total 7,112,420 → 1,399,013).
+acceptance_criteria:
+  - >-
+    No shipped package definition stores `source_channel`: `base_grain` and every
+    chart's `dimensions` exclude it, `channel` is still derived, and G10 still
+    declares `channel`.
+  - >-
+    Parity: zero value differences across all 11 charts, all filter options and all
+    coverage metadata at the six named scopes; counts and dimension values are exact,
+    floating values agree at the documented tolerance.
+  - >-
+    The harness is sensitive: a seeded single-fact perturbation in either arm makes it
+    fail, and that red run is recorded beside the green one.
+  - >-
+    The harness neither imports nor invokes `tests/dashboard_packages/theiss_v2_value_oracle.py`;
+    a search of the harness is the evidence. The historical oracle is not the gate.
+  - >-
+    The measured row and byte deltas are recorded per graph and in total, and either
+    reproduce the direction's figures at the named fixture scale or explain the
+    deviation with the fixture's archive count and scope.
+  - >-
+    The tolerance convention (relative or absolute, and its value) is stated in the
+    harness docstring so later tasks reuse it instead of inventing a second one.
+acceptance_evidence:
+  - >-
+    Criterion 1: the diff of the two definition files plus a prepared-dims assertion
+    per chart showing the stored keys equal the declared dimensions.
+  - >-
+    Criteria 2–4: the focused run of the parity module and preprocessing module, the
+    seeded-difference red run, and the search proving no reference to the value oracle.
+  - >-
+    Criterion 5–6: the recorded per-graph and total counts and relation sizes on the
+    named fixture, and the harness docstring's tolerance sentence.
+out_of_scope:
+  - >-
+    The DEV reset and re-import that realises the new grain on a live environment —
+    task 323. The fixture, fingerprint and contract-test updates — task 324.
+  - >-
+    The 4→1 graph collapse — tasks 320 and 325. Any coarsening of the date grain, any
+    change to the 308 date index, and any change to `max_aggregate_rows`' default.
+tests_to_run:
+  - '.\Makefile.ps1 test-select tests/dashboard_packages/test_theiss_grain_parity.py tests/dashboard_packages/test_theiss_preprocessing.py -q'
+  - '.\Makefile.ps1 config-check --offline'
