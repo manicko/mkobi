@@ -2,6 +2,7 @@
 
 import asyncio
 import logging
+import math
 import time
 from collections.abc import AsyncIterable
 from datetime import date
@@ -770,7 +771,12 @@ class IngestionBatchService(IIngestionBatchService):
             deadline = effective_deadline(
                 batch.expires_at, now, now_mono, policy.execution_duration_seconds
             )
-            timeout_seconds = int(deadline - now_mono)
+            # The helper returns ``now_mono + budget``, and float addition
+            # followed by subtraction is not exactly the budget, so truncation
+            # would shorten an admitted second (2400 s became 2399 s). Round up
+            # instead: the sub-second overshoot stays inside the worker grace
+            # that ``managed_delivery_timeout`` already adds.
+            timeout_seconds = max(1, math.ceil(deadline - now_mono))
             await db.commit()
             await ensure_batch_delivery(
                 batch_id,

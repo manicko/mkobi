@@ -6,6 +6,7 @@ import shutil
 import time
 from datetime import timedelta
 from pathlib import Path
+from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
@@ -685,6 +686,35 @@ async def test_delivery_uses_the_admitted_duration_not_live_settings(
         finalized = await service.finalize(activated.dashboard_id, created.id, db)
     assert finalized.status == State.QUEUED
     assert calls[-1][1] == admitted_seconds
+
+
+async def test_delivery_keeps_the_admitted_duration_across_the_float_round_trip(
+    managed_case, monkeypatch
+):
+    """A 2400 s admission stays 2400 s when the monotonic sum rounds down.
+
+    ``effective_deadline`` returns ``now_monotonic + budget``. At the pinned
+    instant below, adding 2400 s rounds down by one ulp, so the previous
+    ``int(deadline - now_monotonic)`` conversion delivered 2399 s. The broker
+    timeout must be the admitted second itself, not its truncation.
+    """
+    instant = 1696.123
+    assert int((instant + 2400.0) - instant) == 2399
+    maker, service, activated, config = managed_case
+    created = await _admitted_gzip_batch(service, activated, maker, config, 2400)
+    calls = []
+    monkeypatch.setattr(
+        "mkobi.services.ingestion_batch_service.ensure_batch_delivery",
+        _delivery_recorder(calls),
+    )
+    monkeypatch.setattr(
+        "mkobi.services.ingestion_batch_service.time",
+        SimpleNamespace(monotonic=lambda: instant, time=time.time),
+    )
+    async with maker() as db:
+        finalized = await service.finalize(activated.dashboard_id, created.id, db)
+    assert finalized.status == State.QUEUED
+    assert calls[-1][1] == 2400
 
 
 async def test_initial_and_recovery_delivery_have_the_same_admitted_timeout(

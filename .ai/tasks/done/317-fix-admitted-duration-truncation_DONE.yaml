@@ -1,0 +1,62 @@
+id: '317'
+title: Stop truncating the admitted execution duration on managed batch delivery
+status: pending
+roadmap_milestone: PA-ING-06
+type: implementation
+priority: high
+depends_on: []
+source_reference: .ai/tasks/validation/ingestion-batch-2026-12-08.md
+source_section: 'F-04 - Admitted-duration truncation makes a batch gate flaky'
+source_findings: [F-04]
+description: >-
+  `IngestionBatchService._deliver` converts the shared monotonic deadline back to
+  an integer duration with `timeout_seconds = int(deadline - now_mono)`.
+  `effective_deadline` returns `now_mono + min(admitted_seconds, remaining)`, and
+  float addition followed by subtraction is not exactly `admitted_seconds`, so an
+  admitted 2400 s budget becomes 2399 s. That one-second loss is the recorded
+  cause of the intermittent failure of
+  `tests/dashboard_packages/test_batch_recovery.py::test_delivery_uses_the_admitted_duration_not_live_settings[2400]`
+  (recorded, unfixed, by `0f2529f1`). The defect is pre-existing and outside the
+  closed batch's task ownership; the validator opened this task for the timing
+  lineage of task 221. Milestone `PA-ING-06` owns it because the defect sits on
+  the managed-batch admission/delivery path whose recovery gate this test pins.
+goals:
+  - An admitted 2400 s budget reaches the broker as 2400 s, never 2399 s
+  - The truncated value becomes impossible by construction, not hidden by a retry or a sleep
+  - The admitted-budget semantics, the persisted deadline clamp and the live-settings independence are unchanged
+files:
+  - path: src/mkobi/services/ingestion_batch_service.py
+    targets:
+      - type: method
+        name: IngestionBatchService._deliver
+  - path: tests/dashboard_packages/test_batch_recovery.py
+    targets:
+      - type: suite
+        name: admitted duration
+changes:
+  - >-
+    Replace `int(deadline - now_mono)` with a conversion that cannot lose the
+    admitted second: `max(1, math.ceil(deadline - now_mono))`. The overshoot is
+    below one second and stays inside the RQ grace that
+    `managed_delivery_timeout` already adds, so the persisted deadline clamp is
+    unchanged. Do not change `effective_deadline`, `ensure_batch_delivery` or
+    the persisted deadline; do not read a live `job_timeout_seconds`.
+  - >-
+    Add the boundary regression beside the parametrised case: an admitted
+    2400 s policy yields a 2400 s broker timeout, and the existing `[2400]`
+    case is deterministic across repeated runs with no sleep or retry added.
+acceptance_criteria:
+  - An admitted 2400 s execution produces a 2400 s delivered timeout (not 2399 s).
+  - The parametrised case `test_delivery_uses_the_admitted_duration_not_live_settings[2400]` passes on at least five consecutive runs with no sleep, retry or timing margin added.
+  - The persisted-deadline clamp, the `>= 1` second floor and the live-settings independence are unchanged.
+  - No schema, persisted field or other behaviour changes; `ruff` is clean on the touched files.
+acceptance_evidence:
+  - Record the flaky or failing run before the fix and five consecutive green runs after it, each with the exact command and the observed delivered timeout.
+  - Record the boundary arithmetic (admitted 2400 -> delivered 2400) in the task evidence or the commit body.
+tests_to_run:
+  - '.\Makefile.ps1 test-select tests/dashboard_packages/test_batch_recovery.py -q'
+  - '.\Makefile.ps1 test-select tests/dashboard_packages/test_batch_recovery.py -q -k "admitted_duration"'
+  - 'uv run --no-sync ruff check src/mkobi/services/ingestion_batch_service.py tests/dashboard_packages/test_batch_recovery.py'
+out_of_scope:
+  - The broader delivery lifecycle, cohort settlement and residence tasks (266, 279, 283) are untouched.
+  - The admitted-budget semantics, `effective_deadline`'s clamp, the RQ grace and the persisted deadline are not redesigned; a monotonic-deadline parameter carried through `ensure_batch_delivery` is the larger alternative and is not chosen here.
