@@ -142,7 +142,7 @@ amendments:
       Tech Lead instruction to re-author task 293 after the 283/280 batch, recorded
       in .ai/plans/90-residence-sweep-and-config-alignment.md; evidence the batch
       validation report (.ai/tmp/validate-batch-283-280.md, findings F-8 and F-9),
-      the batch commits 9711de34, e448621b-series and dd0d87f1, and the X-7 row of
+      the batch commits 9711de34, e448766a-series and dd0d87f1, and the X-7 row of
       the decision register.
     files_correction: >-
       The files: list named .ai/tasks/todo/283-..., todo/280-... and todo/318-...,
