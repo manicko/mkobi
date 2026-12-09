@@ -21,7 +21,77 @@ execution:
   - Align prefetch, invalidation and cache removal with the protected scopes and prevent old in-flight responses from populating the new session.
   - Retain same-session cache reuse and normal refresh behavior.
 
+# Plan 88 (2026-12-09), evidence .ai/tmp/audit-batch-client-2026-12-09.md § 1 (task 288)
+# and § 5 (file-conflict matrix). This task had no `files:` section at all; the set below
+# is derived from the audit's key inventory and its named test files, not invented.
+# The late-response half is already shipped in shared/api/axiosInstance.ts and is NOT a
+# file to change: criterion 2 needs proof, not a second fence.
+files:
+  - path: frontend/src/features/dashboards/api/dashboardApi.ts
+    targets:
+      - type: constant
+        name: myDashboardsQueryKey
+      - type: constant
+        name: filterValuesQueryKey
+      - type: function
+        name: useAggregatedData
+      - type: constant
+        name: dashboardDetailQueryKey
+        note: the only key that is already session-scoped; match its shape, do not change it
+  - path: frontend/src/features/dashboards/ui/UnmanagedDashboardView.tsx
+  - path: frontend/src/features/dashboards/ui/DashboardList.tsx
+  - path: frontend/src/features/auth/model/useAuth.ts
+    targets:
+      - type: function
+        name: useAuth
+        note: login and logout already remove the identity key; purge the protected prefixes there
+  - path: frontend/src/features/dashboards/__tests__/aggregated-stale-data.test.tsx
+  - path: frontend/src/features/dashboards/__tests__/DashboardList.test.tsx
+  - path: frontend/src/features/dashboards/__tests__/DashboardView.test.tsx
+  - path: frontend/src/features/dashboards/__tests__/filter-persistence.test.tsx
+  - path: frontend/src/features/dashboards/__tests__/filter-range-removal.test.tsx
+  - path: frontend/src/features/dashboards/__tests__/UnmanagedDashboardView.test.tsx
+  - path: frontend/src/features/dashboards/api/__tests__/dashboardApi.queryKey.test.tsx
+
 acceptance_criteria:
   - Browser integration coverage with synthetic accounts confirms dashboard and data results belong to the current session after sign-out and sign-in.
   - A late response from the previous session cannot update the new session's view or cache.
   - Same-session refresh, cache reuse and mutation invalidation remain functional.
+
+# Plan 88 (2026-12-09), evidence .ai/tmp/audit-batch-client-2026-12-09.md § 1 and § 6.
+# The frontend commands run host-only (npm, frontend/node_modules present); there is no
+# Docker requirement and no browser harness in this batch.
+tests_to_run:
+  - .\Makefile.ps1 fe-test-fast src/features/dashboards/__tests__/aggregated-stale-data.test.tsx src/features/dashboards/__tests__/DashboardList.test.tsx src/features/dashboards/__tests__/DashboardView.test.tsx
+  - .\Makefile.ps1 fe-test-fast src/features/dashboards/__tests__/filter-persistence.test.tsx src/features/dashboards/__tests__/filter-range-removal.test.tsx src/features/dashboards/__tests__/UnmanagedDashboardView.test.tsx src/features/dashboards/api/__tests__/dashboardApi.queryKey.test.tsx
+  - .\Makefile.ps1 fe-lint
+  - npm --prefix frontend run build
+
+amendments:
+  - date: '2026-12-09'
+    attributed: 'Plan 88, Tech Lead ruling D5; evidence .ai/tmp/audit-batch-client-2026-12-09.md § 1 (feasibility) and § 6, precedent task 301'
+    acceptance_correction: >-
+      Acceptance criterion 1 ("Browser integration coverage with synthetic accounts") is
+      replaced by three parts, because no Playwright or @vitest/browser harness, config,
+      dependency or spec exists in `frontend/`. (a) The code fix: session-scope every
+      unscoped dashboard and data query key and purge the protected caches at the
+      authenticated-session boundary; no prefetch work, because there is no prefetch —
+      grep for prefetchQuery / prefetchInfiniteQuery / ensureQueryData finds zero matches
+      in frontend/src. (b) Committed proof: a vitest/RTL session-transition test driving
+      two authenticated session revisions through two beginAuthenticatedSession() calls,
+      which must fail before the fix. (c) Browser-level verification recorded as evidence,
+      not as a committed CI dependency: a one-shot `npx playwright` (v1.65.2) or
+      `agent-browser` lane against a live compose stack with two synthetic accounts, with
+      its transcript and verdict under `.ai/tmp/288-*`. Task 301 sets the precedent for
+      re-scoping a browser-capture criterion to a jsdom test in this repository.
+    criterion_2_note: >-
+      Criterion 2 is already true by construction: shared/api/axiosInstance.ts stamps the
+      session revision on every request and rejects a response whose stamp no longer
+      matches the authority. Prove it; do not add a second fence.
+    rejected: >-
+      Adding a Playwright dependency, config and spec to frontend/package.json for one
+      criterion, and proving the criterion by argument alone.
+    residual_out_of_scope: >-
+      The admin, upload and processing-status keys (['admin','logs'|'dashboards'|'users'|
+      'registration-requests'], ['processingStatus']) are equally unscoped and are not
+      claimed here; record them for the owner instead of widening this commit.

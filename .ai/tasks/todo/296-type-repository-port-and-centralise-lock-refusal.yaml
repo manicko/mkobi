@@ -7,7 +7,13 @@ type: implementation
 status: pending
 validate_gate: pending
 priority: normal
-depends_on: []
+# Plan 88 (2026-12-09), evidence .ai/tmp/audit-batch-identity-2026-12-09.md § Task 296 §2.
+# Corrected from `depends_on: []`: the ownership note already states that 289 must land
+# first, but the machine-readable edge did not, so a scheduler could start 296
+# concurrently with 289 on core/permissions.py and api/deps.py. 290 also precedes this
+# task: it adds the layout-scoped guard in api/deps.py beside AdminUser, which this task
+# then retypes.
+depends_on: ['289']
 source_reference: .ai/plans/postaudit/identity-access/04-authentication-remediation-plan.md
 source_section: Repository typing, authorization verdict inputs, administrator lock mapping and withdrawal-marker keys
 source_findings: [Q1-04, Q1-05, Q1-07, Q1-03]
@@ -84,6 +90,17 @@ files:
         name: is_user_tokens_revoked
       - type: function
         name: are_tokens_revoked
+  # Plan 88 (2026-12-09), evidence .ai/tmp/audit-batch-identity-2026-12-09.md
+  # § Task 296 §3 and §5 finding [SPEC-DEVIATION]. Added, never substituted: the task
+  # named no test files at all while `tests_to_run` named eight modules.
+  # tests/test_permissions.py:61 passes the string role "editor" to
+  # resolve_effective_permission, so narrowing to UserRole | None breaks it and the file
+  # must be updated. tests/test_dashboard_access.py needs the same-subject verdict case.
+  # tests/test_data_service.py stubs mkobi.services.data_service.check_dashboard_access,
+  # so a signature change must keep those stubs valid.
+  - path: tests/test_permissions.py
+  - path: tests/test_dashboard_access.py
+  - path: tests/test_data_service.py
 
 changes:
   - >-
@@ -168,3 +185,30 @@ ownership: >-
   concurrently. If narrowing the port forces a caller change beyond a cast at a
   genuine boundary, stop and report: the port type is a modelling decision, not a
   licence to retype the repositories.
+amendments:
+  - date: '2026-12-09'
+    attributed: 'Plan 88, Tech Lead ruling D3; evidence .ai/tmp/audit-batch-identity-2026-12-09.md § Task 296 §3 and §5'
+    scope_correction: >-
+      "One verdict per request" is scoped to the HTTP dependency surface only:
+      api/deps.py's three dashboard dependencies and the api/routes/data.py and
+      api/routes/graphs.py callers that already hold current_user. services/data_service.py
+      is explicitly excluded, because DataService receives only `guard: ManagedDashboardGuard`
+      and the guard carries actor_user_id and nothing else.
+    signature_decision: >-
+      The chosen signature is `check_dashboard_access(..., role: UserRole | None = None)`.
+      When a role is supplied the row re-read for the admin bypass is skipped. When it is
+      absent — the services/data_service.py path — the existing row read remains, with a
+      comment naming services/managed_dashboard_guard.py's deliberate per-operation
+      freshness ruling ("column queries bypass stale ORM identity-map user and ACL
+      snapshots"). That module must NOT be changed and its freshness behaviour must not
+      be weakened. `services/data_service.py` is therefore not in `files:`.
+    rejected: >-
+      Giving ManagedDashboardGuard a role field so the service path also skips the read:
+      that changes a file outside the declared set and reverses a documented freshness
+      decision.
+    requirement_unchanged: >-
+      The four behaviours are unchanged: one type for the port, one verdict per request
+      on the HTTP surface, one lock-timeout refusal across the three administrator
+      mutation paths, one withdrawal-marker builder. resolve_effective_permission and
+      resolve_layout_readability still narrow UserRole | str | None to UserRole | None,
+      and a case-varied value is still normalised once at the boundary.

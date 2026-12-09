@@ -55,6 +55,13 @@ files:
         name: TestLayoutWriteRefusalCode
   - path: .ai/context/openapi.json
   - path: frontend/src/shared/api/generated/api.ts
+  # Plan 88 (2026-12-09), evidence .ai/tmp/audit-batch-identity-2026-12-09.md
+  # § Task 290 finding [SPEC-DEVIATION]. Added, never substituted: tests/test_openapi.py
+  # asserts the exact 403 example codes this task changes, and docs/SPEC.md states them
+  # (rows 3.51 and 3.53). The SPEC edit is an appended version row; historical rows are
+  # never edited, re-dated or removed.
+  - path: tests/test_openapi.py
+  - path: docs/SPEC.md
   - path: docs/08-security/error-format.md
   - path: docs/08-security/access-control.md
   - path: docs/04-admin/admin-api.md

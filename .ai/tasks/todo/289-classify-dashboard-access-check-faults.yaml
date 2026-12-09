@@ -69,6 +69,16 @@ files:
   - path: tests/test_dashboard_access.py
   - path: tests/test_admin_user_management.py
   - path: docs/08-security/access-control.md
+  # Plan 88 (2026-12-09), evidence .ai/tmp/audit-batch-identity-2026-12-09.md
+  # § Task 289 finding [SPEC-DEVIATION]. Added, never substituted: the declared set
+  # above cannot prove this task's own criteria. tests/test_route_error_detail_vocabulary.py
+  # actively asserts the `ValueError -> PERMISSION_DENIED` arm the task removes
+  # (test_admin_delete_user_serves_fixed_detail), and these three modules own the outer
+  # `except Exception -> INTERNAL_ERROR` arms that decide the 503-versus-500 outcome.
+  - path: tests/test_route_error_detail_vocabulary.py
+  - path: src/mkobi/api/routes/data.py
+  - path: src/mkobi/api/routes/graphs.py
+  - path: src/mkobi/services/data_service.py
 
 documentation_impact: >-
   The access-control document states which faults produce 403, 503 and 500; the
@@ -80,3 +90,7 @@ tests_to_run:
   - uv run pytest tests/test_admin_user_management.py tests/test_deps.py -q
   - uv run pytest tests/test_dashboards_api.py tests/test_dashboards_access_api.py -q
   - uv run mypy src/mkobi/core/permissions.py src/mkobi/api
+  # Plan 88 (2026-12-09), evidence .ai/tmp/audit-batch-identity-2026-12-09.md § Task 289 §3.
+  # Added, not substituted. These three modules reach libmagic, so the host cannot run
+  # them at all; they must go through the container lane.
+  - .\Makefile.ps1 test-select tests/test_route_error_detail_vocabulary.py tests/test_data_service.py -q

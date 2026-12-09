@@ -42,6 +42,13 @@ changes:
     the topology statement must describe that as shipped while keeping the
     deployment gate that delegated issuance must not run in more than one issuer
     process. Do not delete the gate.
+  # Plan 88 (2026-12-09) — ALREADY SATISFIED, do not execute this bullet.
+  # Evidence: .ai/tmp/audit-batch-client-2026-12-09.md § Task 299 row 2 — docs/SPEC.md:253
+  # is version row `3.49` (2026-12-06) and already names RequestBodyAdmissionMiddleware
+  # registered in create_app, its 413 CONTENT_TOO_LARGE application/problem+json, and the
+  # one atomic rate-limit operation backed by one shared Lua primitive in core/security.py.
+  # Appending a second row would duplicate 3.49 and contradict this task's own
+  # append-only criterion. Verify only; the requirement text below is unchanged.
   - >-
     Add a new SPEC version row after the current last row recording the plan 07
     boundary delivery and the symbols that carry it (the scoped ASGI body
@@ -54,6 +61,15 @@ changes:
     non-production build, production writes nothing to browser storage, and a stale
     development entry left by an earlier build is discarded. Remove the duplicated
     registration step so the sequence numbers once.
+  # Plan 88 (2026-12-09) — ALREADY SATISFIED, do not execute this bullet.
+  # Evidence: .ai/tmp/audit-batch-client-2026-12-09.md § Task 299 row 5 —
+  # docs/07-frontend/frontend-security.md:37-41 gates the opt-in, :43-53 reads the flag
+  # once with a production hard negative, :55-60 gates the `storage` listener registration
+  # behind the same predicate, and no line claims sessionStorage is synchronised across
+  # tabs. The only residue is the adjective "cross-tab" labelling a listener that can
+  # never receive a cross-tab sessionStorage event; that is a source wording nit in
+  # tokenStore.ts, which this documentation task must not touch. Requirement text below
+  # is unchanged.
   - >-
     Correct frontend-security: per-tab sessionStorage is not synchronised across
     tabs, so no cross-tab storage listener may be claimed for it; state what the
@@ -113,3 +129,21 @@ ownership: >-
   the task deliberately carries no roadmap_milestone until one is proposed and
   accepted. The executor must not touch plans, source, tests or generated API
   artifacts.
+amendments:
+  - date: '2026-12-09'
+    attributed: 'Plan 88, Tech Lead ruling D4; evidence .ai/tmp/audit-batch-client-2026-12-09.md § Task 299 (findings table)'
+    scope_correction: >-
+      Re-scoped from six findings to four. Change bullets 2 (new SPEC version row) and 4
+      (frontend-security cross-tab claim) are already satisfied in the tree and carry an
+      inline attribution above; the implementor verifies and records them, and does not
+      execute them. The real remaining work is: the SPEC issuer-locality sentence, the
+      docs/07-frontend/auth-flow.md development-storage section, the duplicated
+      registration numbering at auth-flow.md:153/154, and register row D-05-J's two
+      nonexistent function names.
+    rejected: >-
+      Executing change bullet 2 as written would append a second SPEC row describing the
+      delivery row 3.49 already records, which contradicts this task's own append-only
+      acceptance criterion.
+    requirement_unchanged: >-
+      Every remaining correction must match a named symbol in the tree, history stays
+      append-only, and register row D-05-J keeps its ruling, status and evidence columns.
