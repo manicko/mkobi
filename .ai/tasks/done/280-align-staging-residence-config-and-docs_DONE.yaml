@@ -11,9 +11,9 @@ depends_on: ['279', '283']
 blocked_by: []
 blocker:
   attributed: >-
-    Tech Lead; plan 91 (D2); the claim this block retains is the one
-    .ai/tasks/todo/280-align-staging-residence-config-and-docs.yaml carried before
-    this correction
+    Tech Lead; plan 91 (D2); the claim this block retains is the one the task
+    carried when it was dispatched from
+    .ai/tasks/todo/280-align-staging-residence-config-and-docs.yaml
   note: >-
     Task 283 (block B15b) must land the sweep base and harness change first: until
     the sweep reaches the configured residence, the documents cannot truthfully

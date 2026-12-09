@@ -11,9 +11,9 @@ depends_on: ['279']
 blocked_by: []
 blocker:
   attributed: >-
-    Tech Lead; plan 91 (D2); the claim this block retains is the one
-    .ai/tasks/todo/283-move-cleanup-sweep-to-configured-residence.yaml carried
-    before this correction
+    Tech Lead; plan 91 (D2); the claim this block retains is the one the task
+    carried when it was dispatched from
+    .ai/tasks/todo/283-move-cleanup-sweep-to-configured-residence.yaml
   note: >-
     Plan 09 harness ownership (X-7) must accept the compat-base redirect shape, so
     file_cleanup.py, workers/data_worker.py and tests/conftest.py are edited once.
