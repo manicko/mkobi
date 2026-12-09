@@ -175,6 +175,49 @@ class TestFileCleanup:
         )
         assert not stranded.exists()
 
+    def test_cleanup_leaves_a_non_uuid_directory_untouched_and_keeps_sweeping(
+        self, setup_temp_dir_fixture
+    ):
+        """The sweep owns only UUID-named residences, so a foreign name is skipped.
+
+        The per-user pass enumerates ``users/<name>`` and resolves each name
+        through ``resolve_user_temp_dir``, which refuses a name that is not a
+        UUID. A ``users/<name>`` directory is a residence only when its name is a
+        UUID: a stray ``lost+found``, ``.tmp`` or hand-made directory is not one
+        this sweep owns, so it is left untouched rather than guessed at --
+        sweeping any directory would let an unowned name steer the sweep. The
+        refusal is per candidate, not per sweep: a foreign name must not stop the
+        pass, so the UUID-named sibling is still reclaimed.
+        """
+        temp_dir = Path(setup_temp_dir_fixture)
+        users_segment = temp_dir / "users"
+        foreign_dir = users_segment / "not-a-uuid"
+        foreign_dir.mkdir(parents=True)
+        foreign_stale = foreign_dir / "stale.csv"
+        foreign_stale.write_text("old,data\n1,2\n")
+
+        owned_dir = users_segment / str(uuid4())
+        owned_dir.mkdir(parents=True)
+        owned_stale = owned_dir / "stale.csv"
+        owned_stale.write_text("old,data\n1,2\n")
+
+        old_time = time.time() - (100 * 3600)
+        os.utime(foreign_stale, (old_time, old_time))
+        os.utime(owned_stale, (old_time, old_time))
+
+        result = cleanup_stale_temp_files()
+
+        assert result.deleted == 1, (
+            "the UUID-named sibling must still be reclaimed after the sweep "
+            f"skipped a foreign name; result={result!r}"
+        )
+        assert result.failed == 0
+        assert foreign_stale.exists(), (
+            "a directory the sweep does not own must be left untouched"
+        )
+        assert foreign_dir.exists() and foreign_dir.is_dir()
+        assert not owned_stale.exists()
+
     def test_cleanup_creates_no_directory_when_the_users_segment_is_absent(
         self, setup_temp_dir_fixture
     ):
