@@ -3,7 +3,7 @@ title: Verify native OpenCode worktrees with Worktrunk integration on Windows
 executor: DeepSeek V4.1 Flash
 verification_owner: Codex
 type: verification
-status: pending
+status: done
 validate_gate: pending
 priority: high
 depends_on: []
@@ -87,3 +87,19 @@ acceptance_criteria:
     resources survived removal. Show that the protected projects and sibling
     data marker survived. Distinguish focused test coverage from any full
     suite, and distinguish direct Desktop observations from CLI or API results.
+
+# Verification evidence (recorded 2026-12-09). Deliverable and results are in
+# .ai/research/253-worktrunk-open-code-desktop-lifecycle.md.
+# - Agent lane at 5e924263: config surface, stack-info, init idempotency,
+#   controlled failure/retry, fe-lint, fe-test 1958/1958 (standalone), fe-build,
+#   Ruff, mypy (151 files), test-fast (139), test-select (40); migration-check
+#   reproduced the known fresh-DB failure and then passed after the upgrade head.
+# - Operator-run Desktop lifecycle at 33db4242: two UI-created worktrees
+#   (lucky-circuit, mighty-squid), automatic worktree-init, two isolated stacks
+#   live at once (distinct projects/ports/containers/networks/volumes), sibling
+#   marker survived. Findings: R13 (clean-but-unmerged removal protection gap)
+#   and R14 (Poppler toolchain flake under the Worktrunk hook).
+# - Follow-ups shipped: 254 (guarded unmerged removal + evidence-gated branch
+#   purge), 255 (coherent Poppler toolchain; real pre-merge hook 1962/1962), 256
+#   (automatic startup provisioning; cold path verified), 257 (bounded Vitest
+#   workers). validate_gate remains pending for the verification owner (Codex).
