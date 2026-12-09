@@ -378,8 +378,19 @@ function Initialize-RedisSecrets {
     $passwordPath = Join-Path $secretsDir "${prefix}redis_password"
     $configPath = Join-Path $secretsDir $configLeaf
 
+    # Both paths are bind-mount sources. When the source file is missing Docker
+    # materialises an empty directory at the mount point, and reading it fails
+    # with a bare UnauthorizedAccessException that names neither the cause nor
+    # the fix. Refuse the path before anything is read or written, and never
+    # delete it: the directory may be a developer's own mount point.
+    foreach ($secretPath in @($passwordPath, $configPath)) {
+        if (Test-Path -LiteralPath $secretPath -PathType Container) {
+            throw "Redis secret path '$secretPath' is a directory. The bind-mount source file is missing and Docker materialised a directory at this path. Remove the directory and re-run."
+        }
+    }
+
     $secret = ''
-    if (Test-Path -LiteralPath $passwordPath) {
+    if (Test-Path -LiteralPath $passwordPath -PathType Leaf) {
         $secret = ([System.IO.File]::ReadAllText($passwordPath)).Trim()
     }
     if ([string]::IsNullOrWhiteSpace($secret)) {
