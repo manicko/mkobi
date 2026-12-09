@@ -28,6 +28,13 @@ def per_user_upload_tree(tmp_path, monkeypatch):
     faking the imported helper -- keeps the real resolver in play and keeps a
     test off the host cache; these tests assert only on the response, so the
     exact path is irrelevant to them.
+
+    What is redirected: ``mkobi.config.get_config`` (the resolver's lazy import
+    target) plus the modules this test's path binds ``get_config`` in at
+    import -- ``api.routes.upload`` (its capacity root and reserve),
+    ``services.file_processing`` and ``services.data_service``. What is not:
+    infrastructure readers such as ``core.task_queue`` keep their own bindings
+    and read the real settings.
     """
     from mkobi.config import get_config
 
@@ -38,7 +45,13 @@ def per_user_upload_tree(tmp_path, monkeypatch):
             "upload": real_settings.upload.model_copy(update={"temp_dir": str(root)})
         }
     )
-    monkeypatch.setattr("mkobi.config.get_config", lambda: settings)
+    for target in (
+        "mkobi.config.get_config",
+        "mkobi.api.routes.upload.get_config",
+        "mkobi.services.file_processing.get_config",
+        "mkobi.services.data_service.get_config",
+    ):
+        monkeypatch.setattr(target, lambda: settings)
 
 
 class TestStreamingSizeLimit:

@@ -58,6 +58,13 @@ def capacity_tree(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     staging volume the guard is keyed by and the parent of the per-user tree the
     uploaded artefacts are written into. The configured root is redirected (not
     the imported helper) so the real resolver creates ``<root>/users/<uuid>``.
+
+    What is redirected here: ``mkobi.config.get_config`` (the residence
+    resolver's lazy import target). What is not: the route's own import-time
+    binding. Every route-level case also requests ``route_config``, which points
+    ``api.routes.upload.get_config`` at the same root -- and
+    ``test_the_preflight_measures_the_configured_staging_root`` proves the
+    capacity preflight receives this root rather than the real settings.
     """
     from mkobi.config import get_config
 
@@ -188,6 +195,43 @@ def _staged_partials(root: Path) -> list[Path]:
     return [
         candidate for candidate in root.rglob("upload_*.csv*") if candidate.is_file()
     ]
+
+
+class TestPreflightMeasuresTheConfiguredRoot:
+    """The capacity guard is keyed by the fixture root, not the real settings."""
+
+    async def test_the_preflight_measures_the_configured_staging_root(
+        self,
+        authenticated_client: AsyncClient,
+        dashboard,
+        editor,
+        capacity_tree: Path,
+        route_config: SimpleNamespace,
+        valid_csv_content: bytes,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        preflighted: list[Path] = []
+        real_preflight = upload_route._preflight_staging_capacity
+
+        async def _recording_preflight(
+            staging_root: Path, required_bytes: int, reserve_bytes: int
+        ) -> None:
+            preflighted.append(staging_root)
+            await real_preflight(staging_root, required_bytes, reserve_bytes)
+
+        monkeypatch.setattr(
+            upload_route, "_preflight_staging_capacity", _recording_preflight
+        )
+        _patch_free_bytes(monkeypatch, 64 * MIB)
+
+        response = await _post_upload(
+            authenticated_client, dashboard.id, valid_csv_content
+        )
+
+        # The request ran past the preflight, so the recorded root is the one the
+        # guard actually measured -- and it is this fixture's root.
+        assert response.status_code == status.HTTP_201_CREATED
+        assert preflighted == [capacity_tree]
 
 
 class TestDeclaredSizeIsPreflighted:

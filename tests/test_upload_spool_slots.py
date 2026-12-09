@@ -54,6 +54,7 @@ from mkobi.models.enums import (
 )
 from mkobi.models.ingestion_batch import BatchStatus
 from mkobi.models.user import UserRead
+from mkobi.utils import staging_capacity
 from mkobi.utils.exceptions import AppException, add_exception_handlers
 
 #: Slots this module configures. Two is the shipped default and the smallest
@@ -117,8 +118,18 @@ def _gated_parsers(gate: _ParserGate) -> Iterator[None]:
 
 
 def _staged_files(root: Path) -> set[Path]:
-    """Return every file below ``root``, ignoring the directories themselves."""
-    return {path for path in root.rglob("*") if path.is_file()}
+    """Return every staged file below ``root``, excluding the volume lock.
+
+    The legacy route's capacity guard creates its cross-process lock inside the
+    configured staging root. That lock is a coordination file, not a staged
+    upload, so it is excluded; every other file -- a leaked multipart partial
+    included -- still counts.
+    """
+    return {
+        path
+        for path in root.rglob("*")
+        if path.is_file() and path.name != staging_capacity.VOLUME_LOCK_FILE_NAME
+    }
 
 
 class _UploadService:
@@ -257,6 +268,13 @@ def staging_root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     ``<UploadSettings.temp_dir>/users/<uuid>``. Redirecting the configured root
     -- rather than faking the imported helper -- keeps the real resolver in
     play and keeps the tree out of the host cache.
+
+    What is redirected: ``mkobi.config.get_config`` (the resolver's lazy import
+    target) and ``api.routes.upload.get_config`` (the route's capacity root and
+    reserve). What is not: both services and the rate limiter are replaced by
+    the ``application`` fixture, so the processing path is not exercised; the
+    parser-slot installation and other infrastructure readers keep their own
+    bindings and read the real settings.
     """
     from mkobi.config import get_config
 
@@ -267,7 +285,11 @@ def staging_root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
             "upload": real_settings.upload.model_copy(update={"temp_dir": str(root)})
         }
     )
-    monkeypatch.setattr("mkobi.config.get_config", lambda: settings)
+    for target in (
+        "mkobi.config.get_config",
+        "mkobi.api.routes.upload.get_config",
+    ):
+        monkeypatch.setattr(target, lambda: settings)
     return root
 
 

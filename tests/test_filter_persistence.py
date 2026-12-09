@@ -36,6 +36,13 @@ def per_user_upload_tree(tmp_path, monkeypatch):
     rather than faking the imported helper -- keeps the real resolver in play
     and keeps tests off the host cache. Returns the ``users`` segment so a test
     can locate artefacts at ``base / str(user_id)``.
+
+    What is redirected: ``mkobi.config.get_config`` (the resolver's lazy import
+    target) plus the modules this test's path binds ``get_config`` in at
+    import -- ``api.routes.upload`` (its capacity root and reserve),
+    ``services.file_processing`` and ``services.data_service``. What is not:
+    the filter read path imports lazily or takes its config as an argument, and
+    infrastructure readers such as ``core.task_queue`` keep their own bindings.
     """
     from mkobi.config import get_config
     from mkobi.utils.file_utils import USERS_SEGMENT
@@ -47,7 +54,13 @@ def per_user_upload_tree(tmp_path, monkeypatch):
             "upload": real_settings.upload.model_copy(update={"temp_dir": str(root)})
         }
     )
-    monkeypatch.setattr("mkobi.config.get_config", lambda: settings)
+    for target in (
+        "mkobi.config.get_config",
+        "mkobi.api.routes.upload.get_config",
+        "mkobi.services.file_processing.get_config",
+        "mkobi.services.data_service.get_config",
+    ):
+        monkeypatch.setattr(target, lambda: settings)
     return root / USERS_SEGMENT
 
 

@@ -184,24 +184,46 @@ class _StubDataService:
 
 
 @pytest.fixture
-async def legacy_upload_client(api_case, tmp_path, monkeypatch):
-    """Mount the legacy single-file upload route for the same authenticated actor."""
-    _, _, case = api_case
-    maker, service, activated, _ = case
-    actor = service.guard.actor_user_id
-    uploads = tmp_path / "legacy-uploads"
+def legacy_upload_settings(tmp_path, monkeypatch):
+    """The redirected configuration the legacy upload route resolves.
 
+    One object is patched onto every binding this path reads: the residence
+    resolver's lazy ``mkobi.config.get_config`` target and the route's own
+    import-time ``get_config``. It is returned so a test that tunes a threshold
+    (for example the disk reserve) tunes the value the request actually sees.
+    """
     from mkobi.config import get_config
 
     real_settings = get_config()
     settings = real_settings.model_copy(
         update={
             "upload": real_settings.upload.model_copy(
-                update={"temp_dir": str(uploads)}
+                update={"temp_dir": str(tmp_path / "legacy-uploads")}
             )
         }
     )
-    monkeypatch.setattr("mkobi.config.get_config", lambda: settings)
+    for target in (
+        "mkobi.config.get_config",
+        "mkobi.api.routes.upload.get_config",
+    ):
+        monkeypatch.setattr(target, lambda: settings)
+    return settings
+
+
+@pytest.fixture
+async def legacy_upload_client(api_case, legacy_upload_settings):
+    """Mount the legacy single-file upload route for the same authenticated actor.
+
+    What is redirected: ``mkobi.config.get_config`` (the residence resolver's
+    lazy import target) and ``api.routes.upload.get_config`` (the route's
+    capacity root and reserve), both through ``legacy_upload_settings``. What is
+    not: the data service is stubbed, so the processing path is not exercised,
+    and infrastructure readers such as ``core.task_queue`` keep their own
+    bindings and read the real settings.
+    """
+    _, _, case = api_case
+    maker, service, activated, _ = case
+    actor = service.guard.actor_user_id
 
     async def database():
         async with maker() as db:
@@ -1868,11 +1890,13 @@ async def test_managed_upload_succeeds_with_room_above_the_reserve(
 
 
 async def test_legacy_upload_refuses_below_the_disk_reserve(
-    legacy_upload_client, monkeypatch
+    legacy_upload_client, legacy_upload_settings, monkeypatch
 ):
     """The legacy single-file route answers the same retryable 503 before writing."""
     client, dashboard_id = legacy_upload_client
-    monkeypatch.setattr(get_config().upload, "data_volume_reserve_bytes", 4 * 1024**3)
+    monkeypatch.setattr(
+        legacy_upload_settings.upload, "data_volume_reserve_bytes", 4 * 1024**3
+    )
     monkeypatch.setattr("shutil.disk_usage", _fake_disk_usage(1024))
 
     refused = await client.post(
@@ -1890,11 +1914,13 @@ async def test_legacy_upload_refuses_below_the_disk_reserve(
 
 
 async def test_legacy_upload_succeeds_with_room_above_the_reserve(
-    legacy_upload_client, monkeypatch
+    legacy_upload_client, legacy_upload_settings, monkeypatch
 ):
     """The legacy admission proceeds when the volume holds the reserve."""
     client, dashboard_id = legacy_upload_client
-    monkeypatch.setattr(get_config().upload, "data_volume_reserve_bytes", 4 * 1024**3)
+    monkeypatch.setattr(
+        legacy_upload_settings.upload, "data_volume_reserve_bytes", 4 * 1024**3
+    )
     monkeypatch.setattr("shutil.disk_usage", _fake_disk_usage(10 * 1024**3))
 
     accepted = await client.post(

@@ -54,6 +54,11 @@ def acceptance_tree(tmp_path, monkeypatch) -> Path:
     rather than faking the imported helper -- keeps the real resolver in play
     and keeps the tree out of the host cache. Returns the ``users`` segment so a
     test can locate the admitted artefact at ``base / str(user_id)``.
+
+    What is redirected: ``mkobi.config.get_config`` (the resolver's lazy import
+    target) and ``services.file_processing.get_config`` (this path's own
+    binding). What is not: the upload route is not exercised, and the queue
+    admission helpers in this module read the real queue settings on purpose.
     """
     from mkobi.config import get_config
     from mkobi.utils.file_utils import USERS_SEGMENT
@@ -65,7 +70,11 @@ def acceptance_tree(tmp_path, monkeypatch) -> Path:
             "upload": real_settings.upload.model_copy(update={"temp_dir": str(root)})
         }
     )
-    monkeypatch.setattr("mkobi.config.get_config", lambda: settings)
+    for target in (
+        "mkobi.config.get_config",
+        "mkobi.services.file_processing.get_config",
+    ):
+        monkeypatch.setattr(target, lambda: settings)
     return root / USERS_SEGMENT
 
 

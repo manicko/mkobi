@@ -45,6 +45,12 @@ class TestDataServiceIntegration:
         helper -- keeps the real resolver in play and keeps a test off the host
         cache. Returns the ``users`` segment so a test can assert on the moved
         artefact at ``base / str(user_id)``.
+
+        What is redirected: ``mkobi.config.get_config`` (the resolver's lazy
+        import target) plus the modules this test's path binds ``get_config`` in
+        at import -- ``services.file_processing`` and ``services.data_service``.
+        What is not: the upload route is not exercised here, and infrastructure
+        readers such as ``core.task_queue`` keep their own bindings.
         """
         from mkobi.config import get_config
         from mkobi.utils.file_utils import USERS_SEGMENT
@@ -58,7 +64,12 @@ class TestDataServiceIntegration:
                 )
             }
         )
-        monkeypatch.setattr("mkobi.config.get_config", lambda: settings)
+        for target in (
+            "mkobi.config.get_config",
+            "mkobi.services.file_processing.get_config",
+            "mkobi.services.data_service.get_config",
+        ):
+            monkeypatch.setattr(target, lambda: settings)
         return root / USERS_SEGMENT
 
     @pytest.fixture
