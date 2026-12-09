@@ -199,7 +199,6 @@ async def test_concurrent_publish_keeps_one_coherent_generation(
                         "category": fx.CATEGORY,
                         "advertiser": fx.ADVERTISER,
                         "brand": "NEW",
-                        "source_channel": "C1",
                         "channel": "C1",
                         "duration_seconds": 5.0,
                         "ad_type": "T",

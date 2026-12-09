@@ -1,10 +1,10 @@
 """The packaged Theiss resource is the accepted DV2 design at processor version 2.
 
-The four owned override roles (manifest, charts, filters, layout) must ship the
-trusted design fixture byte for byte while processing and metrics stay at the
-V1 bytes pinned by commit ``95a1152d``. The manifest alone moves past its V1
-bytes: processor version 2 records a blank declared numeric cell as null, so the
-retained-data fingerprint also moves and a v1 -> v2 upgrade needs data
+The design roles (manifest, processing, charts, filters, layout) must ship the
+trusted design fixture byte for byte; metrics stay at the V1 bytes pinned by
+commit ``95a1152d``. The manifest moved to processor version 2 (a blank declared
+numeric cell is null), and the processing contract moved with the grain that no
+longer stores the raw channel; a v1 -> v2 upgrade therefore needs data
 acknowledgement. Every runtime identity is still preserved.
 
 The V1 baseline is frozen as recorded evidence: its four role digests, its two
@@ -46,6 +46,7 @@ from mkobi.models.ingestion_batch import FrozenBatchContext
 from mkobi.utils.exceptions import AppException
 from tests.dashboard_packages import query_fixtures as fx
 from tests.dashboard_packages.test_package_lifecycle import package_env as package_env
+from tests.dashboard_packages.test_resource_contracts import THEISS_FINGERPRINTS
 
 pytestmark = pytest.mark.usefixtures("setup_test_database")
 
@@ -55,10 +56,8 @@ V1_DEFINITION_FINGERPRINT = (
     "dfb63bdcd02df5679d1fcb4e1d38862e6f5b0539238739cb9eb89cc9d5158b57"
 )
 V1_DATA_FINGERPRINT = "51c1ae87e03e8287333a5f2fa207be5e59016e8b50737c9a68d1e5347b4e52c0"
-# The packaged retained-data contract at processor version 2 (blank numeric null).
-PACKAGED_DATA_FINGERPRINT = (
-    "ca33a50cc416cc9193eca637444d2cdcd3a9deb8b8512f4c8818f9ff9f32cc76"
-)
+# The packaged retained-data contract is the trusted fixture's, never a literal.
+PACKAGED_DATA_FINGERPRINT = THEISS_FINGERPRINTS[1]
 
 # Rollback baseline: the V1 resource bytes committed at 95a1152d.
 V1_FILE_SHA256 = {
@@ -97,7 +96,6 @@ BASE_DIMENSIONS = [
     "category",
     "advertiser",
     "brand",
-    "source_channel",
 ]
 SEGMENT_FIELDS = {
     "duration-mix": "duration_seconds",
@@ -194,24 +192,21 @@ async def _bind(maker, binding: DashboardPackageBinding, dashboard_id) -> None:
 # --- Packaged resource bytes -------------------------------------------------
 
 
-def test_packaged_resource_is_the_trusted_design_over_the_v1_retained_files() -> None:
-    """The four owned roles ship the fixture bytes; processing and metrics stay V1.
+def test_packaged_resource_is_the_trusted_design_over_the_inherited_metrics() -> None:
+    """Every design role ships the fixture bytes; only metrics stay at V1 bytes.
 
-    Only the manifest content moved past the V1 bytes: processor version 2 is the
-    single switch for the null-aware numeric contract.
+    The manifest moved to processor version 2 and the processing contract moved with
+    the reduced grain, so both leave the V1 baseline; metrics remain inherited.
     """
     package, fixture = _package_dir(), _fixture_dir()
-    for role in OVERRIDE_ROLES:
+    for role in (*OVERRIDE_ROLES, "processing"):
         packaged = _blob_digest(package / f"{role}.json")
         assert packaged == _blob_digest(fixture / f"{role}.json"), role
         if role == "manifest":
             assert packaged == PACKAGED_MANIFEST_SHA256
         else:
             assert packaged != V1_FILE_SHA256[f"{role}.json"], role
-    for role in ("processing", "metrics"):
-        assert (
-            _blob_digest(package / f"{role}.json") == V1_FILE_SHA256[f"{role}.json"]
-        ), role
+    assert _blob_digest(package / "metrics.json") == V1_FILE_SHA256["metrics.json"]
 
 
 def test_packaged_manifest_declares_the_accepted_v2_capability() -> None:

@@ -216,20 +216,36 @@ def test_all_graph_grains_four_measures_variants_and_truthful_counts(tmp_path):
             if (
                 record.dims["date"] == "2024-01-03"
                 and record.dims["audience"] == "Adults"
-                and record.dims["source_channel"] == "Channel (Network)"
             ):
                 matches.append(record)
-                assert {name: record.metrics[name] for name in graph.measure_ids} == {
-                    "RtgPerSum": 250.0,
-                    "StandRtgPerSum": 70.0,
-                    "SalesRtgPerSum": 650.0,
-                    "StandSalesRtgPerSum": 170.0,
-                }
+                values = {name: record.metrics[name] for name in graph.measure_ids}
                 if graph.chart_id == "duration-mix":
-                    assert record.dims["duration_seconds"] == 0
+                    # The raw-channel drop merges the Network and Internet facts
+                    # into one base key; the duration grain splits them by 0 vs 10.
+                    if record.dims["duration_seconds"] == 0:
+                        assert values == {
+                            "RtgPerSum": 250.0,
+                            "StandRtgPerSum": 70.0,
+                            "SalesRtgPerSum": 650.0,
+                            "StandSalesRtgPerSum": 170.0,
+                        }
+                    else:
+                        assert values == {
+                            "RtgPerSum": 9.0,
+                            "StandRtgPerSum": 50.25,
+                            "SalesRtgPerSum": 300.75,
+                            "StandSalesRtgPerSum": 125.125,
+                        }
+                else:
+                    assert values == {
+                        "RtgPerSum": 259.0,
+                        "StandRtgPerSum": 120.25,
+                        "SalesRtgPerSum": 950.75,
+                        "StandSalesRtgPerSum": 295.125,
+                    }
                 if "prime_status" in record.dims:
                     assert record.dims["prime_status"] == "Unknown"
-    assert len(matches) == 11 and len(seen) == result.counts.aggregate_rows == 55
+    assert len(matches) == 12 and len(seen) == result.counts.aggregate_rows == 34
     for member in result.members:
         assert member.preparation.references == tuple(
             p.reference for graph in member.graphs for p in graph.parts

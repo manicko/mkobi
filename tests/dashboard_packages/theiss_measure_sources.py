@@ -134,7 +134,6 @@ BASE_GRAIN: tuple[str, ...] = (
     "category",
     "advertiser",
     "brand",
-    "source_channel",
 )
 
 # The loader's own malformed-archive vocabulary: a refusal raised from it is a

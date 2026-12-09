@@ -56,6 +56,8 @@ from uuid import UUID
 
 import httpx
 
+from mkobi.dashboard_packages.registry import load_dashboard_package
+from mkobi.models.dashboard_package import definition_fingerprints
 from tests.dashboard_packages import theiss_v2_package_rollback_stage as stage
 from tests.dashboard_packages.theiss_v2_package_rollback import (
     _AUDIENCE as AUDIENCE,
@@ -119,18 +121,16 @@ ROLES = ("processing", "metrics", "charts", "filters", "layout")
 #: The committed frozen V1 resource the V1 variant installs.
 FROZEN_V1_RESOURCE = Path(__file__).parent / "fixtures" / "theiss_frozen_v1"
 
-#: The complete resource identities, recorded literal. Processor version 2
-#: changes the retained-data contract, so V1 and V2 differ in both fingerprints
-#: and every switch between them is data-invalidating (an explicit ack).
+#: The complete resource identities. The V1 identity is frozen evidence; the V2
+#: identity is the worktree's packaged resource, so the rehearsal compares the
+#: image's own probe with the resource this tree ships instead of a literal that
+#: can drift from it.
 RESOURCE_FINGERPRINTS: dict[str, tuple[str, str]] = {
     "v1": (
         "dfb63bdcd02df5679d1fcb4e1d38862e6f5b0539238739cb9eb89cc9d5158b57",
         "51c1ae87e03e8287333a5f2fa207be5e59016e8b50737c9a68d1e5347b4e52c0",
     ),
-    "v2": (
-        "742e3dddeec87eedc2d01460b1dfa81c90c9717c5f74598c27ff48fff2148ce9",
-        "ca33a50cc416cc9193eca637444d2cdcd3a9deb8b8512f4c8818f9ff9f32cc76",
-    ),
+    "v2": definition_fingerprints(load_dashboard_package("theiss")),
 }
 
 VARIANTS: tuple[str, ...] = ("v1", "v2")

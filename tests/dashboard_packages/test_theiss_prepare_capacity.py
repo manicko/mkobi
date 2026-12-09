@@ -38,7 +38,6 @@ BASE_KEYS: tuple[str, ...] = (
     "category",
     "advertiser",
     "brand",
-    "source_channel",
 )
 
 

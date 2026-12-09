@@ -1,5 +1,6 @@
 """Resource relationships and the agreed Theiss definition contract."""
 
+import hashlib
 import json
 from pathlib import Path
 
@@ -9,6 +10,7 @@ from pydantic import ValidationError
 from mkobi.dashboard_packages.__main__ import main
 from mkobi.dashboard_packages.models import (
     DashboardPackageDefinition,
+    DashboardPackageManifest,
     PackageLayoutSection,
 )
 from mkobi.dashboard_packages.registry import get_preprocessor, load_dashboard_package
@@ -25,13 +27,15 @@ V1_THEISS_FINGERPRINTS = (
     "dfb63bdcd02df5679d1fcb4e1d38862e6f5b0539238739cb9eb89cc9d5158b57",
     "51c1ae87e03e8287333a5f2fa207be5e59016e8b50737c9a68d1e5347b4e52c0",
 )
-# The packaged resource is the accepted DV2 design at processor version 2
-# (blank declared numeric cells become null). Only the manifest version moved,
-# so both the definition and the retained-data contract change.
-THEISS_FINGERPRINTS = (
-    "742e3dddeec87eedc2d01460b1dfa81c90c9717c5f74598c27ff48fff2148ce9",
-    "ca33a50cc416cc9193eca637444d2cdcd3a9deb8b8512f4c8818f9ff9f32cc76",
-)
+# The frozen V1 fixture is the rollback baseline; these are its committed bytes.
+V1_FIXTURE_SHA256 = {
+    "manifest.json": "46c82b804141781695ef1cb63e2961dc662c3de224307b15d88a88dcc5d9ff66",
+    "charts.json": "da4d571b71025d26778408c40157778192a22110c4c4233716aa972b279bf83e",
+    "filters.json": "10234b4b4ec4a114d17ba10824fa6101f824cfcb6715bb3322d08bfc6994d0e0",
+    "layout.json": "43fc7f1a0da85a2762a41b46ab5789af747bfbe63f602eb9a3bfe2ebe3564048",
+    "metrics.json": "aba2e725ab74da56cd80a5876aeccb2d39faf02a64342d13abc20d0264cd946d",
+    "processing.json": "1a899983b79daa3d6db98e0dda6b481cb3663268644279223869cc8656c8f348",
+}
 
 
 def _v1_presentation() -> dict:
@@ -71,14 +75,26 @@ def _v1_presentation() -> dict:
 
 
 def load_theiss_design_v2() -> DashboardPackageDefinition:
-    """Load the complete test-only presentation definition over V1's retained-data files."""
+    """Load the trusted design-v2 fixture over the packaged processor and metrics.
+
+    The fixture carries the accepted manifest, processing, charts, filters and
+    layout documents; metrics stay with the packaged resource. The equality
+    assertion below therefore compares the fixture and the shipped package
+    document-for-document, including the processing grain.
+    """
     fixture = Path(__file__).parent / "fixtures" / "theiss_design_v2"
     document = load_dashboard_package("theiss").model_dump(mode="json")
-    for role in ("manifest", "charts", "filters", "layout"):
+    for role in ("manifest", "processing", "charts", "filters", "layout"):
         document[role] = json.loads(
             (fixture / f"{role}.json").read_text(encoding="utf-8")
         )
     return DashboardPackageDefinition.model_validate_json(json.dumps(document))
+
+
+# The accepted DV2 fingerprints are derived from the trusted fixture, never
+# restated: a literal here could drift from the fixture while both stay green.
+# The fixture-equality assertion below proves the shipped package agrees.
+THEISS_FINGERPRINTS: tuple[str, str] = definition_fingerprints(load_theiss_design_v2())
 
 
 def test_presentation_definition_preserves_v1_and_binds_all_structure_rows() -> None:
@@ -131,6 +147,51 @@ def test_presentation_definition_preserves_v1_and_binds_all_structure_rows() -> 
     assert sum(chart.segment_field == "duration_seconds" for chart in v2.charts) == 1
 
 
+def _frozen_v1_definition() -> DashboardPackageDefinition:
+    """Load the committed frozen V1 fixture exactly as the registry loads a package."""
+    root = Path(__file__).parent / "fixtures" / "theiss_frozen_v1"
+    manifest = DashboardPackageManifest.model_validate_json(
+        (root / "manifest.json").read_text(encoding="utf-8")
+    )
+    document: dict[str, object] = {"manifest": manifest.model_dump(mode="json")}
+    for role in ("processing", "metrics", "charts", "filters", "layout"):
+        document[role] = json.loads((root / f"{role}.json").read_text(encoding="utf-8"))
+    return DashboardPackageDefinition.model_validate_json(json.dumps(document))
+
+
+def test_frozen_v1_fixture_bytes_and_fingerprints_are_unchanged() -> None:
+    """The rollback baseline stays byte-identical and keeps its recorded hashes."""
+    root = Path(__file__).parent / "fixtures" / "theiss_frozen_v1"
+    for name, digest in V1_FIXTURE_SHA256.items():
+        committed = (root / name).read_bytes().replace(b"\r\n", b"\n")
+        assert hashlib.sha256(committed).hexdigest() == digest, name
+    assert definition_fingerprints(_frozen_v1_definition()) == V1_THEISS_FINGERPRINTS
+    # The amended packaged grain must not leak into the frozen V1 evidence.
+    assert "source_channel" in _frozen_v1_definition().processing.base_grain
+
+
+def test_stored_graph_declaration_does_not_enter_either_fingerprint() -> None:
+    """The runtime graph declaration is excluded from both definition hashes."""
+    definition = load_theiss_design_v2()
+    declared = definition.model_copy(
+        update={
+            "charts": [
+                definition.charts[0],
+                definition.charts[1].model_copy(
+                    update={"stored_graph": definition.charts[0].id}
+                ),
+                *definition.charts[2:],
+            ]
+        }
+    )
+    assert (
+        declared.model_dump(mode="json")["charts"][1]["stored_graph"]
+        == definition.charts[0].id
+    )
+    assert definition_fingerprints(declared) == THEISS_FINGERPRINTS
+    assert definition_fingerprints(declared) == definition_fingerprints(definition)
+
+
 def test_layout_heading_validates_and_round_trips_in_both_dump_modes() -> None:
     fields = {"id": "market", "chart_ids": ["volume"], "filter_ids": []}
     absent = PackageLayoutSection.model_validate(fields)
@@ -165,7 +226,15 @@ def test_resource_loads_outside_repository_and_has_exact_chart_measure_contract(
     assert all(
         set(chart.measure_ids) == expected_measures for chart in definition.charts
     )
-    assert all("source_channel" in chart.dimensions for chart in definition.charts)
+    # The amended grain stores the common daily base plus one segment dimension;
+    # the raw channel is only a preprocessing input for the derived channel.
+    base_grain = set(definition.processing.base_grain)
+    assert base_grain == {"date", "audience", "category", "advertiser", "brand"}
+    for chart in definition.charts:
+        assert "source_channel" not in chart.dimensions, chart.id
+        assert base_grain <= set(chart.dimensions), chart.id
+    channel = next(chart for chart in definition.charts if chart.code == "G10")
+    assert "channel" in channel.dimensions
     assert get_preprocessor(definition.manifest.processor).__name__ == "prepare_source"
 
 

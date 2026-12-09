@@ -32,7 +32,7 @@ from tests.dashboard_packages import (
     theiss_measure_sources as probe,
 )
 
-BASE_GRAIN = "date/audience/category/advertiser/brand/source_channel"
+BASE_GRAIN = "date/audience/category/advertiser/brand"
 
 MEMBER_LIMIT = 16 * 1024 * 1024
 TOTAL_LIMIT = 64 * 1024 * 1024
@@ -504,7 +504,6 @@ def test_report_has_an_allow_listed_shape_without_rows_or_credentials(
             "category",
             "advertiser",
             "brand",
-            "source_channel",
             "duration_seconds",
             "ad_type",
             "distribution",

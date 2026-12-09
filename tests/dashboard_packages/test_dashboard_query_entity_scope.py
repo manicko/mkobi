@@ -34,6 +34,7 @@ from mkobi.services.dashboard_query_service import DashboardQueryService
 from mkobi.utils.exceptions import add_exception_handlers
 from tests.dashboard_packages import query_fixtures as fx
 from tests.dashboard_packages.test_package_lifecycle import package_env as package_env
+from tests.dashboard_packages.test_resource_contracts import THEISS_FINGERPRINTS
 
 pytestmark = pytest.mark.usefixtures("setup_test_database")
 
@@ -41,10 +42,8 @@ _V1_HASHES = (
     "dfb63bdcd02df5679d1fcb4e1d38862e6f5b0539238739cb9eb89cc9d5158b57",
     "51c1ae87e03e8287333a5f2fa207be5e59016e8b50737c9a68d1e5347b4e52c0",
 )
-_PACKAGED_HASHES = (
-    "742e3dddeec87eedc2d01460b1dfa81c90c9717c5f74598c27ff48fff2148ce9",
-    "ca33a50cc416cc9193eca637444d2cdcd3a9deb8b8512f4c8818f9ff9f32cc76",
-)
+# Derived from the trusted fixture; the packaged resource is asserted to equal it.
+_PACKAGED_HASHES = THEISS_FINGERPRINTS
 _V1_REQUEST_HASHES = (
     "150d5058748333b22d1cfba473eff1dceb9c2e69cfcdcc95869390b7aac7dafd",
     "991d53bae94a54c604e3f9f96f4343e8884f0f88b4d2dad1b30b150b1ce3b72b",

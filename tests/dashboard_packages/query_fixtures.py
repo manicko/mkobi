@@ -61,9 +61,10 @@ class SourceRow:
     """One independently specified retained base row.
 
     ``ratings`` is the four-measure rating tuple in :data:`MEASURES` order.
-    ``channel`` is the canonical display channel (the derived ``channel``
-    field); ``source_channel`` is the raw television company field. G10 merges
-    raw ``source_channel`` variants by the canonical ``channel``.
+    ``channel`` is the canonical display channel (the derived ``channel`` field);
+    ``source_channel`` is the raw television company field. The raw channel is a
+    preprocessing input only, so this fixture never stores it: G10 groups by the
+    derived ``channel``.
     """
 
     day: date
@@ -166,7 +167,6 @@ def stored_row(row: SourceRow) -> dict[str, Any]:
         "category": row.category,
         "advertiser": row.advertiser,
         "brand": row.brand,
-        "source_channel": row.source_channel,
         "channel": row.channel,
         "duration_seconds": row.duration,
         "ad_type": row.ad_type,

@@ -18,7 +18,7 @@ covers ISO 2026-1 week 2.
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, timedelta
 
 import pytest
 from sqlalchemy import delete
@@ -1264,9 +1264,13 @@ async def test_many_retained_rows_reduce_completely_before_small_bounded_fetch(
             {"test": graph_id},
             tuple(
                 replace(
-                    fx.CURRENT_ROWS[0], source_channel=f"Extra{i}", ratings=(1, 2, 3, 4)
+                    fx.CURRENT_ROWS[0],
+                    # A distinct stored date per contributor: the retained grain no
+                    # longer carries the raw channel, so date is the differentiator.
+                    day=date(2026, 2, 1) + timedelta(days=index),
+                    ratings=(1, 2, 3, 4),
                 )
-                for i in range(200)
+                for index in range(200)
             ),
         )
         await db.commit()
