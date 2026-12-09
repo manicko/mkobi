@@ -47,8 +47,9 @@ prepared_evidence:
       note: >-
         The filter is a case-insensitive substring match, so it also collects
         UnmanagedDashboardView.test.tsx — the selection is 3 files, not 2. The extra test passes.
-        `.\Makefile.ps1 fe-test-fast` expands to this exact npm command (Makefile.ps1:2186-2226);
-        the wrapper was denied to the lane's allowlist, so the underlying command was run instead.
+        `.\Makefile.ps1 fe-test-fast` expands to this exact npm command (function
+        `Invoke-FeTestFast`, Makefile.ps1:2202-2218; dispatch entry :4272); the wrapper was denied
+        to the lane's allowlist, so the underlying command was run instead.
     - command: npm run build
       exit_code: 0
       result: 'tsc -b clean, 2198 modules, 23 chunks'

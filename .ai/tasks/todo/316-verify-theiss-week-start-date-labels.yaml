@@ -41,7 +41,7 @@ prepared_evidence:
       exit_code: 0
       duration: 9.14 s
       result: 3 files, 221 tests passed, 0 failed
-      note: '`.\Makefile.ps1 fe-test-fast` expands to this npm command (Makefile.ps1:2186-2226); the wrapper was denied to the lane.'
+      note: '`.\Makefile.ps1 fe-test-fast` expands to this npm command (function `Invoke-FeTestFast`, Makefile.ps1:2202-2218; dispatch entry :4272); the wrapper was denied to the lane.'
     - command: npm run build
       exit_code: 0
       result: 'tsc -b clean, 2198 modules, 23 chunks'
@@ -52,9 +52,10 @@ prepared_evidence:
     spa_bundle: assets/index-BanS2nhd.js
     dashboard_id: c99367a3-46d2-40b7-9642-a679a4a5170b
     note: >-
-      The weekly chart weekly-brand-comparison returned `complete` with 55 rows over 2024-01-01..
-      2026-09-30 (see head-package-query.json), so the rendered wide-axis capture can use this
-      dashboard; 55 ISO weeks is short of the 130-week fixture the 65-label rule needs.
+      Measured on 2024-01-01..2026-09-30: weekly-brand-comparison returns `complete` with
+      true_row_count 334 over 32 groups and 39 distinct ISO weeks for the first audience (43 is the
+      audience maximum over the 7 audiences), so 130 weeks remain unobtainable from this fixture. The
+      65-label wide-axis capture therefore has to use the host denseWeeks fixture, not this dashboard.
   static_anchors:
     - 'managedChartV2Figure.ts:1149-1174 label budget (stride/capacity); :960-963 tickangle -90 and pinned range; :1068-1070 band 92 screen / 127 PDF'
     - 'managedChartPlotValues.ts:71-82 UTC ISO week fallback; :92-96 textual split refuses time-bearing strings'

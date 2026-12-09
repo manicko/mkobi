@@ -1,7 +1,8 @@
 # Verification preparation - Codex verification queue (2026-12-09)
 
-**Prepared by:** DeepSeek V4.1 Flash (Tech Lead) - **Worktree:** `C:\py_dev\mkobi\.worktrees\lucky-otter`
-**Revision:** `c3fd81b9` (clean tree at start and at the end of the gate runs)
+**Prepared by:** DeepSeek V4.1 Flash (Tech Lead) - **Worktree:** `C:\py_dev\mkobi\.worktrees\clever-nebula` (`mkobi-clever-nebula-42238540`)
+**Revision:** `4748faca` (this worktree's HEAD). The gate results in section 3 were recorded at `c3fd81b9`
+and re-run at this revision with the same counts in `.ai/tmp/evidence-89/gates.log`.
 **Mode:** evidence preparation for six Codex verification tasks. Nothing is accepted here; every
 verdict below still belongs to the Codex `verification_owner`.
 **Task files:** `.ai/tasks/todo/{210,216,309,314,315,316}-*.yaml`, each carrying a `prepared_evidence`
@@ -87,13 +88,13 @@ were re-verified after the swap. The 35-archive source inventory is still at
 `POST /api/v1/dashboards/c99367a3…/package-query`, 11 chart ids, applied window
 `2024-01-01..2026-09-30`, `entity_scope` brand mode, first category, first audience.
 
-| Arm | Seconds | Charts | Rows | G11 scatter |
-|---|---|---|---|---|
-| profile year 2026 | 4.164 | 11 / 11 `complete` | 168 | complete, 5 groups, ratio weeks 27 |
-| profile year 2025 | 3.863 | 11 / 11 `complete` | 135 | complete, 3 groups, ratio weeks 9 |
+Method only. The draft's per-arm row counts and wall times are withdrawn: no configuration reproduced
+them, and repeats of the same request differ by more than 2x, so one warm sample is not a measurement.
+The matched three-sample campaign belongs to block B4; its samples, medians and ranges are in
+`.ai/tmp/evidence-89/216-timing.json`.
 
-Every chart reported `strict: true` coverage with `missing_dimension_facts: 0`. Structure charts
-carried the requested year and an intersected interval (2026 -> `2026-01-01..2026-09-30`;
+Every chart in those runs reported `strict: true` coverage with `missing_dimension_facts: 0`. Structure
+charts carried the requested year and an intersected interval (2026 -> `2026-01-01..2026-09-30`;
 2025 -> `2025-01-01..2025-12-31`); every market chart kept the full applied interval and no year.
 That is direct boundary evidence for the task 315 G11 criterion; it is not a rendered capture and
 not an oracle.
@@ -146,8 +147,8 @@ batch.
 
 ### 6.3 Task 216's blocker note is stale
 
-`remaining_verification` says a PostgreSQL 19 copy holds 11 aggregate rows and no populated
-dashboard, and asks for a republish. A published 7-archive dashboard now exists on a disposable PG19
+`remaining_verification` said a PostgreSQL 19 copy held 11 aggregate rows and no populated
+dashboard, and asked for a republish. A published 7-archive dashboard now exists on a disposable PG19
 target, so republishing is no longer the first step. A full 35-file rebuild and the matched
 before/after timing campaign are still open.
 
@@ -218,21 +219,23 @@ pwsh -NoProfile -File .ai/tmp/validate-impl/codex-verification-prep/head-read.ps
 No browser was opened; no PNG/PDF artifact was produced; no paired performance arms were measured;
 no upload, publication or migration was executed against the fixture; no hosted workflow ran; no
 source, test, config or milestone file was changed. Only the six task files gained an append-only
-`prepared_evidence` block (320 added lines, 0 deleted), and `roadmap-check` exits 0 with its 48
-pre-existing done-status warnings.
+`prepared_evidence` block (340 task-file lines; with this report's 238 lines, `git show --stat 4748faca`
+totals 578 added lines and 0 deleted), and `roadmap-check` exits 0 with its 48 pre-existing done-status
+warnings.
 
 ## 10. Evidence index
 
-| Artefact | Path |
-|---|---|
-| this report | `.ai/tasks/validation/codex-verification-prep-2026-12-09.md` |
-| frontend gates | `.ai/tmp/validate-impl/codex-verification-prep/frontend-gates.md` |
-| backend gates | `.ai/tmp/validate-impl/codex-verification-prep/backend-gates.md` |
-| harness cheat sheet | `.ai/tmp/validate-impl/codex-verification-prep/harness.md` |
-| static anchors | `.ai/tmp/validate-impl/codex-verification-prep/static-contracts.md` |
-| callable capture | `.ai/tmp/validate-impl/codex-verification-prep/head-package-query.json` |
-| repeatable probe | `.ai/tmp/validate-impl/codex-verification-prep/head-read.ps1` |
-| runtime override | `.ai/tmp/validate-impl/codex-verification-prep/live-head.override.json` |
+The draft's index pointed into `.ai/tmp/validate-impl/codex-verification-prep/` inside the `lucky-otter`
+worktree (`mkobi-lucky-otter-480bd771`). That worktree, its directory and all eight files it listed are
+unrecoverable: `.gitignore:273` ignores `.ai/tmp/*`, so nothing was ever committed, and neither the
+worktree entry, the directory nor a volume remains. The lost files are `frontend-gates.md`,
+`backend-gates.md`, `harness.md`, `static-contracts.md`, `head-package-query.json`, `head-read.ps1`,
+`live-head.override.json` and the cached `.token`.
+
+Regenerate them by re-running the commands in section 8 in this worktree, with the override and probe
+paths re-pointed at `.ai/tmp/evidence-89/` (`live.override.yml`, `probe-options.ps1`,
+`probe-structure.ps1`, `timing-campaign.ps1`, `.token`, `216-timing.json`). The selections reproduce
+here: the three frontend selections, the backend selection, lint and build were re-run and pass.
 
 Everything under `.ai/tmp/` is git-ignored: it is regeneration material for a verifier working in
 this worktree, not committed evidence.

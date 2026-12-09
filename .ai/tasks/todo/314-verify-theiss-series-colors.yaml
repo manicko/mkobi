@@ -43,8 +43,9 @@ prepared_evidence:
       result: 2 files, 199 tests passed, 0 failed
       note: >-
         `.\Makefile.ps1 fe-test-fast <filters>` expands to this exact npm command
-        (Makefile.ps1:2186-2226); the wrapper itself was denied to the lane's allowlist, so the
-        underlying command was run verbatim from frontend/ instead.
+        (function `Invoke-FeTestFast`, Makefile.ps1:2202-2218; dispatch entry :4272); the wrapper
+        itself was denied to the lane's allowlist, so the underlying command was run verbatim from
+        frontend/ instead.
     - command: npm run build
       exit_code: 0
       result: 'tsc -b clean, 2198 modules, 23 chunks, only the pre-existing >500 kB chunk advisory'

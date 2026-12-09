@@ -53,15 +53,15 @@ prepared_evidence:
   local_prerequisites:
     - 'Task 248 accepted locally at b1eaf35d (codex_acceptance in .ai/tasks/done/248-prepare-github-actions-pr-checks_DONE.yaml).'
     - >-
-      Task 234 is recorded as accepted locally in .ai/plans/codex/78-dependency-upgrade-roadmap.md:70,
-      but its file is missing: .ai/tasks/done/234-qualify-hosted-configuration-checks_DONE.yaml does not
-      exist, so the dependency has no local acceptance artifact to cite. Resolve before citing 234.
+      Task 234 is accepted at 7220a69e; the surviving acceptance record is the 234 completion row in
+      .ai/plans/85-multi-task-batch-210-252.md, which names check ci / ci-config. Task 234's own done
+      file was deleted with the validated history in 28ad617c, so cite plan 85 rather than a task file.
   workflow_under_test:
     path: .github/workflows/ci.yml
     triggers: [pull_request, workflow_dispatch]
     permissions: 'workflow-level contents: read only; no job adds a write scope'
     checkout_credential: 'persist-credentials: false in all six jobs (ci.yml:54, 132, 208, 329, 435, 697)'
-    runner: ubuntu-24.04
+    runner: 'ubuntu-24.04 for five jobs; ci-host-contracts runs on windows-latest'
     candidate_required_check_names:
       - ci-static-and-frontend (ci.yml:47)
       - ci-backend-tests (:125)

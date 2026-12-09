@@ -19,7 +19,7 @@ The tracked manifests declare 82 direct runtime and development dependencies acr
 
 ## M02 compatibility and adoption decisions
 
-[Task 207](../../tasks/done/207-audit-dependency-and-toolchain-upgrades_DONE.yaml) is accepted. The delivered 99-row matrix records compatibility evidence and the estimated cost of each independently releasable group. The initial public release check below is the planning baseline. Use the delivered matrix and recheck versions before changing a pin. [Research and decisions](../../research/207-dependency-and-toolchain-compatibility.md)
+[Task 207](../../research/207-dependency-and-toolchain-compatibility.md) is accepted. The delivered 99-row matrix records compatibility evidence and the estimated cost of each independently releasable group. The initial public release check below is the planning baseline. Use the delivered matrix and recheck versions before changing a pin. [Research and decisions](../../research/207-dependency-and-toolchain-compatibility.md)
 
 | Priority | Newer releases and project-specific question |
 | --- | --- |
@@ -29,7 +29,7 @@ The tracked manifests declare 82 direct runtime and development dependencies acr
 | Python libraries and runtime | Example candidates include FastAPI 0.165.0, Pydantic 2.14.4 and SQLAlchemy 2.1.9. Map their compatibility with Starlette, Pydantic Core/settings, Alembic and asyncpg. Python 3.12 is in security support and 3.14 and 3.15 are in bugfix support. Verify wheels for the runtime candidate on the selected platform and include uv compatibility with the existing lock. [FastAPI](https://pypi.org/project/fastapi/) · [Pydantic](https://pypi.org/project/pydantic/) · [SQLAlchemy](https://pypi.org/project/SQLAlchemy/) · [Python support](https://devguide.python.org/versions/) · [uv releases](https://github.com/astral-sh/uv/releases) |
 | Infrastructure | PostgreSQL 18.7 and 19.0 are supported. Assess the 18.x image refresh separately from a PostgreSQL major data migration. Redis 7.4 remains in extended support, with newer 8.x releases available. Check RQ and persistence semantics and the Redis license before choosing an upgrade. nginx 1.30.8 is listed as stable. Verify the image digest and existing proxy, static asset and CSP behavior. [PostgreSQL support](https://www.postgresql.org/support/versioning/) · [Redis support](https://redis.io/docs/latest/operate/oss_and_stack/install/version-mgmt/) · [nginx releases](https://nginx.org/en/download.html) |
 
-Recommend a small set of independent batches. Each recommendation needs tested versions or a named blocker, a person-hour range, a compatibility check, and rollout and rollback steps. A standard rebuild of existing images fits the scope. A major database upgrade needs its own data migration decision. Keep the existing import performance acceptance and build/test gate active. [Previous selective client update](../../tasks/done/169-refresh-compatible-client-dependencies_DONE.yaml)
+Recommend a small set of independent batches. Each recommendation needs tested versions or a named blocker, a person-hour range, a compatibility check, and rollout and rollback steps. A standard rebuild of existing images fits the scope. A major database upgrade needs its own data migration decision. Keep the existing import performance acceptance and build/test gate active. The previous selective client update was deleted with the validated history in `28ad617c`.
 
 ## Proposed recurring maintenance
 
@@ -67,9 +67,9 @@ The CI maintainer confirms a runner, the protected target branch, registry acces
 | [208](../../tasks/done/208-add-repeatable-dependency-and-image-scans_DONE.yaml) | Accepted through `b894c5c9`. | The local Trivy command covers three locks and five images. The baseline reports findings and the empty-cache offline run reports unavailable. [Baseline](../../research/208-scan-baseline/summary.md) |
 | [209](../../tasks/done/209-configure-renovate-update-proposals_DONE.yaml) | Accepted through `55ed2709`. | Local policy and discovery are verified. Security proposals bypass the routine window and age floor. [Receipt](../../research/209-renovate-policy/extract-receipt.md) |
 | [248](../../tasks/done/248-prepare-github-actions-pr-checks_DONE.yaml) | Accepted locally. | Draft the first PR workflow for the GitHub origin and map the existing local commands. |
-| [234](../../tasks/done/234-qualify-hosted-configuration-checks_DONE.yaml) | Accepted locally. | Add configuration and contract checks to the first PR workflow. |
+| [234](../85-multi-task-batch-210-252.md) | Accepted locally at `7220a69e`. | Add configuration and contract checks to the first PR workflow. |
 | [210](../../tasks/todo/210-wire-dependency-checks-tests-and-release-gate-into-ci.yaml) | Codex after the maintainer-run pilot. Local prerequisites accepted. | Verify hosted PR checks and required branch rules. |
-| [251](../../tasks/todo/251-add-read-only-dependency-maintenance-workflow.yaml) | Reopened, ready for DeepSeek. | Keep the scanner jobs. Make the weekly artifact report available updates. |
+| [251](../../tasks/done/251-add-read-only-dependency-maintenance-workflow_DONE.yaml) | Accepted at `233d619c`. | Keep the scanner jobs. Make the weekly artifact report available updates. |
 | [252](../../tasks/todo/252-qualify-release-images-and-rollback.yaml) | After 210 and maintainer registry/rollback inputs. | Qualify the tested release image digests and exercise isolated rollback. |
 
 Keep `IMAGE_TAG` as the operational selector. The registry must enforce tag immutability. Release qualification records each registry digest and verifies the pulled images against that record before migration or service recreation. Keep the previous qualified digest set for rollback. The isolated pilot qualifies a separate baseline if there is no prior release. Task 210 verifies the hosted PR pilot and branch rules. Task 252 owns the registry and rollback requirements. Tasks 248 and 234 contribute to one PR workflow.
@@ -111,15 +111,15 @@ and [workflow permissions](https://docs.github.com/en/actions/reference/workflow
 
 ## M04 first controlled upgrade
 
-[Task 236](../../tasks/done/236-qualify-maintained-nginx-edge-image_DONE.yaml) is accepted at merge `da4919c5`. The amd64 edge preserved assets, API proxying, health and CSP in the composed smoke check. Switching back to the previous image was exercised. One advisory database reported 80 HIGH/CRITICAL rows on the baseline and 13 on the candidate. The 13 candidate rows cover nine advisories and all list a fixed package version. Review a confirmed upstream image rebuild with those fixes before replacing the pin again. The narrow nginx Renovate rule remains gated on required hosted edge checks under 210. [Qualification and advisory evidence](../../research/236-nginx-edge-qualification/qualification.md)
+[Task 236](../../research/236-nginx-edge-qualification/qualification.md) is accepted at merge `da4919c5`. The amd64 edge preserved assets, API proxying, health and CSP in the composed smoke check. Switching back to the previous image was exercised. One advisory database reported 80 HIGH/CRITICAL rows on the baseline and 13 on the candidate. The 13 candidate rows cover nine advisories and all list a fixed package version. Review a confirmed upstream image rebuild with those fixes before replacing the pin again. The narrow nginx Renovate rule remains gated on required hosted edge checks under 210. [Qualification and advisory evidence](../../research/236-nginx-edge-qualification/qualification.md)
 
-[Task 237](../../tasks/todo/237-qualify-node-24-frontend-builder.yaml) is ready for DeepSeek with Codex verification. Qualify the Node 24 LTS builder and dev image with the bundled npm, both current lockfiles and the generated OpenAPI type check delivered under C01. The owned local build and test run can proceed while 210 awaits hosted inputs. Production promotion and automated image updates keep their existing boundaries.
+Task 237 was deleted by its own implementing commit `c923065c`; it is ready for DeepSeek with Codex verification. Qualify the Node 24 LTS builder and dev image with the bundled npm, both current lockfiles and the generated OpenAPI type check delivered under C01. The owned local build and test run can proceed while 210 awaits hosted inputs. Production promotion and automated image updates keep their existing boundaries.
 
 Use the task 208 baseline as the security triage backlog. The Tech Lead owns applicability and remediation decisions for the Python and frontend findings independently of nginx. Prioritize supported fixes according to affected functionality and deployed exposure.
 
 ## M05 Polars compatibility and deferred upgrade review
 
-[Task 239](../../tasks/done/239-adapt-csv-loader-and-qualify-polars-2_DONE.yaml) retired the unused dtype conversion inside `CSVLoader` and qualified Polars 2.2.0. The shipping lock now resolves 2.2.0. [Task 249](../../tasks/done/249-pin-qualified-polars-2_DONE.yaml) is accepted at 916ae5ef. The lock, scoped checks and bounded Theiss pair are recorded in the [adoption receipt](../../research/249-polars-2-2-0-adoption.md).
+[Task 239](../../research/249-polars-2-2-0-adoption.md) retired the unused dtype conversion inside `CSVLoader` and qualified Polars 2.2.0. The shipping lock now resolves 2.2.0. [Task 249](../../research/249-polars-2-2-0-adoption.md) is accepted at 916ae5ef. The lock, scoped checks and bounded Theiss pair are recorded in the [adoption receipt](../../research/249-polars-2-2-0-adoption.md).
 
 The managed Theiss processor and the legacy worker's explicit date-format path already use `strptime`. Both production loader constructions omit `column_types`. The worker consumes persisted `column_types` itself and passes them to `DataValidator`. Keep those live contracts. The module-level async wrapper has no repository consumer. The offset difference demonstrated by the direct parser probe belongs to the retired path. Both local `_18` and `_19` gzip files match the 187 hashes. Keep the existing bounded managed-import comparison and resource checks for the 2.x lazy engine changes. [Polars migration guide](https://docs.pola.rs/releases/upgrade/2/) · [207 probe records](../../research/207-dependency-and-toolchain-compatibility/probes.md)
 
@@ -150,11 +150,14 @@ The approved development cutover starts PostgreSQL and Redis with fresh volumes 
 
 | Task | Readiness | Scope |
 | --- | --- | --- |
-| [240](../../tasks/done/240-adopt-postgresql-19-in-development_DONE.yaml) | Accepted | PostgreSQL 19 in dev/test on fresh storage, with migration and bounded import evidence. Production stays on PostgreSQL 18. |
-| [241](../../tasks/done/241-upgrade-rq-worker-and-queue-to-rq-3_DONE.yaml) | Accepted | RQ 3.0.1 with delivery, timeouts and recovery qualified on Redis 7.4. |
-| [242](../../tasks/done/242-adopt-redis-8-in-development_DONE.yaml) | Accepted | Redis 8.2.12 in dev/test. Production stays on Redis 7.4. |
-| [243](../../tasks/done/243-upgrade-frontend-plotly-and-export_DONE.yaml) | Runtime qualified, PDF pending | The two Plotly v4 paths are shipped. The real managed PDF export criterion stays open behind 250. |
-| [250](../../tasks/todo/250-restore-managed-dashboard-pdf-export.yaml) | Ready for DeepSeek | Trace the independently reproduced PDF refusal on the bounded production-profile fixture. Dense development export and production PNG generation passed. |
+| 240 | Accepted | PostgreSQL 19 in dev/test on fresh storage, with migration and bounded import evidence. Production stays on PostgreSQL 18. |
+| 241 | Accepted | RQ 3.0.1 with delivery, timeouts and recovery qualified on Redis 7.4. |
+| 242 | Accepted | Redis 8.2.12 in dev/test. Production stays on Redis 7.4. |
+| 243 | Runtime qualified, PDF pending | The two Plotly v4 paths are shipped. The real managed PDF export criterion stays open behind 250. |
+| 250 | Accepted at `49e0f6cc` ([plan 85 completion entry](../85-multi-task-batch-210-252.md)) | Trace the independently reproduced PDF refusal on the bounded production-profile fixture. Dense development export and production PNG generation passed. |
+
+The task files for 240, 241, 242, 243 and 250 were deleted by the retention commit `28ad617c`; their
+identifiers above are therefore plain text and their acceptance records are the commit history, not a task file.
 
 Codex verifies each task. Prefer qualifying RQ on Redis 7.4 before changing the dev broker. The two qualifications can be staged independently. Run Docker builds, imports and shared dev cutovers serially so one candidate cannot change the resource or version baseline for another.
 

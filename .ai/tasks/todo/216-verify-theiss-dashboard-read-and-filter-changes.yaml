@@ -22,11 +22,15 @@ remaining_verification:
   owner: Codex
   state: in_progress
   reason: >-
-    Docker is reachable and 214 research and 215 implementation are accepted.
-    The view suite passed 112 checks at b1eaf35d. An isolated copy of the stopped
-    PostgreSQL 19 development volume has 11 aggregate rows and lacks the original
-    populated dashboard. All 35 source files exist. Republish into a disposable
-    PostgreSQL 19 target and compare both timing arms against that fixture.
+    Docker is reachable and 214 research and 215 implementation are accepted; the view suite passed
+    112 checks at b1eaf35d. The runtime now carries a published 7-archive PostgreSQL 19 dashboard,
+    c99367a3-46d2-40b7-9642-a679a4a5170b, batch f6bc5419-b7c5-45dc-af23-7e3a471eb451 completed 7/7 with
+    1,523,149 aggregate rows and 11 charts, so republishing is no longer the first step. All 35 source
+    files remain available for a fuller rebuild. Open: the matched three-sample timing campaign against
+    that one fixture and cache condition, plus the browser scenarios listed in not_yet_evidenced.
+    Historical note (2026-12-04, b1eaf35d): an isolated copy of the stopped PostgreSQL 19 development
+    volume held 11 aggregate rows and no populated dashboard. That described the eroded snapshot, not the
+    current runtime, and no longer applies.
 verification_steps:
   - >-
     One Codex verifier runs the focused frontend tests, build and lint, plus
@@ -70,10 +74,13 @@ prepared_evidence:
   state: prepared, not accepted
   report: .ai/tasks/validation/codex-verification-prep-2026-12-09.md
   supersedes: >-
-    The remaining_verification note above records a PostgreSQL 19 copy with only 11 aggregate rows and
-    no populated dashboard. That is no longer the state: a disposable PG19 target now carries a
-    published 7-archive Theiss dashboard (see runtime_target). Republishing from the 35-file inventory
-    is no longer the first step; the matched before/after arms still have to be measured.
+    The historical note inside remaining_verification (2026-12-04, b1eaf35d: 11 aggregate rows, no
+    populated dashboard) is superseded by runtime_target below. Keep it as dated history only.
+  prior_verification: >-
+    .ai/research/216-theiss-dashboard-read-and-filter-verification.md (2026-12-04) reviewed this
+    deliverable and returned 215 to rework for an active search defect. That defect was fixed and 215
+    accepted at f60425aa, a docs commit recording the acceptance rather than the implementation commit.
+    Do not re-open the search defect.
   gates_run:
     - command: npm test -- --coverage.enabled=false ManagedDashboardView.test.tsx ManagedDashboardFilters.test.tsx
       exit_code: 0
