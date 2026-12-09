@@ -353,6 +353,7 @@ Block execution events and commits only. Task status lives in the task files; mi
 | 2026-12-09 | B8 | independent validator: PASS WITH FINDINGS (0 blockers, 3 majors, 9 minors); structural promises and every recomputed number held | — | `.ai/tmp/89-validator.md` |
 | 2026-12-09 | B8b | corrective pass for the three majors and material minors: reconciled the four stale `not_yet_evidenced` blocks and 216's "Open" sentence; 314 states first 14 of 33 legend entries; 316 attributes 26@960 to research 313; 309 chart rows vs facts; `reuse` lists repointed to `.ai/tmp/evidence-89`; task anchors symbol-only; 314 swatch/totals JSON and 318 red/green logs created and indexed | `72d09862` | report links 0 missing; protected keys 0 mismatches (UTF-8-correct comparison); roadmap 0 fail / 48 warn |
 | 2026-12-09 | B8c | validator re-validation: **PASS**, one residual index qualifier fixed; disposable `mkobi-309-baseline-db`/volume dropped; the owned live target left healthy for the Codex verifier | `43113931` | 83 report links / 0 missing; protected keys byte-equal; 318 red 4 failed/exit 1, green 4 passed/exit 0 |
+| 2026-12-09 | post-close | `feat/react` advanced by two task 286 commits; merged (not rebased) so this branch's evidence and plan commit SHAs stay valid | `1f2a1892` | clean merge, no conflicts; roadmap-check 0 fail / 48 warn; tree clean |
 | | | | | |
 
 ## 7. Plan-level acceptance
