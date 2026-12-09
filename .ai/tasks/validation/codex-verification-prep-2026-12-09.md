@@ -421,7 +421,7 @@ working here, not committed evidence, and it is never staged.
 | [309-measure.ps1](../../tmp/evidence-89/309-measure.ps1) | `static` | The arm measurement script; runs on the disposable baseline copy only. |
 | [bidb-309.dump](../../tmp/evidence-89/bidb-309.dump) | `measured` | The `pg_dump -Fc` of the live database the 309 baseline copy was restored from (104 MB; not committed). |
 | [314-rendered.md](../../tmp/evidence-89/314-rendered.md) | `measured` | Five palettes with neighbour-distinct fills, swatch==fill, the pooled-`Others` two-category case, preserved totals, the two real exports. |
-| [314-palettes.json](../../tmp/evidence-89/314-palettes.json) | `measured` | Per-palette rendered legend fills and legend order for the 41-brand G01 legend, with the neighbour-duplicate check. |
+| [314-palettes.json](../../tmp/evidence-89/314-palettes.json) | `measured` | Per-palette rendered legend fills and legend order for the first 14 of the 33 rendered G01 entries (41 eligible brands), with the neighbour-duplicate check. |
 | [314-g01-palette-E.png](../../tmp/evidence-89/314-g01-palette-E.png) | `measured` | The real in-SPA PNG export of G01 at palette E (66,574 bytes) - one half of the "same snapshot, two surfaces" pair. |
 | [314-dashboard.pdf](../../tmp/evidence-89/314-dashboard.pdf) | `measured` | The real in-SPA dashboard PDF export of the same snapshot (pdfmake, 6 pages, A3 landscape, 534,717 bytes). |
 | [314-swatch-totals.json](../../tmp/evidence-89/314-swatch-totals.json) | `measured` | Swatch==fill pairs for palette E and the 0-mismatch counts for all five palettes on the three-series scope, plus the palette E vs D totals. |
