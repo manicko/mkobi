@@ -119,8 +119,17 @@ def canonical_fingerprint(value: Any) -> str:
 
 
 def definition_fingerprints(definition: DashboardPackageDefinition) -> tuple[str, str]:
-    """Separate complete definition identity from retained additive data semantics."""
+    """Separate complete definition identity from retained additive data semantics.
+
+    ``stored_graph`` is runtime identity, exactly like the graph runtime ids: it
+    selects which host row a chart publishes into. Both hashes are computed over
+    the document without that key, so declaring or changing it never changes an
+    existing package's complete-definition or retained-data identity. The data
+    contract already projects only each chart's id, dimensions and measures.
+    """
     document = definition.model_dump(mode="json")
+    for chart in document["charts"]:
+        chart.pop("stored_graph", None)
     data_contract = {
         "processor": definition.manifest.processor,
         "processor_version": definition.manifest.processor_version,

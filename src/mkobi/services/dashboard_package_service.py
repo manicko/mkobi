@@ -7,7 +7,11 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from mkobi.config import get_config
-from mkobi.dashboard_packages.models import DashboardPackageDefinition
+from mkobi.dashboard_packages.models import (
+    DashboardPackageDefinition,
+    PackageChartDefinition,
+    stored_graph_identity,
+)
 from mkobi.dashboard_packages.registry import load_dashboard_package
 from mkobi.db.models.dashboard import Dashboard
 from mkobi.db.models.filters import Filter
@@ -35,6 +39,7 @@ from mkobi.models.enums import (
     ErrorCode,
     FilterType,
     GraphType,
+    OrientationEnum,
     PackageChartKind,
     PackageControlKind,
     PackageDataStatus,
@@ -77,27 +82,52 @@ _LAYOUT_DIFF_COLUMNS = (Layout.name, Layout.definition)
 _PROCESSING_DIFF_COLUMNS = (ProcessingConfig.settings,)
 
 
+def _stored_graph_local_key(chart: PackageChartDefinition) -> str:
+    """The stored graph's local key: an explicit declaration, else the chart's own id."""
+    return chart.stored_graph_key
+
+
 def _graph_projection(
     definition: DashboardPackageDefinition,
 ) -> dict[str, dict[str, Any]]:
-    """Project only declared host keys; complete chart semantics stay in the root snapshot."""
+    """Project only declared host keys; complete chart semantics stay in the root snapshot.
+
+    Charts that declare one stored graph share one projection entry, so the
+    projection, the runtime-id derivation and duplicate detection are keyed by
+    the stored-graph identity rather than by the chart id. The first declaring
+    chart names the row; display name and title are not identity, and the
+    definition contract already refuses a share whose data identity disagrees.
+    """
     measures = {item.id: item.field for item in definition.metrics.measures}
-    return {
-        chart.id: {
+    projected: dict[str, dict[str, Any]] = {}
+    shared: dict[
+        str, tuple[bool, tuple[str, ...], tuple[str, ...], OrientationEnum]
+    ] = {}
+    for chart in definition.charts:
+        key = _stored_graph_local_key(chart)
+        identity = stored_graph_identity(chart)
+        if shared.setdefault(key, identity) != identity:
+            raise AppException(
+                code=ErrorCode.VALIDATION_ERROR,
+                detail="Charts sharing a stored graph must declare one data identity",
+            )
+        if key in projected:
+            continue
+        metrics = [measures[item] for item in chart.measure_ids]
+        projected[key] = {
             "name": chart.title,
             "type": GraphType.SCATTER
             if chart.kind == PackageChartKind.SCATTER
             else GraphType.BAR,
             "dimensions": chart.dimensions,
-            "metrics": [measures[key] for key in chart.measure_ids],
+            "metrics": metrics,
             "config": {
                 "title": chart.title,
                 "orientation": chart.orientation,
-                "metrics": [measures[key] for key in chart.measure_ids],
+                "metrics": metrics,
             },
         }
-        for chart in definition.charts
-    }
+    return projected
 
 
 def _filter_projection(

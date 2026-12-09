@@ -232,6 +232,7 @@ class PackageChartDefinition(ResourceModel):
 
     id: LocalId
     code: Annotated[str, Field(pattern=r"^G\d{2}$")]
+    stored_graph: LocalId | None = None
     title: Label
     kind: PackageChartKind
     orientation: OrientationEnum
@@ -247,6 +248,11 @@ class PackageChartDefinition(ResourceModel):
     prior_to_current_arrows: bool = False
     missing_comparison: Annotated[str, Field(pattern=r"^unavailable$")] = "unavailable"
     scatter: PackageScatterDefinition | None = None
+
+    @property
+    def stored_graph_key(self) -> str:
+        """The stored graph this chart publishes into; a bare chart keeps its own id."""
+        return self.stored_graph if self.stored_graph is not None else self.id
 
     @property
     def is_duration_profile(self) -> bool:
@@ -500,6 +506,20 @@ class DashboardPackageDefinition(ResourceModel):
             self._validate_entity_scope_controls(set(charts))
         return self
 
+    @model_validator(mode="after")
+    def validate_stored_graph_identities(self) -> Self:
+        """Charts may share one stored graph only when they declare one data identity."""
+        identities: dict[
+            str, tuple[bool, tuple[str, ...], tuple[str, ...], OrientationEnum]
+        ] = {}
+        for chart in self.charts:
+            identity = stored_graph_identity(chart)
+            if identities.setdefault(chart.stored_graph_key, identity) != identity:
+                raise ValueError(
+                    "Charts sharing a stored graph must declare one data identity"
+                )
+        return self
+
     def _validate_v2_duration_profile(self, chart: PackageChartDefinition) -> None:
         if not chart.show_duration_average:
             raise ValueError(
@@ -578,6 +598,23 @@ def _unique(values: list[str], context: str) -> None:
     """Reject ambiguous local identities."""
     if len(values) != len(set(values)):
         raise ValueError(f"Duplicate {context}")
+
+
+def stored_graph_identity(
+    chart: PackageChartDefinition,
+) -> tuple[bool, tuple[str, ...], tuple[str, ...], OrientationEnum]:
+    """The graph identity two charts sharing one stored graph must agree on.
+
+    These are exactly the projected host fields: the graph type (scatter or bar),
+    the retained dimensions, the measured fields and the orientation. Display
+    name and title are presentation, not identity.
+    """
+    return (
+        chart.kind == PackageChartKind.SCATTER,
+        tuple(chart.dimensions),
+        tuple(chart.measure_ids),
+        chart.orientation,
+    )
 
 
 def _references(values: list[str], available: set[str], context: str) -> None:

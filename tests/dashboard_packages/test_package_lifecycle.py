@@ -1,12 +1,20 @@
 """Durable package lifecycle interactions using independent root sessions."""
 
+import json
+from pathlib import Path
 from uuid import uuid4
 
 import pytest
+from pydantic import ValidationError
 from sqlalchemy import delete, func, select
 from sqlalchemy.exc import IntegrityError
 
 from mkobi.config import get_config
+from mkobi.dashboard_packages.models import (
+    DashboardPackageDefinition,
+    DashboardPackageManifest,
+)
+from mkobi.dashboard_packages.registry import load_dashboard_package
 from mkobi.db.models.access import DashboardAccess
 from mkobi.db.models.aggregated_data import AggregatedData
 from mkobi.db.models.dashboard import Dashboard
@@ -22,14 +30,23 @@ from mkobi.models.dashboard import DashboardConfig
 from mkobi.models.dashboard_package import (
     DashboardPackageApplyRequest,
     DashboardPackagePreviewRequest,
+    definition_fingerprints,
 )
 from mkobi.models.enums import ErrorCode, GraphType, PackageDataStatus, UserRole
-from mkobi.services.dashboard_package_service import DashboardPackageService
+from mkobi.services.dashboard_package_service import (
+    DashboardPackageService,
+    runtime_id,
+)
 from mkobi.services.managed_dashboard_guard import (
     ManagedDashboardGuard,
     package_binding,
 )
 from mkobi.utils.exceptions import AppException
+from tests.dashboard_packages.test_resource_contracts import (
+    THEISS_FINGERPRINTS,
+    V1_THEISS_FINGERPRINTS,
+    load_theiss_design_v2,
+)
 
 
 @pytest.fixture
@@ -498,3 +515,168 @@ async def test_package_sync_net_removal_is_not_refused(package_env, monkeypatch)
         assert len(graphs) == 11
     finally:
         caps.max_graphs_per_dashboard = original
+
+
+# --- shared stored-graph identity -------------------------------------------
+#
+# A chart may declare the local key of the stored graph it publishes into. The
+# four BAR base charts project one graph identity, so they can share one stored
+# row; G11 keeps its own SCATTER row. The declaration is runtime identity, not
+# contract, so it never enters either definition fingerprint.
+
+SHARED_GRAPH_OWNER = "annual-brand-volume"
+SHARED_GRAPH_CHART_IDS = (
+    "annual-brand-share",
+    "brand-year-comparison",
+    "weekly-brand-comparison",
+)
+
+
+def shared_definition() -> DashboardPackageDefinition:
+    """The packaged charts with the four base charts declaring one stored graph."""
+    base = load_dashboard_package("theiss").model_copy(deep=True)
+    charts = [
+        chart.model_copy(update={"stored_graph": SHARED_GRAPH_OWNER})
+        if chart.id in SHARED_GRAPH_CHART_IDS
+        else chart
+        for chart in base.charts
+    ]
+    derived = base.model_copy(update={"charts": charts})
+    # Round-trip the JSON document so the share is validated exactly as the
+    # trusted registry and a stored binding validate it.
+    return DashboardPackageDefinition.model_validate_json(
+        json.dumps(derived.model_dump(mode="json"))
+    )
+
+
+def _declared_definition(
+    definition: DashboardPackageDefinition,
+) -> DashboardPackageDefinition:
+    """One valid explicit share: the second chart publishes into the first row."""
+    owner = definition.charts[0]
+    charts = [
+        owner,
+        definition.charts[1].model_copy(update={"stored_graph": owner.id}),
+        *definition.charts[2:],
+    ]
+    return definition.model_copy(update={"charts": charts})
+
+
+def _frozen_v1_definition() -> DashboardPackageDefinition:
+    root = Path(__file__).parent / "fixtures" / "theiss_frozen_v1"
+    manifest = DashboardPackageManifest.model_validate_json(
+        (root / "manifest.json").read_text(encoding="utf-8")
+    )
+    document: dict[str, object] = {"manifest": manifest.model_dump(mode="json")}
+    for role in ("processing", "metrics", "charts", "filters", "layout"):
+        document[role] = json.loads((root / f"{role}.json").read_text(encoding="utf-8"))
+    return DashboardPackageDefinition.model_validate_json(json.dumps(document))
+
+
+def _conflicting_share(chart_id: str, field: str) -> str:
+    """The valid shared definition, with one chart's shared identity perturbed."""
+    document = shared_definition().model_dump(mode="json")
+    for chart in document["charts"]:
+        if chart["id"] != chart_id:
+            continue
+        if field == "orientation":
+            chart["orientation"] = "h"
+        elif field == "dimensions":
+            chart["dimensions"] = list(reversed(chart["dimensions"]))
+        elif field == "measure_ids":
+            chart["measure_ids"] = list(reversed(chart["measure_ids"]))
+        else:  # a SCATTER chart cannot project a BAR chart's identity
+            chart["stored_graph"] = SHARED_GRAPH_OWNER
+    return json.dumps(document)
+
+
+def test_stored_graph_declaration_is_outside_the_definition_fingerprints() -> None:
+    """Declaring a stored graph changes neither hash, for frozen v1 or design v2."""
+    v1 = _frozen_v1_definition()
+    assert definition_fingerprints(v1) == V1_THEISS_FINGERPRINTS
+    declared_v1 = _declared_definition(v1)
+    assert declared_v1.model_dump(mode="json")["charts"][1]["stored_graph"] is not None
+    assert definition_fingerprints(declared_v1) == V1_THEISS_FINGERPRINTS
+    v2 = load_theiss_design_v2()
+    assert definition_fingerprints(v2) == THEISS_FINGERPRINTS
+    declared_v2 = _declared_definition(v2)
+    assert declared_v2.model_dump(mode="json")["charts"][1]["stored_graph"] is not None
+    assert definition_fingerprints(declared_v2) == THEISS_FINGERPRINTS
+
+
+async def test_shared_stored_graph_is_accepted_and_reapplies_as_a_noop(
+    package_env, monkeypatch
+):
+    """A valid share provisions one row and a reapply reports no change."""
+    maker, _, service = package_env
+    definition = shared_definition()
+    monkeypatch.setattr(service, "_load_definition", lambda _key: definition)
+    async with maker() as db:
+        applied = await service.apply(
+            "theiss", DashboardPackageApplyRequest(name="Shared stored graph"), db
+        )
+        await db.commit()
+    expected_keys = {chart.stored_graph_key for chart in definition.charts}
+    assert len(expected_keys) == 8
+    assert set(applied.binding.runtime_ids.graphs) == expected_keys
+    assert applied.binding.runtime_ids.graphs[SHARED_GRAPH_OWNER] == runtime_id(
+        applied.dashboard_id, "theiss", "graph", SHARED_GRAPH_OWNER
+    )
+    async with maker() as observer:
+        graphs = list(
+            await observer.scalars(
+                select(Graph).where(Graph.dashboard_id == applied.dashboard_id)
+            )
+        )
+    assert len(graphs) == 8
+    assert sum(graph.type == GraphType.SCATTER for graph in graphs) == 1
+    async with maker() as db:
+        preview = await service.preview(
+            "theiss",
+            DashboardPackagePreviewRequest(dashboard_id=applied.dashboard_id),
+            db,
+        )
+        assert preview.changes == []
+        assert preview.definition_revision == 1
+        again = await service.apply(
+            "theiss",
+            DashboardPackageApplyRequest(dashboard_id=applied.dashboard_id),
+            db,
+        )
+        assert not again.changed
+        assert again.binding.definition_revision == 1
+
+
+@pytest.mark.parametrize(
+    "chart_id, field",
+    [
+        ("annual-brand-share", "orientation"),
+        ("annual-brand-share", "dimensions"),
+        ("annual-brand-share", "measure_ids"),
+        ("weekly-weight-scatter", "graph_type"),
+    ],
+)
+def test_shared_stored_graph_refuses_a_conflicting_identity(chart_id, field) -> None:
+    """A share is refused when type, dimensions, metrics or orientation disagree."""
+    with pytest.raises(ValidationError, match="one data identity"):
+        DashboardPackageDefinition.model_validate_json(
+            _conflicting_share(chart_id, field)
+        )
+
+
+@pytest.mark.parametrize(
+    "role, message",
+    [
+        ("filters", "Duplicate filter IDs"),
+        ("layout", "Duplicate layout section IDs"),
+    ],
+)
+def test_duplicate_control_and_layout_ids_are_still_refused(role, message) -> None:
+    """The graph rule does not relax filter or layout identity."""
+    document = load_dashboard_package("theiss").model_dump(mode="json")
+    if role == "filters":
+        document["filters"].append(document["filters"][0])
+    else:
+        document["layout"]["sections"].append(document["layout"]["sections"][0])
+    with pytest.raises(ValidationError, match=message):
+        DashboardPackageDefinition.model_validate_json(json.dumps(document))

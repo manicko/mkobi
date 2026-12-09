@@ -9,17 +9,20 @@ rather than assumed.
 
 from __future__ import annotations
 
+import json
 from contextlib import asynccontextmanager
 from uuid import uuid4
 
 import pytest
-from sqlalchemy import delete, text
+from sqlalchemy import delete, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from mkobi.dashboard_packages.models import DashboardPackageDefinition
 from mkobi.db.models.access import DashboardAccess
 from mkobi.db.models.aggregated_data import AggregatedData
 from mkobi.db.models.dashboard import Dashboard
 from mkobi.db.models.filters import Filter
+from mkobi.db.models.graphs import Graph
 from mkobi.db.models.layout import Layout
 from mkobi.db.models.user import User
 from mkobi.models.dashboard_query import (
@@ -609,6 +612,63 @@ async def test_all_mapped_graphs_are_verified_in_snapshot(
                     delete(Dashboard).where(Dashboard.id == foreign_dashboard_id)
                 )
                 await writer.commit()
+
+
+async def _share_base_charts(maker, result) -> tuple[str, dict[str, object]]:
+    """Rewrite the activated binding so the four base charts share one graph row."""
+    definition = result.binding.snapshot
+    owner = next(chart.id for chart in definition.charts if chart.code == "G01")
+    shared = {
+        chart.id for chart in definition.charts if chart.code in {"G02", "G03", "G04"}
+    }
+    document = definition.model_dump(mode="json")
+    for chart in document["charts"]:
+        if chart["id"] in shared:
+            chart["stored_graph"] = owner
+    document = DashboardPackageDefinition.model_validate_json(
+        json.dumps(document)
+    ).model_dump(mode="json")
+    graphs = dict(result.binding.runtime_ids.graphs)
+    removed = [graphs.pop(chart_id) for chart_id in shared]
+    binding = result.binding.model_dump(mode="json")
+    binding["snapshot"] = document
+    binding["runtime_ids"]["graphs"] = {
+        key: str(identity) for key, identity in graphs.items()
+    }
+    async with maker() as writer:
+        dashboard = await writer.get(Dashboard, result.dashboard_id)
+        dashboard.config = {**dashboard.config, "package_binding": binding}
+        await writer.execute(delete(Graph).where(Graph.id.in_(removed)))
+        await writer.commit()
+    return owner, graphs
+
+
+async def test_shared_graph_rows_are_verified_by_identity(managed_query_env):
+    """Several charts may resolve to one owned row; an identity drift is refused."""
+    maker, _, service, result = managed_query_env
+    owner, graphs = await _share_base_charts(maker, result)
+    share_id = next(
+        chart.id for chart in result.binding.snapshot.charts if chart.code == "G02"
+    )
+    request = fx.scoped_request(
+        audience=fx.AUDIENCE,
+        chart_ids=[owner, share_id],
+        entity_scope=fx.entity_scope(entities=["A", "B"]),
+    )
+    response = await service.query(result.dashboard_id, request)
+    assert {chart.chart_id for chart in response.charts} == {owner, share_id}
+    assert all(chart.status.value == "complete" for chart in response.charts)
+    # The shared row is changed out of band: identity, not the duplicate count,
+    # is what refuses it now.
+    async with maker() as writer:
+        await writer.execute(
+            update(Graph).where(Graph.id == graphs[owner]).values(dimensions=["date"])
+        )
+        await writer.commit()
+    with pytest.raises(AppException) as error:
+        await service.query(result.dashboard_id, request)
+    assert error.value.code == ErrorCode.VALIDATION_ERROR
+    assert error.value.details is None
 
 
 async def test_count_and_bounded_fetch_share_snapshot_across_publication(

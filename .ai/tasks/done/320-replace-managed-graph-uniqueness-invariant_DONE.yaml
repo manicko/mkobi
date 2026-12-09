@@ -1,0 +1,150 @@
+id: '320'
+title: Replace the managed graph uniqueness invariant with graph-identity matching
+executor: DeepSeek V4.1 Flash
+verification_owner: Codex
+type: implementation
+status: pending
+validate_gate: pending
+priority: high
+depends_on: []
+source_reference: .ai/tmp/theiss-row-reduction/direction.md
+source_section: 'Findings table — TRR-7; conflict adjudication 1'
+source_findings: [TRR-7]
+description: >-
+  Several charts cannot share one stored graph today: `_graph_projection` keys the
+  host row by chart id, the apply diff refuses any two runtime identities that
+  coincide ("Duplicate runtime identities"), the read path refuses a chart set whose
+  graph ids are not distinct ("Runtime graph mapping is inconsistent"), and the
+  upload path compares every chart's name, type, dimensions, metrics and config
+  against the single row at its runtime id. Introduce a declared stored-graph
+  identity and replace the blanket uniqueness guard with an identity comparison, so
+  a shared graph is accepted only when the data identity matches.
+  The declaration is **runtime identity, not contract**: which graph row a chart
+  publishes into is excluded from both fingerprints that `definition_fingerprints`
+  computes, exactly as runtime ids are already excluded from the data contract, so
+  no existing package gains a diff, a `definition_revision` bump or an
+  acknowledgement requirement. Nothing declares a shared graph yet; the Theiss
+  collapse is task 325. This work is outside the current roadmap milestones.
+files:
+  - path: src/mkobi/dashboard_packages/models.py
+    targets:
+      - type: class
+        name: PackageChartDefinition
+      - type: field
+        name: PackageChartDefinition.stored_graph
+      - type: class
+        name: DashboardPackageDefinition
+  - path: src/mkobi/models/dashboard_package.py
+    targets:
+      - type: function
+        name: definition_fingerprints
+  - path: src/mkobi/services/dashboard_package_service.py
+    targets:
+      - type: function
+        name: _graph_projection
+      - type: function
+        name: _stored_graph_local_key
+      - type: method
+        name: DashboardPackageService._runtime_diff
+      - type: method
+        name: DashboardPackageService._preview
+  - path: src/mkobi/services/dashboard_query_service.py
+    targets:
+      - type: method
+        name: DashboardQueryService._verify_graph_ownership
+  - path: src/mkobi/services/ingestion_batch_service.py
+    targets:
+      - type: method
+        name: IngestionBatchService._verify_runtime
+  - path: docs/90-adr/adr-006-graph-identity-and-shared-host-graphs.md
+  - path: tests/dashboard_packages/test_dashboard_query_snapshot.py
+    targets:
+      - type: function
+        name: test_all_mapped_graphs_are_verified_in_snapshot
+  - path: tests/dashboard_packages/test_package_lifecycle.py
+    targets:
+      - type: function
+        name: test_preview_and_commit_free_activation
+  - path: tests/dashboard_packages/test_package_data_boundaries.py
+changes:
+  - >-
+    Add `PackageChartDefinition.stored_graph` (`LocalId | None`, default `None`): the
+    local key of the stored graph this chart publishes into, defaulting to the chart
+    id. Add `_stored_graph_local_key(chart)` beside `_graph_projection` and key the
+    projection, the runtime-id derivation and the duplicate detection on it instead of
+    the chart id. A chart that declares nothing keeps today's identity and today's
+    runtime id byte-for-byte.
+  - >-
+    Keep the declaration out of the definition identity. `definition_fingerprints`
+    hashes the dumped document with the `stored_graph` key removed from every chart
+    entry, so a definition that adds or changes a declaration produces the same
+    complete-definition hash and the same data-contract hash as before; the data
+    contract already projects only `id`, `dimensions` and `measure_ids`, so it needs no
+    other change. Document the exclusion in the function docstring as runtime identity,
+    alongside runtime ids.
+  - >-
+    Replace the diff/apply identity guard with a per-kind rule: FILTER and LAYOUT
+    identities stay strictly unique; GRAPH identities may repeat only when every chart
+    sharing one identity projects the same graph `type`, `dimensions`, `metrics` and
+    orientation. A conflicting sharing is refused with the existing validation error
+    rather than a new vocabulary.
+  - >-
+    Relax the read-side and upload-side checks to the same rule: every chart must still
+    resolve to an owned graph of the dashboard, several charts may resolve to one
+    graph, and any chart whose declared dimensions, metrics, type or orientation
+    disagree with the shared row is still refused. This replaces the removed duplicate
+    count detector; it does not simply delete it.
+  - >-
+    Record in the ADR the invariant, its trade-off (display name and title are not
+    identity), the compatibility impact (no fingerprint, revision or diff change for an
+    unchanged package; the frozen v1 fixture and its constants unaffected) and the
+    acceptance check that proves the boundary holds.
+acceptance_criteria:
+  - >-
+    `definition_fingerprints` returns byte-identical results, for both elements, for the
+    frozen v1 definition and for the pre-change design-v2 definition before and after
+    this change, including when a chart sets `stored_graph`. A preview and an apply of
+    an unchanged package report no DASHBOARD change and leave `definition_revision`
+    unchanged.
+  - >-
+    With no shared declaration in the tree, projection, diff, apply, read and upload
+    verification behave exactly as at HEAD: identical runtime ids and identical preview
+    change lists, with the existing tests passing unedited.
+  - >-
+    Two charts that declare the same `stored_graph` are accepted when type, dimensions,
+    metrics and orientation match, and refused when any of those four differs.
+  - >-
+    A chart whose graph row was changed out of band (dimensions, metrics, type or
+    orientation) is still refused on read and on upload, so drift is detected by
+    identity rather than by the removed duplicate-count guard.
+  - >-
+    Duplicate FILTER ids and duplicate LAYOUT ids are still refused, and one SCATTER
+    chart still resolves to one SCATTER graph.
+  - >-
+    The ADR records the recommended design, the rejected alternative (a serialized
+    contract field that changes every package's complete-definition fingerprint, and
+    dropping the uniqueness guard outright), the compatibility impact and one
+    acceptance check that proves the boundary holds.
+acceptance_evidence:
+  - >-
+    Criterion 1: the before/after `definition_fingerprints` values for the frozen v1 and
+    design-v2 definitions, a preview payload showing no DASHBOARD change, and the
+    `definition_revision` before and after; one case sets `stored_graph` explicitly.
+  - >-
+    Criterion 2: the unchanged-selection run at HEAD and after the change, plus
+    `git show --stat` showing no package definition or fixture edit.
+  - >-
+    Criteria 3–5: the focused snapshot, lifecycle and data-boundary test output, naming
+    each accepted and refused case.
+  - 'Criterion 6: the committed ADR, quoted by its heading and its decision sentence.'
+out_of_scope:
+  - >-
+    Declaring the Theiss collapse and deleting the redundant graph rows — task 325.
+    Deduplicating prepared templates per graph id — task 326. Regenerating the Theiss
+    fixtures and fingerprint constants — task 324.
+  - >-
+    Any change to filter or layout identity semantics, any change to the data contract
+    a package publishes, and any generalisation of the rule beyond managed packages.
+tests_to_run:
+  - '.\Makefile.ps1 test-select tests/dashboard_packages/test_dashboard_query_snapshot.py tests/dashboard_packages/test_package_lifecycle.py tests/dashboard_packages/test_package_data_boundaries.py tests/dashboard_packages/test_package_provisioning_api.py -q'
+  - '.\Makefile.ps1 config-check --offline'

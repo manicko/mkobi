@@ -7,7 +7,7 @@ import polars as pl
 import pytest
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
-from sqlalchemy import select
+from sqlalchemy import select, update
 
 from mkobi.api.deps import (
     get_db_dependency,
@@ -18,14 +18,21 @@ from mkobi.api.routes.filter_values import router as options_router
 from mkobi.db.models.aggregated_data import AggregatedData
 from mkobi.db.models.dashboard import Dashboard
 from mkobi.db.models.filters import Filter
+from mkobi.db.models.graphs import Graph
 from mkobi.db.models.processing_logs import ProcessingLog
 from mkobi.db.repositories.dashboard_filter_values_repo import (
     DashboardFilterValuesRepository,
 )
+from mkobi.models.dashboard_package import DashboardPackageApplyRequest
 from mkobi.models.enums import ErrorCode, ProcessingStatus
 from mkobi.services.data_service import DataService
 from mkobi.services.filter_values_service import FilterValuesService
-from mkobi.services.managed_dashboard_guard import owned_name
+from mkobi.services.ingestion_batch_service import IngestionBatchService
+from mkobi.services.managed_dashboard_guard import (
+    ManagedDashboardGuard,
+    owned_name,
+    package_binding,
+)
 from mkobi.utils.exceptions import AppException, add_exception_handlers
 from mkobi.workers.data_worker import _process_csv_file_async, _store_aggregates
 from tests.dashboard_packages import test_package_lifecycle as lifecycle
@@ -234,3 +241,32 @@ async def test_queued_legacy_worker_preserves_data_options_and_cleans_file(
             "preserved"
         ]
     assert not path.exists()
+
+
+async def test_managed_upload_refuses_a_shared_graph_identity_drift(
+    package_env, monkeypatch
+):
+    """A shared row changed out of band still refuses the upload verification."""
+    maker, actor, service = package_env
+    definition = lifecycle.shared_definition()
+    monkeypatch.setattr(service, "_load_definition", lambda _key: definition)
+    async with maker() as db:
+        applied = await service.apply(
+            "theiss", DashboardPackageApplyRequest(name="Shared graph upload"), db
+        )
+        await db.commit()
+    shared_id = applied.binding.runtime_ids.graphs[lifecycle.SHARED_GRAPH_OWNER]
+    async with maker() as writer:
+        await writer.execute(
+            update(Graph).where(Graph.id == shared_id).values(dimensions=["date"])
+        )
+        await writer.commit()
+    ingestion = IngestionBatchService(ManagedDashboardGuard(actor_user_id=actor))
+    async with maker() as db:
+        target = await db.get(Dashboard, applied.dashboard_id)
+        binding = package_binding(target.config)
+        assert binding is not None
+        with pytest.raises(AppException) as error:
+            await ingestion._verify_runtime(target, binding, db)
+        await db.rollback()
+    assert error.value.code == ErrorCode.INVALID_TRANSITION

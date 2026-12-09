@@ -99,6 +99,10 @@ from mkobi.models.enums import (
     PackageDenominator,
     PackagePeriodPolicy,
 )
+from mkobi.services.dashboard_package_service import (
+    _graph_projection,
+    _stored_graph_local_key,
+)
 from mkobi.services.managed_dashboard_guard import (
     ManagedDashboardGuard,
     assert_readable_configuration,
@@ -693,6 +697,11 @@ class DashboardQueryService:
         await self._verify_graph_ownership(
             requested_chart_ids, graphs, charts, definition, dashboard_id, db
         )
+        # Several charts may resolve to one stored row; the pipeline below
+        # addresses that row by chart id.
+        graph_by_chart = {
+            chart.id: graphs[chart.stored_graph_key] for chart in definition.charts
+        }
 
         selected_measure = request.measure or definition.metrics.default
         if selected_measure not in measures:
@@ -726,7 +735,7 @@ class DashboardQueryService:
             )
             if needs_market or needs_structure:
                 rank_chart = self._market_rank_source(definition, selected_measure)
-                rank_graph_id = graphs[rank_chart.id]
+                rank_graph_id = graph_by_chart[rank_chart.id]
                 rank_scope = self._chart_scope(
                     rank_chart, scope_base, selected_measure, None
                 )
@@ -755,7 +764,7 @@ class DashboardQueryService:
         for chart_id in ordered_ids:
             await _assembly_checkpoint()
             chart = charts[chart_id]
-            graph_id = graphs.get(chart_id)
+            graph_id = graph_by_chart.get(chart_id)
             if graph_id is None:
                 raise AppException(
                     ErrorCode.GRAPH_NOT_FOUND, detail="Chart graph not found"
@@ -783,9 +792,11 @@ class DashboardQueryService:
             results.append(result)
 
         options = await self._option_pages(
-            definition, dashboard_id, request, scope_base, graphs, db
+            definition, dashboard_id, request, scope_base, graph_by_chart, db
         )
-        coverage = await self._coverage(definition, dashboard_id, request, graphs, db)
+        coverage = await self._coverage(
+            definition, dashboard_id, request, graph_by_chart, db
+        )
         returned = sum(r.returned_row_count for r in results)
         response = DashboardPackageQueryResponse(
             generation=generation,
@@ -971,29 +982,64 @@ class DashboardQueryService:
         dashboard_id: UUID,
         db: AsyncSession,
     ) -> None:
-        expected = {chart.id for chart in definition.charts}
-        if set(graphs) != expected or len(set(graphs.values())) != len(graphs):
+        """Every chart must resolve to an owned row that carries its graph identity.
+
+        Several charts may resolve to one stored graph; a shared row is accepted
+        only while its type, dimensions, metrics and orientation still match the
+        chart's declaration, so a row changed out of band is refused here rather
+        than read under a mapping the package no longer describes.
+        """
+        projection = _graph_projection(definition)
+        if set(graphs) != set(projection) or len(set(graphs.values())) != len(graphs):
             raise AppException(
                 ErrorCode.VALIDATION_ERROR,
                 detail="Runtime graph mapping is inconsistent",
             )
-        if any(cid not in graphs or cid not in charts for cid in chart_ids):
+        if any(
+            cid not in charts or _stored_graph_local_key(charts[cid]) not in graphs
+            for cid in chart_ids
+        ):
             raise AppException(
                 ErrorCode.GRAPH_NOT_FOUND, detail="Chart graph not found"
             )
         mapped_ids = set(graphs.values())
-        owned_ids = set(
-            await db.scalars(
-                select(Graph.id).where(
-                    Graph.id.in_(mapped_ids),
-                    Graph.dashboard_id == dashboard_id,
+        rows = {
+            row.id: row
+            for row in (
+                await db.execute(
+                    select(
+                        Graph.id,
+                        Graph.dashboard_id,
+                        Graph.type,
+                        Graph.dimensions,
+                        Graph.metrics,
+                        Graph.config,
+                    ).where(
+                        Graph.id.in_(mapped_ids),
+                        Graph.dashboard_id == dashboard_id,
+                    )
                 )
-            )
-        )
-        if owned_ids != mapped_ids:
+            ).all()
+        }
+        if set(rows) != mapped_ids:
             raise AppException(
                 ErrorCode.GRAPH_NOT_FOUND, detail="Chart graph not found"
             )
+        for chart in definition.charts:
+            key = _stored_graph_local_key(chart)
+            fields = projection[key]
+            row = rows[graphs[key]]
+            if (
+                row.type != fields["type"]
+                or row.dimensions != fields["dimensions"]
+                or row.metrics != fields["metrics"]
+                or (row.config or {}).get("orientation")
+                != fields["config"]["orientation"]
+            ):
+                raise AppException(
+                    ErrorCode.VALIDATION_ERROR,
+                    detail="Runtime graph identity is inconsistent",
+                )
 
     def _ordered_chart_ids(
         self, requested: list[str], definition: DashboardPackageDefinition
