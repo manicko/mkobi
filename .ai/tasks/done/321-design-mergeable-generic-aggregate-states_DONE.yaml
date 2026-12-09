@@ -1,0 +1,109 @@
+id: '321'
+title: Design mergeable aggregate states for generic dashboard metrics
+executor: DeepSeek V4.1 Flash
+verification_owner: Codex
+type: research
+status: pending
+validate_gate: pending
+priority: normal
+depends_on: []
+source_reference: .ai/tmp/theiss-row-reduction/append-additive-merge.md
+source_section: '§2.3 product-wide blocker; direction findings table — TRR-5B; owner ruling 7'
+source_findings: [TRR-5B]
+description: >-
+  Additive APPEND is the target semantics for every dashboard, but it is only
+  correct where the stored row is additive. Managed package rows store sums, counts
+  and joint statistics; generic dashboards store finished `MEAN`, `MEDIAN`, `STD`,
+  `VAR`, `FIRST`, `LAST`, `MIN` and `MAX` values with no components, so summing two
+  stored values is wrong. The owner scoped the shipped merge to the managed write
+  contract and asked for this separate design of mergeable aggregate states. It
+  decides, it does not implement: no product-wide merge ships from this task, and the
+  only file it writes is the ADR. The source files this decision constrains are read
+  as evidence, not edited: `src/mkobi/data/processing/aggregate_transforms.py`
+  (`AGG_FUNC_MAP`), `src/mkobi/models/enums.py` (`AggregationFunctionEnum`),
+  `src/mkobi/services/aggregation_service.py` (`AggregationService`),
+  `src/mkobi/models/measure_keys.py`, `src/mkobi/models/processing_configs.py`
+  (`ProcessingConfig`) and `StorageManager._bulk_upsert`/`_write_set_based` in
+  `src/mkobi/data/storage/manager.py`. If the owner rules the chosen option, the
+  register row is the owner's write, not this task's. This work is outside the
+  current roadmap milestones.
+research_gate:
+  question: >-
+    Which aggregate state must each generic aggregation function store so that two
+    independently produced aggregate rows can be combined into exactly the value a
+    single full pass would have produced?
+  alternatives:
+    - >-
+      Per-function mergeable state: `sum`/`count` as stored primitives; `min`/`max`
+      merged by function; `mean`/`var`/`std` from sum, count and the sum of squares,
+      or a Welford-style count/mean/m2 triple; `median`/`percentile` from a stored
+      distribution (bounded histogram or retained values) or refused; `first`/`last`
+      requiring a declared ordering key or refused.
+    - >-
+      Refuse APPEND for non-mergeable metrics and require RESET + LOAD, keeping the
+      stored shape unchanged.
+    - >-
+      Keep replace-by-key for generic dashboards indefinitely and document the
+      asymmetry with managed packages.
+  verdicts:
+    go: >-
+      One option names, per aggregation function, a state that combines to the single
+      pass result, with its storage cost, its migration consequence and its refusal
+      cases, and the owner ruling that option.
+    go-with-changes: >-
+      The chosen option proceeds with the named adjustments, which are written into a
+      follow-up implementation task before dispatch.
+    no-go: >-
+      No option is both correct and affordable; generic APPEND keeps replace and the
+      universal target semantics are documented as unattainable for the affected
+      functions.
+files:
+  - path: docs/90-adr/adr-007-mergeable-generic-aggregate-states.md
+changes:
+  - >-
+    Build the per-function mergeability table: additive (`sum`, `count`), mergeable
+    by function (`min`, `max`), derivable from stored sufficient statistics (`mean`,
+    `var`, `std`), and not mergeable from finished values (`median`, `first`,
+    `last`) — with the exact state each one needs.
+  - >-
+    State the chosen option, its storage and write-path cost, the metric-key shape it
+    implies, the migration and backfill consequence for existing generic dashboards,
+    and its refusal cases. Name the seams it would change, by symbol: `_bulk_upsert`,
+    `_write_set_based`, `AGG_FUNC_MAP`, `AggregationService`, `measure_keys`.
+  - >-
+    Record the universal rule explicitly: a merge combines underlying aggregate
+    components mathematically correctly; it never sums finished values, and it never
+    turns a derived ratio into an additive one.
+  - >-
+    State that this task ships no production change and that any implementation is a
+    new task behind the owner's ruling on this document.
+acceptance_criteria:
+  - >-
+    Every aggregation function in `AggregationFunctionEnum` is classified as
+    additive, mergeable by function, derivable from a named sufficient statistic, or
+    not mergeable from a finished value, with the state it needs.
+  - >-
+    The ADR names one recommended option, its storage cost, its migration
+    consequence, its refusal behaviour and its rejected alternatives.
+  - >-
+    The document states the universal combination rule and shows, for at least
+    `mean`, `median` and `std`, why summing stored values is wrong and what the
+    correct combination is.
+  - >-
+    No source, test, migration or fixture file is edited; `git show --stat` lists the
+    ADR only.
+  - >-
+    The open ruling is stated as a ruling request addressed to the owner, not as
+    decided, unless the owner has recorded it in the decision register by the time this
+    task completes.
+acceptance_evidence:
+  - 'The committed ADR, quoted by its classification table and its recommended option.'
+  - '`git show --stat` for the task commit, listing the ADR only.'
+out_of_scope:
+  - >-
+    Implementing any merge for generic dashboards, changing `_bulk_upsert` for the
+    legacy path, or migrating existing generic data. The managed merge is task 327.
+  - >-
+    The managed overlap contract and its API surface — tasks 328 and 329. Writing the
+    decision-register row; that is the owner's action once the ruling is made.
+tests_to_run: []
