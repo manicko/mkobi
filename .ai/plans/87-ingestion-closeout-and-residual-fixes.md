@@ -19,7 +19,7 @@ This plan carries no task or milestone status. Milestone lifecycle lives only in
 
 `259, 261, 272, 273, 274, 276, 285, 297, 300, 260, 262, 275, 277, 294, 295, 263, 264, 265, 267, 268, 269, 270, 271, 279, 281, 278, 284`
 
-21 are **verify-and-finalize** (content already at HEAD per the plan-86 block ledger); 6 carry real work (`260, 285, 294, 295, 297, 300`). 265 is now in the batch as the task that matches the surviving DP-205 rule (D20); 291 is withdrawn and moves to the exclusions table. **26 tasks are delivered and moved; `279` is correctly held in `todo/` as the deferred 27th slot** because its residence is unreachable until `283` lands (§2), not because it failed a gate.
+21 are **verify-and-finalize** (content already at HEAD per the plan-86 block ledger); 6 carry real work (`260, 285, 294, 295, 297, 300`). 265 is now in the batch as the task that matches the surviving DP-205 rule (D20); 291 is withdrawn and moves to the exclusions table. **26 tasks are delivered and moved; `279` is now closed by verification** — plan 88 D6 verified it at `3021c96b` against the helper shipped at `ed58b13b` with no source change, so the deferred-27th-slot placement no longer applies. The authoritative direction is `283` `depends_on` `279`, not the reverse.
 
 ### Exclusions and reasons
 
@@ -45,7 +45,7 @@ T5 270             T6 271,279           T7 284
 
 Dispatch order: `259, 261, 272, 273, 274, 285, 300, 276, 260, 294, 295, 275, 277, 262, 265, 263, 267, 278, 264, 268, 281, 269, 270, 271, 279, 284, 297`.
 
-Forced serializations inside a tier: `273` lands alone (generated OpenAPI + client); `262` before `265` (its declared dependency); `265` before `297`; `259` before `297`; `285` is the only writer of `Makefile.ps1` and `tests/test_makefile_worktree_isolation.py` in this batch; `274` before `294`/`295`. `279` is held behind `283` (audit-279): the residence helper has no production consumer and the flat sweep never reaches `users/` until 283 re-points it, and 283 is blocked on `X-7`; 279's declared `depends_on: ['270']` is a B07 lane artifact over disjoint files and may be relaxed.
+Forced serializations inside a tier: `273` lands alone (generated OpenAPI + client); `262` before `265` (its declared dependency); `265` before `297`; `259` before `297`; `285` is the only writer of `Makefile.ps1` and `tests/test_makefile_worktree_isolation.py` in this batch; `274` before `294`/`295`. `279` is no longer held behind `283` (plan 88 D6 verified it at `3021c96b` against the helper shipped at `ed58b13b`, with `C tests/test_file_utils.py tests/test_upload_api.py tests/test_file_cleanup.py` as its gate and no source change): it is closed, and the authoritative direction is `283` `depends_on` `279`. Its declared `depends_on: ['270']` remains a B07 lane artifact over disjoint files.
 
 ## 3. Task classification
 
@@ -153,7 +153,7 @@ Lanes: **H** = `uv run --no-sync pytest <paths> -q` · **D** = the running test 
 | 276 | H `tests/dashboard_packages/test_batch_staging.py tests/dashboard_packages/test_batch_namespace_cleanup.py`; C `tests/dashboard_packages/test_batch_recovery.py` | 64-stripe constants, close-before-release, non-blocking busy; Windows host subset green |
 | 277 | H `tests/dashboard_packages/test_batch_staging.py tests/dashboard_packages/test_batch_namespace_cleanup.py`; C `tests/dashboard_packages/test_batch_recovery.py` | retirement after durable COMPLETED; bounded cursored pass; counters on `ReconcilerStatus`; foreign/stripe files untouched |
 | 278 | C `tests/dashboard_packages/test_batch_capacity.py tests/dashboard_packages/test_batch_api.py tests/dashboard_packages/test_batch_preparation.py tests/dashboard_packages/test_batch_recovery.py`; C `tests/test_upload_api.py` | managed/worker reserve; partial removed on every failure; previous generation intact; cite `46b50cde`; `_Budget` is the untouched pre-existing bound and the shipped change is `_write_parts`; the post-rename artefact window is an acknowledged advisory |
-| 279 | C `tests/test_file_utils.py tests/test_upload_api.py tests/test_file_cleanup.py` | UUID containment under `<temp_dir>/users`; non-creating resolver never creates; no `mkobi.config` module-scope import; cite `ed58b13b`; record that `resolve_user_temp_dir` has no production consumer and the flat sweep does not reach `users/` until 283 lands (audit-279) |
+| 279 | C `tests/test_file_utils.py tests/test_upload_api.py tests/test_file_cleanup.py` | UUID containment under `<temp_dir>/users`; non-creating resolver never creates; no `mkobi.config` module-scope import; verified closed at `3021c96b` against the helper shipped at `ed58b13b` (plan 88 D6), no source change; the flat sweep still does not reach `users/` until `283` lands, which is why `283` `depends_on` `279` |
 | 281 | D `tests/test_health.py`; H doc-example checks | component set unchanged; free/required/reserve/refusal counters serialize |
 | 284 | H doc-link/lint; R | SPEC version row added without touching 3.45; lifecycle doc agrees with shipped contract |
 | 285 | H `tests/test_makefile_worktree_isolation.py -q` | inverted negative case refuses; genuine squash case purges; changed-tip/protected/missing-evidence cases unchanged; disposable-repo repro of the rewrite case |
@@ -180,10 +180,10 @@ Lanes: **H** = `uv run --no-sync pytest <paths> -q` · **D** = the running test 
 
 ## 8. Definition of done for the batch
 
-1. All 26 delivered tasks have their named gates re-run at one recorded revision, with command and exit status; each verify-and-finalize record says "content present at `<commit>`; no code change" or names the single owned mismatch fixed (`279` is held in `todo/`; see §2).
+1. All 26 delivered tasks have their named gates re-run at one recorded revision, with command and exit status; each verify-and-finalize record says "content present at `<commit>`; no code change" or names the single owned mismatch fixed (`279` was verified closed at `3021c96b` with no source change; see §2).
 2. Only `260, 285, 294, 295, 297, 300` change code/tests/docs; nothing shipped is rewritten to look busy; no test is weakened to make a gate pass. The `bd4abf60` revert restores the DP-205 canonicalisation and 297 lands on top of it.
 3. `260, 285, 294, 295, 297` and `300` each satisfy their own `acceptance_criteria`; any blocked sub-item (only 300/E1-08, if the pinned Trivy pull fails) is reported with the exact error and its owner.
-4. 26 task files are moved unchanged to `done/<stem>_DONE.yaml`, one per commit; each commit subject names the task id and its milestone id; no `git add -A`, no history rewrite. `279` remains in `todo/` as the deferred 27th slot, blocked by `283`.
+4. 26 task files are moved unchanged to `done/<stem>_DONE.yaml`, one per commit; each commit subject names the task id and its milestone id; no `git add -A`, no history rewrite. `279` is closed by the same verification (plan 88 D6, `3021c96b`, no source change) and is not a deferred slot blocked by `283`.
 5. `.\Makefile.ps1 roadmap-check` exits 0 at the final revision; `config-check --offline` is clean; generated artifacts are regenerated, not hand-edited.
 6. No milestone `status` was written by the batch; acceptance remains a validator/maintainer gate, and this plan does not accept either milestone.
 
