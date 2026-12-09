@@ -28,8 +28,8 @@ evidence index also marks the cached token `credential`, which is not a claim):
 | this revision (B7) | The authoritative report. Rewritten **in place** at the same path, because all six `prepared_evidence.report` links and the commits that cite this path would otherwise dangle; a successor file would force six link edits for no gain. | The commit that carries this file; plan 89 §6 logs it. |
 
 **Worktree:** `C:\py_dev\mkobi\.worktrees\clever-nebula`
-(`mkobi-clever-nebula-42238540`). Base `4748faca`; batch commits B1 `032eec8c` and B2 `e0b2515b`.
-B3 (task 318's test module) lands in its own commit, so it is not cited as a path below.
+(`mkobi-clever-nebula-42238540`). Base `4748faca`; batch commits B1 `032eec8c`, B2 `e0b2515b`,
+B1b `f65b127f`, B7 `9d719744` (this report) and B3 `0ef5b0da` (task 318's test module).
 
 ### 1.1 Runtime re-provision
 
@@ -385,7 +385,7 @@ worktree cannot produce). Class: `dead-path`, `artefact-loss`, `vocabulary`, `st
 | # | Disposition | Proof | Class |
 |---|---|---|---|
 | **D1** 234/215 acceptance artefacts deleted | **recorded** | `28ad617c` (the retention deletion), `git ls-files` shows no `234-`, `214-` or `215-` file. 210's `local_prerequisites[1]` now cites plan 85:409 / `7220a69e` / `ci / ci-config` instead of a missing task file. 216 keeps `depends_on: ['214','215']` and `verifies: ['215']` unchanged; the missing 215 artefact and the surviving plan 85:346 (`f60425aa`) record are stated here and in 216's `prior_verification`. No artefact is reconstructed. | artefact-loss |
-| **D2** plan 78 dead links | **fixed here** | `032eec8c`: 13 dead relative-link targets across 12 lines repaired or unlinked, each with the proving commit named (`28ad617c`, `c923065c`, `49e0f6cc`, `47349f0b`, plus `251` repointed to its done file). Acceptance prose unchanged; links resolve by symbol, not by line. | dead-path |
+| **D2** plan 78 dead links | **fixed here** | `032eec8c`: 13 dead relative-link targets across 12 lines repaired or unlinked, each with the proving commit named (`28ad617c`, `c923065c`, `49e0f6cc`, plus `251` repointed to its done file). `47349f0b` is a rename, not a deletion; `28ad617c` remains the deletion. Acceptance prose unchanged; links resolve by symbol, not by line. | dead-path |
 | **D3** 251 pending in the done queue | **recorded** | Vocabulary, not a sweep: in this repository **"accepted" means implementation delivered, verification pending**. `roadmap-check` reports **48** done-queue files with `status: pending` and stays at exit 0; that count is tolerated and deliberately not swept, because touching 48 files would change task state this plan may not touch. See [`251-…_DONE.yaml`](../done/251-add-read-only-dependency-maintenance-workflow_DONE.yaml). | vocabulary |
 | **D4** evidence index pointed at a removed worktree | **recorded** | The eight `lucky-otter` files are unrecoverable (§1.2); no worktree, directory or volume remains, and `.gitignore:273` is `.ai/tmp/*`. The index is rebuilt from files that exist here (§7), the reproduction commands are in Appendix A, and the lost `head-package-query.json` role is carried by [309-coverage.json](../../tmp/evidence-89/309-coverage.json). The `reuse:` keys are historical and superseded by `evidence_files`. | artefact-loss |
 | **D5** 216 blocker text stale and contradictory | **fixed here** | `032eec8c`: `remaining_verification.reason` now states the published 7-archive dashboard, the batch, 1,523,149 rows and that republishing is not the first step; the "11 aggregate rows / no populated dashboard" fact survives only as a dated historical note. | stale-metadata |
@@ -397,7 +397,7 @@ worktree cannot produce). Class: `dead-path`, `artefact-loss`, `vocabulary`, `st
 | **D11** 216 did not cite the prior verification | **fixed here** | `032eec8c`: 216's `prepared_evidence.prior_verification` names [the 2026-12-04 report](../../research/216-theiss-dashboard-read-and-filter-verification.md) and its `f60425aa` resolution, and records that commit as the acceptance record, not the implementation commit. Do not re-open the fixed search defect. | pointer |
 | **D12** §9 line count | **fixed here** | `032eec8c`: 340 task-file lines + 238 report lines = 578 added, 0 deleted (`git show --stat 4748faca`). | numeral |
 | **D13** `fe-test-fast` reference range | **fixed here** | `032eec8c`: 314/315/316 name the function `Invoke-FeTestFast` plus its dispatch entry. Line numbers drifted after B2 (§1.3); resolve by symbol - function at `Makefile.ps1:2213-2229`, dispatch `:4283`. | metadata |
-| **D14** task 282/318 missing test module | **fixed here** | Plan 89 B3 delivers `tests/test_container_legacy_upload_residence.py` in its own commit, test-only, with a recorded red run. It is **not present at this report revision**, so it is not cited as a path and does not appear in §7; 282 remains blocked until that commit lands (`282-validate-joint-ingestion-release.yaml` `files`, pass criterion 4). | test-gap |
+| **D14** task 282/318 missing test module | **fixed here** | Plan 89 B3 delivered it in commit `0ef5b0da`: `tests/test_container_legacy_upload_residence.py`, test-only, four tests. Red run (one-off `_configured_users_root` repoint at the platformdirs base, reverted): 4 failed on the residence assertion with the wrong base, not on import or fixture. Green: `.\Makefile.ps1 test-select tests/test_container_legacy_upload_residence.py -q` → 4 passed, exit 0. The module is present at this revision, so 282's file citation is satisfiable; 282 remains blocked only on its live constrained-volume joint stack and the plan 11 capacity evidence. | test-gap |
 
 ---
 

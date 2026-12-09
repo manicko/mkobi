@@ -31,10 +31,9 @@ goals:
 files:
   - path: tests/test_container_legacy_upload_residence.py
     note: >-
-      Required by this task's own tests_to_run and still absent from the tree
-      (G282-01); task 318 (Cover the container per-user upload residence) now owns
-      its delivery and is a declared dependency, so this gate cannot be dispatched
-      before the file exists.
+      Required by this task's own tests_to_run; delivered by task 318 in commit
+      0ef5b0da (G282-01), so the file now exists and this gate can be dispatched
+      once its live prerequisites are supplied.
 verification_steps:
   - >-
     Build and run the base production Compose path as the real non-root account
