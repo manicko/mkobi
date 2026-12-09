@@ -1158,31 +1158,44 @@ correct ownership for the non-root `app` user.
 
 | Directory | Path (Docker) | Purpose | Lifecycle |
 |-----------|---------------|---------|-----------|
-| `tmp_uploads` | `/app/data/tmp_uploads` (staging, `UPLOAD__TEMP_DIR`) | Initial upload streaming, temp storage during processing | Auto-cleanup on success or failure; stale files reclaimed by the lease-guarded periodic reconciler tick (`STALE_PROCESSING_CLEANUP_INTERVAL_SECONDS`, default 300 s) |
-| `uploads` (per-user) | `/app/data/tmp_uploads/users/<user_id>` (under `UPLOAD__TEMP_DIR`) | Per-user staging residence where accepted uploads are moved after commit; the worker reads from here | Cleaned by `cleanup_temp_dir()` after processing completes; stale `*.csv*` files reclaimed by the periodic sweep |
+| `tmp_uploads` | `/app/data/tmp_uploads` (the configured root, `UPLOAD__TEMP_DIR`) | Shared staging volume: the capacity preflight measures it, the cross-process volume lock is keyed by it, and it is the flat compatibility sweep base | Files left directly in it are reclaimed by the lease-guarded periodic reconciler tick (`STALE_PROCESSING_CLEANUP_INTERVAL_SECONDS`, default 300 s); its `users/` subdirectories hold the residences below |
+| `uploads` (per-user) | `/app/data/tmp_uploads/users/<user_id>` (under `UPLOAD__TEMP_DIR`) | Per-user residence: the route streams the accepted upload into it and the committed artefact is renamed to its admitted name in the same directory; the worker reads from here | The worker deletes the artefact after processing completes (success or failure); stale `*.csv*` files are reclaimed by the periodic sweep, which never removes the user directories |
 | `logs` | `/app/data/logs` | Application logs | Rotated, retention by `LOGS_RETENTION_DAYS` |
 
 ### Upload Temp Directories
 
-There are **two** temp topologies, swept for stale files by the same
-`cleanup_stale_temp_files()` function:
+There is one configured staging root, `UPLOAD__TEMP_DIR` (defaults to
+`platformdirs.user_data_dir("mkobi", "ZOO") / "tmp_uploads"`; overridden in
+Docker to `/app/data/tmp_uploads`). Two sweep bases derive from it, and
+`cleanup_stale_temp_files()` sweeps both:
 
-- **Staging directory** — `UPLOAD__TEMP_DIR` (defaults to
-  `platformdirs.user_data_dir("mkobi", "ZOO") / "tmp_uploads"`; overridden in
-  Docker to `/app/data/tmp_uploads`). This is where the upload route streams the
-  incoming bytes, and the flat compatibility base the sweep still reads.
-- **Per-user residence** — `<UploadSettings.temp_dir>/users/<uuid>`, i.e.
-  `/app/data/tmp_uploads/users/<user_id>` in Docker: the same configured root,
-  created by `get_user_temp_dir`. After the accepting transaction commits, the file is
-  moved here so the worker reads from a path scoped to the owning dashboard's
-  user, and the upload route's `finally` unlinks the staging copy.
+- **Owned per-user residence** — `<UploadSettings.temp_dir>/users/<uuid>`, i.e.
+  `/app/data/tmp_uploads/users/<user_id>` in Docker. `get_user_temp_dir`
+  creates it; the upload route streams the incoming bytes into it
+  (`get_user_temp_dir(current_user.id)`), and the accepting transaction renames
+  the streamed file to `<log_id><extension>` in that same directory. The worker
+  reads the admitted path from there. The periodic sweep enters each UUID-named
+  directory exactly one level and leaves both the `users` segment and the user
+  directories themselves in place.
+- **Flat compatibility base** — the configured root itself. It is kept for the
+  pre-279 layout: the sweep's single-level `*.csv*` pass reclaims any file left
+  directly in it and never descends into the `users` segment above. The root is
+  also the volume the capacity preflight measures and the one the cross-process
+  volume lock is keyed by; the route writes no upload bytes to it directly.
 
 **Lifecycle:**
-1. Initial temp file created with prefix `upload_{uuid}` during streaming (staging dir)
-2. On commit, file moved to the per-user tree (`get_user_temp_dir(user_id)`)
-3. Processing task enqueued; the worker reads from the per-user tree
-4. Deleted after processing completes (success or failure)
-5. Orphaned files (24h or older) reclaimed by `cleanup_stale_temp_files()`, on the
+1. Initial temp file created with prefix `upload_{uuid4}` during streaming,
+   inside `get_user_temp_dir(user_id)` (the per-user residence)
+2. Before that partial exists, the declared size is preflighted against the
+   configured root; every write block is re-admitted under that root's volume lock
+3. On commit, the streamed file is renamed to `<log_id><extension>` in the same
+   directory and the processing job is enqueued with that admitted path
+4. Processing task enqueued; the worker reads the admitted file and deletes it
+   after processing completes (success or failure)
+5. If processing fails before the rename, the route's `finally` unlinks the
+   partial it streamed; after a successful rename there is no second copy to
+   remove
+6. Orphaned files (24h or older) reclaimed by `cleanup_stale_temp_files()`, on the
    lease-guarded periodic reconciler tick (`STALE_PROCESSING_CLEANUP_INTERVAL_SECONDS`,
    default 300 s) — not at startup
 
