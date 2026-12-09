@@ -153,7 +153,7 @@ The approved development cutover starts PostgreSQL and Redis with fresh volumes 
 | 240 | Accepted | PostgreSQL 19 in dev/test on fresh storage, with migration and bounded import evidence. Production stays on PostgreSQL 18. |
 | 241 | Accepted | RQ 3.0.1 with delivery, timeouts and recovery qualified on Redis 7.4. |
 | 242 | Accepted | Redis 8.2.12 in dev/test. Production stays on Redis 7.4. |
-| 243 | Runtime qualified, PDF pending | The two Plotly v4 paths are shipped. The real managed PDF export criterion stays open behind 250. |
+| 243 | Runtime qualified | The two Plotly v4 paths are shipped. The real managed PDF export criterion was accepted under 250. |
 | 250 | Accepted at `49e0f6cc` ([plan 85 completion entry](../85-multi-task-batch-210-252.md)) | Trace the independently reproduced PDF refusal on the bounded production-profile fixture. Dense development export and production PNG generation passed. |
 
 The task files for 240, 241, 242, 243 and 250 were deleted by the retention commit `28ad617c`; their
@@ -161,7 +161,11 @@ identifiers above are therefore plain text and their acceptance records are the 
 
 Codex verifies each task. Prefer qualifying RQ on Redis 7.4 before changing the dev broker. The two qualifications can be staged independently. Run Docker builds, imports and shared dev cutovers serially so one candidate cannot change the resource or version baseline for another.
 
-For 216, repopulate the Theiss fixture from the local 35-file source inventory after the reset. Record the new dashboard identity and run both timing arms on the same rebuilt fixture and PostgreSQL version. The earlier PG18 measurements provide historical context for the new pair.
+For 216, the runtime already carries a published 7-archive PostgreSQL 19 dashboard
+(`c99367a3-46d2-40b7-9642-a679a4a5170b`, batch `f6bc5419-…`, 1,523,149 aggregate rows, 11 charts), so
+repopulating the 35-file inventory is no longer the first step. Run both timing arms on that fixture or
+on a documented rebuild, at one PostgreSQL version and one set of resource limits. The earlier PG18
+measurements provide historical context for the new pair.
 
 ## Direct dependency inventory
 
