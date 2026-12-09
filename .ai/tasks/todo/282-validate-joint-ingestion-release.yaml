@@ -7,7 +7,7 @@ type: verification
 status: blocked
 validate_gate: pending
 priority: high
-depends_on: ['271', '278', '279', '280', '281']
+depends_on: ['271', '278', '279', '280', '281', '318']
 blocked_by: >-
   A live constrained-volume stack — the real non-root read-only image with the
   multipart spool and the staging reserve both provisioned — plus the plan 11
@@ -31,8 +31,10 @@ goals:
 files:
   - path: tests/test_container_legacy_upload_residence.py
     note: >-
-      Required by this task's own tests_to_run and absent from the tree today
-      (G282-01); the owning residence blocks must add it before this gate can run.
+      Required by this task's own tests_to_run and still absent from the tree
+      (G282-01); task 318 (Cover the container per-user upload residence) now owns
+      its delivery and is a declared dependency, so this gate cannot be dispatched
+      before the file exists.
 verification_steps:
   - >-
     Build and run the base production Compose path as the real non-root account
@@ -76,4 +78,18 @@ ownership: >-
   deliver (G282-01), not a file this gate may stub; the spool bound it measures is
   enforced by task 295, and the queue/blocker reconciliation for this file is
   task 293.
+amendments:
+  - date: '2026-12-09'
+    attributed: >-
+      Tech Lead authorisation on the hidden-dependency finding; evidence this
+      task's pass criteria 4 and its files note (G282-01), and task 318, which now
+      creates the file.
+    dependency_correction: >-
+      depends_on gained '318' after the five existing entries, in order, because
+      pass criteria 4 requires tests/test_container_legacy_upload_residence.py and
+      no earlier entry delivers it: without the edge this gate could be dispatched
+      before its own required artifact exists, which is the defect G282-01
+      describes. The files note now names task 318 as the owner of that delivery
+      and keeps the absence fact, which is still true. status, blocked_by and its
+      external inputs, the pass criteria and failure_action are unchanged.
 

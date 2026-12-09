@@ -27,10 +27,11 @@ description: >-
   the tree, and 282 delegates its delivery to "the owning residence blocks"
   instead of stubbing it. Plan 88's risk table assigns the same file to
   "residence-block owners", and task 295's residual note hands it to 282 as well.
-  With task 279 verified and closed, no open task names the file any more, so
-  G282-01 is covered by nobody and the joint gate stays unsatisfiable for a reason
-  no owner can act on. This task authors that one test file, so the residence 279
-  shipped is proven in the container shape rather than assumed.
+  With task 279 verified and closed, no open task owns or creates the file any
+  more — 282 only cites it — so G282-01 is covered by nobody and the joint gate
+  stays unsatisfiable for a reason no owner can act on. This task authors that one
+  test file, so the residence 279 shipped is proven in the container shape rather
+  than assumed.
 
   Why this is a separate task and not an amendment to task 283: 283's single
   acceptance is the age-reclamation of stranded per-user staging files by the
@@ -44,7 +45,7 @@ description: >-
 goals:
   - The per-user staging directory resolves to <UploadSettings.temp_dir>/users/<uuid> in the container shape
   - The path the API records as final is readable by the RQ worker in that shape
-  - No platformdirs user-cache path is created, read or referenced
+  - Neither the residence nor the final path sits under a platformdirs base, the module never calls platformdirs.user_cache_dir, and it creates nothing under the platformdirs cache base
   - The module fails when the residence is deliberately pointed at the legacy platformdirs base
 files:
   - path: tests/test_container_legacy_upload_residence.py
@@ -56,7 +57,9 @@ files:
       - type: function
         name: test_api_final_path_is_readable_by_the_rq_worker
       - type: function
-        name: test_no_platformdirs_path_is_touched
+        name: test_platformdirs_user_cache_dir_is_never_called
+      - type: function
+        name: test_residence_leaves_the_platformdirs_cache_base_untouched
 changes:
   - >-
     Create the module with a fixture that redirects the configured staging root
@@ -79,9 +82,19 @@ changes:
     bytes to equal the uploaded payload. Record the non-root account assumption in
     a comment instead of replaying it, because the container lane supplies it.
   - >-
-    Assert containment: neither the resolved residence nor the final path sits
-    under, or creates, any platformdirs user-cache base, and the module passes with
-    the suite harness untouched.
+    Assert platformdirs independence without owning the harness. Install a
+    per-test patch that makes platformdirs.user_cache_dir raise, and assert the
+    resolved residence and the recorded final path are not under the cache base
+    the session mask returns: tests/conftest.py's
+    _configure_upload_staging_isolation points platformdirs.user_cache_dir at
+    TEST_RUN_ROOT / "cache" for the whole session and never undoes it, so that base
+    is present whatever this module does. Snapshot
+    platformdirs.user_cache_dir("mkobi", appauthor=False) before and after the
+    upload inside the test and require no new entry, so the directory the harness
+    eagerly creates beside it is never mistaken for a side effect of this module.
+    Add no mask of your own and do not edit tests/conftest.py: replacing the
+    session mask is task 283's, and this module must hold whether or not it has
+    landed.
   - >-
     Prove the module can fail: apply a one-off session patch that repoints
     mkobi.utils.file_utils._configured_users_root at the legacy platformdirs base,
@@ -100,8 +113,16 @@ acceptance_criteria:
     The path the API records as final is readable by code standing in for the RQ
     worker in the same shape, and the read bytes equal the uploaded payload.
   - >-
-    No platformdirs path is created, read or named by the resolved residence, and
-    the module passes without any session-wide platformdirs mask.
+    The module is provable before task 283 lands, on four clauses. (a) It adds no
+    session-wide mask and leaves tests/conftest.py untouched, so the session mask
+    installed by _configure_upload_staging_isolation stays 283's to replace. (b) It
+    never calls platformdirs.user_cache_dir: a per-test patch makes that call raise,
+    and the module passes with the patch installed. (c) Neither the resolved
+    residence nor the recorded final path sits under the cache base the session mask
+    returns. (d) The module creates no path under
+    platformdirs.user_cache_dir("mkobi", appauthor=False): a before/after snapshot
+    taken inside the test shows no new entry, so the directory the harness eagerly
+    creates is not misread as this module's side effect.
   - >-
     The deliberately wrong residence is recorded as a red run: the module fails on
     its residence assertion, not on import or fixture error, and the patch that
@@ -112,9 +133,22 @@ acceptance_criteria:
     pytest marker and no tests/conftest.py edit.
 acceptance_evidence:
   - >-
-    Criterion 1, 2, 3, 4: the tail of .\Makefile.ps1 test-select
-    tests/test_container_legacy_upload_residence.py -q, pasted into the task with
-    the exit code; the module itself for the assertion shape.
+    Criterion 1: the tail of .\Makefile.ps1 test-select
+    tests/test_container_legacy_upload_residence.py -q, pasted with the exit code
+    and the passed test count.
+  - >-
+    Criterion 2 and 3: the two assertion bodies — the equality against
+    resolve_user_temp_dir and USERS_SEGMENT, and the byte-identical read of the
+    recorded final path — plus the same green run.
+  - >-
+    Criterion 4, clause by clause: (a) git show --stat for the task commit, which
+    lists tests/test_container_legacy_upload_residence.py and no tests/conftest.py;
+    (b) test_platformdirs_user_cache_dir_is_never_called, its raising patch and its
+    passing line in the green run; (c) the containment assertions against the
+    session mask's cache base, in the same run; (d) the before/after snapshot
+    assertion in test_residence_leaves_the_platformdirs_cache_base_untouched, with
+    both snapshots pasted so the harness's eagerly created directory is visibly
+    present in each.
   - >-
     Criterion 5: the red-run command, the deliberately wrong residence, the
     failing assertion text and its output, recorded beside the green run.
@@ -146,8 +180,11 @@ out_of_scope:
     container lane is test-select, and the host lane cannot collect the module.
 ownership: >-
   One test module and nothing else. It proves the residence task 279 shipped; it
-  does not sweep, reclaim, configure or document it. Run it through the container
-  lane (test-select), never through a host pytest, because the import graph reaches
+  does not sweep, reclaim, configure or document it. The session-wide platformdirs
+  mask in tests/conftest.py, and its replacement by an explicit compat-base
+  redirect, are task 283's: this module must pass with that mask present and must
+  never be the reason the harness changes. Run it through the container lane
+  (test-select), never through a host pytest, because the import graph reaches
   libmagic. If the residence does not hold in the container shape, stop and report
   it as a defect of task 279 rather than weakening the assertion or widening this
   task.
