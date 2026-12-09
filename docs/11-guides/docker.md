@@ -1056,11 +1056,10 @@ deliberately not gated, so a stack can still be removed while `.env` is broken.
    coverage.
 
 > **Important:** the dev override sets `read_only: false` on `app` and
-> `rq-worker`, because both stream files under
-> `/app/data/tmp_uploads` (the `UPLOAD__TEMP_DIR` staging path) and write the
-> per-user temp tree under `user_cache_dir("mkobi", appauthor=False) / "uploads" /
-> <user_id>`, and share the `app_data` volume. Production keeps
-> `read_only: true`.
+> `rq-worker`, because both stream files into the configured staging root
+> `/app/data/tmp_uploads` (`UPLOAD__TEMP_DIR`) and write the per-user residence
+> `<UploadSettings.temp_dir>/users/<uuid>` beneath it, and share the `app_data`
+> volume. Production keeps `read_only: true`.
 
 ### Volume vs tmpfs for Data Directories
 
@@ -1160,7 +1159,7 @@ correct ownership for the non-root `app` user.
 | Directory | Path (Docker) | Purpose | Lifecycle |
 |-----------|---------------|---------|-----------|
 | `tmp_uploads` | `/app/data/tmp_uploads` (staging, `UPLOAD__TEMP_DIR`) | Initial upload streaming, temp storage during processing | Auto-cleanup on success or failure; stale files reclaimed by the lease-guarded periodic reconciler tick (`STALE_PROCESSING_CLEANUP_INTERVAL_SECONDS`, default 300 s) |
-| `uploads` (per-user) | `user_cache_dir("mkobi", appauthor=False) / "uploads" / <user_id>` | Per-user temp tree where accepted uploads are moved after commit; the worker reads from here | Cleaned by `cleanup_temp_dir()` after processing completes; stale `*.csv*` files reclaimed by the periodic sweep |
+| `uploads` (per-user) | `/app/data/tmp_uploads/users/<user_id>` (under `UPLOAD__TEMP_DIR`) | Per-user staging residence where accepted uploads are moved after commit; the worker reads from here | Cleaned by `cleanup_temp_dir()` after processing completes; stale `*.csv*` files reclaimed by the periodic sweep |
 | `logs` | `/app/data/logs` | Application logs | Rotated, retention by `LOGS_RETENTION_DAYS` |
 
 ### Upload Temp Directories
@@ -1171,9 +1170,10 @@ There are **two** temp topologies, swept for stale files by the same
 - **Staging directory** — `UPLOAD__TEMP_DIR` (defaults to
   `platformdirs.user_data_dir("mkobi", "ZOO") / "tmp_uploads"`; overridden in
   Docker to `/app/data/tmp_uploads`). This is where the upload route streams the
-  incoming bytes.
-- **Per-user tree** — `platformdirs.user_cache_dir("mkobi", appauthor=False) /
-  "uploads" / <user_id>`. After the accepting transaction commits, the file is
+  incoming bytes, and the flat compatibility base the sweep still reads.
+- **Per-user residence** — `<UploadSettings.temp_dir>/users/<uuid>`, i.e.
+  `/app/data/tmp_uploads/users/<user_id>` in Docker: the same configured root,
+  created by `get_user_temp_dir`. After the accepting transaction commits, the file is
   moved here so the worker reads from a path scoped to the owning dashboard's
   user, and the upload route's `finally` unlinks the staging copy.
 

@@ -34,7 +34,7 @@ The processing API handles CSV file upload, data processing (via Polars), backgr
 
 ### Upload CSV File
 
-Upload a CSV or CSV.gz file to a specific dashboard. The file is streamed to the per-user temp tree under `platformdirs.user_cache_dir("mkobi", appauthor=False) / "uploads" / <user_id>`, read once, and then removed. File history is not retained, and a run that reaches a terminal state leaves nothing on disk to reprocess from — see [Temp File Cleanup](file-cleanup.md#the-terminal-state-rule).
+Upload a CSV or CSV.gz file to a specific dashboard. The file is streamed to the per-user staging residence `<UploadSettings.temp_dir>/users/<uuid>` under the configured staging root (`UPLOAD__TEMP_DIR`), read once, and then removed. File history is not retained, and a run that reaches a terminal state leaves nothing on disk to reprocess from — see [Temp File Cleanup](file-cleanup.md#the-terminal-state-rule).
 
 | Attribute      | Value                                              |
 | -------------- | -------------------------------------------------- |
@@ -134,7 +134,7 @@ Upload → Parse (Polars) → Transform (processing_config) → Aggregate → Sa
 
 | Stage | Description |
 | ----- | ----------- |
-| **1. Upload** | File streamed to per-user temp tree under `platformdirs.user_cache_dir("mkobi", appauthor=False) / "uploads" / <user_id>` (the admission temp dir; see [Docker Guide](../11-guides/docker.md#application-data-directories) for mounted paths). MIME type and size validated; the stored extension is derived from the detector's verdict, not the caller's filename (see [What a stored artefact is called](#what-a-stored-artefact-is-called)). |
+| **1. Upload** | File streamed to the per-user staging residence `<UploadSettings.temp_dir>/users/<uuid>` under the configured staging root (`UPLOAD__TEMP_DIR`, the admission temp dir; see [Docker Guide](../11-guides/docker.md#application-data-directories) for mounted paths). MIME type and size validated; the stored extension is derived from the detector's verdict, not the caller's filename (see [What a stored artefact is called](#what-a-stored-artefact-is-called)). |
 | **2. Parse** | File read using Polars; CSV parsing config (separator, encoding) applied from `processing_config`. The generic loader reads and validates the frame only — `column_types` is not a parse setting, and its casts belong to stage 3. |
 | **3. Cast and rename** | `column_types` casts applied per column, then `renames` applied. A `column_types` key naming an absent column is logged and skipped; a `date` declared without a `date_format` is not parsed, and the validator reports the uncast dtype as a warning. |
 | **4. Validate** | `DataValidator.validate(df)` runs **after** the casts and the renames, so it inspects the namespace the frame actually has. `required_columns` naming a post-rename name resolves; a `column_types` check inspects the post-cast dtype. Failures fail the run with `VALIDATION_ERROR`; warnings are carried into the completion message. |

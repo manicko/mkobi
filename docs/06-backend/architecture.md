@@ -477,8 +477,8 @@ visible instead of leaving a row that reads "processing" forever.
 
 The same loop runs two further operations on every tick. `cleanup_stale_temp_files()` removes
 temporary upload files older than `STALE_FILE_THRESHOLD_HOURS` (default 24 hours), sweeping both the
-legacy flat `upload_temp_dir` and the per-user subdirectories under
-`platformdirs.user_cache_dir("mkobi", appauthor=False) / "uploads"`; `IngestionBatchReconciler.tick()`
+flat compatibility `upload_temp_dir` (one level, regular files only) and each owned per-user
+residence `<UploadSettings.temp_dir>/users/<uuid>`; `IngestionBatchReconciler.tick()`
 then reconciles managed batches. The temp-file sweep is **not** part of `DatabaseStarter.startup`: it
 runs here so a removal that fails is retried on the next tick instead of waiting for a process
 restart.

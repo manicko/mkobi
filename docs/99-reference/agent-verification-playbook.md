@@ -105,10 +105,15 @@ per-actor allowance and sliding window are owned by
 must back off for at least `Retry-After`; identifiers are digested (SHA-256
 prefix), so rotating accounts does not escape the per-peer bound.
 
-**Temp-data cleanup.** Uploads stage under the per-user `platformdirs` tree; the
-test harness redirects both staging bases under a per-run root and sweeps them
-at session end. Agents must clean their own scratch; recipes never write outside
-`.ai/tmp` for scratch artifacts.
+**Temp-data cleanup.** Uploads stage in the per-user residence
+`<UploadSettings.temp_dir>/users/<uuid>` under the configured staging root. The
+test harness points the flat compatibility base at a per-run root
+(`UPLOAD__TEMP_DIR` → `TEST_RUN_ROOT/legacy`, plus a per-run compatibility-cache
+redirect into `TEST_RUN_ROOT/cache`); the per-user base is a child of that
+configured root, so it needs no redirect of its own. The session-end sweep
+resolves both bases and refuses the sweep when either one leaves the run root.
+Agents must clean their own scratch; recipes never write outside `.ai/tmp` for
+scratch artifacts.
 
 **Error chain.** Parse failures via [error-handling-guide.md](error-handling-guide.md)
 (the same RFC 9457 chain the frontend uses).
@@ -360,9 +365,9 @@ read the served aggregates, including filter application and truncation flags.
 
 **Preconditions.** An editor/admin JWT with access to the target dashboard
 (`POST /upload/{id}` requires editor or higher). For a self-contained run, stage
-the file under a per-user temp base redirected as
-`tests/test_e2e_upload.py` does (patch `get_user_temp_dir` in both
-`mkobi.api.routes.upload` and `mkobi.services.file_processing`).
+the file under a per-user residence rooted at a test-owned staging directory, as
+`tests/test_e2e_upload.py` does: redirect `get_config().upload.temp_dir` and let
+the real resolver create `<root>/users/<uuid>` for the caller.
 
 **Calls.**
 

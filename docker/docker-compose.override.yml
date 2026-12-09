@@ -88,10 +88,13 @@ services:
       DATABASE__PASSWORD: ${DATABASE__PASSWORD:?DATABASE__PASSWORD must be set}
       JWT__ALGORITHM: HS256
       JWT__SECRET_KEY: ${JWT__SECRET_KEY:?JWT__SECRET_KEY must be set}
+      # ``UPLOAD__TEMP_DIR`` is not restated here: the base file injects the
+      # single ``x-upload-temp-dir`` value and environment maps merge, so the dev
+      # migrator inherits the same residence instead of holding a second copy.
       # get_config() builds Settings and creates the upload temp directory, so
-      # alembic needs a writable absolute path. HOME is unset in the dev image,
-      # which makes the platformdirs default diverge from what the app uses.
-      UPLOAD__TEMP_DIR: /app/data/tmp_uploads
+      # alembic still needs a writable absolute path: HOME is unset in the dev
+      # image, which makes the platformdirs default diverge from what the app
+      # uses, and the inherited value is what keeps them equal.
     depends_on:
       db:
         condition: service_healthy
@@ -282,7 +285,9 @@ services:
       JWT__SECRET_KEY: ${JWT__SECRET_KEY:?JWT__SECRET_KEY must be set}
       ADMIN_USERNAME: ${ADMIN_USERNAME:?ADMIN_USERNAME must be set}
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:?ADMIN_PASSWORD must be set}
-      UPLOAD__TEMP_DIR: /app/data/tmp_uploads
+      # ``UPLOAD__TEMP_DIR`` is inherited from the base file's single
+      # ``x-upload-temp-dir`` value (environment maps merge), so the dev worker
+      # cannot drift from the app and migrate services.
       # LOGGING__LOG_FILE is intentionally not set here. The dev override used
       # to give the worker a real path, so this process still opened a rotating
       # handler and wrote the same file as app. The setting still works when an

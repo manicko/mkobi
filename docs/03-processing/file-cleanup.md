@@ -123,7 +123,7 @@ a fixed grace, and selects the status the age sweeps deliberately exclude.
 | | `cleanup_stale_temp_files` | `mark_orphaned_uploaded_logs_failed` | `settle_abandoned_legacy_deliveries` |
 | --- | --- | --- | --- |
 | Reclaims | **Files** on disk | **Rows** in `processing_logs` | **Rows** in `processing_logs` |
-| Selects on | `upload_temp_dir.glob("*.csv*")` plus file `st_mtime` (legacy flat dir); `user_cache_dir("mkobi", appauthor=False) / "uploads" / <user_id>` per-user subdirs plus the same `*.csv*` glob | rows with `status = uploaded` and `started_at < cutoff` | rows with `status = queued`, `started_at >= UPLOAD__LEGACY_DELIVERY_COHORT_STARTED_AT` and `started_at < now - 300 s`, oldest first, at most 100 per tick |
+| Selects on | `upload_temp_dir.glob("*.csv*")` plus file `st_mtime` (flat compatibility dir, one level); each owned per-user residence `<UploadSettings.temp_dir>/users/<uuid>` plus the same `*.csv*` glob | rows with `status = uploaded` and `started_at < cutoff` | rows with `status = queued`, `started_at >= UPLOAD__LEGACY_DELIVERY_COHORT_STARTED_AT` and `started_at < now - 300 s`, oldest first, at most 100 per tick |
 | Reads the database | No — it never consults `processing_logs`, and uses **no record identifier at all** | Yes | Yes |
 | Reads the broker | No | No | Yes — the derived job is inspected as `pending`, `running`, `terminal`, `absent` or `unavailable` |
 | Writes | Nothing in the database | `uploaded` → `failed` (age only) | `queued` → `failed`, conditionally, only when the job is `absent` or `terminal` |
@@ -203,15 +203,18 @@ the sweep still owns.
 
 ### The `*.csv*` glob is an age sweep, not a selector
 
-`cleanup_stale_temp_files` globs `*.csv*` over **both** the legacy flat upload temp
-directory and every per-user subdirectory under
-`user_cache_dir("mkobi", appauthor=False) / "uploads"`, and takes **every**
-candidate either glob returns. It names no record: it has no task id, no log id
-and no database lookup, so it cannot tell one accepted upload's artefact from
-another's. That is the point — it is an **age** sweep over directories, not a
-per-record removal. The per-user tree is searched transitively via the same
-`_sweep_directory` helper, so a lost race against a concurrent sweeper is
-classified identically (`FileNotFoundError` → `already_gone`, not an error)
+`cleanup_stale_temp_files` covers the flat compatibility directory (the
+configured `upload_temp_dir`, one `*.csv*` level, regular files only) and each
+owned per-user residence `<UploadSettings.temp_dir>/users/<uuid>`, enumerated
+through the non-creating `resolve_user_temp_dir` resolver; it takes **every**
+candidate either pass returns, leaves a directory it does not own untouched,
+and creates and removes no directory. It names no record: it has no task id, no
+log id and no database lookup, so it cannot tell one accepted upload's artefact
+from another's. That is the point — it is an **age** sweep over directories, not
+a per-record removal. Each residence is globbed once through the same
+`_sweep_directory` helper — one level, no transitive walk — so a lost race
+against a concurrent sweeper is classified identically (`FileNotFoundError` →
+`already_gone`, not an error)
 
 Nothing in the codebase does the opposite any more. `find_task_file`,
 `DataService.trigger_processing` and the `IDataService.trigger_processing` protocol
@@ -385,7 +388,7 @@ Stating these is part of the contract; they are the accepted limits, not oversig
 - **No row sweep deletes files.** The orphan and settlement sweeps are single `UPDATE`s on `processing_logs`. They flip a row to `failed`; neither removes anything from disk. An abandoned file is reclaimed only by `cleanup_stale_temp_files`.
 - **A file younger than `STALE_FILE_THRESHOLD_HOURS` survives until a later tick** that finds it past the horizon, even when its row has already been failed. The row and the file have separate horizons.
 - **`cleanup_stale_temp_files` cannot tell a live file from an abandoned one.** It selects on the directory glob plus `st_mtime` and never reads `processing_logs`, so it will delete the input of a run that is still in flight if that file is older than the threshold. The two horizons are deliberately far apart, which is what keeps this from biting.
-- **Only `*.csv*` in the legacy temp dir or the per-user upload tree is considered.** A file left anywhere else, or under a name the glob does not match, is outside the sweep entirely. The sweep covers both the flat `UPLOAD__TEMP_DIR` staging directory and every `<user_id>` subdirectory beneath `user_cache_dir("mkobi", appauthor=False) / "uploads"`.
+- **Only `*.csv*` in the flat compatibility directory or an owned per-user residence is considered.** A file left anywhere else, or under a name the glob does not match, is outside the sweep entirely. The sweep covers the flat `UPLOAD__TEMP_DIR` staging directory (one level) and each owned per-user residence `<UploadSettings.temp_dir>/users/<uuid>`, resolved through the non-creating resolver; a directory it does not own, and a non-regular entry such as a directory named `*.csv`, is left untouched. It creates and removes no directory.
 - **The age-based row sweeps are status-scoped.** They reclaim `uploaded` and `processing` rows only; a `queued` row is never aged. A `queued` row is settled only by the cohort sweep, and only when its derived job is conclusively absent or terminal. A row already at `completed` or `failed` is never revisited, so a file left behind by a committed run waits for the file sweep alone.
 - **The settlement sweep cannot reclaim the artefact.** It carries the log and dashboard ids, not the per-user path, so a settled row's file is left to `cleanup_stale_temp_files`. It also leaves `pending`, `running` and `unavailable` deliveries untouched — an unverifiable broker is never read as absence.
 - **The age sweep cannot tell a stranded row from a merely backlogged one.** On a periodic clock the age sweep selects on age alone, so an `uploaded` row the `rq-worker` has not yet picked up — ordinary queue depth, not a crash — passes the horizon and is marked `FAILED`, producing a **transient false failure in the processing history** that the job later overwrites to `PROCESSING` / `COMPLETED`. The horizon bounds **time to first report**, not job lifetime.
@@ -430,7 +433,9 @@ documented here because none exists.
 Bounding that total was **deferred, not dropped**: it is owned by **plan 10** under
 **C06-04** (volume layout, disk budget, backup story and alerting), whose budget is the
 hard input a cumulative ceiling would need. A number written before that budget exists
-would be a guess presented as a bound.
+would be a guess presented as a bound. The two halves have separate owners: the admission
+refusal below is **plan 06**'s (`ART-204`), while the cumulative ceiling and the volume
+sizing remain **plan 10**'s (`C06-04`).
 
 Admission, by contrast, **is** bounded today — see the next section. It is worth
 stating the two apart so neither is read as the other: *what may be added* holds a

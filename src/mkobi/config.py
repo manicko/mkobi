@@ -1039,6 +1039,10 @@ class UploadSettings(BaseModel):
             "consumers": (
                 "api/routes/upload.py",
                 "services/file_cleanup.py",
+                "services/file_processing.py",
+                "services/ingestion_batch_reconciliation.py",
+                "services/ingestion_batch_service.py",
+                "utils/file_utils.py",
                 "workers/ingestion_batch_worker.py",
             ),
             # The effective default is computed in __init__ when the value is
@@ -2792,7 +2796,12 @@ class Settings(BaseSettings):
 
     @property
     def upload_temp_dir(self) -> str:
-        """Alias for UPLOAD_TEMP_DIR."""
+        """Read-only compatibility projection of ``UPLOAD__TEMP_DIR``.
+
+        The value is owned by ``upload.temp_dir`` (ENV key ``UPLOAD__TEMP_DIR``,
+        with the nested delimiter). This property only projects that field and
+        has no setter, so no code path writes through it.
+        """
         return self.upload.temp_dir
 
     @property

@@ -116,7 +116,7 @@ The rate limiter depends on Redis. When Redis is unavailable, the system operate
 
 ### File Lifecycle
 
-1. File is uploaded to a temporary directory (via `platformdirs`)
+1. File is uploaded to the per-user staging residence `<UploadSettings.temp_dir>/users/<uuid>` under the configured staging root
 2. File is parsed and processed (Polars)
 3. Aggregated data is saved to PostgreSQL
 4. **Temporary file is deleted** after processing (success or failure)
