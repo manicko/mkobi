@@ -24,40 +24,30 @@ goals:
   - The genuinely blocked tasks keep only unsatisfied prerequisites
   - The roadmap check still passes
 files:
-  - path: .ai/tasks/todo/259-type-processing-failures-at-source.yaml
+  - path: .ai/tasks/todo/283-move-cleanup-sweep-to-configured-residence.yaml
     targets:
       - type: field
         name: status
-  - path: .ai/tasks/todo/260-map-typed-failures-at-boundaries.yaml
-  - path: .ai/tasks/todo/261-infer-yoy-entity-from-declared-groupby.yaml
-  - path: .ai/tasks/todo/262-validate-graph-grain-before-persistence.yaml
-  - path: .ai/tasks/todo/263-rebuild-filter-vocabulary-unconditionally.yaml
-  - path: .ai/tasks/todo/264-guard-append-measure-key-contract.yaml
-  - path: .ai/tasks/todo/265-unify-numeric-dimension-identity.yaml
-  - path: .ai/tasks/todo/267-derive-deterministic-legacy-job-identity.yaml
-  - path: .ai/tasks/todo/268-compensate-definite-legacy-acceptance-refusal.yaml
-  - path: .ai/tasks/todo/269-claim-queued-row-conditionally-in-worker.yaml
-  - path: .ai/tasks/todo/270-settle-legacy-delivery-by-cohort.yaml
-  - path: .ai/tasks/todo/271-verify-legacy-delivery-lifecycle.yaml
-  - path: .ai/tasks/todo/272-correct-operator-processing-docs.yaml
-  - path: .ai/tasks/todo/273-publish-upload-storage-unavailable-contract.yaml
-  - path: .ai/tasks/todo/274-add-staging-volume-guard-and-reserve.yaml
-  - path: .ai/tasks/todo/275-enforce-legacy-upload-capacity.yaml
-  - path: .ai/tasks/todo/276-serialize-batch-locks-with-locator-stripes.yaml
-  - path: .ai/tasks/todo/277-retire-batch-locks-with-bounded-pass.yaml
-  - path: .ai/tasks/todo/278-enforce-managed-and-worker-capacity.yaml
-  - path: .ai/tasks/todo/279-resolve-upload-residence-under-configured-root.yaml
   - path: .ai/tasks/todo/280-align-staging-residence-config-and-docs.yaml
-  - path: .ai/tasks/todo/281-publish-capacity-and-lock-operability.yaml
+    targets:
+      - type: field
+        name: status
   - path: .ai/tasks/todo/282-validate-joint-ingestion-release.yaml
-  - path: .ai/tasks/todo/283-move-cleanup-sweep-to-configured-residence.yaml
-  - path: .ai/tasks/todo/284-document-legacy-delivery-lifecycle.yaml
+    targets:
+      - type: field
+        name: status
+  - path: .ai/tasks/todo/318-cover-container-upload-residence.yaml
+    targets:
+      - type: field
+        name: status
   - path: .ai/plans/86-ingestion-artifacts-execution-plan.md
     targets:
       - type: section
         name: Acceptance record
       - type: section
         name: Task index
+  - path: .ai/plans/87-ingestion-closeout-and-residual-fixes.md
+  - path: .ai/plans/88-identity-access-and-client-closeout.md
   - path: docs/ROADMAP.md
     targets:
       - type: section
@@ -124,3 +114,20 @@ ownership: >-
   State reconciliation only. This task runs after 295 so it reviews a settled 282.
   Do not close a task whose acceptance evidence is absent, and do not convert an
   unmet criterion into a note: an unmet criterion keeps the task open.
+amendments:
+  - date: '2026-12-09'
+    attributed: >-
+      Tech Lead instruction to re-author task 293 against the live queue; evidence
+      task 279 in .ai/tasks/done/ (verified and closed at 3021c96b) and plan 87's
+      ingestion closeout batch, which closed its 26 owner tasks.
+    files_correction: >-
+      The files: list named 25 task paths under .ai/tasks/todo/, and 22 of them
+      (259, 260, 261, 262, 263, 264, 265, 267, 268, 269, 270, 271, 272, 273, 274,
+      275, 276, 277, 278, 279, 281, 284) have since moved to .ai/tasks/done/, so
+      the task could not be dispatched: its first change reads files it no longer
+      names. The list now names the surface this reconciliation actually reads — the
+      three open ingestion tasks it must verify (283, 280, 282), the residence
+      coverage task that now owns the joint gate's missing test file (318), the
+      three plans whose records it reconciles (86, 87, 88) and the generated Now
+      block. No acceptance criterion is changed, relaxed or added, and no
+      dependency, blocker or status is touched by this correction.
