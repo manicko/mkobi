@@ -274,3 +274,21 @@ Rollback for the whole plan is a single `git revert` of the one commit: it resto
 5. Task 293 is in `done/` with `status: done`, an `acceptance_note:`, a repaired `files:` list and no false attribution.
 6. `.\Makefile.ps1 roadmap-check` exits 0, `docs/ROADMAP.md` is regenerated rather than edited, and no `src/`, `tests/` or `.ai/roadmap.yaml` byte changed.
 7. The validator's report confirms plan completeness, record/queue agreement, the check result and the absence of unrelated changes; the register's `X-7` row is confirmed, not rewritten.
+
+---
+
+## 9. Execution record
+
+Delivered and accepted on 2026-12-09. The plan produced three commits, each green on `roadmap-check` at the certified 46-warn baseline; the split is review history, not a second scope.
+
+| Commit | Content | Why it exists |
+| --- | --- | --- |
+| `1e176074` | Blocks A–E: 20 `acceptance_note`s, 283/280 corrections, 291/297 cancellation amendments, plan 86 rows and Task index, plans 87/88/90 amendments, 293 repaired and moved, Now block regenerated. | The planned single bookkeeping commit (§2.1). |
+| `d1de95f4` | Plan 86: the `B18` blocker set completed (startable production-shape stack), `OPS-017` shipment cited in full, `X-2`/`RG-3`/`PERF-205`/harness rows labelled historical, the `B15b` sweep shape corrected, the stale fixture count noted; 283/280 `blocker.attributed` corrected. | Validator finding F1: one commit stated the `B18` blocker set three ways and plan 86's version omitted the live stack — the exact defect this task exists to remove. |
+| `a715ed59` | Plan 86: provenance of the `PERF-205` and `X-7` satisfactions corrected (283 consumed them) and the second stale `B15b` requirement sentence labelled; plan 87: the `X-8` value added to `282`'s inputs. | Validator findings N1–N3 from the rework, same record-precision class. |
+
+**Validation.** Independent validator, two passes plus a confirmation: **PASS** on `9d952973..a715ed59`. All six criteria of task 293 met — criterion 1 under D1 (closure by location, the landing revision in each task's own `acceptance_note`); no criterion relaxed; the four protected plan-86 blockquotes byte-identical to `4591e2f9`; the union of touched paths is the certified 30 and no others; `git diff 4591e2f9..a715ed59 -- src/ tests/ .ai/roadmap.yaml` empty.
+
+**Deviations recorded.** One implementor corrected the message of its own unpushed tip commit with `git commit --amend` after a here-string mistake; the anomaly was verified content-free (same tree, same parent, certified commits unchanged) and the briefs subsequently prohibited it explicitly. The plan's assumption that a new amendment would be the fourth blockquote in file order was wrong (it is the fourth of five by position, the Task-index note becoming fifth); the implementor followed the explicit insertion point and proved the substantive invariant — all four original blockquotes byte-identical.
+
+**Open for the maintainer, not defects.** `todo/282`'s three external inputs (plan 11 `PERF-208`/`PERF-209` measurement and reserve derivation, the `X-8` value, a startable production-shape stack); the 46 `done-status` warns, whose normalisation is an acceptance-gate decision under plan 87 D15; and two document drifts left out of scope by §1 — `docs/00-overview/development-process.md`'s `plan/` queue sentence and its "2 `done/` files carry `status` other than `done`" claim, now understating 46.
