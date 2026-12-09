@@ -101,6 +101,32 @@ files:
   - path: tests/test_permissions.py
   - path: tests/test_dashboard_access.py
   - path: tests/test_data_service.py
+  # Plan 88 (2026-12-09), .ai/tmp/audit-batch-identity-2026-12-09.md § Task 296 §3-§5.
+  # Added: the role the dependencies must pass lives in these two route modules, so
+  # "one verdict per HTTP request" is unprovable without editing them.
+  - path: src/mkobi/api/routes/data.py
+  - path: src/mkobi/api/routes/graphs.py
+  # Added: DashboardService declares `user_role: str | None = None` at two methods and
+  # passes it straight into resolve_effective_permission, so narrowing that parameter to
+  # `UserRole | None` fails `mypy src/mkobi` — this task's own acceptance criterion — unless
+  # the two annotations narrow with it. Runtime is unchanged; UserRole is a StrEnum, so a
+  # caller-supplied string still compares equal to UserRole.ADMIN.
+  - path: src/mkobi/services/dashboard_service.py
+    targets:
+      - type: method
+        name: DashboardService.get_dashboard
+      - type: method
+        name: DashboardService.get_user_dashboards
+  # Added: the three 55P03 paths and the three revocation tests are named by this task's
+  # acceptance criteria and tests_to_run but were absent from the set.
+  - path: tests/test_user_service.py
+  - path: tests/test_user_token_revocation_marker.py
+  # Judged NOT in scope: tests/test_layouts.py and tests/test_layout_service.py. Neither
+  # imports resolve_layout_readability or resolve_effective_permission (grep: zero test
+  # callers), and their three `role="viewer"` literals are UserRepository.create() writes
+  # that coerce to the enum column, not resolver arguments; the route passes
+  # current_user.role, which is already UserRole. So the narrowing changes no call or
+  # assertion there — they stay in tests_to_run as re-run only.
 
 changes:
   - >-

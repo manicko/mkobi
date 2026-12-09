@@ -23,6 +23,16 @@ goals:
   - The no-rows chart branch uses MUI, not Tailwind
   - LogViewer shows a stable problem message and offers retry only when retryable
 files:
+  # Plan 88 (2026-12-09), .ai/tmp/audit-batch-client-2026-12-09.md § 3 (task 298): the
+  # extracted predicate had no declared home. This new module is that home and is the
+  # only definition of the rule; the two entries below consume it and keep no private
+  # copy. Added by plan 88; the requirement text is unchanged.
+  - path: frontend/src/shared/api/authoritativeFailure.ts
+    targets:
+      - type: constant
+        name: AUTHORITATIVE_FAILURE_CODES
+      - type: function
+        name: isAuthoritativeFailure
   - path: frontend/src/shared/hooks/useRetainedQueryState.ts
     targets:
       - type: function

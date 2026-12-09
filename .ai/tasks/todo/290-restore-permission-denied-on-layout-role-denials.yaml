@@ -53,6 +53,12 @@ files:
     targets:
       - type: class
         name: TestLayoutWriteRefusalCode
+  # Plan 88 (2026-12-09), .ai/tmp/audit-batch-identity-2026-12-09.md § Task 290 §1 (the
+  # "pinned in four places" table). Added, never substituted: tests/test_layouts.py carries
+  # the three assertions on the layout writes' wire code (7 hits for
+  # 403|INSUFFICIENT_PERMISSIONS|permission_denied), so the task cannot be implemented
+  # without editing it. Already present in `tests_to_run`; the gap was in `files:` only.
+  - path: tests/test_layouts.py
   - path: .ai/context/openapi.json
   - path: frontend/src/shared/api/generated/api.ts
   # Plan 88 (2026-12-09), evidence .ai/tmp/audit-batch-identity-2026-12-09.md
