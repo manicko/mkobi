@@ -12,8 +12,8 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from mkobi.api.deps import (
-    AdminUser,
     CurrentUser,
+    LayoutAdminUser,
     get_accessible_dashboard_ids,
     get_db_dependency,
     get_layout_service,
@@ -21,7 +21,6 @@ from mkobi.api.deps import (
 from mkobi.api.schemas.responses import (
     auth_protected_responses,
     error_401,
-    error_403_insufficient_permissions,
     error_403_permission_denied,
     error_404_layout,
     error_409,
@@ -53,7 +52,7 @@ router = APIRouter(prefix="/layouts", tags=["layouts"])
     description="Creates a new layout. Admin only.",
     responses={
         401: error_401,
-        403: error_403_insufficient_permissions,
+        403: error_403_permission_denied,
         409: error_409,
         422: error_422,
         429: error_429,
@@ -62,7 +61,7 @@ router = APIRouter(prefix="/layouts", tags=["layouts"])
 )
 async def create_layout_endpoint(
     layout: LayoutCreate,
-    admin_user: AdminUser,
+    admin_user: LayoutAdminUser,
     db: AsyncSession = Depends(get_db_dependency),
     layout_service: LayoutService = Depends(get_layout_service),
 ) -> LayoutRead:
@@ -78,7 +77,7 @@ async def create_layout_endpoint(
         LayoutRead: Model of the created layout.
 
     Raises:
-        AppException 403: If user is not an admin (``INSUFFICIENT_PERMISSIONS``).
+        AppException 403: If user is not an admin (``PERMISSION_DENIED``).
         AppException 409: If a layout with this name already exists.
         AppException 422: If data validation failed.
         AppException 500: On database error.
@@ -292,7 +291,7 @@ async def get_layout_endpoint(
     description="Updates layout data. Admin only.",
     responses={
         401: error_401,
-        403: error_403_insufficient_permissions,
+        403: error_403_permission_denied,
         404: error_404_layout,
         409: error_409,
         422: error_422,
@@ -303,7 +302,7 @@ async def get_layout_endpoint(
 async def update_layout_endpoint(
     layout_id: UUID,
     layout_update: LayoutUpdate,
-    admin_user: AdminUser,
+    admin_user: LayoutAdminUser,
     db: AsyncSession = Depends(get_db_dependency),
     layout_service: LayoutService = Depends(get_layout_service),
 ) -> LayoutRead:
@@ -322,7 +321,7 @@ async def update_layout_endpoint(
         LayoutRead: Model of the updated layout.
 
     Raises:
-        AppException 403: If user is not an admin (``INSUFFICIENT_PERMISSIONS``).
+        AppException 403: If user is not an admin (``PERMISSION_DENIED``).
         AppException 404: If layout not found.
         AppException 409: If a layout with this name already exists.
         AppException 422: If data validation failed.
@@ -384,7 +383,7 @@ async def update_layout_endpoint(
     description="Deletes a layout. Admin only.",
     responses={
         401: error_401,
-        403: error_403_insufficient_permissions,
+        403: error_403_permission_denied,
         404: error_404_layout,
         422: error_422,
         429: error_429,
@@ -393,7 +392,7 @@ async def update_layout_endpoint(
 )
 async def delete_layout_endpoint(
     layout_id: UUID,
-    admin_user: AdminUser,
+    admin_user: LayoutAdminUser,
     db: AsyncSession = Depends(get_db_dependency),
     layout_service: LayoutService = Depends(get_layout_service),
 ) -> None:
@@ -408,7 +407,7 @@ async def delete_layout_endpoint(
         layout_service: Injected layout service.
 
     Raises:
-        AppException 403: If user is not an admin (``INSUFFICIENT_PERMISSIONS``).
+        AppException 403: If user is not an admin (``PERMISSION_DENIED``).
         AppException 404: If layout not found.
         AppException 500: On database error.
     """

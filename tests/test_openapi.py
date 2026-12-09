@@ -864,18 +864,21 @@ class TestStableRefusalCodesInOpenAPI:
         )
         return example["code"]
 
-    def test_layout_writes_advertise_insufficient_permissions(self) -> None:
-        """POST/PUT/DELETE /layouts carry 403 INSUFFICIENT_PERMISSIONS."""
-        assert (
-            self._example_code("/layouts", "post", "403") == "INSUFFICIENT_PERMISSIONS"
-        )
+    def test_layout_writes_advertise_permission_denied(self) -> None:
+        """POST/PUT/DELETE /layouts carry the policy 403 PERMISSION_DENIED.
+
+        Register row ``DP-12-C`` scopes the normalisation to the layout surface,
+        so the three writes declare the same code the policy denials use; the
+        other role-prerequisite routes keep ``INSUFFICIENT_PERMISSIONS``.
+        """
+        assert self._example_code("/layouts", "post", "403") == "PERMISSION_DENIED"
         assert (
             self._example_code("/layouts/{layout_id}", "put", "403")
-            == "INSUFFICIENT_PERMISSIONS"
+            == "PERMISSION_DENIED"
         )
         assert (
             self._example_code("/layouts/{layout_id}", "delete", "403")
-            == "INSUFFICIENT_PERMISSIONS"
+            == "PERMISSION_DENIED"
         )
 
     def test_layout_detail_advertises_policy_403_and_unbound_404(self) -> None:

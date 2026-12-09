@@ -156,6 +156,12 @@ error_415 = {
 
 # Targeted 403/404 entries for operations whose refusal code is stable enough
 # that a client branches on it. The status stays 403/404; only the code differs.
+#
+# ``error_403_insufficient_permissions`` has no layout consumer after task 290
+# moved the three layout writes to ``error_403_permission_denied`` (register row
+# DP-12-C). It stays exported: ``docs/08-security/error-format.md`` documents it
+# as the vocabulary for the remaining role-prerequisite routes (``/admin``,
+# ``/users``, dashboard create, package catalog).
 
 error_403_insufficient_permissions = _error_response(
     "Forbidden - The caller's role does not satisfy the route prerequisite "

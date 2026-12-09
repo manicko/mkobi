@@ -126,8 +126,8 @@ stable per class, so a client can branch without parsing `detail`:
 
 | Code | Refusal reason | Typical producers |
 | --- | --- | --- |
-| `INSUFFICIENT_PERMISSIONS` | **Role prerequisite.** The caller's global role does not meet the minimum the route requires. Status stays `403`; the caller is authenticated but under-privileged for the operation. | `require_admin_role` (admin-only routes) and `require_editor_role` (editor+ routes), including layout `POST`/`PUT`/`DELETE` and the `/admin` and `/users` administrative surfaces. |
-| `PERMISSION_DENIED` | **Authorization policy.** A resource-level decision or business invariant refused the transition: dashboard read/write/delete access, a layout whose referencing dashboards are all unreadable, and the last-active-administrator invariant on role, active-state and deletion. | `check_dashboard_access` and its route dependencies, the layout referencing-set read, and `UserService`'s last-active-admin guard. |
+| `INSUFFICIENT_PERMISSIONS` | **Role prerequisite.** The caller's global role does not meet the minimum the route requires. Status stays `403`; the caller is authenticated but under-privileged for the operation. | `require_admin_role` (admin-only routes) and `require_editor_role` (editor+ routes), on the `/admin` and `/users` administrative surfaces, dashboard create and the package catalog. |
+| `PERMISSION_DENIED` | **Authorization policy.** A resource-level decision or business invariant refused the transition: dashboard read/write/delete access, a layout whose referencing dashboards are all unreadable, the last-active-administrator invariant on role, active-state and deletion, **and the layout write role denial**. | `check_dashboard_access` and its route dependencies, the layout referencing-set read, `UserService`'s last-active-admin guard, and `require_layout_admin_role` on layout `POST`/`PUT`/`DELETE`. |
 | `ACCESS_DENIED` | Retained in the `ErrorCode` enum for wire compatibility only. After the refusal-code normalization **no route emits it**; treat a sighting as legacy. | None. |
 
 The two live classes are deliberately not interchangeable. A role prerequisite is
@@ -135,6 +135,19 @@ fixed by the caller's account role; a policy denial is fixed by a grant or by a
 mutable resource state. The same 403 can therefore mean "you are the wrong kind
 of user" or "you cannot act on this resource", and the stable code keeps those
 apart for the client.
+
+**Layout writes are the one documented exception.** As a *role prerequisite*,
+a layout `POST`/`PUT`/`DELETE` refusal belongs in the first row; register row
+`DP-12-C` nevertheless normalises it to `PERMISSION_DENIED`, and the maintainer
+ruled the register authoritative on 2026-12-08. The route therefore resolves
+`require_layout_admin_role`, a layout-scoped guard that answers
+`403 PERMISSION_DENIED` with the existing `"Admin access required"` detail. The
+normalisation is scoped to the layout surface: the shared `require_admin_role`
+is unchanged, and every other consumer (`/admin`, `/users`, dashboard create,
+package catalog) keeps `INSUFFICIENT_PERMISSIONS`. The split is the *route
+scope*, not the reason: the code says which handler refused, and the layout
+writes are the only role checks whose register ruling moved them into the policy
+code.
 
 ## Auth Gate: 503 Without a Challenge vs 401 With One
 

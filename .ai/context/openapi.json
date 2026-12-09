@@ -13224,18 +13224,18 @@
             "content": {
               "application/problem+json": {
                 "example": {
-                  "code": "INSUFFICIENT_PERMISSIONS",
-                  "detail": "Admin access required",
+                  "code": "PERMISSION_DENIED",
+                  "detail": "You do not have access to this resource",
                   "status": 403,
-                  "title": "Insufficient permissions",
-                  "type": "https://api.mkobi.com/errors/insufficient_permissions"
+                  "title": "Permission denied",
+                  "type": "https://api.mkobi.com/errors/permission_denied"
                 },
                 "schema": {
                   "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             },
-            "description": "Forbidden - The caller's role does not satisfy the route prerequisite (INSUFFICIENT_PERMISSIONS)"
+            "description": "Forbidden - Authorization policy denied the request or an administrative invariant refused the transition (PERMISSION_DENIED)"
           },
           "409": {
             "content": {
@@ -13323,18 +13323,18 @@
             "content": {
               "application/problem+json": {
                 "example": {
-                  "code": "INSUFFICIENT_PERMISSIONS",
-                  "detail": "Admin access required",
+                  "code": "PERMISSION_DENIED",
+                  "detail": "You do not have access to this resource",
                   "status": 403,
-                  "title": "Insufficient permissions",
-                  "type": "https://api.mkobi.com/errors/insufficient_permissions"
+                  "title": "Permission denied",
+                  "type": "https://api.mkobi.com/errors/permission_denied"
                 },
                 "schema": {
                   "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             },
-            "description": "Forbidden - The caller's role does not satisfy the route prerequisite (INSUFFICIENT_PERMISSIONS)"
+            "description": "Forbidden - Authorization policy denied the request or an administrative invariant refused the transition (PERMISSION_DENIED)"
           },
           "404": {
             "content": {
@@ -13555,18 +13555,18 @@
             "content": {
               "application/problem+json": {
                 "example": {
-                  "code": "INSUFFICIENT_PERMISSIONS",
-                  "detail": "Admin access required",
+                  "code": "PERMISSION_DENIED",
+                  "detail": "You do not have access to this resource",
                   "status": 403,
-                  "title": "Insufficient permissions",
-                  "type": "https://api.mkobi.com/errors/insufficient_permissions"
+                  "title": "Permission denied",
+                  "type": "https://api.mkobi.com/errors/permission_denied"
                 },
                 "schema": {
                   "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             },
-            "description": "Forbidden - The caller's role does not satisfy the route prerequisite (INSUFFICIENT_PERMISSIONS)"
+            "description": "Forbidden - Authorization policy denied the request or an administrative invariant refused the transition (PERMISSION_DENIED)"
           },
           "404": {
             "content": {

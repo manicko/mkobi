@@ -27,7 +27,7 @@ related:
 | --- | --- | --- | --- | --- |
 | [PA-ING-05](roadmap/r-01-pa-ingestion.md#pa-ing-05) | in-progress | implementor | 1 | 266 - Inventory and repair legacy numeric-dimension data |
 | [PA-ING-06](roadmap/r-01-pa-ingestion.md#pa-ing-06) | in-progress | implementor | 4 | 280 - Align staging residence configuration and documentation |
-| [IA-01](roadmap/r-03-identity-access.md#ia-01) | in-progress | tech-lead | 3 | 289 - Classify dashboard access check faults at the API boundary |
+| [IA-01](roadmap/r-03-identity-access.md#ia-01) | in-progress | tech-lead | 1 | 296 - Type the identity layer, single-source the dashboard verdict and centralise the lock-timeout refusal |
 | [M03](roadmap/r-02-m03-release.md#m03) | blocked | maintainer | 2 | Maintainer publishes the PR workflow, runs the hosted pilot, and supplies the registry and rollback inputs |
 <!-- END:now -->
 

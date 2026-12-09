@@ -222,9 +222,26 @@ Access control is enforced on **all** dashboard-related endpoints, not just data
 | --- | --- | --- |
 | `GET /api/v1/layouts` | Any authenticated | Non-admin sees layouts reachable through its accessible dashboards; admin unrestricted |
 | `GET /api/v1/layouts/:id` | Any authenticated | Whole referencing set: unbound draft is `404` for a non-admin, referenced-but-unreadable is `403 PERMISSION_DENIED`; admin reads any |
-| `POST /api/v1/layouts` | Admin only | `require_admin_role` → `403 INSUFFICIENT_PERMISSIONS` |
-| `PUT /api/v1/layouts/:id` | Admin only | `require_admin_role` → `403 INSUFFICIENT_PERMISSIONS` |
-| `DELETE /api/v1/layouts/:id` | Admin only | `require_admin_role` → `403 INSUFFICIENT_PERMISSIONS` |
+| `POST /api/v1/layouts` | Admin only | `require_layout_admin_role` → `403 PERMISSION_DENIED` |
+| `PUT /api/v1/layouts/:id` | Admin only | `require_layout_admin_role` → `403 PERMISSION_DENIED` |
+| `DELETE /api/v1/layouts/:id` | Admin only | `require_layout_admin_role` → `403 PERMISSION_DENIED` |
+
+**The two-class split, and the layout exception.** A `403` carries one of two
+stable codes. `INSUFFICIENT_PERMISSIONS` is the *role prerequisite*: the
+caller's global role does not meet the route minimum, and the check is
+`require_admin_role` or `require_editor_role`. `PERMISSION_DENIED` is the
+*policy* denial: a resource-level decision (`check_dashboard_access`, the layout
+referencing-set read) or a business invariant (the last-active-administrator
+guard) refused the transition. The three layout writes are a role prerequisite
+that the register's row `DP-12-C` normalises to `PERMISSION_DENIED`, and the
+maintainer ruled the register authoritative on 2026-12-08; they therefore
+resolve `require_layout_admin_role`, a layout-scoped guard beside `AdminUser`
+that answers `403 PERMISSION_DENIED` with the existing `"Admin access required"`
+detail. The normalisation is scoped to this surface. `require_admin_role`'s code
+is unchanged, so every other consumer — `/admin`, `/users`, dashboard create and
+the package catalog — keeps `INSUFFICIENT_PERMISSIONS`. A caller holding only a
+dashboard-scoped admin grant is still refused on all three layout writes: the
+layout guard reads the global role, not a dashboard grant.
 
 Binding a layout to a dashboard is a dashboard write: the caller needs edit
 access to the destination (global admin for creation), and the layout itself must

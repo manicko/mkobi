@@ -7185,7 +7185,7 @@ export interface operations {
           "application/problem+json": components["schemas"]["ErrorResponse"];
         };
       };
-      /** @description Forbidden - The caller's role does not satisfy the route prerequisite (INSUFFICIENT_PERMISSIONS) */
+      /** @description Forbidden - Authorization policy denied the request or an administrative invariant refused the transition (PERMISSION_DENIED) */
       403: {
         content: {
           "application/problem+json": components["schemas"]["ErrorResponse"];
@@ -7300,7 +7300,7 @@ export interface operations {
           "application/problem+json": components["schemas"]["ErrorResponse"];
         };
       };
-      /** @description Forbidden - The caller's role does not satisfy the route prerequisite (INSUFFICIENT_PERMISSIONS) */
+      /** @description Forbidden - Authorization policy denied the request or an administrative invariant refused the transition (PERMISSION_DENIED) */
       403: {
         content: {
           "application/problem+json": components["schemas"]["ErrorResponse"];
@@ -7359,7 +7359,7 @@ export interface operations {
           "application/problem+json": components["schemas"]["ErrorResponse"];
         };
       };
-      /** @description Forbidden - The caller's role does not satisfy the route prerequisite (INSUFFICIENT_PERMISSIONS) */
+      /** @description Forbidden - Authorization policy denied the request or an administrative invariant refused the transition (PERMISSION_DENIED) */
       403: {
         content: {
           "application/problem+json": components["schemas"]["ErrorResponse"];

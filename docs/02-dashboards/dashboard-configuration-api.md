@@ -142,7 +142,7 @@ Admin only.
 
 | Status | Condition                    | Detail                              |
 | ------ | ---------------------------- | ----------------------------------- |
-| `403`  | Caller is not admin          | `Admin access required` (`INSUFFICIENT_PERMISSIONS`) |
+| `403`  | Caller is not admin          | `Admin access required` (`PERMISSION_DENIED`) |
 | `409`  | Duplicate name               | `A layout with the name '<name>' already exists` |
 | `422`  | Invalid request body         | `Request validation failed`         |
 
@@ -166,7 +166,7 @@ Admin only.
 
 | Status | Condition                    | Detail                            |
 | ------ | ---------------------------- | --------------------------------- |
-| `403`  | Caller is not admin          | `Admin access required` (`INSUFFICIENT_PERMISSIONS`) |
+| `403`  | Caller is not admin          | `Admin access required` (`PERMISSION_DENIED`) |
 | `404`  | Layout not found             | `Layout not found` (`LAYOUT_NOT_FOUND`) |
 | `409`  | Duplicate name               | `A layout with the name '<name>' already exists` |
 | `422`  | Invalid request body         | `Request validation failed`       |
@@ -189,7 +189,7 @@ Admin only.
 
 | Status | Condition                    | Detail                            |
 | ------ | ---------------------------- | --------------------------------- |
-| `403`  | Caller is not admin          | `Admin access required` (`INSUFFICIENT_PERMISSIONS`) |
+| `403`  | Caller is not admin          | `Admin access required` (`PERMISSION_DENIED`) |
 | `404`  | Layout not found             | `Layout not found` (`LAYOUT_NOT_FOUND`) |
 
 ---
@@ -197,8 +197,11 @@ Admin only.
 ## Layout Authorization and Binding
 
 The layout **write** routes (`POST`/`PUT`/`DELETE`) require the global `admin`
-role and answer `403 INSUFFICIENT_PERMISSIONS` through the single
-`require_admin_role` dependency. The layout **read** routes authorize against the
+role. Their role refusal is `403 PERMISSION_DENIED` through the layout-scoped
+`require_layout_admin_role` dependency: register row `DP-12-C` normalises the
+layout surface to the policy code, while every other `AdminUser` consumer keeps
+`INSUFFICIENT_PERMISSIONS`. The detail is unchanged — `Admin access required`.
+The layout **read** routes authorize against the
 layout's whole referencing set: a global admin reads any layout, including an
 unbound draft; a non-admin reads a layout only if at least one referencing
 dashboard is in its accessible set. A non-admin reading an unbound draft gets

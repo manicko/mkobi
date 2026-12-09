@@ -241,20 +241,23 @@ class TestRevokeMissClassification:
 
 
 class TestLayoutWriteRefusalCode:
-    """The three layout writes share one role-prerequisite code.
+    """The three layout writes carry the policy refusal, not the role prerequisite.
 
-    ``create``/``update``/``delete`` all resolve ``require_admin_role``, so a
-    non-administrator must see ``403 INSUFFICIENT_PERMISSIONS`` on every one and
-    no write may occur. The last-active-administrator business refusals are the
-    separate ``PERMISSION_DENIED`` class, pinned on both route families in
-    ``tests/test_admin_user_management.py`` and ``tests/test_users_api.py``.
+    ``create``/``update``/``delete`` resolve the layout-scoped administrator
+    guard, which answers ``403 PERMISSION_DENIED`` — the same class the
+    last-active-administrator policy denial uses — because register row
+    ``DP-12-C`` scopes that normalisation to the layout surface. Every other
+    ``AdminUser`` consumer keeps ``INSUFFICIENT_PERMISSIONS``, pinned by its own
+    suites. No write may occur on any of the three refusals.
     """
 
     @pytest.mark.parametrize("method", ["post", "put", "delete"])
-    async def test_viewer_layout_write_is_insufficient_permissions(
+    async def test_viewer_layout_write_is_permission_denied(
         self, async_client: AsyncClient, async_db_session, method: str
     ) -> None:
-        """A viewer receives INSUFFICIENT_PERMISSIONS and modifies nothing."""
+        """A viewer receives PERMISSION_DENIED and modifies nothing."""
+        from sqlalchemy import func, select
+
         from mkobi.db.models import layout as layout_model
         from mkobi.db.repositories.layout_repo import LayoutRepository
         from mkobi.db.repositories.user_repo import UserRepository
@@ -275,6 +278,9 @@ class TestLayoutWriteRefusalCode:
         assert viewer is not None and layout is not None
         original_name = layout.name
         await async_db_session.flush()
+        layout_count_before = await async_db_session.scalar(
+            select(func.count()).select_from(layout_model.Layout)
+        )
 
         await _impersonate(async_client, viewer)
 
@@ -291,13 +297,20 @@ class TestLayoutWriteRefusalCode:
             else:
                 response = await async_client.delete(f"/layouts/{layout.id}")
 
+            body = response.json()
             assert response.status_code == 403
-            assert response.json()["code"] == "INSUFFICIENT_PERMISSIONS"
+            assert body["code"] == "PERMISSION_DENIED"
+            assert body["type"].endswith("/permission_denied")
 
-            # No write occurred: the layout still exists with its original name.
+            # No write occurred: the layout still exists with its original name,
+            # and the table gained no row from the refused POST.
             refreshed = await layout_repo.get(layout.id, async_db_session)
             assert refreshed is not None
             assert refreshed.name == original_name
+            layout_count_after = await async_db_session.scalar(
+                select(func.count()).select_from(layout_model.Layout)
+            )
+            assert layout_count_after == layout_count_before
         finally:
             await async_db_session.execute(
                 delete(layout_model.Layout).where(layout_model.Layout.id == layout.id)

@@ -89,6 +89,7 @@ __all__ = [
     "is_password_change_completion_path",
     "require_admin_role",
     "require_editor_role",
+    "require_layout_admin_role",
     "require_dashboard_read_access",
     "require_dashboard_write_access",
     "require_dashboard_admin_access",
@@ -101,6 +102,7 @@ __all__ = [
     "get_dashboard_query_service",
     "CurrentUser",
     "AdminUser",
+    "LayoutAdminUser",
     "EditorUser",
     "get_accessible_dashboard_ids",
     "get_user_repository",
@@ -706,6 +708,41 @@ def require_admin_role(
     return user
 
 
+def require_layout_admin_role(
+    user: UserRead = Depends(get_current_user_dependency),
+) -> UserRead:
+    """Require the admin role for a layout write.
+
+    This is the layout-scoped twin of :func:`require_admin_role`. Register row
+    ``DP-12-C`` normalises the same-class 403 on the layout surface to
+    ``PERMISSION_DENIED``, so the three layout writes resolve this dependency
+    and answer the policy code with the existing ``"Admin access required"``
+    detail. Every other consumer of ``AdminUser`` keeps
+    ``INSUFFICIENT_PERMISSIONS``: the ruling is scoped to the layout surface,
+    not to the role-prerequisite class in general.
+
+    Args:
+        user: Current authenticated user.
+
+    Returns:
+        UserRead: User if has the admin role.
+
+    Raises:
+        AppException: ``PERMISSION_DENIED`` if the user is not an admin.
+    """
+    if not check_role(user.role, UserRole.ADMIN):
+        logger.warning(
+            "Layout admin access denied: user_id=%s, role=%s",
+            user.id,
+            user.role,
+        )
+        raise AppException(
+            code=ErrorCode.PERMISSION_DENIED,
+            detail="Admin access required",
+        )
+    return user
+
+
 def require_editor_role(
     user: UserRead = Depends(get_current_user_dependency),
 ) -> UserRead:
@@ -1129,4 +1166,7 @@ async def get_accessible_dashboard_ids(
 # Typed aliases for convenience
 CurrentUser = Annotated[UserRead, Depends(get_current_user_dependency)]
 AdminUser = Annotated[UserRead, Depends(require_admin_role)]
+# Layout writes only: keeps ``PERMISSION_DENIED`` (DP-12-C) without retyping the
+# shared guard every other consumer resolves.
+LayoutAdminUser = Annotated[UserRead, Depends(require_layout_admin_role)]
 EditorUser = Annotated[UserRead, Depends(require_editor_role)]

@@ -972,6 +972,16 @@ administrator lock is a bounded `503 SERVICE_UNAVAILABLE`. The current `/admin`
 routes and their deprecated `/users` counterparts share the same typed service
 refusal and the same wire codes.
 
+That is the two-class split the whole API uses. `INSUFFICIENT_PERMISSIONS` is a
+**role prerequisite**: the caller's global role does not meet the route minimum,
+and it is produced by `require_admin_role` / `require_editor_role`. `PERMISSION_DENIED`
+is a **policy or business denial**: a resource-level decision or an invariant
+refused the transition. Every route in this document keeps the prerequisite code
+on the role branch, because the ruling that moved the three layout writes into
+the policy code (register row `DP-12-C`) is scoped to the layout surface; see
+[Access Control](../08-security/access-control.md) for its wording. No admin
+route's code changed with that correction.
+
 ---
 
 ## Cross-References
