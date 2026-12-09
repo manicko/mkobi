@@ -149,3 +149,132 @@ flowchart LR
 
 *Legend: green = ready to dispatch · red = blocked behind a named input · amber = pending with no recorded blocker. Solid arrows are task dependencies, dashed arrows point at a milestone gate or an external input. `IA-01`, `PA-ING-05` and `PA-ING-06` are acceptance gates, not tasks; their state lives in `.ai/roadmap.yaml`.*
 
+## Ingestion queue resolution (2026-12-09)
+
+**Scope:** the reported 279/283 cycle, the uncovered joint-gate test file (`G282-01`) and task 293's stale `files:` targets, on `feat/react`. Validated at `727916f9`. No milestone state was written and no milestone is accepted here.
+
+**The defect.**
+
+- **Cycle.** `.ai/tasks/done/279-resolve-upload-residence-under-configured-root_DONE.yaml` retained `status: blocked` and `blocked_by: ['283']`, while `.ai/tasks/todo/283-move-cleanup-sweep-to-configured-residence.yaml:10` declares `depends_on: ['279']`. Read as edges, 279 waited for 283 and 283 for 279. The true work edge is `283 -> 279`: 283 consumes `resolve_user_temp_dir` and `USERS_SEGMENT` from `src/mkobi/utils/file_utils.py:18,63,93`. `279.blocked_by` is a reachability statement ("the helper has no reclaiming consumer"), not a prerequisite; plan 88 D6 keeps it deliberately: "normalising 279 or 253 ... would also erase 279's `blocked_by: ['283']`, which is still the truthful statement of the helper's reachability ... audit-trail edits the maintainer owns."
+- **G282-01.** `.ai/tasks/todo/282-validate-joint-ingestion-release.yaml:32` requires `tests/test_container_legacy_upload_residence.py`; `git log --all -- tests/test_container_legacy_upload_residence.py` is empty, so the file never existed. 282 delegates its delivery (`282:74-77`, "not a file this gate may stub") and 283 never claims it in `files:`/`tests_to_run:`. Once 279 closed, no open task owned it, so the joint gate was unsatisfiable for a reason no owner could act on.
+- **293 stale targets.** Its `files:` named 25 `todo/` task paths; 22 had moved to `done/`, so its first change bullet read files it no longer named.
+- **318 criterion 4 (first pass).** The original criterion required the module to pass "without any session-wide platformdirs mask". `tests/conftest.py:150-155` installs that mask for the whole session (`:137-140`, called unconditionally at `:214`), only 283 may replace it (`283:102`), and 318's named evidence — the `test-select` tail — is produced with the mask active. The clause was unprovable before 283 and duplicated 283's harness acceptance.
+- **282 hidden dependency.** 282's pass criterion 4 requires the 318 artifact, but `depends_on` omitted 318, so the gate could be dispatched before its own required file existed.
+
+**The resolution and its commits.**
+
+| Commit | Change | Verified |
+| --- | --- | --- |
+| `ae0b4302` | Cherry-pick of `72552df5`: plan 88 plus six attributed task-record corrections (287, 288, 289, 290, 296, 299). | `git range-diff` reports the patch identical (`1: 72552df5 = 1: ae0b4302`, exit 0); no `status:` line changed. |
+| `cbcc9574` | Cherry-pick of `3021c96b`: 279 verified and moved byte-identically to `done/`, `status: blocked` and `blocked_by: ['283']` kept under D6. | Blob `af40ae14011da81d769c39232cb32866008a5581` at `097213f5:todo/279-...`, `3021c96b^:todo/279-...`, `3021c96b:done/279-...` and `HEAD:done/279-...`; the commit's stat is a pure rename. |
+| `a62439df` | Plan 87: four `279` placement claims superseded (D6, `3021c96b`, helper `ed58b13b`, no source change); authoritative direction `283 depends_on 279`. | 5 lines, one file; no status column, roadmap table or per-row state added; no contradictory residual count. |
+| `3a211452` | New task 318 (G282-01); 293 `files:` corrected with an attributed amendment; Now block re-rendered (PA-ING-06 4 -> 5). | 293's 25 -> 22 done count verified; every replacement path exists; no criterion, `status`, `depends_on` or `blocked_by` changed. |
+| `727916f9` | 318 criterion 4 split into four provable clauses; 282 gains `318` in `depends_on` and names it in the `files` note. | Exactly two files; `3a211452` unchanged (parent chain and reflog `commit`); subject names `318`, `282` and `PA-ING-06`. |
+
+**Rework verification at `727916f9`.** Criterion 4 now reads (a) no session-wide mask added and `tests/conftest.py` untouched; (b) a per-test patch makes `platformdirs.user_cache_dir` raise and the module passes; (c) neither residence nor final path sits under the masked cache base; (d) a before/after snapshot of `platformdirs.user_cache_dir("mkobi", appauthor=False)` shows no new entry. All four are implementable with the harness as it stands: `platformdirs.user_cache_dir` is called only by the sweep (`src/mkobi/services/file_cleanup.py:77,119`) and by tests, never on the upload/worker read path, so the raising per-test patch cannot break the module; and the masked base (`TEST_RUN_ROOT/cache`) is created eagerly by `tests/conftest.py:146`, so the snapshot compares an existing directory and expects no new entry. `goals`, `changes`, `files.targets` (`test_platformdirs_user_cache_dir_is_never_called`, `test_residence_leaves_the_platformdirs_cache_base_untouched`) and `acceptance_evidence` agree with the four clauses; no part of 283's harness acceptance remains; `depends_on: []`, criteria 1/2/3/5/6 and the test-only scope are unchanged.
+
+**Edge table.** 22 open tasks. `open` = `.ai/tasks/todo/`, `closed` = `.ai/tasks/done/`, `absent` = no task file (see residuals). A DFS over the 22 files finds no cycle. `727916f9` added exactly one edge, `282 -> 318`; no other edge was added or removed.
+
+| Task | Status | `depends_on` -> target (state) |
+| --- | --- | --- |
+| 210 | blocked | 248 (closed), 234 (absent) |
+| 216 | in_progress | 214 (absent), 215 (absent) |
+| 252 | blocked | 208 (closed), 210 (open) |
+| 266 | blocked | none (external input) |
+| 280 | blocked | 279 (closed), 283 (open) |
+| 282 | blocked | 271 (closed), 278 (closed), 279 (closed), 280 (open), 281 (closed), 318 (open) |
+| 283 | blocked | 279 (closed) |
+| 286 | pending | none |
+| 287 | pending | none |
+| 288 | pending | none |
+| 289 | pending | none |
+| 290 | pending | 289 (open) |
+| 292 | pending | none |
+| 293 | pending | 295 (closed) |
+| 296 | pending | 289 (open) |
+| 298 | pending | none |
+| 299 | pending | none |
+| 309 | pending | 308 (closed) |
+| 314 | pending | 302 (closed) |
+| 315 | pending | 306 (closed) |
+| 316 | pending | 310 (closed) |
+| 318 | pending | none |
+
+```mermaid
+flowchart LR
+    T210["210 · Codex · blocked"]
+    T216["216 · Codex · in_progress"]
+    T252["252 · DeepSeek V4.1 Flash · blocked"]
+    T266["266 · Data owner · blocked"]
+    T280["280 · DeepSeek V4.1 Flash · blocked"]
+    T282["282 · DeepSeek V4.1 Flash · blocked"]
+    T283["283 · DeepSeek V4.1 Flash · blocked"]
+    T286["286 · Operator for Desktop steps, agent for CLI steps · pending"]
+    T287["287 · DeepSeek V4.1 Flash · pending"]
+    T288["288 · DeepSeek V4.1 Flash · pending"]
+    T289["289 · DeepSeek V4.1 Flash · pending"]
+    T290["290 · DeepSeek V4.1 Flash · pending"]
+    T292["292 · DeepSeek V4.1 Flash · pending"]
+    T293["293 · Tech lead · pending"]
+    T296["296 · DeepSeek V4.1 Flash · pending"]
+    T298["298 · DeepSeek V4.1 Flash · pending"]
+    T299["299 · DeepSeek V4.1 Flash · pending"]
+    T309["309 · Codex · pending"]
+    T314["314 · Codex · pending"]
+    T315["315 · Codex · pending"]
+    T316["316 · Codex · pending"]
+    T318["318 · DeepSeek V4.1 Flash · pending"]
+
+    T210 --> T252
+    T283 --> T280
+    T280 --> T282
+    T318 --> T282
+    T289 --> T290
+    T289 --> T296
+
+    GX7["plan 09 X-7 harness agreement"]
+    GSTACK["live constrained-volume stack + plan 11 measurement"]
+    GCOV["source-coverage inventory + owner decision"]
+    GX7 -.-> T283
+    GSTACK -.-> T282
+    GCOV -.-> T266
+
+    classDef task fill:#cfe8ff,stroke:#2f6f9f,color:#000
+    classDef gate fill:#fff,stroke:#2f6f9f,stroke-dasharray:4 3,color:#000
+    class T210,T216,T252,T266,T280,T282,T283,T286,T287,T288,T289,T290,T292,T293,T296,T298,T299,T309,T314,T315,T316,T318 task
+    class GX7,GSTACK,GCOV gate
+```
+
+*Legend: solid arrows run prerequisite -> dependent (the same convention as the chart above); dashed arrows point at an external input that is not a task. Edges to closed tasks are listed in the table and are not drawn, because the chart carries one node per open task. `PA-ING-06` is an acceptance gate, not a task; its state lives in `.ai/roadmap.yaml`.*
+
+**Gates.**
+
+```
+.\Makefile.ps1 roadmap-render
+  roadmap render: Now block already current
+  exit 0; `git status --porcelain` empty afterwards (no-op confirmed)
+
+.\Makefile.ps1 roadmap-check
+  verdict: 0 fail, 41 warn (exit 0)
+  exit 0
+```
+
+The 41 warns are 40 `done-status` plus 1 `tmp-retention`. The only `done-status` line this change adds is `279-..._DONE.yaml` with `status: 'blocked'` — the warn plan 88 D6 accepts ("The resulting `roadmap-check` WARN lines are accepted (exit 0)"); the pre-change baseline at `097213f5` had 39 non-`done` statuses in `done/`. The rendered Now block agrees with the queue: PA-ING-05 1 (266), PA-ING-06 5 (280, 282, 283, 293, 318), M03 2, IA-01 4. The Open tasks column counts only tasks carrying `roadmap_milestone` (12 of 22 files); the other 10 are outside the registered milestones, a pre-existing mapping property rather than a render failure.
+
+**Coverage confirmed.**
+
+- `G282-01 -> 318` and nobody else: `318:51` is the sole `files:` entry with work targets, `282:32-36` and `282:56-59` keep the artifact as a required, delegated input, and `283`'s `files:`/`tests_to_run:` never name it.
+- `293` amendment: 25 task paths named, 22 verified to be in `done/`, replaced by the live surface (`todo/{283,280,282,318}`, `plans/{86,87,88}`, `docs/ROADMAP.md`), with an attributed `amendments:` entry; no acceptance criterion, `status`, `depends_on` or `blocked_by` changed.
+- `282 -> 318` is a true work prerequisite, not a convenience edge: `282`'s pass criterion 4 requires the module `318` creates, and no earlier `depends_on` entry delivers it. `282` remains blocked only by its external inputs.
+
+**Residual dispositions.**
+
+| Residual | Disposition | Owner |
+| --- | --- | --- |
+| Closed `279` keeps `status: blocked` and `blocked_by: ['283']` | Accepted. It is the truthful reachability statement, kept by the byte-identical move rule (plan 88 D6); no open task or dispatcher reads it, and its `roadmap-check` warn is accepted. Normalisation would be an audit-trail edit. | Maintainer (plan 88 D6) |
+| `282.failure_action` still names closed `279` (`282:78`) | Stale after the close; rewrite the failure target list to the live owners. Non-blocking: `282` cannot be dispatched before its external inputs and `318`. | 293 at dispatch |
+| `293:16` still says "every owner task from 259 to 284 is still open" | Stale (22 of them are in `done/`); the `3a211452` amendment corrected only `files:`. Non-blocking: the acceptance criteria and change bullets already drive the reconciliation. | 293 at dispatch |
+| `282:32-36` files note says the module is "still absent from the tree" | True until `318` lands; refresh it when the artifact exists. | 293 at dispatch |
+| `depends_on` ids `234`, `214`, `215` have no task file | Pre-existing. The `done/` records were deleted by retention commit `28ad617c` after close; `210:15-18` and `216:26-29` record their acceptance. No action required. | Maintainer, only if the queue is normalised |
+| `ae0b4302` subject carries no task id | Inherited verbatim from `72552df5`; matches the established batch-authoring precedent (`0516eb5f`, `06b62f29`, `872e4a58`) and writes no milestone state. No action. | - |
+
