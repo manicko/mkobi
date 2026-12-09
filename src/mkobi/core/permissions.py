@@ -16,9 +16,15 @@ from dataclasses import dataclass
 from enum import StrEnum
 from uuid import UUID
 
+from sqlalchemy.exc import (
+    InterfaceError,
+    OperationalError,
+    TimeoutError as SATimeoutError,
+)
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from mkobi.models.enums import DashboardPermission, UserRole
+from mkobi.models.enums import DashboardPermission, ErrorCode, UserRole
+from mkobi.utils.exceptions import AppException
 
 logger = logging.getLogger(__name__)
 
@@ -35,6 +41,33 @@ PERMISSION_LEVELS: dict[DashboardPermission, int] = {
     DashboardPermission.EDIT: 2,
     DashboardPermission.ADMIN: 3,
 }
+
+
+# Dependency-availability failures shared by the authentication gate and the
+# dashboard access gate. Each member is a transient dependency failure, not a
+# defect in the statement or the caller:
+#   * ``OperationalError`` -- the driver could not operate the connection
+#     (connect/read/write failure, server shutdown, too many connections).
+#   * ``InterfaceError`` -- the driver/connection interface broke mid-flight
+#     (the connection was dropped or closed underneath the statement).
+#   * ``sqlalchemy.exc.TimeoutError`` -- pool checkout exhausted its timeout, so
+#     the dependency is unavailable. Aliased to ``SATimeoutError`` so it does not
+#     shadow the builtin ``TimeoutError``.
+# Statement construction and mapping defects (``StatementError``,
+# ``InvalidRequestError``) and every other ``SQLAlchemyError`` are deliberately
+# excluded: they are programming faults and must reach the central 500 handler.
+# This tuple is the only definition; ``api/deps.py`` imports it for both gates.
+DEPENDENCY_AVAILABILITY_ERRORS: tuple[type[BaseException], ...] = (
+    OperationalError,
+    InterfaceError,
+    SATimeoutError,
+)
+
+
+# The one detail the dashboard gate serves when its access read cannot reach the
+# dependency. It says which check failed, so an operator does not read a
+# dashboard ACL outage as an authentication outage.
+ACCESS_CHECK_UNAVAILABLE_DETAIL: str = "Access check is temporarily unavailable"
 
 
 # --- Effective dashboard permission ---
@@ -212,6 +245,8 @@ def check_role(user_role: UserRole, required_role: UserRole) -> bool:
         )
         return has_access
     except ValueError as e:
+        # The role comes from a typed column, so a failure here is a statement or
+        # mapping defect, not a dependency fault; denying keeps the guard total.
         logger.error("Error checking role: %s", e)
         return False
 
@@ -266,6 +301,11 @@ async def _check_access_with_session(
 
     Returns:
         True if access exists, False otherwise.
+
+    Raises:
+        AppException: ``SERVICE_UNAVAILABLE`` when the access read cannot reach
+            its dependency. Every other exception propagates unchanged so it
+            reaches the central 500 handler.
     """
     # Concrete repositories are imported here, not at module load: this module
     # holds the effective-permission vocabulary the interface layer imports, and
@@ -318,13 +358,19 @@ async def _check_access_with_session(
 
         return has_access
 
-    except Exception as e:
-        logger.warning(
-            "Dashboard access check failed: user_id=%s, dashboard_id=%s, required=%s: %s",
+    except DEPENDENCY_AVAILABILITY_ERRORS as e:
+        # A dependency outage is not a permission verdict: it is a retryable
+        # 503 with no ``Retry-After`` header, matching the authentication gate.
+        logger.error(
+            "Dashboard access check dependency unavailable: "
+            "user_id=%s, dashboard_id=%s, required=%s: %s",
             user_id,
             dashboard_id,
             required_permission,
             e,
             exc_info=True,
         )
-        return False
+        raise AppException(
+            code=ErrorCode.SERVICE_UNAVAILABLE,
+            detail=ACCESS_CHECK_UNAVAILABLE_DETAIL,
+        ) from e

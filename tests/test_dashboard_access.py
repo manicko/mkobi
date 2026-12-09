@@ -1,14 +1,21 @@
 """Tests for dashboard access cascade delete behavior and reference classification."""
 
-from uuid import uuid4
+from datetime import UTC, datetime
+from uuid import UUID, uuid4
 
-from fastapi import status
-from httpx import AsyncClient
+from fastapi import Depends, FastAPI, status
+from httpx import ASGITransport, AsyncClient
+from sqlalchemy.exc import OperationalError
 
+from mkobi.core.security import create_access_token
 from mkobi.db.repositories.access_repo import AccessRepository
 from mkobi.db.repositories.dashboard_repo import DashboardRepository
+from mkobi.db.repositories.graph_repo import GraphRepository
 from mkobi.db.repositories.user_repo import UserRepository
 from mkobi.models.enums import DashboardPermission, ErrorCode, UserRole
+from mkobi.models.user import UserRead
+
+_ACCESS_CHECK_UNAVAILABLE_DETAIL = "Access check is temporarily unavailable"
 
 
 class TestDashboardAccessCascadeDelete:
@@ -133,3 +140,174 @@ class TestAccessGrantReferenceClassification:
         )
         assert response.status_code == status.HTTP_403_FORBIDDEN
         assert response.json()["code"] != ErrorCode.USER_NOT_FOUND
+
+
+class TestDashboardAccessFaultClassification:
+    """Faults on the dashboard gate are classified at the API boundary.
+
+    A dependency outage is a retryable ``503`` problem; any other fault escapes
+    to the central ``500`` handler. A real refusal keeps its ``403``. None of the
+    fault paths runs the protected action.
+    """
+
+    def _viewer(self) -> UserRead:
+        return UserRead(
+            id=uuid4(),
+            email="dashboard-gate-fault@example.com",
+            role=UserRole.VIEWER,
+            is_active=True,
+            force_password_change=False,
+            created_at=datetime.now(UTC),
+        )
+
+    def _dependency_probe(
+        self,
+        monkeypatch,
+        error: BaseException,
+        ran: list[str],
+    ) -> AsyncClient:
+        """Build a probe app whose only route resolves the read dependency."""
+        from mkobi.api.deps import (
+            get_current_user_dependency,
+            get_db_dependency,
+            require_dashboard_read_access,
+        )
+        from mkobi.utils.exceptions import add_exception_handlers
+
+        async def _no_user_row(self, id, db):
+            return None
+
+        async def _raise_from_access_check(self, **_: object):
+            raise error
+
+        monkeypatch.setattr(UserRepository, "get", _no_user_row)
+        monkeypatch.setattr(AccessRepository, "check_access", _raise_from_access_check)
+
+        async def _lend_session():
+            yield object()
+
+        app = FastAPI()
+        add_exception_handlers(app)
+        app.dependency_overrides[get_current_user_dependency] = self._viewer
+        app.dependency_overrides[get_db_dependency] = _lend_session
+
+        @app.get("/__probe__/dashboards/{dashboard_id}")
+        async def _probe(
+            dashboard_id: UUID,
+            user: UserRead = Depends(require_dashboard_read_access),
+        ) -> dict[str, str]:
+            ran.append("endpoint")
+            return {"user_id": str(user.id)}
+
+        return AsyncClient(
+            transport=ASGITransport(app=app, raise_app_exceptions=False),
+            base_url="http://test",
+        )
+
+    async def test_dependency_outage_is_a_503_problem(self, monkeypatch) -> None:
+        """An unavailable grant read is a retryable 503, not a refusal."""
+        ran: list[str] = []
+        error = OperationalError("SELECT 1", {}, Exception("connection refused"))
+
+        async with self._dependency_probe(monkeypatch, error, ran) as client:
+            response = await client.get(f"/__probe__/dashboards/{uuid4()}")
+
+        assert response.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
+        assert response.headers["content-type"].startswith("application/problem+json")
+        assert response.headers.get("retry-after") is None
+        body = response.json()
+        assert body["code"] == ErrorCode.SERVICE_UNAVAILABLE.value
+        assert body["detail"] == _ACCESS_CHECK_UNAVAILABLE_DETAIL
+        assert ran == []
+
+    async def test_unrelated_fault_reaches_the_central_500(self, monkeypatch) -> None:
+        """A mapping or statement defect is a 500, never a denial."""
+        ran: list[str] = []
+        error = RuntimeError("row mapping defect")
+
+        async with self._dependency_probe(monkeypatch, error, ran) as client:
+            response = await client.get(f"/__probe__/dashboards/{uuid4()}")
+
+        assert response.status_code == status.HTTP_500_INTERNAL_SERVER_ERROR
+        assert response.headers["content-type"].startswith("application/problem+json")
+        body = response.json()
+        assert body["code"] == ErrorCode.INTERNAL_ERROR.value
+        assert body["detail"] == "Internal server error"
+        assert ran == []
+
+    async def _viewer_with_dashboard(self, async_db_session, async_client) -> tuple:
+        viewer = await UserRepository().create(
+            db=async_db_session,
+            email=f"fault_viewer_{uuid4().hex[:8]}@example.com",
+            password_hash="hash",
+            role=UserRole.VIEWER,
+        )
+        await async_db_session.flush()
+        dashboard = await DashboardRepository().create(
+            db=async_db_session,
+            name=f"fault-dashboard-{uuid4().hex[:8]}",
+            created_by=viewer.id,
+        )
+        await async_db_session.commit()
+
+        token = create_access_token({"user_id": str(viewer.id), "email": viewer.email})
+        async_client.headers["Authorization"] = f"Bearer {token}"
+        return viewer, dashboard
+
+    @staticmethod
+    def _raise_unavailable(self, **_: object) -> None:
+        raise OperationalError("SELECT 1", {}, Exception("connection refused"))
+
+    async def test_data_route_answers_503_not_500_on_outage(
+        self, async_client: AsyncClient, async_db_session, monkeypatch
+    ) -> None:
+        """``GET /data/aggregated`` serves the availability problem as 503."""
+        _viewer, dashboard = await self._viewer_with_dashboard(
+            async_db_session, async_client
+        )
+        monkeypatch.setattr(
+            AccessRepository, "check_access", self._raise_unavailable
+        )
+
+        response = await async_client.get(
+            "/data/aggregated", params={"dashboard_id": str(dashboard.id)}
+        )
+
+        assert response.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
+        assert response.headers["content-type"].startswith("application/problem+json")
+        body = response.json()
+        assert body["code"] == ErrorCode.SERVICE_UNAVAILABLE.value
+        assert body["detail"] == _ACCESS_CHECK_UNAVAILABLE_DETAIL
+
+    async def test_graph_route_answers_503_not_500_on_outage(
+        self, async_client: AsyncClient, async_db_session, monkeypatch
+    ) -> None:
+        """``GET /graphs/{graph_id}`` serves the availability problem as 503."""
+        from mkobi.models.graph import GraphCreate
+        from mkobi.services.graph_service import GraphService
+
+        _viewer, dashboard = await self._viewer_with_dashboard(
+            async_db_session, async_client
+        )
+        graph = await GraphService(GraphRepository()).create(
+            GraphCreate(
+                name=f"fault-graph-{uuid4().hex[:8]}",
+                type="bar",
+                dashboard_id=dashboard.id,
+                config={},
+                dimensions=["category"],
+                metrics=["revenue"],
+            ),
+            db=async_db_session,
+        )
+        monkeypatch.setattr(
+            AccessRepository, "check_access", self._raise_unavailable
+        )
+
+        response = await async_client.get(f"/graphs/{graph.id}")
+
+        assert response.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
+        assert response.headers["content-type"].startswith("application/problem+json")
+        body = response.json()
+        assert body["code"] == ErrorCode.SERVICE_UNAVAILABLE.value
+        assert body["detail"] == _ACCESS_CHECK_UNAVAILABLE_DETAIL

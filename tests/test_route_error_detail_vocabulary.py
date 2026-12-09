@@ -162,11 +162,11 @@ class TestFixedDetailAtTheBoundary:
     async def test_admin_delete_user_serves_fixed_detail(
         self, authenticated_client: AsyncClient
     ) -> None:
-        """A ValueError on admin delete yields the fixed detail, not the marker.
+        """An unexpected delete fault reaches the 500 policy, never a refusal.
 
-        ``DELETE /admin/users/{user_id}`` raises ``PERMISSION_DENIED`` (403) on
-        a residual ``ValueError``; the caller sees the fixed sentence, never the
-        value.
+        ``UserService.delete_user`` raises only typed refusals, so the route maps
+        no ``ValueError``: a ``ValueError`` from an unexpected fault is a server
+        error with the fixed sentence, and the internal value stays out of it.
         """
         from uuid import uuid4
 
@@ -186,9 +186,9 @@ class TestFixedDetailAtTheBoundary:
             app.dependency_overrides.pop(get_user_service, None)
 
         body = response.json()
-        assert response.status_code == 403
-        assert body["code"] == "PERMISSION_DENIED"
-        assert body["detail"] == "User cannot be deleted"
+        assert response.status_code == 500
+        assert body["code"] == "INTERNAL_ERROR"
+        assert body["detail"] == "Error deleting user"
         assert marker not in body["detail"]
 
 

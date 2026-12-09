@@ -273,9 +273,31 @@ The `check_dashboard_access` function is the central enforcement mechanism:
    - If the user has the `admin` role → access granted (short-circuit)
    - Otherwise, query the `dashboard_access` table for the `(user_id, dashboard_id)` pair
    - Verify the permission level meets or exceeds the required level
-3. **Failure:** Returns HTTP 403 Forbidden with the stable `PERMISSION_DENIED`
-   code. A route that instead requires a global role answers `INSUFFICIENT_PERMISSIONS`
-   — see [Stable 403 Codes by Refusal Reason](error-format.md#stable-403-codes-by-refusal-reason).
+3. **Failure:** A real refusal returns HTTP 403 Forbidden with the stable
+   `PERMISSION_DENIED` code. A route that instead requires a global role answers
+   `INSUFFICIENT_PERMISSIONS` — see
+   [Stable 403 Codes by Refusal Reason](error-format.md#stable-403-codes-by-refusal-reason).
+
+### Dashboard Gate Fault Classification
+
+The gate classifies what failed before answering, so an operational fault is
+never reported as a permission verdict:
+
+| Fault | Status | `code` | `detail` |
+| --- | --- | --- | --- |
+| Real refusal: no grant stored for the `(user_id, dashboard_id)` pair, or the stored grant is below the required level | `403 Forbidden` | `PERMISSION_DENIED` | The route's own refusal sentence, e.g. `You do not have read access to this dashboard` |
+| Dependency availability failure while re-reading the user row or the grant (`OperationalError`, `InterfaceError`, or the SQLAlchemy pool `TimeoutError`) | `503 Service Unavailable` | `SERVICE_UNAVAILABLE` | `Access check is temporarily unavailable` — no `Retry-After` header, matching the authentication gate |
+| Any other fault: statement construction, row mapping, or an unrelated programming defect | `500 Internal Server Error` | `INTERNAL_ERROR` | `Internal server error` |
+
+On a `503` and on a `500` the protected action does not run: the dependency
+raises before the endpoint body executes.
+
+The same classification applies one route further out. An administrative
+deletion is not a permission refusal merely because it failed: the
+last-active-administrator invariant answers `403 PERMISSION_DENIED`, a contended
+lock wait answers `503 SERVICE_UNAVAILABLE`, and any other failure reaches the
+`500` policy. `UserService.delete_user` raises only those typed refusals, so no
+`ValueError` is translated into a permission denial anywhere on the delete path.
 
 ---
 

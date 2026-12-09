@@ -20,11 +20,6 @@ from uuid import UUID
 
 from fastapi import Depends, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from sqlalchemy.exc import (
-    InterfaceError,
-    OperationalError,
-    TimeoutError as SATimeoutError,
-)
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from mkobi.db.repositories.ingestion_batch_repo import IngestionBatchRepository
@@ -59,6 +54,7 @@ if TYPE_CHECKING:
     from mkobi.services.user_service import UserService
 
 from mkobi.core.permissions import (
+    DEPENDENCY_AVAILABILITY_ERRORS,
     AuthenticationError,
     check_dashboard_access,
     check_role,
@@ -490,23 +486,10 @@ def is_password_change_completion_path(method: str, path: str) -> bool:
 
 
 # Availability failures the auth gate may publish as a retryable 503 instead of a
-# credential verdict. Each member is a transient dependency failure, not a defect
-# in the statement or the caller:
-#   * ``OperationalError`` -- the driver could not operate the connection
-#     (connect/read/write failure, server shutdown, too many connections).
-#   * ``InterfaceError`` -- the driver/connection interface broke mid-flight
-#     (the connection was dropped or closed underneath the statement).
-#   * ``sqlalchemy.exc.TimeoutError`` -- pool checkout exhausted its timeout, so
-#     the dependency is unavailable. Aliased to ``SATimeoutError`` so it does not
-#     shadow the builtin ``TimeoutError``.
-# Statement construction and mapping defects (``StatementError``,
-# ``InvalidRequestError``) and every other ``SQLAlchemyError`` are deliberately
-# excluded: they are programming faults and must reach the central 500 handler.
-_AUTH_GATE_AVAILABILITY_ERRORS: tuple[type[BaseException], ...] = (
-    OperationalError,
-    InterfaceError,
-    SATimeoutError,
-)
+# credential verdict. The classification is defined once, in
+# ``mkobi.core.permissions.DEPENDENCY_AVAILABILITY_ERRORS``, and shared with the
+# dashboard gate: statement construction and mapping defects are excluded there
+# and must reach the central 500 handler here too.
 
 
 async def get_current_user_dependency(
@@ -641,7 +624,7 @@ async def get_current_user_dependency(
     try:
         async with identity_session_factory() as identity_session:
             user = await auth_service.get_user_by_id(user_id, identity_session)
-    except _AUTH_GATE_AVAILABILITY_ERRORS as e:
+    except DEPENDENCY_AVAILABILITY_ERRORS as e:
         logger.error("Identity lookup dependency unavailable: %s", e)
         raise AppException(
             code=ErrorCode.SERVICE_UNAVAILABLE,

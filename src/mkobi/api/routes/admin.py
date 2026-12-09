@@ -170,15 +170,6 @@ async def delete_user_admin_endpoint(
         # SERVICE_UNAVAILABLE problem both reach the HTTP contract unchanged
         # instead of being re-wrapped as INTERNAL_ERROR.
         raise
-    except ValueError as e:
-        # A residual per-row refusal from the service must not surface as a
-        # 500. Map it to the documented 403 with a fixed detail; the internal
-        # value stays in the operator log.
-        logger.warning("User cannot be deleted: id=%s: %s", user_id, e)
-        raise AppException(
-            code=ErrorCode.PERMISSION_DENIED,
-            detail="User cannot be deleted",
-        ) from e
     except Exception as e:
         logger.error("Error deleting user: %s", e)
         raise AppException(
