@@ -361,20 +361,29 @@ host binds into the actions seam (`managedDashboardViewState.ts`):
 Saved V2 control selections are stored per actor and dashboard and keyed by the
 data generation in authenticated session storage
 (`managedDashboardState.ts`); a record from another actor or a stale epoch is
-ignored, as is the legacy fingerprint-only record. The record is written only
-when an Apply or an accepted initial restore commits, never on an edit.
+ignored, as is the legacy fingerprint-only record. The record is written by an
+Apply or an accepted initial restore, and also by a profile-year commit and the
+applied-year prune, but only while an applied audience exists (or the package
+declares no audience control), so a commit before the first Apply cannot
+overwrite a valid record with a null audience. An ordinary edit never writes it.
 
 ### Filter staging, Apply and options-first restore
 
 The V2 host keeps a **draft** and an **applied** selection per mounted actor and
 dashboard. `draft` is edited by the controls; `applied` alone feeds the scoped
 chart request builders, the saved record, the summary and the export capture, so
-an edit cannot dispatch a request structurally, rather than being guarded after
-the fact.
+a main-filter edit cannot dispatch a request structurally, rather than being
+guarded after the fact. The profile year is the single exception: a year change
+commits immediately into `applied` — built from `applied`, never from the dirty
+draft — with no Apply click and no market read, dispatching exactly one structure
+read with the last applied main filters while any dirty main-filter edit stays in
+the draft. A year commit during `restorePending` is rejected, and a `null`
+deselect is a valid commit meaning "no explicit year", which omits
+`profile_year` from the structure key.
 
 | Concern | Module | Notes |
 | --- | --- | --- |
-| Draft/applied state and promotion | `model/managedDashboardState.ts` — `useManagedV2DashboardControls` (`draft`, `applied`, `dirty`, `restorePending`, `setSelection`, `apply`, `settleRestore`, `discard`) | `apply()` and `settleRestore()` promote a draft only when the recorded option snapshot describes that exact draft and its audience and selected values are authoritatively valid. `audienceSelectionValidity` and `invalidSelectionValues` are pure; a validity check still in flight is `null`, never a rejection. |
+| Draft/applied state and promotion | `model/managedDashboardState.ts` — `useManagedV2DashboardControls` (`draft`, `applied`, `dirty`, `restorePending`, `setSelection`, `apply`, `commitProfileYear`, `settleRestore`, `discard`) | `apply()` and `settleRestore()` promote a draft only when the recorded option snapshot describes that exact draft and its audience and selected values are authoritatively valid. `audienceSelectionValidity` and `invalidSelectionValues` are pure; a validity check still in flight is `null`, never a rejection. An accepted page that reports the applied year invalid clears it in the same update as the draft prune and rewrites the record. |
 | Option store | `ui/managed/ManagedDashboardView.tsx` | One options-only read keyed by the draft option context; chart bodies pass `options: []`. Only the snapshot for the current draft context is a validity authority; an older snapshot keeps supplying values and labels. |
 | Retained charts | `ui/managed/ManagedDashboardView.tsx` (`RetainedCharts`) | Stores the exact `{request, response}` per scope under the live generation. It is written only from an accepted, fenced response and only as one coherent pair. |
 | Apply copy and outcomes | `ui/managed/managedDashboardViewState.ts` | The four pre-chart messages, the Apply refusal notices and the updating caption. |
