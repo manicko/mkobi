@@ -1,0 +1,103 @@
+id: '319'
+title: Amend the Theiss retained-grain specification and record the row-reduction rulings
+executor: DeepSeek V4.1 Flash
+verification_owner: Codex
+type: implementation
+status: pending
+validate_gate: pending
+priority: high
+depends_on: []
+source_reference: .ai/tmp/theiss-row-reduction/direction.md
+source_section: 'Findings table — TRR-3; owner rulings 1, 2, 5, 7, 8'
+source_findings: [TRR-3]
+description: >-
+  The owner ruled on 2026-12-09 that `source_channel` leaves the stored aggregate
+  grain, that G01–G04 collapse onto one stored base graph, that DEV data is reset
+  and re-imported rather than migrated, and that APPEND adds while RESET + LOAD
+  replaces. The retained-grain specification still requires the raw channel as an
+  internal ingestion identity dimension, and its load wording still reads as
+  replace-by-exact-key. Amend the specification and record the rulings before any
+  code, fixture or document depends on them. This work is outside the current
+  roadmap milestones.
+files:
+  - path: .ai/problems/01_theiss_real_data_dashboard_spec.md
+    targets:
+      - type: section
+        name: Field projection (the `tvCompanyName` row)
+      - type: section
+        name: Retained grain
+      - type: section
+        name: Aggregation and query design
+  - path: docs/00-overview/decision-register.md
+    targets:
+      - type: section
+        name: current rulings table
+changes:
+  - >-
+    Field projection: map `tvCompanyName` to the preprocessing input that derives
+    the display `channel` (its prefix before `" ("`), state that the raw channel
+    string is not stored, and keep G10's display `channel` dimension. Delete the
+    sentence that retains the raw channel for ingestion identity, and the sample
+    caveat that asks for the source identity to stay in aggregate keys.
+  - >-
+    Retained grain: state the common retained dimensions as date, audience,
+    category, advertiser, brand plus the one segment dimension of a profile chart;
+    state that `source_channel` is a preprocessing input only and is never a key,
+    an overlap check or a user filter. Replace the "intentional duplication across
+    graph IDs is acceptable" sentence with the collapsed single stored base graph
+    shared by G01–G04 and the separate G11 copy, keeping "never sum totals across
+    graph families" and the daily-base rule that arbitrary period endpoints need.
+  - >-
+    Load contract inside the retained-grain section: APPEND adds — a new key
+    inserts, an existing key merges the additive primitives; RESET + LOAD (Reset
+    data, then a fresh import) replaces; partial batches are valid and no
+    channel-completeness rule exists; corrections use RESET + LOAD; the overlap
+    notice has three levels and Level 3 is triggered only by segment-graph key
+    matches, never by the base/G11 key. Additive APPEND is the universal target
+    semantics; the merge is scoped to the managed write contract until task 321
+    resolves the generic metric state.
+  - >-
+    Decision register: add superseding rows dated 2026-12-09 for (a) removal of
+    `source_channel` from the stored grain with `channel` retained as the display
+    derivation, (b) the 4→1 BAR collapse with G11 separate and 5→1 out of scope,
+    (c) DEV reset + re-import with no legacy migration or backfill, (d) APPEND adds
+    and RESET + LOAD replaces, partial batches valid, no channel completeness,
+    (e) additive merge scoped to the managed write contract now, with the universal
+    target semantics recorded and the generic mergeable-state design owned by task
+    321, (f) the existing short-lived per-dashboard publication lock is kept and no
+    new product-level upload restriction is introduced. Each row names the
+    statement it supersedes and cites `.ai/tmp/theiss-row-reduction/direction.md`.
+acceptance_criteria:
+  - >-
+    The specification no longer requires storing `source_channel`, still derives
+    and displays `channel` on G10, and contains no statement that an exact-key
+    APPEND replaces stored values.
+  - >-
+    The specification states APPEND = addition, RESET + LOAD = replacement, partial
+    batches valid, no channel completeness, the three overlap levels, Level 3 on
+    segment-graph keys only, and that corrections use RESET + LOAD.
+  - >-
+    The specification records the 4→1 collapse (G01–G04 share one stored graph, G11
+    separate) and keeps the daily-base and no-cross-family-sum rules intact.
+  - >-
+    The decision register carries the six superseding rows with their date, the
+    statement each one supersedes, and a citation of the direction file. No row
+    asserts a milestone state or a task status.
+  - >-
+    The change is documentation only: no source, test, migration, fixture or
+    generated-artifact file is edited.
+acceptance_evidence:
+  - >-
+    Criteria 1–3: the diff of the three amended specification sections, quoted
+    around the projection row, the retained-grain rules and the load contract.
+  - 'Criterion 4: the added decision-register rows, quoted in full with their dates.'
+  - 'Criterion 5: `git show --stat` for the task commit listing exactly the two documents.'
+out_of_scope:
+  - >-
+    The operator, API, schema, enum, index, data-flow, frontend and OpenAPI surfaces
+    of the same ruling — task 334. The fixture, fingerprint and contract-test
+    updates — task 324. The package definition change itself — task 322.
+  - >-
+    The generic metric mergeability design. It is a follow-up task 321, and no
+    product-wide merge is authorised here.
+tests_to_run: []
