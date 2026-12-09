@@ -804,6 +804,7 @@ async def require_dashboard_read_access(
         dashboard_id=dashboard_id,
         required_permission=DashboardPermission.VIEW,
         db=db,
+        role=user.role,
     ):
         logger.warning(
             "Read access denied: user_id=%s, dashboard_id=%s",
@@ -848,6 +849,7 @@ async def require_dashboard_write_access(
         dashboard_id=dashboard_id,
         required_permission=DashboardPermission.EDIT,
         db=db,
+        role=user.role,
     ):
         logger.warning(
             "Write access denied: user_id=%s, dashboard_id=%s",
@@ -892,6 +894,7 @@ async def require_dashboard_admin_access(
         dashboard_id=dashboard_id,
         required_permission=DashboardPermission.ADMIN,
         db=db,
+        role=user.role,
     ):
         logger.warning(
             "Admin access denied: user_id=%s, dashboard_id=%s",

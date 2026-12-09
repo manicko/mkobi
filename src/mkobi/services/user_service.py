@@ -9,7 +9,7 @@ Implements IUserService interface for dependency injection.
 """
 
 import logging
-from typing import cast
+from typing import NoReturn, cast
 from uuid import UUID
 
 from sqlalchemy.exc import DBAPIError, IntegrityError
@@ -25,6 +25,44 @@ from mkobi.utils.exceptions import AppException
 from mkobi.utils.validators import canonical_email
 
 logger = logging.getLogger(__name__)
+
+
+LOCK_REFUSAL_DETAIL: str = (
+    "User management is temporarily unavailable. Try again shortly."
+)
+
+
+def raise_lock_timeout_refusal(
+    operation: str, user_id: UUID, cause: BaseException
+) -> NoReturn:
+    """Refuse one administrator mutation that lost the bounded lock wait.
+
+    This is the single implementation of the SQLSTATE ``55P03`` refusal: the
+    operator log names the operation and the target, and the caller-visible
+    problem is always the same ``SERVICE_UNAVAILABLE`` with one detail text, so
+    the three mutation paths cannot diverge.
+
+    The caller rolls the aborted transaction back *before* calling this: only the
+    call site knows whether earlier writes exist on the session, and a poisoned
+    session must not be handed on.
+
+    Args:
+        operation: Caller-named description of the operation, used in the log.
+        user_id: The user the refused mutation targeted.
+        cause: The driver error that carried the lock timeout.
+
+    Raises:
+        AppException: Always, with ``SERVICE_UNAVAILABLE``.
+    """
+    logger.warning(
+        "Timed out waiting for the administrator lock during %s: id=%s",
+        operation,
+        user_id,
+    )
+    raise AppException(
+        code=ErrorCode.SERVICE_UNAVAILABLE,
+        detail=LOCK_REFUSAL_DETAIL,
+    ) from cause
 
 
 async def _enforce_last_active_admin(
@@ -69,7 +107,7 @@ async def _enforce_last_active_admin(
             is rolled back before the problem is raised, releasing the lock.
     """
     await acquire_admin_population_lock(db)
-    target = cast(UserRead | None, await user_repo.get(user_id, db))
+    target = await user_repo.get(user_id, db)
     if target is None:
         return None
 
@@ -300,17 +338,7 @@ class UserService(IUserService):
                 # The aborted transaction must be rolled back before the retryable
                 # problem is raised, so the caller is not handed a poisoned session.
                 await db.rollback()
-                logger.warning(
-                    "Timed out waiting for the administrator lock during a role "
-                    "update: id=%s",
-                    user_id,
-                )
-                raise AppException(
-                    code=ErrorCode.SERVICE_UNAVAILABLE,
-                    detail=(
-                        "User management is temporarily unavailable. Try again shortly."
-                    ),
-                ) from exc
+                raise_lock_timeout_refusal("a role update", user_id, exc)
             raise
 
     async def update_user_active_status(
@@ -370,17 +398,7 @@ class UserService(IUserService):
                 # The aborted transaction must be rolled back before the retryable
                 # problem is raised, so the caller is not handed a poisoned session.
                 await db.rollback()
-                logger.warning(
-                    "Timed out waiting for the administrator lock during an "
-                    "active-status update: id=%s",
-                    user_id,
-                )
-                raise AppException(
-                    code=ErrorCode.SERVICE_UNAVAILABLE,
-                    detail=(
-                        "User management is temporarily unavailable. Try again shortly."
-                    ),
-                ) from exc
+                raise_lock_timeout_refusal("an active-status update", user_id, exc)
             raise
 
     async def delete_user(self, user_id: UUID, db: AsyncSession) -> bool:
@@ -416,16 +434,7 @@ class UserService(IUserService):
                 # The aborted transaction must be rolled back before the retryable
                 # problem is raised, so the caller is not handed a poisoned session.
                 await db.rollback()
-                logger.warning(
-                    "Timed out waiting for the administrator lock during deletion: id=%s",
-                    user_id,
-                )
-                raise AppException(
-                    code=ErrorCode.SERVICE_UNAVAILABLE,
-                    detail=(
-                        "User management is temporarily unavailable. Try again shortly."
-                    ),
-                ) from exc
+                raise_lock_timeout_refusal("deletion", user_id, exc)
             raise
 
         if result:

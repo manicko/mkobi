@@ -19,6 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from mkobi.core.permissions import (
     PERMISSION_LEVELS,
     DashboardSubject,
+    normalise_role,
     resolve_effective_permission,
 )
 from mkobi.db.models import dashboard as dashboard_model
@@ -350,7 +351,9 @@ class DashboardService(IDashboardService):
         Raises:
             PermissionDeniedException: If the dashboard exists but the user
                 does not have access to it.
+            AppException: ``VALIDATION_ERROR`` if ``user_role`` is not a role.
         """
+        role = normalise_role(user_role)
         dashboard_obj = await self.dashboard_repo.get(dashboard_id, db)
         if dashboard_obj is None:
             logger.warning("Dashboard not found: id=%s", dashboard_id)
@@ -362,7 +365,7 @@ class DashboardService(IDashboardService):
                 user_id, dashboard_id, db
             )
 
-        effective = resolve_effective_permission(user_role, stored_permission)
+        effective = resolve_effective_permission(role, stored_permission)
         if effective is None:
             logger.warning(
                 "Access denied: user_id=%s, dashboard_id=%s",
@@ -416,15 +419,19 @@ class DashboardService(IDashboardService):
 
         Returns:
             list[DashboardSummary]: List of user dashboards with permission.
+
+        Raises:
+            AppException: ``VALIDATION_ERROR`` if ``user_role`` is not a role.
         """
-        is_admin = user_role == UserRole.ADMIN
+        role = normalise_role(user_role)
+        is_admin = role is UserRole.ADMIN
 
         dashboards_with_permission = await self.dashboard_repo.get_by_user(
             user_id, db, is_admin=is_admin, limit=limit, skip=skip
         )
         result: list[DashboardSummary] = []
         for dashboard, stored_permission in dashboards_with_permission:
-            effective = resolve_effective_permission(user_role, stored_permission)
+            effective = resolve_effective_permission(role, stored_permission)
             if effective is None:
                 # The access query only returns dashboards with a stored grant
                 # for non-admins, so this is unreachable; skipping rather than

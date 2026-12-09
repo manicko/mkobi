@@ -1170,3 +1170,75 @@ class TestLastActiveAdminInvariant:
                 await _restore_admins(cleanup, parked_admin_ids)
             finally:
                 await cleanup.close()
+
+
+class TestAdministratorMutationLockRefusal:
+    """One refusal for all three administrator mutations.
+
+    The SQLSTATE ``55P03`` mapping is implemented once: every path rolls the
+    aborted transaction back, then raises the same ``SERVICE_UNAVAILABLE``
+    problem with one detail text. The refusals are compared as a set, so a
+    divergence in code, status or text fails here even if each path still
+    answers "a 503".
+    """
+
+    async def test_all_three_paths_raise_the_identical_refusal(
+        self, monkeypatch
+    ) -> None:
+        from sqlalchemy.exc import DBAPIError
+
+        class _LockTimeoutDriver(Exception):
+            """The driver error the asyncpg adapter wraps for ``55P03``."""
+
+            sqlstate = "55P03"
+
+        error = DBAPIError(
+            "SELECT pg_advisory_xact_lock(:lock_key)",
+            {"lock_key": 1},
+            _LockTimeoutDriver(),
+        )
+
+        async def _timed_out_lock(session: AsyncSession) -> None:
+            raise error
+
+        monkeypatch.setattr(
+            "mkobi.services.user_service.acquire_admin_population_lock",
+            _timed_out_lock,
+        )
+
+        events: list[str] = []
+
+        def _session() -> AsyncMock:
+            session = AsyncMock()
+            session.rollback.side_effect = lambda: events.append("rollback")
+            return session
+
+        service = UserService(AsyncMock())
+        target = uuid4()
+        paths = {
+            "role": lambda db: service.update_user_role(
+                user_id=target, role=UserRole.VIEWER, db=db
+            ),
+            "active-status": lambda db: service.update_user_active_status(
+                user_id=target, is_active=False, db=db
+            ),
+            "deletion": lambda db: service.delete_user(user_id=target, db=db),
+        }
+
+        refusals: list[tuple[object, object, str]] = []
+        for name, call in paths.items():
+            events.clear()
+            db = _session()
+            with pytest.raises(AppException) as exc_info:
+                await call(db)
+            assert events == ["rollback"], f"{name} must roll back before refusing"
+            db.rollback.assert_awaited_once()
+            exc = exc_info.value
+            assert exc.status_code == 503, name
+            refusals.append((exc.code, exc.status_code, exc.detail))
+
+        assert len(set(refusals)) == 1, refusals
+        assert refusals[0][0] is ErrorCode.SERVICE_UNAVAILABLE
+        assert refusals[0][2] == (
+            "User management is temporarily unavailable. Try again shortly."
+        )

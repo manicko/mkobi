@@ -14,7 +14,7 @@ from mkobi.core.permissions import (
     resolve_effective_permission,
 )
 from mkobi.db.session import get_db
-from mkobi.models.enums import DashboardPermission, UserRole
+from mkobi.models.enums import DashboardPermission, ErrorCode, UserRole
 
 
 class TestResolveEffectivePermission:
@@ -58,10 +58,90 @@ class TestResolveEffectivePermission:
 
     def test_string_role_and_grant_are_normalised(self):
         """A stored string label resolves to the typed member."""
-        effective = resolve_effective_permission("editor", "edit")
+        effective = resolve_effective_permission(UserRole.EDITOR, "edit")
         assert effective is not None
         assert effective.permission is DashboardPermission.EDIT
         assert effective.provenance is PermissionProvenance.DASHBOARD_GRANT
+
+
+class TestRoleBoundaryNormalisation:
+    """A role is typed before it reaches the resolver; the boundary converts once.
+
+    ``resolve_effective_permission`` and ``resolve_layout_readability`` declare
+    ``UserRole | None``, so a case-varied value cannot silently compare unequal
+    to :attr:`UserRole.ADMIN` and drop the administrator override. The two
+    callers that can still hold a string — ``normalise_role`` and the
+    ``DashboardService`` boundary that uses it — strip, lower-case and resolve it
+    once, and an unknown value fails as the classified validation refusal.
+    """
+
+    def test_case_varied_role_resolves_to_the_admin_member(self) -> None:
+        from mkobi.core.permissions import normalise_role
+
+        assert normalise_role("ADMIN") is UserRole.ADMIN
+        assert normalise_role("  Editor ") is UserRole.EDITOR
+        assert normalise_role(None) is None
+
+    def test_normalised_case_varied_role_keeps_the_admin_override(self) -> None:
+        from mkobi.core.permissions import normalise_role
+
+        effective = resolve_effective_permission(normalise_role("ADMIN"), None)
+        assert effective is not None
+        assert effective.permission is DashboardPermission.ADMIN
+        assert effective.provenance is PermissionProvenance.GLOBAL_ADMIN
+
+    def test_unknown_role_is_the_classified_validation_refusal(self) -> None:
+        from mkobi.core.permissions import normalise_role
+        from mkobi.utils.exceptions import AppException
+
+        with pytest.raises(AppException) as exc_info:
+            normalise_role("superuser")
+        assert exc_info.value.code is ErrorCode.VALIDATION_ERROR
+        assert exc_info.value.status_code == 422
+
+    async def test_service_boundary_keeps_the_override_for_a_case_varied_role(
+        self, async_db_session
+    ) -> None:
+        """A caller-supplied ``"ADMIN"`` still receives the global-admin override."""
+        from mkobi.db.repositories.access_repo import AccessRepository
+        from mkobi.db.repositories.dashboard_repo import DashboardRepository
+        from mkobi.services.dashboard_service import DashboardService
+
+        dashboard = await DashboardRepository().create(
+            db=async_db_session,
+            name=f"case-varied-role-{uuid4().hex[:8]}",
+        )
+        await async_db_session.flush()
+        service = DashboardService(DashboardRepository(), AccessRepository())
+
+        result = await service.get_dashboard(
+            dashboard.id, uuid4(), async_db_session, user_role="ADMIN"
+        )
+
+        assert result is not None
+        assert result.permission is DashboardPermission.ADMIN
+
+    async def test_service_boundary_refuses_an_unknown_role(
+        self, async_db_session
+    ) -> None:
+        """An unrecognised role is a validation refusal, not a silent denial."""
+        from mkobi.db.repositories.access_repo import AccessRepository
+        from mkobi.db.repositories.dashboard_repo import DashboardRepository
+        from mkobi.services.dashboard_service import DashboardService
+        from mkobi.utils.exceptions import AppException
+
+        dashboard = await DashboardRepository().create(
+            db=async_db_session,
+            name=f"unknown-role-{uuid4().hex[:8]}",
+        )
+        await async_db_session.flush()
+        service = DashboardService(DashboardRepository(), AccessRepository())
+
+        with pytest.raises(AppException) as exc_info:
+            await service.get_dashboard(
+                dashboard.id, uuid4(), async_db_session, user_role="superuser"
+            )
+        assert exc_info.value.code is ErrorCode.VALIDATION_ERROR
 
 
 class TestCheckRole:

@@ -220,6 +220,7 @@ async def get_aggregated_data_endpoint(
         dashboard_id=dashboard_id,
         required_permission=DashboardPermission.VIEW,
         db=db,
+        role=current_user.role,
     ):
         logger.warning(
             "Access denied to dashboard: dashboard_id=%s, user_id=%s",

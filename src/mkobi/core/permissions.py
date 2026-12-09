@@ -101,8 +101,46 @@ class DashboardSubject:
     role: UserRole
 
 
+def normalise_role(role: UserRole | str | None) -> UserRole | None:
+    """Resolve one untrusted role value to its typed member.
+
+    This is the single conversion point for a role that arrives as a plain
+    string: the value is stripped and lower-cased before the enum lookup, so a
+    case-varied ``"ADMIN"`` resolves to :attr:`UserRole.ADMIN` instead of
+    silently comparing unequal to it. Every caller downstream receives a typed
+    member and can compare with ``is``/``==`` without a normalisation step of
+    its own.
+
+    Args:
+        role: The role as a member, the stored string, or ``None`` when no role
+            was supplied.
+
+    Returns:
+        The matching :class:`UserRole` member, or ``None`` for ``None`` input.
+
+    Raises:
+        AppException: ``VALIDATION_ERROR`` when the value is not a role. An
+            unrecognised role fails loudly instead of being reported as a
+            denial, which would tell the caller to ask for a grant they cannot
+            obtain.
+    """
+    if role is None:
+        return None
+    if isinstance(role, UserRole):
+        return role
+    normalised = str(role).strip().lower()
+    try:
+        return UserRole(normalised)
+    except ValueError:
+        logger.warning("Unknown role supplied: %r", role)
+        raise AppException(
+            code=ErrorCode.VALIDATION_ERROR,
+            detail="Invalid role",
+        ) from None
+
+
 def resolve_effective_permission(
-    role: UserRole | str | None,
+    role: UserRole | None,
     stored_permission: DashboardPermission | str | None,
 ) -> EffectivePermission | None:
     """Resolve one principal's effective grant on one dashboard.
@@ -147,7 +185,7 @@ class LayoutReadability(StrEnum):
 
 
 def resolve_layout_readability(
-    role: UserRole | str | None,
+    role: UserRole | None,
     referencing_dashboard_ids: Collection[UUID],
     accessible_dashboard_ids: Collection[UUID],
 ) -> LayoutReadability:
@@ -256,6 +294,7 @@ async def check_dashboard_access(
     dashboard_id: UUID,
     db: AsyncSession,
     required_permission: DashboardPermission = DashboardPermission.VIEW,
+    role: UserRole | None = None,
 ) -> bool:
     """Check if user has access to dashboard.
 
@@ -264,6 +303,11 @@ async def check_dashboard_access(
         dashboard_id: Dashboard identifier.
         db: Async database session.
         required_permission: Required access level (view/edit/admin).
+        role: The authenticated subject's role, when the caller already holds
+            it. Supplying it makes the administrator bypass decision from the
+            request's own subject instead of re-reading the user row; omitting
+            it keeps the row read (the service path, whose guard carries the
+            actor id only).
 
     Returns:
         True if access exists, False otherwise.
@@ -281,7 +325,7 @@ async def check_dashboard_access(
         raise ValueError(f"Allowed values: {[e.value for e in DashboardPermission]}")
 
     return await _check_access_with_session(
-        user_id, dashboard_id, required_permission, db
+        user_id, dashboard_id, required_permission, db, role
     )
 
 
@@ -290,6 +334,7 @@ async def _check_access_with_session(
     dashboard_id: UUID,
     required_permission: DashboardPermission,
     db: AsyncSession,
+    role: UserRole | None = None,
 ) -> bool:
     """Internal function to check access using session.
 
@@ -298,6 +343,7 @@ async def _check_access_with_session(
         dashboard_id: Dashboard identifier.
         required_permission: Required access level.
         db: Async database session.
+        role: The authenticated subject's role, when already known.
 
     Returns:
         True if access exists, False otherwise.
@@ -314,10 +360,18 @@ async def _check_access_with_session(
     from mkobi.db.repositories.user_repo import UserRepository
 
     try:
+        if role is None:
+            # No role was supplied, so this caller (``services/data_service.py``)
+            # reaches the identity row. That read is deliberate and is kept in
+            # step with ``services/managed_dashboard_guard.py``'s per-operation
+            # freshness ruling: column queries bypass stale ORM identity-map user
+            # and ACL snapshots, so the guard re-reads authorisation instead of
+            # trusting a role captured earlier in the request.
+            user = await UserRepository().get(id=user_id, db=db)
+            role = user.role if user is not None else None
+
         # Admin bypass: admins can access any dashboard
-        user_repo = UserRepository()
-        user = await user_repo.get(id=user_id, db=db)
-        if user and user.role == UserRole.ADMIN:
+        if role is UserRole.ADMIN:
             logger.info(
                 "Dashboard access granted by admin bypass: user_id=%s, dashboard_id=%s",
                 user_id,

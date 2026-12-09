@@ -3,6 +3,7 @@
 from datetime import UTC, datetime
 from uuid import UUID, uuid4
 
+import pytest
 from fastapi import Depends, FastAPI, status
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy.exc import OperationalError
@@ -14,6 +15,7 @@ from mkobi.db.repositories.graph_repo import GraphRepository
 from mkobi.db.repositories.user_repo import UserRepository
 from mkobi.models.enums import DashboardPermission, ErrorCode, UserRole
 from mkobi.models.user import UserRead
+from mkobi.utils.exceptions import AppException
 
 _ACCESS_CHECK_UNAVAILABLE_DETAIL = "Access check is temporarily unavailable"
 
@@ -140,6 +142,79 @@ class TestAccessGrantReferenceClassification:
         )
         assert response.status_code == status.HTTP_403_FORBIDDEN
         assert response.json()["code"] != ErrorCode.USER_NOT_FOUND
+
+
+class TestDashboardVerdictFromTheSubject:
+    """The three dashboard dependencies decide from the subject, without a re-read.
+
+    A request supplies its authenticated subject's role once; the read, write and
+    admin dependencies must report the same verdict for the same subject and
+    dashboard, and none of them may re-read the identity row to recover a role
+    the subject already carries.
+    """
+
+    async def test_three_dependencies_agree_and_read_no_user_row(
+        self, async_db_session, monkeypatch
+    ) -> None:
+        from datetime import UTC, datetime
+
+        from mkobi.api.deps import (
+            require_dashboard_admin_access,
+            require_dashboard_read_access,
+            require_dashboard_write_access,
+        )
+        from mkobi.models.user import UserRead
+
+        viewer = await UserRepository().create(
+            db=async_db_session,
+            email=f"verdict_subject_{uuid4().hex[:8]}@example.com",
+            password_hash="hash",
+            role=UserRole.VIEWER,
+        )
+        await async_db_session.flush()
+        dashboard = await DashboardRepository().create(
+            db=async_db_session,
+            name=f"verdict-dashboard-{uuid4().hex[:8]}",
+            created_by=viewer.id,
+        )
+        await async_db_session.flush()
+        await AccessRepository().grant_access(
+            db=async_db_session,
+            user_id=viewer.id,
+            dashboard_id=dashboard.id,
+            permission=DashboardPermission.EDIT,
+        )
+        await async_db_session.commit()
+
+        subject = UserRead(
+            id=viewer.id,
+            email=viewer.email,
+            role=viewer.role,
+            is_active=True,
+            force_password_change=False,
+            created_at=datetime.now(UTC),
+        )
+
+        async def _refuse_to_reread(self, id, db):
+            raise AssertionError("the dashboard gate re-read the user row")
+
+        monkeypatch.setattr(UserRepository, "get", _refuse_to_reread)
+
+        assert (
+            await require_dashboard_read_access(dashboard.id, subject, async_db_session)
+            is subject
+        )
+        assert (
+            await require_dashboard_write_access(
+                dashboard.id, subject, async_db_session
+            )
+            is subject
+        )
+        with pytest.raises(AppException) as exc_info:
+            await require_dashboard_admin_access(
+                dashboard.id, subject, async_db_session
+            )
+        assert exc_info.value.code is ErrorCode.PERMISSION_DENIED
 
 
 class TestDashboardAccessFaultClassification:

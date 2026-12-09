@@ -17,9 +17,20 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from mkobi.models.enums import DashboardPermission, ProcessingStatus
 from mkobi.models.processing_logs import ProcessingLogFilter, ProcessingLogRead
 
+# Model rows named by the forward-reference parameters below. A linter cannot
+# follow a string subscript, so the four sibling-only models are noqa'd.
 if TYPE_CHECKING:
     from mkobi.config import ManagedBatchSettings
+    from mkobi.db.models.access import DashboardAccess
+    from mkobi.db.models.aggregated_data import AggregatedData
+    from mkobi.db.models.dashboard import Dashboard
+    from mkobi.db.models.filters import Filter  # noqa: F401
+    from mkobi.db.models.graphs import Graph  # noqa: F401
     from mkobi.db.models.ingestion_batch import IngestionBatch, IngestionBatchMember
+    from mkobi.db.models.layout import Layout  # noqa: F401
+    from mkobi.db.models.processing_configs import ProcessingConfig  # noqa: F401
+    from mkobi.db.models.registration_request import RegistrationRequest
+    from mkobi.db.models.user import User
     from mkobi.db.repositories.dashboard_query_repo import (
         AnnualShare,
         AnnualTotal,
@@ -38,6 +49,9 @@ if TYPE_CHECKING:
         ExecutionClaim,
         RecoveryObservation,
     )
+    from mkobi.models.user import UserRead
+
+
 
 
 class IIngestionBatchRepository(Protocol):
@@ -162,28 +176,40 @@ class IIngestionBatchRepository(Protocol):
     ) -> bool: ...
 
 
-class IRepository(abc.ABC):
-    """Base repository interface."""
+class IRepository[ModelT](abc.ABC):
+    """Base repository interface generic over the row projection it returns.
+
+    ``ModelT`` is the value each method hands back. For most repositories it is
+    the mapped ORM row; the user repository binds it to the detached ``UserRead``
+    projection its reads deliberately return instead of an identity-mapped row.
+
+    Three port shapes are modelled rather than one: this generic base, the
+    standalone ``abc.ABC`` ports whose methods name their own row type
+    (``IAccessRepository``, ``IRegistrationRequestRepository`` and
+    ``IAggregatedDataRepository``), and the structural ``Protocol`` ports. The
+    two ports that do not derive from here do not do so in the repositories
+    either, so forcing one shape would invent an inheritance that does not exist.
+    """
 
     @abc.abstractmethod
-    async def get(self, id: UUID, db: AsyncSession) -> Any | None:
+    async def get(self, id: UUID, db: AsyncSession) -> ModelT | None:
         """Get object by ID."""
         pass
 
     @abc.abstractmethod
     async def get_all(
         self, db: AsyncSession, limit: int | None = None, skip: int = 0
-    ) -> list[Any]:
+    ) -> list[ModelT]:
         """Get objects, optionally bounded (``limit``/``skip``)."""
         pass
 
     @abc.abstractmethod
-    async def create(self, db: AsyncSession, **kwargs) -> Any | None:
+    async def create(self, db: AsyncSession, **kwargs) -> ModelT | None:
         """Create new object."""
         pass
 
     @abc.abstractmethod
-    async def update(self, id: UUID, db: AsyncSession, **kwargs) -> Any | None:
+    async def update(self, id: UUID, db: AsyncSession, **kwargs) -> ModelT | None:
         """Update object."""
         pass
 
@@ -193,21 +219,29 @@ class IRepository(abc.ABC):
         pass
 
 
-class IUserRepository(IRepository):
-    """User repository interface."""
+class IUserRepository(IRepository["UserRead"]):
+    """User repository interface.
+
+    The CRUD shape hands back the detached ``UserRead`` projection, not the
+    identity-mapped row: every identity read refuses relationship loading, and
+    the credential read (``get_with_hash``) is the one method that needs the
+    mapped row and says so in its own type.
+    """
 
     @abc.abstractmethod
-    async def get_by_email(self, email: str, db: AsyncSession) -> Any | None:
+    async def get_by_email(self, email: str, db: AsyncSession) -> "UserRead | None":
         """Get user by email."""
         pass
 
     @abc.abstractmethod
-    async def get_by_email_with_hash(self, email: str, db: AsyncSession) -> Any | None:
+    async def get_by_email_with_hash(
+        self, email: str, db: AsyncSession
+    ) -> "User | None":
         """Get user by email with password hash."""
         pass
 
     @abc.abstractmethod
-    async def get_with_hash(self, id: UUID, db: AsyncSession) -> Any | None:
+    async def get_with_hash(self, id: UUID, db: AsyncSession) -> "User | None":
         """Get user by ID with password hash."""
         pass
 
@@ -223,10 +257,7 @@ class IUserRepository(IRepository):
         No row lock is taken here. Serialization of administrator-population
         transitions comes from the caller's transaction-scoped advisory lock
         (``acquire_admin_population_lock``); the caller must hold that lock
-        before calling this read. Note that ``pyproject.toml`` sets
-        ``ignore_errors = true`` for ``mkobi.interfaces.*``, so the type checker
-        does not verify this declaration; the repository-level and service-level
-        tests are the substitute evidence.
+        before calling this read.
         """
         pass
 
@@ -236,7 +267,7 @@ class IUserRepository(IRepository):
         pass
 
 
-class IDashboardRepository(IRepository):
+class IDashboardRepository(IRepository["Dashboard"]):
     """Dashboard repository interface."""
 
     @abc.abstractmethod
@@ -247,12 +278,12 @@ class IDashboardRepository(IRepository):
         is_admin: bool = False,
         limit: int | None = None,
         skip: int = 0,
-    ) -> list[tuple[Any, str | None]]:
+    ) -> list[tuple["Dashboard", str | None]]:
         """Get dashboards by user with permission, optionally bounded."""
         pass
 
     @abc.abstractmethod
-    async def get_by_name(self, name: str, db: AsyncSession) -> Any | None:
+    async def get_by_name(self, name: str, db: AsyncSession) -> "Dashboard | None":
         """Get dashboard by name."""
         pass
 
@@ -267,7 +298,7 @@ class IAccessRepository(abc.ABC):
         user_id: UUID,
         dashboard_id: UUID,
         permission: DashboardPermission = DashboardPermission.VIEW,
-    ) -> Any | None:
+    ) -> "DashboardAccess | None":
         """Grant user access to dashboard.
 
         Returns the ``DashboardAccess`` row reflecting the requested grant. A
@@ -276,10 +307,7 @@ class IAccessRepository(abc.ABC):
         the conflict is absorbed by ``ON CONFLICT DO UPDATE`` on the pair's
         primary key, so two concurrent grants of the same pair cannot fail.
         ``None`` means no row could be read back, which the caller is not
-        expected to distinguish. Note that ``pyproject.toml`` sets
-        ``ignore_errors = true`` for ``mkobi.interfaces.*``, so the type checker
-        does not verify this declaration; the repository-level tests are the
-        substitute evidence.
+        expected to distinguish.
         """
         pass
 
@@ -300,7 +328,7 @@ class IAccessRepository(abc.ABC):
     @abc.abstractmethod
     async def get_user_dashboards(
         self, user_id: UUID, db: AsyncSession, limit: int | None = None, skip: int = 0
-    ) -> list[Any]:
+    ) -> list["Dashboard"]:
         """Get dashboards available to user, optionally bounded."""
         pass
 
@@ -316,7 +344,7 @@ class IAccessRepository(abc.ABC):
         pass
 
     @abc.abstractmethod
-    async def get_all(self, db: AsyncSession) -> list[Any]:
+    async def get_all(self, db: AsyncSession) -> list["DashboardAccess"]:
         """Get all access records."""
         pass
 
@@ -327,7 +355,7 @@ class IAccessRepository(abc.ABC):
         db: AsyncSession,
         limit: int | None = None,
         skip: int = 0,
-    ) -> list[Any]:
+    ) -> list["DashboardAccess"]:
         """Get access records for a dashboard, optionally bounded."""
         pass
 
@@ -368,7 +396,9 @@ class IRegistrationRequestRepository(abc.ABC):
     """Registration request repository interface."""
 
     @abc.abstractmethod
-    async def create(self, email: str, ip: str | None, db: AsyncSession) -> Any | None:
+    async def create(
+        self, email: str, ip: str | None, db: AsyncSession
+    ) -> "RegistrationRequest | None":
         """Create new registration request.
 
         ``None`` means the email already has a request (the insert is
@@ -377,19 +407,23 @@ class IRegistrationRequestRepository(abc.ABC):
         pass
 
     @abc.abstractmethod
-    async def get_by_id(self, request_id: UUID, db: AsyncSession) -> Any | None:
+    async def get_by_id(
+        self, request_id: UUID, db: AsyncSession
+    ) -> "RegistrationRequest | None":
         """Get registration request by ID."""
         pass
 
     @abc.abstractmethod
-    async def get_by_email(self, email: str, db: AsyncSession) -> Any | None:
+    async def get_by_email(
+        self, email: str, db: AsyncSession
+    ) -> "RegistrationRequest | None":
         """Get registration request by email."""
         pass
 
     @abc.abstractmethod
     async def get_all(
         self, db: AsyncSession, limit: int | None = None, skip: int = 0
-    ) -> list[Any]:
+    ) -> list["RegistrationRequest"]:
         """Get registration requests, optionally bounded."""
         pass
 
@@ -450,7 +484,7 @@ class IAggregatedDataRepository(abc.ABC):
     @abc.abstractmethod
     async def get_by_dashboard_id(
         self, dashboard_id: UUID, db: AsyncSession
-    ) -> list[Any]:
+    ) -> list["AggregatedData"]:
         """Get aggregated data for dashboard."""
         pass
 
@@ -461,7 +495,7 @@ class IAggregatedDataRepository(abc.ABC):
         db: AsyncSession,
         dashboard_id: UUID | None = None,
         filters: dict[str, Any] | None = None,
-    ) -> list[Any]:
+    ) -> list["AggregatedData"]:
         """Get aggregated data for graph."""
         pass
 
@@ -474,7 +508,14 @@ class IAggregatedDataRepository(abc.ABC):
         dashboard_id: UUID | None = None,
         filters: dict[str, Any] | None = None,
     ) -> list[Any]:
-        """Get at most ``max_rows`` aggregated rows for graph."""
+        """Get at most ``max_rows`` aggregated rows for graph.
+
+        Deliberately left unparameterised: the one consumer
+        (``services/data_service.py::_served_row_keys``) declares a structural
+        ``list[_ServedRow]`` parameter, and ``list`` is invariant, so naming
+        ``AggregatedData`` here would force a consumer edit outside this
+        interface. The row shape is still checked structurally at that call site.
+        """
         pass
 
     @abc.abstractmethod
@@ -579,7 +620,7 @@ class IAggregatedDataRepository(abc.ABC):
         pass
 
 
-class ILayoutRepository(IRepository):
+class ILayoutRepository(IRepository["Layout"]):
     """Layout repository interface."""
 
     @abc.abstractmethod
@@ -643,7 +684,7 @@ class ILayoutRepository(IRepository):
         pass
 
 
-class IFilterRepository(IRepository):
+class IFilterRepository(IRepository["Filter"]):
     """Filter repository interface."""
 
     @abc.abstractmethod
@@ -652,7 +693,7 @@ class IFilterRepository(IRepository):
         pass
 
 
-class IGraphRepository(IRepository):
+class IGraphRepository(IRepository["Graph"]):
     """Graph repository interface."""
 
     @abc.abstractmethod
@@ -740,7 +781,7 @@ class IDashboardFilterValuesRepository(abc.ABC):
         pass
 
 
-class IProcessingConfigRepository(IRepository):
+class IProcessingConfigRepository(IRepository["ProcessingConfig"]):
     """Processing config repository interface."""
 
     # Inherits get(id, db), get_all(db), create(db, **kwargs), update(id, db, **kwargs), delete(id, db)

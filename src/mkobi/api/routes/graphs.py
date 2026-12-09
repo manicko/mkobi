@@ -102,6 +102,7 @@ async def create_graph_endpoint(
             dashboard_id=graph.dashboard_id,
             db=db,
             required_permission=DashboardPermission.ADMIN,
+            role=current_user.role,
         ):
             logger.warning(
                 "Admin access denied to create graph: user_id=%s, dashboard_id=%s",
@@ -259,6 +260,7 @@ async def get_graph_endpoint(
             dashboard_id=graph.dashboard_id,
             db=db,
             required_permission=DashboardPermission.VIEW,
+            role=current_user.role,
         ):
             logger.warning(
                 "Access denied to graph: user_id=%s, graph_id=%s, dashboard_id=%s",
@@ -348,6 +350,7 @@ async def update_graph_endpoint(
             dashboard_id=existing_graph.dashboard_id,
             db=db,
             required_permission=DashboardPermission.ADMIN,
+            role=current_user.role,
         ):
             logger.warning(
                 "Admin access denied to graph: user_id=%s, graph_id=%s, dashboard_id=%s",
@@ -443,6 +446,7 @@ async def delete_graph_endpoint(
             dashboard_id=existing_graph.dashboard_id,
             db=db,
             required_permission=DashboardPermission.ADMIN,
+            role=current_user.role,
         ):
             logger.warning(
                 "Admin access denied to graph: user_id=%s, graph_id=%s, dashboard_id=%s",

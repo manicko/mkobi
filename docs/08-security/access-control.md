@@ -281,13 +281,14 @@ admin). See [Layout Read and Bind Policy](#layout-read-and-bind-policy).
 
 ## Access Check Function
 
-`require_dashboard_admin_access` in `src/mkobi/api/deps.py` is the single shared dependency the three dashboard access-management routes resolve; it delegates to `check_dashboard_access` with `required_permission="admin"`.
+`require_dashboard_admin_access` in `src/mkobi/api/deps.py` is the single shared dependency the three dashboard access-management routes resolve; it delegates to `check_dashboard_access` with `required_permission=DashboardPermission.ADMIN`, and passes the authenticated subject's typed role so the check does not re-read the user row.
 
 The `check_dashboard_access` function is the central enforcement mechanism:
 
-1. **Input:** `user_id`, `dashboard_id`, required permission level
+1. **Input:** `user_id`, `dashboard_id`, the required `DashboardPermission` member, and optionally the caller's `UserRole`
 2. **Logic:**
-   - If the user has the `admin` role → access granted (short-circuit)
+   - The HTTP dependencies pass the authenticated subject's typed `UserRole`, so the admin bypass is decided from the request's own subject. When no role is supplied (the `services/data_service.py` path, whose guard carries only the actor id) the user row is read for it, matching `ManagedDashboardGuard`'s deliberate per-operation freshness ruling.
+   - If the role is `admin` → access granted (short-circuit)
    - Otherwise, query the `dashboard_access` table for the `(user_id, dashboard_id)` pair
    - Verify the permission level meets or exceeds the required level
 3. **Failure:** A real refusal returns HTTP 403 Forbidden with the stable

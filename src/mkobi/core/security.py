@@ -39,6 +39,10 @@ MAX_PASSWORD_LENGTH: int = 72
 BLACKLIST_PREFIX: str = "token_blacklist:"
 REFRESH_TOKEN_BLACKLIST_PREFIX: str = "refresh_token_blacklist:"
 
+# Per-user withdrawal marker. The writer and the two readers spell the key
+# through ``user_revocation_marker_key`` so the three cannot drift apart.
+USER_REVOCATION_PREFIX: str = "user_tokens_revoked:"
+
 # The claim that fixes a session family's authentication instant. It is minted
 # on every freshly issued token and carried unchanged through refresh, so the
 # user-wide withdrawal comparison and the absolute lifetime share one origin.
@@ -702,6 +706,22 @@ return 1
 """
 
 
+def user_revocation_marker_key(user_id: UUID) -> str:
+    """Return the Redis key holding one user's withdrawal marker.
+
+    The writer (``revoke_all_user_tokens``) and both readers
+    (``is_user_tokens_revoked`` and ``are_tokens_revoked``) call this builder, so
+    the key exists as one spelling instead of three f-strings.
+
+    Args:
+        user_id: The user whose marker key is wanted.
+
+    Returns:
+        str: ``USER_REVOCATION_PREFIX`` followed by the user identifier.
+    """
+    return f"{USER_REVOCATION_PREFIX}{user_id}"
+
+
 async def revoke_token(
     redis_client: aioredis.Redis, jti: str, expires_in_seconds: int
 ) -> None:
@@ -864,7 +884,7 @@ async def are_tokens_revoked(
         RevocationStoreUnavailableError: If the revocation store cannot be read.
     """
     jti_key = f"{BLACKLIST_PREFIX}{jti}" if jti else None
-    marker_key = f"user_tokens_revoked:{user_id}"
+    marker_key = user_revocation_marker_key(user_id)
     try:
         if jti_key is None:
             # No per-token check to piggyback on; one GET still beats a bare
@@ -929,7 +949,7 @@ async def revoke_all_user_tokens(
             a completed revocation, so it can report the partial state (the
             credential change committed, the revocation did not).
     """
-    key = f"user_tokens_revoked:{user_id}"
+    key = user_revocation_marker_key(user_id)
     # The marker only has to outlive the oldest still-presentable token, so the
     # longer TTL is sufficient; nothing issued after it is affected.
     ttl = max(access_ttl, refresh_ttl)
@@ -982,7 +1002,7 @@ async def is_user_tokens_revoked(
     Raises:
         RevocationStoreUnavailableError: If the revocation store cannot be read.
     """
-    key = f"user_tokens_revoked:{user_id}"
+    key = user_revocation_marker_key(user_id)
     try:
         value = await redis_client.get(key)
     except Exception as e:
