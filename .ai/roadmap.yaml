@@ -59,7 +59,7 @@ milestones:
   - id: IA-01
     track: ia
     title: Identity and access remediation
-    status: planned
+    status: in-progress
     owner: tech-lead
     plan: .ai/plans/86-identity-access-remediation-execution.md
     review_by: 2026-12-22
