@@ -1190,8 +1190,8 @@ Docker to `/app/data/tmp_uploads`). Two sweep bases derive from it, and
    configured root; every write block is re-admitted under that root's volume lock
 3. On commit, the streamed file is renamed to `<log_id><extension>` in the same
    directory and the processing job is enqueued with that admitted path
-4. Processing task enqueued; the worker reads the admitted file and deletes it
-   after processing completes (success or failure)
+4. The worker reads the admitted path and deletes the artefact after processing
+   completes (success or failure)
 5. If processing fails before the rename, the route's `finally` unlinks the
    partial it streamed; after a successful rename there is no second copy to
    remove
