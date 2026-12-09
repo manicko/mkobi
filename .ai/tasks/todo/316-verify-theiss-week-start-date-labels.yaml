@@ -77,3 +77,10 @@ prepared_evidence:
     - '.ai/tmp/validate-impl/codex-verification-prep/frontend-gates.md'
     - '.ai/tmp/validate-impl/codex-verification-prep/static-contracts.md'
     - '.ai/tmp/validate-impl/codex-verification-prep/harness.md'
+  evidence_files:
+    - '.ai/tmp/evidence-89/316-rendered.md'
+    - '.ai/tmp/evidence-89/316-weekly-960.png'
+    - '.ai/tmp/evidence-89/316-probe.html'
+    - '.ai/tmp/evidence-89/gates.log'
+    - '.ai/tmp/evidence-89/RUNTIME.md'
+    - '.ai/tasks/validation/codex-verification-prep-2026-12-09.md'

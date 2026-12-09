@@ -80,3 +80,8 @@ prepared_evidence:
   no_local_execution_reason: >-
     Hosted execution cannot be produced from this machine: the pilot is maintainer-run by design
     (task 248 ownership note) and involves remote workflow dispatch plus branch settings.
+  evidence_files:
+    - '.ai/tmp/evidence-89/RUNTIME.md'
+    - '.ai/tmp/evidence-89/gates.log'
+    - '.ai/tmp/evidence-89/backend-gates.log'
+    - '.ai/tasks/validation/codex-verification-prep-2026-12-09.md'

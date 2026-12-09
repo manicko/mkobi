@@ -64,15 +64,15 @@ prepared_evidence:
     credentials: C:\py_dev\mkobi\.ai\tmp\validate-impl\6728938-codex-queue\live.env (admin user)
   runtime_observation:
     method: POST /api/v1/dashboards/{id}/package-query with entity_scope brand mode, applied window 2024-01-01..2026-09-30
-    evidence_file: .ai/tmp/validate-impl/codex-verification-prep/head-package-query.json
+    evidence_file: .ai/tmp/evidence-89/315-structure-2025.json
     summary: >-
-      Both runs returned all 11 charts `complete` with strict coverage and zero missing-dimension
-      facts. The structure charts carried the requested year and an intersected interval: profile
-      year 2026 produced 2026-01-01..2026-09-30, year 2025 produced 2025-01-01..2025-12-31, while
-      every market chart kept the full applied interval 2024-01-01..2026-09-30 and no year. The G11
-      chart weekly-weight-scatter was `complete` in both years (5 groups at 2026, 3 at 2025; ratio
-      observed weeks 27 and 9).
-    single_sample_seconds: '2026: 4.164 s, 2025: 3.863 s (one sample per arm; not the matched campaign)'
+      Measured structure-only split: the structure request carries profile_year and returns the 7
+      structure ids only, all `complete` with strict coverage and zero missing-dimension facts, while
+      every market id keeps the full applied interval and no year. For profile_year 2025 the G11
+      chart weekly-weight-scatter is `complete` with 25 observed-week points at `all 18+`. Both-year
+      11-chart coverage is in .ai/tmp/evidence-89/309-coverage.json; the request sequence and the
+      live year switch are in .ai/tmp/evidence-89/315-scenarios.md.
+    campaign: 'Three-sample medians per scenario are in .ai/tmp/evidence-89/216-timing.json; no single-sample second is quoted here.'
   static_anchors:
     - 'managedDashboardState.ts:1314-1342 commit copies applied, never draft; :1422 dirty diff'
     - 'ManagedDashboardView.tsx:900-908 requests from applied; :1538-1543 scoped retry; :1085-1130 stale rejection'
@@ -90,3 +90,14 @@ prepared_evidence:
     - '.ai/tmp/validate-impl/codex-verification-prep/head-package-query.json'
     - '.ai/tmp/validate-impl/codex-verification-prep/harness.md'
     - '.ai/tmp/validate-impl/codex-verification-prep/head-read.ps1 (repeatable probe; caches its token)'
+  evidence_files:
+    - '.ai/tmp/evidence-89/315-scenarios.md'
+    - '.ai/tmp/evidence-89/315-structure-2025.json'
+    - '.ai/tmp/evidence-89/309-coverage.json'
+    - '.ai/tmp/evidence-89/mkobi-g11-2025.png'
+    - '.ai/tmp/evidence-89/mkobi-g11-2025.snapshot.json'
+    - '.ai/tmp/evidence-89/probe-structure.ps1'
+    - '.ai/tmp/evidence-89/extract-png-itxt.mjs'
+    - '.ai/tmp/evidence-89/gates.log'
+    - '.ai/tmp/evidence-89/RUNTIME.md'
+    - '.ai/tasks/validation/codex-verification-prep-2026-12-09.md'

@@ -105,17 +105,31 @@ prepared_evidence:
       be identical (timing within 10 %).
   coverage_observed:
     method: 'POST /api/v1/dashboards/{id}/package-query, applied window 2024-01-01..2026-09-30'
-    evidence_file: .ai/tmp/validate-impl/codex-verification-prep/head-package-query.json
+    evidence_file: .ai/tmp/evidence-89/309-coverage.json
     summary: >-
       All 11 charts returned `complete` with strict coverage and zero missing-dimension facts for
       profile years 2026 and 2025; the structure charts carried the requested year and an intersected
-      interval. This is a structural/coverage capture, not the before-and-after arm comparison.
+      interval. Both profile years are single samples (14.545 s for 2026, 8.903 s for 2025), not the
+      matched campaign; the paired arms are in 309-arms.md.
   not_yet_evidenced:
-    - The paired before/after arms. The live database already carries the task 308 index, so the baseline arm needs a target without it (drop the index, or a copy of the pre-308 revision).
-    - Row counts, storage bytes and median/range of upload and query timings per arm.
-    - Revision reads, deliberate failure and recovery, and the migration/backfill/rollback path.
-    - No independent 11-chart value oracle exists for a grain change (task 307 states this explicitly); do not present theiss_v2_value_oracle.py as the gate.
+    - >-
+      An application-level rollback to a pre-308 release needs a pre-308 image; the schema downgrade,
+      deliberate upgrade failure and out-of-band recovery are measured in .ai/tmp/evidence-89/309-arms.md.
+    - >-
+      No independent 11-chart value oracle exists for a grain change (task 307 states this explicitly);
+      do not present theiss_v2_value_oracle.py as the gate. Parity rests on identical stored rows and
+      the 104-passed query/snapshot selection in .ai/tmp/evidence-89/309-arms.md.
   reuse:
     - '.ai/tmp/validate-impl/codex-verification-prep/backend-gates.md'
     - '.ai/tmp/validate-impl/codex-verification-prep/harness.md'
     - '.ai/tmp/validate-impl/codex-verification-prep/head-package-query.json'
+  evidence_files:
+    - '.ai/tmp/evidence-89/309-arms.md'
+    - '.ai/tmp/evidence-89/309-arms.json'
+    - '.ai/tmp/evidence-89/309-coverage.json'
+    - '.ai/tmp/evidence-89/309-measure.ps1'
+    - '.ai/tmp/evidence-89/probe-all.ps1'
+    - '.ai/tmp/evidence-89/bidb-309.dump'
+    - '.ai/tmp/evidence-89/backend-gates.log'
+    - '.ai/tmp/evidence-89/RUNTIME.md'
+    - '.ai/tasks/validation/codex-verification-prep-2026-12-09.md'

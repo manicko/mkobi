@@ -114,13 +114,17 @@ prepared_evidence:
       The 35-file populated dashboard is not rebuilt either; the 7-archive fixture is the available one.
     credentials: C:\py_dev\mkobi\.ai\tmp\validate-impl\6728938-codex-queue\live.env
   timing_samples:
-    method: 'POST /api/v1/dashboards/{id}/package-query, 11 chart ids, applied window 2024-01-01..2026-09-30'
-    evidence_file: .ai/tmp/validate-impl/codex-verification-prep/head-package-query.json
-    observed: 'profile year 2026: 4.164 s / 11 charts / 168 rows; profile year 2025: 3.863 s / 11 charts / 135 rows'
+    method: 'POST /api/v1/dashboards/{id}/package-query, applied window 2024-01-01..2026-09-30, one cached token, no other lane'
+    evidence_file: .ai/tmp/evidence-89/216-timing.json
+    observed: >-
+      Matched campaign on this fixture: three samples per scenario after one discarded warm-up.
+      Medians 0.52 s (options, seven controls), 0.35 s (options, category page), 2.61 s (broad
+      market), 3.17 s (broad structure 2026), 0.61 s (narrow market 2025), 1.77 s (narrow structure
+      2025); every chart complete with strict coverage and zero missing-dimension facts. One request
+      returns all charts, so first-chart time is not claimed.
     caveat: >-
-      Single warm sample per arm at HEAD. The task requires at least three samples per reported
-      scenario with cache conditions, first chart and full dashboard time, and the 214 table is
-      historical because the runtime differs.
+      The campaign reports median and range per scenario, not a before/after pair: the pre-215 arm is
+      not runnable at HEAD, and the task 214 timings remain historical context only.
   blocking_facts_for_the_measurement_slot:
     - 'Login is limited to 5 attempts per identifier per 300 s (auth.py:98-100); a successful login consumes an attempt. Cache one token or clear login:* in the owned target before a run, and record which.'
     - 'Filter vocabulary is namespaced pkg.<dashboard_id>.<control>; the unprefixed name returns an empty list rather than an error.'
@@ -135,5 +139,16 @@ prepared_evidence:
     - '.ai/tmp/validate-impl/codex-verification-prep/harness.md'
     - '.ai/tmp/validate-impl/codex-verification-prep/head-package-query.json'
     - '.ai/tmp/validate-impl/codex-verification-prep/head-read.ps1'
+  evidence_files:
+    - '.ai/tmp/evidence-89/216-scenarios.md'
+    - '.ai/tmp/evidence-89/216-timing.json'
+    - '.ai/tmp/evidence-89/216-export-consistency.json'
+    - '.ai/tmp/evidence-89/probe-options.ps1'
+    - '.ai/tmp/evidence-89/probe-structure.ps1'
+    - '.ai/tmp/evidence-89/probe-g01.ps1'
+    - '.ai/tmp/evidence-89/timing-campaign.ps1'
+    - '.ai/tmp/evidence-89/login.ps1'
+    - '.ai/tmp/evidence-89/RUNTIME.md'
+    - '.ai/tasks/validation/codex-verification-prep-2026-12-09.md'
 
 failure_action: Return task 215 to rework with the failing scenario and evidence.
