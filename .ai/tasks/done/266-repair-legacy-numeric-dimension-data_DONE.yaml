@@ -1,18 +1,13 @@
 id: '266'
-title: Inventory and repair legacy numeric-dimension data
+title: Close the legacy numeric-dimension repair as not applicable
 roadmap_milestone: PA-ING-05
 executor: Data owner
 verification_owner: Codex
 type: operational
-status: blocked
+status: done
 validate_gate: pending
 priority: high
 depends_on: []
-blocked_by: >-
-  Source-coverage inventory and a per-dashboard owner decision between keeping the
-  existing view with append blocked and replacing it from an approved
-  authoritative export. APPEND stays held for each affected dashboard until
-  its rebuild succeeds.
 source_reference: .ai/plans/postaudit/ingestion-artifacts/05-data-pipeline-remediation-plan.md
 source_section: Step 5 — DP-205 dimension identity, open decisions (block B06, .ai/plans/86-ingestion-artifacts-execution-plan.md)
 source_findings: [DP-205, D2-05]
@@ -76,3 +71,26 @@ ownership: >-
   The data owner runs the inventory under P11-sub-v2 and approves the
   disposition and rebuild inputs for each affected dashboard. Use the
   shared renderer delivered by task 265 for the inventory and rebuild.
+amendments:
+  - date: '2026-12-09'
+    attributed: >-
+      Maintainer ruling: the product is in development; there are no legacy or
+      production dashboards whose historical data must be preserved or migrated;
+      development dashboards are disposable and recreated from scratch; APPEND
+      behaviour is out of scope. The task is cancelled as not applicable.
+    disposition: cancelled
+    evidence: >-
+      DP-205 was never observed on stored data. .ai/audit/05-data-pipeline/findings.md
+      states that no stored result was observed to be wrong and that the repro was a
+      function-level call on crafted values; .ai/audit/99-validation/05-data-pipeline-validated-findings.md
+      records that no database was reached and that the second-row outcome is a proof
+      from the identity rule, not an observed insert. The shipped renderer makes the
+      legacy split structurally impossible on a newly created dashboard and rejects a
+      mixed-spelling batch, so no legacy population exists to repair. The supported
+      disposition for a pre-consolidation volume is reset, not migration
+      (docs/09-database/schema-processing.md).
+    supersedes: >-
+      The original blocked_by (source-coverage inventory and a per-dashboard owner
+      decision) is dissolved: there is no legacy population to inventory or decide
+      about. The original acceptance criteria stay recorded above as history and are
+      not met or relaxed by this cancellation.

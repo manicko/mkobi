@@ -15,10 +15,11 @@ description: >-
   The execution plan's acceptance record marks B01-B15 (helper half) and B17 as
   accepted with landing commits, yet every owner task from 259 to 284 is still
   open in .ai/tasks/todo/ and no task records the revision that closed it. The
-  queue therefore claims work is pending that already shipped, and the two
-  genuinely blocked gates (B15b, B16, B18 and the operational 266) cannot be told
-  apart from it. Reconcile the queue with the record without implementing or
-  re-scoping any of that work.
+  queue therefore claims work is pending that already shipped, and the
+  genuinely blocked gates (B15b, B16, B18) cannot be told apart from it.
+  Task 266 was cancelled on 2026-12-09 as not applicable and is not a blocked
+  gate. Reconcile the queue with the record without implementing or re-scoping
+  any of that work.
 goals:
   - Every block the plan records as accepted has its owner task closed with the landing revision, or is explicitly re-opened with the missing work named
   - The genuinely blocked tasks keep only unsatisfied prerequisites
@@ -71,11 +72,11 @@ changes:
     task explicitly and name the missing work in its description or blocked_by
     instead of closing it, so no accepted-but-incomplete block disappears.
   - >-
-    Keep B15b (283), B16 (280), B18 (282) and the operational 266 open, with only
-    unsatisfied prerequisites named. 283's remaining blocker is plan 09 harness
-    ownership; 282's remaining blockers are the live constrained-volume stack and
-    the plan 11 measurement evidence that is no longer in-tree; 266's is its
-    owner decision.
+    Keep B15b (283), B16 (280) and B18 (282) open, with only unsatisfied
+    prerequisites named. 283's remaining blocker is plan 09 harness ownership;
+    282's remaining blockers are the live constrained-volume stack and the plan 11
+    measurement evidence that is no longer in-tree. Task 266 is cancelled as not
+    applicable; do not reopen it.
   - >-
     Reconcile the plan's task index with the queue in the same commit, and
     regenerate the roadmap Now block with the documented render target when task
@@ -115,7 +116,8 @@ out_of_scope:
     and task 282's blocked_by, rewritten by task 295; this task verifies both and
     does not edit them concurrently.
   - >-
-    Task 280 and 266 disposition decisions beyond their queue state.
+    Task 280's disposition decision beyond its queue state; 266 is already
+    cancelled by the 2026-12-09 maintainer ruling.
 ownership: >-
   State reconciliation only. This task runs after 295 so it reviews a settled 282.
   Do not close a task whose acceptance evidence is absent, and do not convert an
@@ -149,20 +151,21 @@ amendments:
       none of which exists any more: 283 and 280 were moved to .ai/tasks/done/ by
       this batch and 318 was already there. Those three entries are replaced by the
       records the reconciliation now reads — done/279-..., done/283-..., done/280-...
-      and done/318-... — and the list gains todo/266-..., plan 90 and the decision
-      register row that records X-7 (docs/00-overview/decision-register.md:152).
-      todo/282-... stays: it is still the open joint gate. The entries for plans 86,
-      87, 88 and the generated Now block are unchanged.
+      and done/318-... — and the list gains done/266-... (cancelled 2026-12-09),
+      plan 90 and the decision register row that records X-7
+      (docs/00-overview/decision-register.md:152). todo/282-... stays: it is still
+      the open joint gate. The entries for plans 86, 87, 88 and the generated Now
+      block are unchanged.
     scope_correction: >-
       The third entry under changes: above is superseded. Tasks 283 and 280 are
       closed by the 283/280 batch and must not be reopened, re-scoped or re-verified
       by this task; their landed evidence is the batch's record. X-7 is discharged
       and registered in the decision register, so it is no longer anyone's blocker
-      and must not be named as one. The remaining open ingestion items are 282
+      and must not be named as one. The remaining open ingestion item is 282
       (blocked: the plan 11 measurement evidence plus a startable production-shape
-      stack) and 266 (blocked: the per-dashboard owner decision). The pool of
-      pending verification tasks (210, 216, 309, 314, 315, 316) is outside this
-      task's subject and is not reconciled here.
+      stack). Task 266 was cancelled on 2026-12-09 as not applicable and is not a
+      blocked gate. The pool of pending verification tasks (210, 216, 309, 314, 315,
+      316) is outside this task's subject and is not reconciled here.
     owned_defect: >-
       Verification, not work. The .ai/tasks/done/279-resolve-upload-residence-under-
       configured-root_DONE.yaml contradiction — status: blocked together with
@@ -176,3 +179,14 @@ amendments:
     unchanged: >-
       acceptance criteria, tests_to_run (.\Makefile.ps1 roadmap-check), status,
       depends_on and priority are unchanged.
+  - date: '2026-12-09'
+    attributed: >-
+      Maintainer ruling that task 266 is cancelled as not applicable, and the
+      reconciliation of task 265's status with the B06 acceptance record.
+    changes: >-
+      Task 265 now records status: done with its landing and acceptance evidence.
+      Task 266 moved to .ai/tasks/done/ as a cancellation under the 291 precedent
+      and is no longer one of the blocked gates this task must preserve. Plan 86
+      and plan 87 rows and the plan 05 Step 5 note were updated in the same pass.
+      The remaining queue reconciliation is unchanged; no acceptance criterion is
+      relaxed.

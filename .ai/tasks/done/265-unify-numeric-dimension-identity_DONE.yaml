@@ -4,7 +4,7 @@ roadmap_milestone: PA-ING-05
 executor: DeepSeek V4.1 Flash
 verification_owner: Codex
 type: implementation
-status: pending
+status: done
 validate_gate: pending
 priority: high
 depends_on: ['262']
@@ -100,3 +100,24 @@ tests_to_run:
 ownership: >-
   Owns the renderer and the read predicate. The legacy repair inventory and
   per-dashboard decision are task 266; do not edit persisted data here.
+amendments:
+  - date: '2026-12-09'
+    attributed: >-
+      Maintainer reconciliation after verifying the shipped implementation and the
+      B06 acceptance record. The file already sat in done/ while its status field
+      still said pending; the status is corrected, no requirement changes.
+    evidence: >-
+      Renderer in tree: src/mkobi/utils/dimension_identity.py::render_dimension_scalar
+      and INTEGER_EXACT_LIMIT (2**53), wired through
+      data/storage/manager.py::_canonicalize_dim_scalar and
+      db/repositories/aggregated_data_repo.py::_render_filter_value. Landed as
+      a9001d34 + 184d5274 in this worktree; plan 86's B06 acceptance row cites the
+      rebased equivalents 0ebc8cab + dce28dc4; the ingestion validation ledger
+      records 4257ab2c. Behaviour is pinned by tests/test_storage_manager.py
+      (renderer matrix, precision boundaries, both write modes, read-back,
+      in-batch collision, rebuild equivalence), with test-data-worker and
+      test-repositories coverage on the adjacent paths.
+    validate_gate_note: >-
+      validate_gate is a legacy field outside the task template; it is left as
+      recorded. The B06 acceptance record and the validation ledger are the
+      authoritative verification; the wider queue reconciliation stays with 293.

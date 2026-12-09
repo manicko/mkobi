@@ -31,7 +31,7 @@ are used verbatim by every task's `roadmap_milestone` field.
 | PA-ING-05 | Graph preflight | DP-202 | Declared dimensions/metrics must exist post-transform before either write table is cleared | B03 |
 | PA-ING-05 | Publication consistency | DP-206, DP-207 | One bounded vocabulary rebuild, cleared unconditionally, in both write modes | B04 |
 | PA-ING-05 | Append contract | DP-212 | APPEND refuses an incompatible stored measure-key set before mutation | B05 |
-| PA-ING-05 | Dimension identity | DP-205 | Writer and reader share one numeric renderer; legacy data repaired operationally | B06 |
+| PA-ING-05 | Dimension identity | DP-205 | Writer and reader share one numeric renderer; no legacy repair is required because no legacy data exists | B06 |
 | PA-ING-05 | Legacy delivery | DP-201 (and ART-202, TOPO-203) | Deterministic legacy identity, inspected definite-vs-ambiguous refusal, conditional claim, cohort-gated settlement of missing and terminal jobs | B07 |
 | PA-ING-05 | Operator docs | DP-210, DP-211, VAL-05-008 | Inert keys, `expr`, and the miscounted field list corrected; examples validated | B08 |
 | PA-ING-06 | Capacity contract | ART-204 (contract half) | `UPLOAD_STORAGE_UNAVAILABLE` published across every tier | B09 |
@@ -389,7 +389,7 @@ permissive append.
 | --- | --- |
 | Goal | One renderer so equal finite numeric identities upsert once and filters still match |
 | Milestone | PA-ING-05 |
-| Tasks | 265, 266 (operational) |
+| Tasks | 265; 266 cancelled as not applicable |
 | Depends on | B03 |
 | Risk | H |
 
@@ -401,11 +401,11 @@ permissive append.
 `db/repositories/aggregated_data_repo.py::_graph_filter_conditions` renders filter values with the same function **before** the null arm,
 for scalar and list branches (all three read entry points funnel through it). Keep `services/aggregation_service.py::_coerce_dim_value`
 native with a docstring pointing at the rule; update the module, `_canonicalize_dims` and D-05-E provenance text, the filter DTO docstring
-in `models/data.py`, and the processing-api dimension-identity/migration text. Production enablement for existing dashboards is gated on
-task 266's inventory: land the code, hold APPEND for affected dashboards, and rebuild each recoverable dashboard from complete
-authoritative inputs before enabling the new writer for it.
+in `models/data.py`, and the processing-api dimension-identity/migration text. **2026-12-09 maintainer ruling — task 266 cancelled as
+not applicable.** The product has no legacy or production dashboards, so the legacy-repair gate is void: the shipped renderer is the
+whole requirement and applies to every newly created dashboard. APPEND behaviour for future dashboard updates is out of scope.
 
-**Dependencies.** B03 (identity is observed through aggregation). Task 266 inventory precedes enablement (not the code merge). Consultation
+**Dependencies.** B03 (identity is observed through aggregation). Task 266's inventory gate is cancelled as not applicable (2026-12-09). Consultation
 only with plan 11 `PERF-203` and plan 14 (`X-5`). No DDL.
 
 **Required tests.** `test_int_and_float_dimension_values_share_one_identity`; precision boundaries (`2**53`, `2**53+1`, `2**53+2`,
@@ -421,10 +421,11 @@ prose; a transactional mixed-spelling rebuild fixture compared to a clean full u
 match a clean full upload; filters on the new identities return the same rows the writer produced; scalar `None` uses only the null arm;
 literal numeric strings stay literal.
 
-**Rollback / containment.** The stored JSON text loses the original type, so a revert does not restore prior identities. Gate the writer
-change on the repair inventory (task 266) and hold APPEND for affected dashboards until each rebuild succeeds.
+**Rollback / containment.** The stored JSON text loses the original type, so a revert does not restore prior identities. No inventory or
+APPEND hold applies: no legacy rows exist in a supported deployment, and a pre-consolidation volume is reset rather than migrated
+(`docs/09-database/schema-processing.md`).
 
-**Executing agent.** implementor (265); data/operations owner (266).
+**Executing agent.** implementor (265). Task 266 is cancelled as not applicable.
 
 ### B07 — Legacy upload delivery lifecycle
 
@@ -885,7 +886,7 @@ disposable stack.
 
 ```
 B01 ──┬─> B03 ──┬─> B04 ──> B05
-      │         ├─> B06 ──> (266 operational repair)
+      │         ├─> B06 ──> (266 cancelled: not applicable)
       │         └─> B02 (independent, may land any time)
       └─> B07 (267→268→269→270→271→284) ──> B15 ──> B15b ──> B16
 B08 (independent)
@@ -906,7 +907,7 @@ Merge discipline: land generated-contract changes (B09) alone; land `tests/conft
 
 | Item | Blocks | Owner | Unblock condition |
 | --- | --- | --- | --- |
-| Legacy numeric-dimension repair for dashboards without recoverable sources | 266 → realises B06 | Data owner | Source coverage inventory; per-dashboard decision between keeping the existing view with append blocked and replacing from an approved export |
+| Legacy numeric-dimension repair (cancelled 2026-12-09) | — | — | Not applicable: no legacy or production dashboards exist, and DP-205 was never observed on stored data |
 | `OPS-017` multipart spool | B18 | Plan 10 | Spool provisioned and bounded; readiness proven |
 | Capacity measurements and reserve derivation | B18, B10 value | Plan 11 | `PERF-208`/`PERF-209` evidence published |
 | `PERF-205` sweep offload | B15b | Plan 11 | Offload landed so `file_cleanup.py` can be edited once |
@@ -953,7 +954,7 @@ Merge discipline: land generated-contract changes (B09) alone; land `tests/conft
 | B16 | **Blocked** | Task 280; depends on B15b. Stale platformdirs/residence config/docs remain until it lands. |
 | B17 | Accepted | `9844dab1`; capacity observation (free/required/reserve/refusals) nested on the existing `/health/detailed` component; component set unchanged; capacity/lock runbooks and ownership claims corrected. |
 | B18 | **Blocked** | Task 282; needs plan 10 `OPS-017`, plan 11 `PERF-208/209` measurements + reserve, and the X-8 operations value. |
-| 266 | **Blocked (operational)** | Legacy numeric-dimension inventory/repair, data-owner decision; realises B06 for existing dashboards (APPEND held until rebuilt). |
+| 266 | **Cancelled (not applicable)** | No legacy or production dashboards exist; DP-205 was never observed on stored data, and a newly created dashboard cannot produce a split (`.ai/audit/05-data-pipeline/findings.md`; `.ai/audit/99-validation/05-data-pipeline-validated-findings.md`). |
 
 > **Amendment — `B15b` prerequisites cleared (Tech Lead, 2026-12-09; batch plan [90](./90-residence-sweep-and-config-alignment.md)).** The prerequisite list in the `B15b` row above is stale and is kept unedited for the record: `X-1` has shipped (`workers/data_worker.py` offloads `cleanup_stale_temp_files` through `asyncio.to_thread`) and `X-7` is discharged at the [`X-7` row](#external-dependencies-and-release-gates), with `tests/conftest.py` harness ownership transferred to the Tech Lead and task `283` and the compat-base redirect shape accepted under the three conditions recorded there. No block status is changed by this note; the work and its evidence live in task 283.
 
@@ -969,8 +970,8 @@ Merge discipline: land generated-contract changes (B09) alone; land `tests/conft
 | 262 | B03 | PA-ING-05 | todo |
 | 263 | B04 | PA-ING-05 | todo |
 | 264 | B05 | PA-ING-05 | todo |
-| 265 | B06 | PA-ING-05 | todo |
-| 266 | B06 | PA-ING-05 | plan (operational, owner decision) |
+| 265 | B06 | PA-ING-05 | done |
+| 266 | B06 | PA-ING-05 | cancelled |
 | 267 | B07 | PA-ING-05 | todo |
 | 268 | B07 | PA-ING-05 | todo |
 | 269 | B07 | PA-ING-05 | todo |
