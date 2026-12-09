@@ -12,13 +12,13 @@ vi.mock('../../../shared/api/axiosInstance', () => ({
   default: { get },
 }))
 
-// The hook gates on a token; supply one without touching real auth. The
-// superseded-error class is stubbed too, because `useRetainedQueryState`
-// type-checks the failure against it.
+// The hook gates on a token; supply one without touching real auth. Everything
+// else in the module (the session authority and the superseded-error class) is
+// real, because the aggregate key is now scoped by the session revision.
 const TOKEN = 'probe-token'
-vi.mock('../../../shared/auth/tokenStore', () => ({
+vi.mock('../../../shared/auth/tokenStore', async (importOriginal) => ({
+  ...await importOriginal<typeof import('../../../shared/auth/tokenStore')>(),
   useAuthToken: () => TOKEN,
-  AuthSessionSupersededError: class AuthSessionSupersededError extends Error {},
 }))
 
 import { useAggregatedData } from '../api/dashboardApi'

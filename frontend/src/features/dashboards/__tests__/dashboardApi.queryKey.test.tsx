@@ -265,14 +265,20 @@ describe('filter-values invalidation matches the registered key', () => {
     })
 
     expect(result.current).toBeDefined()
-    const entry = queryClient
+    // The registered key carries the dashboard, the filter and the session
+    // suffix; the dashboard/filter prefix still selects it, which is what the
+    // upload invalidation below relies on.
+    const entries = queryClient
       .getQueryCache()
-      .find({ queryKey: ['filterValues', 'dash-1', 'region'] })
-    expect(entry).toBeDefined()
+      .findAll({ queryKey: ['filterValues', 'dash-1', 'region'] })
+    expect(entries).toHaveLength(1)
+    const registeredKey = entries[0].queryKey
+    expect(registeredKey).toHaveLength(5)
+    expect(registeredKey.slice(0, 3)).toEqual(['filterValues', 'dash-1', 'region'])
     // The resolved option wins over the five-minute global default.
     const resolved = queryClient.defaultQueryOptions({
-      ...entry!.options,
-      queryKey: entry!.queryKey,
+      ...entries[0].options,
+      queryKey: registeredKey,
     })
     expect(resolved.staleTime).toBe(Infinity)
   })
@@ -296,8 +302,12 @@ describe('filter-values invalidation matches the registered key', () => {
     })
 
     const key = ['filterValues', 'dash-1', 'region']
-    const entry = queryClient.getQueryCache().find({ queryKey: key })
-    expect(entry).toBeDefined()
+    const entry = queryClient.getQueryCache().findAll({ queryKey: key })
+    expect(entry).toHaveLength(1)
+    // The registered key is the dashboard/filter prefix plus the session suffix,
+    // so one dashboard's options are cached once per authenticated session.
+    expect(entry[0].queryKey.slice(0, 3)).toEqual(key)
+    expect(entry[0].queryKey).toHaveLength(5)
 
     const { result } = renderHook(() => useInvalidateDashboard(), {
       wrapper: ({ children }) => (
@@ -320,7 +330,7 @@ describe('filter-values invalidation matches the registered key', () => {
       .getQueryCache()
       .findAll({ queryKey: ['filterValues', 'dash-1'] })
     expect(invalidated).toHaveLength(1)
-    expect(invalidated[0].queryKey).toEqual(key)
+    expect(invalidated[0].queryKey.slice(0, 3)).toEqual(key)
   })
 })
 
@@ -341,7 +351,21 @@ describe('my-dashboards list key', () => {
 
     await waitFor(() => expect(myDashboardsGet).toHaveBeenCalledTimes(1))
     expect(myDashboardsQueryKey).toEqual(['dashboards', 'my'])
-    expect(queryClient.getQueryCache().find({ queryKey: myDashboardsQueryKey })).toBeDefined()
+    // The prefix is the invalidation handle; the registered key appends the
+    // authenticated actor and session revision.
+    const entries = queryClient
+      .getQueryCache()
+      .findAll({ queryKey: myDashboardsQueryKey })
+    expect(entries).toHaveLength(1)
+    expect(entries[0].queryKey[0]).toBe('dashboards')
+    expect(entries[0].queryKey[1]).toBe('my')
+    expect(entries[0].queryKey).toHaveLength(4)
+
+    // A mutation's prefix invalidation still reaches the scoped entry: it is
+    // re-read because the scoped key starts with the exported prefix.
+    const callsBefore = myDashboardsGet.mock.calls.length
+    await queryClient.invalidateQueries({ queryKey: myDashboardsQueryKey })
+    expect(myDashboardsGet.mock.calls.length).toBeGreaterThan(callsBefore)
   })
 })
 
@@ -355,9 +379,10 @@ describe('dashboard detail-family invalidation', () => {
     })
     const editedFamily = ['dashboards', 'dash-1', 'actor', 1]
     const siblingDetail = ['dashboards', 'dash-2', 'actor', 1]
+    const listEntry = ['dashboards', 'my', 'actor', 1]
     queryClient.setQueryData(editedFamily, { id: 'dash-1' })
     queryClient.setQueryData(siblingDetail, { id: 'dash-2' })
-    queryClient.setQueryData(myDashboardsQueryKey, [])
+    queryClient.setQueryData(listEntry, [])
 
     const { result } = renderHook(() => useInvalidateDashboard(), {
       wrapper: ({ children }) => (
@@ -374,6 +399,6 @@ describe('dashboard detail-family invalidation', () => {
     expect(queryClient.getQueryState(editedFamily)?.isInvalidated).toBe(true)
     // ...and stops at the id: a sibling detail and the list stay valid.
     expect(queryClient.getQueryState(siblingDetail)?.isInvalidated).toBe(false)
-    expect(queryClient.getQueryState(myDashboardsQueryKey)?.isInvalidated).toBe(false)
+    expect(queryClient.getQueryState(listEntry)?.isInvalidated).toBe(false)
   })
 })

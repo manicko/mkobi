@@ -14,9 +14,9 @@ const DASHBOARDS_LOAD_FAILED_MESSAGE = 'Failed to load dashboards. Please try ag
 
 export function DashboardList() {
   const navigate = useNavigate()
-  // The list key is shared across sessions, so retention is bound to the
-  // authenticated revision: a result read under one session is never kept after
-  // the session changes.
+  // The list is cached per authenticated session (actor and revision), so a
+  // result can never be served across a session boundary; retention still binds
+  // the mount to the revision so a transition inside one mount hides it too.
   const { revision } = useAuthenticatedSessionAuthority()
   const { data, isLoading, error, dataUpdatedAt, refetch } = useMyDashboards()
   const { data: dashboards, isInitialError, isStale, staleMessage } = useRetainedQueryState(

@@ -23,6 +23,27 @@ import { registerLogoutHandler, logout as performLogout } from '../../../shared/
 import { classifyIdentityFailure, IdentityFailureKind } from '../../../shared/auth/identityFailure'
 
 /**
+ * Query-key prefixes owned by the dashboards feature, in the order they were
+ * introduced. Every one of them names protected data.
+ */
+const PROTECTED_QUERY_PREFIXES = ['dashboards', 'aggregatedData', 'filterValues'] as const
+
+/**
+ * Drop every protected dashboard and data entry, across all revisions.
+ *
+ * The purge is bound to the authenticated-session boundary only: it runs at
+ * login success and at logout, the two transitions that create or end a session
+ * revision. A token refresh keeps its revision, so it never reaches here and
+ * same-session cache reuse survives. Importing whole prefixes (rather than one
+ * revision's keys) means no revision can be left behind.
+ */
+function purgeProtectedQueries(queryClient: ReturnType<typeof useQueryClient>): void {
+  for (const prefix of PROTECTED_QUERY_PREFIXES) {
+    queryClient.removeQueries({ queryKey: [prefix] })
+  }
+}
+
+/**
  * Fetch the signed-in profile for the shared identity cache.
  *
  * With no access token, a silent refresh is attempted first so a reload with a
@@ -116,6 +137,9 @@ export function useAuth() {
           })
           if (!isAuthenticatedSessionCurrent(acceptedRevision)) throw new AuthSessionSupersededError()
           queryClient.removeQueries({ queryKey: authIdentityQueryKey(revision), exact: true })
+          // A new authenticated session must never inherit the previous
+          // session's protected dashboard or data results.
+          purgeProtectedQueries(queryClient)
         })
       } catch (error) {
         if (isAuthenticatedSessionCurrent(revision) && !(error instanceof AuthSessionSupersededError)) {
@@ -136,6 +160,8 @@ export function useAuth() {
     const { revision } = getAuthenticatedSessionAuthority()
     const completion = performLogout()
     queryClient.removeQueries({ queryKey: authIdentityQueryKey(revision), exact: true })
+    // The signed-out boundary drops every protected dashboard and data entry.
+    purgeProtectedQueries(queryClient)
     return completion
   }, [queryClient])
 

@@ -4,7 +4,7 @@ import userEvent from '@testing-library/user-event'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
 import type { ReactNode } from 'react'
-import type { DashboardSummary } from '../../../shared/types/api.types'
+import type { DashboardSummary, UserProfile } from '../../../shared/types/api.types'
 
 // A real QueryClient against a mocked transport: retention is a library
 // behaviour, so mocking the dashboard API would only verify the mock. This
@@ -81,8 +81,9 @@ vi.mock('@mui/x-data-grid', () => {
   }
 })
 
-import { myDashboardsQueryKey } from '../api/dashboardApi'
-import { beginAuthenticatedSession } from '../../../shared/auth/tokenStore'
+import { myDashboardsQueryKey, useAggregatedData, useMyDashboards } from '../api/dashboardApi'
+import { authIdentityQueryKey } from '../../../shared/auth/identity'
+import { beginAuthenticatedSession, setToken } from '../../../shared/auth/tokenStore'
 import { DashboardList } from '../ui/DashboardList'
 
 /**
@@ -137,6 +138,35 @@ function renderList(queryClient: QueryClient) {
 
 function createClient() {
   return new QueryClient({ defaultOptions: { queries: { retry: false } } })
+}
+
+const ACTOR_ONE: UserProfile = {
+  id: 'actor-one',
+  email: 'one@example.test',
+  display_name: 'Actor One',
+  role: 'viewer',
+  created_at: '',
+  force_password_change: false,
+  is_active: true,
+}
+
+const ACTOR_TWO: UserProfile = {
+  ...ACTOR_ONE,
+  id: 'actor-two',
+  email: 'two@example.test',
+  display_name: 'Actor Two',
+}
+
+/** Renders both protected reads so a session transition can be observed on both. */
+function SessionTransitionProbe() {
+  const list = useMyDashboards()
+  const aggregated = useAggregatedData('d1', { region: 'North' })
+  return (
+    <>
+      <div data-testid="list">{(list.data ?? []).map((dashboard) => dashboard.name).join(',')}</div>
+      <div data-testid="aggregate">{aggregated.data ? 'aggregate-ready' : 'aggregate-none'}</div>
+    </>
+  )
 }
 
 function refetchList(queryClient: QueryClient) {
@@ -249,6 +279,80 @@ describe('DashboardList', { timeout: SUITE_TIMEOUT_MS }, () => {
       expect(screen.getByText(FAILED_MESSAGE)).toBeInTheDocument()
     })
     expect(screen.queryByRole('link', { name: 'Alpha' })).not.toBeInTheDocument()
+  })
+
+  it('never reads the previous session list or aggregate after a session transition', async () => {
+    // Two authenticated session revisions over one mounted probe. The first
+    // session's results are cached; the second session's reads are left pending,
+    // so anything still rendered can only be the previous session's entry.
+    const queryClient = createClient()
+    const never = new Promise<never>(() => {})
+    let session2 = false
+    get.mockImplementation((url: string) => {
+      if (session2) return never
+      if (url === '/dashboards/my') return Promise.resolve({ data: DASHBOARDS })
+      return Promise.resolve({
+        data: { graphs: [], total_rows: 0, truncated: false },
+      })
+    })
+
+    act(() => {
+      beginAuthenticatedSession('token-one', (revision) => {
+        queryClient.setQueryData(authIdentityQueryKey(revision), ACTOR_ONE)
+      })
+    })
+
+    render(
+      <QueryClientProvider client={queryClient}>
+        <SessionTransitionProbe />
+      </QueryClientProvider>,
+    )
+
+    await waitFor(() => {
+      expect(screen.getByTestId('list')).toHaveTextContent('Alpha,Beta')
+      expect(screen.getByTestId('aggregate')).toHaveTextContent('aggregate-ready')
+    })
+
+    // Warm transition to a second authenticated session in the same tree.
+    session2 = true
+    act(() => {
+      beginAuthenticatedSession('token-two', (revision) => {
+        queryClient.setQueryData(authIdentityQueryKey(revision), ACTOR_TWO)
+      })
+    })
+
+    await waitFor(() => expect(get).toHaveBeenCalled())
+    expect(screen.getByTestId('list')).toBeEmptyDOMElement()
+    expect(screen.getByTestId('aggregate')).toHaveTextContent('aggregate-none')
+  })
+
+  it('reuses the same session cache across a re-render and a token refresh', async () => {
+    // A token refresh keeps the session revision, so the scoped key is unchanged
+    // and the accepted result is reused instead of re-fetched.
+    const queryClient = createClient()
+    act(() => {
+      beginAuthenticatedSession('token-one', (revision) => {
+        queryClient.setQueryData(authIdentityQueryKey(revision), ACTOR_ONE)
+      })
+    })
+    get.mockResolvedValue({ data: DASHBOARDS })
+
+    render(
+      <QueryClientProvider client={queryClient}>
+        <SessionTransitionProbe />
+      </QueryClientProvider>,
+    )
+
+    await waitFor(() => expect(screen.getByTestId('list')).toHaveTextContent('Alpha,Beta'))
+    const callsAfterFirstRender = get.mock.calls.length
+
+    // A refresh replaces the credential without changing the revision.
+    act(() => {
+      setToken('refreshed-token')
+    })
+
+    await waitFor(() => expect(screen.getByTestId('list')).toHaveTextContent('Alpha,Beta'))
+    expect(get.mock.calls.length).toBe(callsAfterFirstRender)
   })
 
   it('renders the name as a real link and follows the grid roving tab index', async () => {

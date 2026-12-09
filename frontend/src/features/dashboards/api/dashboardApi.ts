@@ -31,18 +31,49 @@ export interface DashboardDetailAuthority {
   sessionRevision: number
 }
 
+/**
+ * The authenticated-session identity every protected key carries.
+ *
+ * ``actorId`` is the cached profile's id when the identity has resolved and
+ * ``null`` before that; ``sessionRevision`` is the token store's boundary and is
+ * always present. A key that carries both cannot be served to a later session,
+ * even when the same actor signs in again.
+ */
+export interface QueryAuthority {
+  actorId: string | null
+  sessionRevision: number
+}
+
+/**
+ * Reads the authority the protected list, aggregate and option keys are scoped
+ * by. The revision comes from the token store (the single session boundary);
+ * the actor id comes from the cached identity and is ``null`` only while that
+ * identity is still resolving.
+ */
+export function useQueryAuthority(): QueryAuthority {
+  const { revision } = useAuthenticatedSessionAuthority()
+  const { user } = useAuthIdentity()
+  return { actorId: user?.id ?? null, sessionRevision: revision }
+}
+
 export function dashboardDetailQueryKey(dashboardId: string, authority: DashboardDetailAuthority | null) {
   return ['dashboards', dashboardId, authority?.actorId ?? null, authority?.sessionRevision ?? null] as const
 }
 
 /**
- * The regular "my dashboards" list.
+ * The registration prefix of the regular "my dashboards" list.
  *
- * This is the one owner of the key: the admin view refreshes the list through
- * it after a creation, an edit or a deletion, so an open list can never stay
- * pinned to an answer that a write already replaced.
+ * It stays an invalidation prefix, not a registered key: the hook appends the
+ * authority through {@link myDashboardsScopedQueryKey}, and the admin view
+ * refreshes the list by this prefix, so every session revision of the list is
+ * invalidated by one exact call. That is the one owner of the key.
  */
 export const myDashboardsQueryKey = ['dashboards', 'my'] as const
+
+/** The registered key of one authenticated session's dashboard list. */
+export function myDashboardsScopedQueryKey(authority: QueryAuthority) {
+  return [...myDashboardsQueryKey, authority.actorId, authority.sessionRevision] as const
+}
 
 interface ReservedDetail {
   accepted: DashboardDetail | undefined
@@ -222,8 +253,11 @@ export async function readDashboardDetail(
 
 export function useMyDashboards() {
   const accessToken = useAuthToken()
+  const authority = useQueryAuthority()
   return useQuery({
-    queryKey: myDashboardsQueryKey,
+    // Session-scoped like the detail key: a result read under one authenticated
+    // session is never served to another.
+    queryKey: myDashboardsScopedQueryKey(authority),
     queryFn: () => dashboardApi.getMyDashboards(),
     enabled: !!accessToken,
   })
@@ -257,6 +291,30 @@ export function useDashboard(id: string) {
  * so the seeded first read and a later user-selected read are distinct cache
  * entries rather than one entry mutated in place.
  */
+/**
+ * One authenticated session's aggregate cache entry.
+ *
+ * The four request-defining members keep their established order so the
+ * dashboard-scoped invalidation prefix (``['aggregatedData', dashboardId]``)
+ * still matches; the authority is appended so it can never be mistaken for a
+ * filter value.
+ */
+export function aggregatedDataQueryKey(
+  dashboardId: string,
+  graphId: string | undefined,
+  filters: FilterState | undefined,
+  authority: QueryAuthority,
+) {
+  return [
+    'aggregatedData',
+    dashboardId,
+    graphId ?? null,
+    filters,
+    authority.actorId,
+    authority.sessionRevision,
+  ] as const
+}
+
 export function useAggregatedData(
   dashboardId: string,
   filters?: FilterState,
@@ -264,11 +322,14 @@ export function useAggregatedData(
   enabled = true
 ) {
   const accessToken = useAuthToken()
+  const authority = useQueryAuthority()
   return useQuery({
     // ``graphId`` is part of the key: two per-graph fetches for one dashboard
     // with identical filters must not collide on a single cache entry.
-    // ``graphId ?? null`` keeps the key unambiguous when it is absent.
-    queryKey: ['aggregatedData', dashboardId, graphId ?? null, filters],
+    // ``graphId ?? null`` keeps the key unambiguous when it is absent. The
+    // authority is part of it too, so a previous session's result is never
+    // served to the current one.
+    queryKey: aggregatedDataQueryKey(dashboardId, graphId, filters, authority),
     queryFn: () =>
       dashboardApi.getAggregatedData({
         dashboard_id: dashboardId,
@@ -279,12 +340,24 @@ export function useAggregatedData(
   })
 }
 
-// The filter-values key names the *dashboard* and the *filter*, exactly as
-// `useFilterValues` registers it. Exported so the invalidation below and the
-// hook share one factory: two hand-written key literals that drift is the
-// defect this factory exists to prevent.
-export function filterValuesQueryKey(dashboardId: string, filterName: string) {
-  return ['filterValues', dashboardId, filterName] as const
+// The filter-values key names the *dashboard*, the *filter* and the
+// authenticated session, exactly as `useFilterValues` registers it. Exported so
+// the invalidation below and the hook share one factory: two hand-written key
+// literals that drift is the defect this factory exists to prevent. The
+// dashboard/filter prefix stays first so `['filterValues', dashboardId]`
+// invalidation reaches every session's entry.
+export function filterValuesQueryKey(
+  dashboardId: string,
+  filterName: string,
+  authority: QueryAuthority,
+) {
+  return [
+    'filterValues',
+    dashboardId,
+    filterName,
+    authority.actorId,
+    authority.sessionRevision,
+  ] as const
 }
 
 export function useInvalidateDashboard() {
@@ -337,8 +410,9 @@ export function useInvalidateDashboard() {
  */
 export function useFilterValues(dashboardId: string, filterName: string, enabled = true) {
   const accessToken = useAuthToken()
+  const authority = useQueryAuthority()
   return useQuery({
-    queryKey: filterValuesQueryKey(dashboardId, filterName),
+    queryKey: filterValuesQueryKey(dashboardId, filterName, authority),
     queryFn: () => dashboardApi.getFilterValues(dashboardId, filterName),
     enabled: !!dashboardId && !!filterName && !!accessToken && enabled,
     // D-16-7 option (b): the option list is a function of the uploaded file, so
