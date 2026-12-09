@@ -350,6 +350,8 @@ Block execution events and commits only. Task status lives in the task files; mi
 | 2026-12-09 | B3 | task 318 module delivered: 4 tests, red run (4 failed on the residence assertion with `_configured_users_root` repointed, patch reverted), green `test-select` 4 passed/exit 0; test-only diff | `0ef5b0da` | proves the container residence task 279 shipped; 282's missing-file citation now satisfiable |
 | 2026-12-09 | B7b | report records the delivered module (D14), corrects D2's 250 attribution (deletion `28ad617c`; `47349f0b` is a rename) and updates 282's files note to "delivered by 318" | `9247916a` | evidence touch-up |
 | 2026-12-09 | B8 | task 318 accepted and moved to `done/` with `status: done`, `validate_gate: pending` and an `acceptance_note`; the todo copy removed in a follow-up commit; roadmap Now block re-rendered after the membership change | `eb2c4459`, `3247a699`, `26b58b7f` | roadmap-check 0 fail / 48 warn restored |
+| 2026-12-09 | B8 | independent validator: PASS WITH FINDINGS (0 blockers, 3 majors, 9 minors); structural promises and every recomputed number held | — | `.ai/tmp/89-validator.md` |
+| 2026-12-09 | B8b | corrective pass for the three majors and material minors: reconciled the four stale `not_yet_evidenced` blocks and 216's "Open" sentence; 314 states first 14 of 33 legend entries; 316 attributes 26@960 to research 313; 309 chart rows vs facts; `reuse` lists repointed to `.ai/tmp/evidence-89`; task anchors symbol-only; 314 swatch/totals JSON and 318 red/green logs created and indexed | `72d09862` | report links 0 missing; protected keys 0 mismatches (UTF-8-correct comparison); roadmap 0 fail / 48 warn |
 | | | | | |
 
 ## 7. Plan-level acceptance
