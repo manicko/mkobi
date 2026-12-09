@@ -1,6 +1,6 @@
 id: '292'
 title: Reset the standalone dashboard filter state per dashboard id
-executor: Dashboard and client implementer
+executor: DeepSeek V4.1 Flash
 verification_owner: Codex
 type: implementation
 status: pending

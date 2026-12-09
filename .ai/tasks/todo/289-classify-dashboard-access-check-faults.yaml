@@ -1,7 +1,7 @@
 id: '289'
 title: Classify dashboard access check faults at the API boundary
 roadmap_milestone: IA-01
-executor: Identity and access implementer
+executor: DeepSeek V4.1 Flash
 verification_owner: Codex
 type: implementation
 status: pending

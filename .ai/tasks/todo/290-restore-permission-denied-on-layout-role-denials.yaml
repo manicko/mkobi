@@ -1,7 +1,7 @@
 id: '290'
 title: Restore PERMISSION_DENIED on the three layout role denials
 roadmap_milestone: IA-01
-executor: Identity and access implementer
+executor: DeepSeek V4.1 Flash
 verification_owner: Codex
 type: implementation
 status: pending

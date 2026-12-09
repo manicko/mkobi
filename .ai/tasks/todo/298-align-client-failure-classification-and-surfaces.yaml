@@ -1,6 +1,6 @@
 id: '298'
 title: Align client failure classification and clean up the chart and log surfaces
-executor: Dashboard and client implementer
+executor: DeepSeek V4.1 Flash
 verification_owner: Codex
 type: implementation
 status: pending
