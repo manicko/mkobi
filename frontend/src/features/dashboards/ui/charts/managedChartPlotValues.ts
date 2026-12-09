@@ -52,6 +52,49 @@ export function formatAbsoluteLabel(value: number): string {
   return wholeNumber(value)
 }
 
+const MILLISECONDS_PER_DAY = 86_400_000
+const CIVIL_DATE_SHAPE = /^\d{4}-\d{2}-\d{2}$/
+
+function padTwoDigits(value: number): string {
+  return String(value).padStart(2, '0')
+}
+
+/**
+ * The UTC Monday that starts one ISO week.
+ *
+ * ISO week 1 is the week containing January 4, so its Monday is January 4 moved
+ * back to that week's Monday; every later week is seven days on. Every step runs
+ * in UTC, so neither the host timezone nor daylight saving can move the day —
+ * the local-getter civil helpers (`parseCivilDate`/`formatCivilDate`) must never
+ * be used for an axis label.
+ */
+export function isoWeekStartUtc(isoYear: number, isoWeek: number): Date {
+  const januaryFourth = Date.UTC(isoYear, 0, 4)
+  // `getUTCDay` is Sunday 0, so map Sunday to ISO day 7 (Monday is 1).
+  const isoDay = new Date(januaryFourth).getUTCDay() || 7
+  const firstMonday = Date.UTC(isoYear, 0, 4 - (isoDay - 1))
+  return new Date(firstMonday + (isoWeek - 1) * 7 * MILLISECONDS_PER_DAY)
+}
+
+/** A UTC instant's civil day as `DD/MM/YYYY`, the weekly axis label format. */
+export function ddMmYyyyUtc(date: Date): string {
+  return `${padTwoDigits(date.getUTCDate())}/${padTwoDigits(date.getUTCMonth() + 1)}/${date.getUTCFullYear()}`
+}
+
+/**
+ * The `DD/MM/YYYY` text of a civil ISO date string (`YYYY-MM-DD`), or `null`
+ * when the value is not a complete civil date.
+ *
+ * The weekly scope supplies each week's canonical Monday as text, so the day is
+ * reassembled from its own digits — no `Date` is constructed and no timezone can
+ * shift the label.
+ */
+export function civilDateToDdMmYyyy(civilDate: string): string | null {
+  if (!CIVIL_DATE_SHAPE.test(civilDate)) return null
+  const [year, month, day] = civilDate.split('-')
+  return `${day}/${month}/${year}`
+}
+
 /** Escape a resource-supplied label before it reaches Plotly text or hover. */
 export function escapeHtml(text: string): string {
   return text

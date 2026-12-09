@@ -3,14 +3,22 @@ title: Show angled week-start dates on the Theiss G04 axis
 executor: DeepSeek V4.1 Flash
 verification_owner: Codex
 type: implementation
-status: blocked
+status: pending
 validate_gate: pending
 priority: high
 depends_on: ['302', '313']
-blocked_by: ['302']
+unblocked:
+  date: '2026-12-09'
+  attributed: 'Tech lead; .ai/tasks/validation/ingestion-batch-2026-12-08.md; task 302 delivered in 9e556395'
+  note: >-
+    Task 302 is delivered (`9e556395`), so the single shared-file ordering edge
+    through `managedChartV2Figure.ts` is resolved and `blocked_by` is cleared;
+    task 313 is complete. Dispatch now. The height decision, the corrected
+    `files:`/`tests_to_run` and the falsifiable AC-1/AC-3 restatement in the
+    `amendments` block remain the dispatch contract.
 handoff:
   date: '2026-12-08'
-  attributed: 'Tech lead; .ai/research/313-theiss-weekly-label-geometry.md (go-with-changes); 313 complete, 302 outstanding'
+  attributed: 'Tech lead; .ai/research/313-theiss-weekly-label-geometry.md (go-with-changes); 313 complete, 302 delivered in 9e556395'
   note: >-
     Adopted surfaces: wide 1838 px (65 dates promised) and narrow 390 px (7);
     export surfaces reported separately (1600x650 PDF, 960x540 PNG, 1151 PDF pair
@@ -62,16 +70,22 @@ files:
         name: weekId
       - type: function
         name: convertManagedV2Figure
-  - path: frontend/src/features/dashboards/ui/charts/managedChartConversion.test.ts
+  - path: frontend/src/features/dashboards/ui/charts/managedChartPlotValues.ts
     targets:
-      - type: suite
-        name: weekly stacked bars with a prior line (G04)
+      - type: function
+        name: isoWeekStartUtc
+      - type: function
+        name: ddMmYyyyUtc
   - path: frontend/src/features/dashboards/ui/charts/managedWeeklyDisplayLabels.test.ts
     targets:
       - type: suite
         name: weekly display budget (168)
       - type: suite
         name: weekly totals are budgeted by their own text width (168 repair)
+  - path: frontend/src/features/dashboards/ui/charts/ManagedChartRenderer.test.tsx
+    targets:
+      - type: suite
+        name: weekly axis labels and bar alignment (G04)
   - path: docs/07-frontend/architecture.md
     targets:
       - type: section
@@ -112,5 +126,63 @@ acceptance_evidence:
 out_of_scope:
   - Task 302 owns series colors and task 308 owns storage grain. Query shape, week keys and date filtering stay as defined by current contracts.
 tests_to_run:
-  - '.\Makefile.ps1 fe-test-fast managedWeeklyDisplayLabels.test.ts managedChartConversion.test.ts ManagedChartRenderer.test.tsx'
+  - '.\Makefile.ps1 fe-test-fast managedWeeklyDisplayLabels.test.ts managedChartConversion.test.ts ManagedChartRenderer.test.tsx managedDashboardExport.onePlan.test.ts managedDashboardExport.boundedPopulation.test.ts managedExportRenderPlan.repair.test.ts'
+  - '$env:TZ=''America/New_York''; .\Makefile.ps1 fe-test-fast managedWeeklyDisplayLabels.test.ts managedChartConversion.test.ts ManagedChartRenderer.test.tsx'
   - 'npm --prefix frontend run build'
+amendments:
+  - date: '2026-12-08'
+    attributed: 'Tech lead; .ai/tmp/audit-310.md (F-01..F-06, D-2..D-5); .ai/research/313-theiss-weekly-label-geometry.md §4, §5, §9, §12'
+    supersedes: >-
+      This amendment is authoritative over `changes`, `acceptance_criteria` and
+      `acceptance_evidence` wherever they assume a layout engine, demand rendered
+      evidence here, or describe the weekly axis as label-only.
+    height_decision: >-
+      Adopt the screen-preserving option: raise the weekly legend minimum from
+      420 to 458 so the plotted height stays 318 px after the 92 px weekly bottom
+      band. The PDF frame is capped at 650 and accepts the 73 px loss (475 px of
+      content). `VERTICAL_LEGEND_BOTTOM_BAND_PX = 54` stays untouched for
+      `profileStack` and the horizontal profile arithmetic; the 92/127 px band is
+      weekly-only.
+    files_changed: >-
+      `files:` now lists `managedChartPlotValues.ts` (the UTC-safe
+      `isoWeekStartUtc` and `ddMmYyyyUtc` helpers) and `ManagedChartRenderer.test.tsx`
+      (the bars/hover/prior alignment assertions), and no longer lists the
+      `managedChartConversion.test.ts` legacy "weekly stacked bars with a prior
+      line (G04)" suite: that suite drives the V1 builder and stays in
+      `tests_to_run` only as a regression run, never as coverage of the new axis.
+    tests_changed: >-
+      `tests_to_run` adds `managedDashboardExport.onePlan.test.ts`,
+      `managedDashboardExport.boundedPopulation.test.ts` and
+      `managedExportRenderPlan.repair.test.ts`, because the taller PDF content
+      figure re-runs the population and readability search, plus a recorded
+      `TZ=America/New_York` run, which is what forces AC-2's timezone clause; a
+      UTC-only run is not evidence.
+    acceptance_restated:
+      - >-
+        AC-1 is replaced by: on the 130-week fixture at 1838 px screen
+        typography, exactly 65 drawn ticks; every adjacent drawn pair satisfies
+        `delta ordinal * plotWidth / 130 >= footprint + clearance` with
+        `footprint = ceil(1.3 * axisPx)` and `clearance = 8`, with `plotWidth`
+        derived from `stackPlotWidth`/`verticalLegendWidthPx` and never a
+        literal; the weekly category range is pinned to `[-0.5, 129.5]`; every
+        week is drawn for any range <= 65 weeks; at 390 px, 7 dates and full
+        labelling for a 6-week range. Rendered pixel proof belongs to task 316.
+      - >-
+        AC-3 is replaced by: for the same input, bar `x`, prior `x`/`y`,
+        annotation `x`/`y`/`text` and hover `customdata` are unchanged, and only
+        `ticktext` plus the bar geometry introduced by the pinned range change,
+        so "bars stay aligned" is asserted as the new pinned geometry, not as
+        pixel-unchanged output. PNG (960 -> 26 dates at 130 weeks) and PDF
+        (1600 -> 33) are re-checked by the three export suites without clipped
+        labels.
+    fixtures: >-
+      Add a `weekly_periods`-populated fixture, including a partial current week
+      where `effective_start != week_start`, and a fallback-only fixture; assert
+      the module does not import `parseCivilDate`/`formatCivilDate`, and pin
+      `2026-W53 -> 28/12/2026` under `TZ=America/New_York`.
+    ordering_edge: >-
+      The `blocked_by: ['302']` edge applied while 302 was outstanding: the edge
+      is one shared file, `managedChartV2Figure.ts` (302 edits `marketStack` for
+      series styles), and is merge order only; there is no semantic dependency on
+      `entitySeriesStyle`. 302 is delivered in `9e556395`, so the edge is cleared
+      and 310 is dispatchable.

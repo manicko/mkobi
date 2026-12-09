@@ -296,16 +296,29 @@ their own members' widths, sharing wrapping, gutters and row spacing. Card chrom
 and unrelated section grids never supply that measurement. One packed legend
 requirement supplies both its reservation and its explicit overflow verdict;
 complete legend entries are not silently hidden to satisfy a size limit. For the ISO-week
-chart kind only, the axis draws a deterministic, evenly spaced subset of full
-ISO-week ticks and finite numeric total annotations when they cannot all fit the
-real plot width. Capacity measures ticks and numeric totals at their respective
-axis and annotation fonts. If no full numeric total fits, optional annotations
-are omitted while a fitting tick subset remains. Missing totals have no verbose
-inline sentence; their complete typed reasons remain in hover and the existing
-coverage notices. Every plotted category, bar, prior value and missing-prior state
-is kept, and every week's total stays in native hover. These are
-presentation inputs and pure helpers, so resizing and palette changes do not
-alter analytical queries.
+chart kind only, the axis draws each week's canonical Monday as a `DD/MM/YYYY`
+label near vertical (`tickangle: -90`) and budgets two independent densities.
+The axis capacity comes from the rotated label's horizontal footprint
+(`ceil(1.3 x axis font)`, Plotly's line spacing) plus an 8 px clearance, from which
+an integer stride and an evenly spaced subset of the ISO week ids follow. The
+numeric totals are drawn on a second, width-based stride of those labelled weeks at
+the annotation font, so a wide total thins the totals and never the axis. The
+category range is pinned to `[-0.5, N - 0.5]`, so the modelled band pitch is the
+drawn pitch. The axis text is the scope's `week_start` (split as text), with a
+pure-UTC ISO derivation from the week key as the fallback — never the local-time
+civil helpers, never a clipped `effective_start`; the ISO week key itself stays the
+category id for bars, totals, the prior-year line and hover. The date band is 92 px
+on the screen profile and 127 px in print, weekly-only: the weekly legend minimum is
+458 px, so the screen plot keeps 318 px, while the PDF frame stays capped at 650.
+At 130 weeks this shows 65 dates on the 1838 px card, 44 at 1366, 26 in the
+960 x 540 PNG, 33 in the 1600 x 650 PDF, 26 in the 1151 px pair slot and 7 on the
+390 px phone card; any range of 65 weeks or fewer labels every week at the wide
+reference. If no full numeric total fits, optional annotations are omitted while a
+fitting tick subset remains. Missing totals have no verbose inline sentence; their
+complete typed reasons remain in hover and the existing coverage notices. Every
+plotted category, bar, prior value and missing-prior state is kept, and every week's
+total stays in native hover. These are presentation inputs and pure helpers, so
+resizing and palette changes do not alter analytical queries.
 
 
 **The PDF is encoded in the browser, not on the server.** There is no export

@@ -434,8 +434,10 @@ describe('task 250 — bounded population for a dense managed dashboard', { time
     }
 
     // Stability pin (observable document shape): update deliberately if the
-    // 30-brand baseline document is meant to change.
-    expect(reference.width).toBe(1287)
+    // 30-brand baseline document is meant to change. Task 310's weekly rotated-date
+    // band and 458 px minimum re-run the population/readability search, so the
+    // accepted width moved 1287 -> 1282 with the taller G04 figure.
+    expect(reference.width).toBe(1282)
     const plan = planManagedPdfPages({
       snapshot,
       binding: capture.binding,
@@ -444,7 +446,9 @@ describe('task 250 — bounded population for a dense managed dashboard', { time
       context: managedPdfSnapshotContext(snapshot),
     })
     if (!plan.ok) throw new Error(`the baseline page plan refused ${plan.reason}`)
-    expect(plan.pageCount).toBe(11)
+    // The taller G04 content figure (458 px with its 127 px rotated-date band) no
+    // longer shares a page, so the same 30-brand document grows 11 -> 12 pages.
+    expect(plan.pageCount).toBe(12)
     expect(renders).toHaveLength(11)
   })
 

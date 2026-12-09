@@ -7,6 +7,7 @@ import type {
   ChartResult,
   GroupIdentity,
   ProfileScatter,
+  QueryWeekScope,
   ScatterPoint,
   TypedRow,
 } from '../../../../shared/types/managedDashboard.types'
@@ -1069,6 +1070,90 @@ describe('ManagedChartRenderer — capability dispatch', () => {
     )
     expect(screen.getByTestId('managed-chart-annual-brand-volume')).toBeInTheDocument()
     expect(screen.getByTestId('plotly-stub')).toBeInTheDocument()
+  })
+})
+
+describe('weekly axis labels and bar alignment (G04)', () => {
+  // Task 310: the axis text becomes each ISO week's true Monday while every other
+  // trace keeps the ISO key. Pinning the category range moves the bar geometry by
+  // design, so "aligned" is asserted as the new pinned geometry: the bars, their
+  // hover and the prior line stay keyed to the same weeks, and only the drawn text
+  // changes between the `week_start` and fallback sources.
+  const TEST_WEEKS = [
+    { isoYear: 2026, isoWeek: 52, weekStart: '2026-12-21', effectiveStart: '2026-12-27' },
+    { isoYear: 2026, isoWeek: 53, weekStart: '2026-12-28', effectiveStart: '2026-12-28' },
+  ] as const
+
+  function definition() {
+    return chart({ id: 'theiss-g04', code: 'G04', kind: 'bar_line', period: 'iso_week_previous_year', show_totals: true })
+  }
+
+  function weekPeriods(): QueryWeekScope[] {
+    return TEST_WEEKS.map((week) => ({
+      iso_year: week.isoYear, iso_week: week.isoWeek, week_start: week.weekStart,
+      week_end: week.weekStart, effective_start: week.effectiveStart, effective_end: week.weekStart,
+      current_partial_week: week.effectiveStart !== week.weekStart,
+      prior_start: null, prior_end: null, prior_reason: null,
+    }))
+  }
+
+  function g04(weeklyPeriods: QueryWeekScope[]) {
+    return result({
+      chart_id: 'theiss-g04',
+      scope: scope({ weekly_periods: weeklyPeriods }),
+      groups: [BRAND_A],
+      rows: TEST_WEEKS.map((week) => row(
+        { iso_year: week.isoYear, iso_week: week.isoWeek, group: BRAND_A.id },
+        { value: { value: 10, reason: null } },
+      )),
+      comparisons: [
+        { key: { iso_year: 2026, iso_week: 52, group: BRAND_A.id }, values: { prior: { value: 5, reason: null } } },
+        { key: { iso_year: 2026, iso_week: 53, group: BRAND_A.id }, values: { prior: { value: null, reason: 'missing_iso_week' } } },
+      ],
+      annotations: TEST_WEEKS.map((week) => ({
+        key: `stack:${week.isoYear}:${week.isoWeek}`, kind: 'stack_total',
+        dimensions: { iso_year: week.isoYear, iso_week: week.isoWeek }, value: { value: 10, reason: null },
+      })),
+    })
+  }
+
+  it('draws week-start dates on the axis while bars, hover and the prior line stay keyed by ISO week', () => {
+    const withStarts = renderFigureV2(definition(), g04(weekPeriods()))
+    const withStartsFigure = withStarts.figure
+    withStarts.view.unmount()
+    const fallbackFigure = renderFigureV2(definition(), g04([])).figure
+
+    const axis = withStartsFigure.layout.xaxis as {
+      categoryarray: string[]; tickvals: string[]; ticktext: string[]; tickangle?: number; range?: number[]
+    }
+    const fallbackAxis = fallbackFigure.layout.xaxis as { tickvals: string[]; ticktext: string[] }
+    // The ISO key is the drawn tick id; the text is the canonical Monday.
+    expect(axis.tickvals).toEqual(['2026-W52', '2026-W53'])
+    expect(axis.ticktext).toEqual(['21/12/2026', '28/12/2026'])
+    expect(axis.tickangle).toBe(-90)
+    expect(axis.range).toEqual([-0.5, 1.5])
+    // The midweek effective start (27/12) is never the label; the fallback key
+    // derivation prints the same true Monday, so only the source changes.
+    expect(fallbackAxis.tickvals).toEqual(axis.tickvals)
+    expect(fallbackAxis.ticktext).toEqual(axis.ticktext)
+
+    type Trace = { x: string[]; y: Array<number | null>; customdata: string[] }
+    const bars = withStartsFigure.data[0] as unknown as Trace
+    const fallbackBars = fallbackFigure.data[0] as unknown as Trace
+    const prior = withStartsFigure.data.at(-1) as unknown as Trace
+    const fallbackPrior = fallbackFigure.data.at(-1) as unknown as Trace
+
+    // Same weeks everywhere: bar x, prior x, values and hover are unchanged by the
+    // date text, and the new geometry is the pinned [-0.5, N - 0.5] range above.
+    expect(bars.x).toEqual(['2026-W52', '2026-W53'])
+    expect(bars.y).toEqual(fallbackBars.y)
+    expect(bars.customdata).toEqual(fallbackBars.customdata)
+    expect(bars.customdata.at(-1)).toContain('Total 10')
+    expect(prior.x).toEqual(bars.x)
+    expect(prior.y).toEqual(fallbackPrior.y)
+    expect(prior.customdata).toEqual(fallbackPrior.customdata)
+    // The drawn totals keep their positions and numbers.
+    expect(withStartsFigure.layout.annotations).toEqual(fallbackFigure.layout.annotations)
   })
 })
 

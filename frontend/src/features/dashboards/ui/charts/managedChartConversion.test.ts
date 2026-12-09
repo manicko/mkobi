@@ -1775,7 +1775,8 @@ describe('bounded content-aware legends and aligned paired rows (task 160)', () 
         expect(image.scaledLabelPt).toBeGreaterThanOrEqual(MANAGED_PDF_TYPE.chartLabelFloorPt)
         expect(image.scaledLabelPt).toBeCloseTo(EXPECTED_PT, 4)
       }
-      // G04 is measured live at its REAL previous-ISO-week shape (420 px), so it now shares
+      // G04 is measured live at its REAL previous-ISO-week shape (its own content
+      // height, including the 127 px rotated-date band), so it now shares
       // page 3 with G03 and still reads 9.10 pt; G11 shares page 9 with G10 and clears too.
       const g04 = byCode(placed, 'G04')
       expect(g04.sharedOnPage).toBe(true)
@@ -2573,7 +2574,7 @@ describe('bounded content-aware legends and aligned paired rows (task 160)', () 
 
   it('preserves the whole-figure minima while keeping the enlarged dense legends', () => {
     // The reopened defect: `max(minimum, envelope) + bands` grew an unpressured
-    // figure by its bands alone (350 -> 452, 420 -> 522, 400 -> 502). The minimum
+    // figure by its bands alone (350 -> 452, 458 -> 560, 400 -> 502). The minimum
     // belongs to the WHOLE figure: `max(minimum, envelope + bands)`.
     const two = [BRAND_A, BRAND_B]
     const twoRows = two.map((group) => row({ year: 2024, group: group.id }, { value: known(1) }))
@@ -2587,7 +2588,9 @@ describe('bounded content-aware legends and aligned paired rows (task 160)', () 
       result({ groups: two, rows: two.map((group) => row({ iso_year: 2026, iso_week: 5, group: group.id }, { value: known(1) })) }),
       v2,
     )
-    expect(weekly.layout.height).toBe(420)
+    // Task 310: the weekly minimum pays the 92 px rotated-date band and keeps the
+    // 318 px plot (458 - 48 - 92); the PDF profile charges its own 127 px band.
+    expect(weekly.layout.height).toBe(458)
 
     const verticalProfile = convertManagedChart(
       chart({ kind: 'share_bar', orientation: 'v', period: 'profile_year', denominator: 'display_group', segment_field: 'ad_type' }),

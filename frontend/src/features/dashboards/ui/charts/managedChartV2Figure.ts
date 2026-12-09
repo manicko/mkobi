@@ -2,7 +2,7 @@ import type { BarData, Data, Layout, ScatterData } from 'plotly.js'
 import type { PackageChartDefinition } from '../../../../shared/types/api.types'
 import { DashboardQueryAnnotationKind, PackageChartKind } from '../../../../shared/types/enums'
 import type {
-  ChartResult, GroupIdentity, ProfileScatter, TypedRow, TypedValue,
+  ChartResult, GroupIdentity, ProfileScatter, QueryWeekScope, TypedRow, TypedValue,
 } from '../../../../shared/types/managedDashboard.types'
 import type { ManagedChartFigure } from './managedChartConversion'
 import {
@@ -13,8 +13,8 @@ import {
   type ManagedV2FigureInput, type SeriesStyle,
 } from './managedChartPalette'
 import {
-  COMPARISON_LINE_COLOR, UNAVAILABLE_REASON_TEXT, escapeHtml, formatAbsoluteLabel,
-  formatDurationAverage, formatPercent, numericValue, toPercent,
+  COMPARISON_LINE_COLOR, UNAVAILABLE_REASON_TEXT, civilDateToDdMmYyyy, ddMmYyyyUtc, escapeHtml,
+  formatAbsoluteLabel, formatDurationAverage, formatPercent, isoWeekStartUtc, numericValue, toPercent,
 } from './managedChartPlotValues'
 import {
   placeScatterLabels,
@@ -198,6 +198,34 @@ function rowDimension(key: RowKey, field: string): string | null {
 
 function weekId(year: RowKey[string] | undefined, week: RowKey[string] | undefined): string | null {
   return year == null || week == null ? null : `${String(year).padStart(4, '0')}-W${String(week).padStart(2, '0')}`
+}
+
+/** Each returned ISO week's canonical Monday, keyed by the ISO week id the axis joins on. */
+function weekStartsByKey(periods: readonly QueryWeekScope[]): Map<string, string> {
+  const weekStarts = new Map<string, string>()
+  for (const period of periods) {
+    const id = weekId(period.iso_year, period.iso_week)
+    if (id !== null) weekStarts.set(id, period.week_start)
+  }
+  return weekStarts
+}
+
+/**
+ * One ISO week's start date as `DD/MM/YYYY`.
+ *
+ * The scope's `week_start` is the canonical Monday, so it is used verbatim — a
+ * midweek `effective_start` is never a label source. A week missing from the
+ * scope falls back to a pure UTC derivation from the ISO key, so a legacy
+ * payload still prints its true Monday without the local-getter civil helpers.
+ * The ISO key itself stays the category id (order, join, hover): this map only
+ * supplies the drawn text.
+ */
+function weeklyDateLabel(isoKey: string, weekStarts: ReadonlyMap<string, string>): string {
+  const weekStart = weekStarts.get(isoKey)
+  const civil = weekStart === undefined ? null : civilDateToDdMmYyyy(weekStart)
+  if (civil !== null) return civil
+  const [isoYear, isoWeek] = isoKey.split('-W')
+  return ddMmYyyyUtc(isoWeekStartUtc(Number(isoYear), Number(isoWeek)))
 }
 
 function rowsBySeries(rows: readonly TypedRow[], idFor: (key: RowKey) => string | null): Map<string, TypedRow[]> {
@@ -823,8 +851,10 @@ const VERTICAL_LEGEND_TOP_BAND_PX = 48
 const VERTICAL_LEGEND_BOTTOM_BAND_PX = 54
 
 /** The figure height a whole-figure right legend needs: on top of the whole-figure minimum. */
-function verticalLegendFigureHeight(minimumPx: number, envelopePx: number): number {
-  return Math.max(minimumPx, envelopePx + VERTICAL_LEGEND_TOP_BAND_PX + VERTICAL_LEGEND_BOTTOM_BAND_PX)
+function verticalLegendFigureHeight(
+  minimumPx: number, envelopePx: number, bottomBandPx = VERTICAL_LEGEND_BOTTOM_BAND_PX,
+): number {
+  return Math.max(minimumPx, envelopePx + VERTICAL_LEGEND_TOP_BAND_PX + bottomBandPx)
 }
 
 /**
@@ -846,6 +876,7 @@ function marketStack(
   const categoryFor = (key: RowKey) => weekly ? weekId(key.iso_year, key.iso_week) : rowDimension(key, 'year')
   const observed = new Set(result.rows.flatMap(({ key }) => categoryFor(key) ?? []))
   const periods = weekly ? result.scope.weekly_periods.flatMap((period) => weekId(period.iso_year, period.iso_week) ?? []) : []
+  const weekStarts = weekly ? weekStartsByKey(result.scope.weekly_periods) : new Map<string, string>()
   const categories = [...new Set([...periods, ...observed])].sort((a, b) => weekly ? a.localeCompare(b) : Number(a) - Number(b))
   const totals = weekly ? weekTotals(result, categoryFor) : undefined
   const rows = rowsBySeries(result.rows, (key) => rowDimension(key, 'group'))
@@ -888,9 +919,10 @@ function marketStack(
   }
 
   // Only the weekly chart budgets its ticks and totals; the annual stacks label every
-  // year. The weekly budget reads the WIDER of its tick text (at the axis font) and its
-  // actual drawn numeric totals (at the annotation font), so a total wider than a week
-  // label narrows the axis exactly as it must (Codex review 798d7dc9).
+  // year. The two weekly budgets are independent (task 310): the axis capacity comes
+  // from the rotated date footprint, and the totals keep their own width budget at the
+  // annotation font. A wide total no longer narrows the axis — it only thins the drawn
+  // totals (task 168's coupling is deliberately reversed, research 313 §4.4).
   const numericTotals = weekly
     ? result.annotations.flatMap((annotation) => annotation.kind === DashboardQueryAnnotationKind.STACK_TOTAL
       ? (() => { const value = numericValue(annotation.value); return value === null ? [] : [formatAbsoluteLabel(value)] })()
@@ -903,24 +935,37 @@ function marketStack(
   // annotations for this frame (every total stays in native hover) instead of clamping
   // a zero fit to one. The axis keeps its own independently budgeted ticks.
   const drawTotals = chart.show_totals && (budget === undefined || budget.annotationCapacity >= 1)
-  const legendMinimum = weekly ? 420 : 350
+  // The weekly legend minimum keeps the plot at 318 px once the 92 px rotated-date
+  // band is charged (458 - 48 - 92); the PDF frame stays capped at 650 and accepts its
+  // own smaller plot (research 313 §9). The shared bottom band stays 54 for every
+  // other family, so only this weekly margin moves.
+  const legendMinimum = weekly ? 458 : 350
+  const bottomBand = weekly ? weeklyAxisBottomBandPx(type) : VERTICAL_LEGEND_BOTTOM_BAND_PX
+  const tickLabels = budget === undefined
+    ? undefined
+    : { ids: budget.ticks.ids, labels: budget.ticks.ids.map((id) => weeklyDateLabel(id, weekStarts)) }
   return withLegendLimit(figure(chart, traces, {
     // The right legend occupies the whole figure: its envelope, then its bands
     // once, and never below the whole-figure minimum the chart declares.
-    height: verticalLegendFigureHeight(legendMinimum, rightLegendHeight(traces, 0, type)), barmode: 'stack', bargap: weekly ? 0.06 : 0.2,
+    height: verticalLegendFigureHeight(legendMinimum, rightLegendHeight(traces, 0, type), bottomBand),
+    barmode: 'stack', bargap: weekly ? 0.06 : 0.2,
     showlegend: true, legend: { ...theme.rightLegend, font: { ...theme.plotFont } },
-    // A weekly axis draws only its budgeted weeks, and its full ISO labels stay
-    // horizontal: the budget keeps them from crowding, and the explicit zero angle
-    // stops Plotly auto-rotating them once a category band gets narrow (task 168).
+    // A weekly axis draws only its budgeted weeks as `DD/MM/YYYY` dates, near vertical
+    // (`tickangle: -90`). Task 168 rejected UNBUDGETED auto-rotation, not rotation
+    // itself: the pitch budget above now supplies the bound, so a fixed near-vertical
+    // angle is the same policy completed — never "fix" the angle back to 0. The
+    // category range is pinned because Plotly's autorange pads this axis (~10 % tighter
+    // drawn bands) and insets the bars by several categories; the pin makes the
+    // budget's `plotWidth / N` pitch the drawn pitch (research 313 §6.1).
     xaxis: {
-      ...categoricalAxis(categories, undefined, type, DEFAULT_LABEL_WIDTH, budget?.ticks),
-      ...(weekly ? { tickangle: 0 } : {}),
+      ...categoricalAxis(categories, undefined, type, DEFAULT_LABEL_WIDTH, tickLabels),
+      ...(weekly ? { tickangle: -90, range: [-0.5, categories.length - 0.5], autorange: false } : {}),
     },
     yaxis: { ...hiddenValueAxis, ...(share ? { range: [0, 100] } : {}) },
     annotations: drawTotals
-      ? stackTotals(result, categories, categoryFor, type, budget === undefined ? undefined : new Set(budget.ticks.ids), weekly)
+      ? stackTotals(result, categories, categoryFor, type, budget === undefined ? undefined : new Set(budget.totalIds), weekly)
       : [],
-    margin: { t: VERTICAL_LEGEND_TOP_BAND_PX, r: 16, b: VERTICAL_LEGEND_BOTTOM_BAND_PX, l: STACK_LEFT_BAND_PX },
+    margin: { t: VERTICAL_LEGEND_TOP_BAND_PX, r: 16, b: bottomBand, l: STACK_LEFT_BAND_PX },
   }, type, input, options), traces, legendMinimum, type, 'right')
 }
 function comparableBars(
@@ -989,23 +1034,63 @@ const AVERAGE_RAIL_DEFAULT_WIDTH_PX = 960
 /** The left gutter the whole-figure stack charts reserve, in logical pixels. */
 const STACK_LEFT_BAND_PX = 20
 
-/** The budget the weekly axis needs: the axis label, its totals and the legend beside it. */
+/**
+ * The horizontal room a near-vertical weekly label keeps between its neighbours,
+ * in logical pixels. It is the smallest documented clearance that still holds the
+ * wide-reference promise (research 313 §4.2).
+ */
+const ROTATED_TICK_CLEARANCE_PX = 8
+
+/**
+ * The horizontal footprint of one `-90°` tick label, in logical pixels.
+ *
+ * Plotly lays an axis label box out at its own `LINE_SPACING` (1.3) of the axis
+ * font size, so a vertical label's horizontal extent is that box height, not its
+ * text width — the one Plotly constant this estimate shares with the legend.
+ */
+function rotatedLabelFootprintPx(type: ManagedFigureTypography): number {
+  return Math.ceil(type.axisPx * LEGEND_LINE_SPACING)
+}
+
+/** The widest date the weekly axis draws: `DD/MM/YYYY` is always ten characters. */
+const WEEKLY_DATE_LABEL = '01/01/2024'
+
+/** Plotly's tick length (5 px) plus its label padding (3 px) below the axis line. */
+const ROTATED_TICK_MARGIN_PX = 8
+
+/**
+ * The bottom band a weekly axis needs for its rotated dates, in logical pixels:
+ * the label's long axis at the axis font plus Plotly's own tick geometry.
+ *
+ * Weekly-only. The shared {@link VERTICAL_LEGEND_BOTTOM_BAND_PX} stays for the
+ * annual stacks and both profile families, whose axes keep horizontal labels.
+ */
+function weeklyAxisBottomBandPx(type: ManagedFigureTypography): number {
+  return estimatedLineWidth(WEEKLY_DATE_LABEL, type) + ROTATED_TICK_MARGIN_PX
+}
+
+/**
+ * The weekly axis' two independent display budgets.
+ *
+ * The axis labels are drawn near-vertical as `DD/MM/YYYY` dates, so their
+ * horizontal footprint is the rotated text height, not the text width; the totals
+ * stay horizontal at the annotation font. Conflating the two let a wide total thin
+ * the axis (task 168), so each budget is sized on its own geometry.
+ */
 interface WeeklyLabelBudget {
-  /** The category ids the axis labels, and the text drawn for each. */
+  /** The ISO week ids the axis labels, in drawn order. Never the drawn date text. */
   readonly ticks: GroupTickLabels
-  /**
-   * How many evenly spaced positions one line of the real plot width holds, from the
-   * greater of the full tick width at `axisPx` and the actual formatted finite numeric
-   * total width at `labelPx`. It bounds both the drawn ticks and the drawn totals.
-   */
+  /** How many evenly spaced rotated labels the plot width holds. */
   readonly capacity: number
-  /** The width the capacity was measured on: the wider of the tick and the total text. */
-  readonly labelWidth: number
+  /** The width one complete numeric total annotation needs at the annotation font. */
+  readonly totalWidth: number
   /**
-   * How many complete numeric total annotations one line holds. `0` means not even one
-   * fits — the frame omits optional totals instead of clamping a zero capacity to one.
+   * How many complete numeric total annotations one line holds. `0` means not even
+   * one fits — the frame omits optional totals instead of clamping a zero to one.
    */
   readonly annotationCapacity: number
+  /** The drawn ticks that also draw their total annotation. */
+  readonly totalIds: readonly string[]
 }
 
 /** The widest estimated text width among `lines` at one font size, in logical pixels. */
@@ -1018,49 +1103,74 @@ function widestLinePx(lines: readonly string[], fontPx: number): number {
  * measured width minus the left gutter and the right legend band
  * ({@link verticalLegendWidthPx}). An unmeasured caller takes the same default width
  * `profileStack` assumes. It reads no pair-frame inset — a stack is not a pair.
+ * Exported so the weekly pitch budget's test derives the very plot width the figure
+ * draws in, never a literal (research 313 §4.2).
  */
-function stackPlotWidth(input: ManagedV2FigureInput, names: readonly string[], type: ManagedFigureTypography): number {
+export function stackPlotWidth(input: ManagedV2FigureInput, names: readonly string[], type: ManagedFigureTypography): number {
   const width = validViewport(input)?.width ?? AVERAGE_RAIL_DEFAULT_WIDTH_PX
   return Math.max(0, width - STACK_LEFT_BAND_PX - verticalLegendWidthPx(names, type))
 }
 
 /**
- * The weekly axis' display budget: a deterministic, evenly spaced subset of full
- * ISO-week labels that fits the REAL plot width, sized by the WIDER of the tick and
- * the total text (research 168; Codex review 798d7dc9).
+ * The smallest drawn pitch between adjacent labelled ticks, in logical pixels —
+ * the realised stride after the ordinals are rounded, never the average.
+ */
+function realisedDrawnPitchPx(ordinals: readonly number[], pitch: number, stride: number): number {
+  if (ordinals.length < 2) return stride * pitch
+  let smallest = Number.POSITIVE_INFINITY
+  for (let index = 1; index < ordinals.length; index += 1) {
+    smallest = Math.min(smallest, ordinals[index] - ordinals[index - 1])
+  }
+  return smallest * pitch
+}
+
+/**
+ * The weekly axis' display budgets: the axis capacity from the rotated label
+ * geometry and the drawn totals from their own text width (research 313 §4.4).
  *
- * One linear policy, no solver. With `n` labels the ink spans `n x labelWidth` and
- * the gaps `(n - 1) x gap`, so `n x labelWidth + (n - 1) x gap <= plotWidth` gives
- * `capacity = floor((plotWidth + gap) / (labelWidth + gap))`, always at least one for
- * the axis itself. `labelWidth` is the greater of the longest formatted tick measured
- * at the axis font (`axisPx`) and the longest formatted finite numeric total measured
- * at the annotation font (`labelPx`) — the two are never conflated, and a total is
- * never assumed shorter than a week label. `n = min(capacity, N)`; the chosen ordinals
- * are `round(k x (N-1) / (n-1))`, so both endpoints are exact for `n >= 2` and the
- * sequence is strictly increasing. `N` is the caller's category count, never a
- * literal. A capacity that holds every id returns them unchanged — the identity a
- * fitting small fixture relies on.
+ * The axis draws a deterministic, evenly spaced subset of the ISO week ids. One
+ * `-90°` date occupies `footprint = ceil(1.3 x axisPx)` horizontal pixels plus the
+ * documented clearance, so a band of `plotWidth / N` holds one label every
+ * `stride = max(1, ceil((footprint + clearance) / (plotWidth / N)))` categories:
+ * `capacity = min(N, floor((N - 1) / stride) + 1)`. The average-width form the
+ * horizontal policy used over-packs once the ordinals round — 66 labels overlap at
+ * a 1610 px plot — so capacity is derived from the stride floor. The chosen
+ * ordinals stay `round(k x (N-1) / (n-1))`, so both endpoints are exact for
+ * `n >= 2` and the sequence is strictly increasing. `N` is the caller's category
+ * count, never a literal. A capacity that holds every id returns them unchanged —
+ * the identity a fitting small fixture relies on.
  *
- * `annotationCapacity` is {@link capacity} measured against `plotWidth` WITHOUT the
- * axis' one-label floor: when even one complete total cannot fit a category band it is
- * `0`, and the caller draws no optional totals (every total stays in hover) rather
- * than clamping a zero to one.
+ * The totals keep their own width budget at the annotation font. A total is wider
+ * than a rotated label, so only every `totalStride`-th drawn tick also draws its
+ * total, where `totalStride` divides the totals' width by the realised drawn
+ * pitch. `annotationCapacity` is `0` when even one complete total cannot fit a
+ * category band, and every omitted total stays in native hover.
  */
 export function weeklyLabelBudget(
   ids: readonly string[], type: ManagedFigureTypography, plotWidth: number, totalTexts: readonly string[] = [],
 ): WeeklyLabelBudget {
   const count = ids.length
-  const tickWidth = widestLinePx(ids, type.axisPx)
+  const pitch = count === 0 ? 0 : plotWidth / count
+  const stride = pitch > 0
+    ? Math.max(1, Math.ceil((rotatedLabelFootprintPx(type) + ROTATED_TICK_CLEARANCE_PX) / pitch))
+    : Math.max(1, count)
+  const capacity = count === 0 ? 0 : Math.min(count, Math.floor((count - 1) / stride) + 1)
+  const ordinals = count === 0
+    ? []
+    : capacity < 2
+      ? [0]
+      : Array.from({ length: capacity }, (_, index) => Math.round((index * (count - 1)) / (capacity - 1)))
+  const chosen = ordinals.map((ordinal) => ids[ordinal])
   const totalWidth = widestLinePx(totalTexts, type.labelPx)
-  const labelWidth = Math.max(tickWidth, totalWidth)
-  const capacity = Math.max(1, Math.floor((plotWidth + GUTTER_ROOM_PX) / (labelWidth + GUTTER_ROOM_PX)))
-  const annotationCapacity = Math.max(0, Math.floor((plotWidth + GUTTER_ROOM_PX) / (labelWidth + GUTTER_ROOM_PX)))
-  if (capacity >= count) return { ticks: { ids, labels: ids }, capacity, labelWidth, annotationCapacity }
-  const ordinals = capacity < 2
-    ? [0]
-    : Array.from({ length: capacity }, (_, index) => Math.round((index * (count - 1)) / (capacity - 1)))
-  const ticks = ordinals.map((ordinal) => ids[ordinal])
-  return { ticks: { ids: ticks, labels: ticks }, capacity, labelWidth, annotationCapacity }
+  const annotationCapacity = totalTexts.length === 0
+    ? 1
+    : Math.max(0, Math.floor((plotWidth + GUTTER_ROOM_PX) / (totalWidth + GUTTER_ROOM_PX)))
+  const drawnPitch = realisedDrawnPitchPx(ordinals, pitch, stride)
+  const totalStride = totalWidth > 0 && drawnPitch > 0
+    ? Math.max(1, Math.ceil((totalWidth + GUTTER_ROOM_PX) / drawnPitch))
+    : 1
+  const totalIds = chosen.filter((_, index) => index % totalStride === 0)
+  return { ticks: { ids: chosen, labels: chosen }, capacity, totalWidth, annotationCapacity, totalIds }
 }
 
 /**

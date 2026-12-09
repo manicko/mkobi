@@ -1,11 +1,15 @@
 import { describe, it, expect } from 'vitest'
+import { readFileSync } from 'node:fs'
 import type { PackageChartDefinition } from '../../../../shared/types/api.types'
-import type { ChartResult, GroupIdentity, TypedRow } from '../../../../shared/types/managedDashboard.types'
+import type {
+  ChartResult, GroupIdentity, QueryWeekScope, TypedRow,
+} from '../../../../shared/types/managedDashboard.types'
 import { brandGroupId } from '../../../../shared/types/managedDashboard.types'
 import { convertManagedChartPresentation, type ManagedChartFigure } from './managedChartConversion'
 import { MANAGED_PDF_FIGURE_TYPE, MANAGED_SCREEN_FIGURE_TYPE, type ManagedFigureTypography } from './managedChartFigureType'
 import type { ManagedV2FigureInput } from './managedChartPalette'
-import { GUTTER_ROOM_PX, estimatedLineWidth, verticalLegendWidthPx } from './managedChartV2Figure'
+import { estimatedLineWidth, stackPlotWidth, verticalLegendWidthPx } from './managedChartV2Figure'
+import { civilDateToDdMmYyyy, ddMmYyyyUtc, isoWeekStartUtc } from './managedChartPlotValues'
 
 /*
  * Task 168: the real 130-week G04 drew all 130 full ISO ticks and all 130 totals
@@ -80,8 +84,14 @@ function compiled(
   return convertManagedChartPresentation(definition, data, screen(width), type).figure
 }
 
-function axisOf(figure: ManagedChartFigure): { categoryarray: string[]; tickvals: string[]; ticktext: string[]; tickangle?: number } {
-  return figure.layout.xaxis as { categoryarray: string[]; tickvals: string[]; ticktext: string[]; tickangle?: number }
+function axisOf(figure: ManagedChartFigure): {
+  categoryarray: string[]; tickvals: string[]; ticktext: string[]; tickangle?: number
+  range?: number[]; autorange?: boolean
+} {
+  return figure.layout.xaxis as {
+    categoryarray: string[]; tickvals: string[]; ticktext: string[]; tickangle?: number
+    range?: number[]; autorange?: boolean
+  }
 }
 
 /** The plotted ordinals of the drawn ticks, in drawn order. */
@@ -90,9 +100,19 @@ function drawnOrdinals(figure: ManagedChartFigure): number[] {
   return axis.tickvals.map((id) => axis.categoryarray.indexOf(id))
 }
 
+/** The plot width the figure budgets on, from the same owners the builder reads. */
+function plotWidthOf(figure: ManagedChartFigure, width: number, type: ManagedFigureTypography): number {
+  return stackPlotWidth(screen(width), figure.data.map((trace) => String(trace.name ?? '')), type)
+}
+
 /** The logical x centre of a category under the axis' uniform category band. */
-function bandCentre(width: number, categoryCount: number, ordinal: number): number {
-  return ((ordinal + 0.5) * width) / categoryCount
+function bandCentre(plotWidth: number, categoryCount: number, ordinal: number): number {
+  return ((ordinal + 0.5) * plotWidth) / categoryCount
+}
+
+/** The horizontal footprint of one `-90°` axis label: Plotly's 1.3 line spacing of the axis font. */
+function rotatedFootprint(type: ManagedFigureTypography): number {
+  return Math.ceil(1.3 * type.axisPx)
 }
 
 interface Surface {
@@ -141,11 +161,23 @@ describe('weekly display budget (168)', () => {
     expect(axis.tickvals.length).toBeGreaterThanOrEqual(1)
   })
 
-  it('draws a strictly increasing, evenly spaced subset that leaves real room for every label', () => {
+  it('draws a strictly increasing, evenly spaced subset that leaves real room for every rotated label', () => {
+    // The rendered promise (research 313 §5): the 130-week fixture draws exactly this
+    // many dates at each accepted surface — the count a stride floor yields, not the
+    // average-width budget the horizontal policy used.
+    const EXPECTED: Record<string, number> = {
+      '1366 card (screen)': 44,
+      '1838 card (screen)': 65,
+      '390 card (screen)': 7,
+      'PDF plan 1600 (pdf)': 33,
+      'PDF narrow 1151 (pdf)': 26,
+      'PDF phone 94 (pdf)': 1,
+    }
     for (const surface of SURFACES) {
       const figure = compiled(chart(), weekly(), surface.width, surface.type)
       const ordinals = drawnOrdinals(figure)
       const axis = axisOf(figure)
+      const plotWidth = plotWidthOf(figure, surface.width, surface.type)
 
       // In domain, strictly increasing: the selected sets are deterministic subsets.
       expect(ordinals.every((ordinal) => ordinal >= 0 && ordinal < 130)).toBe(true)
@@ -155,55 +187,74 @@ describe('weekly display budget (168)', () => {
         expect(ordinals[0]).toBe(0)
         expect(ordinals[ordinals.length - 1]).toBe(129)
       }
-      // The count is a budget of the REAL width: a fitting small fixture keeps every
-      // label, and the count never exceeds what one line of the widest label holds.
-      const labelWidth = Math.max(...axis.tickvals.map((id) => estimatedLineWidth(id, surface.type)))
-      expect(axis.tickvals.length).toBeLessThanOrEqual(
-        Math.max(1, Math.floor((surface.width + GUTTER_ROOM_PX) / (labelWidth + GUTTER_ROOM_PX))),
-      )
-      // Real room at the plotted x positions: every adjacent pair is at least one
-      // label wide plus the shared gutter. The stride is DERIVED from those positions.
+      // The drawn count is the realised-stride capacity re-derived from the geometry.
+      expect(axis.tickvals.length).toBe(EXPECTED[surface.label])
+      // Every adjacent drawn pair clears the rotated label footprint plus the 8 px
+      // clearance at the PLOT width the figure budgets on (never the caller width).
+      const required = rotatedFootprint(surface.type) + 8
       for (let index = 1; index < ordinals.length; index += 1) {
-        const previous = bandCentre(surface.width, 130, ordinals[index - 1])
-        const current = bandCentre(surface.width, 130, ordinals[index])
-        expect(current - previous).toBeGreaterThanOrEqual(estimatedLineWidth(axis.tickvals[index], surface.type) + GUTTER_ROOM_PX)
+        const previous = bandCentre(plotWidth, 130, ordinals[index - 1])
+        const current = bandCentre(plotWidth, 130, ordinals[index])
+        expect(current - previous).toBeGreaterThanOrEqual(required)
       }
+      // The category range is pinned, so the modelled band pitch is the drawn pitch.
+      expect(axis.range).toEqual([-0.5, 129.5])
     }
-    // A width that cannot hold every label draws fewer; a wider plot never draws fewer
-    // labels than a narrower one. This ties the count to the caller's logical width
-    // instead of any internal constant, so a fixed stride could not pass it.
+    // A wider plot never draws fewer labels than a narrower one. This ties the count to
+    // the caller's logical width instead of any internal constant, so a fixed stride
+    // could not pass it.
     const counts = [390, 1366, 1838].map((width) => axisOf(compiled(chart(), weekly(), width)).tickvals.length)
     expect(counts[0]).toBeLessThan(counts[1])
     expect(counts[1]).toBeLessThan(counts[2])
-    // A small fixture — 3 weeks that easily fit a desktop width — keeps every label.
-    const small = weekly({
-      rows: denseWeeks().rows.slice(0, 3),
-      annotations: denseWeeks().annotations.slice(0, 3),
+    // Every week is drawn for any range that fits the wide reference (65 weeks or fewer).
+    for (const weeks of [3, 6, 12, 52, 65]) {
+      const slice = weekly({
+        rows: denseWeeks().rows.slice(0, weeks),
+        annotations: denseWeeks().annotations.slice(0, weeks),
+      })
+      const wide = axisOf(compiled(chart(), slice, 1838))
+      expect(wide.tickvals).toEqual(wide.categoryarray)
+      expect(wide.tickvals).toHaveLength(weeks)
+    }
+    // A six-week phone range labels every week too: the narrow surface still fits them.
+    const six = weekly({
+      rows: denseWeeks().rows.slice(0, 6),
+      annotations: denseWeeks().annotations.slice(0, 6),
     })
-    const smallAxis = axisOf(compiled(chart(), small, 1300))
-    expect(smallAxis.tickvals).toEqual(smallAxis.categoryarray)
-    expect(smallAxis.tickvals).toHaveLength(3)
+    expect(axisOf(compiled(chart(), six, 390)).tickvals).toHaveLength(6)
   })
 
-  it('draws each total exactly on its budgeted week and leaves hidden weeks to hover', () => {
+  it('draws each total exactly on a budgeted week and leaves hidden weeks to hover', () => {
     const figure = compiled(chart(), weekly(), 1838)
     const ordinals = new Set(drawnOrdinals(figure))
     const annotations = figure.layout.annotations ?? []
-    expect(annotations.length).toBe(ordinals.size)
-    // Every drawn total sits on a budgeted category and carries its real number.
-    for (const annotation of annotations) expect(ordinals.has(Number(annotation.x))).toBe(true)
+    // A total is wider than a rotated date, so the drawn totals are a strided subset
+    // of the drawn ticks — never more than one per labelled week.
+    expect(annotations.length).toBeGreaterThan(0)
+    expect(annotations.length).toBeLessThanOrEqual(ordinals.size)
+    // Every drawn total sits on a drawn week and carries its real number.
+    for (const annotation of annotations) {
+      expect(ordinals.has(Number(annotation.x))).toBe(true)
+      expect(String(annotation.text)).toMatch(/^\d+$/)
+    }
   })
 
-  it('pins the weekly tick angle so full ISO labels stay horizontal even when crowded', () => {
-    // Plotly auto-rotates (and auto-skips) categorical ticks once their drawn boxes
-    // stop fitting; the captured build drew 15x64 rotated boxes. The weekly axis now
-    // states `tickangle: 0`, so Plotly has nothing to rotate — and the budget above
-    // keeps the horizontal labels from colliding. Other families keep their angle.
-    expect(axisOf(compiled(chart(), weekly(), 1838)).tickangle).toBe(0)
-    expect(axisOf(compiled(chart(), weekly(), 1838, MANAGED_PDF_FIGURE_TYPE)).tickangle).toBe(0)
+  it('draws the weekly dates near vertical and pins the category range', () => {
+    // Task 168 rejected UNBUDGETED auto-rotation, not rotation: the 168-repair pitch
+    // budget now bounds the near-vertical labels, so the weekly axis states `-90` and
+    // pins the category range so its modelled pitch is the drawn pitch. Other families
+    // keep neither an angle nor a range.
+    const wide = axisOf(compiled(chart(), weekly(), 1838))
+    expect(wide.tickangle).toBe(-90)
+    expect(wide.range).toEqual([-0.5, 129.5])
+    expect(wide.autorange).toBe(false)
+    const pdf = axisOf(compiled(chart(), weekly(), 1838, MANAGED_PDF_FIGURE_TYPE))
+    expect(pdf.tickangle).toBe(-90)
+    expect(pdf.range).toEqual([-0.5, 129.5])
     for (const width of [1838, 1366, 390]) {
       const figure = compiled(chart({ code: 'G01', kind: 'stacked_bar', period: 'calendar_year' }), weekly(), width)
       expect(axisOf(figure).tickangle).toBeUndefined()
+      expect(axisOf(figure).range).toBeUndefined()
     }
   })
 
@@ -294,15 +345,18 @@ function mixedTotals(missing: number): ChartResult {
 
 interface Extent { readonly x: number; readonly y: number; readonly w: number; readonly h: number; readonly text: string }
 
-/** The drawn annotations as logical boxes: x centre at the category pitch, y, and own-font text width. */
-function annotationExtents(figure: ManagedChartFigure, width: number): Extent[] {
+/** The drawn annotations as logical boxes: x centre at the pinned category pitch, y, and own-font text width. */
+function annotationExtents(figure: ManagedChartFigure, width: number, type: ManagedFigureTypography): Extent[] {
   const axis = axisOf(figure)
   const categories = axis.categoryarray.length
+  // The range is pinned to the full category set, so a category band is exactly
+  // `plotWidth / categories` — the plot width, not the caller width.
+  const plotWidth = plotWidthOf(figure, width, type)
   return (figure.layout.annotations ?? []).map((annotation) => {
     const size = annotation.font?.size ?? MANAGED_SCREEN_FIGURE_TYPE.labelPx
     const text = String(annotation.text)
     return {
-      x: (Number(annotation.x) + 0.5) * (width / categories),
+      x: (Number(annotation.x) + 0.5) * (plotWidth / categories),
       y: Number(annotation.yref === 'paper' ? 1 : annotation.y),
       w: Math.ceil(Array.from(text).length * 0.7 * size),
       h: size,
@@ -340,7 +394,7 @@ describe('weekly totals are budgeted by their own text width (168 repair)', () =
   it('keeps every wide finite numeric total clear of its neighbour at a 1600 px figure', () => {
     for (const profile of PROFILES) {
       const figure = compiled(chart(), wideTotals(123456789012345), 1600, profile.type)
-      const extents = annotationExtents(figure, 1600)
+      const extents = annotationExtents(figure, 1600, profile.type)
       // The failing case is real: the text is far wider than an ISO-week label.
       const tickWidth = estimatedLineWidth('2024-W01', profile.type)
       expect(Math.max(...extents.map((extent) => extent.w))).toBeGreaterThan(tickWidth)
@@ -354,7 +408,7 @@ describe('weekly totals are budgeted by their own text width (168 repair)', () =
   it('keeps drawn totals clear when most weeks are unavailable, and never draws the verbose sentence', () => {
     for (const profile of PROFILES) {
       const figure = compiled(chart(), mixedTotals(60), 1600, profile.type)
-      const extents = annotationExtents(figure, 1600)
+      const extents = annotationExtents(figure, 1600, profile.type)
       // Inline text is numeric only: no missing week leaks the verbose sentence.
       for (const extent of extents) {
         expect(extent.text).toMatch(/^\d+$/)
@@ -390,14 +444,16 @@ describe('weekly totals are budgeted by their own text width (168 repair)', () =
     expect(bars.customdata[1].split('<br>').at(-1)).toBe('Total 7')
   })
 
-  it('sizes the capacity from the widest drawn total, so a wide total draws strictly fewer labels', () => {
+  it('gives the totals their own budget, so a wide total leaves the axis subset unchanged', () => {
     for (const profile of PROFILES) {
       const narrow = compiled(chart(), weekly(), 1600, profile.type)
       const wide = compiled(chart(), wideTotals(123456789012345), 1600, profile.type)
-      // The tick count follows the WIDTH read, never a fixed stride: a total much
-      // wider than a tick cannot share the same capacity.
-      expect(axisOf(wide).tickvals.length).toBeLessThan(axisOf(narrow).tickvals.length)
-      // Every drawn numeric annotation sits on a drawn tick (same selected id set).
+      // The axis capacity follows the rotated date footprint, never the total text, so
+      // a wide total no longer thins the axis (task 168's coupling is reversed).
+      expect(axisOf(wide).tickvals).toEqual(axisOf(narrow).tickvals)
+      // The wide total does thin the TOTALS: fewer annotations than the narrow total.
+      expect((wide.layout.annotations ?? []).length).toBeLessThan((narrow.layout.annotations ?? []).length)
+      // Every drawn numeric annotation still sits on a drawn tick.
       const drawn = new Set(axisOf(wide).tickvals)
       for (const annotation of wide.layout.annotations ?? []) {
         const ordinal = Number(annotation.x)
@@ -430,7 +486,7 @@ describe('weekly totals are budgeted by their own text width (168 repair)', () =
     expect(figure.layout.annotations).toHaveLength(3)
     expect((figure.layout.annotations ?? []).map((annotation) => annotation.text)).toEqual(['42', '42', '42'])
     // With everything drawn there is still nothing intersecting.
-    expect(intersectingPairs(annotationExtents(figure, 1600))).toBe(0)
+    expect(intersectingPairs(annotationExtents(figure, 1600, MANAGED_SCREEN_FIGURE_TYPE))).toBe(0)
   })
 
   it('never falls back to drawing every total: the weekly budget bounds both ticks and totals', () => {
@@ -439,7 +495,7 @@ describe('weekly totals are budgeted by their own text width (168 repair)', () =
     // that a 130-week chart can never re-draw all 130 totals through that fallback.
     const figure = compiled(chart(), weekly(), 1838)
     expect((figure.layout.annotations ?? []).length).toBeLessThan(130)
-    expect((figure.layout.annotations ?? []).length).toBe(axisOf(figure).tickvals.length)
+    expect((figure.layout.annotations ?? []).length).toBeLessThanOrEqual(axisOf(figure).tickvals.length)
   })
 
   it('keeps the non-weekly families’ missing-total annotation policy unchanged', () => {
@@ -465,10 +521,148 @@ describe('weekly totals are budgeted by their own text width (168 repair)', () =
     // intruded into the title; numeric-only inline text never wraps that tall.
     for (const profile of PROFILES) {
       const figure = compiled(chart(), mixedTotals(60), 1600, profile.type)
-      for (const extent of annotationExtents(figure, 1600)) {
+      for (const extent of annotationExtents(figure, 1600, profile.type)) {
         expect(extent.y).toBeGreaterThanOrEqual(plotTop(figure))
       }
     }
+  })
+})
+
+/*
+ * Task 310: the weekly axis draws each ISO week's canonical Monday as `DD/MM/YYYY`
+ * while the ISO key stays the category id (bar order, stack totals, prior line and
+ * hover). Dates are UTC-safe — the primary path splits the scope's `week_start` as
+ * text, the fallback derives the Monday from the key in UTC — so no local timezone
+ * can move the day (research 313 §8).
+ */
+
+/** One returned week's scope record; the caller overrides the fields under test. */
+function weekScope(
+  isoYear: number, isoWeek: number, weekStart: string, overrides: Partial<QueryWeekScope> = {},
+): QueryWeekScope {
+  return {
+    iso_year: isoYear, iso_week: isoWeek, week_start: weekStart,
+    week_end: weekStart, effective_start: weekStart, effective_end: weekStart,
+    current_partial_week: false, prior_start: null, prior_end: null, prior_reason: null,
+    ...overrides,
+  }
+}
+
+/** Three weeks across a year boundary, two of them partial weeks clipped midweek. */
+function datedWeeks(): { rows: TypedRow[]; annotations: ChartResult['annotations']; periods: QueryWeekScope[] } {
+  const periods = [
+    weekScope(2026, 1, '2025-12-29', { effective_start: '2025-12-30' }),
+    weekScope(2026, 52, '2026-12-21', { effective_start: '2026-12-27' }),
+    weekScope(2026, 53, '2026-12-28', { week_end: '2027-01-03' }),
+  ]
+  const rows = periods.map((period) => ({
+    key: { iso_year: period.iso_year, iso_week: period.iso_week, group: BRAND_A.id },
+    values: { value: { value: 10, reason: null } },
+  }))
+  const annotations: ChartResult['annotations'] = periods.map((period) => ({
+    key: `stack:${period.iso_year}:${period.iso_week}`, kind: 'stack_total',
+    dimensions: { iso_year: period.iso_year, iso_week: period.iso_week }, value: { value: 10, reason: null },
+  }))
+  return { rows, annotations, periods }
+}
+
+describe('weekly start dates are UTC-safe (310)', () => {
+  function datedFigure(periods: QueryWeekScope[]): ManagedChartFigure {
+    const data = datedWeeks()
+    return compiled(chart(), weekly({
+      rows: data.rows,
+      annotations: data.annotations,
+      scope: { ...weekly().scope, weekly_periods: periods },
+    }), 1838)
+  }
+
+  it('draws the canonical Monday from week_start, never the clipped effective_start', () => {
+    const axis = axisOf(datedFigure(datedWeeks().periods))
+    // The keys keep the ISO identity and ordering; the text is the Monday.
+    expect(axis.tickvals).toEqual(['2026-W01', '2026-W52', '2026-W53'])
+    expect(axis.ticktext).toEqual(['29/12/2025', '21/12/2026', '28/12/2026'])
+    // A midweek effective start (30/12 and 27/12) is never the label.
+    expect(axis.ticktext).not.toContain('30/12/2025')
+    expect(axis.ticktext).not.toContain('27/12/2026')
+  })
+
+  it('derives the same Mondays from the ISO keys when the scope has no weekly periods', () => {
+    const axis = axisOf(datedFigure([]))
+    expect(axis.tickvals).toEqual(['2026-W01', '2026-W52', '2026-W53'])
+    expect(axis.ticktext).toEqual(['29/12/2025', '21/12/2026', '28/12/2026'])
+  })
+
+  it('pins ISO week 53 to 28/12/2026 and reproduces every fixture week in UTC', () => {
+    expect(ddMmYyyyUtc(isoWeekStartUtc(2026, 53))).toBe('28/12/2026')
+    expect(isoWeekStartUtc(2026, 53).getUTCDay()).toBe(1)
+    // The pure fallback agrees with the fixture-pinned Mondays, week 1 across a year too.
+    expect(ddMmYyyyUtc(isoWeekStartUtc(2024, 1))).toBe('01/01/2024')
+    expect(ddMmYyyyUtc(isoWeekStartUtc(2025, 52))).toBe('22/12/2025')
+    expect(ddMmYyyyUtc(isoWeekStartUtc(2026, 1))).toBe('29/12/2025')
+    expect(ddMmYyyyUtc(isoWeekStartUtc(2026, 2))).toBe('05/01/2026')
+    // The civil split is textual: no `Date` is constructed on the primary path.
+    expect(civilDateToDdMmYyyy('2026-12-28')).toBe('28/12/2026')
+    expect(civilDateToDdMmYyyy('2026-12-28T00:00:00Z')).toBeNull()
+    // The figure's fallback for 2026-W53 prints the true Monday, never a Sunday.
+    const w53 = compiled(chart(), weekly({
+      rows: [{ key: { iso_year: 2026, iso_week: 53, group: BRAND_A.id }, values: { value: { value: 10, reason: null } } }],
+      annotations: [],
+    }), 1838)
+    expect(axisOf(w53).ticktext).toEqual(['28/12/2026'])
+  })
+
+  it('labels the 130-week slice with its real Mondays while the keys stay the join id', () => {
+    const figure = compiled(chart(), weekly(), 1838)
+    const axis = axisOf(figure)
+    expect(axis.tickvals[0]).toBe('2024-W01')
+    expect(axis.ticktext[0]).toBe('01/01/2024')
+    expect(axis.tickvals.at(-1)).toBe('2026-W26')
+    expect(axis.ticktext.at(-1)).toBe('22/06/2026')
+    // The bars and the prior trace stay keyed by the ISO week, never by the date text.
+    const bars = figure.data[0] as { x: string[] }
+    const prior = figure.data.at(-1) as { x: string[] }
+    expect(bars.x[0]).toBe('2024-W01')
+    expect(prior.x).toEqual(axis.categoryarray)
+  })
+
+  it('never imports the local-getter civil helpers, whose labels shift by timezone', () => {
+    const figureSource = readFileSync('src/features/dashboards/ui/charts/managedChartV2Figure.ts', 'utf8')
+    const helperSource = readFileSync('src/features/dashboards/ui/charts/managedChartPlotValues.ts', 'utf8')
+    // The fallback is pure UTC; routing a label through the local-time helpers would
+    // print a Sunday for a UTC-midnight Monday in a negative-offset zone.
+    for (const source of [figureSource, helperSource]) {
+      expect(source).not.toMatch(/import\s[^;]*\bparseCivilDate\b/)
+      expect(source).not.toMatch(/import\s[^;]*\bformatCivilDate\b/)
+    }
+  })
+
+  it('reserves the rotated date band weekly-only and keeps the 318 px screen plot', () => {
+    const content = (type: ManagedFigureTypography) => convertManagedChartPresentation(
+      chart(), weekly(),
+      { paletteId: 'D', dimensionMode: 'brand', viewport: { width: 1838, sizing: 'content' } },
+      type,
+    ).figure
+
+    const screenFigure = content(MANAGED_SCREEN_FIGURE_TYPE)
+    const screenMargin = screenFigure.layout.margin as { t: number; b: number }
+    // The 458 px weekly minimum pays the 92 px band and keeps the 318 px plot.
+    expect(screenMargin.b).toBe(92)
+    expect(screenFigure.layout.height).toBe(458)
+    expect((screenFigure.layout.height as number) - screenMargin.t - screenMargin.b).toBe(318)
+
+    const pdfFigure = content(MANAGED_PDF_FIGURE_TYPE)
+    const pdfMargin = pdfFigure.layout.margin as { t: number; b: number }
+    expect(pdfMargin.b).toBe(127)
+    // The PDF frame stays capped at 650; the taller band only ever shrinks its plot.
+    expect(pdfFigure.layout.height as number).toBeLessThanOrEqual(650)
+
+    // Every other family keeps the shared 54 px bottom band untouched.
+    const annualRows: TypedRow[] = [2024, 2025, 2026].map((year) => ({
+      key: { year, group: BRAND_A.id }, values: { value: { value: 10, reason: null } },
+    }))
+    const annual = weekly({ scope: { ...weekly().scope, weekly_periods: [] }, rows: annualRows, annotations: [], comparisons: [] })
+    const annualFigure = compiled(chart({ code: 'G01', kind: 'stacked_bar', period: 'calendar_year' }), annual, 390)
+    expect((annualFigure.layout.margin as { b: number }).b).toBe(54)
   })
 })
 
