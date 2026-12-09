@@ -15,11 +15,11 @@
 
 This plan carries no task or milestone status. Milestone lifecycle lives only in `.ai/roadmap.yaml`; task state only in the task files.
 
-## 1. Selected batch (27)
+## 1. Selected batch (27 selected; 26 delivered)
 
 `259, 261, 272, 273, 274, 276, 285, 297, 300, 260, 262, 275, 277, 294, 295, 263, 264, 265, 267, 268, 269, 270, 271, 279, 281, 278, 284`
 
-21 are **verify-and-finalize** (content already at HEAD per the plan-86 block ledger); 6 carry real work (`260, 285, 294, 295, 297, 300`). 265 is now in the batch as the task that matches the surviving DP-205 rule (D20); 291 is withdrawn and moves to the exclusions table.
+21 are **verify-and-finalize** (content already at HEAD per the plan-86 block ledger); 6 carry real work (`260, 285, 294, 295, 297, 300`). 265 is now in the batch as the task that matches the surviving DP-205 rule (D20); 291 is withdrawn and moves to the exclusions table. **26 tasks are delivered and moved; `279` is correctly held in `todo/` as the deferred 27th slot** because its residence is unreachable until `283` lands (§2), not because it failed a gate.
 
 ### Exclusions and reasons
 
@@ -180,12 +180,19 @@ Lanes: **H** = `uv run --no-sync pytest <paths> -q` · **D** = the running test 
 
 ## 8. Definition of done for the batch
 
-1. All 27 tasks have their named gates re-run at one recorded revision, with command and exit status; each verify-and-finalize record says "content present at `<commit>`; no code change" or names the single owned mismatch fixed.
+1. All 26 delivered tasks have their named gates re-run at one recorded revision, with command and exit status; each verify-and-finalize record says "content present at `<commit>`; no code change" or names the single owned mismatch fixed (`279` is held in `todo/`; see §2).
 2. Only `260, 285, 294, 295, 297, 300` change code/tests/docs; nothing shipped is rewritten to look busy; no test is weakened to make a gate pass. The `bd4abf60` revert restores the DP-205 canonicalisation and 297 lands on top of it.
 3. `260, 285, 294, 295, 297` and `300` each satisfy their own `acceptance_criteria`; any blocked sub-item (only 300/E1-08, if the pinned Trivy pull fails) is reported with the exact error and its owner.
-4. 27 task files are moved unchanged to `done/<stem>_DONE.yaml`, one per commit; each commit subject names the task id and its milestone id; no `git add -A`, no history rewrite.
+4. 26 task files are moved unchanged to `done/<stem>_DONE.yaml`, one per commit; each commit subject names the task id and its milestone id; no `git add -A`, no history rewrite. `279` remains in `todo/` as the deferred 27th slot, blocked by `283`.
 5. `.\Makefile.ps1 roadmap-check` exits 0 at the final revision; `config-check --offline` is clean; generated artifacts are regenerated, not hand-edited.
 6. No milestone `status` was written by the batch; acceptance remains a validator/maintainer gate, and this plan does not accept either milestone.
+
+### Validation record (ingestion batch, 2026-12-08)
+
+- **F-01 accepted exception (audit trail).** `.ai/tasks/done/297-…_DONE.yaml` was deliberately reconciled by merge `bdd65397` to carry the upstream `4ae624f1` / P11-sub-v2 wording that D20 requires. Its committed blob (`5c66d76e`) exists in neither parent of that merge, so it is a documented post-move reconciliation made by the Tech Lead's merge, not an implementor rewriting a moved file; consequently `check_task_move.py verify` cannot pass at `HEAD` for 297. Recorded here instead of rewriting history. Smaller, same class: `312`'s move (`b97c55eb`, R095) replaced its `no-go` verdict sentence in place rather than adding an `amendments:` block, so the original sentence is not recoverable from the file; `313`'s move (`3ffa6615`, R055) appended an attributed `amendments:` block *with* the move instead of before dispatch. Both are content-preserving in intent and are recorded here, not repaired.
+- **F-03 erratum.** `e93d58e4`'s body says "9 vulnerability records: 3 HIGH, 5 MEDIUM, 1 LOW"; the committed `tests/fixtures/dependency_scan/uv-lock-trivy-0.77.0.json` holds **10 records (3 HIGH / 6 MEDIUM / 1 LOW)** across 10 packages. The fixture is a genuine `Trivy 0.77.0` capture and the suite passes; the commit message cannot be amended, so this plan is the correction of record.
+- **F-02 follow-up (no code change in this batch).** `src/mkobi/config.py:998-1000` still claims "Plan 07 owns the route-level guard … this setting only states the size", which `295`'s AC5 requires corrected; the next implementor pass fixes that comment.
+- **F-04 follow-up.** The `int(deadline - now_mono)` truncation in `IngestionBatchService._deliver` and the flaky `[2400]` assertion are now task `317` under `PA-ING-06`, with the arithmetic and the smallest fix recorded there.
 
 ## 9. Theiss wave (tasks 301–316)
 
@@ -228,6 +235,8 @@ Lanes: **H** = `uv run --no-sync pytest <paths> -q` · **D** = the running test 
 - **311 — `go-with-changes`, resolved by P14.** The collision is real and deterministic: `TISWELL` and `ЛЕСНОЙ БАЛЬЗАМ` hash to brand slot 8 and read `#477B96` in palette E; `barTrace` writes only `marker.color`, so the pair is pixel-identical. A result-scoped, prefix-stable assignment contradicted the identity mapping until the maintainer recorded register row `P14`, which waives it for managed Theiss V2 charts. 302 implements the P14 shape and 314 verifies it.
 - **312 — `go-with-changes`.** The route exists and needs no new mechanism: a scoped `profile_year`-only commit in `useManagedV2DashboardControls` built from `applied` (never `draft`), the market key untouched so exactly one structure read dispatches with the last applied main filters, and four replacement assertions plus six fixture cases handed to 306. V2 G11 is `profile_year ∩ applied interval`, like G05–G10; the fixed current ISO YTD window is V1.
 - **313 — `go-with-changes`.** Adopted: wide 1838 px (65 dates) and narrow 390 px (7); `tickangle: -90`; rotated footprint `ceil(1.3 × axisPx)` (16/23); 8 px clearance; a weekly-only 92/127 px bottom band; a pinned `xaxis.range = [-0.5, N−0.5]`; and the realised-stride capacity inequality, because the average formula over-packs (66 labels overlap at a 1610 px plot). Dates come from `week_start` with a UTC-safe ISO fallback; the pinned `tickangle: 0` and the coupled width budget are replaced, not deleted; 316 inherits the pixel proof and the replay contract.
+- **308 and 310 are amended for dispatch** (`audit-308`, `audit-310`): 308 is the read-path candidate only — the `…009` index also declared on the model, the `literal_column` date key, the zero-padded-ISO precondition, and structural 1e-6 parity, with the grain, 87 % storage and republish claims withdrawn — and 310 carries the height decision (420 → 458 screen, PDF accepts −73 px), the corrected `files:`/`tests_to_run`, and falsifiable AC-1/AC-3; 310 proceeds after 302 lands.
+- **302 and 306 are amended for dispatch** (`audit-302`, `audit-306`): 302 fixes the real identities (`TISWELL` / `ЛЕСНОЙ БАЛЬЗАМ`, palette-E slot 8 `#477B96`), replaces the browser check with figure-config evidence, states the touching-only slot rule and splits the ten-slot/overflow acceptance; 306 records the `restorePending` rejection, the `null` deselect, the record-write and prune guards, the "`applied`, never `draft`" criterion and the corrected pin/model-suite home. Dispatch order: `302 → 306`; `310` after 302; `308` independent.
 
 ### Withdrawn: 304 and 305
 
