@@ -218,7 +218,8 @@ async def _managed_admission(
     client: AsyncClient, dashboard_id: UUID, batch_id: UUID, member_id: UUID
 ) -> Response:
     return await client.put(
-        "/api/v1/dashboards/" + str(dashboard_id)
+        "/api/v1/dashboards/"
+        + str(dashboard_id)
         + f"/ingestion-batches/{batch_id}/members/{member_id}",
         files={"file": ("member.csv", PAYLOAD, "text/csv")},
     )
@@ -308,9 +309,7 @@ def application(
 
 def _client(application: FastAPI) -> AsyncClient:
     """Build a client that drives the application in-process."""
-    return AsyncClient(
-        transport=ASGITransport(app=application), base_url="http://test"
-    )
+    return AsyncClient(transport=ASGITransport(app=application), base_url="http://test")
 
 
 @pytest.mark.parametrize("admission", ADMISSIONS)
@@ -352,7 +351,9 @@ async def test_the_admission_beyond_the_slot_count_is_refused_before_the_parser(
             # The refusal is the published retryable capacity problem, rendered
             # by the central problem handler as RFC 9457.
             assert refused.status_code == 503
-            assert refused.headers["content-type"].startswith("application/problem+json")
+            assert refused.headers["content-type"].startswith(
+                "application/problem+json"
+            )
             problem = refused.json()
             assert problem["code"] == ErrorCode.UPLOAD_STORAGE_UNAVAILABLE.value
             assert problem["status"] == 503

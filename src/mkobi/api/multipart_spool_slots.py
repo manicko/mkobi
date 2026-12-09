@@ -74,9 +74,7 @@ class MultipartSpoolSlotLimiter:
             ValueError: If ``slots`` is not at least 1.
         """
         if slots < 1:
-            raise ValueError(
-                f"multipart parser slots must be at least 1, got {slots}"
-            )
+            raise ValueError(f"multipart parser slots must be at least 1, got {slots}")
         self._slots = slots
         self._in_use = 0
 
@@ -111,9 +109,7 @@ class MultipartSpoolSlotLimiter:
                 release from silently widening the bound.
         """
         if self._in_use < 1:
-            raise RuntimeError(
-                "multipart parser slot released without an acquisition"
-            )
+            raise RuntimeError("multipart parser slot released without an acquisition")
         self._in_use -= 1
 
 

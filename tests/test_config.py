@@ -261,7 +261,9 @@ class TestSettingsFromEnv(TestSettingsBase):
         settings = Settings()
         assert settings.upload.max_file_size_mb == 200
 
-    def test_load_environment_enum_from_env(self, monkeypatch, guarded_positive_reserve):
+    def test_load_environment_enum_from_env(
+        self, monkeypatch, guarded_positive_reserve
+    ):
         """Test loading ENV from environment variable."""
         monkeypatch.setenv("ENV", "production")
         monkeypatch.setenv("ADMIN_USERNAME", "testadmin@example.com")
@@ -994,9 +996,7 @@ class TestUploadReserveIsPositiveInGuardedTiers(TestSettingsBase):
         assert settings.upload.data_volume_reserve_bytes == 0
         assert settings.requires_production_guards is False
 
-    @pytest.mark.parametrize(
-        "tier", ["production", "staging", "development", "test"]
-    )
+    @pytest.mark.parametrize("tier", ["production", "staging", "development", "test"])
     def test_a_positive_reserve_is_accepted_in_every_tier(self, monkeypatch, tier):
         """The rule refuses only zero; a positive reserve passes in every tier."""
         if tier in {"production", "staging"}:

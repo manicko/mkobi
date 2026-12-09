@@ -221,13 +221,13 @@ export function realDenseCapture(): ManagedExportCaptureInput {
  *
  * The measured series (width: total px) is:
  *
- *   1600-1565: 9173   1564: 9322   1563-1553: 9173   1552: 9322   ...
- *   1419-1409: 9173   1408: 9322   1407-1385: 9173   1384: 9322   1383-1373: 9173
- *   1372: 9322   1371-1363: 9173   1362-1361: 9322   1360: 9561   1359-1349: 9322
- *   1348: 9561   1347-1337: 9322   1336: 9561   1335-1325: 9322   1324: 9561
- *   1323-1313: 9322   1312: 9561   1311-1301: 9322   1300: 9561   1299-1289: 9322
- *   1288: 9561   1287-1277: 9322   1276: 9561   1275-1265: 9322   1264: 9561
- *   1263-1254: 9322   1253: 12322   1252: 12561   1251-1242: 12322   1241-1240: 12561
+ *   1600-1565: 9211   1564: 9360   1563-1553: 9211   1552: 9360   ...
+ *   1419-1409: 9211   1408: 9360   1407-1385: 9211   1384: 9360   1383-1373: 9211
+ *   1372: 9360   1371-1363: 9211   1362-1361: 9360   1360: 9599   1359-1349: 9360
+ *   1348: 9599   1347-1337: 9360   1336: 9599   1335-1325: 9360   1324: 9599
+ *   1323-1313: 9360   1312: 9599   1311-1301: 9360   1300: 9599   1299-1289: 9360
+ *   1288: 9599   1287-1277: 9360   1276: 9599   1275-1265: 9360   1264: 9599
+ *   1263-1254: 9360   1253: 12360   1252: 12599   1251-1242: 12360   1241-1240: 12599
  *
  * and `planManagedPdfPages` accepts every width from 1254 up, refusing
  * `chart_label_floor` from 1253 down.
@@ -236,8 +236,8 @@ export function realDenseCapture(): ManagedExportCaptureInput {
  *
  *   - narrowing does NOT monotonically reduce the decoded cost. G11's scatter
  *     label strip re-anchors against the frame edge on a 12 px cadence, so isolated
- *     strokes need one extra 999 px band: 1287 totals 9322 px (47,989,656 decoded,
- *     feasible) while the wider 1288 totals 9561 px (49,258,272 decoded, over the
+ *     strokes need one extra 999 px band: 1275 totals 9360 px (47,736,000 decoded,
+ *     feasible) while the wider 1276 totals 9599 px (48,993,296 decoded, over the
  *     48,000,000 job cap), and 1300/1312/1324 are strokes again. A search that only
  *     halves widths skips the feasible geometry beside a stroke;
  *   - below 1254 px the five profile families wrap their thirty segment labels into
@@ -250,8 +250,8 @@ export const RECORDED_WIDTH_SET = Object.freeze({ from: 1600, to: 1240 })
  * The measured single-width wrap strokes of {@link recordedTotal}, top to bottom.
  *
  * Above 1362 px G11's wide strip needs one extra band on these strokes only
- * (9173 -> 9322 px); below 1363 the same phenomenon needs 999 px, which takes the
- * document to 9561 px on the strokes `RECORDED_LOW_WRAP_STEPS`.
+ * (9211 -> 9360 px); below 1363 the same phenomenon needs 999 px, which takes the
+ * document to 9599 px on the strokes `RECORDED_LOW_WRAP_STEPS`.
  */
 const RECORDED_HIGH_WRAP_STEPS: readonly number[] = [
   1564, 1552, 1540, 1528, 1516, 1504, 1492, 1480, 1468, 1456, 1444, 1432, 1420, 1408, 1384, 1372,
@@ -264,7 +264,7 @@ const COMPACT_G11_BELOW = 1363
 
 /**
  * The measured widths whose profile legend is wrapped into a second band, and the
- * strokes inside it where G11 adds the last extra band (12322 -> 12561 px).
+ * strokes inside it where G11 adds the last extra band (12360 -> 12599 px).
  */
 const RECORDED_WRAPPED_BAND = Object.freeze({
   highest: 1253,
@@ -274,19 +274,19 @@ const RECORDED_WRAPPED_BAND = Object.freeze({
 /**
  * The summed content height of the eleven families at one measured width.
  *
- * Three base bands, each a different G11 label strip: 9173 px while G11 keeps its
- * wide 611 px strip, 9322 px once the strip re-anchors to 760 px, and 9561 px on
+ * Three base bands, each a different G11 label strip: 9211 px while G11 keeps its
+ * wide 611 px strip, 9360 px once the strip re-anchors to 760 px, and 9599 px on
  * the strokes where it needs 999 px. At 1253 px and below the five profile families
- * wrap their thirty segment labels to 1630 px and the document joins the 12322 px
+ * wrap their thirty segment labels to 1630 px and the document joins the 12360 px
  * band (`RECORDED_WRAPPED_BAND` for its own strokes). The 1 px strokes are recorded
  * explicitly, never modelled.
  */
 export function recordedTotal(width: number): number {
   if (width <= RECORDED_WRAPPED_BAND.highest) {
-    return RECORDED_WRAPPED_BAND.strokes.includes(width) ? 12561 : 12322
+    return RECORDED_WRAPPED_BAND.strokes.includes(width) ? 12599 : 12360
   }
-  if (width >= COMPACT_G11_BELOW) return RECORDED_HIGH_WRAP_STEPS.includes(width) ? 9322 : 9173
-  return RECORDED_LOW_WRAP_STEPS.includes(width) ? 9561 : 9322
+  if (width >= COMPACT_G11_BELOW) return RECORDED_HIGH_WRAP_STEPS.includes(width) ? 9360 : 9211
+  return RECORDED_LOW_WRAP_STEPS.includes(width) ? 9599 : 9360
 }
 
 /** The decoded pixel charge of the document at one measured width. */

@@ -399,8 +399,8 @@ function recomputeAt(width: number, rule: ContentRule) {
  * cannot make this suite pass.
  *
  * The recording is what makes the defect visible: a width can total MORE than the
- * height of the narrower width below it, and the feasible widths beside 1304 are the
- * 9322 px strokes rather than the 9561 px ones.
+ * height of the narrower width below it, and the feasible width beside the 1276
+ * stroke is 1275 (9360 px) rather than the taller 9599 px frame.
  */
 const RECORDED_CHARTS = Array.from({ length: 11 }, (_, index) => ({ chartId: `family-${index + 1}`, height: 650 }))
 
@@ -460,25 +460,25 @@ function estimateBaseline(startingHeight: number, expected: readonly number[]): 
 
 describe('planManagedExportRender — the observed 1600 start refines into the nearby feasible bracket', () => {
   it('confirms the recorded premise: 1600 and 1304 both exceed the unchanged job cap', () => {
-    expect(recordedTotal(1600)).toBe(9173)
-    expect(recordedDecoded(1600)).toBe(58_707_200)
+    expect(recordedTotal(1600)).toBe(9211)
+    expect(recordedDecoded(1600)).toBe(58_950_400)
     expect(recordedDecoded(1600)).toBeGreaterThan(MANAGED_EXPORT_LIMITS.maxDecodedPixelsPerJob)
-    // The old search's next candidate: the derived floor(cap / (4 x 9173)) = 1308
-    // clamped below the starting width, then halved to 652 without re-deriving.
-    expect(recordedTotal(1304)).toBe(9322)
-    expect(recordedDecoded(1304)).toBe(48_623_552)
+    // The old search's next candidate: the derived floor(cap / (4 x 9211)) = 1302
+    // clamped below the starting width, then halved to 651 without re-deriving.
+    expect(recordedTotal(1304)).toBe(9360)
+    expect(recordedDecoded(1304)).toBe(48_821_760)
     expect(recordedDecoded(1304)).toBeGreaterThan(MANAGED_EXPORT_LIMITS.maxDecodedPixelsPerJob)
-    expect(recordedTotal(1300)).toBe(9561)
-    expect(recordedTotal(1287)).toBe(9322)
-    expect(recordedDecoded(1287)).toBe(47_989_656)
+    expect(recordedTotal(1300)).toBe(9599)
+    expect(recordedTotal(1282)).toBe(9360)
+    expect(recordedDecoded(1282)).toBe(47_998_080)
   })
 
   it('refines the 1600 failure into the feasible band besides 1304 instead of halving to 652', () => {
     const { plan, seen } = recordedPlan()
     // Deterministic: the caller's width, its own resource estimate, then the upward
-    // bisection of the bracket the passing 1287 opens (1297, 1292, 1289, 1288 - every
+    // bisection of the bracket the passing 1282 opens (1292, 1287, 1284, 1283 - every
     // one a real recompilation, each narrower than the caller's width).
-    expect(seen).toEqual([1600, 1308, 1287, 1297, 1292, 1289, 1288])
+    expect(seen).toEqual([1600, 1302, 1282, 1292, 1287, 1284, 1283])
     // The old frozen list halved away from the failure: no attempt is anywhere near
     // 652, and every attempt stays inside the caller's ceiling.
     expect(seen).not.toContain(652)
@@ -486,16 +486,17 @@ describe('planManagedExportRender — the observed 1600 start refines into the n
     expect(seen.length).toBeLessThanOrEqual(CONTENT_HEIGHT_CANDIDATE_LIMIT)
     expect(plan.kind).toBe('planned')
     if (plan.kind !== 'planned') return
-    // 1308 is the estimate of the caller's own height, and it FAILS at 48.6 M; 1287
-    // is the widest width the search then MEASURED as feasible — 47,989,656 decoded,
-    // under the unchanged cap — whereas 1300, 1304 and 1288 are taller (9561 px) and
-    // over it. Nothing near the halved 652 is ever attempted.
-    expect(plan.width).toBe(1287)
-    expect(plan.plannedDecodedPixels).toBe(47_989_656)
+    // 1302 is the estimate of the caller's own height and still FAILS at 48.7 M; 1282
+    // is the widest width the search then MEASURED as feasible — 47,998,080 decoded,
+    // under the unchanged cap — whereas 1300 is a taller 9599 px stroke, 1304 spends
+    // 48,821,760 and 1283 spends 48,035,520, all over it. Nothing near the halved 652
+    // is ever attempted.
+    expect(plan.width).toBe(1282)
+    expect(plan.plannedDecodedPixels).toBe(47_998_080)
     expect(plan.plannedDecodedPixels).toBeLessThanOrEqual(MANAGED_EXPORT_LIMITS.maxDecodedPixelsPerJob)
     expect(recordedDecoded(plan.width)).toBeLessThan(recordedDecoded(1304))
     expect(recordedDecoded(1304)).toBeGreaterThan(MANAGED_EXPORT_LIMITS.maxDecodedPixelsPerJob)
-    expect(plan.totalLogicalHeight).toBe(9322)
+    expect(plan.totalLogicalHeight).toBe(9360)
     // Every unchanged bound still holds at the chosen geometry.
     for (const chart of plan.charts) {
       expect(chart.width).toBe(plan.width)
@@ -512,7 +513,7 @@ describe('planManagedExportRender — the observed 1600 start refines into the n
     expect(plan.kind).toBe('planned')
     if (plan.kind !== 'planned') return
     expect(plan.width).toBe(1280)
-    expect(plan.plannedDecodedPixels).toBe(47_728_640)
+    expect(plan.plannedDecodedPixels).toBe(47_923_200)
     expect(plan.plannedDecodedPixels).toBeLessThan(MANAGED_EXPORT_LIMITS.maxDecodedPixelsPerJob)
     // The caller's width passes and nothing above it can be wider: the accepted width
     // is the ceiling itself, so the search spends exactly one compile.
@@ -529,56 +530,55 @@ describe('planManagedExportRender — the observed 1600 start refines into the n
   })
 
   it('lands on the feasible side of a recorded discontinuity where a smaller width is TALLER', () => {
-    // The recorded geometry wraps one band per parity stroke: the width 1288 totals
-    // 9561 px while its narrower neighbour 1287 totals 9322 px, and 1287 fits the cap
-    // while 1288 does not. The conclusion depends on measuring that neighbour.
-    expect(recordedTotal(1288)).toBe(9561)
-    expect(recordedTotal(1287)).toBe(9322)
-    expect(recordedDecoded(1288)).toBeGreaterThan(MANAGED_EXPORT_LIMITS.maxDecodedPixelsPerJob)
-    expect(recordedDecoded(1287)).toBe(47_989_656)
-    expect(recordedDecoded(1287)).toBeLessThanOrEqual(MANAGED_EXPORT_LIMITS.maxDecodedPixelsPerJob)
+    // The recorded geometry wraps one band per parity stroke: the width 1276 totals
+    // 9599 px while its narrower neighbour 1275 totals 9360 px, and 1275 fits the cap
+    // while 1276 does not. The conclusion depends on measuring that neighbour.
+    expect(recordedTotal(1276)).toBe(9599)
+    expect(recordedTotal(1275)).toBe(9360)
+    expect(recordedDecoded(1276)).toBeGreaterThan(MANAGED_EXPORT_LIMITS.maxDecodedPixelsPerJob)
+    expect(recordedDecoded(1275)).toBe(47_736_000)
+    expect(recordedDecoded(1275)).toBeLessThanOrEqual(MANAGED_EXPORT_LIMITS.maxDecodedPixelsPerJob)
 
-    // Measured: the 1292 frame fits (48,176,096) although it sits beside the taller 1300
-    // stroke, and 1288 below it is a taller stroke again - the discontinuity decides
-    // which of the walked widths may be accepted.
-    expect(recordedDecoded(1292)).toBe(48_176_096)
-    expect(recordedTotal(1300)).toBe(9561)
-    expect(recordedTotal(1288)).toBe(9561)
-    expect(recordedDecoded(1288)).toBeGreaterThan(MANAGED_EXPORT_LIMITS.maxDecodedPixelsPerJob)
+    // Measured: the 1269 frame fits (47,511,360) even though the wider 1276 stroke
+    // above it does not, so the discontinuity decides which of the walked widths may
+    // be accepted.
+    expect(recordedDecoded(1269)).toBe(47_511_360)
+    expect(recordedTotal(1276)).toBe(9599)
+    expect(recordedDecoded(1276)).toBeGreaterThan(MANAGED_EXPORT_LIMITS.maxDecodedPixelsPerJob)
 
-    const { plan, seen } = recordedPlan({ defaultWidth: 1292 })
+    const { plan, seen } = recordedPlan({ defaultWidth: 1276 })
     expect(plan.kind).toBe('planned')
     if (plan.kind !== 'planned') return
-    // 1292 passes, its own estimate is 1287 (also a pass), and the bracket between
-    // that pass and the failing 1292 is bisected upward: 1289 and 1288 are recompiled
-    // and both are the taller stroke, so the widest feasible width stays 1287.
-    expect(seen).toEqual([1292, 1287, 1289, 1288])
+    // 1276's own resource estimate (1250) sits below the readable floor, so the observed
+    // transition bracket compiles 1263 first; the backtrack then climbs the bracket to
+    // the widest measured pass on the feasible side of the 1276 stroke.
+    expect(seen).toEqual([1276, 1250, 1263, 1269, 1272, 1274, 1275])
     expect(new Set(seen).size).toBe(seen.length)
-    expect(seen.every((width) => width <= 1292)).toBe(true)
+    expect(seen.every((width) => width <= 1276)).toBe(true)
     expect(seen.length).toBeLessThanOrEqual(CONTENT_HEIGHT_CANDIDATE_LIMIT)
     // The accepted frame is the widest measured width on the feasible side.
-    expect(plan.width).toBe(1287)
-    expect(plan.plannedDecodedPixels).toBe(47_989_656)
-    expect(plan.totalLogicalHeight).toBe(9322)
+    expect(plan.width).toBe(1275)
+    expect(plan.plannedDecodedPixels).toBe(47_736_000)
+    expect(plan.totalLogicalHeight).toBe(9360)
   })
 
   it('derives the step from the failure heights instead of a frozen first height', () => {
-    // Measured: the 1360 stroke totals 9561 px. Its own estimate is 1255 px, whereas
-    // the OLD list's frozen estimate from the FIRST height (1308 px) skips the entire
-    // feasible 1254..1287 band the failure actually sits above.
-    expect(recordedTotal(1360)).toBe(9561)
-    expect(firstContentWidth(recordedTotal(1360), 1360)).toBe(1255)
-    const frozen = estimateBaseline(recordedTotal(DEFAULT_WIDTH), [1308, 654, 436, 327, 261, 218, 186, 163])
-    expect(frozen).not.toContain(1255)
+    // Measured: the 1360 stroke totals 9599 px. Its own estimate is 1250 px, whereas
+    // the OLD list's frozen estimate from the FIRST height (1302 px) skips the entire
+    // feasible band the failure actually sits above.
+    expect(recordedTotal(1360)).toBe(9599)
+    expect(firstContentWidth(recordedTotal(1360), 1360)).toBe(1250)
+    const frozen = estimateBaseline(recordedTotal(DEFAULT_WIDTH), [1302, 651, 434, 325, 260, 217, 186, 162])
+    expect(frozen).not.toContain(1250)
 
     const { plan, seen } = recordedPlan({ defaultWidth: 1360 })
     expect(plan.kind).toBe('planned')
     if (plan.kind !== 'planned') return
     // The FIRST step after the failure is the estimate of the failure's own height...
-    expect(seen.slice(0, 2)).toEqual([1360, 1255])
+    expect(seen.slice(0, 2)).toEqual([1360, 1250])
     // ...and the backtrack then climbs to the widest feasible width in the bracket.
-    expect(plan.width).toBe(1287)
-    expect(plan.plannedDecodedPixels).toBe(47_989_656)
+    expect(plan.width).toBe(1282)
+    expect(plan.plannedDecodedPixels).toBe(47_998_080)
     expect(new Set(seen).size).toBe(seen.length)
     expect(seen.every((width) => width <= 1360)).toBe(true)
     expect(seen.length).toBeLessThanOrEqual(CONTENT_HEIGHT_CANDIDATE_LIMIT)
@@ -604,22 +604,23 @@ describe('planManagedExportRender — the observed 1600 start refines into the n
   })
 
   it('backtracks upward from the low estimate toward the widest feasible width', () => {
-    // Measured: the 1360 stroke totals 9561 px, so its own resource estimate is 1255 —
-    // far below the widest frame the data supports. The 1292 and 1287 frames both fit
-    // (48,176,096 and 47,989,656 decoded) and the page planner places them.
-    expect(recordedTotal(1360)).toBe(9561)
-    expect(firstContentWidth(recordedTotal(1360), 1360)).toBe(1255)
-    expect(recordedDecoded(1292)).toBe(48_176_096)
-    expect(recordedDecoded(1287)).toBe(47_989_656)
-    expect(recordedFloor(1292)).toBe(true)
-    expect(recordedFloor(1287)).toBe(true)
+    // Measured: the 1360 stroke totals 9599 px, so its own resource estimate is 1250 —
+    // far below the widest frame the data supports. The 1282 and 1275 frames both fit
+    // (47,998,080 and 47,736,000 decoded) and the page planner places them.
+    expect(recordedTotal(1360)).toBe(9599)
+    expect(firstContentWidth(recordedTotal(1360), 1360)).toBe(1250)
+    expect(recordedDecoded(1282)).toBe(47_998_080)
+    expect(recordedDecoded(1275)).toBe(47_736_000)
+    expect(recordedFloor(1282)).toBe(true)
+    expect(recordedFloor(1275)).toBe(true)
 
     const { plan, seen } = recordedPlan({ defaultWidth: 1360 })
     expect(plan.kind).toBe('planned')
     if (plan.kind !== 'planned') return
-    // The descent reaches the estimate (1255, a pass), then the search BACKTRACKS
-    // upward and bisects the bracket between that pass and the failing 1360.
-    expect(seen).toEqual([1360, 1255, 1307, 1281, 1294, 1287, 1290, 1288])
+    // The descent reaches the estimate (1250, below the readable floor); the observed
+    // transition then compiles 1305 and 1282 passes, and the search BACKTRACKS upward,
+    // bisecting the bracket between that pass and the failing 1305.
+    expect(seen).toEqual([1360, 1250, 1305, 1282, 1293, 1287, 1284, 1283])
     // A widening step is a real recompilation: it rises after a pass, and it never
     // exceeds the caller's starting width.
     const rises = seen.filter((width, index) => index > 0 && width > seen[index - 1])
@@ -629,14 +630,14 @@ describe('planManagedExportRender — the observed 1600 start refines into the n
     expect(seen.length).toBeLessThanOrEqual(CONTENT_HEIGHT_CANDIDATE_LIMIT)
     // The accepted frame is the widest feasible width this document supports, not the
     // estimate the descent happened to land on.
-    expect(plan.width).toBe(1287)
-    expect(plan.plannedDecodedPixels).toBe(47_989_656)
-    expect(plan.plannedDecodedPixels).toBeGreaterThan(1255 * recordedTotal(1255) * 4)
+    expect(plan.width).toBe(1282)
+    expect(plan.plannedDecodedPixels).toBe(47_998_080)
+    expect(plan.width).toBeGreaterThan(firstContentWidth(recordedTotal(1360), 1360))
   })
 
   it('finds the widest feasible width from every start that misses it on the descent', () => {
-    // Measured: these starts step to an estimate of 1255 (or accept 1287 from 1600)
-    // while the document is feasible up to 1287. The backtrack must recover 1287.
+    // Measured: these starts step to an estimate of 1250 (or accept 1282 from 1600)
+    // while the document is feasible up to 1282. The backtrack must recover 1282.
     for (const defaultWidth of [1600, 1440, 1360, 1300, 1304, 1292]) {
       const { plan, seen } = recordedPlan({ defaultWidth })
       expect(plan.kind).toBe('planned')
@@ -645,9 +646,9 @@ describe('planManagedExportRender — the observed 1600 start refines into the n
       expect(seen.every((width) => width <= defaultWidth)).toBe(true)
       expect(new Set(seen).size).toBe(seen.length)
       expect(seen.length).toBeLessThanOrEqual(CONTENT_HEIGHT_CANDIDATE_LIMIT)
-      expect({ start: defaultWidth, width: plan.width }).toEqual({ start: defaultWidth, width: 1287 })
+      expect({ start: defaultWidth, width: plan.width }).toEqual({ start: defaultWidth, width: 1282 })
     }
-    // A start BELOW 1287 cannot reach it: the caller's ceiling is a hard bound.
+    // A start BELOW 1282 cannot reach it: the caller's ceiling is a hard bound.
     const below = recordedPlan({ defaultWidth: 1264 })
     expect(below.plan.kind).toBe('planned')
     if (below.plan.kind !== 'planned') return
@@ -672,9 +673,11 @@ describe('planManagedExportRender — the observed 1600 start refines into the n
     expect(new Set(hopeless.seen).size).toBe(CONTENT_HEIGHT_CANDIDATE_LIMIT)
 
     // (b) A start whose bracket is wider than the remaining budget still accepts only a
-    // width it measured. From 1360 the descent passes at 1255 and opens (1255, 1360];
-    // that 105-wide bracket cannot be bisected to every integer in eight attempts, so
-    // the accepted width is a measured pass — deterministically the same one each run.
+    // width it measured. From 1360 the descent's estimate 1250 is below the readable
+    // floor; the observed transition compiles 1305 (failing) and 1282 (passing) and opens
+    // (1282, 1305]. That 23-wide bracket cannot be bisected to every integer in the four
+    // remaining attempts, so the accepted width is a measured pass — deterministically
+    // the same one each run.
     const first = recordedPlan({ defaultWidth: 1360 })
     const second = recordedPlan({ defaultWidth: 1360 })
     expect(second.seen).toEqual(first.seen)
@@ -687,12 +690,12 @@ describe('planManagedExportRender — the observed 1600 start refines into the n
     expect(first.seen).toContain(first.plan.width)
     expect(recordedDecoded(first.plan.width)).toBeLessThanOrEqual(MANAGED_EXPORT_LIMITS.maxDecodedPixelsPerJob)
     // On this document the bracket happens to be resolved fully: the accepted width IS
-    // the widest feasible width (1287). That is the guarantee when the budget suffices...
-    expect(first.plan.width).toBe(1287)
-    // ...and it is a MEASURED outcome, not an assumption: 1288 above it was compiled and
-    // is the taller stroke, which is exactly why the bracket cannot rise past 1287.
-    expect(recordedDecoded(1288)).toBeGreaterThan(MANAGED_EXPORT_LIMITS.maxDecodedPixelsPerJob)
-    expect(first.seen).toContain(1288)
+    // the widest feasible width (1282). That is the guarantee when the budget suffices...
+    expect(first.plan.width).toBe(1282)
+    // ...and it is a MEASURED outcome, not an assumption: 1283 above it was compiled and
+    // is over the cap, which is exactly why the bracket cannot rise past 1282.
+    expect(recordedDecoded(1283)).toBeGreaterThan(MANAGED_EXPORT_LIMITS.maxDecodedPixelsPerJob)
+    expect(first.seen).toContain(1283)
   })
 
   it('refuses finitely with zero renders when eight genuine attempts cannot fit', () => {
@@ -967,16 +970,16 @@ describe('the recorded content geometry is the real compiler output', () => {
   it('records the discontinuity that defeats a strictly decreasing search', () => {
     // Re-measured from compiled geometry: a wrapping stroke is TALLER than the width
     // beside it, and only the neighbour fits the unchanged job cap.
-    expect(recordedTotal(1287)).toBeLessThan(recordedTotal(1288))
-    expect(recordedTotal(1289)).toBeLessThan(recordedTotal(1288))
-    expect(recordedDecoded(1287)).toBeLessThanOrEqual(MANAGED_EXPORT_LIMITS.maxDecodedPixelsPerJob)
-    expect(recordedDecoded(1288)).toBeGreaterThan(MANAGED_EXPORT_LIMITS.maxDecodedPixelsPerJob)
+    expect(recordedTotal(1275)).toBeLessThan(recordedTotal(1276))
+    expect(recordedTotal(1277)).toBeLessThan(recordedTotal(1276))
+    expect(recordedDecoded(1275)).toBeLessThanOrEqual(MANAGED_EXPORT_LIMITS.maxDecodedPixelsPerJob)
+    expect(recordedDecoded(1276)).toBeGreaterThan(MANAGED_EXPORT_LIMITS.maxDecodedPixelsPerJob)
     // The same cadence above the band: 1300 is a stroke, 1301 is not.
     expect(recordedTotal(1300)).toBeGreaterThan(recordedTotal(1301))
     expect(recordedDecoded(1300)).toBeGreaterThan(MANAGED_EXPORT_LIMITS.maxDecodedPixelsPerJob)
     // The two starting points the review measured stay exactly as recorded.
-    expect(recordedDecoded(1600)).toBe(58_707_200)
-    expect(recordedDecoded(1280)).toBe(47_728_640)
+    expect(recordedDecoded(1600)).toBe(58_950_400)
+    expect(recordedDecoded(1280)).toBe(47_923_200)
     expect(recordedFloor(1253)).toBe(false)
     expect(recordedFloor(1254)).toBe(true)
   })

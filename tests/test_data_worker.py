@@ -5884,9 +5884,9 @@ class TestCompareAndSetDeclaration:
 
     def test_declaration_is_the_single_bypass_edge(self):
         """The one CAS edge is declared apart from the closed state machine."""
-        assert ProcessingStatus.compare_and_set_transitions() == frozenset(
-            {(ProcessingStatus.QUEUED, ProcessingStatus.FAILED)}
-        )
+        assert ProcessingStatus.compare_and_set_transitions() == frozenset({
+            (ProcessingStatus.QUEUED, ProcessingStatus.FAILED)
+        })
         # The closed map must NOT carry the edge; the bypass is declared apart.
         assert (
             ProcessingStatus.FAILED

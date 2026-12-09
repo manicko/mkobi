@@ -1601,9 +1601,7 @@ def test_verifier_guarded_injects_the_upload_reserve_per_case(
     assert len(ordered) == len(verifier._GUARDED_CASES)
     by_id = dict(zip(verifier._GUARDED_CASE_IDS, ordered, strict=True))
     assert (
-        by_id["production.accept-explicit-origins"][
-            "UPLOAD__DATA_VOLUME_RESERVE_BYTES"
-        ]
+        by_id["production.accept-explicit-origins"]["UPLOAD__DATA_VOLUME_RESERVE_BYTES"]
         == "4294967296"
     )
     assert (
@@ -1615,8 +1613,7 @@ def test_verifier_guarded_injects_the_upload_reserve_per_case(
         == "0"
     )
     assert (
-        by_id["staging.refuse-zero-reserve"]["UPLOAD__DATA_VOLUME_RESERVE_BYTES"]
-        == "0"
+        by_id["staging.refuse-zero-reserve"]["UPLOAD__DATA_VOLUME_RESERVE_BYTES"] == "0"
     )
 
 
