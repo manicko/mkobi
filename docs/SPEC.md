@@ -271,4 +271,4 @@ Current values are documented in [Docker Guide](./11-guides/docker.md).
 
 **Author:** Senior Python Architect
 **Date:** 2026-12-09
-**Version:** 3.55
+**Version:** 3.56
