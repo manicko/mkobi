@@ -546,9 +546,10 @@ class TestDimsCanonicalisation:
     inserted, so that is the only placement where the index key and the stored
     value are provably identical for all three write surfaces.
 
-    Stored identities that were written under an older spelling are not
-    repaired here; the legacy inventory and the per-dashboard rebuild are the
-    operational task 266, and the rebuild itself is exercised below.
+    Stored identities written under an older spelling are not repaired here;
+    the legacy inventory and per-dashboard rebuild were cancelled as not
+    applicable (task 266, D-05-Q). The overwrite rebuild path itself is
+    exercised below.
 
     ``metrics`` are deliberately NOT canonicalised: numbers there are the data.
     """
@@ -1601,15 +1602,15 @@ class TestDimensionIdentityReadBack:
     async def test_overwrite_rebuild_from_mixed_spellings_matches_a_clean_upload(
         self, manager: StorageManager, async_db_session: AsyncSession
     ) -> None:
-        """The documented repair -- one overwrite from complete inputs -- is exact.
+        """The overwrite rebuild from a mixed-spelling fixture is exact.
 
-        The legacy fixture is what task 266 inventories: rows whose dimension
-        text was written under an older spelling, so one category is split into
-        ``"1"`` and ``"1.0"`` and its measure is counted twice. Both the seed and
-        the rebuild run inside one transaction (the overwrite path deletes then
-        inserts in the caller's transaction), so the dashboard never exposes a
-        half-rebuilt state. After the rebuild the rows and measures must equal a
-        clean full upload of the same authoritative input.
+        The fixture seeds rows whose dimension text was written under an older
+        spelling, so one category is split into ``"1"`` and ``"1.0"`` and its
+        measure is counted twice. Both the seed and the rebuild run inside one
+        transaction (the overwrite path deletes then inserts in the caller's
+        transaction), so the dashboard never exposes a half-rebuilt state.
+        After the rebuild the rows and measures must equal a clean full upload
+        of the same authoritative input.
         """
         # Authoritative input: one measure per region, in native numeric form.
         source = ((1.0, 30.0), (2.0, 12.0), (3.0, 7.0))
