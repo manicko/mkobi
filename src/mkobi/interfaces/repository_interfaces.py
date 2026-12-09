@@ -52,8 +52,6 @@ if TYPE_CHECKING:
     from mkobi.models.user import UserRead
 
 
-
-
 class IIngestionBatchRepository(Protocol):
     """Typed commit-free managed-ingestion persistence boundary."""
 

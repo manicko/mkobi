@@ -340,9 +340,7 @@ class TestDashboardAccessFaultClassification:
         _viewer, dashboard = await self._viewer_with_dashboard(
             async_db_session, async_client
         )
-        monkeypatch.setattr(
-            AccessRepository, "check_access", self._raise_unavailable
-        )
+        monkeypatch.setattr(AccessRepository, "check_access", self._raise_unavailable)
 
         response = await async_client.get(
             "/data/aggregated", params={"dashboard_id": str(dashboard.id)}
@@ -375,9 +373,7 @@ class TestDashboardAccessFaultClassification:
             ),
             db=async_db_session,
         )
-        monkeypatch.setattr(
-            AccessRepository, "check_access", self._raise_unavailable
-        )
+        monkeypatch.setattr(AccessRepository, "check_access", self._raise_unavailable)
 
         response = await async_client.get(f"/graphs/{graph.id}")
 
