@@ -486,12 +486,14 @@ Admin Panel                 Backend (issuer)              Redis
 ```
 
 The handle is carried in the **request body** of `POST /api/v1/admin/temp-passwords`, so it never
-appears in the request line and therefore never reaches the **application's** access log. The legacy
-`GET /api/v1/admin/temp-passwords/{retrieval_token}` still serves and is marked **deprecated**, with
-removal named for release **1.0.9**. While it serves, the application's access-log handlers replace
-the handle segment with `[redacted]` (`src/mkobi/core/logging_config.py`), for a served handle and for
-an unknown one that ends in `404` alike. Both operations share one implementation, so their `403` /
-`404` / `503` behaviour is identical.
+appears in the request line and therefore never reaches the **application's** access log. The
+credential-bearing `GET /api/v1/admin/temp-passwords/{retrieval_token}` operation has been **retired**
+(task 287): no method is served at that path, the published OpenAPI document declares only the POST,
+and the sole frontend caller already used the POST with a body. The application access-log filter
+(`src/mkobi/core/logging_config.py`) and the edge proxy's `map $uri $loggable_uri`
+(`docker/nginx/nginx.conf.template`) are retained as defence in depth: they have no producing route
+and keep a handle out of either log if the retired path is ever requested again, for a `404` as much
+as for a served handle.
 
 ### Security Properties
 

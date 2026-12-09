@@ -72,10 +72,24 @@ class TestRegistrationFlow:
         created_user_id = approve_data["user_id"]
         retrieval_token = approve_data["retrieval_token"]
 
-        # Step 3: Admin retrieves the temporary password
+        # Step 3: the retired credential GET refuses the handle. The operation no
+        # longer exists, so the request-line path cannot retrieve anything.
         temp_response = await async_client.get(
             f"/admin/temp-passwords/{retrieval_token}",
             headers={"Authorization": f"Bearer {admin_token}"},
+        )
+
+        assert temp_response.status_code in (
+            status.HTTP_404_NOT_FOUND,
+            status.HTTP_405_METHOD_NOT_ALLOWED,
+        )
+
+        # Step 3b: the authorised POST is the documented retrieval path and did
+        # not lose the credential to the refused request.
+        temp_response = await async_client.post(
+            "/admin/temp-passwords",
+            headers={"Authorization": f"Bearer {admin_token}"},
+            json={"retrieval_token": retrieval_token},
         )
 
         assert temp_response.status_code == status.HTTP_200_OK

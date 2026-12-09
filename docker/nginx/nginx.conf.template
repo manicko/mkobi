@@ -18,13 +18,16 @@ http {
     # service.
     resolver 127.0.0.11 valid=10s ipv6=off;
 
-    # Access-log path redaction for the deprecated credential-bearing route.
-    # ``GET /api/v1/admin/temp-passwords/{token}`` carries a one-time retrieval
-    # handle in the path (AUTH-011); logging the raw path would write that
-    # handle to the access log. The map replaces the path prefix with a fixed
-    # label so the handle never reaches the log, while every other path logs
-    # unchanged. The query string is already excluded because the format below
-    # logs the path (``$loggable_uri``) and never ``$request_uri``.
+    # Access-log path redaction for the retired credential-bearing route.
+    # ``GET /api/v1/admin/temp-passwords/{token}`` used to carry a one-time
+    # retrieval handle in the path (AUTH-011): logging the raw path would write
+    # that handle to the access log. The operation has been retired (task 287) and
+    # the handle now travels only in a request body, so this map has no producing
+    # route. It stays as defence in depth: the map replaces the path prefix with a
+    # fixed label, so a replayed legacy request leaves the handle out of the log,
+    # while every other path logs unchanged. The query string is already excluded
+    # because the format below logs the path (``$loggable_uri``) and never
+    # ``$request_uri``.
     map $uri $loggable_uri {
         default                           $uri;
         "~^/api/v1/admin/temp-passwords/" "/api/v1/admin/temp-passwords/[redacted]";
@@ -46,8 +49,9 @@ http {
     # The error log is left on nginx's default ``error`` severity with no
     # format: nginx appends the request line itself on error-level events and
     # open-source nginx cannot reformat it, so the access log above is the only
-    # configurable request-target surface. The credential path is closed by
-    # retiring the legacy route (plan 04) once its replacement is adopted.
+    # configurable request-target surface. The credential path itself was closed
+    # by retiring the legacy route (task 287); the map above is kept as defence in
+    # depth for a replayed legacy request.
     log_format mkobi_redacted '$remote_addr - $remote_user [$time_local] '
                               '"$request_method $loggable_uri $server_protocol" '
                               '$status $body_bytes_sent '

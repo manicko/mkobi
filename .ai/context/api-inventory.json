@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "generated_at": "2026-12-06T18:17:49Z",
+  "generated_at": "2026-12-09T10:12:44Z",
   "generator": "See docs/99-reference/api-capability-inventory.md > Maintenance",
   "operations": [
     {
@@ -63,15 +63,6 @@
       "auth": "admin",
       "method": "POST",
       "path": "/api/v1/admin/temp-passwords",
-      "response_model": "TempPasswordResponse",
-      "tags": [
-        "admin"
-      ]
-    },
-    {
-      "auth": "admin",
-      "method": "GET",
-      "path": "/api/v1/admin/temp-passwords/{retrieval_token}",
       "response_model": "TempPasswordResponse",
       "tags": [
         "admin"

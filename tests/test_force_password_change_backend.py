@@ -125,11 +125,19 @@ class TestForcePasswordChangeBackend:
         assert "user_id" in reset_data
         assert reset_data["user_id"] == str(target_user.id)
 
-        # Admin uses retrieval endpoint to get the temp password
+        # The retired credential GET refuses the handle (task 287); the POST body
+        # is the only way to claim it.
         retrieval_token = reset_data["retrieval_token"]
-        retrieve_response = await async_client.get(
+        refused_response = await async_client.get(
             f"/admin/temp-passwords/{retrieval_token}",
             headers={"Authorization": f"Bearer {admin_token}"},
+        )
+        assert refused_response.status_code in (404, 405)
+
+        retrieve_response = await async_client.post(
+            "/admin/temp-passwords",
+            headers={"Authorization": f"Bearer {admin_token}"},
+            json={"retrieval_token": retrieval_token},
         )
         assert retrieve_response.status_code == 200
         retrieve_data = retrieve_response.json()

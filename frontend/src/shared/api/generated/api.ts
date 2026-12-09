@@ -57,14 +57,6 @@ export interface paths {
      */
     post: operations["retrieve_temp_password_post_admin_endpoint_api_v1_admin_temp_passwords_post"];
   };
-  "/api/v1/admin/temp-passwords/{retrieval_token}": {
-    /**
-     * Retrieve temporary password (admin, deprecated)
-     * @deprecated
-     * @description Deprecated: the retrieval handle travels in the request line, where the edge proxy's access log can record it; the application's own access log redacts the handle. Use POST /admin/temp-passwords instead. Removed in release 1.0.9.
-     */
-    get: operations["retrieve_temp_password_admin_endpoint_api_v1_admin_temp_passwords__retrieval_token__get"];
-  };
   "/api/v1/admin/users": {
     /**
      * List all users (admin)
@@ -4605,68 +4597,6 @@ export interface operations {
     requestBody: {
       content: {
         "application/json": components["schemas"]["TempPasswordRetrievalRequest"];
-      };
-    };
-    responses: {
-      /** @description Successful Response */
-      200: {
-        content: {
-          "application/json": components["schemas"]["TempPasswordResponse"];
-        };
-      };
-      /** @description Unauthorized - Authentication required or invalid credentials */
-      401: {
-        content: {
-          "application/problem+json": components["schemas"]["ErrorResponse"];
-        };
-      };
-      /** @description Forbidden - Insufficient permissions */
-      403: {
-        content: {
-          "application/problem+json": components["schemas"]["ErrorResponse"];
-        };
-      };
-      /** @description Not Found - Resource does not exist */
-      404: {
-        content: {
-          "application/problem+json": components["schemas"]["ErrorResponse"];
-        };
-      };
-      /** @description Unprocessable Content - Validation error */
-      422: {
-        content: {
-          "application/problem+json": components["schemas"]["ErrorResponse"];
-        };
-      };
-      /** @description Too Many Requests - Rate limit exceeded */
-      429: {
-        content: {
-          "application/problem+json": components["schemas"]["ErrorResponse"];
-        };
-      };
-      /** @description Internal Server Error */
-      500: {
-        content: {
-          "application/problem+json": components["schemas"]["ErrorResponse"];
-        };
-      };
-      /** @description Service Unavailable - Upstream dependency unreachable */
-      503: {
-        content: {
-          "application/problem+json": components["schemas"]["ErrorResponse"];
-        };
-      };
-    };
-  };
-  /**
-   * Retrieve temporary password (admin, deprecated)
-   * @deprecated
-   * @description Deprecated: the retrieval handle travels in the request line, where the edge proxy's access log can record it; the application's own access log redacts the handle. Use POST /admin/temp-passwords instead. Removed in release 1.0.9.
-   */
-  retrieve_temp_password_admin_endpoint_api_v1_admin_temp_passwords__retrieval_token__get: {
-    parameters: {
-      path: {
-        retrieval_token: string;
       };
     };
     responses: {

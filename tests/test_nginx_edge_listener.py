@@ -818,13 +818,15 @@ def test_access_log_format_records_timing_and_drops_referer() -> None:
     )
 
 
-def test_access_log_redacts_the_legacy_temp_password_path() -> None:
-    """AUTH-011 hand-over: the one-time retrieval handle never reaches the log.
+def test_access_log_redacts_the_retired_temp_password_path() -> None:
+    """AUTH-011 hand-over: a replayed handle never reaches the edge log.
 
-    The deprecated ``GET /api/v1/admin/temp-passwords/{token}`` carries a live
-    handle in the path. The format logs ``$loggable_uri``, whose map maps that
+    The retired ``GET /api/v1/admin/temp-passwords/{token}`` carried a live handle
+    in the path (task 287 removed the operation; the handle travels only in a
+    request body now). The format logs ``$loggable_uri``, whose map maps that
     prefix to a static label, so a representative synthetic handle cannot appear
-    in the emitted record.
+    in the emitted record even if a legacy client replays the request and gets a
+    404.
     """
     pattern, label = _temp_password_redaction()
     assert label == "/api/v1/admin/temp-passwords/[redacted]"
@@ -838,7 +840,7 @@ def test_access_log_redacts_the_legacy_temp_password_path() -> None:
     synthetic_secret = "4f9c2a1e-SYNTHETIC-RETRIEVAL-HANDLE"
     target = f"/api/v1/admin/temp-passwords/{synthetic_secret}"
     assert re.match(pattern, target), (
-        "the redaction map must match the deprecated credential-bearing path"
+        "the redaction map must match the retired credential-bearing path"
     )
     assert synthetic_secret not in label
 

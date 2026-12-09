@@ -8,9 +8,11 @@ nothing:
   anonymous object (``title`` beginning with ``"Response "``, with either
   ``additionalProperties: true`` or an untyped value schema), so a generated
   client learned only "some object"; and
-* two of those were the temporary-password credential reads, which published an
+* one of those was the temporary-password credential read, which published an
   anonymous ``additionalProperties: {type: string}`` object rather than naming
-  the ``temp_password`` field the caller has to read.
+  the ``temp_password`` field the caller has to read. The credential-bearing GET
+  that made up the second such read was retired by task 287 and is asserted
+  absent below.
 
 The remaining operations in the census are correct and untouched: the eight
 ``204 No Content`` handlers legitimately publish no body (FastAPI rejects a
@@ -25,12 +27,15 @@ from typing import Any
 
 from mkobi.app import API_PREFIX
 
+# The retired credential-bearing read (task 287). The handle is accepted only in
+# a POST body now, so this operation must stay out of the published document.
+_RETIRED_CREDENTIAL_READ = f"{API_PREFIX}/admin/temp-passwords/{{retrieval_token}}"
+
 # Every operation edited by CQ-111, keyed by (method, path). Each published a
 # named component after the fix; each published an anonymous object before it.
 _EDITED_OPERATIONS: tuple[tuple[str, str], ...] = (
     ("post", f"{API_PREFIX}/admin/users/{{user_id}}/reset-password"),
     ("post", f"{API_PREFIX}/admin/registration-requests/{{request_id}}/approve"),
-    ("get", f"{API_PREFIX}/admin/temp-passwords/{{retrieval_token}}"),
     ("post", f"{API_PREFIX}/admin/temp-passwords"),
     ("post", f"{API_PREFIX}/dashboards/{{dashboard_id}}/access"),
     ("delete", f"{API_PREFIX}/dashboards/{{dashboard_id}}/access/{{user_id}}"),
@@ -40,7 +45,6 @@ _EDITED_OPERATIONS: tuple[tuple[str, str], ...] = (
 
 # The credential responses that must now name the field the caller reads.
 _CREDENTIAL_OPERATIONS: tuple[tuple[str, str, str], ...] = (
-    ("get", f"{API_PREFIX}/admin/temp-passwords/{{retrieval_token}}", "temp_password"),
     ("post", f"{API_PREFIX}/admin/temp-passwords", "temp_password"),
     (
         "post",
@@ -95,6 +99,16 @@ class TestEditedOperationsPublishNamedShapes:
                 f"{method.upper()} {path} references {component_name}, which is "
                 "not a declared component"
             )
+
+
+class TestRetiredCredentialReadIsAbsent:
+    """The retired credential read publishes no operation at all."""
+
+    def test_retired_path_is_absent_from_the_document(self) -> None:
+        """No method is published at the retired credential path."""
+        paths = _app_openapi()["paths"]
+
+        assert _RETIRED_CREDENTIAL_READ not in paths
 
 
 class TestCredentialResponsesNameTheReadField:

@@ -1,8 +1,11 @@
 """Tests for credential-handle redaction in the application access log.
 
-The deprecated ``GET /api/v1/admin/temp-passwords/{retrieval_token}`` operation
-carries the one-time credential handle in the request line, so the server's
-access record would otherwise hold it verbatim for the life of the log. The
+The credential-bearing ``GET /api/v1/admin/temp-passwords/{retrieval_token}``
+operation used to carry the one-time credential handle in the request line, so
+the server's access record would otherwise hold it verbatim for the life of the
+log. The operation has been retired (task 287) and the handle is accepted only in
+a POST body, so the rule below has no producing route; it is retained as defence
+in depth so a replayed legacy request cannot put a handle in the log. The
 redaction is a scoped rule over the temporary-password route family: only the
 handle segment is replaced, with a fixed marker, and the surrounding client
 address, method, path prefix, query string, HTTP version and status code are
@@ -17,8 +20,8 @@ Two layers are pinned here:
   and standard.
 
 The rule is route-family based and therefore independent of whether the route
-exists: an unknown handle that ends in ``404`` is redacted exactly like a served
-one.
+exists: a request for the retired path, which now ends in ``404``, is redacted
+exactly like the served one used to be.
 """
 
 from __future__ import annotations
@@ -41,8 +44,9 @@ from mkobi.core.logging_config import (
 # module ever uses a credential, so the marker is safe to publish.
 MARKER = "fixtureHandle7c1e9a"
 
-# The mounted retrieval path, as it appears in a uvicorn access record.
-GET_PATH = f"/api/v1/admin/temp-passwords/{MARKER}"
+# The retired credential path, as it appears in a uvicorn access record when a
+# legacy client replays the request.
+RETIRED_PATH = f"/api/v1/admin/temp-passwords/{MARKER}"
 
 # The form uvicorn passes to its access logger: client, method, path, version,
 # status. Kept as one constant so the emitted-record tests and the pure-function
@@ -86,9 +90,9 @@ def _release_collector(logger_name: str) -> None:
 class TestRedactCredentialPaths:
     """The pure rewrite: scoped, preserving, idempotent."""
 
-    def test_redacts_the_deprecated_get_path(self) -> None:
+    def test_redacts_the_retired_credential_path(self) -> None:
         """The handle is replaced and the rest of the access line is kept."""
-        redacted = redact_credential_paths(_access_line(GET_PATH, 200))
+        redacted = redact_credential_paths(_access_line(RETIRED_PATH, 200))
 
         assert MARKER not in redacted
         assert redacted == _access_line(
@@ -112,7 +116,7 @@ class TestRedactCredentialPaths:
 
     def test_preserves_the_query_string(self) -> None:
         """Only the handle segment is rewritten; the query string is untouched."""
-        redacted = redact_credential_paths(_access_line(f"{GET_PATH}?trace=1", 200))
+        redacted = redact_credential_paths(_access_line(f"{RETIRED_PATH}?trace=1", 200))
 
         assert MARKER not in redacted
         assert (
@@ -148,7 +152,7 @@ class TestRedactCredentialPaths:
 
     def test_redacts_every_occurrence(self) -> None:
         """Two occurrences in one message are both rewritten."""
-        message = f"first {GET_PATH} then /api/v1/admin/temp-passwords/{MARKER}"
+        message = f"first {RETIRED_PATH} then /api/v1/admin/temp-passwords/{MARKER}"
         redacted = redact_credential_paths(message)
 
         assert MARKER not in redacted
@@ -156,7 +160,7 @@ class TestRedactCredentialPaths:
 
     def test_is_idempotent(self) -> None:
         """Applying the rule twice changes nothing beyond the first pass."""
-        once = redact_credential_paths(_access_line(GET_PATH, 200))
+        once = redact_credential_paths(_access_line(RETIRED_PATH, 200))
 
         assert redact_credential_paths(once) == once
 
@@ -179,7 +183,7 @@ class TestCredentialPathRedactionFilter:
         """A uvicorn-shaped record is redacted and keeps its record identity."""
         record = self._record(
             ACCESS_RECORD_FORMAT,
-            ("10.0.0.5:51234", "GET", GET_PATH, "1.1", 200),
+            ("10.0.0.5:51234", "GET", RETIRED_PATH, "1.1", 200),
         )
 
         assert CredentialPathRedactionFilter().filter(record) is True
@@ -193,7 +197,7 @@ class TestCredentialPathRedactionFilter:
     def test_keeps_records_with_non_string_arguments(self) -> None:
         """An integer argument is rendered, not raised on."""
         record = self._record(
-            ACCESS_RECORD_FORMAT, ("peer", "POST", GET_PATH, "1.1", 201)
+            ACCESS_RECORD_FORMAT, ("peer", "POST", RETIRED_PATH, "1.1", 201)
         )
 
         assert CredentialPathRedactionFilter().filter(record) is True
@@ -259,7 +263,7 @@ class TestInstalledLoggingConfiguration:
         try:
             access_logger.setLevel(logging.INFO)
             access_logger.info(
-                ACCESS_RECORD_FORMAT, "10.0.0.5:51234", "GET", GET_PATH, "1.1", 200
+                ACCESS_RECORD_FORMAT, "10.0.0.5:51234", "GET", RETIRED_PATH, "1.1", 200
             )
             access_logger.info(
                 ACCESS_RECORD_FORMAT,
@@ -289,7 +293,7 @@ class TestInstalledLoggingConfiguration:
         setup_logging(log_level="INFO", log_file=str(log_file), json_logging=True)
         try:
             logging.getLogger("mkobi.api").info(
-                ACCESS_RECORD_FORMAT, "10.0.0.5:51234", "GET", GET_PATH, "1.1", 200
+                ACCESS_RECORD_FORMAT, "10.0.0.5:51234", "GET", RETIRED_PATH, "1.1", 200
             )
         finally:
             _restore_application_logging()

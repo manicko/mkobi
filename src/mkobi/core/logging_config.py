@@ -20,15 +20,18 @@ from typing import Any, Final
 # idempotent: the marker itself is replaced by the same marker.
 CREDENTIAL_HANDLE_PLACEHOLDER: Final[str] = "[redacted]"
 
-# The credential-shaped route family. The one-time temporary-password handle is
-# the final path segment of ``/temp-passwords/<handle>`` on the deprecated GET
-# retrieval operation (mounted as ``/api/v1/admin/temp-passwords/<handle>``). The
-# rule is anchored on the route family rather than on a value shape, so it does
-# not depend on the segment looking numeric or UUID-shaped and it still matches
-# when the route does not exist -- an unknown handle that ends in a 404 is
-# redacted exactly like a served one. The segment is matched up to the next
-# delimiter, so the path prefix, the query string, the HTTP version and the
-# status code around it are preserved verbatim.
+# The credential-shaped route family. The one-time temporary-password handle used
+# to be the final path segment of ``/temp-passwords/<handle>`` on the retired
+# credential-bearing GET (mounted as ``/api/v1/admin/temp-passwords/<handle>``).
+# That operation no longer exists -- the handle travels only in a request body --
+# so this rule has no producing route. It is kept as defence in depth: a caller
+# that reproduces the legacy request still gets a 404, and if any future surface
+# ever puts a handle back into the request line the log stays clean. The rule is
+# anchored on the route family rather than on a value shape, so it does not
+# depend on the segment looking numeric or UUID-shaped, and it matches whether or
+# not the route exists. The segment is matched up to the next delimiter, so the
+# path prefix, the query string, the HTTP version and the status code around it
+# are preserved verbatim.
 _TEMP_PASSWORD_PATH_SEGMENT: Final[re.Pattern[str]] = re.compile(
     r"(?P<prefix>/temp-passwords/)(?P<handle>[^/\s\"'?#]+)"
 )

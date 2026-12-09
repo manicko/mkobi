@@ -558,7 +558,7 @@ Reject a pending registration request.
 
 ### 14. Retrieve Temporary Password
 
-Retrieve a one-time temporary password by its retrieval token. Admin only. The Redis locator is claimed atomically with `GETDEL` and the local credential removed, so the handle is single-use. Two operations share the same retrieval logic, `404`/`403`/`503` behaviour, and admin guard.
+Retrieve a one-time temporary password by its retrieval token. Admin only. The Redis locator is claimed atomically with `GETDEL` and the local credential removed, so the handle is single-use. This is the **only** retrieval operation: the handle is accepted in the request body and never in the request line.
 
 | Attribute      | Value                                              |
 | -------------- | -------------------------------------------------- |
@@ -609,41 +609,33 @@ also fails if a future revocation surface appears without a deliberate review. S
 [Approve Registration Request](#12-approve-registration-request) for the same statement at
 the point the token is minted.
 
-#### 14a. Legacy Retrieve Temporary Password (Deprecated)
+#### 14a. Legacy Retrieve Temporary Password (Retired)
 
-> **Deprecated — removal in release 1.0.9.** This operation carries the retrieval
-> handle in the request line. Use `POST /api/v1/admin/temp-passwords`, which
-> carries it in the request body. The path operation is retained for one release
-> so existing callers keep working; it is otherwise byte-identical in behaviour.
+> **Retired.** The credential-bearing `GET /api/v1/admin/temp-passwords/{retrieval_token}`
+> operation was removed together with its published OpenAPI entry: no method is served
+> at that path, so a replay answers `404`. Use `POST /api/v1/admin/temp-passwords`
+> above, which carries the handle in the request body.
 
-| Attribute      | Value                                              |
-| -------------- | -------------------------------------------------- |
-| **Method**     | `GET` (deprecated)                                 |
-| **Path**       | `/api/v1/admin/temp-passwords/{retrieval_token}`   |
-| **Auth level** | Admin                                              |
+The path parameter, the `200 OK` response and the `403` / `404` / `503` behaviour that
+the retired operation published belong to operation 14 alone. The single caller in the
+SPA (`frontend/src/features/admin/api/adminApi.ts`) calls the POST with a body and never
+issued a GET, so no client migration is outstanding.
 
-**Path parameters:**
+The application access-log filter (`core/logging_config.py`:
+`redact_credential_paths`, `CredentialPathRedactionFilter`) and the edge proxy's
+`map $uri $loggable_uri` in `docker/nginx/nginx.conf.template` are **retained as defence
+in depth**. Neither has a producing route any more; both keep a handle out of the
+respective log if the retired path is ever requested again. The edge is no longer an open
+hand-over: the template declares `log_format mkobi_redacted` and
+`access_log /dev/stdout mkobi_redacted`, so the edge access log records
+`$loggable_uri` and never `$request_uri`.
 
-| Parameter          | Type   | Description              |
-| ------------------ | ------ | ------------------------ |
-| `retrieval_token`  | UUID   | The retrieval token from a reset/approve response |
-
-**Response** (`200 OK`): same as the `POST` operation above.
-
-**Side effects (both operations):**
+**Side effects (operation 14):**
 - The Redis locator is **claimed atomically** with `GETDEL`, then the matching local holder entry is removed (single-use)
 - Subsequent requests with the same token, an expired token, or a handle minted by a previous process return `404`
 - Neither the plaintext password nor any fragment of the handle is logged. The retrieval path logs only the administrator identifier and an outcome token (`retrieved`, `not_found_or_retrieved`, `store_unavailable`); the issuance paths log the affected user and administrator identifiers.
 
-> **Security:** This is the **only** API operation that returns the plaintext `temp_password`. It requires admin authentication. The password is accessible only once — after retrieval, the locator is consumed and the local entry removed. Handles expire after `TEMP_PASSWORD_TTL_SECONDS` (default: 24h) if never retrieved, and process exit invalidates them sooner. If the store is unreachable the operation answers `503`, not `404`; the store claims the locator in one atomic Redis `GETDEL`.
->
-> **Partially fixed.** Moving the handle to a request body removes it from the
-> **application's** request line and therefore from the application access log.
-> It is **still not fixed** at the proxy: `docker/nginx/nginx.conf` declares no
-> `log_format` and writes the full request line to its own access log in the
-> default `combined` format, so a `POST` body does not appear there but a legacy
-> `GET` path still does. That file belongs to another phase; this phase records
-> the change as a hand-over and does not edit it.
+> **Security:** This is the **only** API operation that returns the plaintext `temp_password`. It requires admin authentication. The password is accessible only once - after retrieval, the locator is consumed and the local entry removed. Handles expire after `TEMP_PASSWORD_TTL_SECONDS` (default: 24h) if never retrieved, and process exit invalidates them sooner. If the store is unreachable the operation answers `503`, not `404`; the store claims the locator in one atomic Redis `GETDEL`.
 
 ---
 
@@ -922,7 +914,7 @@ Displays pending registration requests with approve/reject actions.
 - `POST /api/v1/admin/registration-requests/:id/approve` — Approve (returns `{ message, user_id, retrieval_token, credential_stored }`)
 - `POST /api/v1/admin/registration-requests/:id/reject` — Reject
 - `POST /api/v1/admin/temp-passwords` — Retrieve temporary password (admin only, one-time; handle in body)
-- `GET /api/v1/admin/temp-passwords/{retrieval_token}` — Deprecated alias, removed in release 1.0.9
+- `GET /api/v1/admin/temp-passwords/{retrieval_token}` — Retired (task 287): no method is served at this path; the handle is accepted only in the POST body
 
 ### Dashboard Management (`/admin`)
 

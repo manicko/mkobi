@@ -47,7 +47,7 @@ and must be regenerated, never hand-edited.
   registered, including the shared `/api/v1` prefix and the exact path-parameter
   spellings (`{dashboard_id}`, `{batch_id}`, `{member_id}`, `{user_id}`,
   `{graph_id}`, `{layout_id}`, `{log_id}`, `{task_id}`, `{package_key}`,
-  `{request_id}`, `{retrieval_token}`, `{filter_id}`).
+  `{request_id}`, `{filter_id}`).
 - **Single authorization surface.** Humans and agents use the same JWT auth,
   RBAC, and rate limits. Agents receive no privileged access.
 - **Browserless verification.** The "verified by" column names the pytest
@@ -132,7 +132,6 @@ dependency callables in `src/mkobi/api/deps.py` is:
 | GET | `/api/v1/admin/registration-requests` | admin | `list[RegistrationRequestItem]` | DQ | `tests/test_registration_flow.py` |
 | POST | `/api/v1/admin/registration-requests/{request_id}/approve` | admin | `CredentialIssuedResponse` | BO | `tests/test_registration_flow.py` |
 | POST | `/api/v1/admin/registration-requests/{request_id}/reject` | admin | `SuccessResponse` | BO | `tests/test_registration_flow.py` |
-| GET | `/api/v1/admin/temp-passwords/{retrieval_token}` | admin | `TempPasswordResponse` | SI | `tests/api/test_temp_password_retrieval.py` |
 | POST | `/api/v1/admin/temp-passwords` | admin | `TempPasswordResponse` | BO | `tests/api/test_temp_password_retrieval.py` |
 
 ### Dashboards

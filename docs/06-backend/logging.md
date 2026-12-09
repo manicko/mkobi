@@ -188,26 +188,32 @@ passes `log_file=None`, so its events stay on stderr even when `.env` sets
 
 Every handler built by `setup_logging` carries `CredentialPathRedactionFilter`. The
 filter rewrites the temporary-password handle segment of the credential-shaped
-route family — `/temp-passwords/<handle>` — to the fixed marker `[redacted]`,
+route family - `/temp-passwords/<handle>` - to the fixed marker `[redacted]`,
 keeping the client address, method, path prefix, query string, HTTP version and
 status code around it intact. It is applied before formatting, so the JSON and
 the standard formats and the console and rotating-file handlers all observe the
 same redacted text, and `uvicorn.access` (attached to the console handler) is
-covered too.
+covered too. The filter is retained as **defence in depth**: the
+credential-bearing `GET /api/v1/admin/temp-passwords/{retrieval_token}` operation
+was retired (task 287) and the handle now travels only in a POST body, so the rule
+has no producing route - which is why it must not be deleted on the grounds that
+it never fires.
 
 Credential delivery adds no log content of its own: the temporary password is
-never logged, and no record carries the retrieval handle — not the whole value
+never logged, and no record carries the retrieval handle - not the whole value
 and not a prefix of it. Service and route paths log only the affected user or
 administrator identifier and an outcome token. On the store side, a publication
 or claim fault logs the exception **type only**, so a driver message cannot carry
 handle or credential material into a record.
 
 The rule is scoped to the route family, not to a value shape: it does not treat
-every UUID or number in a path as a secret, and it redacts an unknown handle
-exactly like a served one, so the record for a `404` is redacted too. The pure
-rewrite is `redact_credential_paths()`; `build_logging_config()` exposes the
-installed mapping without mutating process state. Edge-proxy log redaction is
-not part of this module; see [Deployment](../10-deployment/deployment.md).
+every UUID or number in a path as a secret, and it redacts a request for the
+retired path exactly like one for a served handle, so the record for a `404` is
+redacted too. The pure rewrite is `redact_credential_paths()`;
+`build_logging_config()` exposes the installed mapping without mutating process
+state. Edge-proxy log redaction is not part of this module - the nginx template
+carries its own `map $uri $loggable_uri`; see
+[Deployment](../10-deployment/deployment.md).
 
 ## Code Comments
 

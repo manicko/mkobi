@@ -183,9 +183,10 @@ Notes for correct calls:
   `/admin/users/{user_id}/*`. Use `PATCH` for role/active — `POST` to those paths
   answers `405`.
 - A successful reset/approve returns `retrieval_token`; the temporary password
-  is read back once via `POST /admin/temp-passwords` and then deleted. The GET
-  variant `GET /admin/temp-passwords/{retrieval_token}` is deprecated (removed in
-  release 1.0.9); prefer the POST.
+  is read back once via `POST /admin/temp-passwords` and then deleted. The
+  credential-bearing `GET /admin/temp-passwords/{retrieval_token}` variant is
+  retired (task 287): it answers `404`, so a script that still issues it reads
+  nothing and leaves the handle unclaimed for the POST.
 - **Reset and deactivation revoke all of that user's tokens.** Re-login the
   target afterward before using its token.
 

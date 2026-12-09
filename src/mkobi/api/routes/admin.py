@@ -531,12 +531,14 @@ async def reject_registration_request_admin_endpoint(
 
 # --- Temp Password Retrieval ---
 
-# The retrieval handle used to travel in the request line. It is now a request
-# body field on the POST operation below; the legacy GET path keeps serving for
-# one release (removal: 1.0.9) so no caller breaks during the deprecation window.
-# Both operations share one body so the 404/403/503 behaviour is identical.
-# While the GET serves, the application access log redacts its handle segment
-# (``core/logging_config.py``); the edge proxy log is plan 10's to redact.
+# The retrieval handle travels only in a request body, on the single POST
+# operation below. The credential-bearing GET that used to accept
+# ``/temp-passwords/{retrieval_token}`` was retired (task 287): a handle in the
+# request line ends up in the access log of every hop, so no operation accepts it
+# there. The application access-log filter (``core/logging_config.py``) and the
+# edge proxy's ``map $uri $loggable_uri`` (``docker/nginx/nginx.conf.template``)
+# are retained as defence in depth: they have no producing route left, and they
+# keep a handle out of either log if one is ever requested again.
 
 
 async def _retrieve_temp_password(
@@ -546,17 +548,13 @@ async def _retrieve_temp_password(
 ) -> TempPasswordResponse:
     """Retrieve a temporary password by its retrieval token (one-time, admin only).
 
-    Shared body for the deprecated GET and the POST. The caller must already have
-    passed the admin dependency.
+    The body of the only retrieval operation. The caller must already have passed
+    the admin dependency.
 
     Nothing about the handle or the credential is ever logged here: not the whole
     value, not a prefix of it. The only identifiers a record may carry are the
     administrator's id and the outcome, which is enough to audit who collected a
-    credential and whether that succeeded. The application access log is redacted
-    separately, by a filter installed on the logging handlers, because the
-    deprecated GET operation still puts the handle in the request line. That
-    filter is what covers the request path; this function's own records carry no
-    handle at all.
+    credential and whether that succeeded.
     """
     try:
         password = await temp_password_store.retrieve(retrieval_token)
@@ -583,35 +581,6 @@ async def _retrieve_temp_password(
         admin_user_id,
     )
     return TempPasswordResponse(temp_password=password)
-
-
-@router.get(
-    "/temp-passwords/{retrieval_token}",
-    response_model=TempPasswordResponse,
-    status_code=status.HTTP_200_OK,
-    summary="Retrieve temporary password (admin, deprecated)",
-    description=(
-        "Deprecated: the retrieval handle travels in the request line, where the "
-        "edge proxy's access log can record it; the application's own access log "
-        "redacts the handle. Use POST /admin/temp-passwords instead. Removed "
-        "in release 1.0.9."
-    ),
-    responses={**admin_responses, 503: error_503},
-    deprecated=True,
-)
-async def retrieve_temp_password_admin_endpoint(
-    retrieval_token: str,
-    admin_user: AdminUser,
-    temp_password_store: TempPasswordStore = Depends(get_temp_password_store),
-) -> TempPasswordResponse:
-    """Retrieve a temporary password by its retrieval token (one-time, admin only).
-
-    Deprecated: the handle is carried in the path. Removal is scheduled for
-    release 1.0.9; use the POST operation, which carries the handle in the body.
-    """
-    return await _retrieve_temp_password(
-        retrieval_token, temp_password_store, admin_user.id
-    )
 
 
 @router.post(

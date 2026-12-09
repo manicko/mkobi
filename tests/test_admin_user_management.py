@@ -1048,10 +1048,22 @@ class TestResetUserPassword:
         )
         retrieval_token = reset_response.json()["retrieval_token"]
 
-        # Retrieve the temporary password
-        retrieve_response = await async_client.get(
+        # The retired GET refuses the handle: it is no longer a way to read a
+        # credential (task 287).
+        refused_response = await async_client.get(
             f"/admin/temp-passwords/{retrieval_token}",
             headers={"Authorization": f"Bearer {test_user['token']}"},
+        )
+        assert refused_response.status_code in (
+            status.HTTP_404_NOT_FOUND,
+            status.HTTP_405_METHOD_NOT_ALLOWED,
+        )
+
+        # The authorised POST still returns the one-time temporary password.
+        retrieve_response = await async_client.post(
+            "/admin/temp-passwords",
+            headers={"Authorization": f"Bearer {test_user['token']}"},
+            json={"retrieval_token": retrieval_token},
         )
         assert retrieve_response.status_code == status.HTTP_200_OK
         data = retrieve_response.json()

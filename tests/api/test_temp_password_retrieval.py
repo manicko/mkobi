@@ -1,8 +1,14 @@
-"""Tests for the one-time temporary password retrieval endpoints.
+"""Tests for the one-time temporary password retrieval endpoint.
 
 The credential's plaintext lives in the issuing process's memory; Redis holds an
 opaque locator. These tests assert the HTTP contract from that arrangement and
 inspect the Redis double directly to prove no password is written to it.
+
+The credential-bearing ``GET /admin/temp-passwords/{retrieval_token}`` operation
+was retired (task 287): the handle is only ever accepted in the POST body. The
+retired path is asserted uncallable and absent from the published contract, and
+a request carrying a live handle in the path is proven to leave no copy of it in
+the application log.
 """
 
 import asyncio
@@ -14,6 +20,7 @@ import pytest
 from fastapi import status
 from httpx import AsyncClient
 
+from mkobi.app import API_PREFIX
 from mkobi.core.temp_password_store import (
     _LOCATOR_KEY_PREFIX,
     _LOCATOR_MARKER,
@@ -88,9 +95,10 @@ class TestTempPasswordRetrievalEndpoint:
 
         assert await _fixture_store().store(retrieval_token, temp_password) is True
 
-        response = await async_client.get(
-            f"/admin/temp-passwords/{retrieval_token}",
+        response = await async_client.post(
+            "/admin/temp-passwords",
             headers={"Authorization": f"Bearer {admin_token}"},
+            json={"retrieval_token": retrieval_token},
         )
         assert response.status_code == status.HTTP_200_OK
         assert response.json()["temp_password"] == temp_password
@@ -103,9 +111,10 @@ class TestTempPasswordRetrievalEndpoint:
             async_db_session, f"admin_nonexistent_{uuid4().hex[:8]}@example.com"
         )
 
-        response = await async_client.get(
-            "/admin/temp-passwords/nonexistent_token_12345",
+        response = await async_client.post(
+            "/admin/temp-passwords",
             headers={"Authorization": f"Bearer {admin_token}"},
+            json={"retrieval_token": "nonexistent_token_12345"},
         )
         assert response.status_code == status.HTTP_404_NOT_FOUND
         body = response.json()
@@ -125,17 +134,19 @@ class TestTempPasswordRetrievalEndpoint:
         retrieval_token = f"single_use_token_{uuid4().hex}"
         await _fixture_store().store(retrieval_token, temp_password)
 
-        response1 = await async_client.get(
-            f"/admin/temp-passwords/{retrieval_token}",
+        response1 = await async_client.post(
+            "/admin/temp-passwords",
             headers={"Authorization": f"Bearer {admin_token}"},
+            json={"retrieval_token": retrieval_token},
         )
         assert response1.status_code == status.HTTP_200_OK
         assert response1.json()["temp_password"] == temp_password
 
         # Second retrieval sees a spent locator and an empty holder entry.
-        response2 = await async_client.get(
-            f"/admin/temp-passwords/{retrieval_token}",
+        response2 = await async_client.post(
+            "/admin/temp-passwords",
             headers={"Authorization": f"Bearer {admin_token}"},
+            json={"retrieval_token": retrieval_token},
         )
         assert response2.status_code == status.HTTP_404_NOT_FOUND
         body = response2.json()
@@ -163,9 +174,10 @@ class TestTempPasswordRetrievalEndpoint:
             "email": viewer_user.email,
         })
 
-        response = await async_client.get(
-            "/admin/temp-passwords/some_token",
+        response = await async_client.post(
+            "/admin/temp-passwords",
             headers={"Authorization": f"Bearer {viewer_token}"},
+            json={"retrieval_token": "some_token"},
         )
         assert response.status_code == status.HTTP_403_FORBIDDEN
 
@@ -183,9 +195,10 @@ class TestTempPasswordRetrievalEndpoint:
 
         expired_token = str(uuid4())
 
-        response = await async_client.get(
-            f"/admin/temp-passwords/{expired_token}",
+        response = await async_client.post(
+            "/admin/temp-passwords",
             headers={"Authorization": f"Bearer {admin_token}"},
+            json={"retrieval_token": expired_token},
         )
         assert response.status_code == status.HTTP_404_NOT_FOUND
         body = response.json()
@@ -236,9 +249,10 @@ class TestTempPasswordRetrievalEndpoint:
 
         app.dependency_overrides[get_temp_password_store] = _make_faulting_store
         try:
-            response = await async_client.get(
-                "/admin/temp-passwords/some_token",
+            response = await async_client.post(
+                "/admin/temp-passwords",
                 headers={"Authorization": f"Bearer {admin_token}"},
+                json={"retrieval_token": "some_token"},
             )
         finally:
             app.dependency_overrides.pop(get_temp_password_store, None)
@@ -272,10 +286,10 @@ class TestTempPasswordRetrievalEndpoint:
         # The handle must not have travelled in the request line.
         assert retrieval_token not in str(response.request.url)
 
-    async def test_legacy_get_route_still_serves_during_window(
+    async def test_retired_get_path_answers_not_found(
         self, async_client: AsyncClient, async_db_session
     ) -> None:
-        """The deprecated GET path keeps serving during the deprecation window."""
+        """The retired credential GET cannot retrieve a stored password."""
         _, admin_token = await _create_admin(
             async_db_session, f"admin_legacy_{uuid4().hex[:8]}@example.com"
         )
@@ -289,13 +303,72 @@ class TestTempPasswordRetrievalEndpoint:
             headers={"Authorization": f"Bearer {admin_token}"},
         )
 
-        assert response.status_code == status.HTTP_200_OK
-        assert response.json()["temp_password"] == temp_password
+        assert response.status_code in (
+            status.HTTP_404_NOT_FOUND,
+            status.HTTP_405_METHOD_NOT_ALLOWED,
+        )
+        assert temp_password not in response.text
+        # The refusal did not consume the handle: the POST still claims it.
+        claim = await async_client.post(
+            "/admin/temp-passwords",
+            headers={"Authorization": f"Bearer {admin_token}"},
+            json={"retrieval_token": retrieval_token},
+        )
+        assert claim.status_code == status.HTTP_200_OK
+        assert claim.json()["temp_password"] == temp_password
+
+    def test_retired_get_path_is_absent_from_the_published_contract(self) -> None:
+        """No GET operation is published or mounted for the retired path."""
+        retired_path = f"{API_PREFIX}/admin/temp-passwords/{{retrieval_token}}"
+
+        assert retired_path not in app.openapi()["paths"]
+        mounted = [
+            route
+            for route in app.routes
+            if getattr(route, "path", None) == retired_path
+        ]
+        assert mounted == []
+
+    async def test_retired_get_path_leaves_no_handle_in_the_application_log(
+        self, async_client: AsyncClient, async_db_session, tmp_path: Path
+    ) -> None:
+        """A refused request carrying a live handle writes no copy of it."""
+        from mkobi.config import get_config
+        from mkobi.core.logging_config import setup_logging
+
+        _, admin_token = await _create_admin(
+            async_db_session, f"admin_legacy_log_{uuid4().hex[:8]}@example.com"
+        )
+        retrieval_token = f"retired_path_log_token_{uuid4().hex}"
+        await _fixture_store().store(retrieval_token, "RetiredLogPass123")
+
+        log_file = tmp_path / "application.log"
+        config = get_config()
+        setup_logging(log_level="INFO", log_file=str(log_file), json_logging=True)
+        try:
+            response = await async_client.get(
+                f"/admin/temp-passwords/{retrieval_token}",
+                headers={"Authorization": f"Bearer {admin_token}"},
+            )
+        finally:
+            setup_logging(
+                log_level=config.log_level,
+                log_file=config.log_file,
+                json_logging=config.logging.json_logging,
+            )
+
+        assert response.status_code in (
+            status.HTTP_404_NOT_FOUND,
+            status.HTTP_405_METHOD_NOT_ALLOWED,
+        )
+        emitted = log_file.read_text(encoding="utf-8") if log_file.exists() else ""
+        assert retrieval_token not in emitted
+        assert retrieval_token[:8] not in emitted
 
     async def test_post_route_non_admin_forbidden(
         self, async_client: AsyncClient, async_db_session
     ) -> None:
-        """The admin guard exists on both operations."""
+        """The admin guard covers the only remaining retrieval operation."""
         from mkobi.core.security import create_access_token, hash_password
         from mkobi.db.repositories.user_repo import UserRepository
         from mkobi.models.enums import UserRole
@@ -319,12 +392,6 @@ class TestTempPasswordRetrievalEndpoint:
             json={"retrieval_token": "some_token"},
         )
         assert post_response.status_code == status.HTTP_403_FORBIDDEN
-
-        get_response = await async_client.get(
-            "/admin/temp-passwords/some_token",
-            headers={"Authorization": f"Bearer {viewer_token}"},
-        )
-        assert get_response.status_code == status.HTTP_403_FORBIDDEN
 
 
 class TestClaimCompetition:
