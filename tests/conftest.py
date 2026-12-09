@@ -114,44 +114,44 @@ TEST_RUN_QUEUE_NAME = f"mkobi_test_{RUN_TOKEN}{WORKER_SUFFIX}"
 
 
 def _configure_upload_staging_isolation() -> None:
-    """Redirect both upload staging bases for this run (TC-5, TEST-108).
+    """Redirect this run's upload staging bases (TC-5, TEST-108).
 
-    ``cleanup_stale_temp_files`` reads TWO bases and only one of them is
-    settings-controlled:
+    ``cleanup_stale_temp_files`` reads two bases, both derived from the single
+    configured staging root:
 
-    1. ``config.upload_temp_dir`` (``Settings.upload.temp_dir``), which
-       ``UPLOAD__TEMP_DIR`` overrides. The override is assigned
-       UNCONDITIONALLY (not ``setdefault``): a developer or CI value pre-set in
-       the environment -- the dev compose ships one to app/rq-worker -- would
-       otherwise win and let the session-end ``max_age_hours=0`` sweep delete
-       CSVs in a real staging directory. The test process must be hermetic, so
-       its value always loses.
-    2. an inline ``platformdirs.user_cache_dir("mkobi", appauthor=False)``
-       (the per-user tree, also read by ``get_user_temp_dir``). No setting
-       controls it, and on Windows ``platformdirs`` resolves it through the
-       known-folder API, ignoring ``LOCALAPPDATA``/``XDG_CACHE_HOME`` env
-       redirection. It is therefore redirected by patching the ``platformdirs``
-       module attribute itself, which covers both the sweep's inline call and
-       every other call site.
+    1. ``config.upload_temp_dir`` (``Settings.upload.temp_dir``), the flat
+       compatibility base. ``UPLOAD__TEMP_DIR`` overrides it, and the override
+       is assigned UNCONDITIONALLY (not ``setdefault``): a developer or CI value
+       pre-set in the environment -- the dev compose ships one to
+       app/rq-worker -- would otherwise win and let the session-end
+       ``max_age_hours=0`` sweep delete CSVs in a real staging directory. The
+       test process must be hermetic, so its value always loses.
+    2. the per-user residence ``<config.upload.temp_dir>/users/<uuid>``. It needs
+       no separate redirect: it is a child of the configured root that
+       ``UPLOAD__TEMP_DIR`` already points at ``TEST_RUN_ROOT / "legacy"``.
 
-    The patch is a retained ``pytest.MonkeyPatch`` instance that is never
-    undone, so it holds for the whole session. It mirrors the per-test idiom
-    ``tests/test_file_cleanup.py`` already uses (monkeypatch stacking is fine
-    there). Both directories are created eagerly so a later write cannot fail.
+    ``platformdirs.user_cache_dir`` is still redirected, but only as an explicit
+    per-run COMPAT base for the legacy platformdirs surface that some tests pin
+    (task 318). It is a child of ``TEST_RUN_ROOT``, never of
+    ``HARNESS_STAGING_BASE``, so two concurrent worktree suites cannot collide
+    on one compat directory. It is no longer the sweep's per-user base: the
+    sweep reads ``<config.upload.temp_dir>/users``. The compat directory is
+    created eagerly so the assertions that pin its existence hold.
     """
     import platformdirs
 
     TEST_RUN_ROOT.mkdir(parents=True, exist_ok=True)
     (TEST_RUN_ROOT / "legacy").mkdir(parents=True, exist_ok=True)
-    (TEST_RUN_ROOT / "cache").mkdir(parents=True, exist_ok=True)
+    compat_base = TEST_RUN_ROOT / "cache"
+    compat_base.mkdir(parents=True, exist_ok=True)
 
     os.environ["UPLOAD__TEMP_DIR"] = str(TEST_RUN_ROOT / "legacy")
 
-    _session_cache_dir_patch = pytest.MonkeyPatch()
-    _session_cache_dir_patch.setattr(
+    _session_compat_dir_patch = pytest.MonkeyPatch()
+    _session_compat_dir_patch.setattr(
         platformdirs,
         "user_cache_dir",
-        lambda *args, **kwargs: str(TEST_RUN_ROOT / "cache"),
+        lambda *args, **kwargs: str(compat_base),
     )
 
 
@@ -307,20 +307,18 @@ def _announce_owned_staging_root(session) -> None:
 def _resolve_sweep_bases() -> tuple[Path, Path]:
     """Resolve the two bases ``cleanup_stale_temp_files`` will read.
 
-    Mirrors the sweep's own reads: the legacy flat directory from
-    ``config.upload_temp_dir`` and the per-user tree from the (patched)
-    ``platformdirs.user_cache_dir("mkobi", appauthor=False) / "uploads"``. Kept
-    in one place so the session-end guard below checks exactly what the sweep
-    will touch rather than a re-derived approximation.
+    Mirrors the sweep's own reads: the flat compatibility base from
+    ``config.upload_temp_dir`` and the per-user residence
+    ``<config.upload.temp_dir>/users``. Both are children of this run's
+    configured staging root, so the session-end guard below checks exactly what
+    the sweep will touch rather than a re-derived approximation.
     """
-    import platformdirs
-
     from mkobi.config import get_config
+    from mkobi.utils.file_utils import USERS_SEGMENT
 
-    legacy_dir = Path(get_config().upload_temp_dir)
-    per_user_base = (
-        Path(platformdirs.user_cache_dir("mkobi", appauthor=False)) / "uploads"
-    )
+    config = get_config()
+    legacy_dir = Path(config.upload_temp_dir)
+    per_user_base = Path(config.upload.temp_dir) / USERS_SEGMENT
     return legacy_dir, per_user_base
 
 
@@ -329,11 +327,11 @@ def _sweep_is_confined() -> tuple[bool, str]:
 
     The session-end sweep runs with ``max_age_hours=0`` -- it deletes every
     ``*.csv*`` candidate regardless of age. If either base escaped the per-run
-    root (for example a pre-set ``UPLOAD__TEMP_DIR`` survived, or the
-    ``platformdirs`` patch was undone), the sweep would delete files in a real
-    staging directory. This guard makes that impossible: it inspects the same
-    two bases the sweep reads and refuses the sweep when either lies outside
-    ``TEST_RUN_ROOT``.
+    root (for example a pre-set ``UPLOAD__TEMP_DIR`` survived), the sweep would
+    delete files in a real staging directory. This guard makes that impossible:
+    it inspects the same two bases the sweep reads -- the flat compatibility base
+    and the per-user ``users`` residence under it -- and refuses the sweep when
+    either lies outside ``TEST_RUN_ROOT``.
 
     Returns:
         tuple: ``(confined, offending_path)``. Both resolved bases must lie

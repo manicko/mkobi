@@ -15,7 +15,11 @@ from uuid import uuid4
 import pytest
 
 from mkobi.models.enums import ProcessingStatus
-from mkobi.services.file_cleanup import CleanupResult, cleanup_stale_temp_files
+from mkobi.services.file_cleanup import (
+    CleanupResult,
+    _sweep_directory,
+    cleanup_stale_temp_files,
+)
 from mkobi.workers.data_worker import ClaimOutcome
 
 
@@ -41,7 +45,14 @@ def _claiming_status_mock(**overrides: Any) -> AsyncMock:
 
 @pytest.fixture(autouse=True)
 def setup_temp_dir_fixture(monkeypatch):
-    """Set up a temporary directory for upload tests."""
+    """Set up a temporary configured staging root for upload tests.
+
+    The sweep reads ``config.upload_temp_dir`` (the flat compatibility base)
+    and ``<config.upload.temp_dir>/users`` (the per-user residence). Both are
+    pointed at one per-test directory so the sweep is confined to it, and the
+    ``users`` segment is deliberately not pre-created: the non-creation test
+    relies on the sweep creating nothing.
+    """
     temp_dir = tempfile.mkdtemp()
 
     class MockDatabase:
@@ -50,8 +61,15 @@ def setup_temp_dir_fixture(monkeypatch):
         # the double answers the same question ``DatabaseSettings`` answers.
         has_finite_lock_wait = lock_timeout_ms > 0
 
+    class MockUpload:
+        # The residence resolver reads ``get_config().upload.temp_dir``.
+        pass
+
+    MockUpload.temp_dir = temp_dir
+
     class MockConfig:
         upload_temp_dir = temp_dir
+        upload = MockUpload
         stale_file_threshold_hours = 24
         # The worker builds its loader with ``get_config().max_file_size`` and
         # the rebuild advisory lock reads ``get_config().database.lock_timeout_ms``.
@@ -66,17 +84,6 @@ def setup_temp_dir_fixture(monkeypatch):
 
     monkeypatch.setattr("mkobi.services.file_cleanup.get_config", get_config_mock)
     monkeypatch.setattr("mkobi.config.get_config", get_config_mock)
-
-    # The sweep also enumerates the per-user tree under
-    # ``platformdirs.user_cache_dir("mkobi", appauthor=False) / "uploads"``. Point
-    # that base at a subdirectory of the temp dir so a test run never touches the
-    # host cache, and pre-create the user subdirectory the sweep iterates.
-    per_user_base = Path(temp_dir) / "user_cache" / "uploads"
-    per_user_dir = per_user_base / "test-user"
-    per_user_dir.mkdir(parents=True, exist_ok=True)
-    monkeypatch.setattr(
-        "platformdirs.user_cache_dir", lambda *args, **kwargs: str(per_user_base.parent)
-    )
 
     yield temp_dir
 
@@ -114,14 +121,17 @@ class TestFileCleanup:
     def test_cleanup_sweeps_the_per_user_tree_and_keeps_the_user_directory(
         self, setup_temp_dir_fixture
     ):
-        """The sweep covers the per-user tree, not only the legacy flat dir.
+        """The sweep covers the per-user residence, not only the flat base.
 
-        A stale file in a per-user subdirectory is deleted; a recent sibling is
-        kept; and the user directory itself survives -- the sweep removes stale
-        files only, never a whole user directory.
+        A stale file in a per-user subdirectory under ``users/<uuid>`` is
+        deleted; a recent sibling is kept; and the user directory and its
+        ``users`` segment both survive -- the sweep removes stale files only,
+        never a directory.
         """
         temp_dir = Path(setup_temp_dir_fixture)
-        per_user_dir = temp_dir / "user_cache" / "uploads" / "test-user"
+        users_segment = temp_dir / "users"
+        per_user_dir = users_segment / str(uuid4())
+        per_user_dir.mkdir(parents=True)
 
         stale_file = per_user_dir / "stale.csv"
         stale_file.write_text("old,data\n1,2\n")
@@ -138,6 +148,160 @@ class TestFileCleanup:
         assert not stale_file.exists()
         assert recent_file.exists()
         assert per_user_dir.exists() and per_user_dir.is_dir()
+        assert users_segment.exists() and users_segment.is_dir()
+
+    def test_cleanup_reclaims_a_file_stranded_under_the_configured_users_segment(
+        self, setup_temp_dir_fixture
+    ):
+        """A file stranded under ``<temp_dir>/users/<uuid>`` is age-reclaimed.
+
+        The writers create the per-user residence
+        ``<UploadSettings.temp_dir>/users/<uuid>``. The sweep must reach that
+        residence: before the sweep moved onto the configured base it walked the
+        platformdirs cache instead, so a file stranded here survived forever.
+        """
+        temp_dir = Path(setup_temp_dir_fixture)
+        stranded = temp_dir / "users" / str(uuid4()) / "stranded.csv"
+        stranded.parent.mkdir(parents=True)
+        stranded.write_text("old,data\n1,2\n")
+        old_time = time.time() - (25 * 3600)
+        os.utime(stranded, (old_time, old_time))
+
+        result = cleanup_stale_temp_files()
+
+        assert result.deleted == 1, (
+            "the sweep must age-reclaim a file stranded under users/<uuid>; "
+            f"result={result!r}"
+        )
+        assert not stranded.exists()
+
+    def test_cleanup_creates_no_directory_when_the_users_segment_is_absent(
+        self, setup_temp_dir_fixture
+    ):
+        """The sweep creates nothing, not even the owned ``users`` segment.
+
+        The writers create ``<temp_dir>/users/<uuid>`` on first upload; the
+        sweep must never create the segment itself, so an absent residence is
+        simply nothing to reclaim.
+        """
+        temp_dir = Path(setup_temp_dir_fixture)
+        users_segment = temp_dir / "users"
+        assert not users_segment.exists()
+
+        result = cleanup_stale_temp_files()
+
+        assert result == CleanupResult()
+        assert not users_segment.exists(), "the sweep must not create users/"
+
+    def test_flat_compatibility_sweep_never_descends_into_the_users_segment(
+        self, setup_temp_dir_fixture
+    ):
+        """The flat ``*.csv*`` sweep is one level and cannot enter ``users/``.
+
+        A stale file one level down under ``users/<uuid>`` is not a candidate
+        for the flat base: the flat sweep must be strictly non-recursive, and
+        the per-user pass is what reclaims that file.
+        """
+        temp_dir = Path(setup_temp_dir_fixture)
+        nested = temp_dir / "users" / str(uuid4()) / "nested.csv"
+        nested.parent.mkdir(parents=True)
+        nested.write_text("old,data\n1,2\n")
+        old_time = time.time() - (100 * 3600)
+        os.utime(nested, (old_time, old_time))
+
+        result = _sweep_directory(temp_dir, 0, time.time())
+
+        assert result.deleted == 0
+        assert result.failed == 0
+        assert nested.exists()
+
+    def test_sweep_reclaims_regular_files_and_skips_a_csv_named_directory(
+        self, setup_temp_dir_fixture
+    ):
+        """Only regular files are candidates; a directory name is never removed.
+
+        A directory whose name matches ``*.csv*`` must be skipped rather than
+        stat'ed as a file, unlinked, or counted as a failure.
+        """
+        temp_dir = Path(setup_temp_dir_fixture)
+        misnamed = temp_dir / "looks_like.csv"
+        misnamed.mkdir()
+        (misnamed / "inner.csv").write_text("inner\n")
+        regular = temp_dir / "regular.csv"
+        regular.write_text("old,data\n1,2\n")
+        old_time = time.time() - (100 * 3600)
+        os.utime(regular, (old_time, old_time))
+        os.utime(misnamed, (old_time, old_time))
+
+        result = _sweep_directory(temp_dir, 0, time.time())
+
+        assert result.deleted == 1
+        assert result.failed == 0
+        assert not regular.exists()
+        assert misnamed.is_dir()
+        assert (misnamed / "inner.csv").exists()
+
+    def test_sweep_touches_only_paths_under_this_runs_configured_root(
+        self, setup_temp_dir_fixture
+    ):
+        """Cross-worktree isolation: roots resolve under the run root, nothing else is touched.
+
+        The sweep's candidate roots must resolve under this run's configured
+        root, and no path outside it may be stat'ed for deletion or unlinked --
+        another worktree's stack owns its own residence.
+        """
+        import mkobi.config as config_module
+
+        temp_dir = Path(setup_temp_dir_fixture).resolve()
+        inside = temp_dir / "users" / str(uuid4()) / "inside.csv"
+        inside.parent.mkdir(parents=True)
+        inside.write_text("old,data\n1,2\n")
+        old_time = time.time() - (100 * 3600)
+        os.utime(inside, (old_time, old_time))
+
+        outside_root = Path(tempfile.mkdtemp()).resolve()
+        sentinel = outside_root / "sentinel.csv"
+        sentinel.write_text("another worktree's file\n")
+        os.utime(sentinel, (old_time, old_time))
+
+        config = config_module.get_config()
+        candidate_roots = (
+            Path(config.upload_temp_dir),
+            Path(config.upload.temp_dir) / "users",
+        )
+        for base in candidate_roots:
+            assert base.resolve().is_relative_to(temp_dir), (
+                f"sweep base {base} escaped this run's root {temp_dir}"
+            )
+
+        touched: list[Path] = []
+        real_stat = Path.stat
+        real_unlink = Path.unlink
+
+        def _record_stat(self, *args, **kwargs):
+            touched.append(self)
+            return real_stat(self, *args, **kwargs)
+
+        def _record_unlink(self, *args, **kwargs):
+            touched.append(self)
+            return real_unlink(self, *args, **kwargs)
+
+        try:
+            with patch.object(Path, "stat", _record_stat), patch.object(
+                Path, "unlink", _record_unlink
+            ):
+                result = cleanup_stale_temp_files(max_age_hours=0)
+
+            assert result.deleted == 1
+            assert sentinel.exists(), (
+                "the sweep must not touch another worktree's stranded file"
+            )
+            for path in touched:
+                assert path.resolve().is_relative_to(temp_dir), (
+                    f"the sweep touched a path outside this run's root: {path}"
+                )
+        finally:
+            shutil.rmtree(outside_root, ignore_errors=True)
 
     def test_cleanup_stale_temp_files_custom_threshold(self, setup_temp_dir_fixture):
         """Test cleanup_stale_temp_files with custom threshold."""
@@ -175,7 +339,9 @@ class TestFileCleanup:
         monkeypatch.setattr(
             "mkobi.services.file_cleanup.get_config",
             lambda: MagicMock(
-                upload_temp_dir="/nonexistent/path", stale_file_threshold_hours=24
+                upload_temp_dir="/nonexistent/path",
+                upload=MagicMock(temp_dir="/nonexistent/path"),
+                stale_file_threshold_hours=24,
             ),
         )
 
@@ -187,7 +353,11 @@ class TestFileCleanup:
         temp_dir = tempfile.mkdtemp()
         monkeypatch.setattr(
             "mkobi.services.file_cleanup.get_config",
-            lambda: MagicMock(upload_temp_dir=temp_dir, stale_file_threshold_hours=24),
+            lambda: MagicMock(
+                upload_temp_dir=temp_dir,
+                upload=MagicMock(temp_dir=temp_dir),
+                stale_file_threshold_hours=24,
+            ),
         )
 
         # Create test files
@@ -213,7 +383,11 @@ class TestFileCleanup:
         temp_dir = tempfile.mkdtemp()
         monkeypatch.setattr(
             "mkobi.services.file_cleanup.get_config",
-            lambda: MagicMock(upload_temp_dir=temp_dir, stale_file_threshold_hours=24),
+            lambda: MagicMock(
+                upload_temp_dir=temp_dir,
+                upload=MagicMock(temp_dir=temp_dir),
+                stale_file_threshold_hours=24,
+            ),
         )
 
         # Create test files

@@ -191,12 +191,17 @@ async def legacy_upload_client(api_case, tmp_path, monkeypatch):
     actor = service.guard.actor_user_id
     uploads = tmp_path / "legacy-uploads"
 
-    def _user_temp_dir(user_id) -> Path:
-        directory = uploads / str(user_id)
-        directory.mkdir(parents=True, exist_ok=True)
-        return directory
+    from mkobi.config import get_config
 
-    monkeypatch.setattr("mkobi.api.routes.upload.get_user_temp_dir", _user_temp_dir)
+    real_settings = get_config()
+    settings = real_settings.model_copy(
+        update={
+            "upload": real_settings.upload.model_copy(
+                update={"temp_dir": str(uploads)}
+            )
+        }
+    )
+    monkeypatch.setattr("mkobi.config.get_config", lambda: settings)
 
     async def database():
         async with maker() as db:

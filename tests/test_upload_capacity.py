@@ -56,21 +56,19 @@ def capacity_tree(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
     The root stands in for ``UPLOAD__TEMP_DIR``: it is both the configured
     staging volume the guard is keyed by and the parent of the per-user tree the
-    uploaded artefacts are written into.
+    uploaded artefacts are written into. The configured root is redirected (not
+    the imported helper) so the real resolver creates ``<root>/users/<uuid>``.
     """
+    from mkobi.config import get_config
+
     root = tmp_path / "staging"
-    users = root / "users"
-    users.mkdir(parents=True)
-
-    def _get_user_temp_dir(user_id: UUID | str) -> Path:
-        user_dir = users / str(user_id)
-        user_dir.mkdir(parents=True, exist_ok=True)
-        return user_dir
-
-    monkeypatch.setattr("mkobi.api.routes.upload.get_user_temp_dir", _get_user_temp_dir)
-    monkeypatch.setattr(
-        "mkobi.services.file_processing.get_user_temp_dir", _get_user_temp_dir
+    real_settings = get_config()
+    settings = real_settings.model_copy(
+        update={
+            "upload": real_settings.upload.model_copy(update={"temp_dir": str(root)})
+        }
     )
+    monkeypatch.setattr("mkobi.config.get_config", lambda: settings)
     return root
 
 

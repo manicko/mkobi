@@ -251,16 +251,23 @@ def limiter() -> MultipartSpoolSlotLimiter:
 
 @pytest.fixture
 def staging_root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """Redirect the legacy per-user staging tree out of the host cache."""
+    """Redirect the configured staging root at a test-owned tree.
+
+    The route stages each in-flight upload under
+    ``<UploadSettings.temp_dir>/users/<uuid>``. Redirecting the configured root
+    -- rather than faking the imported helper -- keeps the real resolver in
+    play and keeps the tree out of the host cache.
+    """
+    from mkobi.config import get_config
+
     root = tmp_path / "staging"
-    root.mkdir(parents=True, exist_ok=True)
-
-    def _user_dir(user_id: UUID) -> Path:
-        directory = root / str(user_id)
-        directory.mkdir(parents=True, exist_ok=True)
-        return directory
-
-    monkeypatch.setattr("mkobi.api.routes.upload.get_user_temp_dir", _user_dir)
+    real_settings = get_config()
+    settings = real_settings.model_copy(
+        update={
+            "upload": real_settings.upload.model_copy(update={"temp_dir": str(root)})
+        }
+    )
+    monkeypatch.setattr("mkobi.config.get_config", lambda: settings)
     return root
 
 

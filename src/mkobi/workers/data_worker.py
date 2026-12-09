@@ -1965,8 +1965,10 @@ async def _publish_reconciler_heartbeat(
 async def _sweep_stale_temp_files_off_loop() -> CleanupResult:
     """Run the synchronous stale-file sweep on a worker thread, exactly once.
 
-    ``cleanup_stale_temp_files`` walks both upload topologies on the local
-    filesystem. Running it inline on the event loop let a slow directory stall
+    ``cleanup_stale_temp_files`` walks both shipped bases on the local
+    filesystem: the flat compatibility directory the configured staging root
+    names, and the per-user ``<staging root>/users/<uuid>`` residence under it.
+    Running it inline on the event loop let a slow directory stall
     the heartbeat and every other coroutine for the whole sweep. It is handed to
     ``asyncio.to_thread`` and awaited once, so the tick still observes this
     sweep's result before it reports success.

@@ -20,24 +20,25 @@ from mkobi.models.enums import DashboardPermission
 
 @pytest.fixture(autouse=True)
 def per_user_upload_tree(tmp_path, monkeypatch):
-    """Route the per-user upload tree at a test-owned base directory.
+    """Route the configured staging root at a test-owned directory.
 
-    The upload route now places the accepted artefact in
-    ``get_user_temp_dir(current_user.id)``. Pointing it at ``tmp_path`` keeps a
+    The upload route places the accepted artefact in
+    ``get_user_temp_dir(current_user.id)`` under
+    ``<UploadSettings.temp_dir>/users``. Redirecting the configured root -- not
+    faking the imported helper -- keeps the real resolver in play and keeps a
     test off the host cache; these tests assert only on the response, so the
     exact path is irrelevant to them.
     """
-    base = tmp_path / "user_cache" / "uploads"
+    from mkobi.config import get_config
 
-    def _get_user_temp_dir(user_id) -> Path:
-        user_dir = base / str(user_id)
-        user_dir.mkdir(parents=True, exist_ok=True)
-        return user_dir
-
-    monkeypatch.setattr("mkobi.api.routes.upload.get_user_temp_dir", _get_user_temp_dir)
-    monkeypatch.setattr(
-        "mkobi.services.file_processing.get_user_temp_dir", _get_user_temp_dir
+    root = tmp_path / "staging"
+    real_settings = get_config()
+    settings = real_settings.model_copy(
+        update={
+            "upload": real_settings.upload.model_copy(update={"temp_dir": str(root)})
+        }
     )
+    monkeypatch.setattr("mkobi.config.get_config", lambda: settings)
 
 
 class TestStreamingSizeLimit:

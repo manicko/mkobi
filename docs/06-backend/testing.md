@@ -277,10 +277,11 @@ Compose values still win inside the container. Two exceptions are assigned
 - **`UPLOAD__TEMP_DIR`**, forced to a process-owned staging directory under the system
   temp dir. The dev compose ships an upload temp dir to `app`/`rq-worker`, and a
   pre-set value here would otherwise point the session-end sweep at a real
-  staging directory. Both sweep bases (the legacy flat dir and the per-user
-  `platformdirs` tree) are redirected to the same root. The session-end sweep
-  resolves both paths and requires each to lie within the resolved root. This
-  rejects sibling directories that share its prefix and links outside it.
+  staging directory. The sweep reads two bases under that root: the flat
+  compatibility base (the configured directory itself) and the per-user
+  residence (`<config>/users`). The session-end sweep resolves both paths and
+  requires each to lie within the resolved root. This rejects sibling
+  directories that share its prefix and links outside it.
 
 ### The Worker Segment
 

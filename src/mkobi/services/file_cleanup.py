@@ -54,13 +54,22 @@ def cleanup_stale_temp_files(max_age_hours: int | None = None) -> CleanupResult:
     sweepers race over one file, exactly one removes it and the other records it
     in ``already_gone`` -- a lost race is not an error.
 
-    The sweep covers both temp topologies during the transition to the per-user
-    tree: the legacy flat ``config.upload_temp_dir`` and every per-user
-    subdirectory under ``user_cache_dir("mkobi", appauthor=False) / "uploads"``.
-    Files may still live in either location, so sweeping both is what bounds the
-    residual left by an interrupted run. The legacy pass can be dropped once the
-    migration is confirmed. A missing base directory (no uploads yet) yields no
-    candidates for that topology and is not an error.
+    The sweep covers the residence the writers actually use plus the flat
+    compatibility base left over from the pre-per-user layout:
+
+    1. the flat ``config.upload_temp_dir`` itself, swept strictly
+       non-recursively (a single ``*.csv*`` glob) so it never descends into the
+       owned ``users`` segment that lives inside it;
+    2. every per-user directory under
+       ``<UploadSettings.temp_dir>/users/<uuid>``, resolved through the
+       non-creating :func:`mkobi.utils.file_utils.resolve_user_temp_dir` so the
+       sweep never creates the segment and refuses a name that is not a UUID.
+
+    The two bases share one configured root, so a file stranded under
+    ``<UploadSettings.temp_dir>/users/<uuid>`` is reclaimed. A missing base
+    directory (no uploads yet) yields no candidates for that base and is not an
+    error. The sweep creates no directory and removes no ``users`` segment; it
+    only unlinks stale regular files.
 
     Args:
         max_age_hours: Maximum age of files in hours before deletion.
@@ -74,7 +83,7 @@ def cleanup_stale_temp_files(max_age_hours: int | None = None) -> CleanupResult:
     """
     from time import time
 
-    import platformdirs
+    from mkobi.utils.file_utils import USERS_SEGMENT, resolve_user_temp_dir
 
     config = get_config()
     threshold_hours = (
@@ -102,28 +111,37 @@ def cleanup_stale_temp_files(max_age_hours: int | None = None) -> CleanupResult:
         already_gone_count += result.already_gone
         failed_count += result.failed
 
-    # Transition sweep of the legacy flat upload directory. It may not exist on
-    # a fresh deployment that has only ever written the per-user tree.
+    # Flat compatibility sweep. The configured staging root may not exist on a
+    # fresh deployment, and the ``*.csv*`` glob is a single level: it cannot
+    # descend into the owned ``users`` segment that lives inside this root.
     legacy_dir = Path(config.upload_temp_dir)
     if legacy_dir.exists():
         _accumulate(_sweep_directory(legacy_dir, cutoff_seconds, current_time))
     else:
         logger.info("Upload temp directory does not exist: %s", legacy_dir)
 
-    # Per-user tree sweep. ``user_cache_dir("mkobi", appauthor=False) / "uploads"``
-    # is the base the admission and processing paths create user directories
-    # under; if it is absent (no uploads yet) there is nothing to sweep. Each
-    # user subdirectory is swept independently with the same rule, and user
+    # Per-user residence sweep. The writers create ``users/<uuid>`` under the
+    # configured staging root; the sweep enumerates that segment through the
+    # non-creating resolver so it never creates the segment itself. Each user
+    # directory is swept independently with the same rule, and the user
     # directories themselves are never removed -- only their stale files are.
-    per_user_base = (
-        Path(platformdirs.user_cache_dir("mkobi", appauthor=False)) / "uploads"
-    )
-    if per_user_base.exists():
-        for user_dir in per_user_base.iterdir():
-            if user_dir.is_dir():
-                _accumulate(_sweep_directory(user_dir, cutoff_seconds, current_time))
+    users_root = Path(config.upload.temp_dir) / USERS_SEGMENT
+    if users_root.exists():
+        for candidate in users_root.iterdir():
+            if not candidate.is_dir():
+                continue
+            try:
+                user_dir = resolve_user_temp_dir(candidate.name)
+            except ValueError:
+                # A directory not named by a UUID is not a residence this sweep
+                # owns; leave it alone rather than guess at its contents.
+                logger.debug(
+                    "Skipping non-residence directory under users: %s", candidate
+                )
+                continue
+            _accumulate(_sweep_directory(user_dir, cutoff_seconds, current_time))
     else:
-        logger.info("Per-user upload base directory does not exist: %s", per_user_base)
+        logger.info("Per-user upload base directory does not exist: %s", users_root)
 
     if deleted_count > 0:
         logger.info("Cleaned up %d stale temp files", deleted_count)
@@ -142,20 +160,29 @@ def _sweep_directory(
     cutoff_seconds: float,
     current_time: float,
 ) -> CleanupResult:
-    """Delete stale ``*.csv*`` files directly inside one directory.
+    """Delete stale ``*.csv*`` regular files directly inside one directory.
 
     Applies the same age-based deletion rule everywhere: a candidate is removed
-    when its age exceeds ``cutoff_seconds``. The classification of a vanished
-    candidate (``FileNotFoundError``, a lost race) and of a real removal failure
-    (any other ``OSError``) mirrors the sweep's contract and is kept in one place
-    so the per-directory loop is not duplicated across the legacy and per-user
-    trees.
+    when its age exceeds ``cutoff_seconds``. The glob is a single level, so the
+    flat compatibility base never descends into the owned ``users`` segment
+    inside it, and a non-regular entry (for example a directory whose name ends
+    in ``.csv``) is skipped rather than treated as a removable file. The
+    classification of a vanished candidate (``FileNotFoundError``, a lost race)
+    and of a real removal failure (any other ``OSError``) mirrors the sweep's
+    contract and is kept in one place so the per-directory loop is not
+    duplicated across the flat and per-user trees.
     """
     deleted = 0
     already_gone = 0
     failed = 0
 
     for file_path in directory.glob("*.csv*"):
+        if not file_path.is_file():
+            # Only regular files are reclaimed. A same-named directory is not a
+            # stale artefact, and removing it would be an implicit recursive
+            # delete the sweep must never perform.
+            logger.debug("Skipping non-file sweep candidate: %s", file_path)
+            continue
         try:
             file_age_seconds = current_time - file_path.stat().st_mtime
             if file_age_seconds > cutoff_seconds:

@@ -30,27 +30,28 @@ from mkobi.workers.data_worker import _map_processing_error_to_code
 
 @pytest.fixture(autouse=True)
 def per_user_upload_tree(tmp_path, monkeypatch):
-    """Route the per-user upload tree at a test-owned base directory.
+    """Route the configured staging root at a test-owned directory.
 
     The upload admission path (``api.routes.upload``) and the processing path
     (``services.file_processing``) both resolve their directory through
-    ``get_user_temp_dir``. Patching the imported name in both keeps them
-    consistent and stops a test from writing into the host cache. Returns the
-    base directory so a test can locate the artefacts under
-    ``base / str(user_id)``.
+    ``get_user_temp_dir`` under ``<UploadSettings.temp_dir>/users``. Redirecting
+    the configured root -- rather than faking the imported helper -- keeps the
+    real resolver in play, keeps the residence the configured one, and stops a
+    test from writing into the host cache. Returns the ``users`` segment so a
+    test can locate the artefacts under ``base / str(user_id)``.
     """
-    base = tmp_path / "user_cache" / "uploads"
+    from mkobi.config import get_config
+    from mkobi.utils.file_utils import USERS_SEGMENT
 
-    def _get_user_temp_dir(user_id) -> Path:
-        user_dir = base / str(user_id)
-        user_dir.mkdir(parents=True, exist_ok=True)
-        return user_dir
-
-    monkeypatch.setattr(
-        "mkobi.services.file_processing.get_user_temp_dir", _get_user_temp_dir
+    root = tmp_path / "staging"
+    real_settings = get_config()
+    settings = real_settings.model_copy(
+        update={
+            "upload": real_settings.upload.model_copy(update={"temp_dir": str(root)})
+        }
     )
-    monkeypatch.setattr("mkobi.api.routes.upload.get_user_temp_dir", _get_user_temp_dir)
-    return base
+    monkeypatch.setattr("mkobi.config.get_config", lambda: settings)
+    return root / USERS_SEGMENT
 
 
 class TestUploadCSV:
@@ -259,6 +260,7 @@ N,South,Product12,999999.99,249999.99,2023-01-14,999
         async_db_session,
         test_user: dict,
         test_dashboard: Dashboard,
+        tmp_path: Path,
     ) -> None:
         """Test upload with file too large (should return 413)."""
         # Grant edit access to test user for this dashboard
@@ -285,9 +287,7 @@ N,South,Product12,999999.99,249999.99,2023-01-14,999
                     (),
                     {"max_file_size_mb": 100, "data_volume_reserve_bytes": 0},
                 )(),
-                "upload_temp_dir": str(
-                    Path(tempfile.gettempdir()) / "mkobi_test_uploads"
-                ),
+                "upload_temp_dir": str(tmp_path),
             },
         )()
 
@@ -315,6 +315,7 @@ N,South,Product12,999999.99,249999.99,2023-01-14,999
         async_db_session,
         test_user: dict,
         test_dashboard: Dashboard,
+        tmp_path: Path,
     ) -> None:
         """Test upload rejects files exceeding size limit during streaming when file.size is None.
 
@@ -342,9 +343,7 @@ N,South,Product12,999999.99,249999.99,2023-01-14,999
                     (),
                     {"max_file_size_mb": 100, "data_volume_reserve_bytes": 0},
                 )(),
-                "upload_temp_dir": str(
-                    Path(tempfile.gettempdir()) / "mkobi_test_uploads"
-                ),
+                "upload_temp_dir": str(tmp_path),
             },
         )()
 

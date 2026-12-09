@@ -47,16 +47,26 @@ CSV_CONTENT = (
 
 @pytest.fixture
 def acceptance_tree(tmp_path, monkeypatch) -> Path:
-    """Route the per-user upload tree at a test-owned base directory."""
-    base = tmp_path / "uploads"
+    """Route the configured staging root at a test-owned directory.
 
-    def _get_user_temp_dir(user_id) -> Path:
-        user_dir = base / str(user_id)
-        user_dir.mkdir(parents=True, exist_ok=True)
-        return user_dir
+    The processing path resolves ``get_user_temp_dir(user_id)`` under
+    ``<UploadSettings.temp_dir>/users``. Redirecting the configured root --
+    rather than faking the imported helper -- keeps the real resolver in play
+    and keeps the tree out of the host cache. Returns the ``users`` segment so a
+    test can locate the admitted artefact at ``base / str(user_id)``.
+    """
+    from mkobi.config import get_config
+    from mkobi.utils.file_utils import USERS_SEGMENT
 
-    monkeypatch.setattr(file_processing, "get_user_temp_dir", _get_user_temp_dir)
-    return base
+    root = tmp_path / "staging"
+    real_settings = get_config()
+    settings = real_settings.model_copy(
+        update={
+            "upload": real_settings.upload.model_copy(update={"temp_dir": str(root)})
+        }
+    )
+    monkeypatch.setattr("mkobi.config.get_config", lambda: settings)
+    return root / USERS_SEGMENT
 
 
 @pytest.fixture

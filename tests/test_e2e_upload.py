@@ -28,27 +28,28 @@ from mkobi.workers.data_worker import process_csv_background
 
 @pytest.fixture
 def e2e_upload_dir(monkeypatch, tmp_path: Path) -> Path:
-    """Route the per-user upload tree at a test-owned base directory.
+    """Route the configured staging root at a test-owned directory.
 
     Both the admission path (``api.routes.upload``) and the processing path
     (``services.file_processing``) resolve their directory through
-    ``get_user_temp_dir``. Patching the imported name in both modules keeps them
-    consistent so the file admission writes is the file processing moves and the
-    tests assert on. The per-user subdirectory is created on demand, mirroring
-    the real helper.
+    ``get_user_temp_dir`` under ``<UploadSettings.temp_dir>/users``. Redirecting
+    the configured root -- rather than faking the imported helper -- keeps the
+    real resolver in play and keeps the residence the configured one. Returns
+    the ``users`` segment so a test can locate the artefact at
+    ``base / str(user_id)``.
     """
-    base = tmp_path / "user_cache" / "uploads"
+    from mkobi.config import get_config
+    from mkobi.utils.file_utils import USERS_SEGMENT
 
-    def _get_user_temp_dir(user_id) -> Path:
-        user_dir = base / str(user_id)
-        user_dir.mkdir(parents=True, exist_ok=True)
-        return user_dir
-
-    monkeypatch.setattr(
-        "mkobi.services.file_processing.get_user_temp_dir", _get_user_temp_dir
+    root = tmp_path / "staging"
+    real_settings = get_config()
+    settings = real_settings.model_copy(
+        update={
+            "upload": real_settings.upload.model_copy(update={"temp_dir": str(root)})
+        }
     )
-    monkeypatch.setattr("mkobi.api.routes.upload.get_user_temp_dir", _get_user_temp_dir)
-    return base
+    monkeypatch.setattr("mkobi.config.get_config", lambda: settings)
+    return root / USERS_SEGMENT
 
 
 @pytest.fixture
