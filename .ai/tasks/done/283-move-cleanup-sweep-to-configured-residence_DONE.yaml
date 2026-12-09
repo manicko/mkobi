@@ -8,12 +8,30 @@ status: done
 validate_gate: pending
 priority: high
 depends_on: ['279']
-blocked_by: >-
-  Plan 09 harness ownership (X-7) must accept the compat-base redirect shape, so
-  file_cleanup.py, workers/data_worker.py and tests/conftest.py are edited once.
-  The other half of this blocker is satisfied: plan 11 PERF-205 (X-1) has shipped,
-  because workers/data_worker.py now offloads cleanup_stale_temp_files through
-  asyncio.to_thread.
+blocked_by: []
+blocker:
+  attributed: >-
+    Tech Lead; plan 91 (D2); the claim this block retains is the one
+    .ai/tasks/todo/283-move-cleanup-sweep-to-configured-residence.yaml carried
+    before this correction
+  note: >-
+    Plan 09 harness ownership (X-7) must accept the compat-base redirect shape, so
+    file_cleanup.py, workers/data_worker.py and tests/conftest.py are edited once.
+    The other half of this blocker is satisfied: plan 11 PERF-205 (X-1) has shipped,
+    because workers/data_worker.py now offloads cleanup_stale_temp_files through
+    asyncio.to_thread.
+record_correction:
+  date: '2026-12-09'
+  attributed: 'Tech Lead; plan 91 (D2), .ai/plans/90-residence-sweep-and-config-alignment.md §6.1 (F-10)'
+  note: >-
+    The prerequisite this record named is satisfied and the block shipped:
+    283 at 9711de34 + e448766a (moved at 02164ca4), 280 at dd0d87f1 (moved at
+    489668f5). X-7 is discharged at the X-7 row of
+    docs/00-overview/decision-register.md, and no file names it as a blocker any
+    more. The blocker: block above is retained as the historical statement it
+    was, never as current state. status, description, acceptance criteria,
+    ownership and files are unchanged; verification of the implementation is the
+    batch record's, not this correction's.
 source_reference: .ai/plans/postaudit/ingestion-artifacts/06-file-artifacts-remediation-plan.md
 source_section: Step 1 — ART-201 residence, sweep and harness (block B15b, .ai/plans/86-ingestion-artifacts-execution-plan.md)
 source_findings: [ART-201, TOPO-201, D2-01, G282-02]

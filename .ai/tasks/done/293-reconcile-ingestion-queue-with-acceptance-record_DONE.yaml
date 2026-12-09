@@ -4,7 +4,7 @@ roadmap_milestone: PA-ING-06
 executor: Tech lead
 verification_owner: Codex
 type: operational
-status: pending
+status: done
 validate_gate: pending
 priority: high
 depends_on: ['295']
@@ -40,8 +40,12 @@ files:
   - path: .ai/tasks/todo/282-validate-joint-ingestion-release.yaml
     targets:
       - type: field
-        name: status
-  - path: .ai/tasks/todo/266-repair-legacy-numeric-dimension-data.yaml
+        name: blocked_by
+    note: >-
+      Read-only verification target: 282 stays status: blocked in todo/, and its
+      blocked_by is verified here and edited by no one — task 295's commit
+      873d3343 does not touch 282.
+  - path: .ai/tasks/done/266-repair-legacy-numeric-dimension-data_DONE.yaml
   - path: .ai/plans/86-ingestion-artifacts-execution-plan.md
     targets:
       - type: section
@@ -59,6 +63,32 @@ files:
     targets:
       - type: row
         name: X-7 / ART-201
+    note: >-
+      Verification target: the X-7 row is read to confirm the discharge; no
+      status value is written and the register vocabulary is not extended
+      (plan 91 D9).
+  - path: .ai/tasks/done/259-type-processing-failures-at-source_DONE.yaml
+  - path: .ai/tasks/done/260-map-typed-failures-at-boundaries_DONE.yaml
+  - path: .ai/tasks/done/261-infer-yoy-entity-from-declared-groupby_DONE.yaml
+  - path: .ai/tasks/done/262-validate-graph-grain-before-persistence_DONE.yaml
+  - path: .ai/tasks/done/263-rebuild-filter-vocabulary-unconditionally_DONE.yaml
+  - path: .ai/tasks/done/264-guard-append-measure-key-contract_DONE.yaml
+  - path: .ai/tasks/done/267-derive-deterministic-legacy-job-identity_DONE.yaml
+  - path: .ai/tasks/done/268-compensate-definite-legacy-acceptance-refusal_DONE.yaml
+  - path: .ai/tasks/done/269-claim-queued-row-conditionally-in-worker_DONE.yaml
+  - path: .ai/tasks/done/270-settle-legacy-delivery-by-cohort_DONE.yaml
+  - path: .ai/tasks/done/271-verify-legacy-delivery-lifecycle_DONE.yaml
+  - path: .ai/tasks/done/272-correct-operator-processing-docs_DONE.yaml
+  - path: .ai/tasks/done/273-publish-upload-storage-unavailable-contract_DONE.yaml
+  - path: .ai/tasks/done/274-add-staging-volume-guard-and-reserve_DONE.yaml
+  - path: .ai/tasks/done/275-enforce-legacy-upload-capacity_DONE.yaml
+  - path: .ai/tasks/done/276-serialize-batch-locks-with-locator-stripes_DONE.yaml
+  - path: .ai/tasks/done/277-retire-batch-locks-with-bounded-pass_DONE.yaml
+  - path: .ai/tasks/done/278-enforce-managed-and-worker-capacity_DONE.yaml
+  - path: .ai/tasks/done/281-publish-capacity-and-lock-operability_DONE.yaml
+  - path: .ai/tasks/done/284-document-legacy-delivery-lifecycle_DONE.yaml
+  - path: .ai/tasks/done/291-keep-integer-and-float-dimension-categories-distinct_DONE.yaml
+  - path: .ai/tasks/done/297-converge-ingestion-write-path-mechanisms_DONE.yaml
 changes:
   - >-
     For each block the acceptance record marks Accepted, close its owner task: set
@@ -72,6 +102,7 @@ changes:
     task explicitly and name the missing work in its description or blocked_by
     instead of closing it, so no accepted-but-incomplete block disappears.
   - >-
+    [superseded 2026-12-09 by amendments[1].scope_correction]
     Keep B15b (283), B16 (280) and B18 (282) open, with only unsatisfied
     prerequisites named. 283's remaining blocker is plan 09 harness ownership;
     282's remaining blockers are the live constrained-volume stack and the plan 11
@@ -113,8 +144,9 @@ out_of_scope:
     records state and does not perform it.
   - >-
     Task 283's blocked_by and acceptance text, already reconciled by this rework,
-    and task 282's blocked_by, rewritten by task 295; this task verifies both and
-    does not edit them concurrently.
+    and task 282's blocked_by — which is verified here against the live queue and
+    edited by no one: task 295's commit 873d3343 does not touch 282. This task
+    verifies both and does not edit them concurrently.
   - >-
     Task 280's disposition decision beyond its queue state; 266 is already
     cancelled by the 2026-12-09 maintainer ruling.
@@ -190,3 +222,11 @@ amendments:
       and plan 87 rows and the plan 05 Step 5 note were updated in the same pass.
       The remaining queue reconciliation is unchanged; no acceptance criterion is
       relaxed.
+acceptance_note: >-
+  Accepted by the Tech Lead on 2026-12-09 under plan
+  91 (.ai/plans/91-ingestion-queue-reconciliation.md), which authorises this
+  task's status write and its field repairs; the bookkeeping it records landed
+  in the single commit `docs(tasks): reconcile ingestion queue with acceptance
+  record`, which also moves this file to .ai/tasks/done/. Task 282 stays blocked
+  in todo/ with its blocked_by untouched, and no acceptance criterion of this
+  task or of the tasks it records is relaxed.

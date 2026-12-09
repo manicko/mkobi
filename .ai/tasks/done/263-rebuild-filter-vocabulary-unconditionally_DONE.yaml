@@ -51,3 +51,9 @@ tests_to_run:
   - pytest tests/test_filter_values_consistency.py tests/test_filter_persistence.py -q
 ownership: >-
   Vocabulary writes only. The stored measure-key contract is task 264.
+acceptance_note: >-
+  Accepted by the Tech Lead on 2026-12-09 as part of block B04 of
+  .ai/plans/86-ingestion-artifacts-execution-plan.md, whose Acceptance record
+  cites 8b178e90 + 27db1014. Closure is by queue location: this file sits in done/
+  and its status field is unchanged (plan 87 D15). Task 293 records this note;
+  it does not re-verify the work.

@@ -13,3 +13,12 @@ description: >-
   "1" and "1.0" preserve their distinct spellings. The proposed implementation
   was cancelled. Task 265 records the shipped implementation and task 266
   retains the legacy data inventory and guarded rebuild.
+amendments:
+  - date: '2026-12-09'
+    attributed: 'Tech Lead; plan 91 (D6), register row D-05-Q'
+    supersedes: >-
+      The sentence naming task 266 as the owner of the legacy numeric-dimension
+      catalog/repair is void: task 266 was cancelled on 2026-12-09 as not
+      applicable — there are no legacy or production dashboards and DP-205 was
+      never observed on stored data. Nothing owns that repair, and no work is
+      deferred to it.

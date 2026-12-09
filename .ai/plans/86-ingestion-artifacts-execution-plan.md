@@ -950,13 +950,15 @@ Merge discipline: land generated-contract changes (B09) alone; land `tests/conft
 | B13 | Accepted | `734a600a`; locator-held retirement after durable COMPLETED, bounded cursored historical pass, distinct lock counters; mypy clean across 152 files. |
 | B14 | Accepted | `47a93788`; managed member declared size + batch→volume nesting + partial cleanup, worker intermediate reserve; 9 new + 172 batch tests. |
 | B15 | Accepted (helper half) | `1554af11`; lazy-config UUID/containment residence `<temp_dir>/users/<uuid>`, creating + non-creating resolvers; import-cycle proof. **B15b remains blocked**, so stranded per-user staging files are not yet age-reclaimed — do not deploy this tree before B15b/B16/B18. |
-| B15b | **Blocked** | Task 283; needs plan 11 `PERF-205` (X-1) and plan 09 harness ownership (X-7). |
-| B16 | **Blocked** | Task 280; depends on B15b. Stale platformdirs/residence config/docs remain until it lands. |
+| B15b | Accepted | `9711de34` + `e448766a` (moved at `02164ca4`); the sweep resolves from the configured residence plus the guarded flat compat base, never descends into `users`, is regular-file only, creates nothing, makes the single `tests/conftest.py` edit and migrates the ten helper fakes. |
+| B16 | Accepted | `dd0d87f1` (moved at `489668f5`); the ten residence documents corrected, one Compose residence value injected with `queue-metrics` kept distinct, the alias docstring and consumer metadata corrected, catalog regenerated. |
 | B17 | Accepted | `9844dab1`; capacity observation (free/required/reserve/refusals) nested on the existing `/health/detailed` component; component set unchanged; capacity/lock runbooks and ownership claims corrected. |
-| B18 | **Blocked** | Task 282; needs plan 10 `OPS-017`, plan 11 `PERF-208/209` measurements + reserve, and the X-8 operations value. |
+| B18 | **Blocked** | Task 282; `OPS-017` has shipped (`src/mkobi/config.py` spool settings and their validators), so the remaining prerequisites are the plan 11 `PERF-208`/`PERF-209` measurement and reserve derivation, plus the `X-8` operations value (no register row; maintainer input). |
 | 266 | **Cancelled (not applicable)** | Maintainer ruling 2026-12-09: the product has no legacy or production dashboards. DP-205 was never observed on stored data (`.ai/audit/05-data-pipeline/findings.md`; `.ai/audit/99-validation/05-data-pipeline-validated-findings.md`), and within the documented `2**53` boundary a newly created dashboard cannot produce the split. |
 
 > **Amendment — `B15b` prerequisites cleared (Tech Lead, 2026-12-09; batch plan [90](./90-residence-sweep-and-config-alignment.md)).** The prerequisite list in the `B15b` row above is stale and is kept unedited for the record: `X-1` has shipped (`workers/data_worker.py` offloads `cleanup_stale_temp_files` through `asyncio.to_thread`) and `X-7` is discharged at the [`X-7` row](#external-dependencies-and-release-gates), with `tests/conftest.py` harness ownership transferred to the Tech Lead and task `283` and the compat-base redirect shape accepted under the three conditions recorded there. No block status is changed by this note; the work and its evidence live in task 283.
+
+> **Amendment — `B15b` and `B16` landed; the `B15` deploy warning is superseded (Tech Lead, 2026-12-09; plan [91 — ingestion queue reconciliation](./91-ingestion-queue-reconciliation.md), D3).** `B15b` shipped at `9711de34` + `e448766a` (task 283, moved at `02164ca4`) and `B16` at `dd0d87f1` (task 280, moved at `489668f5`), so the `B15` row's "B15b remains blocked … do not deploy this tree before B15b/B16/B18" clause no longer states current state: the sweep follows the configured residence plus the guarded flat compat base, never descends into `users`, is regular-file only and creates nothing, and the ten residence documents, the single injected Compose residence value and the regenerated catalog are shipped. The note immediately above keeps its history, but its "No block status is changed by this note" position is likewise superseded: `B15b` and `B16` now read `Accepted` in the record above. The `OPS-017` line of [Blocked / external items](#blocked--external-items) is historical in the same way — the spool settings and their validators have shipped in `src/mkobi/config.py`, and only the plan 11 `PERF-208`/`PERF-209` measurement and the `X-8` operations reserve remain outstanding for `B18`. Milestone state is still the registry's: this note accepts no milestone and changes no row of `.ai/roadmap.yaml`.
 
 **Final integration validation:** independent validator ACCEPT-WITH-FIXES; **1100 passed, 1 skipped** on PostgreSQL 19 + real Redis/RQ, `config_check --offline` and `--contracts` clean, no code defect; only the acceptance-record/planning-commit bookkeeping remained (fixed here).
 
@@ -964,31 +966,31 @@ Merge discipline: land generated-contract changes (B09) alone; land `tests/conft
 
 | Task | Block | Milestone | Folder |
 | --- | --- | --- | --- |
-| 259 | B01 | PA-ING-05 | todo |
-| 260 | B01 | PA-ING-05 | todo |
-| 261 | B02 | PA-ING-05 | todo |
-| 262 | B03 | PA-ING-05 | todo |
-| 263 | B04 | PA-ING-05 | todo |
-| 264 | B05 | PA-ING-05 | todo |
-| 265 | B06 | PA-ING-05 | done |
-| 266 | B06 | PA-ING-05 | cancelled |
-| 267 | B07 | PA-ING-05 | todo |
-| 268 | B07 | PA-ING-05 | todo |
-| 269 | B07 | PA-ING-05 | todo |
-| 270 | B07 | PA-ING-05 | todo |
-| 271 | B07 | PA-ING-05 | todo (verification) |
-| 272 | B08 | PA-ING-05 | todo |
-| 273 | B09 | PA-ING-06 | todo |
-| 274 | B10 | PA-ING-06 | todo |
-| 275 | B11 | PA-ING-06 | todo |
-| 276 | B12 | PA-ING-06 | todo |
-| 277 | B13 | PA-ING-06 | todo |
-| 278 | B14 | PA-ING-06 | todo |
-| 279 | B15 | PA-ING-06 | todo |
-| 280 | B16 | PA-ING-06 | todo |
-| 281 | B17 | PA-ING-06 | todo |
-| 282 | B18 | PA-ING-06 | plan (external gate) |
-| 283 | B15b | PA-ING-06 | todo (blocked on X-1, X-7) |
-| 284 | B07 | PA-ING-05 | todo (docs) |
+| 259 | B01 | PA-ING-05 | done/259-type-processing-failures-at-source_DONE.yaml |
+| 260 | B01 | PA-ING-05 | done/260-map-typed-failures-at-boundaries_DONE.yaml |
+| 261 | B02 | PA-ING-05 | done/261-infer-yoy-entity-from-declared-groupby_DONE.yaml |
+| 262 | B03 | PA-ING-05 | done/262-validate-graph-grain-before-persistence_DONE.yaml |
+| 263 | B04 | PA-ING-05 | done/263-rebuild-filter-vocabulary-unconditionally_DONE.yaml |
+| 264 | B05 | PA-ING-05 | done/264-guard-append-measure-key-contract_DONE.yaml |
+| 265 | B06 | PA-ING-05 | done/265-unify-numeric-dimension-identity_DONE.yaml |
+| 266 | B06 | PA-ING-05 | done/266-repair-legacy-numeric-dimension-data_DONE.yaml (cancelled — amendment) |
+| 267 | B07 | PA-ING-05 | done/267-derive-deterministic-legacy-job-identity_DONE.yaml |
+| 268 | B07 | PA-ING-05 | done/268-compensate-definite-legacy-acceptance-refusal_DONE.yaml |
+| 269 | B07 | PA-ING-05 | done/269-claim-queued-row-conditionally-in-worker_DONE.yaml |
+| 270 | B07 | PA-ING-05 | done/270-settle-legacy-delivery-by-cohort_DONE.yaml |
+| 271 | B07 | PA-ING-05 | done/271-verify-legacy-delivery-lifecycle_DONE.yaml |
+| 272 | B08 | PA-ING-05 | done/272-correct-operator-processing-docs_DONE.yaml |
+| 273 | B09 | PA-ING-06 | done/273-publish-upload-storage-unavailable-contract_DONE.yaml |
+| 274 | B10 | PA-ING-06 | done/274-add-staging-volume-guard-and-reserve_DONE.yaml |
+| 275 | B11 | PA-ING-06 | done/275-enforce-legacy-upload-capacity_DONE.yaml |
+| 276 | B12 | PA-ING-06 | done/276-serialize-batch-locks-with-locator-stripes_DONE.yaml |
+| 277 | B13 | PA-ING-06 | done/277-retire-batch-locks-with-bounded-pass_DONE.yaml |
+| 278 | B14 | PA-ING-06 | done/278-enforce-managed-and-worker-capacity_DONE.yaml |
+| 279 | B15 | PA-ING-06 | done/279-resolve-upload-residence-under-configured-root_DONE.yaml |
+| 280 | B16 | PA-ING-06 | done/280-align-staging-residence-config-and-docs_DONE.yaml |
+| 281 | B17 | PA-ING-06 | done/281-publish-capacity-and-lock-operability_DONE.yaml |
+| 282 | B18 | PA-ING-06 | todo/282-validate-joint-ingestion-release.yaml (blocked: external stack + plan 11 evidence) |
+| 283 | B15b | PA-ING-06 | done/283-move-cleanup-sweep-to-configured-residence_DONE.yaml |
+| 284 | B07 | PA-ING-05 | done/284-document-legacy-delivery-lifecycle_DONE.yaml |
 
 > **Amendment — task 283's prerequisites cleared (Tech Lead, 2026-12-09; batch plan [90](./90-residence-sweep-and-config-alignment.md)).** The "blocked on X-1, X-7" qualifier in the `283` row above is stale and is kept unedited for the record: `X-1` has shipped and `X-7` is discharged at the [`X-7` row](#external-dependencies-and-release-gates), with harness ownership transferred to the Tech Lead and task `283`. No milestone state is changed by this note.

@@ -67,3 +67,9 @@ ownership: >-
   Reachability is part of the contract: a classifier the route cannot enter is a
   docstring, not a boundary, so the route-level test is required rather than
   optional.
+acceptance_note: >-
+  Accepted by the Tech Lead on 2026-12-09 as part of block B01 of
+  .ai/plans/86-ingestion-artifacts-execution-plan.md, whose Acceptance record
+  cites ea95c0b2 + ad32592b. Closure is by queue location: this file sits in done/
+  and its status field is unchanged (plan 87 D15). Task 293 records this note;
+  it does not re-verify the work.

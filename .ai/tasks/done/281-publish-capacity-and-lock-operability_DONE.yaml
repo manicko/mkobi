@@ -54,3 +54,9 @@ tests_to_run:
 ownership: >-
   Observability and documentation only. Counter plumbing must not change refusal
   semantics.
+acceptance_note: >-
+  Accepted by the Tech Lead on 2026-12-09 as part of block B17 of
+  .ai/plans/86-ingestion-artifacts-execution-plan.md, whose Acceptance record
+  cites 9844dab1. Closure is by queue location: this file sits in done/
+  and its status field is unchanged (plan 87 D15). Task 293 records this note;
+  it does not re-verify the work.

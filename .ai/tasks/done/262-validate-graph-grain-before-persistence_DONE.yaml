@@ -84,3 +84,9 @@ tests_to_run:
 ownership: >-
   Owns the aggregate_for_dashboard signature until plan 16 CHT-015 lands; do not
   restructure the function beyond the preflight and resolution described here.
+acceptance_note: >-
+  Accepted by the Tech Lead on 2026-12-09 as part of block B03 of
+  .ai/plans/86-ingestion-artifacts-execution-plan.md, whose Acceptance record
+  cites b69f8f62 + 6262490d. Closure is by queue location: this file sits in done/
+  and its status field is unchanged (plan 87 D15). Task 293 records this note;
+  it does not re-verify the work.

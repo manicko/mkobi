@@ -36,6 +36,8 @@ The dispatch order is fixed by the Tech Lead. Two selections are verify-and-fina
 | 282 | Missing live constrained-volume stack, missing plan 11 capacity evidence (no longer in-tree), and missing `tests/test_container_legacy_upload_residence.py` (verified absent). | residence-block owners + plan 11 owner + operator |
 | 252 | Open maintainer input in `blockers[release_registry_and_rollback]` (registry namespace, immutable tags, qualified digest set / rollback baseline), and its recorded `blocked_by` edge names `210`, itself a Codex task outside this executor. | Repository maintainer + Codex |
 
+> **Amendment — the PA-ING-06 header cell and the `283`/`280`/`282` rows are superseded (Tech Lead, 2026-12-09; plan [91 — ingestion queue reconciliation](./91-ingestion-queue-reconciliation.md), D5).** The header cell "PA-ING-06 … served by 279 only" and the three rows above are kept as the record they were. (a) The milestone's remaining open task is `282`; `283`, `280`, `318` and `279` are closed in `.ai/tasks/done/`. (b) `283` is delivered at `9711de34` + `e448766a` (moved at `02164ca4`), not `X-7`-blocked: the discharge is recorded at the `X-7` row of [the decision register](../00-overview/decision-register.md). (c) `280` is delivered at `dd0d87f1` (moved at `489668f5`). (d) `tests/test_container_legacy_upload_residence.py` has existed since `0ef5b0da`, so `282`'s remaining inputs are the live constrained-volume stack and the plan 11 measurement evidence, alone. No task status changes by this note, and this note accepts no milestone.
+
 ## 2. Dependency graph and dispatch order
 
 Declared edges were checked against the real file sets; three forcing constraints come from shared files, not from the declarations.

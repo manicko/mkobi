@@ -108,3 +108,12 @@ ownership: >-
   Mechanism convergence only. If converging the writers would change an order of
   operations, a lock, or the compare-and-set guard, stop and report: the point is
   one declaration of the shipped behaviour, not a redesign of it.
+amendments:
+  - date: '2026-12-09'
+    attributed: 'Tech Lead; plan 91 (D6), register row D-05-Q'
+    supersedes: >-
+      The sentence naming task 266 as the owner of the legacy numeric-dimension
+      catalog/repair is void: task 266 was cancelled on 2026-12-09 as not
+      applicable — there are no legacy or production dashboards and DP-205 was
+      never observed on stored data. Nothing owns that repair, and no work is
+      deferred to it.

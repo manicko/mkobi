@@ -8,10 +8,28 @@ status: done
 validate_gate: pending
 priority: normal
 depends_on: ['279', '283']
-blocked_by: >-
-  Task 283 (block B15b) must land the sweep base and harness change first: until
-  the sweep reaches the configured residence, the documents cannot truthfully
-  describe what is reclaimed. Plan 09 harness ownership still gates that task.
+blocked_by: []
+blocker:
+  attributed: >-
+    Tech Lead; plan 91 (D2); the claim this block retains is the one
+    .ai/tasks/todo/280-align-staging-residence-config-and-docs.yaml carried before
+    this correction
+  note: >-
+    Task 283 (block B15b) must land the sweep base and harness change first: until
+    the sweep reaches the configured residence, the documents cannot truthfully
+    describe what is reclaimed. Plan 09 harness ownership still gates that task.
+record_correction:
+  date: '2026-12-09'
+  attributed: 'Tech Lead; plan 91 (D2), .ai/plans/90-residence-sweep-and-config-alignment.md §6.1 (F-10)'
+  note: >-
+    The prerequisite this record named is satisfied and the block shipped:
+    283 at 9711de34 + e448766a (moved at 02164ca4), 280 at dd0d87f1 (moved at
+    489668f5). X-7 is discharged at the X-7 row of
+    docs/00-overview/decision-register.md, and no file names it as a blocker any
+    more. The blocker: block above is retained as the historical statement it
+    was, never as current state. status, description, acceptance criteria,
+    ownership and files are unchanged; verification of the implementation is the
+    batch record's, not this correction's.
 source_reference: .ai/plans/postaudit/ingestion-artifacts/06-file-artifacts-remediation-plan.md
 source_section: Step 1/4 — ART-201 residence and coordinated rollout, documentation (block B16, .ai/plans/86-ingestion-artifacts-execution-plan.md)
 source_findings: [ART-201, ART-204, D2-02, Q2-06]

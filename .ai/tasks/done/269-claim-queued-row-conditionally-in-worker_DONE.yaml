@@ -63,3 +63,11 @@ tests_to_run:
 ownership: >-
   Worker entry transition only. The conditional repository update it consumes is
   introduced by task 268; do not duplicate it.
+acceptance_note: >-
+  Accepted by the Tech Lead on 2026-12-09 as part of block B07 of
+  .ai/plans/86-ingestion-artifacts-execution-plan.md, whose Acceptance record
+  cites 68a8005b + 4f8d9c85 + 5dfa62b0 + 19ccbc39. Closure is by queue location:
+  this file sits in done/ and its status field is unchanged (plan 87 D15). Task
+  293 records this note; it does not re-verify the work.
+  The block was accepted with fixes, all resolved: Compose cohort passthrough, the
+  empty→`None` mapping, timezone-aware validation, and the two-tick survival test.
