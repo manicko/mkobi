@@ -51,5 +51,11 @@ export function DashboardView() {
     )
   }
 
-  return <UnmanagedDashboardView />
+  // Keyed by the route id: a route-id change on this same mounted host remounts
+  // the unmanaged view, so its mount-time restore snapshot, its user-edited
+  // values and its derived seed are discarded together and cannot cross a
+  // dashboard boundary. The old subtree also tears down its aggregate observer,
+  // so a late response belonging to the previous dashboard cannot reach the new
+  // one.
+  return <UnmanagedDashboardView key={id || ''} />
 }

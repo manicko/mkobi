@@ -4,11 +4,13 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { Suspense } from 'react'
 
 // Mock react-router-dom. The location state is mutable so a test can drive a
-// deliberate no-restore navigation (`preserveFilters: false`).
+// deliberate no-restore navigation (`preserveFilters: false`), and the route id
+// is mutable so a test can drive a warm A -> B navigation on one mounted host.
 const mockNavigate = vi.fn()
 let mockLocationState: Record<string, unknown> = {}
+let mockRouteId = 'test-dashboard-id'
 vi.mock('react-router-dom', () => ({
-   useParams: () => ({ id: 'test-dashboard-id' }),
+   useParams: () => ({ id: mockRouteId }),
    useLocation: () => ({ state: mockLocationState }),
    useNavigate: () => mockNavigate,
 }))
@@ -35,83 +37,118 @@ vi.mock('../../upload/ui/UploadModal', () => ({
 
 // Mock DashboardFilters
 vi.mock('../ui/DashboardFilters', () => ({
-   DashboardFilters: ({ values, onChange, onReset }: {
+   DashboardFilters: ({ filters, values, onChange, onReset }: {
+    filters: Array<{ field: string }>
     values: Record<string, string | string[] | number | number[]>
     onChange: (filters: Record<string, string | string[] | number | number[]>) => void
     onReset?: () => void
-  }) => (
-    <div data-testid="dashboard-filters">
-      <div data-testid="filter-values">{JSON.stringify(values)}</div>
-      <button
-        data-testid="set-filter-btn"
-        onClick={() => onChange({ region: 'North' })}
-      >
-        Set Filter
-      </button>
-      <button
-        data-testid="reset-filter-btn"
-        onClick={() => { onChange({}); onReset?.() }}
-      >
-        Reset Filter
-      </button>
-    </div>
-  ),
+  }) => {
+    // The edit names whichever field this dashboard declares first, so a test
+    // can tell A's write from B's by value as well as by key.
+    const editedField = filters[0]?.field ?? 'region'
+    return (
+      <div data-testid="dashboard-filters">
+        <div data-testid="filter-values">{JSON.stringify(values)}</div>
+        <button
+          data-testid="set-filter-btn"
+          onClick={() => onChange({ [editedField]: 'North' })}
+        >
+          Set Filter
+        </button>
+        <button
+          data-testid="reset-filter-btn"
+          onClick={() => { onChange({}); onReset?.() }}
+        >
+          Reset Filter
+        </button>
+      </div>
+    )
+  },
 }))
 
 // The served default, driven per test. `null` means no default is declared.
 let mockDefault: string[] | null = null
 
+interface AggregateCall {
+  dashboardId: string
+  filters: Record<string, unknown>
+}
+
+// Every `useAggregatedData` call, in order, so a test can assert which filters
+// the first request for a dashboard carried.
+const mockAggregateCalls: AggregateCall[] = []
+
+const filterDefinition = (
+  field: string,
+  overrides: Record<string, unknown> = {},
+) => ({
+  field,
+  name: field,
+  type: 'select',
+  multi: false,
+  source: 'data',
+  filter_id: `f-${field}`,
+  origins: ['config'],
+  options: [],
+  // Read on every call, so a test can change the served default per test.
+  default: mockDefault,
+  availability: 'ready',
+  ...overrides,
+})
+
+const dashboardDetail = (id: string, name: string, definitions: unknown[]) => ({
+  id,
+  name,
+  description: `Filters for ${name}`,
+  config: {
+    graph_types: ['bar', 'line'],
+    filters: [],
+  },
+  effective_filters: { definitions, conflicts: [] },
+  permission: 'edit',
+})
+
+// Dashboard details keyed by route id, built per call: a warm A -> B navigation
+// reads a different detail, so the control set changes with the id.
+const buildDashboardDetail = (id: string) =>
+  id === 'dashboard-b'
+    ? dashboardDetail('dashboard-b', 'Dashboard B', [
+        filterDefinition('segment', {
+          name: 'Segment',
+          default: ['Corporate'],
+        }),
+      ])
+    : dashboardDetail('test-dashboard-id', 'Test Dashboard', [
+        filterDefinition('region', { name: 'Region' }),
+      ])
+
 // Mock dashboard API
 vi.mock('../api/dashboardApi', () => ({
-  useDashboard: () => ({
-    data: {
-      id: 'test-dashboard-id',
-      name: 'Test Dashboard',
-      description: 'A test dashboard for filter persistence tests',
-      config: {
-        graph_types: ['bar', 'line'],
-        // The stored declaration is present, but it is not the control set: the
-        // panel is driven by the projection below.
-        filters: [
-          { field: 'region', type: 'select', source: 'data' },
-        ],
-      },
-      effective_filters: {
-        definitions: [
+  useDashboard: (id: string) => ({
+    data: buildDashboardDetail(id),
+    isLoading: false,
+    error: null,
+  }),
+  useAggregatedData: (
+    dashboardId: string,
+    filters: Record<string, unknown>,
+  ) => {
+    mockAggregateCalls.push({ dashboardId, filters })
+    return {
+      data: {
+        graphs: [
           {
-            field: 'region',
-            name: 'Region',
-            type: 'select',
-            multi: false,
-            source: 'data',
-            filter_id: 'f-region',
-            origins: ['config'],
-            options: [],
-            default: mockDefault,
-            availability: 'ready',
+            graph_id: `graph-${dashboardId}`,
+            type: 'bar',
+            name: 'Sales by Region',
+            data: [{ x: ['North', 'South'], y: [100, 200], type: 'bar' }],
           },
         ],
-        conflicts: [],
       },
-      permission: 'edit',
-    },
-    isLoading: false,
-    error: null,
-  }),
-  useAggregatedData: () => ({
-    data: {
-      graphs: [
-        {
-          graph_id: 'graph-1',
-          type: 'bar',
-          name: 'Sales by Region',
-          data: [{ x: ['North', 'South'], y: [100, 200], type: 'bar' }],
-        },
-      ],
-    },
-    isLoading: false,
-    error: null,
-  }),
+      isLoading: false,
+      error: null,
+    }
+  },
   useFilterValues: () => ({ data: { values: [], total_values: 0 } }),
   useInvalidateDashboard: () => ({
     invalidateDashboard: vi.fn(),
@@ -170,6 +207,8 @@ describe('DashboardView - Filter Persistence', () => {
     sessionStorage.clear()
     mockLocationState = {}
     mockDefault = null
+    mockRouteId = 'test-dashboard-id'
+    mockAggregateCalls.length = 0
   })
 
   it('renders dashboard with filters component', async () => {
@@ -338,5 +377,63 @@ describe('DashboardView - Filter Persistence', () => {
     // Clean up
     clearStoredFilters('dashboard-1')
     clearStoredFilters('dashboard-2')
+  })
+
+  it('resets the restored and edited filter state on a warm A to B navigation', async () => {
+    // A has a stored selection; B declares a different control set.
+    setStoredFilters('test-dashboard-id', { region: 'South' })
+
+    const Wrapper = createWrapper()
+    const { rerender } = render(
+      <Wrapper>
+        <DashboardView />
+      </Wrapper>
+    )
+
+    await waitFor(() => {
+      expect(screen.getByText('Test Dashboard')).toBeInTheDocument()
+    })
+    expect(JSON.parse(screen.getByTestId('filter-values').textContent || '{}')).toEqual({
+      region: 'South',
+    })
+
+    // The user edits A's panel: only an interaction persists.
+    fireEvent.click(screen.getByTestId('set-filter-btn'))
+    expect(getStoredEnvelope('test-dashboard-id')?.values).toEqual({ region: 'North' })
+
+    // Warm navigation to another dashboard on the same mounted host.
+    mockRouteId = 'dashboard-b'
+    mockAggregateCalls.length = 0
+    rerender(
+      <Wrapper>
+        <DashboardView />
+      </Wrapper>
+    )
+
+    await waitFor(() => {
+      expect(screen.getByText('Dashboard B')).toBeInTheDocument()
+    })
+
+    // B renders B's declared seed, never A's edited or restored values.
+    const values = JSON.parse(
+      screen.getByTestId('filter-values').textContent || '{}',
+    ) as Record<string, unknown>
+    expect(values).toEqual({ segment: 'Corporate' })
+    expect(values).not.toHaveProperty('region')
+
+    // B's first aggregate request carries B's filters and B's dashboard id.
+    const firstRequestForB = mockAggregateCalls.find(
+      (call) => call.dashboardId === 'dashboard-b',
+    )
+    expect(firstRequestForB).toBeDefined()
+    expect(firstRequestForB?.filters).toEqual({ segment: 'Corporate' })
+
+    // Navigating alone writes nothing under B.
+    expect(getStoredEnvelope('dashboard-b')).toBeNull()
+
+    // The next interaction writes under B's key only; A's entry is untouched.
+    fireEvent.click(screen.getByTestId('set-filter-btn'))
+    expect(getStoredEnvelope('dashboard-b')?.values).toEqual({ segment: 'North' })
+    expect(getStoredEnvelope('test-dashboard-id')?.values).toEqual({ region: 'North' })
   })
 })
