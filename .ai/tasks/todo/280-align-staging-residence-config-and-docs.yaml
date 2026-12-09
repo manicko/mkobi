@@ -122,3 +122,36 @@ ownership: >-
   Documentation, metadata, one Compose injection and regeneration. If a document's
   correct wording depends on a task that has not landed, leave that paragraph
   untouched and report it rather than describing unshipped behaviour.
+amendments:
+  - date: '2026-12-09'
+    attributed: >-
+      Tech Lead rulings following the batch audit of tasks 283 and 280, recorded in
+      .ai/plans/90-residence-sweep-and-config-alignment.md. Every sentence above is
+      kept as written; the fields below are additions.
+    blocked_by_correction: >-
+      The harness-ownership clause in blocked_by above is discharged: the X-7
+      sign-off of 2026-12-09 accepts the compat-base redirect shape and transfers
+      tests/conftest.py harness ownership to the Tech Lead and task 283. Task 283 is
+      therefore the only remaining edge, and the batch order 283 -> then 280
+      satisfies it. status is unchanged; the Implementor's done-move sets it.
+    claim_test_proportional: >-
+      Acceptance criterion 2 applies proportionally. A document that makes a
+      residence claim names <UploadSettings.temp_dir>/users/<uuid> and the configured
+      root; a one-line summary row or table cell need only be correct and point at
+      the authoritative page. The count of residence-claiming documents is ten, not
+      eight.
+    testing_doc_split: >-
+      docs/06-backend/testing.md is split by claim type. Its harness-narration
+      paragraph ("both sweep bases ... are redirected to the same root") describes
+      what task 283 ships, so 283's commit corrects it; this task verifies it is
+      already true and must not rewrite it. All residence-claim sentences in that
+      file remain this task's.
+    prose_acceptance_gates: >-
+      The prose half is review-only but not gate-free. Its evidence is the pair in
+      the batch plan: (a) a repo-wide `rg -n "platformdirs" docs/` reviewed line by
+      line, with every surviving hit either corrected or explicitly labelled
+      historical or transitional, and (b) `config-check --offline` clean after
+      regeneration. No docs-claim-guard task is created.
+    unchanged: >-
+      status, depends_on, the description, goals, acceptance criteria, tests_to_run
+      and out_of_scope are unchanged.

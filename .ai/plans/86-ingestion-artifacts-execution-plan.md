@@ -182,6 +182,8 @@ owner and plan 10 owns spool sizing.
 | X-7 | Plan 09 test-harness ownership | B15b | `tests/conftest.py` compat-base redirect must be coordinated |
 | X-8 | Operations reserve decision | B10, B18 | `min_free_bytes` value supplied from the deployment budget |
 
+> **Amendment — `X-7` discharged (Tech Lead, 2026-12-09; batch plan [90 — residence sweep and configuration alignment](./90-residence-sweep-and-config-alignment.md)).** The owner named in the `X-7` row above, plan 09, is consumed: `.ai/plans/postaudit/README.md` records it as consumed, and its absorbing plan was archived at `7617449a` and then deleted at `28ad617c`, so it cannot act. Harness ownership transfers to the Tech Lead and task `283`, and the compat-base redirect shape is accepted under three conditions: (i) the session-wide `platformdirs` module-attribute mask in `tests/conftest.py` may be narrowed to an explicit, per-run compat-base redirect into `TEST_RUN_ROOT`, keeping `_sweep_is_confined` and the staging-root removal refusal intact and never reading or writing host cache; (ii) `tests/conftest.py` is edited exactly once, in 283's commit; (iii) 283 may re-derive the two mask-dependent assertions in `tests/test_container_legacy_upload_residence.py` (delivered by the closed task 318) in the same commit, preserving their intent — the sweep creates nothing and stays inside the configured roots — and only if the redirect cannot keep them true as written. The row above is kept unedited for the record.
+
 Release gates:
 
 - **RG-1 (PA-ING-05).** B01–B07 green with PostgreSQL and real Redis/RQ where the acceptance requires it; B08 docs statements agree
@@ -769,6 +771,8 @@ the strictly non-recursive sweep introduced in B15b. Keep old absolute paths val
 | Depends on | B15; X-1, X-7 |
 | Risk | H |
 
+> **Amendment — prerequisites cleared (Tech Lead, 2026-12-09; batch plan [90](./90-residence-sweep-and-config-alignment.md)).** Both named dependencies are satisfied. `X-7` is discharged at the [`X-7` row](#external-dependencies-and-release-gates): plan 09 is consumed and deleted at `28ad617c`, harness ownership transfers to the Tech Lead and task `283`, and the compat-base redirect shape is accepted under the three conditions stated there. `X-1` is shipped — `workers/data_worker.py` already runs `cleanup_stale_temp_files` through `asyncio.to_thread` — so it is not outstanding and must not be re-implemented. The dependency sentence below describes the state before this discharge and is kept for the record.
+
 **Scope.** `services/file_cleanup.py::cleanup_stale_temp_files`/`_sweep_directory` use the non-creating per-user resolver plus the flat
 compatibility sweep, which becomes strictly non-recursive, skips the owned `users` segment, and processes regular files only.
 `tests/conftest.py`: replace the session-wide `platformdirs` mask with an explicit compat-base redirect that never touches host cache;
@@ -951,6 +955,8 @@ Merge discipline: land generated-contract changes (B09) alone; land `tests/conft
 | B18 | **Blocked** | Task 282; needs plan 10 `OPS-017`, plan 11 `PERF-208/209` measurements + reserve, and the X-8 operations value. |
 | 266 | **Blocked (operational)** | Legacy numeric-dimension inventory/repair, data-owner decision; realises B06 for existing dashboards (APPEND held until rebuilt). |
 
+> **Amendment — `B15b` prerequisites cleared (Tech Lead, 2026-12-09; batch plan [90](./90-residence-sweep-and-config-alignment.md)).** The prerequisite list in the `B15b` row above is stale and is kept unedited for the record: `X-1` has shipped (`workers/data_worker.py` offloads `cleanup_stale_temp_files` through `asyncio.to_thread`) and `X-7` is discharged at the [`X-7` row](#external-dependencies-and-release-gates), with `tests/conftest.py` harness ownership transferred to the Tech Lead and task `283` and the compat-base redirect shape accepted under the three conditions recorded there. No block status is changed by this note; the work and its evidence live in task 283.
+
 **Final integration validation:** independent validator ACCEPT-WITH-FIXES; **1100 passed, 1 skipped** on PostgreSQL 19 + real Redis/RQ, `config_check --offline` and `--contracts` clean, no code defect; only the acceptance-record/planning-commit bookkeeping remained (fixed here).
 
 ## Task index
@@ -983,3 +989,5 @@ Merge discipline: land generated-contract changes (B09) alone; land `tests/conft
 | 282 | B18 | PA-ING-06 | plan (external gate) |
 | 283 | B15b | PA-ING-06 | todo (blocked on X-1, X-7) |
 | 284 | B07 | PA-ING-05 | todo (docs) |
+
+> **Amendment — task 283's prerequisites cleared (Tech Lead, 2026-12-09; batch plan [90](./90-residence-sweep-and-config-alignment.md)).** The "blocked on X-1, X-7" qualifier in the `283` row above is stale and is kept unedited for the record: `X-1` has shipped and `X-7` is discharged at the [`X-7` row](#external-dependencies-and-release-gates), with harness ownership transferred to the Tech Lead and task `283`. No milestone state is changed by this note.

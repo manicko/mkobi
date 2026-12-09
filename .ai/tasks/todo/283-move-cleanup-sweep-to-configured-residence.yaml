@@ -60,6 +60,30 @@ files:
   - path: tests/test_data_service.py
   - path: tests/test_e2e_upload.py
   - path: tests/dashboard_packages/test_batch_api.py
+  - path: tests/test_upload_spool_slots.py
+    note: >-
+      Added by the Tech Lead amendment below: an omitted helper-faking fixture that
+      patches the staging path and points away from the configured root.
+  - path: tests/test_upload_capacity.py
+    note: >-
+      Added by the Tech Lead amendment below: an omitted helper-faking fixture that
+      patches the staging path and points away from the configured root.
+  - path: tests/test_legacy_delivery_acceptance.py
+    note: >-
+      Added by the Tech Lead amendment below: an omitted helper-faking fixture that
+      patches the staging path and points away from the configured root.
+  - path: tests/test_container_legacy_upload_residence.py
+    note: >-
+      Added by the Tech Lead amendment below, conditionally: re-derive the two
+      mask-dependent assertions delivered by the closed task 318 only if the narrow
+      compat-base redirect cannot keep them true as written, and annotate 318's done
+      record in the same commit.
+  - path: docs/06-backend/testing.md
+    note: >-
+      Added by the Tech Lead amendment below, narrowly: the harness-narration
+      paragraph stating that both sweep bases are redirected to the same root is
+      corrected in the same commit that changes the harness. Residence-claim
+      sentences in this file remain task 280's and must not be rewritten here.
 changes:
   - >-
     Use the non-creating resolver from task 279 for the per-user base so the sweep
@@ -120,3 +144,52 @@ ownership: >-
   critical blocker for PA-ING-06: B16 (280) depends on it, and B18 (282) cannot
   accept a residence it does not sweep. Land the plan 09 harness agreement before
   editing tests/conftest.py.
+amendments:
+  - date: '2026-12-09'
+    attributed: >-
+      Tech Lead rulings following the batch audit of tasks 283 and 280, recorded in
+      .ai/plans/90-residence-sweep-and-config-alignment.md. Every sentence above is
+      kept as written; the fields below are additions.
+    files_correction: >-
+      files: gained five entries after tests/dashboard_packages/test_batch_api.py, in
+      order: tests/test_upload_spool_slots.py, tests/test_upload_capacity.py and
+      tests/test_legacy_delivery_acceptance.py (the three omitted helper-faking
+      fixtures), tests/test_container_legacy_upload_residence.py (conditional
+      re-derivation), and docs/06-backend/testing.md (harness-narration paragraph
+      only). Acceptance is judged against this amended list, so a validator diffing
+      the delivery to files: sees the true scope.
+    inventory_correction: >-
+      The helper-fake count is TEN across nine test files, not seven; the omitted
+      three are the entries added above. "All seven helper-faking fixtures" in the
+      acceptance criteria is read as every helper-faking fixture in the tree. The
+      count discrepancy is a task-text defect, not a delivery gap.
+    already_true_criteria: >-
+      "strictly non-recursive" and "never creates directories" are already true at
+      HEAD: the flat sweep globs one level and the module creates nothing. They are
+      regression obligations to prove, not work to implement, and non-defective code
+      must not be changed to "satisfy" them.
+    task_318_reconciliation: >-
+      tests/test_container_legacy_upload_residence.py may be edited only if the
+      narrow compat-base redirect cannot keep its two mask-dependent assertions
+      (delivered by the closed task 318) true as written. If they are re-derived, the
+      same commit adds an attributed note to
+      .ai/tasks/done/318-cover-container-upload-residence_DONE.yaml naming the two
+      assertions, why the redirect could not preserve them, and that their intent —
+      the sweep creates nothing and stays inside the configured roots — is unchanged.
+      Deleting or skipping them is not an option, and this reconciliation is not a
+      new task. The batch validator verifies that note.
+    harness_evidence_lane: >-
+      The documented container lane is the accepted evidence lane:
+      .\Makefile.ps1 test-select <files> on the test-app service of
+      docker/docker-compose.test.yml, including building this worktree's test-app
+      image. Docker has 3.83 GiB of VM RAM, so selections run in the smallest batches
+      that still prove the behaviour, and the batching is recorded. Where a module
+      cannot collect in that lane, the reason is recorded instead of substituting a
+      weaker check.
+    non_goal: >-
+      A reused MKOBI_TEST_RUN_ID across worktrees stays a documented operator
+      obligation. This task adds no refusal for it; that would be new behaviour
+      against a pre-existing harness property.
+    unchanged: >-
+      status, depends_on, the description, goals, acceptance criteria, tests_to_run
+      and out_of_scope are unchanged.
