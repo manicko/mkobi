@@ -177,6 +177,8 @@ output. `backup` writes the dump inside the container and copies it out with
 `fe-lint` and `fe-test` are host-native and require `.\Makefile.ps1 fe-install`
 to have been run once.
 
+Browser evidence (rendered checks, not a gate) — see `docs/99-reference/browser-evidence-guide.md`.
+
 ## Diagnostics and cleanup
 
 | Task | Command |

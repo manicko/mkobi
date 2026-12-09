@@ -38,6 +38,7 @@ This directory contains the full project documentation for the mkobi BI Dashboar
 | [`99-reference/api-capability-inventory.md`](./99-reference/api-capability-inventory.md) | Complete API capability inventory: endpoints, gates, response models, and browserless test coverage |
 | [`99-reference/configuration-reference.md`](./99-reference/configuration-reference.md) | Generated configuration catalog: every setting with class, unit, default, range, visibility, consumers and provenance |
 | [`99-reference/agent-verification-playbook.md`](./99-reference/agent-verification-playbook.md) | End-to-end agent verification recipes with twin pytest modules |
+| [`99-reference/browser-evidence-guide.md`](./99-reference/browser-evidence-guide.md) | Host browser automation as manual rendered evidence — never a test layer or gate |
 | [`99-reference/error-handling-guide.md`](./99-reference/error-handling-guide.md) | RFC 9457 error handling conventions and migration notes |
 | [`11-guides/docker.md`](./11-guides/docker.md) | Docker-specific documentation |
 | [`11-guides/docker-capacity.md`](./11-guides/docker-capacity.md) | Managed-import admission capacity and container-resource configuration |

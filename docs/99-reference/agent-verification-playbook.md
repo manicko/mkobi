@@ -1001,6 +1001,5 @@ remained in the test cluster) and the scratch container was removed.
   verification tiers, the known deliberate red signal and the explicit installed
   release gate.
 - [Error handling guide](error-handling-guide.md) — RFC 9457 contracts and codes.
+- [Browser evidence guide](browser-evidence-guide.md) — host browser automation for rendered evidence only, not a gate.
 - [Swagger UI guide](swagger.md) — the interactive OpenAPI surface per tier.
-- [Testing](../06-backend/testing.md) — per-run databases and the browserless
-  verification tiers.

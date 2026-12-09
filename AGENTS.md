@@ -56,6 +56,7 @@ alwaysApply: true
 
 18. **Agent-First / API Parity Rule**
     Every user-facing action must be accessible programmatically via an API, CLI, or callable function, sharing the same business logic as the UI. All filters, sorting, pagination, and search must be testable without browser automation. 
+    - Browser automation (agent-browser, Playwright) is available for rendered evidence only — never as a substitute for the parity tests: [browser evidence guide](docs/99-reference/browser-evidence-guide.md).
 
 
 

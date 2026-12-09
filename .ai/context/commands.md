@@ -208,6 +208,8 @@ The frontend commands are host-native and require `.\Makefile.ps1 fe-install` on
 `fe-test-fast` defaults to the shared enum tests and fails when no file matches the
 supplied filters.
 
+Browser evidence (rendered checks, not a gate) — see `docs/99-reference/browser-evidence-guide.md`.
+
 `api-inventory` runs `.ai/tools/generate_api_inventory.py` inside the `test-app`
 image and writes `.ai/context/api-inventory.json`; `-Check` compares the generated
 document with the committed one instead of writing. The `check` aggregate does not
