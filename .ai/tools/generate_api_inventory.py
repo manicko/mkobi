@@ -45,6 +45,12 @@ _GENERATOR_NOTE = "See docs/99-reference/api-capability-inventory.md > Maintenan
 # Dependency callables that classify a route's authorization gate, in the order
 # the document's convention resolves them: the strongest gate wins.
 _ADMIN_DEPENDENCY = "require_admin_role"
+
+# The layout surface resolves a scoped guard of equal strength (register row
+# DP-12-C: same admin prerequisite, refused with the policy code). It classifies
+# as the shared admin gate so the inventory never understates that prerequisite.
+_LAYOUT_ADMIN_DEPENDENCY = "require_layout_admin_role"
+
 _DASHBOARD_ADMIN_DEPENDENCY = "require_dashboard_admin_access"
 _DASHBOARD_EDIT_DEPENDENCY = "require_dashboard_write_access"
 _DASHBOARD_VIEW_DEPENDENCY = "require_dashboard_read_access"
@@ -97,7 +103,10 @@ def _classify_auth(method: str, path: str, dependency_names: set[str]) -> str:
     from the route plus its resolved dependencies because the ingestion-batch
     service enforces dashboard scope inside the service, not on the route.
     """
-    if _ADMIN_DEPENDENCY in dependency_names:
+    if (
+        _ADMIN_DEPENDENCY in dependency_names
+        or _LAYOUT_ADMIN_DEPENDENCY in dependency_names
+    ):
         return "admin"
     if _DASHBOARD_ADMIN_DEPENDENCY in dependency_names:
         return "dashboard:admin"

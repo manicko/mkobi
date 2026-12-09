@@ -332,3 +332,38 @@ class TestApiInventoryGeneratorReproducesCommittedInventory:
             "the tracked generator and .ai/context/api-inventory.json disagree; "
             "regenerate with '.\\Makefile.ps1 api-inventory' and commit the result"
         )
+
+
+class TestApiInventoryClassifiesTheScopedLayoutAdminGate:
+    """A scoped guard of equal strength still classifies as the admin gate.
+
+    Task 290's ``require_layout_admin_role`` (register row DP-12-C) is a
+    different callable from ``require_admin_role`` but the same prerequisite, so
+    the generator must resolve both to ``admin``. A misclassification here
+    understates the published gate and ``api-inventory -Check`` cannot see it:
+    that check only compares the regenerated output with the committed output.
+    """
+
+    def test_layout_writes_and_a_non_admin_sibling_keep_their_classes(self) -> None:
+        generator = _load_inventory_generator()
+        auth_by_operation = {
+            (operation["path"], operation["method"]): operation["auth"]
+            for operation in generator.build_inventory()["operations"]
+        }
+
+        for path, method in (
+            ("/api/v1/layouts", "POST"),
+            ("/api/v1/layouts/{layout_id}", "PUT"),
+            ("/api/v1/layouts/{layout_id}", "DELETE"),
+        ):
+            assert auth_by_operation[(path, method)] == "admin", (
+                f"{method} {path} resolves a guard that requires the admin role"
+            )
+
+        # Neighbouring classes are unchanged: the layout read is authenticated
+        # only, and an unrelated role-prerequisite route keeps the shared gate.
+        assert auth_by_operation[("/api/v1/layouts", "GET")] == "authenticated"
+        assert auth_by_operation[("/api/v1/layouts/{layout_id}", "GET")] == (
+            "authenticated"
+        )
+        assert auth_by_operation[("/api/v1/admin/users", "GET")] == "admin"
