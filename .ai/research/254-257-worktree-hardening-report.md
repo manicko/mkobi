@@ -56,8 +56,8 @@ Evidence: the real `wt hook pre-merge project:check` passed — exit 0, ~178 s,
 `fe-test` **1962/1962**, the 6 previously failing PDF tests green,
 `migration-check` clean (`.git/wt/logs/commands.jsonl`, `dur_ms=177554`).
 
-PENDING: a full disposable `git-wt merge` E2E (only the direct `wt hook pre-merge`
-was executed).
+Verified at the task 286 acceptance: a real `worktree-finish` ran end to end,
+the `pre-merge` hook passed, and the integration was linear.
 
 ### 256 — Automatic worktree initialization
 
@@ -90,23 +90,32 @@ moved (squash/rebase); missing branch is a retryable no-op.
 Evidence: 46 host tests (31 isolation + 15 provisioning); a guard-only
 `fullclean --check` mode proves allow/refuse decisions without Docker.
 
-PENDING (operator-only / not performed, not claimed): native Desktop removal +
-post-removal `worktree-purge` E2E; removal of a clean-but-unmerged worktree via
-Desktop.
+Verified at the task 286 acceptance
+(`.ai/tasks/done/286-run-worktree-lifecycle-acceptance_DONE.yaml`): native
+Desktop removal, post-removal `worktree-purge`, and removal of a
+clean-but-unmerged worktree via Desktop were exercised. The Desktop removal keeps
+the branch, and its dialog wording is inaccurate.
 
-## Verified vs PENDING
+## Verified
 
 - **Verified:** full frontend gate 1962/1962 (257); real pre-merge hook 1962/1962
   (255); 46 host tests (254); resolver unit tests 4/4 (255).
-- **PENDING:** 254 native Desktop removal + purge E2E and clean-but-unmerged
-  Desktop removal; 255 full disposable `git-wt merge` E2E.
+- **Verified by the task 286 acceptance run**
+  (`.ai/tasks/done/286-run-worktree-lifecycle-acceptance_DONE.yaml`): native
+  Desktop removal + post-removal purge E2E and clean-but-unmerged Desktop
+  removal (254); full `worktree-finish` E2E with a passing pre-merge hook, linear
+  integration (255); the lifecycle finish → session move → removal → purge as one
+  chain.
+
+No item in this report remains open.
 
 ## Validator
 
-ACCEPT-WITH-NOTES, no code blocker. Remaining no-blocker items: the PENDING E2E
-above; LOW follow-ups — PATHEXT lookup duplication between the CLI and the test
-gate (kept in sync by comment), evidence filename key-collision for `/`→`-`, and
-an existence-only Poppler availability gate.
+ACCEPT-WITH-NOTES, no code blocker. The end-to-end items are closed by the task
+286 acceptance. Remaining no-blocker items: LOW follow-ups — PATHEXT lookup
+duplication between the CLI and the test gate (kept in sync by comment),
+evidence filename key-collision for `/`→`-`, and an existence-only Poppler
+availability gate.
 
 ## Evidence paths
 

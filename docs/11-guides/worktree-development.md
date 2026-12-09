@@ -61,7 +61,8 @@ related:
    An isolated check migrates its test database before
    checking schema drift. After verifying integration, `worktree-finish` records
    the evidence and runs `fullclean --yes --worktree-only` for this worktree's
-   Docker stacks. A failure before the evidence is written leaves the target
+   Docker stacks. A failed pre-merge check leaves the source branch already
+   rebased onto the target, while the target and the recorded evidence stay
    unchanged; a failure in the final `fullclean` happens after integration is
    proven, so retry `fullclean --yes --worktree-only` instead of repeating the
    merge, and leave the worktree in place if it still fails. `/finish` wraps
@@ -69,8 +70,11 @@ related:
    before anything is deleted.
 5. Move the session to the target checkout and close terminals using the source
    path. Wait for the session move to take effect before removing the worktree
-   through OpenCode without force. Confirm the removal with `git worktree list`
-   before proceeding. After removal, run
+   through OpenCode without force. Confirm both facts: `git worktree list` no
+   longer shows the worktree, and `git branch --list 'worktree/<slug>-<hash8>'`
+   still shows the branch. If the branch is unexpectedly gone, restore it with
+   `git branch <name> $(git rev-parse refs/mkobi/integrated/<key>)`, because the
+   evidence ref keeps the tip reachable. After removal, run
    `Makefile.ps1 worktree-purge <source-branch>`; purge resolves the primary
    checkout itself, so any checkout of this repository works. It deletes the
    branch only when the recorded integration evidence still matches the exact
@@ -212,10 +216,15 @@ by default). A mismatch refuses the operation and prints both paths. This protec
 stack when a disposable clone runs the main-path regression.
 
 Before deleting a worktree, call `fullclean --yes --worktree-only` once and
-require exit `0`. The flag rejects the primary checkout before querying Docker.
-It checks both project owners before taking either stack down and removes their
-containers, networks and volumes. Isolated cleanup reads `.env.example` so it
-also works after a failed initialization or an invalid `.env`.
+require exit `0` (the guard passed with `--check`, or the teardown succeeded).
+Exit `1` means it refused (uncommitted changes, unmerged worktree, primary
+checkout, or `--worktree-only` outside a linked worktree); exit `2` is misuse
+(`--check` without `--worktree-only`, or an unknown argument). The guard runs
+before any Docker query, so a refusal appears without touching Docker, and it
+rejects the primary checkout before that query. It checks both project owners
+before taking either stack down and removes their containers, networks and
+volumes. Isolated cleanup reads `.env.example` so it also works after a failed
+initialization or an invalid `.env`.
 
 The same command also refuses a clean but unmerged or dirty linked worktree
 before any Docker query. It proceeds only when the source tip is an ancestor of
@@ -225,12 +234,18 @@ records that evidence automatically.
 
 ## Removing a worktree safely
 
-A manager's own removal menu deletes the worktree directory without consulting
-Git or this repository: it removes the directory even when the branch still
-holds unmerged commits, and it keeps the branch. Report R13 in the
-[task 253 research](../../.ai/research/253-worktrunk-open-code-desktop-lifecycle.md)
-records that behaviour. The Makefile workflow is the safe path because it proves
-integration before teardown and records the proof outside the worktree.
+OpenCode Desktop removal runs `git worktree remove` and adds `--force` only
+after a second confirmation about file changes. It never deletes the branch: the
+removal API carries only `{projectID, directory, force}`, and the bundled
+opencode-cli 2.4.6 contains no `branch -d`/`-D`, `update-ref -d` or equivalent.
+Three separate removals during the task 286 acceptance kept their branches. The
+confirmation dialog reads `Delete "<name>"?`, `This permanently deletes the
+worktree and its branch.` and `Unmerged changes will be lost.`, with a single
+`Cancel` / `Delete worktree` choice and no force option. The first body sentence
+is false, and the second reflects a dirty working tree, not unmerged commits.
+Native removal remains unguarded with respect to integration; the Makefile
+workflow is the safe path because it proves integration before teardown and
+records the proof outside the worktree.
 
 Pre-removal, choose one path:
 
@@ -245,16 +260,19 @@ Post-removal, `Makefile.ps1 worktree-purge <branch>` runs after the directory is
 gone; it resolves the primary checkout itself, so any checkout of the repository
 works. It refuses protected branches, branches still checked out in any worktree,
 and any branch whose tip changed since integration was recorded. It prefers
-`git branch -d`. When ancestry into the recorded target cannot be proven, it
-force-deletes with `git branch -D` only under an exact content proof: the tree id
-of the recorded `source_tip` (`git rev-parse <source_tip>^{tree}`) must appear in
-the history of the recorded `target_after` (`git log --format=%T
-<target_after>`). A squash or rebase that keeps the source content therefore
-purges; a target rewritten without that content is refused and the branch is
-preserved, because recorded target movement alone says nothing about what the
-rewritten target holds. The evidence ref keeps the tip recoverable, and task 259
-replaced this heuristic with the tree-based proof above. A branch that is
-already gone is a successful no-op, so the command is retryable.
+`git branch -d`. It prints a `Justification:` line and falls back to
+`git branch -D` in two cases: ancestry into the recorded target is proven but
+`git branch -d` refuses because it checks the primary checkout's HEAD/upstream;
+or ancestry fails after a squash or rebase while the content proof holds. That
+content proof is exact: the tree id of the recorded `source_tip`
+(`git rev-parse <source_tip>^{tree}`) must appear in the history of the recorded
+`target_after` (`git log --format=%T <target_after>`). A squash or rebase that
+keeps the source content therefore purges; a target rewritten without that
+content is refused and the branch is preserved, because recorded target movement
+alone says nothing about what the rewritten target holds. The evidence ref keeps
+the tip recoverable, and task 259 replaced this heuristic with the tree-based
+proof above. A branch that is already gone is a successful no-op, so the command
+is retryable.
 
 Integration evidence lives in two places, both outside the worktree:
 
@@ -303,9 +321,9 @@ mounted into a container beyond the environment file Compose already reads.
 
 ## Manager and integration lookup paths
 
-- **OpenCode Desktop**: owns `.worktrees` placement and branch lifecycle. The
-  Makefile does not read Desktop configuration; run it with the absolute path of
-  the worktree's `Makefile.ps1`.
+- **OpenCode Desktop**: owns `.worktrees` placement and worktree creation and
+  removal; it never deletes the branch. The Makefile does not read Desktop
+  configuration; run it with the absolute path of the worktree's `Makefile.ps1`.
 - **Worktrunk**: runs the single `pre-merge` `check` hook before CLI merge. The
   OpenCode project startup command (`worktree-init`) provides provisioning, and
   the explicit `worktree-finish` or `fullclean --yes --worktree-only` steps own
@@ -334,7 +352,9 @@ mounted into a container beyond the environment file Compose already reads.
   is not nested inside the live checkout must set `MKOBI_STACK_NAMESPACE` or be
   placed under the live checkout to avoid identity collision; the ownership
   pre-flight refuses to operate on a stack created from another path.
-- The full lifecycle (finish → session move → removal → purge) is not yet
-  exercised end to end. The task 254 report lists native Desktop removal, the
-  post-removal purge, and a disposable `git-wt merge` as PENDING; task 260 owns
-  the acceptance run and task 259 replaces the target-movement purge heuristic.
+- The full lifecycle (finish → session move → removal → purge) has been exercised
+  end to end by the task 286 acceptance run (record:
+  `.ai/tasks/done/286-run-worktree-lifecycle-acceptance_DONE.yaml`). With Docker
+  unavailable the command stops inside the pre-merge check (its compose ownership
+  pre-flight) before integration, so a "Docker stopped" attempt cannot reach the
+  cleanup stage.
