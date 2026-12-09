@@ -84,10 +84,11 @@ amendments:
       states that no stored result was observed to be wrong and that the repro was a
       function-level call on crafted values; .ai/audit/99-validation/05-data-pipeline-validated-findings.md
       records that no database was reached and that the second-row outcome is a proof
-      from the identity rule, not an observed insert. The shipped renderer makes the
-      legacy split structurally impossible on a newly created dashboard and rejects a
-      mixed-spelling batch, so no legacy population exists to repair. The supported
-      disposition for a pre-consolidation volume is reset, not migration
+      from the identity rule, not an observed insert. The shipped renderer collapses
+      equivalent numeric spellings within the documented 2**53 boundary and rejects a
+      mixed-spelling batch, so no legacy population exists to repair; above the
+      boundary equal int and float values deliberately diverge as documented. The
+      supported disposition for a pre-consolidation volume is reset, not migration
       (docs/09-database/schema-processing.md).
     supersedes: >-
       The original blocked_by (source-coverage inventory and a per-dashboard owner

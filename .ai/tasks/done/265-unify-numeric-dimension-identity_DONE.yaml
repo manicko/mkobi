@@ -121,3 +121,9 @@ amendments:
       validate_gate is a legacy field outside the task template; it is left as
       recorded. The B06 acceptance record and the validation ledger are the
       authoritative verification; the wider queue reconciliation stays with 293.
+    supersedes: >-
+      The changes block's production-enablement gate (hold APPEND and rebuild
+      existing dashboards before enabling the writer) and the ownership note that
+      assigns the legacy inventory to task 266 are void: task 266 was cancelled on
+      2026-12-09 (D-05-Q) and no legacy dashboards exist. The renderer requirement
+      itself is unchanged.

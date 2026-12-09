@@ -10,7 +10,7 @@
 | DP-202 | Fix here | Make full configured graph grain and measures a precondition of persistence. |
 | DP-203 | Fix here | Infer year-over-year entity keys from declared group-by keys, independent of aggregate aliases. |
 | DP-204 | Fix here | Missing configured filter input becomes an explicit validation failure. |
-| DP-205 | Fix here, governed by [P11-sub-v2](../../../../docs/00-overview/decision-register.md) | Use one canonical identity for equivalent numeric spellings in the shared renderer's exact range. Inventory legacy split identities and repair recoverable dashboards through a guarded rebuild. |
+| DP-205 | Fix here, governed by [P11-sub-v2](../../../../docs/00-overview/decision-register.md) | Use one canonical identity for equivalent numeric spellings in the shared renderer's exact range. No legacy repair: the inventory and guarded rebuild were cancelled as not applicable on 2026-12-09 (D-05-Q). |
 | DP-206 | Fix here | One bounded filter vocabulary rebuild for append and overwrite. |
 | DP-207 | Fix here | Clear stale vocabulary even when the configuration has no filters. |
 | DP-208 | Fix here | Fail at a declared cast, persisting a safe column and expected-type diagnostic. |
@@ -54,4 +54,4 @@ For legacy upload delivery, keep the existing transaction order and distinct `QU
 
 ## Open decisions
 
-For any impacted numeric-dimension dashboard whose complete source inputs cannot be recovered, its data owner must decide between keeping the existing view with append blocked and replacing it from an approved authoritative export. Give the owner the affected graph keys, candidate split numeric identities, and available source coverage. Other work and dashboards with verified source coverage can proceed.
+**Resolved 2026-12-09 — no legacy repair.** Task 266 is cancelled as not applicable: the product has no legacy or production dashboards to inventory or repair, so no per-dashboard append bar or source-coverage decision is required (D-05-Q). Other work proceeds.
