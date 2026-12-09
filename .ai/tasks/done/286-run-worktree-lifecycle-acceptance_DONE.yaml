@@ -1,0 +1,104 @@
+id: '286'
+former_id: '260'
+title: Run the worktree lifecycle acceptance end to end
+executor: Operator for Desktop steps, agent for CLI steps
+verification_owner: Codex
+type: verification
+status: done
+validate_gate: pending
+priority: high
+depends_on: []
+source_reference: .ai/research/254-257-worktree-hardening-report.md
+source_section: Verified vs PENDING
+
+description: >-
+  The chain finish -> session move -> removal -> purge has never been run end to
+  end. The task 254 and 255 reports leave three items PENDING: native Desktop
+  removal, post-removal purge, and a disposable `git-wt merge`. Run the
+  acceptance pass in a disposable clone so the live checkout, feat/react and the
+  existing worktrees are untouched, and record operator observations separately
+  from CLI evidence.
+
+execution:
+  - >-
+    Prepare a disposable clone at the current feat/react tip, nested under the
+    live checkout or with MKOBI_STACK_NAMESPACE set, so it receives isolated
+    Compose projects and ports. Create a local target branch standing in for
+    feat/react and one linked worktree with a committed change.
+  - >-
+    Run `Makefile.ps1 worktree-finish <target>` with Docker available. Confirm
+    the pre-merge `check` hook ran, the target was rebased and fast-forwarded
+    with no merge commit, evidence exists in refs/mkobi/integrated/<key> and
+    .ai/tmp/worktree-integration/<key>.json with the exact source tip, and the
+    scoped `fullclean` exited 0. Repeat with Docker stopped to confirm the
+    cleanup-stage failure is reported without undoing the integration.
+  - >-
+    Operator: move the session to the target checkout at a turn boundary, close
+    terminals that used the source path, remove the worktree through OpenCode
+    without force, and confirm `git worktree list` no longer shows it.
+  - >-
+    Run `Makefile.ps1 worktree-purge <source-branch>` from the target checkout.
+    Confirm the branch is deleted only with matching evidence and that the
+    evidence ref still resolves the tip. Confirm a retried purge is a no-op.
+  - >-
+    Negative cases: a clean-but-unmerged linked worktree must be refused by
+    `fullclean --yes --worktree-only` before any Docker query and preserved by
+    Desktop removal only under an explicit operator decision; a dirty worktree
+    must be refused. After task 285 lands, repeat the rewritten-target case.
+
+acceptance_criteria:
+  - Every stage is evidenced, with operator Desktop steps recorded separately from CLI output.
+  - The integrated source tip remains recoverable from the recorded ref after branch deletion.
+  - The negative cases refuse with the documented messages and preserve the worktree and branch.
+  - No live checkout, feat/react tip, sibling worktree or Compose project is modified.
+# Verification evidence (recorded 2026-12-09). Operator Desktop steps are in
+# .ai/tmp/286-acceptance/p2-removal.md; CLI evidence, prompts and the validator
+# report are in .ai/tmp/286-acceptance/ (p0, p1, p3, p4, p5, validator-286.md,
+# feasibility-desktop-dialog.md, prompts/).
+# - P1 finish with Docker healthy, branch worktree/mkobi-quick-river-a6b4e6a5:
+#   the real pre-merge hook passed (exit 0, dur_ms=233207, fe-test 106 files /
+#   2222 tests); integration into the disposable target `acceptance/target` was
+#   linear - exactly one commit, no merge commit; the evidence ref and JSON
+#   carried the exact source tip f4963102; the scoped fullclean exited 0 and
+#   named only that worktree's two Compose projects.
+# - P2 removal: the operator reported an identical Desktop dialog for every
+#   removal with no force or second confirmation offered, and the branch
+#   survived each time; the dialog sentence "This permanently deletes the
+#   worktree and its branch." is false (see feasibility-desktop-dialog.md:
+#   opencode-cli 2.4.6 runs only `git worktree remove [--force]`).
+# - P3 purge: the branch was deleted only under matching evidence - ancestry into
+#   the recorded target was proven, `git branch -d` refused on the primary
+#   HEAD/upstream, and the evidence-gated `-D` printed the justification line.
+#   After deletion refs/mkobi/integrated/worktree-mkobi-quick-river-a6b4e6a5
+#   still resolved f4963102 and the commit stayed readable, so the integrated
+#   tip remained recoverable; a retried purge was a success no-op. Cases B1-B10
+#   reproduced every documented refusal verbatim and preserved the worktree and
+#   branch, including the 285 content proof (a rewritten target without the
+#   source content refused; a squash with matching content deleted).
+# - P4 clean-but-unmerged worktree: `fullclean --yes --worktree-only` refused it
+#   before any Docker query (identical verdict with an unreachable Docker
+#   endpoint); the operator then removed the worktree through Desktop by an
+#   explicit decision and the branch kept its marker commit 4a7542eb.
+# - P5 Docker unavailable: the literal "Docker stopped" run cannot reach the
+#   cleanup stage because the pre-merge check itself needs Docker - it failed at
+#   the compose ownership pre-flight, before integration, leaving the target,
+#   the evidence and the worktree intact. The cleanup-stage failure was then
+#   isolated by making Docker unreachable for the trailing fullclean only: the
+#   hook passed (dur_ms=225337), integration and evidence stood, fullclean failed
+#   with the ownership pre-flight error, the run exited non-zero, and the
+#   documented retry cleaned the stacks afterwards.
+# - Deviations, both accepted by the validator: the primary end-to-end run used
+#   the live repository against a temporary local target branch instead of a
+#   disposable clone, because OpenCode Desktop cannot open a project nested
+#   inside the live project; the clone carried all CLI-negative fixtures and was
+#   deleted afterwards. The run left no live branch, worktree, container or
+#   volume behind; only the two evidence refs and their JSON records remain.
+# - Findings for follow-up (documentation only; the validator found no Makefile
+#   or test change justified): the Desktop dialog wording; in
+#   docs/11-guides/worktree-development.md the "without consulting Git" clause,
+#   the undocumented justification line when `git branch -d` refuses, the
+#   `fullclean --check` exit codes, the rebase-before-hook order, and the
+#   "Current limitations" bullet that still says the full lifecycle is not
+#   exercised; and the PENDING markers in
+#   .ai/research/254-257-worktree-hardening-report.md.
+# - validate_gate remains pending for the verification owner (Codex).
