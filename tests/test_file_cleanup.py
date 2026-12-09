@@ -330,8 +330,9 @@ class TestFileCleanup:
             return real_unlink(self, *args, **kwargs)
 
         try:
-            with patch.object(Path, "stat", _record_stat), patch.object(
-                Path, "unlink", _record_unlink
+            with (
+                patch.object(Path, "stat", _record_stat),
+                patch.object(Path, "unlink", _record_unlink),
             ):
                 result = cleanup_stale_temp_files(max_age_hours=0)
 
