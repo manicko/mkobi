@@ -24,22 +24,23 @@ goals:
   - The genuinely blocked tasks keep only unsatisfied prerequisites
   - The roadmap check still passes
 files:
-  - path: .ai/tasks/todo/283-move-cleanup-sweep-to-configured-residence.yaml
+  - path: .ai/tasks/done/279-resolve-upload-residence-under-configured-root_DONE.yaml
     targets:
       - type: field
         name: status
-  - path: .ai/tasks/todo/280-align-staging-residence-config-and-docs.yaml
-    targets:
       - type: field
-        name: status
+        name: blocked_by
+    note: >-
+      Verification target: the self-contradiction corrected in this batch's
+      close-out commit is checked here against the shipped helper.
+  - path: .ai/tasks/done/283-move-cleanup-sweep-to-configured-residence_DONE.yaml
+  - path: .ai/tasks/done/280-align-staging-residence-config-and-docs_DONE.yaml
+  - path: .ai/tasks/done/318-cover-container-upload-residence_DONE.yaml
   - path: .ai/tasks/todo/282-validate-joint-ingestion-release.yaml
     targets:
       - type: field
         name: status
-  - path: .ai/tasks/todo/318-cover-container-upload-residence.yaml
-    targets:
-      - type: field
-        name: status
+  - path: .ai/tasks/todo/266-repair-legacy-numeric-dimension-data.yaml
   - path: .ai/plans/86-ingestion-artifacts-execution-plan.md
     targets:
       - type: section
@@ -48,10 +49,15 @@ files:
         name: Task index
   - path: .ai/plans/87-ingestion-closeout-and-residual-fixes.md
   - path: .ai/plans/88-identity-access-and-client-closeout.md
+  - path: .ai/plans/90-residence-sweep-and-config-alignment.md
   - path: docs/ROADMAP.md
     targets:
       - type: section
         name: Now block between the generated markers
+  - path: docs/00-overview/decision-register.md
+    targets:
+      - type: row
+        name: X-7 / ART-201
 changes:
   - >-
     For each block the acceptance record marks Accepted, close its owner task: set
@@ -131,3 +137,42 @@ amendments:
       three plans whose records it reconciles (86, 87, 88) and the generated Now
       block. No acceptance criterion is changed, relaxed or added, and no
       dependency, blocker or status is touched by this correction.
+  - date: '2026-12-09'
+    attributed: >-
+      Tech Lead instruction to re-author task 293 after the 283/280 batch, recorded
+      in .ai/plans/90-residence-sweep-and-config-alignment.md; evidence the batch
+      validation report (.ai/tmp/validate-batch-283-280.md, findings F-8 and F-9),
+      the batch commits 9711de34, e448621b-series and dd0d87f1, and the X-7 row of
+      the decision register.
+    files_correction: >-
+      The files: list named .ai/tasks/todo/283-..., todo/280-... and todo/318-...,
+      none of which exists any more: 283 and 280 were moved to .ai/tasks/done/ by
+      this batch and 318 was already there. Those three entries are replaced by the
+      records the reconciliation now reads — done/279-..., done/283-..., done/280-...
+      and done/318-... — and the list gains todo/266-..., plan 90 and the decision
+      register row that records X-7 (docs/00-overview/decision-register.md:152).
+      todo/282-... stays: it is still the open joint gate. The entries for plans 86,
+      87, 88 and the generated Now block are unchanged.
+    scope_correction: >-
+      The third entry under changes: above is superseded. Tasks 283 and 280 are
+      closed by the 283/280 batch and must not be reopened, re-scoped or re-verified
+      by this task; their landed evidence is the batch's record. X-7 is discharged
+      and registered in the decision register, so it is no longer anyone's blocker
+      and must not be named as one. The remaining open ingestion items are 282
+      (blocked: the plan 11 measurement evidence plus a startable production-shape
+      stack) and 266 (blocked: the per-dashboard owner decision). The pool of
+      pending verification tasks (210, 216, 309, 314, 315, 316) is outside this
+      task's subject and is not reconciled here.
+    owned_defect: >-
+      Verification, not work. The .ai/tasks/done/279-resolve-upload-residence-under-
+      configured-root_DONE.yaml contradiction — status: blocked together with
+      blocked_by: ['283'] on a helper that is landed — was corrected in this batch's
+      close-out commit, with an attributed note recording that the dependency was
+      satisfied by the landed helper. This task's remaining duty is to verify that
+      correction against the shipped helper in src/mkobi/utils/file_utils.py and to
+      keep the record consistent with the queue it reconciles. The file is named in
+      files: so the reader knows what is checked; no requirement of task 279 is
+      touched.
+    unchanged: >-
+      acceptance criteria, tests_to_run (.\Makefile.ps1 roadmap-check), status,
+      depends_on and priority are unchanged.

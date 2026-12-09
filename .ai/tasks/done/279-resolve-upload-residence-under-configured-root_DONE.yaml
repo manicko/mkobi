@@ -4,11 +4,11 @@ roadmap_milestone: PA-ING-06
 executor: DeepSeek V4.1 Flash
 verification_owner: Codex
 type: implementation
-status: blocked
+status: done
 validate_gate: pending
 priority: high
 depends_on: ['270']
-blocked_by: ['283']
+blocked_by: []
 blocker:
   date: '2026-12-08'
   attributed: 'Tech lead; .ai/tmp/audit-279.md'
@@ -25,6 +25,19 @@ blocker:
 source_reference: .ai/plans/postaudit/ingestion-artifacts/06-file-artifacts-remediation-plan.md
 source_section: Step 1 — ART-201 residence, helper (block B15, .ai/plans/86-ingestion-artifacts-execution-plan.md)
 source_findings: [ART-201, TOPO-201]
+record_correction:
+  date: '2026-12-09'
+  attributed: 'Tech Lead; plan 90 §6 (F-9), .ai/tmp/validate-batch-283-280.md'
+  note: >-
+    The dependency this record named is satisfied: task 283 is `done`, and the
+    helper it waited on is landed in `src/mkobi/utils/file_utils.py`
+    (`USERS_SEGMENT`, `_configured_users_root`, `resolve_user_temp_dir`,
+    `get_user_temp_dir`), so `services/file_cleanup.py` sweeps the per-user
+    residence under the configured root. `status` is set to `done` and
+    `blocked_by` cleared to match; the `blocker:` block above is retained as the
+    historical statement it was, never as current state. No requirement,
+    criterion, goal or `files:` target of this task is changed -- the correction
+    is bookkeeping only. Verification against the shipped helper is task 293.
 description: >-
   Legacy artefacts live in a platform cache directory that does not exist in the
   read-only production image. Resolve the per-user tree lazily under the single

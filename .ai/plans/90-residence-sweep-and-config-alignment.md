@@ -192,3 +192,43 @@ The batch is complete when all of the following hold, and not before.
 `279-resolve-upload-residence-under-configured-root_DONE.yaml` sits in `done/` while declaring `status: blocked` and `blocked_by: ['283']`. Its helper is landed in the tree (`src/mkobi/utils/file_utils.py`: `USERS_SEGMENT`, `_configured_users_root`, `resolve_user_temp_dir`, `get_user_temp_dir`), so the record answers "is 279 landed?" wrongly for anyone who reads it. The correction is bookkeeping owned by task `293`, which is Tech-Lead-owned and outside this batch; this plan does not edit the file. **Tasks 280 and 282 may rely on the landed helper regardless of that record** — the code, not the record, is the premise.
 
 This plan adds no other residual finding: the stale lines at plan 86's lane narration and merge discipline stay unedited, because the four discharge notes recorded there are the authoritative amendment and the stale sentences are pre-discharge history that must not be rewritten.
+
+**Disposition update (2026-12-09):** the correction described above now ships in this batch's close-out commit rather than waiting for task 293, because the batch cannot be recorded closed with the record self-contradicting. Task 293's duty is therefore verification against the shipped helper — see §6.1 (F-9) and §6.2.
+
+---
+
+## 6. Findings and disposition — batch validation, 2026-12-09
+
+Recorded from `.ai/tmp/validate-batch-283-280.md` (validator, read-only, HEAD `52ab84a9`). This section records findings and what happens to each; it carries no task state, no status column and no milestone state.
+
+**Verdicts.** Delivery: **ACCEPTED WITH ADVISORIES**. Quality: **ACCEPTED WITH ADVISORIES**. Evidence: **ACCEPTED WITH ADVISORIES**. Blocked disposition for `252` / `282`: **ACCEPTED**. **No critical or major finding was raised**, and **no criterion was relaxed**: every criterion the batch was judged against stands as written, including the two met under a stated ruling (§2.3) and the one met under the corrected inventory.
+
+The validator withheld closing the batch on bookkeeping alone — F-8 and F-9 — which is why §6.2 re-authors task 293 and why the `279` record correction ships with this batch's close-out rather than behind a later task.
+
+### 6.1 Findings
+
+| Finding | Statement | Disposition |
+| --- | --- | --- |
+| F-1 / F-2 | Two of 283's criteria are true only under the plan rulings: "never enters the owned `users` segment" and "without a session-wide `platformdirs` mask". The task amendment recorded two re-readings (the flat pass is already non-recursive; the sweep creates nothing) but not these two. | The third re-reading is recorded here so the acceptance rests on a stated ruling: "never enters the owned `users` segment" means the **flat compatibility pass** never descends into it — the per-user pass enters it exactly one level, which is criterion 2's requirement. Criterion 4's "without a session-wide mask" is read as "without a mask that redirects host cache": the shipped harness keeps a session-wide patch that redirects into `TEST_RUN_ROOT/cache`, which §2.1 authorises. |
+| F-3 | The ten migrated fixtures redirect only the lazily imported `get_config`; `api/routes/upload.py` binds `get_config` at import, so its capacity root and reserve still read the real settings while the fixture docstrings claim a full redirect. | Corrected in a follow-up commit — fixture docstrings narrowed, or the module attribute patched as well. Not a delivery gap: the residence is redirected, those modules do not assert the capacity root, and `tests/test_upload_capacity.py` already re-points the route explicitly. |
+| F-6 | `docs/11-guides/docker.md` still says the upload route streams into the flat staging directory, and its "two temp topologies" sentence contradicts the shipped single-root model; the route streams into the per-user residence and uses the configured root only as the capacity root. | Corrected in a follow-up commit. |
+| F-7 | The generated consumer cell truncates at 120 characters and hides `utils/file_utils.py`; the JSON catalog is complete. | Advisory, accepted as generator behaviour: the catalog is authoritative and `config-check` is clean. A deliberate render or a wider cell is a later improvement, not a correction owed by this batch. |
+| F-8 | Task 293 was left un-dispatchable: it named `todo/` paths that no longer exist and instructed the reader to keep 283 and 280 open. | Re-authored here through its own amendment mechanism (§6.2). |
+| F-9 | `done/279` contradicted itself: `status: blocked` together with `blocked_by: ['283']` on a landed helper. | Corrected in this batch's close-out commit, with an attributed note; 293's remaining duty is to verify the correction against the shipped helper. |
+| F-10 | Plan 86's task-index row still implies 283 is queued behind X-1/X-7. | Advisory, no action: the discharge note beside that table is the authoritative record, and plans are deleted at milestone acceptance. |
+| F-12 | "Confined to configured roots" holds only up to the `users` segment's resolution: the resolved path is returned unresolved and re-used without re-validation, so a swap between check and glob is not re-checked. Writers and the reclaimer share one resolution, and the harness guard catches an escaping segment at session end; production has no equivalent. | Advisory, accepted with that reason: there is no divergence between writer and reclaimer, and no reachable path deletes outside the configured root. Optional hardening — resolve and assert containment in the users-root accessor, and re-resolve before globbing — is left to the next touch of the same module. |
+
+**Remaining advisories named by the validator, none blocking:**
+
+| Finding | Why it does not block |
+| --- | --- |
+| F-4 | A pre-existing test's name and docstring overstate what it now exercises: the missing-base case covers the flat base only. The missing-base branch is still asserted and the per-user base has its own assertion, so no product defect is hidden. Follow-up: patch `mkobi.config.get_config` in that test as well. |
+| F-5 | `<configured>/users` is composed in three places — the residence helper, the sweep and the harness. They agree today; it is a maintenance risk, not a divergence. Follow-up: one public accessor consumed by both. |
+| F-11 | The regular-file guard swallows a stat-time `OSError`, so an unreadable candidate is skipped at DEBUG instead of counted as `failed`. The guard is required by the task, the file is not deleted either way, and the loss touches only candidates that cannot be stat'ed. Follow-up: narrow the module contract or re-express the guard. |
+| F-18 | `docs/06-backend/configuration.md` reports as modified with an identical blob — a pre-existing stat artefact. No content differs, and restoring the stat cache clears it. |
+
+F-13 … F-17 and F-19 … F-20 remain recorded in the validator report; none is blocking, none changes a criterion, and none is actioned by this batch.
+
+### 6.2 Task 293 re-authoring
+
+Task 293 was re-authored by amendment, not rewritten. Its `files:` list now names the surface the reconciliation actually reads: `done/279`, `done/283`, `done/280`, `done/318`, `todo/282`, `todo/266`, plans 86, 87, 88 and 90, the generated Now block, and the `X-7` register row at `docs/00-overview/decision-register.md:152`. Its stale "keep 283 and 280 open / 283's remaining blocker is plan 09 harness ownership" instruction is superseded, the closed tasks are not reopened or re-scoped, and the `279` record fix became a **verification** duty because the correction itself ships in this batch's close-out commit. Its acceptance criteria, `tests_to_run` (`.\Makefile.ps1 roadmap-check`), `status`, `depends_on` and `priority` are untouched.
