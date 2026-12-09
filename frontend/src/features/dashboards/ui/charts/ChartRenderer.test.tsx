@@ -1023,11 +1023,44 @@ describe('ChartRenderer', () => {
     })
     expect(conversionSpy.mock.calls.length).toBeGreaterThan(afterFirst)
   })
+  it('renders the no-rows branch with MUI and no Tailwind utility class', () => {
+    // An empty row set is the NO_ROWS surface. The application has no Tailwind
+    // layer, so a utility-class string would be inert; the branch must use the
+    // same MUI components as its neighbours.
+    const { container } = render(
+      <ChartRenderer
+        graph={makeGraph({
+          data: [],
+          metrics: ['revenue'],
+          dimensions: ['category'],
+          config: { x: 'category', metrics: ['revenue'] },
+        })}
+      />,
+    )
+
+    const message = screen.getByText('No data available for this chart')
+    expect(message).toHaveClass('MuiTypography-root')
+    expect(message.parentElement).toHaveClass('MuiStack-root')
+
+    const classNames = Array.from(container.querySelectorAll('[class]')).flatMap(
+      (element) => Array.from(element.classList),
+    )
+    for (const utility of [
+      'flex',
+      'items-center',
+      'justify-center',
+      'h-64',
+      'text-gray-500',
+    ]) {
+      expect(classNames).not.toContain(utility)
+    }
+    expect(container.querySelector('[class*="text-gray-"]')).toBeNull()
+  })
 })
 
 /**
  * A parent that re-renders on its own state while passing the renderer the same
- * graph reference — the shape a dashboard produces for an unrelated update.
+ * graph reference - the shape a dashboard produces for an unrelated update.
  */
 function ChartRendererParent({ graph }: { graph: GraphDataWithConfig }) {
   const [renderCount, setRenderCount] = useState(0)

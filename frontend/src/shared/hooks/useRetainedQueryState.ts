@@ -20,9 +20,7 @@
  */
 
 import { useState } from 'react'
-import { extractApiError } from '../api/errorHandler'
-import { AuthSessionSupersededError } from '../auth/tokenStore'
-import { ErrorCode } from '../types/enums'
+import { isAuthoritativeFailure } from '../api/authoritativeFailure'
 import { formatDateTime } from '../utils/formatDate'
 
 /** Shown at surface scope when a retained result could not be refreshed. */
@@ -65,36 +63,13 @@ export interface RetainedQueryState<TData> {
 
 /**
  * Failures that mean the data belongs to a session or an authorization that no
- * longer exists. Retaining it would keep protected data on screen after the
- * server already refused it, so these are never treated as transient.
- *
- * - authentication codes: the session was authoritatively rejected;
- * - authorization codes: access to the resource was explicitly withdrawn;
- * - resource-not-found codes: the protected resource is gone.
- *
- * A transport failure, a throttled request or an unavailable backing service is
- * none of these and stays retryable, so its retained result is kept.
+ * longer exists are never treated as transient. The rule itself lives in
+ * `shared/api/authoritativeFailure.ts`, shared with the identity classifier:
+ * authentication codes, authorization codes, resource-not-found codes, and any
+ * 401 without a recognised problem code. A transport failure, a throttled
+ * request or an unavailable backing service is none of these and stays
+ * retryable, so its retained result is kept.
  */
-const AUTHORITATIVE_FAILURE_CODES: ReadonlySet<ErrorCode> = new Set([
-  ErrorCode.AUTHENTICATION_FAILED,
-  ErrorCode.TOKEN_REVOKED,
-  ErrorCode.INVALID_TOKEN,
-  ErrorCode.PERMISSION_DENIED,
-  ErrorCode.INSUFFICIENT_PERMISSIONS,
-  ErrorCode.ACCESS_DENIED,
-  ErrorCode.NOT_FOUND,
-  ErrorCode.DASHBOARD_NOT_FOUND,
-  ErrorCode.USER_NOT_FOUND,
-])
-
-/** True when the failure ends the session or withdraws access to the data. */
-function isAuthoritativeFailure(error: unknown): boolean {
-  if (error === null) return false
-  // The request fence throws this when the session moved under the request; it
-  // never carries a server problem body, so it is matched by type.
-  if (error instanceof AuthSessionSupersededError) return true
-  return AUTHORITATIVE_FAILURE_CODES.has(extractApiError(error).code)
-}
 
 export function useRetainedQueryState<TData>(
   source: RetainedQuerySource<TData>,

@@ -10,6 +10,7 @@
  * from a message string.
  */
 
+import { isAuthoritativeFailure } from '../api/authoritativeFailure'
 import { extractApiError } from '../api/errorHandler'
 import { ErrorCode } from '../types/enums'
 import { AuthSessionSupersededError } from './tokenStore'
@@ -49,8 +50,9 @@ function responseStatus(error: unknown): number | undefined {
  * Classifies a failed identity read, refresh or replay.
  *
  * - `SUPERSEDED`: the outcome belongs to another session and must be dropped.
- * - `TERMINAL`: the credential was refused (`AUTHENTICATION_FAILED`,
- *   `TOKEN_REVOKED`, `INVALID_TOKEN`, or any 401). Clear only this session.
+ * - `TERMINAL`: the credential was refused. The rule is shared with result
+ *   retention (`shared/api/authoritativeFailure.ts`), so a 401 whose body
+ *   carries no recognised problem code is terminal in both places.
  * - `TRANSIENT`: no response (transport, timeout, cancellation), throttling,
  *   an unavailable backing service or another server-side 4xx/5xx. Keep the
  *   session authority and retry in place.
@@ -62,10 +64,12 @@ export function classifyIdentityFailure(error: unknown): IdentityFailureKind {
   if (status === undefined) return IdentityFailureKind.TRANSIENT
 
   const { code } = extractApiError(error)
-  if (TERMINAL_CODES.has(code)) return IdentityFailureKind.TERMINAL
   if (TRANSIENT_CODES.has(code)) return IdentityFailureKind.TRANSIENT
-
-  // A 401 without a recognised problem code is still a credential verdict; every
-  // other status keeps the session and may be retried.
-  return status === 401 ? IdentityFailureKind.TERMINAL : IdentityFailureKind.TRANSIENT
+  // TERMINAL_CODES is this module's documented credential vocabulary (the
+  // sign-off in `shared/types/__tests__/enums.test.ts` cross-checks it against
+  // the server's status map); the unmatched-status rule is the shared predicate.
+  if (TERMINAL_CODES.has(code)) return IdentityFailureKind.TERMINAL
+  return isAuthoritativeFailure(error)
+    ? IdentityFailureKind.TERMINAL
+    : IdentityFailureKind.TRANSIENT
 }

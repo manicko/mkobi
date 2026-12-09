@@ -12,13 +12,17 @@ vi.mock('../../../shared/api/axiosInstance', () => ({
   default: { get },
 }))
 
-// The hook gates on a token; supply one without touching real auth.
+// The hook gates on a token; supply one without touching real auth. The
+// superseded-error class is stubbed too, because `useRetainedQueryState`
+// type-checks the failure against it.
 const TOKEN = 'probe-token'
 vi.mock('../../../shared/auth/tokenStore', () => ({
   useAuthToken: () => TOKEN,
+  AuthSessionSupersededError: class AuthSessionSupersededError extends Error {},
 }))
 
 import { useAggregatedData } from '../api/dashboardApi'
+import { useRetainedQueryState } from '../../../shared/hooks/useRetainedQueryState'
 
 // The wire shape for `data` is a flat record, while `GraphDataWithConfig.data`
 // is declared `Data[]`. The `unknown[]` override intersected with `Partial<>`
@@ -79,5 +83,52 @@ describe('aggregated data retention across a failed refetch', () => {
     // The precondition P13 rests on: the library retains the last successful
     // `data` on a failed background refetch.
     expect(result.current.data).toEqual(GOOD_RESPONSE)
+  })
+
+  it('drops the retained result when a 401 carries no recognised problem code', async () => {
+    // The served body's code is not part of the vocabulary, so the extractor
+    // falls back to INTERNAL_ERROR. The status is still 401: the credential was
+    // refused, so the protected result must be dropped rather than kept behind a
+    // stale marker — the rule the identity classifier already applies.
+    const unrecognised401 = Object.assign(
+      new Error('Request failed with status code 401'),
+      {
+        isAxiosError: true,
+        response: {
+          status: 401,
+          statusText: 'Unauthorized',
+          headers: {},
+          config: {},
+          data: { code: 'UNRECOGNISED_401_CODE', detail: 'refused' },
+        },
+      },
+    )
+    get.mockResolvedValueOnce({ data: GOOD_RESPONSE }).mockRejectedValueOnce(unrecognised401)
+
+    const { result } = renderHook(
+      () => {
+        const query = useAggregatedData('test-dashboard-id', {})
+        return {
+          retained: useRetainedQueryState(
+            {
+              data: query.data,
+              error: query.error,
+              dataUpdatedAt: query.dataUpdatedAt,
+            },
+            { boundary: 0 },
+          ),
+          refetch: query.refetch,
+        }
+      },
+      { wrapper: createWrapper() },
+    )
+
+    await waitFor(() => expect(result.current.retained.hasData).toBe(true))
+    void result.current.refetch()
+
+    await waitFor(() => expect(result.current.retained.isInitialError).toBe(true))
+    expect(result.current.retained.data).toBeUndefined()
+    expect(result.current.retained.isStale).toBe(false)
+    expect(result.current.retained.staleMessage).toBe('')
   })
 })

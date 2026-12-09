@@ -21,7 +21,32 @@ import type { LogFilters } from '../../../shared/types/api.types'
 import { ProcessingStatus } from '../../../shared/types/enums'
 import { useAuthenticatedSessionAuthority } from '../../../shared/auth/tokenStore'
 import { useRetainedQueryState } from '../../../shared/hooks/useRetainedQueryState'
+import { isAuthoritativeFailure } from '../../../shared/api/authoritativeFailure'
 import { formatDate } from '../../../shared/utils/formatDate'
+
+/** Shown when the failure carries no served problem document of its own. */
+export const LOGS_LOAD_FAILED_MESSAGE = 'Failed to load logs.'
+
+/**
+ * The served problem sentence for a failure, never the transport's own text.
+ *
+ * An RFC 9457 body carries `detail` and `title`; only those are eligible. A
+ * transport fault has no response body, so its message — axios's
+ * `Request failed with status code 500` or the platform's network wording —
+ * must not reach the operator, and the fixed sentence answers instead.
+ */
+function readProblemMessage(error: unknown): string {
+  if (typeof error !== 'object' || error === null || !('response' in error)) {
+    return LOGS_LOAD_FAILED_MESSAGE
+  }
+  const data = (error as { response?: { data?: unknown } }).response?.data
+  if (typeof data !== 'object' || data === null) return LOGS_LOAD_FAILED_MESSAGE
+  const detail = (data as { detail?: unknown }).detail
+  if (typeof detail === 'string' && detail.length > 0) return detail
+  const title = (data as { title?: unknown }).title
+  if (typeof title === 'string' && title.length > 0) return title
+  return LOGS_LOAD_FAILED_MESSAGE
+}
 
 const statusOptions = Object.values(ProcessingStatus)
 
@@ -82,6 +107,11 @@ export function LogViewer() {
     finished_at: formatDate(log.finished_at),
   }))
 
+  // Retry is offered only for a retryable classification: an authoritative
+  // refusal (a rejected credential or a withdrawn grant) will refuse again, so
+  // the operator is not invited to repeat it.
+  const retryable = isInitialError && !isAuthoritativeFailure(error)
+
   return (
     <Box>
       <LocalizationProvider dateAdapter={AdapterDateFns}>
@@ -141,12 +171,14 @@ export function LogViewer() {
           severity="error"
           sx={{ mb: 2 }}
           action={
-            <Button color="inherit" size="small" onClick={() => { void refetch() }}>
-              Retry
-            </Button>
+            retryable ? (
+              <Button color="inherit" size="small" onClick={() => { void refetch() }}>
+                Retry
+              </Button>
+            ) : undefined
           }
         >
-          Failed to load logs: {error instanceof Error ? error.message : 'Unknown error'}
+          {readProblemMessage(error)}
         </Alert>
       )}
 

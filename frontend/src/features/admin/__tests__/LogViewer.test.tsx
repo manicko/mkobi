@@ -21,6 +21,7 @@ vi.mock('@mui/x-data-grid', () => ({
 import { getLogs } from '../api/adminApi'
 import { beginAuthenticatedSession } from '../../../shared/auth/tokenStore'
 import { LogViewer } from '../ui/LogViewer'
+import { LOGS_LOAD_FAILED_MESSAGE } from '../ui/LogViewer'
 import type { ProcessingLog } from '../../../shared/types/api.types'
 
 /**
@@ -132,13 +133,63 @@ describe('LogViewer', { timeout: SUITE_TIMEOUT_MS }, () => {
     })
   })
 
-  it('renders the error Alert with the failure message when the query fails', async () => {
+  it('renders the served problem detail when the read fails', async () => {
+    mockGetLogs.mockRejectedValue(
+      Object.assign(new Error('Request failed with status code 500'), {
+        isAxiosError: true,
+        response: {
+          status: 500,
+          statusText: 'Internal Server Error',
+          headers: {},
+          config: {},
+          data: {
+            type: 'https://api.mkobi.com/errors/internal_error',
+            title: 'Internal server error',
+            status: 500,
+            detail: 'Log store unavailable',
+            code: 'INTERNAL_ERROR',
+          },
+        },
+      }),
+    )
+
+    renderViewer()
+
+    expect(await screen.findByText('Log store unavailable')).toBeInTheDocument()
+    expect(screen.queryByText(/Request failed with status code/)).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument()
+  })
+
+  it('never prints the transport string when the failure has no problem body', async () => {
     mockGetLogs.mockRejectedValue(new Error('backend offline'))
 
     renderViewer()
 
-    expect(await screen.findByText('Failed to load logs: backend offline')).toBeInTheDocument()
+    expect(await screen.findByText(LOGS_LOAD_FAILED_MESSAGE)).toBeInTheDocument()
+    expect(screen.queryByText(/backend offline/)).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument()
+  })
+
+  it('does not offer Retry for an authoritative 401 without a recognised code', async () => {
+    // A 401 whose body carries no recognised problem code is still a credential
+    // verdict, so the failure is shown and retrying is not offered.
+    mockGetLogs.mockRejectedValue(
+      Object.assign(new Error('Request failed with status code 401'), {
+        isAxiosError: true,
+        response: {
+          status: 401,
+          statusText: 'Unauthorized',
+          headers: {},
+          config: {},
+          data: { code: 'UNRECOGNISED_401_CODE', detail: 'Credential refused', title: 'Unauthorized' },
+        },
+      }),
+    )
+
+    renderViewer()
+
+    expect(await screen.findByText('Credential refused')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Retry' })).not.toBeInTheDocument()
   })
 
   it('retains the last logs and marks them stale on a failed refetch, then clears the mark on success', async () => {
@@ -185,7 +236,7 @@ describe('LogViewer', { timeout: SUITE_TIMEOUT_MS }, () => {
     refetchLogs(queryClient)
 
     await waitFor(() => {
-      expect(screen.getByText('Failed to load logs: refetch failed')).toBeInTheDocument()
+      expect(screen.getByText(LOGS_LOAD_FAILED_MESSAGE)).toBeInTheDocument()
     })
     expect(screen.getByTestId('logs-grid')).toHaveAttribute('data-rows', '0')
   })

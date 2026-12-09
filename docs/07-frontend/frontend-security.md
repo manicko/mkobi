@@ -261,7 +261,7 @@ Each operation has exactly one notification owner. The response interceptor toas
 For credentials this has two security-relevant consequences:
 
 - A transient identity failure is a local recovery state, not a toast. `ProtectedRoute` offers a retry instead of redirecting a visitor whose session cannot be verified, and it never treats that state as signed out.
-- A retained result is never displayed over authoritative data loss. The stale marker used by the dashboard list, log viewer and profile page appears only for a retryable failure; an authentication rejection, a withdrawn permission or a missing resource hides the protected data instead of leaving it on screen.
+- A retained result is never displayed over authoritative data loss. The stale marker used by the dashboard list, log viewer and profile page appears only for a retryable failure; an authentication rejection, a withdrawn permission or a missing resource hides the protected data instead of leaving it on screen. A `401` without a recognised problem code is authoritative for retention as well, because one predicate (`shared/api/authoritativeFailure.ts`) answers both this question and the credential classification above.
 
 ---
 

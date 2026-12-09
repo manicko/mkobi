@@ -1,4 +1,5 @@
 import { memo, useMemo } from 'react'
+import { Stack, Typography } from '@mui/material'
 import { PlotlyChart } from './PlotlyChart'
 import { LineChart } from './LineChart'
 import { TableChart } from './TableChart'
@@ -313,11 +314,13 @@ export const ChartRenderer = memo(function ChartRenderer({ graph }: ChartRendere
 
   // No rows, or no measure column resolves at all: there is nothing to plot.
   // The state predicate reports the same surface (`NO_ROWS`) for both cases.
+  // Rendered with MUI like every neighbouring surface: the application has no
+  // Tailwind layer, so a utility-class string would be inert.
   if (plotlyData.length === 0) {
     return (
-      <div className="flex items-center justify-center h-64 text-gray-500">
-        {NO_ROWS_MESSAGE}
-      </div>
+      <Stack sx={{ alignItems: 'center', justifyContent: 'center', height: 256 }}>
+        <Typography color="text.secondary">{NO_ROWS_MESSAGE}</Typography>
+      </Stack>
     )
   }
 
