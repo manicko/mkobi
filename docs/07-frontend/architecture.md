@@ -424,9 +424,10 @@ the 1151 px pair slot, 7 on the 390 px phone card and 1 in the 94 px PDF phone
 case; any range of 65 weeks or fewer labels every week at the wide reference. If no
 full numeric total fits, optional annotations are omitted while a
 fitting tick subset remains. Missing totals have no verbose inline sentence; their
-complete typed reasons remain in hover and the existing coverage notices. Every
-plotted category, bar, prior value and missing-prior state is kept, and every week's
-total stays in native hover. These are presentation inputs and pure helpers, so
+complete typed reasons remain in hover, and a measure no fact observed states its
+`No observations` notice. Every plotted category, bar, prior value and
+missing-prior state is kept, and every week's total stays in native hover. These
+are presentation inputs and pure helpers, so
 resizing and palette changes do not alter analytical queries.
 
 
