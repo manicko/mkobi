@@ -1,0 +1,138 @@
+id: '327'
+title: Merge managed aggregate rows additively on APPEND publication
+executor: DeepSeek V4.1 Flash
+verification_owner: Codex
+type: implementation
+status: pending
+validate_gate: pending
+priority: high
+depends_on: ['319', '326', '328']
+source_reference: .ai/tmp/theiss-row-reduction/append-additive-merge.md
+source_section: '§2 merge rules, §2.3 scope; direction findings table — TRR-5A; owner rulings 5, 6, 8'
+source_findings: [TRR-5A]
+description: >-
+  APPEND must add. Today an existing `(dashboard_id, graph_id, dims)` row has its
+  whole `metrics` value replaced. The managed package rows store only additive
+  primitives — four measure sums, per-measure observation counts, per-pair joint
+  counts and jointly-observed sums, `eligible_facts` and `__mkobi_coverage` — so two
+  rows combine exactly by addition; shares, Av, AWW and summary means are derived at
+  read time and are never merged. The merge is scoped by the write contract to the
+  managed publication path; the legacy upload path keeps replace until task 321
+  settles the generic metric state, and `_bulk_upsert` is not changed
+  unconditionally.
+  This task ships the merge **behind the conservative gate task 328 keeps**: every
+  batch whose dates overlap still requires confirmation, so no confirmed-free document
+  reaches the merge and the additive path is never exposed without a gate. Narrowing
+  the gate to Level 3 is task 329 and is a separate release step.
+  `src/mkobi/workers/ingestion_batch_worker.py` is shared with tasks 328 and 329; this
+  task edits `store_prepared` after 328's detection call site and before 329's gate.
+  A matched-key batch is never refused here or anywhere else: after the confirmation of
+  task 329 it is loaded additively, so this task must not introduce a refusal path for an
+  overlapping key. This work is outside the current roadmap milestones.
+files:
+  - path: src/mkobi/data/storage/manager.py
+    targets:
+      - type: method
+        name: StorageManager.save_aggregates
+      - type: method
+        name: StorageManager._write_set_based
+      - type: method
+        name: StorageManager._bulk_upsert
+      - type: method
+        name: StorageManager.upsert_aggregate
+  - path: src/mkobi/models/ingestion_batch.py
+    targets:
+      - type: class
+        name: MeasureObservation
+      - type: class
+        name: PairObservation
+      - type: class
+        name: AggregateCoverage
+  - path: src/mkobi/workers/ingestion_batch_worker.py
+    targets:
+      - type: function
+        name: store_prepared
+      - type: function
+        name: publish_prepared
+  - path: tests/test_storage_manager.py
+  - path: tests/test_storage_set_based_write.py
+  - path: tests/dashboard_packages/test_batch_publication.py
+  - path: tests/dashboard_packages/test_batch_null_aggregates.py
+changes:
+  - >-
+    Add an explicit merge policy to the write path — `replace` (today's behaviour) and
+    `additive` — selected by the caller. The managed publication path selects
+    `additive`; the legacy upload path and every other caller keep `replace`. Document
+    the distinction on `_bulk_upsert` and do not change its shared behaviour
+    silently.
+  - >-
+    Measure components, existing E and incoming I: the observed count is the sum when
+    both sides state it and null when either is null; the stored value is null when the
+    merged count is 0, null when both values are null, and otherwise the sum of the
+    coalesced values. A stored or incoming row with a non-null value and an observed
+    count of 0, or a null value with a positive observed count, is refused as
+    malformed rather than guessed.
+  - >-
+    Pair components: `joint_observed` follows the same stated/unstated rule; `raw_sum`
+    and `standard_sum` are null when the merged joint count is null or 0, and otherwise
+    the sum of the coalesced values, preserving the invariant that the sums exist
+    exactly when the pair is jointly observed.
+  - >-
+    `eligible_facts` is summed when both sides state it and null when either is null.
+    `__mkobi_coverage` is omitted from the merged row when either side lacks it;
+    when both carry it, its fields are merged by the same rules.
+  - >-
+    Keep the conflict target `((dims)::text)`, the canonical `dims`, the chunked
+    statement shape and the in-transaction placement inside `publish_prepared`
+    unchanged. Do not widen the publication decision in this task: the date-based
+    confirmation retained by task 328 stays in force.
+  - >-
+    Measure and record merge wall-clock, publication wall-clock and dashboard lock hold
+    duration on the fixture, beside a replace-path control, so the cost of the merge is
+    known rather than assumed.
+acceptance_criteria:
+  - >-
+    Per-component unit tests exist and pass: measure summation; observed `0` versus
+    null; pair joint `0` versus positive; pair sums absent when jointly observed is 0;
+    `eligible_facts`; coverage present on one side only; a malformed row refused.
+  - >-
+    Two disjoint managed batches appended sequentially equal one full load for all 11
+    charts at the six scopes of task 322 within the documented tolerance, with exact
+    counts.
+  - >-
+    No non-additive value is stored in the managed contract: a test asserts the stored
+    metric keys are exactly the declared measure keys plus the coverage key, so no
+    finished share, average or standard deviation is persisted.
+  - >-
+    Legacy APPEND is unchanged: the existing `test_data_service.py` and
+    `test_data_worker.py` replace expectations pass without edit, and a test pins that
+    the legacy path still replaces while the managed path adds.
+  - >-
+    An overlapping batch still requires confirmation after this change: a test proves
+    that an additive publication cannot be reached for a batch whose dates overlap
+    without the confirmation step of task 328.
+  - >-
+    Merge cost is recorded: merge wall-clock, publication wall-clock and lock hold
+    duration on the fixture, beside the replace control, with the chunk size unchanged.
+acceptance_evidence:
+  - >-
+    Criterion 1: the unit test output naming each covered component case and the
+    refused malformed row.
+  - >-
+    Criterion 2: the sequential-append versus full-load comparison at the six scopes.
+  - >-
+    Criteria 3–4: the stored-key assertion and the unchanged legacy selections.
+  - >-
+    Criterion 5: the overlapping-batch confirmation test output.
+  - 'Criterion 6: the recorded timings and lock durations beside the replace control.'
+out_of_scope:
+  - >-
+    Any product-wide merge, any generic metric component, and any legacy migration —
+    task 321 owns that design. Narrowing the confirmation gate to Level 3, the typed
+    report contract and the UI — task 329. Idempotency and freshness proofs — tasks 330
+    and 331.
+  - >-
+    Reset and OVERWRITE replacement semantics — task 332 — which must stay replace.
+tests_to_run:
+  - '.\Makefile.ps1 test-select tests/test_storage_manager.py tests/test_storage_set_based_write.py tests/test_data_service.py tests/test_data_worker.py -q'
+  - '.\Makefile.ps1 test-select tests/dashboard_packages/test_batch_publication.py tests/dashboard_packages/test_batch_null_aggregates.py tests/dashboard_packages/test_theiss_grain_parity.py -q'

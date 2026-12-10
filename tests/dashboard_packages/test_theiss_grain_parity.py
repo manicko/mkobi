@@ -52,15 +52,17 @@ from uuid import uuid4
 
 import polars as pl
 import pytest
-from sqlalchemy import delete, select, text
+from sqlalchemy import delete, func, select, text
 
 from mkobi.dashboard_packages.models import DashboardPackageDefinition
 from mkobi.dashboard_packages.registry import load_dashboard_package
 from mkobi.dashboard_packages.theiss.preprocessing import prepare_source_v2
 from mkobi.data.processing.package_batch import _group, aggregate_record
+from mkobi.data.storage.manager import StorageManager
 from mkobi.db.models.aggregated_data import AggregatedData
 from mkobi.models.dashboard_package import DashboardPackageApplyRequest
 from mkobi.models.dashboard_query import QueryDateInterval, QueryOptionControl
+from mkobi.models.enums import AggregateMergePolicy
 from mkobi.services.dashboard_package_service import DashboardPackageService
 from mkobi.services.managed_dashboard_guard import ManagedDashboardGuard
 from tests.dashboard_packages import (
@@ -349,16 +351,23 @@ async def _materialise(
     """Store one arm's chart reductions; return the distinct-key count per chart.
 
     Uses the production managed reduction (``_group`` + ``aggregate_record``), so
-    the stored rows are exactly the rows a publication would write.
+    the stored rows are exactly the rows a publication would write. Charts that
+    share one stored graph (the collapsed G01-G04) are stored once, so the shared
+    row is not inserted once per declaring chart; the per-chart key count is still
+    recorded for every chart.
     """
     definition = result.binding.snapshot
     measures = tuple(measure.id for measure in definition.metrics.measures)
     counts: dict[str, int] = {}
     async with maker() as db:
+        written: set[str] = set()
         for chart in definition.charts:
             dimensions = tuple(chart.dimensions)
             grouped = _group(canonical.lazy(), dimensions, measures).collect()
             counts[chart.id] = grouped.height
+            if chart.stored_graph_key in written:
+                continue
+            written.add(chart.stored_graph_key)
             for row in grouped.iter_rows(named=True):
                 record = aggregate_record(row, dimensions, measures)
                 db.add(
@@ -579,6 +588,107 @@ async def test_grain_parity_per_scope(parity_environment, scope) -> None:
     """Every chart, option and coverage value agrees at each named scope."""
     expected, actual = await _responses(parity_environment, scope)
     _compare(expected, actual, scope)
+
+
+async def _store_additive(
+    maker: Any,
+    result: Any,
+    frame: pl.DataFrame,
+) -> None:
+    """Write one frame once per distinct stored graph through the additive path.
+
+    Uses the production managed reduction (``_group`` + ``aggregate_record``) and
+    the production additive write (``save_aggregates(merge=ADDITIVE)``), so a
+    second call onto the same dashboard merges into the stored rows exactly as a
+    managed publication would. Charts sharing one stored graph are written once.
+    """
+    definition = result.binding.snapshot
+    measures = tuple(measure.id for measure in definition.metrics.measures)
+    async with maker() as db:
+        manager = StorageManager(db)
+        seen: set[str] = set()
+        for chart in definition.charts:
+            if chart.stored_graph_key in seen:
+                continue
+            seen.add(chart.stored_graph_key)
+            dimensions = tuple(chart.dimensions)
+            grouped = _group(frame.lazy(), dimensions, measures).collect()
+            aggregates = []
+            for row in grouped.iter_rows(named=True):
+                record = aggregate_record(row, dimensions, measures)
+                aggregates.append({
+                    "graph_id": result.binding.runtime_ids.graphs[
+                        chart.stored_graph_key
+                    ],
+                    "dims": record.dims,
+                    "metrics": record.metrics,
+                })
+            await manager.save_aggregates(
+                result.dashboard_id,
+                aggregates,
+                clear_old=False,
+                merge=AggregateMergePolicy.ADDITIVE,
+            )
+        await db.commit()
+
+
+async def _row_counts_by_key(maker: Any, result: Any) -> dict[str, int]:
+    """Stored row count per stored-graph local key, independent of the dashboard."""
+    inverse = {
+        identity: key for key, identity in result.binding.runtime_ids.graphs.items()
+    }
+    async with maker() as db:
+        rows = await db.execute(
+            select(AggregatedData.graph_id, func.count())
+            .where(AggregatedData.dashboard_id == result.dashboard_id)
+            .group_by(AggregatedData.graph_id)
+        )
+    return {inverse[graph_id]: count for graph_id, count in rows}
+
+
+async def test_sequential_append_equals_full_load_at_every_scope(
+    package_env, monkeypatch
+) -> None:
+    """Two append batches add up to one full load for every chart and scope.
+
+    The fixture facts are split into two disjoint batches by row parity; because
+    a base key is fed by several facts, the two halves still share keys, so the
+    second write merges additively into the first. The stored union must equal a
+    single full load within the parity tolerance, with exact counts, at all six
+    scopes of task 322.
+    """
+    maker, actor, _ = package_env
+    definition = shipped_definition()
+    canonical = prepare_source_v2(pl.DataFrame(_fixture_rows()).lazy()).collect()
+    full = await _activate(maker, monkeypatch, actor, definition, "Append full load")
+    appended = await _activate(
+        maker, monkeypatch, actor, definition, "Append two batches"
+    )
+    await _store_additive(maker, full, canonical)
+    indexed = canonical.with_row_index("__row")
+    first = indexed.filter(pl.col("__row") % 2 == 0).drop("__row")
+    second = indexed.filter(pl.col("__row") % 2 == 1).drop("__row")
+    await _store_additive(maker, appended, first)
+    await _store_additive(maker, appended, second)
+
+    # The merged union holds exactly the full load's rows per stored graph.
+    assert await _row_counts_by_key(maker, appended) == await _row_counts_by_key(
+        maker, full
+    )
+
+    service = fx.build_service(
+        maker, actor, clock=fx.FrozenClock("Europe/Podgorica", date(2026, 1, 15))
+    )
+    for scope in SCOPES:
+        expected = (await service.query(full.dashboard_id, _request(scope))).model_dump(
+            mode="json"
+        )
+        actual = (
+            await service.query(appended.dashboard_id, _request(scope))
+        ).model_dump(mode="json")
+        expected.pop("generation")
+        actual.pop("generation")
+        _compare(expected, actual, scope)
 
 
 async def test_parity_is_non_vacuous_at_the_named_scopes(parity_environment) -> None:

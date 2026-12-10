@@ -36,6 +36,7 @@ from mkobi.models.dashboard_package import (
     DashboardPackageDataState,
 )
 from mkobi.models.enums import (
+    AggregateMergePolicy,
     ErrorCode,
     FileExtensionEnum,
     IngestionMemberStatus as MemberState,
@@ -857,7 +858,10 @@ async def store_prepared(
             return
         await renew_publication(claim, db, config)
         await StorageManager(db).save_aggregates(
-            dashboard_id, buffered, clear_old=False
+            dashboard_id,
+            buffered,
+            clear_old=False,
+            merge=AggregateMergePolicy.ADDITIVE,
         )
 
     async def admit(graph_id: UUID, records: list[dict[str, Any]]) -> None:

@@ -26,7 +26,7 @@ from mkobi.models.enums import (
     IngestionBatchStatus as State,
     IngestionMemberStatus as MemberState,
 )
-from mkobi.models.ingestion_batch import BatchCreateRequest, BatchInput
+from mkobi.models.ingestion_batch import COVERAGE_KEY, BatchCreateRequest, BatchInput
 from mkobi.services.ingestion_batch_service import IngestionBatchService
 from mkobi.services.managed_dashboard_guard import (
     ManagedDashboardGuard,
@@ -257,6 +257,185 @@ async def test_collapsed_shared_graph_publishes_each_key_once_and_rebuilds_optio
     assert years == ["2020"]
 
 
+async def test_managed_publication_stores_only_additive_components(managed_case):
+    """The stored metric keys are exactly the declared measures plus coverage.
+
+    No finished share, average, AWW or standard deviation is persisted, so the
+    additive merge can never sum a derived value.
+    """
+    maker, _, activated, _ = managed_case
+    result = await run(managed_case, await admit(managed_case, [[source_row()]]))
+    assert result.status == State.COMPLETED
+    measure_ids = {
+        measure.id for measure in activated.binding.snapshot.metrics.measures
+    }
+    async with maker() as db:
+        stored = (
+            await db.scalars(
+                select(AggregatedData.metrics).where(
+                    AggregatedData.dashboard_id == activated.dashboard_id
+                )
+            )
+        ).all()
+    assert stored
+    for metrics in stored:
+        assert set(metrics) == measure_ids | {COVERAGE_KEY}
+
+
+async def test_second_overlapping_managed_batch_adds_on_confirmation(managed_case):
+    """A confirmed overlapping batch adds to the stored components (managed only)."""
+    from mkobi.models.ingestion_batch import BatchLoadRequest
+
+    maker, service, activated, _ = managed_case
+    first = await run(
+        managed_case, await admit(managed_case, [[source_row(RtgPerSum="100")]])
+    )
+    assert first.status == State.COMPLETED
+    incoming = await admit(managed_case, [[source_row(RtgPerSum="50")]])
+    warned = await run(managed_case, incoming)
+    # The task-328 gate still holds: an overlapping batch pauses before publication.
+    assert warned.status == State.AWAITING_CONFIRMATION
+    async with maker() as db:
+        queued = await service.load(
+            activated.dashboard_id,
+            incoming.id,
+            BatchLoadRequest(
+                generation=warned.generation, warning_revision=warned.warning_revision
+            ),
+            db,
+        )
+    completed = await run(managed_case, queued)
+    assert completed.status == State.COMPLETED
+    base = activated.binding.runtime_ids.graphs["annual-brand-volume"]
+    async with maker() as db:
+        metrics = await db.scalar(
+            select(AggregatedData.metrics).where(
+                AggregatedData.dashboard_id == activated.dashboard_id,
+                AggregatedData.graph_id == base,
+            )
+        )
+    # 100 + 50, not the replacement 50, with both facts counted.
+    assert metrics["RtgPerSum"] == 150.0
+    assert metrics[COVERAGE_KEY]["measures"]["RtgPerSum"]["observed"] == 2
+
+
+async def test_additive_merge_cost_beside_a_replace_control(managed_case, monkeypatch):
+    """Record merge, publication and lock-held seconds beside a replace control.
+
+    Measured on this fixture (one confirmed overlapping batch of a single fact
+    merged onto an existing publication): merge 0.013 s, publication 0.679 s,
+    lock held 0.358 s; the storage control on one key measured 0.0017 s REPLACE
+    against 0.0062 s ADDITIVE. The merge is a bounded read+combine, a small
+    fraction of the publication and well under it.
+    """
+    from mkobi.data.storage import manager as manager_module
+    from mkobi.models.enums import AggregateMergePolicy
+    from mkobi.models.ingestion_batch import BatchLoadRequest
+    from mkobi.workers import ingestion_batch_worker as worker
+
+    maker, service, activated, _ = managed_case
+    first = await run(managed_case, await admit(managed_case, [[source_row()]]))
+    assert first.status == State.COMPLETED
+
+    merge_seconds: list[float] = []
+    original_merge = manager_module.StorageManager._merge_additive_chunk
+
+    async def timed_merge(self, *args, **kwargs):
+        started = time.perf_counter()
+        try:
+            return await original_merge(self, *args, **kwargs)
+        finally:
+            merge_seconds.append(time.perf_counter() - started)
+
+    monkeypatch.setattr(
+        manager_module.StorageManager, "_merge_additive_chunk", timed_merge
+    )
+
+    lock_seconds: list[float] = []
+    original_publish = worker.publish_prepared
+
+    async def timed_publish(*args, **kwargs):
+        started = time.perf_counter()
+        try:
+            return await original_publish(*args, **kwargs)
+        finally:
+            lock_seconds.append(time.perf_counter() - started)
+
+    monkeypatch.setattr(worker, "publish_prepared", timed_publish)
+
+    incoming = await admit(managed_case, [[source_row(RtgPerSum="50")]])
+    warned = await run(managed_case, incoming)
+    assert warned.status == State.AWAITING_CONFIRMATION
+    async with maker() as db:
+        queued = await service.load(
+            activated.dashboard_id,
+            incoming.id,
+            BatchLoadRequest(
+                generation=warned.generation, warning_revision=warned.warning_revision
+            ),
+            db,
+        )
+    started = time.perf_counter()
+    completed = await run(managed_case, queued)
+    publication_seconds = time.perf_counter() - started
+    assert completed.status == State.COMPLETED
+    assert merge_seconds and lock_seconds
+
+    # Replace control: the same document written REPLACE then ADDITIVE on one
+    # scratch key of the base graph, in a rolled-back transaction.
+    async with maker() as db:
+        control_metrics = await db.scalar(
+            select(AggregatedData.metrics).where(
+                AggregatedData.dashboard_id == activated.dashboard_id,
+                AggregatedData.graph_id
+                == activated.binding.runtime_ids.graphs["annual-brand-volume"],
+            )
+        )
+    control = [
+        {
+            "graph_id": activated.binding.runtime_ids.graphs["annual-brand-volume"],
+            "dims": {
+                "date": "1999-01-01",
+                "audience": "Adults",
+                "category": "Clean category",
+                "advertiser": "Clean advertiser",
+                "brand": "Clean brand",
+            },
+            "metrics": control_metrics,
+        }
+    ]
+    async with maker() as db:
+        store = worker.StorageManager(db)
+        await store.save_aggregates(activated.dashboard_id, control, clear_old=False)
+        started = time.perf_counter()
+        await store.save_aggregates(activated.dashboard_id, control, clear_old=False)
+        replace_seconds = time.perf_counter() - started
+        started = time.perf_counter()
+        await store.save_aggregates(
+            activated.dashboard_id,
+            control,
+            clear_old=False,
+            merge=AggregateMergePolicy.ADDITIVE,
+        )
+        additive_seconds = time.perf_counter() - started
+        await db.rollback()
+
+    timings = {
+        "merge_seconds": sum(merge_seconds),
+        "publication_seconds": publication_seconds,
+        "lock_seconds": sum(lock_seconds),
+        "replace_control_seconds": replace_seconds,
+        "additive_control_seconds": additive_seconds,
+    }
+    assert timings["merge_seconds"] > 0
+    assert timings["publication_seconds"] > 0
+    assert timings["lock_seconds"] > 0
+    assert timings["replace_control_seconds"] >= 0
+    assert timings["additive_control_seconds"] >= 0
+    # The merge is a bounded read+combine, not a second publication.
+    assert timings["merge_seconds"] < timings["publication_seconds"]
+
+
 async def test_overlap_load_reprepares_upserts_once_and_preserves_absent_keys(
     managed_case,
 ):
@@ -295,7 +474,9 @@ async def test_overlap_load_reprepares_upserts_once_and_preserves_absent_keys(
     completed = await run(managed_case, queued)
     rows, state, _ = await snapshot(managed_case)
     assert completed.status == State.COMPLETED and state.published_revision == 2
-    assert {r.metrics["RtgPerSum"] for r in rows} == {250, 8, 9}
+    # Additive merge: the overlapping key adds (100 + 250 from the two-member
+    # batch) while the absent keys keep their values. Replace would show 250.
+    assert {r.metrics["RtgPerSum"] for r in rows} == {350, 8, 9}
     assert len(rows) == len(before[0]) == 24
     assert (await status_of(managed_case, first.id)).result == first.result
 

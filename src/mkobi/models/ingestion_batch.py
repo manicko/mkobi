@@ -1,5 +1,6 @@
 """Closed public and internal contracts for durable managed ingestion."""
 
+from collections.abc import Mapping
 from datetime import date, datetime
 from typing import Any, Literal, Protocol
 from uuid import UUID
@@ -643,6 +644,166 @@ def coverage_of(metrics: dict[str, Any]) -> AggregateCoverage | None:
         return stored
     validated: AggregateCoverage = AggregateCoverage.model_validate(stored)
     return validated
+
+
+def _measure_keys(metrics: Mapping[str, Any]) -> set[str]:
+    """The declared measure names of one stored ``metrics`` document."""
+    return set(metrics) - {COVERAGE_KEY}
+
+
+def _stated_sum(first: int | None, second: int | None) -> int | None:
+    """Sum two stated counts; an unstated side withholds the sum entirely."""
+    if first is None or second is None:
+        return None
+    return first + second
+
+
+def _observed_of(coverage: AggregateCoverage | None, measure: str) -> int | None:
+    """The observed count of one measure, or ``None`` when the row is unstated."""
+    if coverage is None:
+        return None
+    observation = coverage.measures.get(measure)
+    return None if observation is None else observation.observed
+
+
+def _validate_measure_value(measure: str, value: Any, observed: int | None) -> None:
+    """Refuse a stored value that disagrees with its observation count.
+
+    A stored or incoming row states a value exactly when it observed the measure:
+    a non-null value with zero observations, or a null value with a positive
+    count, is malformed and refused rather than guessed. An unstated count
+    (``None``, a legacy row) withholds the comparison.
+    """
+    if observed is None:
+        return
+    if value is not None and observed == 0:
+        raise ValueError(
+            f"Stored measure {measure!r} carries a value with zero observations"
+        )
+    if value is None and observed > 0:
+        raise ValueError(
+            f"Stored measure {measure!r} carries observations but no value"
+        )
+
+
+def validate_additive_metrics(metrics: Mapping[str, Any]) -> None:
+    """Refuse one row whose stored values disagree with its coverage counts."""
+    coverage = coverage_of(dict(metrics))
+    for measure in _measure_keys(metrics):
+        _validate_measure_value(
+            measure, metrics.get(measure), _observed_of(coverage, measure)
+        )
+
+
+def merge_additive_metrics(
+    existing: Mapping[str, Any],
+    incoming: Mapping[str, Any],
+) -> dict[str, Any]:
+    """Additively merge one stored managed aggregate with an incoming row.
+
+    The managed contract stores only additive primitives, so the merged row is
+    exact: measure values and their observation counts, pair joint counts and
+    their jointly observed sums, ``eligible_facts`` and the reserved coverage
+    object all combine by addition under the stated/unstated rule (a null count
+    on either side withholds the merged count). A derived value (share, average,
+    AWW, summary mean) is never stored, so none is ever summed.
+
+    Both rows must carry the same measure names; a differing key set means the
+    rows are not the same managed contract and is refused. When either side lacks
+    the coverage object entirely, the merged row omits it so the reader keeps
+    legacy value-only arithmetic. A malformed value/observation pair is refused
+    (see :func:`_validate_measure_value`).
+    """
+    existing_keys = _measure_keys(existing)
+    incoming_keys = _measure_keys(incoming)
+    if existing_keys != incoming_keys:
+        raise ValueError(
+            "Additive merge requires identical measure key sets: "
+            f"{sorted(existing_keys)} != {sorted(incoming_keys)}"
+        )
+    validate_additive_metrics(existing)
+    validate_additive_metrics(incoming)
+    existing_coverage = coverage_of(dict(existing))
+    incoming_coverage = coverage_of(dict(incoming))
+    merged: dict[str, Any] = {}
+    observations: dict[str, int | None] = {}
+    for measure in sorted(existing_keys):
+        observed = _stated_sum(
+            _observed_of(existing_coverage, measure),
+            _observed_of(incoming_coverage, measure),
+        )
+        observations[measure] = observed
+        existing_value = existing.get(measure)
+        incoming_value = incoming.get(measure)
+        if existing_value is None and incoming_value is None:
+            merged[measure] = None
+        elif observed is not None and observed == 0:
+            merged[measure] = None
+        else:
+            merged[measure] = float(existing_value or 0.0) + float(
+                incoming_value or 0.0
+            )
+    if existing_coverage is None or incoming_coverage is None:
+        return merged
+    merged[COVERAGE_KEY] = _merge_coverage(
+        existing_coverage, incoming_coverage, observations
+    )
+    return merged
+
+
+def _merge_coverage(
+    existing: AggregateCoverage,
+    incoming: AggregateCoverage,
+    observations: Mapping[str, int | None],
+) -> dict[str, Any]:
+    """Combine two stated coverage objects by the additive stated/unstated rule."""
+    pairs = {
+        key: _merge_pair(key, existing, incoming)
+        for key in sorted(set(existing.pairs) | set(incoming.pairs))
+    }
+    merged = AggregateCoverage(
+        eligible_facts=_stated_sum(existing.eligible_facts, incoming.eligible_facts),
+        measures={
+            measure: MeasureObservation(observed=observed)
+            for measure, observed in observations.items()
+        },
+        pairs=pairs,
+    )
+    dumped: dict[str, Any] = merged.model_dump(mode="json")
+    return dumped
+
+
+def _merge_pair(
+    key: str,
+    existing: AggregateCoverage,
+    incoming: AggregateCoverage,
+) -> PairObservation:
+    """Combine one pair: sums exist exactly when the merged joint count is positive."""
+    existing_pair = existing.pairs.get(key)
+    incoming_pair = incoming.pairs.get(key)
+    joint = _stated_sum(
+        None if existing_pair is None else existing_pair.joint_observed,
+        None if incoming_pair is None else incoming_pair.joint_observed,
+    )
+    if not joint:
+        return PairObservation(joint_observed=joint, raw_sum=None, standard_sum=None)
+    raw_sum = float(
+        existing_pair.raw_sum if existing_pair and existing_pair.raw_sum else 0.0
+    ) + float(incoming_pair.raw_sum if incoming_pair and incoming_pair.raw_sum else 0.0)
+    standard_sum = float(
+        existing_pair.standard_sum
+        if existing_pair and existing_pair.standard_sum
+        else 0.0
+    ) + float(
+        incoming_pair.standard_sum
+        if incoming_pair and incoming_pair.standard_sum
+        else 0.0
+    )
+    return PairObservation(
+        joint_observed=joint,
+        raw_sum=raw_sum,
+        standard_sum=standard_sum,
+    )
 
 
 class PreparedGraphChunk(BatchContract):

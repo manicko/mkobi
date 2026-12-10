@@ -36,7 +36,9 @@ from mkobi.data.storage.manager import StorageManager, _canonical_dims_text
 from mkobi.db.models.aggregated_data import AggregatedData
 from mkobi.db.repositories.dashboard_repo import DashboardRepository
 from mkobi.db.repositories.graph_repo import GraphRepository
-from mkobi.models.enums import GraphType
+from mkobi.models.enums import AggregateMergePolicy, GraphType
+from mkobi.models.ingestion_batch import COVERAGE_KEY
+from tests.test_storage_manager import _managed_metrics
 
 # The derived per-statement row capacity:
 #
@@ -237,6 +239,179 @@ async def test_same_dims_written_twice_is_one_row(
     )
     assert len(rows) == 1
     assert rows[0].dims == {"region": "A"}
+
+
+# --- 2b. Additive vs replace merge policy (task 327) ----------------------
+#
+# The managed publication path selects ``ADDITIVE``; every generic/legacy caller
+# keeps ``REPLACE``. These pin both sides at the write surface so the policy is
+# never changed silently.
+
+
+@pytest.mark.asyncio
+async def test_additive_merge_sums_two_saves_into_one_row(
+    manager: StorageManager,
+    graph_pair: tuple[object, object],
+    async_db_session: AsyncSession,
+) -> None:
+    """ADDITIVE combines the managed components across two APPEND writes."""
+    dashboard, graph = graph_pair
+    first = _managed_metrics(
+        {"RtgPerSum": 5.0, "StandRtgPerSum": 2.0},
+        observed={"RtgPerSum": 1, "StandRtgPerSum": 1},
+        eligible=1,
+        joint=1,
+        raw_sum=5.0,
+        standard_sum=2.0,
+    )
+    second = _managed_metrics(
+        {"RtgPerSum": 7.0, "StandRtgPerSum": 3.0},
+        observed={"RtgPerSum": 2, "StandRtgPerSum": 2},
+        eligible=2,
+        joint=2,
+        raw_sum=7.0,
+        standard_sum=3.0,
+    )
+    for metrics in (first, second):
+        await manager.save_aggregates(
+            dashboard_id=dashboard.id,
+            aggregates=[
+                {"graph_id": graph.id, "dims": {"region": "A"}, "metrics": metrics}
+            ],
+            clear_old=False,
+            merge=AggregateMergePolicy.ADDITIVE,
+        )
+    rows = (
+        (
+            await async_db_session.execute(
+                select(AggregatedData).where(
+                    AggregatedData.dashboard_id == dashboard.id
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    assert len(rows) == 1
+    stored = rows[0].metrics
+    assert stored["RtgPerSum"] == 12.0
+    assert stored["StandRtgPerSum"] == 5.0
+    coverage = stored[COVERAGE_KEY]
+    assert coverage["eligible_facts"] == 3
+    assert coverage["measures"]["RtgPerSum"]["observed"] == 3
+    assert coverage["pairs"]["RtgPerSum__StandRtgPerSum"] == {
+        "joint_observed": 3,
+        "raw_sum": 12.0,
+        "standard_sum": 5.0,
+    }
+
+
+@pytest.mark.asyncio
+async def test_replace_merge_overwrites_two_saves(
+    manager: StorageManager,
+    graph_pair: tuple[object, object],
+    async_db_session: AsyncSession,
+) -> None:
+    """The default REPLACE keeps the legacy overwrite semantics unchanged."""
+    dashboard, graph = graph_pair
+    first = _managed_metrics(
+        {"RtgPerSum": 5.0, "StandRtgPerSum": 2.0},
+        observed={"RtgPerSum": 1, "StandRtgPerSum": 1},
+        eligible=1,
+        joint=0,
+    )
+    second = _managed_metrics(
+        {"RtgPerSum": 7.0, "StandRtgPerSum": 3.0},
+        observed={"RtgPerSum": 2, "StandRtgPerSum": 2},
+        eligible=2,
+        joint=0,
+    )
+    for metrics in (first, second):
+        await manager.save_aggregates(
+            dashboard_id=dashboard.id,
+            aggregates=[
+                {"graph_id": graph.id, "dims": {"region": "A"}, "metrics": metrics}
+            ],
+            clear_old=False,
+        )
+    rows = (
+        (
+            await async_db_session.execute(
+                select(AggregatedData).where(
+                    AggregatedData.dashboard_id == dashboard.id
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    assert len(rows) == 1
+    # REPLACE stored the second document whole; nothing was summed.
+    assert rows[0].metrics == second
+
+
+@pytest.mark.asyncio
+async def test_additive_merge_refuses_a_malformed_stored_row(
+    manager: StorageManager,
+    graph_pair: tuple[object, object],
+    async_db_session: AsyncSession,
+) -> None:
+    """A stored value that disagrees with its count is refused, not merged."""
+    dashboard, graph = graph_pair
+    malformed = _managed_metrics(
+        {"RtgPerSum": 5.0, "StandRtgPerSum": None},
+        observed={"RtgPerSum": 0, "StandRtgPerSum": 0},
+        eligible=1,
+        joint=0,
+    )
+    async_db_session.add(
+        AggregatedData(
+            dashboard_id=dashboard.id,
+            graph_id=graph.id,
+            dims={"region": "A"},
+            metrics=malformed,
+        )
+    )
+    await async_db_session.commit()
+    incoming = _managed_metrics(
+        {"RtgPerSum": 1.0, "StandRtgPerSum": 1.0},
+        observed={"RtgPerSum": 1, "StandRtgPerSum": 1},
+        eligible=1,
+        joint=0,
+    )
+    with pytest.raises(ValueError, match="zero observations"):
+        await manager.save_aggregates(
+            dashboard_id=dashboard.id,
+            aggregates=[
+                {"graph_id": graph.id, "dims": {"region": "A"}, "metrics": incoming}
+            ],
+            clear_old=False,
+            merge=AggregateMergePolicy.ADDITIVE,
+        )
+
+
+@pytest.mark.asyncio
+async def test_additive_merge_is_refused_on_overwrite(
+    manager: StorageManager,
+    graph_pair: tuple[object, object],
+) -> None:
+    """An OVERWRITE always replaces and cannot be additive."""
+    dashboard, graph = graph_pair
+    metrics = _managed_metrics(
+        {"RtgPerSum": 1.0, "StandRtgPerSum": 1.0},
+        observed={"RtgPerSum": 1, "StandRtgPerSum": 1},
+        eligible=1,
+        joint=0,
+    )
+    with pytest.raises(ValueError, match="OVERWRITE"):
+        await manager.save_aggregates(
+            dashboard_id=dashboard.id,
+            aggregates=[
+                {"graph_id": graph.id, "dims": {"region": "A"}, "metrics": metrics}
+            ],
+            clear_old=True,
+            merge=AggregateMergePolicy.ADDITIVE,
+        )
 
 
 # --- 3. Empty selection ---------------------------------------------------

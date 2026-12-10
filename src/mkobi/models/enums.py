@@ -58,6 +58,20 @@ class UploadMode(StrEnum):
     APPEND = "append"
 
 
+class AggregateMergePolicy(StrEnum):
+    """How an APPEND write combines an incoming row with a stored one.
+
+    ``REPLACE`` overwrites the stored ``metrics`` with the incoming document.
+    ``ADDITIVE`` combines the managed package's additive components (measure
+    sums, observation counts, pair sums, ``eligible_facts`` and coverage) and is
+    selected only by the managed publication path; generic/legacy APPEND keeps
+    ``REPLACE`` because it stores finished, non-additive metric values.
+    """
+
+    REPLACE = "replace"
+    ADDITIVE = "additive"
+
+
 class ProcessingStatus(StrEnum):
     """Data processing statuses."""
 

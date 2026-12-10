@@ -52,17 +52,23 @@ from sqlalchemy import (
     Text,
     and_,
     bindparam,
+    cast as sa_cast,
     column,
     delete,
     func,
     select,
     text,
+    true,
 )
 from sqlalchemy.dialects.postgresql import JSONB, UUID as PG_UUID, insert
 
 from mkobi.db.models.aggregated_data import AggregatedData
-from mkobi.models.enums import ErrorCode, UploadMode
-from mkobi.models.ingestion_batch import COVERAGE_KEY
+from mkobi.models.enums import AggregateMergePolicy, ErrorCode, UploadMode
+from mkobi.models.ingestion_batch import (
+    COVERAGE_KEY,
+    merge_additive_metrics,
+    validate_additive_metrics,
+)
 from mkobi.utils.dimension_identity import render_dimension_scalar
 from mkobi.utils.exceptions import AppException
 
@@ -362,6 +368,8 @@ class StorageManager:
         dashboard_id: UUID,
         aggregates: list[dict[str, Any]],
         clear_old: bool = False,
+        *,
+        merge: AggregateMergePolicy = AggregateMergePolicy.REPLACE,
     ) -> int:
         """Save aggregated data.
 
@@ -372,10 +380,20 @@ class StorageManager:
         When clear_old=False:
         - performs bulk upsert
 
+        ``merge`` selects how an incoming row combines with a stored row of the
+        same ``(graph_id, dims)`` key on the APPEND (upsert) path. ``REPLACE`` is
+        the default and today's behaviour for every generic and legacy caller:
+        the stored ``metrics`` is overwritten. ``ADDITIVE`` is selected only by
+        the managed package publication path, whose rows store additive
+        components that combine exactly by addition (see
+        :func:`mkobi.models.ingestion_batch.merge_additive_metrics`). An
+        OVERWRITE (``clear_old=True``) always replaces and cannot be additive.
+
         Args:
             dashboard_id: Dashboard ID.
             aggregates: Aggregated data.
             clear_old: Delete old data.
+            merge: How a conflicting row's ``metrics`` combine on the upsert path.
 
         Returns:
             int: Number of aggregate rows stored by this call, one row per
@@ -384,9 +402,11 @@ class StorageManager:
             ``aggregates`` list.
 
         Raises:
-            ValueError: Validation error.
+            ValueError: Validation error, or an additive merge on an OVERWRITE.
             SQLAlchemyError: Database error.
         """
+        if clear_old and merge is not AggregateMergePolicy.REPLACE:
+            raise ValueError("An OVERWRITE write always replaces; it cannot merge")
         # The empty-list check must not short-circuit a clear_old=True call
         # before its own delete. Returning early here while the caller's
         # separate clear_dashboard_values still ran produced a torn state: the
@@ -449,6 +469,7 @@ class StorageManager:
             dashboard_id=dashboard_id,
             aggregates=aggregates,
             table_model=AggregatedData,
+            merge=merge,
         )
 
         logger.info(
@@ -752,6 +773,8 @@ class StorageManager:
         dashboard_id: UUID,
         aggregates: list[dict[str, Any]],
         table_model: Any,
+        *,
+        merge: AggregateMergePolicy = AggregateMergePolicy.REPLACE,
     ) -> int:
         """Perform the APPEND write as one set-based upsert statement per chunk.
 
@@ -759,12 +782,17 @@ class StorageManager:
         ``ON CONFLICT ... DO UPDATE`` clause. The conflict target is the
         expression unique index ``uq_aggregated_data_dashboard_graph_dims`` on
         ``((dims)::text)``, named identically to every other write site.
+
+        ``merge`` is forwarded to :meth:`_write_set_based`. The default
+        ``REPLACE`` is today's behaviour and is never changed here silently;
+        ``ADDITIVE`` is chosen explicitly by the managed publication path.
         """
         return await self._write_set_based(
             dashboard_id=dashboard_id,
             aggregates=aggregates,
             table_model=table_model,
             on_conflict=True,
+            merge=merge,
         )
 
     async def _write_set_based(
@@ -774,6 +802,7 @@ class StorageManager:
         table_model: Any,
         *,
         on_conflict: bool,
+        merge: AggregateMergePolicy = AggregateMergePolicy.REPLACE,
     ) -> int:
         """Write rows in set-based chunks, optionally as an UPSERT.
 
@@ -786,6 +815,16 @@ class StorageManager:
         PostgreSQL serialises into the ``((dims)::text)`` index key are exactly
         the bytes stored -- the property the conflict target depends on.
 
+        ``merge`` selects how an incoming row combines with a stored row of the
+        same key. ``REPLACE`` overwrites ``metrics`` with the incoming document
+        and is today's behaviour for every generic/legacy caller. ``ADDITIVE``
+        is chosen only by the managed publication path: before the UPSERT, the
+        stored rows for this chunk's own keys are read once and each row's
+        additive components are combined, so the UPSERT writes the merged value.
+        The extra read is the merge cost, charged only to additive writes; the
+        conflict target, canonical ``dims`` and chunked statement shape are
+        unchanged. An additive merge is valid only on the UPSERT path.
+
         Args:
             dashboard_id: Dashboard owning every row in ``aggregates``.
             aggregates: Validated aggregate dicts (``graph_id``, ``dims``,
@@ -793,14 +832,19 @@ class StorageManager:
             table_model: The ORM model class for the target table.
             on_conflict: When True, append the UPSERT clause; when False, the
                 plain insert used by the OVERWRITE path.
+            merge: How a conflicting row's ``metrics`` combine.
 
         Returns:
             The number of rows written (one per input aggregate).
         """
+        if merge is AggregateMergePolicy.ADDITIVE and not on_conflict:
+            raise ValueError("Additive merge requires the UPSERT write path")
         total = 0
 
         for start in range(0, len(aggregates), self.ROWS_PER_STATEMENT):
             chunk = aggregates[start : start + self.ROWS_PER_STATEMENT]
+            if merge is AggregateMergePolicy.ADDITIVE:
+                chunk = await self._merge_additive_chunk(dashboard_id, chunk)
 
             # One bounded document per chunk. Graph ids are UUID strings and
             # dims are canonicalised here, so the value PostgreSQL indexes is
@@ -871,6 +915,90 @@ class StorageManager:
             total += len(chunk)
 
         return total
+
+    async def _merge_additive_chunk(
+        self,
+        dashboard_id: UUID,
+        chunk: list[dict[str, Any]],
+    ) -> list[dict[str, Any]]:
+        """Combine one chunk's incoming rows with their stored rows, once per key.
+
+        The stored ``metrics`` of the chunk's own ``(graph_id, dims)`` keys are
+        read in one statement per graph; each incoming row is validated, then
+        merged with its stored row when one exists. A brand-new key keeps its
+        incoming document unchanged. Duplicate keys inside the chunk are not
+        reduced here -- they still reach the UPSERT and are refused there.
+        """
+        for aggregate in chunk:
+            validate_additive_metrics(aggregate["metrics"])
+        existing = await self._existing_metrics_by_key(dashboard_id, chunk)
+        merged: list[dict[str, Any]] = []
+        for aggregate in chunk:
+            stored = existing.get(self._aggregate_key(aggregate))
+            metrics = (
+                aggregate["metrics"]
+                if stored is None
+                else merge_additive_metrics(stored, aggregate["metrics"])
+            )
+            merged.append({**aggregate, "metrics": metrics})
+        return merged
+
+    @staticmethod
+    def _aggregate_key(aggregate: dict[str, Any]) -> tuple[UUID, str]:
+        """The ``(graph_id, canonical dims)`` identity that pairs E and I."""
+        return (
+            aggregate["graph_id"],
+            json.dumps(_canonicalize_dims(aggregate["dims"]), sort_keys=True),
+        )
+
+    async def _existing_metrics_by_key(
+        self,
+        dashboard_id: UUID,
+        aggregates: list[dict[str, Any]],
+    ) -> dict[tuple[UUID, str], dict[str, Any]]:
+        """Read the stored ``metrics`` of the chunk's keys, one probe per key.
+
+        Each graph's keys are rendered to canonical ``(dims)::text`` by
+        PostgreSQL (``jsonb_array_elements_text``) and joined through a
+        ``LATERAL`` probe, so the planner nested-loops into the unique index
+        ``uq_aggregated_data_dashboard_graph_dims`` with the dashboard and graph
+        bound per statement. A single join that omitted the dashboard/graph from
+        the index prefix would scan the dashboard's whole relation.
+        """
+        existing: dict[tuple[UUID, str], dict[str, Any]] = {}
+        by_graph: dict[UUID, list[dict[str, Any]]] = {}
+        for aggregate in aggregates:
+            by_graph.setdefault(aggregate["graph_id"], []).append(aggregate)
+        for graph_id, group in by_graph.items():
+            dims_document = [_canonicalize_dims(item["dims"]) for item in group]
+            dims_param = bindparam("existing_dims", type_=JSONB)
+            key_rows = (
+                func
+                .jsonb_array_elements_text(dims_param)
+                .table_valued("dims_text")
+                .render_derived()
+            )
+            probe = (
+                select(AggregatedData.dims, AggregatedData.metrics)
+                .where(
+                    AggregatedData.dashboard_id == dashboard_id,
+                    AggregatedData.graph_id == graph_id,
+                    sa_cast(AggregatedData.dims, Text) == key_rows.c.dims_text,
+                )
+                .lateral("existing_row")
+            )
+            stmt = select(probe.c.dims, probe.c.metrics).select_from(
+                key_rows.join(probe, true())
+            )
+            rows = await self.db.execute(stmt, {"existing_dims": dims_document})
+            for dims, metrics in rows:
+                existing[
+                    (
+                        graph_id,
+                        json.dumps(_canonicalize_dims(dims), sort_keys=True),
+                    )
+                ] = metrics
+        return existing
 
     async def _validate_graphs_exist(
         self,

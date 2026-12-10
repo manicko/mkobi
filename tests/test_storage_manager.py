@@ -25,6 +25,13 @@ from mkobi.db.repositories.aggregated_data_repo import AggregatedDataRepository
 from mkobi.db.repositories.dashboard_repo import DashboardRepository
 from mkobi.db.repositories.graph_repo import GraphRepository
 from mkobi.models.enums import ErrorCode, GraphType
+from mkobi.models.ingestion_batch import (
+    COVERAGE_KEY,
+    AggregateCoverage,
+    MeasureObservation,
+    PairObservation,
+    merge_additive_metrics,
+)
 from mkobi.services.aggregation_service import AggregationService
 from mkobi.utils.dimension_identity import (
     INTEGER_EXACT_LIMIT,
@@ -36,6 +43,223 @@ from mkobi.utils.dimension_identity import (
 def manager(async_db_session: AsyncSession) -> StorageManager:
     """Create StorageManager instance."""
     return StorageManager(db=async_db_session)
+
+
+# --- Additive merge components (§2.1) ---------------------------------------
+#
+# The managed contract stores only additive primitives, so ``merge_additive_metrics``
+# is a pure function of two stored ``metrics`` documents. These unit cases pin each
+# component of §2.1 without a database; the write-path cases live beside the
+# set-based write tests.
+
+MEASURES = ("RtgPerSum", "StandRtgPerSum")
+PAIR_KEY = "RtgPerSum__StandRtgPerSum"
+
+
+def _managed_metrics(
+    values: dict[str, float | None],
+    *,
+    observed: dict[str, int | None],
+    eligible: int | None = 1,
+    joint: int | None = 0,
+    raw_sum: float | None = None,
+    standard_sum: float | None = None,
+) -> dict[str, object]:
+    """One managed ``metrics`` document built through the real coverage contract."""
+    coverage = AggregateCoverage(
+        eligible_facts=eligible,
+        measures={
+            name: MeasureObservation(observed=observed[name]) for name in MEASURES
+        },
+        pairs={
+            PAIR_KEY: PairObservation(
+                joint_observed=joint, raw_sum=raw_sum, standard_sum=standard_sum
+            )
+        },
+    )
+    return {**values, COVERAGE_KEY: coverage.model_dump(mode="json")}
+
+
+def test_merge_additive_measure_values_and_observations_sum() -> None:
+    """Measure values and their observation counts both add."""
+    existing = _managed_metrics(
+        {"RtgPerSum": 5.0, "StandRtgPerSum": 2.0},
+        observed={"RtgPerSum": 1, "StandRtgPerSum": 1},
+        eligible=2,
+        joint=1,
+        raw_sum=5.0,
+        standard_sum=2.0,
+    )
+    incoming = _managed_metrics(
+        {"RtgPerSum": 7.0, "StandRtgPerSum": 3.0},
+        observed={"RtgPerSum": 2, "StandRtgPerSum": 2},
+        eligible=3,
+        joint=2,
+        raw_sum=7.0,
+        standard_sum=3.0,
+    )
+    merged = merge_additive_metrics(existing, incoming)
+    assert merged["RtgPerSum"] == 12.0
+    assert merged["StandRtgPerSum"] == 5.0
+    assert merged[COVERAGE_KEY]["measures"]["RtgPerSum"]["observed"] == 3
+    assert merged[COVERAGE_KEY]["measures"]["StandRtgPerSum"]["observed"] == 3
+    assert merged[COVERAGE_KEY]["eligible_facts"] == 5
+    assert merged[COVERAGE_KEY]["pairs"][PAIR_KEY] == {
+        "joint_observed": 3,
+        "raw_sum": 12.0,
+        "standard_sum": 5.0,
+    }
+
+
+def test_merge_additive_observed_zero_is_real_and_null_is_unknown() -> None:
+    """An observed zero value survives; an unobserved (null) measure stays null."""
+    existing = _managed_metrics(
+        {"RtgPerSum": 0.0, "StandRtgPerSum": 0.0},
+        observed={"RtgPerSum": 1, "StandRtgPerSum": 1},
+        eligible=1,
+        joint=0,
+    )
+    incoming = _managed_metrics(
+        {"RtgPerSum": None, "StandRtgPerSum": None},
+        observed={"RtgPerSum": 0, "StandRtgPerSum": 0},
+        eligible=1,
+        joint=0,
+    )
+    merged = merge_additive_metrics(existing, incoming)
+    assert merged["RtgPerSum"] == 0.0
+    assert merged[COVERAGE_KEY]["measures"]["RtgPerSum"]["observed"] == 1
+    # Both sides unobserved: the value stays null and the count stays a real 0.
+    unobserved = merge_additive_metrics(incoming, incoming)
+    assert unobserved["RtgPerSum"] is None
+    assert unobserved[COVERAGE_KEY]["measures"]["RtgPerSum"]["observed"] == 0
+
+
+def test_merge_additive_pair_joint_zero_withholds_sums_and_positive_sums_add() -> None:
+    """Pair sums exist exactly when the merged joint count is positive."""
+    zero_a = _managed_metrics(
+        {"RtgPerSum": 5.0, "StandRtgPerSum": 2.0},
+        observed={"RtgPerSum": 1, "StandRtgPerSum": 1},
+        eligible=1,
+        joint=0,
+    )
+    zero_b = _managed_metrics(
+        {"RtgPerSum": 4.0, "StandRtgPerSum": 1.0},
+        observed={"RtgPerSum": 1, "StandRtgPerSum": 1},
+        eligible=1,
+        joint=0,
+    )
+    merged_zero = merge_additive_metrics(zero_a, zero_b)
+    assert merged_zero[COVERAGE_KEY]["pairs"][PAIR_KEY] == {
+        "joint_observed": 0,
+        "raw_sum": None,
+        "standard_sum": None,
+    }
+    positive_a = _managed_metrics(
+        {"RtgPerSum": 4.0, "StandRtgPerSum": 2.0},
+        observed={"RtgPerSum": 2, "StandRtgPerSum": 2},
+        eligible=2,
+        joint=2,
+        raw_sum=4.0,
+        standard_sum=2.0,
+    )
+    positive_b = _managed_metrics(
+        {"RtgPerSum": 1.0, "StandRtgPerSum": 1.0},
+        observed={"RtgPerSum": 1, "StandRtgPerSum": 1},
+        eligible=1,
+        joint=1,
+        raw_sum=1.0,
+        standard_sum=1.0,
+    )
+    merged_positive = merge_additive_metrics(positive_a, positive_b)
+    assert merged_positive[COVERAGE_KEY]["pairs"][PAIR_KEY] == {
+        "joint_observed": 3,
+        "raw_sum": 5.0,
+        "standard_sum": 3.0,
+    }
+
+
+def test_merge_additive_eligible_facts_is_stated_or_null() -> None:
+    """``eligible_facts`` sums when both sides state it and is null otherwise."""
+    stated = _managed_metrics(
+        {"RtgPerSum": 1.0, "StandRtgPerSum": 1.0},
+        observed={"RtgPerSum": 1, "StandRtgPerSum": 1},
+        eligible=10,
+        joint=0,
+    )
+    other = _managed_metrics(
+        {"RtgPerSum": 1.0, "StandRtgPerSum": 1.0},
+        observed={"RtgPerSum": 1, "StandRtgPerSum": 1},
+        eligible=5,
+        joint=0,
+    )
+    assert merge_additive_metrics(stated, other)[COVERAGE_KEY]["eligible_facts"] == 15
+    unstated = _managed_metrics(
+        {"RtgPerSum": 1.0, "StandRtgPerSum": 1.0},
+        observed={"RtgPerSum": 1, "StandRtgPerSum": 1},
+        eligible=None,
+        joint=0,
+    )
+    merged = merge_additive_metrics(stated, unstated)
+    assert merged[COVERAGE_KEY]["eligible_facts"] is None
+    assert merged[COVERAGE_KEY]["measures"]["RtgPerSum"]["observed"] == 2
+
+
+def test_merge_additive_omits_coverage_when_one_side_is_legacy() -> None:
+    """A row lacking the coverage object withholds coverage from the merge."""
+    legacy = {"RtgPerSum": 5.0, "StandRtgPerSum": 2.0}
+    managed = _managed_metrics(
+        {"RtgPerSum": 7.0, "StandRtgPerSum": 3.0},
+        observed={"RtgPerSum": 2, "StandRtgPerSum": 2},
+        eligible=2,
+        joint=1,
+        raw_sum=7.0,
+        standard_sum=3.0,
+    )
+    merged = merge_additive_metrics(legacy, managed)
+    assert COVERAGE_KEY not in merged
+    assert merged == {"RtgPerSum": 12.0, "StandRtgPerSum": 5.0}
+    reversed_merged = merge_additive_metrics(managed, legacy)
+    assert COVERAGE_KEY not in reversed_merged
+    assert reversed_merged == {"RtgPerSum": 12.0, "StandRtgPerSum": 5.0}
+
+
+def test_merge_additive_refuses_a_malformed_value_observation_pair() -> None:
+    """A value with zero observations, or observations with no value, is refused."""
+    valid = _managed_metrics(
+        {"RtgPerSum": 1.0, "StandRtgPerSum": 1.0},
+        observed={"RtgPerSum": 1, "StandRtgPerSum": 1},
+        eligible=1,
+        joint=0,
+    )
+    value_with_zero = _managed_metrics(
+        {"RtgPerSum": 5.0, "StandRtgPerSum": None},
+        observed={"RtgPerSum": 0, "StandRtgPerSum": 0},
+        eligible=1,
+        joint=0,
+    )
+    with pytest.raises(ValueError, match="zero observations"):
+        merge_additive_metrics(value_with_zero, valid)
+    observations_without_value = _managed_metrics(
+        {"RtgPerSum": None, "StandRtgPerSum": 1.0},
+        observed={"RtgPerSum": 1, "StandRtgPerSum": 1},
+        eligible=1,
+        joint=0,
+    )
+    with pytest.raises(ValueError, match="observations but no value"):
+        merge_additive_metrics(observations_without_value, valid)
+
+
+def test_merge_additive_refuses_a_measure_key_mismatch() -> None:
+    """Two rows of different measure shape are not the same managed contract."""
+    two = _managed_metrics(
+        {"RtgPerSum": 1.0, "StandRtgPerSum": 1.0},
+        observed={"RtgPerSum": 1, "StandRtgPerSum": 1},
+        eligible=1,
+        joint=0,
+    )
+    one = {"RtgPerSum": 1.0}
+    with pytest.raises(ValueError, match="identical measure key sets"):
+        merge_additive_metrics(two, one)
 
 
 @pytest.mark.asyncio
