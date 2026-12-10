@@ -122,12 +122,17 @@ g1_addendum:
       date-range `Coverage:` line remain.
     refusal: >-
       Verify the uniform payload on every `output_limit` branch and the status guard that suppresses the
-      coverage statement, then verify the approved sentence verbatim
-      ("This chart requires {actual_series_count} series, exceeding the limit of {series_limit}. Narrow
-      the filters and try again.") with both numbers read from the typed payload, the `Output limit` chip
-      retained, the exact count shown only when known, and a refused result visibly distinct from a
-      partially displayed one. The sentence must never stand for missing source values, incomplete
-      coverage or an ordinary NULL.
+      coverage statement, then verify the final superseding sentence verbatim ("This chart requires
+      {true_row_count} data points, exceeding the limit of {series_limit}. Narrow the filters and try
+      again."). Both numbers come from the typed payload: `{true_row_count}` is the exact grouped-row count
+      the refusal already reports, and `{series_limit}` is the effective limit the payload now carries as
+      `ChartResult.output_limit`, populated from the budget the service already computed. Confirm the
+      `Output limit` chip is retained, that no additional query, DISTINCT aggregation or count-only payload
+      field was added for the message, that grouped rows are not described as series, that a missing or
+      null `true_row_count` omits the number instead of inventing one, and that a refused result is visibly
+      distinct from a partially displayed one. The sentence must never stand for missing source values,
+      incomplete coverage or an ordinary NULL, and no query behaviour, capacity limit or completeness
+      semantics may move with it.
 
   gates:
     export_tests_added: >-
@@ -136,6 +141,9 @@ g1_addendum:
     dp_11_b_gate_retained: >-
       `UnmanagedDashboardView.test.tsx` remains the retained `DP-11-B` evidence and is not removed by
       this amendment.
+
+  verification_steps_added:
+    - "Refused-message check: take an `output_limit` chart and confirm the rendered message contains the payload's exact `true_row_count` and the payload's effective limit (`ChartResult.output_limit`), formatted from those values and not from a literal; then take a source-null chart and a complete chart and confirm neither produces the message, the chip or any data-point count. Cross-check that no new query, DISTINCT aggregation or count-only payload field was introduced for the message, and that the cap's documented meaning is grouped output rows, not distinct series."
 
   oracle_corrections:
     completeness_definition: >-

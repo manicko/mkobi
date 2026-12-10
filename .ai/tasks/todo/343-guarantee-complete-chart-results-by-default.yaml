@@ -39,14 +39,13 @@ files:
         name: "_profile_scatter_chart"
       - type: function
         name: "_scatter_chart"
-  # G1/2026-12-10: the refusal sentence needs the effective limit in the typed payload; neither
-  # `ChartResult` nor `DashboardPackageQueryResponse` carries one today (F-3, OI-1 wording).
+  # G1/2026-12-10: the refusal sentence needs the effective limit in the typed payload, and no field
+  # carries it. The maintainer's final ruling puts it on `ChartResult` as `output_limit`, populated from
+  # the budget the service already computed (`_finalize`), with no new count and no behaviour change.
   - path: src/mkobi/models/dashboard_query.py
     targets:
       - type: class
         name: "ChartResult"
-      - type: class
-        name: "DashboardPackageQueryResponse"
   - path: src/mkobi/db/repositories/dashboard_query_repo.py
     targets:
       - type: module
@@ -84,13 +83,12 @@ files:
   # G1/2026-12-10: `managedDashboardPdfPlan.ts` is deliberately NOT a target. The printed
   # `Покрытие <title>:` line is derived from the frozen snapshot `note`, so a snapshot that carries no note
   # for a source-null gap produces no line without editing that module. Do not edit it.
-  # G1/2026-12-10: hand-mirrored wire contract; the new limit field must land here with the model.
+  # G1/2026-12-10: hand-mirrored wire contract; the new `ChartResult.output_limit` field must land here
+  # with the model (the response-level fields are unchanged by this ruling).
   - path: frontend/src/shared/types/managedDashboard.types.ts
     targets:
       - type: interface
         name: "ChartResult"
-      - type: interface
-        name: "DashboardPackageQueryResponse"
   - path: docs/02-dashboards/dashboards-managed-query-api.md
     targets:
       - type: document
@@ -105,7 +103,7 @@ acceptance_criteria:
   - "The dashboard UI and applicable visible export notes omit the generic Partial coverage label. System-imposed omissions have an explicit bounded outcome using the existing typed limit/refusal semantics where suitable. At and beyond the supported limit, verify the chosen paging, aggregation or refusal behavior and the stated impact on totals and usability. Preserve compatible diagnostics and defined API error behavior."
   - "Run the reproducible representative real and at-least-10× stress scenarios against the chosen workload, with truthful results and measured query/render performance inside the pre-registered envelope. Verify a known measured boundary on both sides, and document the global rule, benchmark shape, compatibility, measured limit and behavior in the dashboard API and frontend guidance."
   - "G1/2026-12-10 — result completeness is independent of source coverage and is never claimed for a refused, truncated or capacity-limited result. Removing the label changes no chart value, and the missing-vs-explicit-zero distinction and the `No observations` state survive it."
-  - "G1/2026-12-10 — a refused managed chart states the approved sentence only when a real technical limit is exceeded, taking both the series count and the effective limit from the typed payload; it never represents missing source values, incomplete measure coverage or an ordinary NULL."
+  - "G1/2026-12-10 — a refused managed chart states the approved sentence only when a real technical limit is exceeded, taking the exact grouped-row count and the effective limit from the typed payload; it never represents missing source values, incomplete measure coverage or an ordinary NULL."
   - "G1/2026-12-10 — the over-limit outcome and the completeness contract are verified at 1x, 3x and 10x; the full-dashboard 10x capacity acceptance belongs to task 364 and is not claimed here. This task records the measured refusal and the measured envelope instead."
 
 acceptance_evidence:
@@ -256,41 +254,56 @@ g1_addendum:
     - "Keep `managedExportCoverage.test.ts:275-295` unchanged: a legacy artifact whose frozen note is `Partial coverage` must stay readable."
     - "Keep `UnmanagedDashboardView.test.tsx` unchanged as the retained `DP-11-B` gate (`Showing N of M`)."
     - "The ordinary branch has no pre-registered latency envelope (V-13), so AC3's performance clause is satisfiable for it only as correctness plus recorded latency. Do not invent an ordinary envelope here; record the measured ordinary latency and judge that branch on row completeness and counter accuracy."
+    - "Assert that the refused card's message contains the payload's exact `true_row_count` and the effective limit taken from the payload, with neither value hardcoded or formatted from a literal, and assert that no such message is produced for a source-null gap: the sentence appears only for a real technical limit, so a source-null chart renders neither the chip nor the sentence and emits no data-point count."
 
   refusal_sentence_requires_typed_limit:
     wording_verbatim: >-
-      "This chart requires {actual_series_count} series, exceeding the limit of {series_limit}. Narrow
+      "This chart requires {true_row_count} data points, exceeding the limit of {series_limit}. Narrow
       the filters and try again."
+    supersession: >-
+      The maintainer's final ruling of 2026-12-10 supersedes the previously approved sentence ("This
+      chart requires {actual_series_count} series, exceeding the limit of {series_limit}. Narrow the
+      filters and try again."). The earlier text assumed an exact count of distinct chart series; that
+      quantity is neither available nor to be produced. Grouped rows are what the cap actually limits,
+      and they are not series.
     constraints:
       - "Keep the existing `Output limit` chip."
-      - "Take the counts and the limit from the typed payload; never hardcode the limit in the frontend, and never put the numeric limit in prose — it is `data.max_rows_per_graph`, and a cap move is a policy event."
-      - "Format the limit with the same number formatter the card already uses, not a literal with a non-breaking space."
-      - "Show the exact series count only when it is known, and never fabricate one."
+      - "Use the exact grouped-row count from the existing typed refusal payload (`true_row_count`). Do not describe grouped rows as series in the message, the documentation or a code comment."
+      - "Introduce no additional query, no DISTINCT aggregation and no payload field solely for this message."
+      - "Use the effective limit from the payload; never hardcode it in the frontend and never put a numeric limit in prose."
+      - "Keep existing API field names for compatibility, including the `{series_limit}` template token, even though the name is historical and misnames what it bounds; bind that token to the payload's effective limit and keep the misnomer out of the rendered sentence."
+      - "Format both numbers with the same number formatter the card already uses, not literals with a non-breaking space."
       - "Distinguish a refused result from a partially displayed result."
       - "Use consistent terminology across managed V1 and V2."
       - "Preserve the existing Russian PDF prefix (`Покрытие …`) and the other Russian PDF context lines; the sentence itself is English, matching the managed UI's existing vocabulary, and introduces no new localization infrastructure."
-      - "Change no existing limit or query behaviour as part of the wording."
-    verified_state: >-
-      Verified in this tree: neither `ChartResult` nor `DashboardPackageQueryResponse` carries the
-      effective limit. `ChartResult` carries `true_row_count` and `returned_row_count` only, and
-      `DashboardPackageQueryResponse` carries `total_returned_rows` and `output_limit_reached`. The
-      frontend mirror `managedDashboard.types.ts` mirrors exactly those fields. So the sentence's
-      `{series_limit}` has no source today and a new typed field is required.
-    consequence: >-
-      `src/mkobi/models/dashboard_query.py` (`ChartResult`, `DashboardPackageQueryResponse`) and
-      `frontend/src/shared/types/managedDashboard.types.ts` are added to `files`. The two generated
-      artifacts move with the model and are regenerated, never hand-edited:
-      `.ai/context/openapi.json` (`export_openapi.py` in the pinned `test-app` image) and
-      `frontend/src/shared/api/generated/api.ts` (`npm --prefix frontend run generate`).
-      `config-check --contracts` is the gate that proves the OpenAPI→TypeScript agreement; it checks the
-      OpenAPI artifact against the live app and the generated module against the artifact, while
-      `managedDashboard.types.ts` stays a hand-mirrored closed contract that must be kept in step and is
-      typechecked by `npm --prefix frontend run build`.
+      - "Change no query behaviour, capacity limit or completeness semantics as part of the wording. Document that the current limit applies to grouped output rows, not distinct chart series."
+    effective_limit_resolution: >-
+      The sentence needs the effective cap, and no payload field carries it. That is a real gap, and it
+      is resolved here rather than assumed. Verified in this tree: `ChartResult` carries only
+      `true_row_count` and `returned_row_count`; `DashboardPackageQueryResponse` carries only
+      `total_returned_rows` and `output_limit_reached`; the hand-mirrored
+      `frontend/src/shared/types/managedDashboard.types.ts` matches both. The service already computes the
+      applied budget at every refusal site (`budget = min(self.max_rows_per_graph, remaining_budget)`, and
+      `_finalize` compares `true_count` against it), so exposing that value is neither a new query nor a
+      new count nor a behaviour change — it is the effective limit made readable in the typed refusal
+      payload. Record it as `output_limit` on `ChartResult`, populated from the budget the service has
+      already computed. The name stays aligned with the payload's existing `output_limit_reached`: the
+      wire name is new, the value is not. The historical `series` misnomer is prose-only and must not leak
+      into the message.
+    contract_consequence: >-
+      The new `ChartResult.output_limit` field moves the two generated artifacts with the model, and they
+      are regenerated, never hand-edited: `.ai/context/openapi.json` (`export_openapi.py` in the pinned
+      `test-app` image) and `frontend/src/shared/api/generated/api.ts` (`npm --prefix frontend run
+      generate`). `config-check --contracts` is the gate that proves the OpenAPI→TypeScript agreement; it
+      checks the OpenAPI artifact against the live app and the generated module against the artifact,
+      while `managedDashboard.types.ts` stays a hand-mirrored closed contract that must be kept in step and
+      is typechecked by `npm --prefix frontend run build`.
     count_semantics: >-
-      `{actual_series_count}` must be an exact count taken from the payload. `true_row_count` is exact
-      but counts display rows (period × group), which equals the series count only for single-bucket
-      charts; the sentence must not present a row count as a series count. If the payload cannot supply
-      the exact series count, that is a decision for the owner, not a number to invent.
+      `{true_row_count}` is the exact grouped-row count the refusal already reports, taken from the
+      payload as it stands. If `true_row_count` is absent or null, the message must omit the number rather
+      than invent one: no reconstruction, no estimate, no fallback count and no new aggregation to supply
+      it. No owner decision is outstanding on the quantity — the limit bounds grouped output rows, and the
+      message says so.
 
   sentence_scope_boundary:
     owner_rule: >-
@@ -337,10 +350,11 @@ g1_addendum:
     required_register_content: >-
       When the row is written it must narrow `DP-11-B` (and `DP-13-C`) by name rather than claiming not to
       affect them: both are active and neither is scoped to the ordinary path in its own text, and this
-      register's convention is explicit supersession. It must name the relationship explicitly, derive the
-      cap from `data.max_rows_per_graph` instead of hardcoding a numeric limit in prose, and state what
-      happens to the `missing_dimension_facts` clause, which is a system-imposed omission the owner was not
-      asked about.
+      register's convention is explicit supersession. It must state that the limit applies to grouped
+      output rows and must not call them series, name the relationship to `DP-11-B` and `DP-13-C`
+      explicitly, derive the cap from `data.max_rows_per_graph` instead of hardcoding a numeric limit in
+      prose, and state what happens to the `missing_dimension_facts` clause, which is a system-imposed
+      omission the owner was not asked about.
 
 # ─────────────────────────────────────────────────────────────────────────────
 # feat/react owner-decision union — carried during the rebase onto feat/react@d4ea8b2f
