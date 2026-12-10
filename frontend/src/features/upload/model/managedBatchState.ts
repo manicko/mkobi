@@ -534,7 +534,7 @@ export interface BatchOverlapView {
   readonly detected: boolean
   /** The producer requires an explicit confirmation before publishing. */
   readonly confirmationRequired: boolean
-  /** A Load is still owed: confirmation is required and not locally dismissed. */
+  /** A Load is still owed: the producer requires confirmation. */
   readonly loadOwed: boolean
   /** The producer's warning tuple, exactly as returned; `null` when none. */
   readonly warning: { readonly generation: number; readonly warningRevision: number } | null
@@ -549,18 +549,14 @@ export interface BatchOverlapView {
     readonly warningRevision: number
     readonly reportDigest: string
   } | null
-  /** The user dismissed this exact report locally; no request was sent. */
-  readonly dismissed: boolean
   /** The lane's own Load attempt is unresolved: no second Load may be sent. */
   readonly uncertain: boolean
 }
 
-/** The server report one status carries, before the local dismissal is applied. */
+/** The server report one status carries. */
 export interface BatchOverlapInput {
   /** The status the producer returned, or `null` when none is published. */
   batch: BatchStatus | null
-  /** Digests the user dismissed locally in this session; never persisted. */
-  dismissedDigests?: ReadonlySet<string>
   /** The lane's own Load attempt is unresolved. */
   uncertain?: boolean
 }
@@ -569,10 +565,9 @@ export interface BatchOverlapInput {
  * Build the overlap view of one reported status.
  *
  * The SERVER report is the authority: the level, counts, dates, digest and
- * `confirmation_required` all come from `batch.overlap`. The only client input
- * is the set of digests the user dismissed locally, which can hide a warning
- * for this session but can never make the server owe less. A confirmation is
- * owed only while the batch is stopped in `AWAITING_CONFIRMATION`.
+ * `confirmation_required` all come from `batch.overlap`. The only client inputs
+ * are the lane's own unresolved-Load flag. A confirmation is owed only while the
+ * batch is stopped in `AWAITING_CONFIRMATION`.
  */
 export function resolveOverlapReport(input: BatchOverlapInput): BatchOverlapView | null {
   const { batch } = input
@@ -587,8 +582,7 @@ export function resolveOverlapReport(input: BatchOverlapInput): BatchOverlapView
     report.confirmation_required === true &&
     level === 'key_overlap'
   const digest = report.digest
-  const dismissed = input.dismissedDigests?.has(digest) === true
-  const loadOwed = confirmationRequired && !dismissed
+  const loadOwed = confirmationRequired
   const warning = confirmationRequired && batch.warning_revision !== null
     ? Object.freeze({ generation: batch.generation, warningRevision: batch.warning_revision })
     : null
@@ -624,7 +618,6 @@ export function resolveOverlapReport(input: BatchOverlapInput): BatchOverlapView
         reportDigest: digest,
       })
       : null,
-    dismissed,
     uncertain: input.uncertain === true && loadOwed,
   })
 }
@@ -777,8 +770,8 @@ export interface BatchNotice {
 
 const NOTICE_TEXT: Readonly<Record<BatchNoticeKind, [BatchNoticeSeverity, string]>> = Object.freeze({
   zero_eligible: ['warning', 'No source rows were eligible, so the dashboard data was left unchanged.'],
-  overlap_notice: ['info', 'The incoming dates overlap data that is already published; the values will be added.'],
-  overlap_warning: ['warning', 'Some incoming rows match data that is already published; Append anyway adds the values. Use Reset + Load for replacement.'],
+  overlap_notice: ['info', 'The incoming dates overlap data that is already published; the values are added to the existing dates rather than replacing them.'],
+  overlap_warning: ['warning', 'Some incoming rows match data that is already published; Append anyway adds the whole batch to it and may double-count. Cancel stops this upload before publication and writes none of its rows.'],
   cleanup_failed: ['warning', 'Temporary batch files could not be removed yet; cleanup retries automatically.'],
   delivery_unverified: ['warning', 'The background job could not be verified yet.'],
   blank_cells: ['warning', 'The file has blank cells in numeric fields; the import continued.'],
@@ -1373,8 +1366,8 @@ export function resolveBatchView(input: BatchViewInput): BatchViewResult {
     if (input.overlap.level === 'date_overlap') {
       // Level 2: an informational notice; the batch proceeds without a decision.
       notices.push(notice('overlap_notice'))
-    } else if (input.overlap.confirmationRequired && !input.overlap.dismissed) {
-      // Level 3: a warning until the user appends anyway or dismisses it locally.
+    } else if (input.overlap.confirmationRequired) {
+      // Level 3: a warning until the user appends anyway or cancels the batch.
       notices.push(notice('overlap_warning'))
     }
   }

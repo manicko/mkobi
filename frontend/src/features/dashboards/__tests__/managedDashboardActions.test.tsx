@@ -151,7 +151,6 @@ function createControllerDouble() {
     () => Promise.resolve({ ok: false as const, reason: 'disposed' as const }))
   const cancel = vi.fn<() => Promise<ManagedBatchCommandResult>>(() => Promise.resolve(NOT_FOUND))
   const loadObservedWarning = vi.fn<() => Promise<ManagedBatchCommandResult>>(() => Promise.resolve(NOT_FOUND))
-  const dismissOverlapWarning = vi.fn<(sessionRevision: number) => void>()
   const controller: ManagedBatchController = {
     observeKnownBatch: vi.fn(() => Promise.resolve(NOT_FOUND)),
     setVisible,
@@ -162,7 +161,6 @@ function createControllerDouble() {
     uncertainReadsRemaining: vi.fn(() => 0),
     loadObservedWarning,
     cancel,
-    dismissOverlapWarning,
     clearData,
     statusKey: vi.fn(() => null),
     applyCapability: vi.fn(),

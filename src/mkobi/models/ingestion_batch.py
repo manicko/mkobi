@@ -849,7 +849,16 @@ class BatchLoadRequest(BatchContract):
 
 
 class GraphOverlap(BatchContract):
-    """One segment graph's contribution to an APPEND overlap report."""
+    """One segment graph's contribution to an APPEND overlap report.
+
+    ``matching`` is the aggregate-key intersection that decides a Level 3
+    warning. ``identical`` is a diagnostic only: it counts incoming rows whose
+    whole ``metrics`` document -- including ``__mkobi_coverage`` -- is exactly
+    equal to the stored row. It is never a decision input, never a proof of
+    duplication, and never enters the confirmation digest. The probe covers the
+    most detailed grain the package declares (``chart.segment_field is not
+    None``), not every graph by name.
+    """
 
     graph_id: UUID
     chart_id: str
@@ -873,10 +882,17 @@ class AggregateOverlapRows(BatchContract):
 class OverlapReport(BatchContract):
     """The typed APPEND overlap report the publication transaction persists.
 
-    ``confirmation_required`` is true only for ``KEY_OVERLAP``: the batch waits
-    for an explicit ``Append anyway``. ``digest`` identifies the exact report a
-    confirmation answers, so a stale or missing digest is refused with the
-    current report rather than confirming a decision the user did not see.
+    The level is decided by aggregated keys: ``confirmation_required`` is true
+    only for ``KEY_OVERLAP``, where the batch waits for an explicit
+    ``Append anyway``. ``date_overlap`` publishes with an informational notice
+    and no decision; ``none`` is silent. ``identical`` and the per-graph counts
+    are diagnostics only and never decide a level.
+
+    ``digest`` identifies the warning the user decided on, computed from the
+    decision-relevant content (see :func:`overlap_report_digest`). ``confirm_load``
+    verifies the echoed digest once against the persisted report; the same value
+    is compared at publication, so a decision content change re-requests the
+    confirmation while a drifting exact-equality count does not.
     """
 
     level: OverlapLevel
@@ -889,14 +905,30 @@ class OverlapReport(BatchContract):
 
 
 def overlap_report_digest(report: Mapping[str, Any]) -> str:
-    """A stable digest of one persisted overlap report.
+    """Digest the decision-relevant content of one overlap report.
 
-    The digest is a pure function of the report the server stored, excluding any
-    ``digest`` member, so a client can echo the digest it read and the server can
-    recompute the same value without a stored copy.
+    The digest identifies the warning the user decided on, not the byte-identical
+    report: the level, the incoming and overlapping dates, the excluded charts,
+    the confirmation requirement, and the aggregate ``incoming`` and ``matching``
+    totals. It deliberately excludes the per-graph and total ``identical`` counts
+    (and every other drifting diagnostic), so a re-preparation of the same batch
+    -- which can move an exact metric-equality count without changing any
+    decision -- yields the same digest and keeps the confirmation valid. A
+    genuine change (a different level, date set, excluded set, confirmation
+    requirement, or incoming/matching count) still changes the digest and
+    re-requests the decision. ``identical`` must never enter this digest.
     """
-    payload = {key: value for key, value in report.items() if key != "digest"}
-    encoded = json.dumps(payload, sort_keys=True, separators=(",", ":"))
+    aggregate = report.get("aggregate_rows") or {}
+    decision = {
+        "level": report.get("level"),
+        "incoming_dates": report.get("incoming_dates") or [],
+        "overlapping_dates": report.get("overlapping_dates") or [],
+        "excluded_chart_ids": report.get("excluded_chart_ids") or [],
+        "confirmation_required": report.get("confirmation_required"),
+        "incoming": aggregate.get("incoming"),
+        "matching": aggregate.get("matching"),
+    }
+    encoded = json.dumps(decision, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
 
 

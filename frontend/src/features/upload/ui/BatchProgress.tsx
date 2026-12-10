@@ -566,21 +566,14 @@ export function BatchProgress({ controller, readWriteIntent, now = Date.now }: B
     !snapshot.revoked &&
     !snapshot.uncertain
   const canLoad = view !== null && view.loadEnabled && !snapshot.uncertain && !snapshot.revoked
-  // A Level 3 warning is a pending confirmation: its Cancel is a local dismissal
-  // (no request), not the server transfer-stop Cancel.
+  // A Level 3 warning is a pending confirmation: its Cancel is the server
+  // cancel (it moves the batch to terminal `CANCELLED` and writes nothing).
   const overlapWarning = snapshot.overlap !== null &&
-    snapshot.overlap.confirmationRequired &&
-    !snapshot.overlap.dismissed
+    snapshot.overlap.confirmationRequired
 
   const rev = snapshot.sessionRevision
   const refresh = useCallback(() => { void controller.refreshStatus(rev) }, [controller, rev])
-  const cancel = useCallback(() => {
-    if (overlapWarning) {
-      controller.dismissOverlapWarning(rev)
-      return
-    }
-    void controller.cancel(rev)
-  }, [controller, rev, overlapWarning])
+  const cancel = useCallback(() => { void controller.cancel(rev) }, [controller, rev])
   const load = useCallback(() => { void controller.loadObservedWarning(rev) }, [controller, rev])
 
   return (

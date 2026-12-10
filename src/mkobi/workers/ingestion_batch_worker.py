@@ -271,23 +271,26 @@ async def detect_append_overlap(
     *,
     chunk_rows: int,
 ) -> AppendOverlap:
-    """Classify APPEND overlap at the segment-graph grain, inside the transaction.
+    """Classify APPEND overlap by aggregated keys, inside the transaction.
 
-    The date question is asked of the stored base graph only (``none`` means no
-    incoming date is already represented). The key question is asked of the six
-    segment graphs that refine one attribute each; the base graph and G11 are
-    excluded because a base key collides on genuinely new segment facts. A key
-    match is a risk signal, never proof of duplication.
+    The level is decided by keys, never by metric values. The date question is
+    asked of the stored base graph only (``none`` means no incoming date is
+    already represented). The key question is asked at the most detailed grain
+    the package declares -- the charts whose ``segment_field is not None``, which
+    are the six segment graphs (G05-G10) for this package -- whose stored key
+    includes the segment dimension. The base graph and G11 are coarser and serve
+    the date step; they are not probed by name.
 
     The gate is the reader's: Level 1 (``none``) publishes silently; Level 2
-    (``date_overlap``, no segment-graph key match) publishes with an informational
-    notice and no decision; Level 3 (``key_overlap``) stops for confirmation. The
-    report's ``confirmation_required`` is a raw date-overlap default that
-    ``publish_prepared`` narrows to Level 3. The managed publication merges the
-    stored additive primitives, so a Level 2 top-up adds the new facts instead of
-    replacing an exact key. Counts are aggregate rows (one fact can appear in
-    several segment graphs), and ``identical`` is exact ``metrics`` equality
-    including coverage.
+    (``date_overlap``, no segment-graph key match) publishes with an
+    informational notice and no decision; Level 3 (``key_overlap``) stops for
+    confirmation. The report's ``confirmation_required`` is a raw date-overlap
+    default that ``publish_prepared`` narrows to Level 3. The managed publication
+    merges the stored additive primitives, so a Level 2 top-up adds the new facts
+    instead of replacing an exact key. Counts are aggregate rows (one fact can
+    appear in several segment graphs). ``identical`` is an exact ``metrics``
+    equality count including coverage: a diagnostic only, never a level input and
+    never a proof of duplication.
     """
     definition = binding.snapshot
     graph_ids = binding.runtime_ids.graphs
@@ -427,21 +430,23 @@ async def publish_prepared(
             confirmation_required = overlap.report["level"] == "key_overlap"
             report = {**overlap.report, "confirmation_required": confirmation_required}
             current_revision = state.published_revision or 0
-            # Revalidate the confirmation against the state under the lock. A
-            # publication that moved the revision, or a report whose content
-            # changed, since the user confirmed makes that confirmation stale:
-            # the batch returns to AWAITING_CONFIRMATION carrying the new report
-            # and revision instead of publishing on a superseded decision.
-            stale_confirmation = batch.confirmed_revision is not None and (
-                batch.confirmed_revision != current_revision
-                or (
-                    batch.confirmed_report_digest is not None
-                    and batch.confirmed_report_digest != overlap_report_digest(report)
-                )
+            # Revalidate the confirmation against the state under the lock. The
+            # confirmation binds to the prepared batch and the published
+            # revision, and its digest is derived from the decision-relevant
+            # report content only, so a drifting `identical` count can never
+            # invalidate it. A moved revision re-checks the recomputed
+            # intersections: a Level 3 warning is re-requested only when keys
+            # still match, otherwise the batch publishes silently. `identical`
+            # never decides a level and a digit drift is not a staleness input.
+            revision_moved = (
+                batch.confirmed_revision is None
+                or batch.confirmed_revision != current_revision
             )
-            if (
-                confirmation_required and batch.confirmed_revision != current_revision
-            ) or stale_confirmation:
+            digest_moved = (
+                batch.confirmed_report_digest is not None
+                and batch.confirmed_report_digest != overlap_report_digest(report)
+            )
+            if confirmation_required and (revision_moved or digest_moved):
                 require_transition(
                     await repo.await_confirmation(
                         claim,

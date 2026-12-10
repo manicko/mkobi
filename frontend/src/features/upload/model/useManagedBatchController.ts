@@ -622,15 +622,6 @@ export interface ManagedBatchConfirmationCommands {
    * disposing the lane are not Stop commands and never cancel.
    */
   cancel(sessionRevision: number): Promise<ManagedBatchCommandResult>
-  /**
-   * Hide the current Level 3 overlap warning locally, sending no request.
-   *
-   * It hides the warning for this session by keying the report digest and leaves
-   * the batch `AWAITING_CONFIRMATION` and loadable; a reload re-reads the
-   * server's still-pending confirmation. It never routes through `cancel`, which
-   * stops a transfer and moves the batch to terminal `CANCELLED`.
-   */
-  dismissOverlapWarning(sessionRevision: number): void
 }
 
 /** Options for one Load confirmation (018). */
@@ -799,12 +790,6 @@ interface LaneState {
   capability: ManagedBatchCapabilityView
   /** The overlap evidence resolved from the published status (018). */
   overlap: BatchOverlapView | null
-  /**
-   * The overlap-report digests the user dismissed locally this session. The
-   * dismissal hides a Level 3 warning but sends no request and is never
-   * persisted, so a reload re-reads the server's still-pending confirmation.
-   */
-  dismissedDigests: ReadonlySet<string>
   /**
    * The `YYYY-MM-DD` days this lane's own accepted members indexed while it was
    * preparing them. It is the only date evidence this client owns (018); it is
@@ -1046,7 +1031,6 @@ export function createManagedBatchController(
     fault: null,
     capability: Object.freeze({ status: 'unset' as const, policy: null, failure: null }),
     overlap: null,
-    dismissedDigests: new Set<string>(),
     indexedDates: Object.freeze([]),
     progress: Object.freeze({}),
     transfer: Object.freeze([]),
@@ -1458,12 +1442,10 @@ export function createManagedBatchController(
     if (current?.ok === true && batch.generation < current.generation) {
       return contractFailure('The response reports an older batch generation.', batch)
     }
-    // The server's typed overlap report is the authority; this lane only adds
-    // the digests the user dismissed locally, which can hide a warning but never
-    // make the server owe less.
+    // The server's typed overlap report is the authority; the client adds only
+    // its own unresolved-Load flag and never hides a warning locally.
     const overlap = resolveOverlapReport({
       batch,
-      dismissedDigests: state.dismissedDigests,
       uncertain: loadAmbiguity(),
     })
     state.overlap = overlap
@@ -2822,44 +2804,6 @@ export function createManagedBatchController(
     return stopped([], [], [], cancelled.status ?? current)
   }
 
-  /**
-   * Dismiss the current Level 3 overlap warning locally.
-   *
-   * It hides the warning for this session by keying the report digest, and
-   * issues NO request: the batch stays `AWAITING_CONFIRMATION` and loadable, so
-   * a later `Append anyway` (or a reload, which re-reads the still-pending
-   * server confirmation) can still complete it. It never routes through the
-   * server `cancel`, which stops a transfer and moves the batch to terminal
-   * `CANCELLED`.
-   */
-  function dismissOverlapWarning(revision: number): void {
-    if (admit(revision) !== null) return
-    const overlap = state.overlap
-    if (overlap === null || overlap.loadOwed !== true) return
-    const dismissed = new Set(state.dismissedDigests)
-    dismissed.add(overlap.digest)
-    state.dismissedDigests = dismissed
-    state.overlap = Object.freeze({
-      ...overlap,
-      loadOwed: false,
-      dismissed: true,
-      tuple: null,
-      uncertain: false,
-    })
-    // The view is a pure projection of the overlap; re-derive the fields the
-    // dismissal changes without a server read.
-    const view = state.view
-    if (view !== null && view.ok === true) {
-      state.view = Object.freeze({
-        ...view,
-        loadEnabled: false,
-        load: null,
-        notices: view.notices.filter((entry) => entry.kind !== 'overlap_warning'),
-      })
-    }
-    publish()
-  }
-
   function loadObservedWarning(
     revision: number,
     options: ManagedBatchLoadOptions = {},
@@ -3276,7 +3220,6 @@ export function createManagedBatchController(
     refreshStatus,
     loadObservedWarning,
     cancel,
-    dismissOverlapWarning,
     clearData,
     observeKnownBatch,
     setVisible,

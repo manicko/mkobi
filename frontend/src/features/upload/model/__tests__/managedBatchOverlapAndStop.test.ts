@@ -475,7 +475,7 @@ describe('overlap levels and the Load decision', () => {
     await expect(command).resolves.toMatchObject({ ok: true, batchId: BATCH_ID })
   })
 
-  it('dismisses the Level 3 warning locally without a request and keeps the batch loadable', async () => {
+  it('never hides a Level 3 warning locally: the confirmation is always owed', async () => {
     const { lane, api } = createLane()
     await reachWarning(lane, api, { generation: 3, warningRevision: 7 })
     expect(lane.getSnapshot().overlap).toMatchObject({
@@ -483,38 +483,12 @@ describe('overlap levels and the Load decision', () => {
       confirmationRequired: true,
       loadOwed: true,
     })
-    const before = [...api.calls]
-
-    lane.dismissOverlapWarning(REVISION())
-    await flush()
-
-    // No request left the client, and the batch is still awaiting confirmation.
-    expect(api.calls).toEqual(before)
-    const snapshot = lane.getSnapshot()
-    expect(snapshot.overlap).toMatchObject({ dismissed: true, loadOwed: false })
-    if (snapshot.view?.ok !== true) throw new Error('expected a published view')
-    expect(snapshot.view.status).toBe(IngestionBatchStatus.AWAITING_CONFIRMATION)
-    expect(snapshot.view.loadEnabled).toBe(false)
-    // A dismissed warning is not confirmed: Load refuses without sending.
-    await expect(lane.loadObservedWarning(REVISION())).resolves.toEqual({
-      ok: false,
-      reason: 'no_confirmation_owed',
-    })
-    expect(OPS(api).filter((op) => op === 'load')).toHaveLength(0)
-
-    // A reload is a fresh lane with no dismissed digests: the SAME server report
-    // still owes the confirmation, so a later Append anyway can complete it.
+    // The server report is the sole authority: the same awaiting report always
+    // owes the decision, with no local dismissal path.
     expect(resolveOverlapReport({ batch: awaiting(3, 7) })).toMatchObject({
-      dismissed: false,
       loadOwed: true,
       confirmationRequired: true,
     })
-    // A server report with different content is a new digest and is not hidden.
-    const reread = lane.refreshStatus(REVISION())
-    await flush()
-    api.reads[1].resolve(awaiting(4, 8, ['2026-02-01']))
-    await reread
-    expect(lane.getSnapshot().overlap).toMatchObject({ dismissed: false, loadOwed: true })
   })
 
   it('treats a definite refusal of an ad-hoc Load as no confirmation owed, never a resend', async () => {

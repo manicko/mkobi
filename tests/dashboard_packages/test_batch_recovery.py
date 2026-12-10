@@ -732,6 +732,52 @@ async def test_rolled_back_publication_redelivers_and_merges_exactly_once(
             await db.commit()
 
 
+async def test_redelivered_generation_rechecks_against_the_current_store(
+    managed_case, monkeypatch
+):
+    """A redelivered generation re-runs detection against the store as it is now.
+
+    The preparation is discarded and re-derived; the publication decision is
+    recomputed against the current store, so a key that matches still stops for
+    confirmation instead of publishing on the pre-redelivery state.
+    """
+    maker, _service, _activated, config = managed_case
+    first = await run(
+        managed_case, await admit(managed_case, [[source_row(RtgPerSum="100")]])
+    )
+    assert first.status == State.COMPLETED
+    batch = await admit(managed_case, [[source_row(RtgPerSum="50")]])
+    repo = IngestionBatchRepository()
+    async with maker() as db:
+        claim = await repo.claim_execution(batch.id, 1, config.managed_batch, db)
+        assert claim is not None
+        await db.commit()
+    async with maker() as db:
+        await db.execute(
+            update(IngestionBatch)
+            .where(IngestionBatch.id == batch.id)
+            .values(lease_deadline=func.clock_timestamp() - timedelta(seconds=1))
+        )
+        await db.commit()
+
+    async def deliver(*args):
+        return None
+
+    monkeypatch.setattr(
+        "mkobi.services.ingestion_batch_reconciliation.ensure_batch_delivery", deliver
+    )
+    await IngestionBatchReconciler(config).recover(
+        await candidate(managed_case, batch.id), maker
+    )
+    redelivered = await status_of(managed_case, batch.id)
+    assert redelivered.generation == 2 and redelivered.status == State.QUEUED
+
+    rerun = await run(managed_case, redelivered)
+    # Detection re-ran against the current store and still found the segment key.
+    assert rerun.status == State.AWAITING_CONFIRMATION
+    assert rerun.overlap is not None and rerun.overlap.level == "key_overlap"
+
+
 async def test_reset_between_confirmation_and_rerun_is_refused_by_frozen_epoch(
     managed_case,
 ):

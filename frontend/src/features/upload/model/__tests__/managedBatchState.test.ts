@@ -188,7 +188,11 @@ describe('overlap report projection', () => {
       loadOwed: false,
     })
     const projected = shown(view({ batch, overlap: report }))
-    expect(projected.notices).toContainEqual(expect.objectContaining({ kind: 'overlap_notice', severity: 'info' }))
+    expect(projected.notices).toContainEqual(expect.objectContaining({
+      kind: 'overlap_notice',
+      severity: 'info',
+      message: expect.stringMatching(/added to the existing dates rather than replacing them/i),
+    }))
     expect(projected.loadEnabled).toBe(false)
   })
 
@@ -209,17 +213,26 @@ describe('overlap report projection', () => {
     expect(viewResult.loadEnabled).toBe(true)
   })
 
-  it('a local dismissal hides the warning but a reload re-reads the pending confirmation', () => {
+  it('the Level 3 warning names the two actions and is never hidden locally', () => {
     const batch = awaitingStatus(overlap('key_overlap', true))
     const current = resolveOverlapReport({ batch })
     if (current === null) throw new Error('expected a report')
-    const dismissed = resolveOverlapReport({
-      batch,
-      dismissedDigests: new Set([current.digest]),
+    // The confirmation is owed from the server report alone; there is no local
+    // dismissal input that could hide it.
+    expect(current).toMatchObject({
+      loadOwed: true,
+      confirmationRequired: true,
     })
-    expect(dismissed).toMatchObject({ dismissed: true, loadOwed: false, confirmationRequired: true })
-    // A reload is a fresh lane with no dismissed digests: the same report re-owes.
-    expect(resolveOverlapReport({ batch })).toMatchObject({ dismissed: false, loadOwed: true })
+    const projected = shown(view({ batch, overlap: current }))
+    expect(projected.notices).toContainEqual(expect.objectContaining({
+      kind: 'overlap_warning',
+      severity: 'warning',
+      message: expect.stringMatching(/may double-count/i),
+    }))
+    const warning = projected.notices.find((entry) => entry.kind === 'overlap_warning')
+    expect(warning?.message).toMatch(/Append anyway/)
+    expect(warning?.message).toMatch(/Cancel/)
+    expect(warning?.message).not.toMatch(/Reset \+ Load/i)
   })
 
   it('a completed Level 3 batch no longer owes a confirmation', () => {

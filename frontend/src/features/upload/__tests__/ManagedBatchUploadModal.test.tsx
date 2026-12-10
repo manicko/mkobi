@@ -206,7 +206,6 @@ function createControllerDouble(initial: ManagedBatchSnapshot) {
     uncertainReadsRemaining: () => { calls.push('uncertainReadsRemaining'); return 0 },
     loadObservedWarning: spies.loadObservedWarning,
     cancel: spies.cancel,
-    dismissOverlapWarning: () => { calls.push('dismissOverlapWarning') },
     clearData: asyncCommand('clearData'),
     // -- controller surface the dialog actually uses -------------------------
     statusKey: () => null,

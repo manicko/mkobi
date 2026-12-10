@@ -1,0 +1,498 @@
+id: '366'
+
+title: "Managed APPEND: three levels decided by aggregated keys, the Level 2 notice, the Level 3 two-action warning, and a confirmation bound to the preparation and the published revision"
+
+roadmap_milestone: TRR-01
+
+type: implementation
+
+status: pending
+
+priority: high
+
+# The research card established the defects and left the contract questions to the
+# owner (O1, O2, O6). The owner has issued the final rule: the three levels stay, the
+# level is decided by aggregated keys, `identical` stays a diagnostic, and the livelock
+# is fixed by the confirmation binding, not by the comparison. This card implements
+# that rule and does not re-open it.
+depends_on:
+  - "364"
+
+source_reference: .ai/research/364-managed-append-duplicate-detection-and-correction-semantics.md
+
+source_section: "§5.7 (the confirmation invalidates itself), §6.1 D1 (binding), D2 (correction contract), D3 (silent additive duplicate), §6.2 O1 (ruled), O2 (ruled), O6 (ruled)"
+
+source_findings: ["D1", "D2", "D3", "O1", "O2", "O6"]
+
+description: >-
+  There is one upload operation: APPEND. After the batch is prepared and before
+  publication, check date overlap and existing aggregated keys `(graph_id, dims)` at the
+  most detailed suitable aggregation level. For this package that level is the segment
+  graphs (G05–G10), whose stored key includes the segment dimension; the base graph and
+  G11 are coarser and serve the date step. The probe is not extended to every graph.
+
+  The level is decided by **keys**:
+
+  1. **Level 1** (`none`) — the incoming dates do not overlap stored dates: normal
+     APPEND, no notice.
+  2. **Level 2** (`date_overlap`) — the dates overlap and **no** aggregated key matches:
+     APPEND with an informational notice; **no confirmation** is required.
+  3. **Level 3** (`key_overlap`) — **at least one** aggregated key matches: a warning of
+     possible double counting offering exactly two actions. **Append anyway** adds the
+     whole batch additively (a key holding `42` that receives `1` becomes `43`).
+     **Cancel** cancels the publication and writes nothing.
+
+  Metric values, including exact numeric equality, may serve as **diagnostics only** and
+  must never decide the level. A key match means an aggregate intersection; the existing
+  additive contract merges the source components and the result is recomputed at read
+  time. The merge arithmetic is not changed.
+
+  The Level 3 confirmation binds to the **prepared batch** and the **revision of the
+  published data**. If the published revision changes before the write, the intersections
+  are re-checked before writing and confirmation is requested again only when keys still
+  match. Batch idempotency (a replayed batch is still refused) and publication atomicity
+  (one commit) are unchanged.
+
+  The correction classification and the `RESET + LOAD` transition leave the APPEND
+  rules: no upload is classified as a correction and nothing routes an upload to a
+  replacement path. A separate full reimport in the DEV environment has its own scenario
+  and is not part of this contract.
+
+  This closes D1 (a confirmation bound to a value the confirmation itself invalidates),
+  D2 (conflicting correction statements) and D3 (a silent additive duplicate), and
+  implements the owner's answers to O1, O2 and O6.
+
+extra_context: |
+  ## Binding decisions (owner ruling, final) — encode, do not re-decide
+
+  1. **One operation, APPEND.** One write behaviour: add. No correction mode and no
+     second upload mode.
+  2. **Three levels, decided by keys.** Level 1 silent, Level 2 informational notice
+     without a confirmation, Level 3 two-action warning. The wire enum keeps
+     `none` / `date_overlap` / `key_overlap`; the names do not move.
+  3. **The probe level is the most detailed suitable aggregation level.** For this
+     package that is the segment graphs (G05–G10): their stored key includes the
+     segment dimension. The base graph and G11 are coarser and serve the date step. Do
+     not probe every graph.
+  4. **A key match is an aggregate intersection.** Metric values, including exact
+     numeric equality, are diagnostics only and must not decide the level.
+  5. **`identical` stays in the report as a diagnostic.** Keep the existing exact JSONB
+     comparison and its per-graph counts. They are not a decision input, so the float drift
+     is irrelevant. Do not change the comparison and do not add a numeric policy of any
+     kind.
+  6. **The livelock fix is the binding, not the comparison.** Today the stale check
+     treats a changed `confirmed_report_digest` as a stale confirmation, and because the
+     digest hashes drifting `identical` counts the confirmation invalidates itself. Bind
+     to the prepared batch and the published revision instead: intersections are
+     recomputed under the publication lock, and confirmation is re-requested only when
+     the published revision moved and keys still match. The digest may remain as an
+     echo; it must not be the staleness mechanism.
+  7. **No stored manifest and no preparation change.** The prepared-batch identity is
+     expressible with existing state (see below); do not add a persisted manifest and do
+     not change preparation, recovery or artifact semantics.
+  8. **No correction and no `RESET + LOAD` transition in the APPEND rules.** A full
+     reimport in DEV is a separate scenario.
+
+  ## Why the confirmation invalidates itself today, and what to change
+
+  `publish_prepared` (`workers/ingestion_batch_worker.py:378-506`) computes the report,
+  narrows `confirmation_required` to `level == "key_overlap"` (`:421-427`) and then:
+
+  ```python
+  stale_confirmation = batch.confirmed_revision is not None and (
+      batch.confirmed_revision != current_revision
+      or (batch.confirmed_report_digest is not None
+          and batch.confirmed_report_digest != overlap_report_digest(report))
+  )
+  ```
+
+  (`:429-440`). `identical` is exact whole-document JSONB equality
+  (`db/repositories/aggregated_data_repo.py:199-221`), `overlap_report_digest` hashes the
+  whole report including the per-graph `identical` counts
+  (`models/ingestion_batch.py:891-900`), and `confirm_load` always calls
+  `_invalidate_outputs` (`db/repositories/ingestion_batch_repo.py:586-664`, `:560-584`),
+  so the validating run is a fresh preparation. Any batch whose keys aggregate more than
+  one fact produces a different `identical` count and a different digest, so the
+  confirmation is judged stale and the batch re-pauses — the recorded livelock.
+
+  **The change:** remove the digest arm from the publication decision. Keep the
+  published-revision arm, restructured so that the recomputed intersections decide
+  whether a warning is still owed:
+
+  ```python
+  # Recompute the report first, as today. Then:
+  revision_moved = (batch.confirmed_revision is not None
+                    and batch.confirmed_revision != current_revision)
+  if confirmation_required and (batch.confirmed_revision is None or revision_moved):
+      # re-warn against the recomputed report, which carries the current revision
+      ...await_confirmation(...)...
+      return
+  # no key match remains, or the confirmed revision is still current: publish
+  ```
+
+  A moved revision with no remaining key match publishes silently; a moved revision with
+  a remaining key match re-pauses with the recomputed report and the same two actions.
+  An unconfirmed Level 3 batch pauses as today.
+
+  `confirmed_revision` is written by `confirm_load` as `warning_revision`
+  (`ingestion_batch_repo.py:624-649`), and `warning_revision` is the published revision
+  recorded by `await_confirmation` at detection (`:502-538`). That is exactly "the
+  revision of the published data" the user saw, so this binding needs no new state.
+
+  ## Why no column and no manifest (decided from the code)
+
+  The prepared batch is the admitted batch: `Batch.context` is frozen JSONB,
+  `expected_members` is fixed at admission, and the member rows are created then and
+  never added to. Preparation only changes member status and references
+  (`start_member` CASes on `UPLOADED`, `ingestion_batch_repo.py:363-390`;
+  `record_prepared_member` writes status, references and counts, `:392-469`).
+  Re-preparation therefore reads the same immutable member set and produces the same
+  keys. The decision is a function of those keys and the store, so a re-preparation
+  cannot change the level; only the `identical` diagnostic drifts, and it no longer
+  participates. The existing claim and artifact fences already refuse a preparation that
+  belongs to another execution (`record_prepared_member` prefix check `:400-409`;
+  `iter_prepared_graph_chunks` generation/token check
+  `data/processing/package_batch.py:996-1007`), and `publish_prepared` re-reads the batch
+  under the lock and always re-runs detection. **No migration and no new column.**
+
+  Keep `confirmed_report_digest`: `confirm_load` still verifies the echoed digest
+  against the persisted report (`:616-623`), which is stable because the stored report is
+  read, not recomputed. Only the publication-time comparison of that digest is removed.
+
+  ## What the rule removes, and what it keeps
+
+  - Remove: the correction classification and the `RESET + LOAD` transition from the
+    upload contract, in the register, the specification row, the processing and frontend
+    documents, the create-dashboard guide and the data-flow note; and the frontend
+    "Use Reset + Load for replacement" clause.
+  - Keep: the three-level enum and its wire values; the Level 2 informational notice
+    (with wording aligned to "adds to the existing dates rather than replacing them");
+    `identical` and the exact comparison as a diagnostic; `excluded_chart_ids` (the base
+    graph and G11 really are outside key matching); the digest and its echo check; the
+    additive merge arithmetic; the published-revision revalidation.
+
+  ## Level 2 needs no confirmation (already the shipped shape, keep it)
+
+  `confirmation_required` is already narrowed to `level == "key_overlap"`
+  (`ingestion_batch_worker.py:421-427`), so Level 2 auto-proceeds. The defect is not the
+  gate; it is that the Level 2 copy and the register describe a correction routing that
+  does not exist, and that the Level 2 path can silently duplicate a fact. The notice
+  must therefore say what happens — the values are added to the existing dates — and must
+  not promise a replacement path.
+
+  ## Cancel exists and needs only the client wiring
+
+  - Route: `POST /api/v1/ingestion-batches/{batch_id}/cancel`
+    (`api/routes/ingestion_batches.py:241-248`) → `IngestionBatchService.cancel`
+    (`services/ingestion_batch_service.py:996-1006`) → `IngestionBatchRepository.cancel`
+    (`db/repositories/ingestion_batch_repo.py:737-741`) → `_terminal(..., CANCELLED)`
+    (`:743-802`).
+  - `_terminal` compares `Batch.execution_token == observation.token` and
+    `Batch.lease_deadline == observation.lease_deadline`; both are `None` in
+    `AWAITING_CONFIRMATION` (`await_confirmation` clears them, `:517-523`) and
+    SQLAlchemy renders `== None` as `IS NULL`, so the CAS matches.
+  - It refuses a terminal batch, a `PUBLISHING` batch and an expired batch
+    (`:758-763`), and writes only `status`, `error`, `finished_at`,
+    `execution_token=None`, `lease_deadline=None` (`:781-789`). No aggregate row is
+    touched.
+  - The gap is the client: `BatchProgress.tsx:569-583` routes the Level 3 Cancel to
+    `controller.dismissOverlapWarning(rev)` — a local dismissal, no request — even though
+    `BATCH_CODES[AWAITING_CONFIRMATION].stop` is `true`
+    (`model/managedBatchState.ts:420-422`). That must become the server cancel.
+
+  A batch paused past `expires_at` refuses the cancel with `400 INVALID_TRANSITION` and
+  still writes nothing; the client must not promise Cancel once the batch has expired
+  (the controller refreshes the status before cancelling).
+
+  ## The warning copy lives in the client
+
+  The server ships report data only; both sentences live in `NOTICE_TEXT` in
+  `frontend/src/features/upload/model/managedBatchState.ts:778-785`. Level 2 states that
+  the upload adds to the existing dates rather than replacing them. Level 3 names the two
+  actions and the additive outcome, and drops the Reset + Load clause.
+
+  ## Interaction with TRR-R5 (recorded, not changed)
+
+  Legacy and generic APPEND keep replacement by key; only the managed write contract is
+  in scope, and `merge_additive_metrics`, `_merge_coverage`, `_merge_pair` and
+  `_merge_additive_chunk` are untouched.
+
+files:
+  - path: src/mkobi/workers/ingestion_batch_worker.py
+    targets:
+      - type: function
+        name: "publish_prepared"
+      - type: function
+        name: "detect_append_overlap"
+
+  - path: src/mkobi/models/ingestion_batch.py
+    targets:
+      - type: class
+        name: "OverlapReport"
+      - type: class
+        name: "GraphOverlap"
+      - type: function
+        name: "overlap_report_digest"
+
+  - path: frontend/src/features/upload/model/managedBatchState.ts
+    targets:
+      - type: module_constant
+        name: "NOTICE_TEXT"
+      - type: interface
+        name: "BatchOverlapView"
+      - type: function
+        name: "resolveOverlapReport"
+
+  - path: frontend/src/features/upload/model/useManagedBatchController.ts
+    targets:
+      - type: method
+        name: "dismissOverlapWarning"
+      - type: method
+        name: "cancel"
+
+  - path: frontend/src/features/upload/ui/BatchProgress.tsx
+    targets:
+      - type: function
+        name: "BatchProgress"
+
+  - path: docs/00-overview/decision-register.md
+    targets:
+      - type: table_row
+        name: "TRR-R4"
+      - type: table_row
+        name: "TRR-R8"
+
+  - path: docs/03-processing/processing-api.md
+    targets:
+      - type: section
+        name: "Processing Modes"
+      - type: section
+        name: "overlap classification and the Load confirmation"
+
+  - path: docs/07-frontend/upload-ui.md
+    targets:
+      - type: section
+        name: "Overlap warning and Load (three levels)"
+
+  - path: docs/07-frontend/architecture.md
+    targets:
+      - type: section
+        name: "managed upload overlap projection"
+
+  - path: docs/09-database/enums.md
+    targets:
+      - type: section
+        name: "OverlapLevel"
+
+  - path: docs/11-guides/create-dashboard.md
+    targets:
+      - type: section
+        name: "Re-uploading data"
+
+  - path: docs/00-overview/data-flow.md
+    targets:
+      - type: section
+        name: "APPEND adds; RESET + LOAD replaces"
+
+  - path: docs/99-reference/agent-verification-playbook.md
+    targets:
+      - type: section
+        name: "managed APPEND verification steps"
+
+  - path: docs/SPEC.md
+    targets:
+      - type: table_row
+        name: "specification revision log (3.57 and one new row)"
+
+  - path: tests/dashboard_packages/test_batch_publication.py
+    targets:
+      - type: function
+        name: "test_level_two_base_collision_proceeds_with_a_notice"
+      - type: function
+        name: "test_level_three_segment_match_is_reported_and_still_gated"
+      - type: function
+        name: "test_stale_confirmed_digest_reconfirms_without_publishing"
+      - type: function
+        name: "test_moved_revision_forces_reconfirmation_without_adding_values"
+
+changes:
+  - action: modify_code
+    description: >-
+      `workers/ingestion_batch_worker.py::publish_prepared`. Remove the
+      `confirmed_report_digest` arm from the stale-confirmation test; the digest is an
+      echo, not a staleness mechanism. Keep the published-revision arm and restructure it
+      so the recomputed intersections decide whether a warning is still owed: an
+      unconfirmed Level 3 batch pauses; a confirmed batch whose `confirmed_revision`
+      differs from `current_revision` recomputes the report (already done just above) and
+      re-pauses only when `confirmation_required` is still true, otherwise it publishes;
+      a confirmed batch whose revision still matches publishes. Keep the single
+      `await_confirmation` path and the single commit. Update the comment block that
+      describes the three levels so it says the confirmation binds to the prepared batch
+      and the published revision, that `identical` never decides a level, and that a
+      digit drift cannot invalidate a confirmation.
+    code_hint: |
+      revision_moved = (
+          batch.confirmed_revision is not None
+          and batch.confirmed_revision != current_revision
+      )
+      if confirmation_required and (batch.confirmed_revision is None or revision_moved):
+          require_transition(await repo.await_confirmation(...))
+          await db.commit()
+          return
+      # otherwise: no key match remains, or the confirmed revision is still current
+
+  - action: modify_code
+    description: >-
+      `workers/ingestion_batch_worker.py::detect_append_overlap`. Behaviour is unchanged;
+      the docstring and comments must state the ruled contract and stop contradicting it.
+      Say that the key question is asked at the most detailed suitable aggregation level —
+      the package's segment graphs (G05–G10 for this package), whose stored key includes
+      the segment dimension — and that the base graph and G11 are coarser and serve the
+      date step. Say that a Level 2 date-only overlap publishes with an informational
+      notice and no decision, and that `identical` is a diagnostic count that never
+      decides a level. Remove any sentence that presents `identical` as an identity or as
+      a duplication proof.
+
+  - action: modify_code
+    description: >-
+      `models/ingestion_batch.py`. `OverlapReport.digest` and `overlap_report_digest`
+      docstrings: the digest identifies the persisted report the client read and is
+      verified once by `confirm_load`; it is never compared at publication and never
+      decides staleness. `GraphOverlap.identical` docstring: exact whole-document `metrics`
+      equality including `__mkobi_coverage`, a diagnostic only, never a decision input and
+      never a proof of duplication. No field is added or removed.
+
+  - action: modify_code
+    description: >-
+      `frontend/src/features/upload/model/managedBatchState.ts`. Align the Level 2 notice
+      with the ruled meaning — the upload adds to the existing dates rather than replacing
+      them — keeping the `info` severity and the existing vocabulary. Rewrite the Level 3
+      notice to name exactly two actions and the additive outcome, and drop the
+      "Use Reset + Load for replacement" clause, for example: "Some incoming rows match
+      data that is already published; Append anyway adds the whole batch to it. Cancel
+      stops this upload before publication and writes none of its rows." Keep the
+      `identical` fields in the view; keep `overlap_notice` and `overlap_warning` as the
+      two notice kinds.
+
+  - action: modify_code
+    description: >-
+      `frontend/src/features/upload/ui/BatchProgress.tsx` and
+      `frontend/src/features/upload/model/useManagedBatchController.ts`. The Level 3 Cancel
+      must be the server cancel: call `controller.cancel(rev)` instead of
+      `controller.dismissOverlapWarning(rev)`, deleting the warning-dismissal branch and
+      its comment. A local dismissal is not one of the two allowed actions. Remove
+      `dismissOverlapWarning` and the `dismissedDigests` session state it feeds
+      (declaration, initial value, projection into the overlap input, factory export), and
+      simplify `loadOwed`/`dismissed` in `resolveOverlapReport` accordingly. Keep
+      `stopEnabled` gating; verify no other surface reads `dismissedDigests` before
+      deleting it.
+
+  - action: update_docs
+    description: >-
+      `docs/00-overview/decision-register.md`. Amend `TRR-R4` in place to the final rule:
+      one APPEND operation; three levels decided by aggregated keys at the most detailed
+      suitable grain (the segment graphs), with the base graph and G11 serving the date
+      step; Level 2 informational without a confirmation; Level 3 two actions; no
+      correction classification and no `RESET + LOAD` transition in the APPEND rules.
+      Amend `TRR-R8` in place, replacing the branch that states a tolerant metric
+      comparison with the ruled binding:
+      metric values, including exact equality, are diagnostics only; `identical` stays a
+      report count and never decides a level; a confirmation binds to the prepared batch
+      and the published revision, and the report digest is an echo rather than a
+      staleness test. Keep the register's existing `active` status vocabulary and cite
+      this card and research §6.1/§6.2.
+
+  - action: update_docs
+    description: >-
+      `docs/03-processing/processing-api.md`. Delete the correction paragraphs from
+      "Processing Modes" and the "only replacement path after a correction" sentence: an
+      upload appends and the two-action warning is the only decision. Rewrite the overlap
+      section as the three ruled levels: silent, informational notice without a
+      confirmation, and the two-action warning; state that the level is decided by
+      aggregated keys at the segment grain, that `identical` is a diagnostic, and that the
+      confirmation binds to the prepared batch and the published revision (a moved
+      revision re-checks the intersections). Remove the sentence that binds the
+      confirmation to the report digest.
+
+  - action: update_docs
+    description: >-
+      `docs/07-frontend/upload-ui.md` and `docs/07-frontend/architecture.md`. Keep the
+      three-level description and align it: Level 2 is an informational notice that the
+      upload adds to the existing dates, with no confirmation; Level 3 offers exactly
+      `Append anyway` and `Cancel`, and Cancel is the server cancel that writes nothing.
+      Delete "Reset + Load for a replacement" and every correction sentence. Keep the
+      per-graph counts and the diagnostic `identical` count in the description of what the
+      client renders.
+
+  - action: update_docs
+    description: >-
+      `docs/09-database/enums.md`. Keep the three enum values and their meanings; amend the
+      `key_overlap` row so the confirmation binds to the prepared batch and the published
+      revision, not to the report digest; keep `date_overlap` as the informational,
+      no-confirmation level. `docs/11-guides/create-dashboard.md` and
+      `docs/00-overview/data-flow.md`: remove the correction-from-an-upload guidance and
+      every `RESET + LOAD` routing clause from the upload description; an upload adds, and
+      resetting data stays a separate data operation.
+
+  - action: update_docs
+    description: >-
+      `docs/99-reference/agent-verification-playbook.md`: three levels, two actions, Load
+      echoes `{generation, warning_revision, report_digest}` as an echo, and a re-warning
+      after a moved published revision is expected rather than an error. `docs/SPEC.md`:
+      add a new revision row for this contract change (keys decide the level, `identical`
+      is a diagnostic, the binding is the preparation plus the published revision, no
+      correction routing) and revise row 3.57 where it still carries the correction
+      sentence added earlier.
+
+acceptance_criteria:
+  - "Level 1 appends without a notice: an upload whose dates do not overlap stored dates reaches `COMPLETED` with a persisted report of `level: none`, no notice and no `AWAITING_CONFIRMATION`."
+  - "Level 2 appends with the informational notice and no confirmation: an upload that shares stored dates but no aggregated key at the segment grain publishes on its first execution, never enters `AWAITING_CONFIRMATION`, and its rendered notice says the values are added to the existing dates rather than replacing them."
+  - "Level 3 warns with exactly the two actions: an upload with at least one matching segment-graph aggregated key stops in `AWAITING_CONFIRMATION` with `level: key_overlap`, and the warning it renders offers `Append anyway` and `Cancel` and no third action or local dismissal."
+  - "`identical` remains in the report and never decides a level: the report still carries the totals and per-graph `identical` counts from the exact JSONB comparison, two uploads with the same aggregated keys and different metric values produce the same level and the same `matching` counts, and changing only an `identical` count never changes the level, the confirmation requirement or the publication decision."
+  - "A date-only overlap never warns: with no aggregated key match, `level` is `date_overlap`, `confirmation_required` is false and no warning is rendered, even though `overlapping_dates` is non-empty."
+  - "A segment-graph key match warns: an upload whose only intersection is a G05–G10 key stops for confirmation with `matching >= 1`, and the base graph and G11 remain outside the key probe (the report still lists them in `excluded_chart_ids`)."
+  - "Append anyway is additive: for a stored key holding 42, an upload carrying 1 that is confirmed completes and leaves that key holding 43, with the published revision advanced by exactly one and no row deleted or replaced."
+  - "Cancel writes nothing: choosing Cancel from the warning moves the batch to `cancelled` over `POST /api/v1/ingestion-batches/{batch_id}/cancel`, and every aggregate row, `published_revision` and `reset_epoch` are identical to the pre-upload state; the client sends that request rather than dismissing the warning locally."
+  - "A changed published revision re-checks the intersections and re-warns only if keys still match: with a confirmation recorded at revision N, a publication observing N+1 returns to `AWAITING_CONFIRMATION` with the recomputed report when a key still matches, and publishes without a new warning when no key matches any more; neither path writes on the re-warning arm."
+  - "A changed prepared identity re-checks: a redelivered generation that discards the preparation re-runs detection against the current store and publishes only the recomputed decision, and an artifact belonging to another execution is refused before any write."
+  - "Batch idempotency and atomicity are unchanged: a replayed batch with an already used `(generation, warning_revision, digest)` is refused as today, and a publication still commits its aggregate writes, revision bump and completion in one transaction."
+  - "The removed routing is gone from the upload contract: no upload document classifies an upload as a correction, routes one to `RESET + LOAD`, or describes a replacement path for an upload; the register, the specification row, the processing document, the frontend documents, the create-dashboard guide and the data-flow note state the three levels, the two actions and the keys-only decision."
+  - "No migration and no report-shape change: no Alembic revision is added, `OverlapLevel` still has exactly `none`, `date_overlap` and `key_overlap`, the report still carries `identical` and `excluded_chart_ids`, and no generated contract changes."
+
+acceptance_evidence:
+  - "criterion 1: `test_level_one_publishes_silently_and_persists_a_none_report` in `tests/dashboard_packages/test_batch_publication.py`."
+  - "criteria 2 and 5: the rewritten `test_level_two_base_collision_proceeds_with_a_notice` (the date-only arm) plus the notice assertion in `frontend/src/features/upload/model/__tests__/managedBatchState.test.ts`, which must assert `overlap_notice` and no `loadOwed`."
+  - "criteria 3, 6 and 7: `test_level_three_segment_match_is_reported_and_still_gated`, `test_second_overlapping_managed_batch_adds_on_confirmation`, and the new `test_append_anyway_adds_to_the_matched_key` (42 + 1 = 43) in the same module; the two-action rendering is pinned by `BatchProgress.test.tsx`."
+  - "criterion 4: the existing `test_identical_rows_compare_the_whole_metrics_document` and `test_segment_overlap_counts_per_graph_and_missing_coverage` retained unchanged, plus the new `test_identical_counts_never_change_the_level`."
+  - "criterion 8: the new `test_cancel_from_the_warning_writes_nothing` in `test_batch_api.py` (or `test_batch_publication.py`) comparing the stored snapshot before and after, and the Cancel-path assertion in `BatchProgress.test.tsx`."
+  - "criterion 9: the rewritten `test_moved_revision_forces_reconfirmation_without_adding_values` plus the new `test_moved_revision_without_remaining_keys_publishes_without_a_warning`; the old digest-staleness test becomes `test_report_digest_is_an_echo_not_a_staleness_test`."
+  - "criterion 10: `test_redelivered_generation_rechecks_against_the_current_store` in `tests/dashboard_packages/test_batch_recovery.py`, and the existing artifact-ownership refusal in `test_batch_repository.py`."
+  - "criterion 11: `test_repeated_load_with_the_same_tuple_is_refused` and `test_merge_and_completion_share_one_publication_transaction`, unchanged and green."
+  - "criterion 12: the documentation diff, plus `test_upload_documents_state_three_levels_and_no_correction_routing` (or an equivalent repository assertion) over the named documents."
+  - 'criterion 13: no new file under `alembic/versions/`, `Makefile.ps1 migration-status` reports the head unchanged at `000000000012`, and the unchanged generated contracts pass `config-check --contracts`.'
+
+tests_to_run:
+  - '.\Makefile.ps1 test-up'
+  - '.\Makefile.ps1 test-select tests/dashboard_packages/test_batch_publication.py -v'
+  - '.\Makefile.ps1 test-select tests/dashboard_packages/test_batch_repository.py -v'
+  - '.\Makefile.ps1 test-select tests/dashboard_packages/test_batch_recovery.py -v'
+  - '.\Makefile.ps1 test-select tests/dashboard_packages/test_batch_api.py -v'
+  - '.\Makefile.ps1 test-select tests/test_storage_manager.py tests/test_storage_set_based_write.py -v'
+  - '.\Makefile.ps1 fe-test-fast src/features/upload/model/__tests__/managedBatchState.test.ts src/features/upload/__tests__/BatchProgress.test.tsx src/features/upload/__tests__/ManagedBatchUploadModal.test.tsx src/features/upload/model/__tests__/managedBatchOverlapAndStop.test.ts'
+  - '.\Makefile.ps1 migration-status'
+  - '.\Makefile.ps1 config-check --offline'
+  - '.\Makefile.ps1 api-inventory -Check'
+  - '.\Makefile.ps1 lint'
+  - '.\Makefile.ps1 typecheck'
+  - '.\Makefile.ps1 check'
+  - '.\Makefile.ps1 test-all'
+
+out_of_scope:
+  - "Numeric tolerance and bit reproducibility in any form: `identical` stays exact and stays a diagnostic, so no comparison change and no change to the Polars reduction."
+  - "Fact identity, a fact-level duplicate check, cross-batch idempotency changes and replace-by-identity (O5, ADR-007 / task 338). The warning is about stored aggregate rows, never about source facts."
+  - "Member-digest replay warnings (O3): storing member sha256 and adding a new warning class."
+  - "The additive merge arithmetic: `merge_additive_metrics`, `_merge_coverage`, `_merge_pair`, `_merge_additive_chunk` and the `ADDITIVE` policy selection are untouched; the 42 + 1 = 43 outcome is proved, not implemented here."
+  - "Legacy and generic APPEND and `TRR-R5`: they keep replacement by key, and the asymmetry test is untouched."
+  - "What `RESET` does as a separate data operation: `IngestionBatchService.clear`, the epoch bump and the delete-all behaviour are unchanged. Only `RESET + LOAD` as an upload routing scenario leaves the APPEND rules."
+  - "The DEV full reimport scenario: it keeps its own scenario and documentation and is not part of this contract."
+  - "Preparation, recovery, artifact ownership and the publication-lock scope: no persisted manifest, no new column, no reuse of prepared output across a confirmation."

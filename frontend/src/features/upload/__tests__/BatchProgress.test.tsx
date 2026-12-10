@@ -93,7 +93,6 @@ function createControllerDouble(snapshot: ManagedBatchSnapshot) {
     refreshStatus: record('refreshStatus'),
     cancel: record('cancel'),
     loadObservedWarning: record('loadObservedWarning'),
-    dismissOverlapWarning: vi.fn<(sessionRevision: number) => void>(),
   }
 
   const controller: ManagedBatchController = {
@@ -106,7 +105,6 @@ function createControllerDouble(snapshot: ManagedBatchSnapshot) {
     uncertainReadsRemaining: () => 0,
     loadObservedWarning: spies.loadObservedWarning,
     cancel: spies.cancel,
-    dismissOverlapWarning: spies.dismissOverlapWarning,
     clearData: () => Promise.resolve({ ok: true, draft: [] }),
     statusKey: () => null,
     applyCapability: () => undefined,
@@ -920,7 +918,7 @@ describe('distinguishable recovery states', { timeout: SUITE_TIMEOUT_MS }, () =>
     expect(spies.loadObservedWarning).toHaveBeenCalledWith(3)
   })
 
-  it('labels the Level 3 action Append anyway and dismisses it locally on Cancel', async () => {
+  it('labels the Level 3 action Append anyway and cancels on Cancel via the server', async () => {
     const user = userEvent.setup()
     const warning = view({
       status: IngestionBatchStatus.AWAITING_CONFIRMATION,
@@ -940,18 +938,21 @@ describe('distinguishable recovery states', { timeout: SUITE_TIMEOUT_MS }, () =>
       overlappingDates: ['2026-01-05'],
       aggregateRows: { incoming: 1, matching: 1, new: 0, identical: 0, perGraph: [] },
       tuple: { generation: 4, warningRevision: 9, reportDigest: 'digest-level3' },
-      dismissed: false,
       uncertain: false,
     }
     const { controller, spies } = createControllerDouble(snapshot({ view: warning, overlap }))
     renderProgress(controller)
 
     const region = screen.getByRole('region', { name: /batch progress/i })
+    // Exactly the two Level 3 actions are offered.
+    expect(within(region).getByRole('button', { name: /append anyway/i })).toBeInTheDocument()
+    expect(within(region).getByRole('button', { name: /^cancel$/i })).toBeInTheDocument()
     await user.click(within(region).getByRole('button', { name: /append anyway/i }))
     expect(spies.loadObservedWarning).toHaveBeenCalledTimes(1)
+    // Cancel is the server cancel, not a local warning dismissal.
     await user.click(within(region).getByRole('button', { name: /^cancel$/i }))
-    expect(spies.dismissOverlapWarning).toHaveBeenCalledTimes(1)
-    expect(spies.cancel).not.toHaveBeenCalled()
+    expect(spies.cancel).toHaveBeenCalledTimes(1)
+    expect(spies.cancel).toHaveBeenCalledWith(3)
   })
 })
 

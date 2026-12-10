@@ -321,6 +321,32 @@ async def test_member_write_rechecks_time_after_parent_fence(
         )
 
 
+async def test_foreign_execution_artifact_is_refused_before_any_write(batch_case):
+    """A preparation that belongs to another execution cannot be recorded at all."""
+    claim = await claimed(batch_case)
+    maker, repo, admission, _ = batch_case
+    member = admission.members[0]
+    async with maker() as db:
+        assert await repo.start_member(claim, member.id, db)
+        await db.commit()
+    foreign = BatchPreparation(
+        references=(f"generations/{claim.generation}/deadbeef/{member.id}.parquet",),
+        expanded_bytes=1,
+        intermediate_bytes=2,
+        counts=BatchCounts(
+            source_rows=1, eligible_rows=1, excluded_rows=0, aggregate_rows=1
+        ),
+    )
+    async with maker() as db:
+        with pytest.raises(ValueError, match="must belong to the current execution"):
+            await repo.record_prepared_member(claim, member.id, foreign, db)
+        await db.rollback()
+    async with maker() as db:
+        stored = (await repo.members(admission.id, db))[0]
+        assert stored.status == MemberState.PREPARING
+        assert not stored.prepared_references
+
+
 async def test_renewal_defeats_stale_revoke_then_revocation_defeats_late_renewal(
     batch_case,
 ):

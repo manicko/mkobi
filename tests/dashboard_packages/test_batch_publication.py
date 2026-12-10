@@ -321,6 +321,60 @@ async def test_second_overlapping_managed_batch_adds_on_confirmation(managed_cas
     assert metrics[COVERAGE_KEY]["measures"]["RtgPerSum"]["observed"] == 2
 
 
+async def test_append_anyway_adds_to_the_matched_key(managed_case):
+    """A confirmed batch adds to the matched key: 42 + 1 = 43, not 1, no new row."""
+    from mkobi.models.ingestion_batch import BatchLoadRequest
+
+    maker, service, activated, _ = managed_case
+    first = await run(
+        managed_case, await admit(managed_case, [[source_row(RtgPerSum="42")]])
+    )
+    assert first.status == State.COMPLETED
+    base = activated.binding.runtime_ids.graphs["annual-brand-volume"]
+    async with maker() as db:
+        before_count = await db.scalar(
+            select(func.count())
+            .select_from(AggregatedData)
+            .where(
+                AggregatedData.dashboard_id == activated.dashboard_id,
+                AggregatedData.graph_id == base,
+            )
+        )
+        before_metrics = await db.scalar(
+            select(AggregatedData.metrics).where(
+                AggregatedData.dashboard_id == activated.dashboard_id,
+                AggregatedData.graph_id == base,
+            )
+        )
+    assert before_count == 1
+    assert before_metrics["RtgPerSum"] == 42.0
+
+    incoming = await admit(managed_case, [[source_row(RtgPerSum="1")]])
+    warned = await run(managed_case, incoming)
+    assert warned.status == State.AWAITING_CONFIRMATION and warned.overlap is not None
+    async with maker() as db:
+        queued = await service.load(
+            activated.dashboard_id,
+            incoming.id,
+            BatchLoadRequest(
+                generation=warned.generation,
+                warning_revision=warned.warning_revision,
+                report_digest=warned.overlap.digest,
+            ),
+            db,
+        )
+    completed = await run(managed_case, queued)
+    assert completed.status == State.COMPLETED
+
+    rows, state, _ = await snapshot(managed_case)
+    base_rows = [row for row in rows if row.graph_id == base]
+    # The key was added to, not replaced: one row, holding 42 + 1.
+    assert len(base_rows) == before_count
+    assert [row.metrics["RtgPerSum"] for row in base_rows] == [43.0]
+    # The publication advanced the revision by exactly one.
+    assert state.published_revision == 2
+
+
 async def test_additive_merge_cost_beside_a_replace_control(managed_case, monkeypatch):
     """Record merge, publication and lock-held seconds beside a replace control.
 
@@ -698,6 +752,35 @@ async def test_level_three_segment_match_is_reported_and_still_gated(managed_cas
     assert await snapshot(managed_case) == before
 
 
+async def test_cancel_from_the_warning_writes_nothing(managed_case):
+    """Cancel from the Level 3 warning moves the batch to cancelled and writes nothing.
+
+    The stored aggregate rows, the published revision and the reset epoch are all
+    identical to the pre-cancel state, because the cancel endpoint only settles
+    the batch row.
+    """
+    maker, service, activated, _ = managed_case
+    first = await run(
+        managed_case, await admit(managed_case, [[source_row(RtgPerSum="100")]])
+    )
+    assert first.status == State.COMPLETED
+    incoming = await admit(managed_case, [[source_row(RtgPerSum="50")]])
+    warned = await run(managed_case, incoming)
+    assert warned.status == State.AWAITING_CONFIRMATION
+    before = await snapshot(managed_case)
+    before_revision = before[1].published_revision
+    before_epoch = before[1].reset_epoch
+
+    async with maker() as db:
+        cancelled = await service.cancel(activated.dashboard_id, incoming.id, db)
+    assert cancelled.status == State.CANCELLED
+
+    after = await snapshot(managed_case)
+    assert after[0] == before[0]
+    assert after[1].published_revision == before_revision
+    assert after[1].reset_epoch == before_epoch
+
+
 async def test_identical_rows_compare_the_whole_metrics_document(managed_case):
     """A republished identical fact matches and is identical; a changed sum is not."""
     first = await run(managed_case, await admit(managed_case, [[source_row()]]))
@@ -721,6 +804,109 @@ async def test_identical_rows_compare_the_whole_metrics_document(managed_case):
     changed_report = await overlap_report_of(managed_case, changed.id)
     assert changed_report["aggregate_rows"]["matching"] == 6
     assert changed_report["aggregate_rows"]["identical"] == 0
+
+
+async def test_identical_counts_never_change_the_level(managed_case):
+    """Same keys and totals decide the level; only the `identical` diagnostic moves."""
+    from mkobi.models.ingestion_batch import overlap_report_digest
+
+    first = await run(
+        managed_case, await admit(managed_case, [[source_row(RtgPerSum="100")]])
+    )
+    assert first.status == State.COMPLETED
+    identical = await run(
+        managed_case, await admit(managed_case, [[source_row(RtgPerSum="100")]])
+    )
+    changed = await run(
+        managed_case, await admit(managed_case, [[source_row(RtgPerSum="150")]])
+    )
+    assert identical.status == State.AWAITING_CONFIRMATION
+    assert changed.status == State.AWAITING_CONFIRMATION
+    identical_report = await overlap_report_of(managed_case, identical.id)
+    changed_report = await overlap_report_of(managed_case, changed.id)
+    # Same level and matching totals; the exact-equality count differs.
+    assert identical_report["level"] == changed_report["level"] == "key_overlap"
+    assert identical_report["aggregate_rows"]["matching"] == 6
+    assert changed_report["aggregate_rows"]["matching"] == 6
+    assert identical_report["aggregate_rows"]["identical"] == 6
+    assert changed_report["aggregate_rows"]["identical"] == 0
+    # The diagnostic never enters the confirmation digest: the decision is the
+    # same, so the digest the user would confirm is the same.
+    assert overlap_report_digest(identical_report) == overlap_report_digest(
+        changed_report
+    )
+
+
+def test_overlap_report_digest_binds_the_decision_not_the_identical_count():
+    """The digest ignores drifting `identical` but binds every decision field."""
+    from mkobi.models.ingestion_batch import overlap_report_digest
+
+    report = {
+        "level": "key_overlap",
+        "confirmation_required": True,
+        "incoming_dates": ["2024-01-03"],
+        "overlapping_dates": ["2024-01-03"],
+        "excluded_chart_ids": ["annual-brand-volume", "weekly-weight-scatter"],
+        "aggregate_rows": {
+            "incoming": 6,
+            "matching": 6,
+            "new": 0,
+            "identical": 3,
+            "per_graph": [
+                {
+                    "graph_id": "g5",
+                    "chart_id": "g05",
+                    "dimensions": ["date"],
+                    "incoming": 1,
+                    "matching": 1,
+                    "new": 0,
+                    "identical": 1,
+                }
+            ],
+        },
+    }
+    # Drifting only the exact-equality diagnostic never changes the digest.
+    drifted = json.loads(json.dumps(report))
+    drifted["aggregate_rows"]["identical"] = 5
+    drifted["aggregate_rows"]["per_graph"][0]["identical"] = 0
+    assert overlap_report_digest(report) == overlap_report_digest(drifted)
+
+    # Every decision field changes it.
+    def set_level(value):
+        value["level"] = "date_overlap"
+
+    def add_incoming_date(value):
+        value["incoming_dates"].append("2024-01-04")
+
+    def add_overlapping_date(value):
+        value["overlapping_dates"].append("2024-01-04")
+
+    def add_excluded(value):
+        value["excluded_chart_ids"].append("extra")
+
+    def clear_confirmation(value):
+        value["confirmation_required"] = False
+
+    def bump_incoming(value):
+        value["aggregate_rows"]["incoming"] = 7
+
+    def bump_matching(value):
+        value["aggregate_rows"]["matching"] = 5
+
+    mutations = {
+        "level": set_level,
+        "incoming_dates": add_incoming_date,
+        "overlapping_dates": add_overlapping_date,
+        "excluded_chart_ids": add_excluded,
+        "confirmation_required": clear_confirmation,
+        "incoming": bump_incoming,
+        "matching": bump_matching,
+    }
+    base = overlap_report_digest(report)
+    for name, mutate in mutations.items():
+        candidate = json.loads(json.dumps(report))
+        mutate(candidate)
+        assert overlap_report_digest(candidate) != base, name
 
 
 async def test_segment_overlap_counts_per_graph_and_missing_coverage(managed_case):
@@ -950,8 +1136,87 @@ async def test_moved_revision_forces_reconfirmation_without_adding_values(manage
     assert values == {"2024-01-03": 150.0, "2025-01-01": 7.0}
 
 
-async def test_stale_confirmed_digest_reconfirms_without_publishing(managed_case):
-    """A digest that no longer matches the recomputed report re-pauses the batch."""
+async def test_moved_revision_without_remaining_keys_publishes_without_a_warning(
+    managed_case,
+):
+    """A moved revision re-checks the keys: with no match it publishes silently."""
+    maker, _, activated, _ = managed_case
+    first = await run(managed_case, await admit(managed_case, [[source_row()]]))
+    assert first.status == State.COMPLETED
+    # A date-only overlap: shares the stored date but no segment key.
+    batch = await admit(managed_case, [[_base_collision_row()]])
+    # Record a confirmation taken at an older published revision on a batch that
+    # matches no segment key any more: the moved revision re-checks the keys and
+    # must not re-warn when none still match.
+    async with maker() as db:
+        await db.execute(
+            update(IngestionBatch)
+            .where(IngestionBatch.id == batch.id)
+            .values(confirmed_revision=0)
+        )
+        await db.commit()
+    result = await run(managed_case, batch)
+    assert result.status == State.COMPLETED
+    report = await overlap_report_of(managed_case, batch.id)
+    assert report["level"] == "date_overlap"
+    assert report["confirmation_required"] is False
+
+
+async def test_reprepared_report_with_drifted_identical_keeps_confirmation_valid(
+    managed_case, monkeypatch
+):
+    """A re-preparation that only moves the exact-equality count keeps the Load valid.
+
+    The confirmation binds to the decision content, not to the drifting
+    diagnostic, so a report whose `identical` counts moved between the user's
+    decision and the re-run still publishes instead of re-pausing (the livelock).
+    """
+    from mkobi.models.ingestion_batch import BatchLoadRequest
+    from mkobi.workers import ingestion_batch_worker as worker
+
+    maker, service, activated, _ = managed_case
+    first = await run(
+        managed_case, await admit(managed_case, [[source_row(RtgPerSum="100")]])
+    )
+    assert first.status == State.COMPLETED
+    incoming = await admit(managed_case, [[source_row(RtgPerSum="50")]])
+    warned = await run(managed_case, incoming)
+    assert warned.status == State.AWAITING_CONFIRMATION and warned.overlap is not None
+    async with maker() as db:
+        queued = await service.load(
+            activated.dashboard_id,
+            incoming.id,
+            BatchLoadRequest(
+                generation=warned.generation,
+                warning_revision=warned.warning_revision,
+                report_digest=warned.overlap.digest,
+            ),
+            db,
+        )
+
+    original = worker.detect_append_overlap
+
+    async def drifted(*args, **kwargs):
+        result = await original(*args, **kwargs)
+        report = dict(result.report)
+        totals = dict(report["aggregate_rows"])
+        totals["identical"] = totals["identical"] + 1
+        per_graph = [dict(row) for row in totals["per_graph"]]
+        if per_graph:
+            per_graph[0]["identical"] += 1
+        totals["per_graph"] = per_graph
+        report["aggregate_rows"] = totals
+        return worker.AppendOverlap(
+            overlapping_dates=result.overlapping_dates, report=report
+        )
+
+    monkeypatch.setattr(worker, "detect_append_overlap", drifted)
+    completed = await run(managed_case, queued)
+    assert completed.status == State.COMPLETED
+
+
+async def test_tampered_confirmed_digest_reconfirms_without_publishing(managed_case):
+    """A digest that no longer matches the recomputed decision re-pauses the batch."""
     from mkobi.models.ingestion_batch import BatchLoadRequest
 
     maker, service, activated, _ = managed_case
