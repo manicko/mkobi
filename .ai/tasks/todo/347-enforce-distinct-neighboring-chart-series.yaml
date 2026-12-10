@@ -3,9 +3,8 @@ title: "Enforce distinct neighboring series across dashboard charts"
 roadmap_milestone: TRR-02
 executor: DeepSeek
 type: implementation
-status: blocked
+status: pending
 priority: high
-blocked_by: '346'
 
 depends_on:
   - "346"
@@ -15,47 +14,120 @@ source_reference: .ai/plans/93-theiss-dashboard-rework-and-ingestion-observabili
 source_section: "THF-05"
 source_findings:
   - "THF-05"
+  # Audit .ai/tmp/audit-346-347-355-356.md at revision 6116c757, corroborated by
+  # research 346 §2-§6. F-01 identity, F-02 canonical pair already distinct,
+  # F-03 structural short list / missing slot list, F-04 target-path drift,
+  # F-06 no second dashboard type, F-07 hidden series out of reach, F-13
+  # register/doc obligations are creates.
+  - "F-01"
+  - "F-02"
+  - "F-03"
+  - "F-04"
+  - "F-06"
+  - "F-07"
+  - "F-13"
+
+# Attribution correction (audit F-01; research 346 §2.1 and §6.2 item 1).
+# The original criteria attributed the reported "Unknown vs non-prime-time" pair
+# to G07. `charts.json` assigns `distribution` to G07 (`distribution-mix`) and
+# `prime_status` to G08 (`prime-mix`), so the named pair belongs to G08, while
+# the same hash-fallback defect also holds on G07's two-colour list. The original
+# wording and intent are preserved verbatim below instead of being dropped; the
+# active `acceptance_criteria` supersede it by naming both charts.
+superseded_criteria:
+  origin: "plan 93 THF-05 and the pre-research text of task 347"
+  reported_scope: "G07 Unknown and non-prime-time, 16% and 29% adjacent for R.O.C.S."
+  original_acceptance_criteria:
+    - "G07 Unknown and non-prime-time are distinguishable where adjacent, including R.O.C.S. Equivalent adjacent series cases across color-coded chart types and dashboard types use the shared default. Match the legend swatch to the actual fill or marker in screen, PNG and PDF for each series."
+    - "Style assignment remains deterministic and preserves semantic identities, order, totals, pooling and prior-year styling. Document the product-wide default in frontend guidance and align the decision register with it."
+  original_files:
+    - "frontend/src/features/dashboards/ui/charts/chartConversion.ts (assigned no colour; audit F-04)"
+  corrected_identity: "G07 = distribution-mix / distribution; G08 = prime-mix / prime_status. Both are covered; the canonical G08 pair is a regression pin, not the defect."
 
 description: >-
-  Extend the deliverable from task 302 using the compatible shared default approved through task 346. Adjacent marks for different color-coded series must be visually distinguishable and each legend swatch must match its plotted series across dashboard types and supported surfaces.
+  Extend the deliverable from task 302 using the shared default approved through task 346
+  (`go-with-changes`). Task 346 established that no single colour defect exists: entity stacks are
+  already neighbour-aware under register row `P14`, while `profileStack` still assigns each segment
+  independently, so a short catalogue list (`distribution` has two colours), a field with no slot
+  list (`ad_type`), or a value outside a six-slot list (`duration_seconds`) makes rendered segments
+  share a fill by construction. Add one segment assignment that reserves every catalogue pin FIRST
+  and then walks the unlisted labels once, so a canonical label never moves and only an unlisted
+  label does; a derived overflow colour must clear ΔE76 >= 10 against every colour used in that
+  chart (pins, catalogue slots and earlier derived colours). Keep every semantic pin; record the rule
+  as `P15` and document it in a new architecture section. Comparable bars stay untouched and pinned
+  to their year slots, with the modulo-3 duplicate recorded as a residual; legacy managed V1
+  `buildGroupColorMap`, the unmanaged `ChartRenderer` colorway and G11 are documented, not changed.
 
 files:
-  - path: frontend/src/features/dashboards/ui/charts/managedChartV2Figure.ts
+  - path: frontend/src/features/dashboards/ui/charts/managedChartPalette.ts
     targets:
       - type: function
-        name: "marketStack"
+        name: "resolveCatalogueStyle"
+      - type: function
+        name: "resolvedEntitySeriesStyle"
+      - type: function
+        name: "assignSegmentSeriesStyles"
+      - type: function
+        name: "segmentOverflowSeriesStyle"
+        visibility: "module-private"
+      - type: function
+        name: "perceptualDistance76"
+        visibility: "module-private"
   - path: frontend/src/features/dashboards/ui/charts/managedChartV2Figure.ts
     targets:
       - type: function
         name: "profileStack"
-  - path: frontend/src/features/dashboards/ui/charts/managedChartPalette.ts
-    targets:
-      - type: function
-        name: "segmentSeriesStyle"
-  - path: frontend/src/features/dashboards/ui/charts/chartConversion.ts
+  - path: frontend/src/features/dashboards/ui/charts/managedChartConversion.test.ts
     targets:
       - type: module
-        name: "generic chart series conversion"
+        name: "segment series fill assignment suite"
+  - path: frontend/src/features/dashboards/ui/managed/managedDashboardPdfTypography.test.ts
+    targets:
+      - type: module
+        name: "screen and PDF marker colour parity and truncated segment population"
   - path: docs/07-frontend/architecture.md
     targets:
       - type: document
-        name: "dashboard chart default styling"
+        name: "new section: managed V2 chart series colour default"
   - path: docs/00-overview/decision-register.md
     targets:
       - type: document
-        name: "existing chart color ruling and global default"
+        name: "new row P15: segment and keyed series colour rule"
 
 acceptance_criteria:
-  - "G07 Unknown and non-prime-time are distinguishable where adjacent, including R.O.C.S. Equivalent adjacent series cases across color-coded chart types and dashboard types use the shared default. Match the legend swatch to the actual fill or marker in screen, PNG and PDF for each series."
-  - "Style assignment remains deterministic and preserves semantic identities, order, totals, pooling and prior-year styling. Document the product-wide default in frontend guidance and align the decision register with it."
+  - "Corrected G07 case: with `distribution` rendering `Орбитальный`, `Сетевой` and the unlisted `Unknown`, all three fills are pairwise distinct in all five palettes, and `Unknown` - which hashes onto `Сетевой`'s pinned slot - is the label that moves while `Сетевой` keeps its catalogue colour."
+  - "Corrected G08 case: the canonical `prime_status` pins (`Вне блока`, `Вне прайм-тайма`, `Прайм-тайм`, `Unknown`) keep `colors[index]` in all five palettes, and an unlisted non-prime label takes a free or derived colour instead of `palette.others` or a canonical year fill while a canonical label draws."
+  - "Mechanism fixed and testable: catalogue and slot-map pins are reserved FIRST and are absolute; unlisted labels are then assigned in exactly one walk order, avoiding every pinned colour and every colour held by an earlier unlisted label, resolving through the shared catalogue core `resolveCatalogueStyle(colors, preferredSlot, variant, blocked)` and taking a free catalogue slot wherever one exists; only on catalogue exhaustion does the segment perceptual overflow take over. The walk list is the declared `segment_order` filtered to segments that have rows, otherwise the sorted rendered keys; `profileStack` skips absent segments but keeps `legendRank` over the declared list."
+  - "Scope is exact: entity stacks G01/G02/G04 keep the `P14` walk unchanged; segment stacks G05-G10 adopt the segment rule, including horizontal stacks; comparable bars G03 stay untouched and pinned to their year slots. Because `yearSeriesStyle` slots on `year % 3`, three consecutive years stay distinct and any two years congruent modulo 3 (for example 2023 and 2026) share a slot whenever both render; a four-year comparison is the recorded residual. The legacy `buildGroupColorMap` path, the unmanaged `ChartRenderer` colorway and G11 are out of scope and unchanged."
+  - "All-distinct rule: every rendered segment of one chart receives a distinct fill (all-distinct, never merely consecutive in nominal order), because per-brand presence may omit any intermediate segment. The rule holds for a field with no slot list (`ad_type`), for a value outside the six-slot list (`duration_seconds`, fixture keys `'0'`, `'5'`, `'7'` - the `\" s\"` suffix is display-only and never a stored key) and under sparse presence."
+  - "Overflow rule: catalogue colours are assigned while any free catalogue slot exists and are only required to differ exactly; derivation starts ONLY on catalogue exhaustion. A derived segment then takes a deterministic solid from the module-private `segmentOverflowSeriesStyle` - a golden-angle `hsl(H 65% 50%)` walk keyed by `${field}:${segment}`, stepped until it clears ΔE76 >= 10 against every colour used in that chart (pins, catalogue slots and any earlier derived colour) as reported by the module-private `perceptualDistance76` helper. The walk is bounded at 360 attempts and returns its last candidate if none clears, mirroring `overflowSeriesStyle`; that branch is unreachable for a finite used-colour set. `culori` is not imported and the helper is module-private. No pattern, opacity, reorder, new marker key or hidden series. The shared entity `overflowSeriesStyle`/`P14` keeps its exact-string blocking and is unchanged, and neither new symbol changes `segmentSeriesStyle` or `assignEntitySeriesStyles` outputs. Derived colours are palette-independent, as `P14` already records."
+  - "Legend criterion: `trace.marker.color` is the only colour carrier; `Object.keys(trace.marker) === ['color']` for every bar trace; every legend-visible trace has a distinct name so an entry is attributable; for segment charts the legend fill set equals the plotted fill set one-to-one."
+  - "Semantic pins preserved: every label in a field's slot map keeps `colors[index]` in all five palettes; `kind:'others'` always keeps `palette.others` and a literal brand `OTHERS` never does; comparable-bar years keep their slots (palette D `2023`/`2024` as `#4A69AE`/`#D98753`)."
+  - "Stability and parity: assignment is a pure function of palette, field, dimension mode and the ordered rendered series - no viewport, typography, clock, locale, storage or randomness - and trace identity, order, `legendrank`, values and `customdata` are unchanged. Screen and PDF typography agree on marker colours; a truncated PDF population keeps every surviving fill for a `channel` fixture that carries `segment_order` (`groups.slice(0, N)` in canonical order), while the row-derived case is the recorded residual (research 346 R2). The PNG compiles the same figure input at its export viewport and colour is a pure function of that input, so PNG parity is structural."
+  - "Minimal boundary: `resolveCatalogueStyle(colors, preferredSlot, variant, blocked)` is extracted and called by both `resolvedEntitySeriesStyle` (with `palette.brand`, keeping `overflowSeriesStyle` as its fallback) and `assignSegmentSeriesStyles` (with `segmentColors(palette, field)`); `profileStack` is the single new call site. The new `segmentOverflowSeriesStyle` and `perceptualDistance76` symbols stay module-private (not exported); the test mirrors the distance formula. `segmentSeriesStyle` and `assignEntitySeriesStyles` keep their contracts and outputs, no palette hex or `theissV2PaletteSlots.json` entry changes, and every existing entity pin plus the one pinned segment colour stay green."
+  - "Ruling and documentation: `P15` is added to `docs/00-overview/decision-register.md` as one deterministic, all-distinct, slot-pinned, overflow-derived assignment for the rendered series of one managed V2 chart, with rejected alternatives (palette extension, identity-only stable hash, server `color_slot`, pattern/opacity differentiation). Its consequence records that segment-derived colours carry the ΔE76 >= 10 guarantee while `P14`'s entity overflow keeps exact-inequality blocking, that legend toggles can re-adjacent two series, and that years congruent modulo 3 share a slot (so a four-year comparison is the residual). Status is `active` and evidence is `plan 94; research 346 §4-§6; maintainer ratification recorded at TRR-02 acceptance`, so the task is not blocked on an absent maintainer. A new `docs/07-frontend/architecture.md` section documents the owner module, slot semantics, the pins-first rule, the perceptual overflow, surfaces, the hidden-series limitation and the truncation residual."
+  - "The hidden-series limitation is recorded as an accepted limitation, not as coverage: legend toggles cannot re-open a pure figure assignment, so two previously non-touching series may share a fill after a hide."
 
 acceptance_evidence:
-  - "Callable figure tests and matched rendered/export evidence for G07, a different scope and another applicable dashboard path, including overflow and supported palettes."
-  - "Documentation diff and focused test/build output."
+  - "New figure-object tests in `managedChartConversion.test.ts` covering all eleven cases of research 346 §6.3: (1) G07 pairwise-distinct in palettes A-E with the unlisted label moving; (2) exact slot-map colours in all five palettes (channel slot 0, the three year slots, the `prime_status` map) plus the moved label; (3) an unlisted `prime_status` label not adopting `palette.others`; (4) `ad_type` with no slot list; (5) `duration_seconds` with fixture keys `'0'`, `'5'`, `'7'`; (6) sparse presence with the middle segment omitted; (7) deterministic overflow proving ΔE76 >= 10 against pins, catalogue slots and a second derived colour on the same field; (8) legend one-to-one with `Object.keys(marker) === ['color']`; (9) trace identity, order, `legendrank`, values and `customdata` unchanged; (10) screen/PDF typography and the truncated `channel` + `segment_order` population; (11) the existing entity pins in `managedChartConversion.test.ts` unchanged."
+  - "The ΔE76 guard is asserted through a test mirror of the module-private sRGB/HSL->Lab helper; it converts the derived `hsl()` value and the plotted catalogue hexes, and no `culori` import or hardcoded distance is allowed."
+  - "The existing screen/PDF parity assertion in `managedDashboardPdfTypography.test.ts` extended to segment marker colours, with the truncated `channel` + `segment_order` case built by `groups.slice(0, N)` in canonical order and exercising `profileStack` rather than an entity stack."
+  - "Gate output at the delivery revision: `.\\Makefile.ps1 fe-test-fast managedChartConversion.test.ts ManagedChartRenderer.test.tsx ChartRenderer.test.tsx`, `.\\Makefile.ps1 fe-test-fast managedDashboardPdfTypography.test.ts` and `npm --prefix frontend run build`."
+  - "Documentation diff: the new architecture section and the `P15` row, matching the statement, alternatives and consequence fixed in plan 94, with status `active` and evidence `plan 94; research 346 §4-§6; maintainer ratification recorded at TRR-02 acceptance`."
 
 tests_to_run:
   - ".\\Makefile.ps1 fe-test-fast managedChartConversion.test.ts ManagedChartRenderer.test.tsx ChartRenderer.test.tsx"
+  - ".\\Makefile.ps1 fe-test-fast managedDashboardPdfTypography.test.ts"
   - "npm --prefix frontend run build"
 
 out_of_scope:
-  - "Task 356 owns weekly axis labels. Existing chart data and identities stay intact."
+  - "Weekly axis label density and zoom behaviour - task 356 owns them, and it serialises after this task on the same two modules."
+  - "Comparable-bar year slots beyond the modulo-3 rule: `comparableBars` calls `yearSeriesStyle`, which slots on `year % 3`, so 2023 and 2026 share a slot whenever both render. The builder is outside this task's boundary; the modulo-3 residual and the four-year duplicate are recorded in `P15` and the architecture section."
+  - "Legacy managed V1 colour assignment `buildGroupColorMap` in `managedChartConversion.ts` (order-sorted, set-scoped, adjacency-blind, no approved palette) - recorded as an out-of-scope alternative owner, not changed (audit F-04, research 346 P5)."
+  - "The unmanaged `chartConversion.ts` / `ChartRenderer.tsx` Plotly default colorway - assigns no colour, out of scope and unchanged (audit F-04, research 346 P6)."
+  - "G11 scatter: one marker colour with the legend hidden, no colour-coded series to distinguish (audit F-08)."
+  - "`theissV2PaletteSlots.json` source labels and every approved palette hex - no new category identifiers and no hex edits (research 346 §6.1)."
+  - "`SeriesStyle.pattern` and `.symbol`, which the bar path never applies - must stay unused (audit F-16)."
+  - "Optional correction of `.ai/plans/design/MKOBI_REQUIREMENTS_V2.md:194/212` - a maintainer decision, not this task (audit F-13)."
+  - "Hidden-series adjacency behind a Plotly restyle or legend event - recorded as an accepted limitation here; an event seam belongs to task 356's wrapper change (audit F-07)."
+  - "Confirming `P15`'s ratification - recorded at TRR-02 acceptance; this task drafts the row with status `active` and the provisional evidence text, so it is not blocked on an absent maintainer."

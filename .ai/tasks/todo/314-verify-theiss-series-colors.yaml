@@ -13,16 +13,22 @@ source_reference: .ai/plans/93-theiss-dashboard-rework-and-ingestion-observabili
 source_section: THF-05
 source_findings: [THF-05]
 extra_context: Prior THEISS-02 evidence is retained in .ai/problems/04_theiss_dashboard_followup_problems.md.
+# Attribution and scope correction only (audit F-01; research 346 §2.1 and §6.2 item 1).
+# G07 is `distribution-mix` (`distribution`); `prime_status` is G08 `prime-mix`. The verification
+# intent and its cases are unchanged; the wording no longer attributes the non-prime label to G07
+# and no longer calls the non-V2 path a "shared" default case.
 description: >-
   Independently verify the figure, export and shared style changes delivered under 302 and 347 on a pinned revision. Treat prior prepared captures as historical.
 verification_steps:
   - Capture the reported pair or the approved equivalent fixture with palette E, in full and pooled legends. Compare visible neighbors, swatches and the same snapshot's export.
   - Review evidence for all supported palettes, an independent category, sparse periods, and the overflow palette case identified in task 311.
-  - Reproduce the G07 Unknown and non-prime-time collision on R.O.C.S. or its equivalent fixture. Check representative non-Theiss paths, applicable palettes and screen, PNG and PDF color-to-legend parity.
+  - Reproduce the reported non-prime-time collision on R.O.C.S. or its equivalent fixture at the chart that carries the field: G08 `prime-mix` (`prime_status`) for the non-prime label, and G07 `distribution-mix` (`distribution`) for the unlisted-value case (audit F-01; research 346 §2.1). Check representative non-V2 paths, applicable palettes and screen, PNG and PDF color-to-legend parity.
+  - Pin the G07/G08 segment string inventory from a real publication before signing off (research 346 R4). The defect is structural - two colours on `distribution` and no slot list on `ad_type` - but the reported labels must be evidenced from live data, not inferred from the catalogue.
+  - Rebuild the rendered/export evidence bundle before the checks: the earlier `.ai/tmp/evidence-89/` bundle (audit F-15) is absent; treat it as historical and regenerate.
 pass_criteria:
   - Rendered neighboring marks and legend swatches are distinguishable on both viewing and export surfaces, with deterministic styles for identical ordered data.
   - Group identity, totals, series order, pooled Others and prior-year line semantics hold for the tested cases.
-  - The documented common default applies to every applicable color-coded dashboard chart path in the inventory, including horizontal segment stacks and the tested shared non-Theiss case.
+  - The documented common default applies to every applicable segment and entity chart path in the inventory, including horizontal segment stacks; comparable bars keep their pinned year slots, with the modulo-3 duplicate (for example 2023 and 2026 sharing a slot when both render) expected rather than treated as a defect; the tested non-V2 comparison path (the V1 managed branch or the unmanaged `ChartRenderer`) is expected to differ, because it has no approved palette and no shared default to appeal to.
 acceptance_evidence:
   - Attach the revision or fixture, exact scopes and palettes, snapshots, fill and legend values, comparison notes and focused test output.
 out_of_scope:
@@ -64,24 +70,25 @@ prepared_evidence:
       C:\py_dev\mkobi\.ai\tmp\validate-impl\6728938-codex-queue\live.env (admin user; never copied
       into this task file)
   static_anchors:
-    - 'managedChartPalette.ts:247-274 neighbour-aware assignment; :109-113 palette E slot 8 #477B96; :180-225 overflow style'
-    - 'managedChartV2Figure.ts:765 swatch is marker.color; :896-919 order/totals/prior untouched'
-    - 'managedChartConversion.test.ts:821 reported pair separated in every palette, full and pooled; :831 every touching pair + swatch==fill; :850 PDF prefix and typography parity; :913 determinism incl. paletteId E; :885 overflow'
-    - 'ManagedChartRenderer.test.tsx:1367 literal OTHERS vs pooled group; :1034 prior-year line'
+    - '`managedChartPalette.ts` symbols: `assignEntitySeriesStyles` (neighbour-aware assignment), `overflowSeriesStyle` (entity overflow), the palette-E slot values; re-locate by symbol, never by line, after task 347 adds its helper and export.'
+    - '`managedChartV2Figure.ts` symbols: `barTrace` (swatch is `marker.color`), `profileStack` (segment styles), `marketStack` (order, totals, prior-year line).'
+    - '`managedChartConversion.test.ts` cases by name: reported-pair separation, every touching pair plus swatch==fill, PDF prefix and typography parity, determinism including palette E, overflow; re-locate by `describe`/test name.'
+    - '`ManagedChartRenderer.test.tsx` cases by name: literal `OTHERS` versus the pooled group, and the prior-year line; re-locate by test name.'
   not_yet_evidenced:
     - 'The exact pair named in the task 302 report; covered by the committed conversion tests, not re-rendered.'
     - 'Legend entries beyond the first 14 of the 33 rendered G01 entries; the committed test covers every touching pair.'
     - 'PDF text inspection: charts are embedded as images, so pdftotext finds no tick or label text.'
-  reuse:
-    - '.ai/tmp/evidence-89/314-rendered.md'
-    - '.ai/tmp/evidence-89/314-palettes.json'
-    - '.ai/tmp/evidence-89/314-g01-palette-E.png'
-    - '.ai/tmp/evidence-89/314-dashboard.pdf'
-  evidence_files:
-    - '.ai/tmp/evidence-89/314-rendered.md'
-    - '.ai/tmp/evidence-89/314-palettes.json'
-    - '.ai/tmp/evidence-89/314-g01-palette-E.png'
-    - '.ai/tmp/evidence-89/314-dashboard.pdf'
-    - '.ai/tmp/evidence-89/gates.log'
-    - '.ai/tmp/evidence-89/RUNTIME.md'
-    - '.ai/tasks/validation/codex-verification-prep-2026-12-09.md'
+# Evidence is regenerated in this task's own lane at the pinned revision. The earlier
+# `.ai/tmp/evidence-89/` bundle is absent in this worktree (audit F-15), so those paths are
+# historical only and must not be presented as evidence.
+regenerate:
+  revision: '<pin at execution>'
+  lane: 'live project + published Theiss fixture, per verification_steps'
+  artifacts:
+    - 'rendered captures: full and pooled legends, palette E plus the other supported palettes, screen'
+    - 'PNG export per chart and the dashboard PDF for the same snapshot'
+    - 'palette, fill and legend value table extracted from the captures'
+    - 'focused gate output (`fe-test-fast` plus build) at the pinned revision'
+    - 'runtime record: project, app image, SPA bundle, dashboard id, package and publication revisions, applied filter payload'
+  historical:
+    - '.ai/tmp/evidence-89/ is absent here; treat it as historical and do not cite it as evidence.'

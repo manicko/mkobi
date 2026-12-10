@@ -3,11 +3,11 @@ title: "Show intermediate weekly tick labels during zoom"
 roadmap_milestone: TRR-02
 executor: DeepSeek
 type: implementation
-status: blocked
+status: pending
 priority: high
-blocked_by: '355'
 
 depends_on:
+  - "310"
   - "355"
   - "347"
 
@@ -15,34 +15,99 @@ source_reference: .ai/plans/93-theiss-dashboard-rework-and-ingestion-observabili
 source_section: "THF-11"
 source_findings:
   - "THF-11"
+  # Audit .ai/tmp/audit-346-347-355-356.md at revision 6116c757, corroborated by
+  # research 355 §2-§7. F-09 no relayout/revision seam, F-10 ticklabelindex is
+  # date/linear only, F-11 every chart test mocks Plotly, F-12 the fixed-subset
+  # paragraph becomes false.
+  - "F-09"
+  - "F-10"
+  - "F-11"
+  - "F-12"
 
 description: >-
-  Implement the public-API approach accepted in 355 on Theiss weekly charts. Recompute the visible tick density against the viewport while keeping weekly values and alignment stable.
+  Implement the public-API approach accepted in 355 (`go`) on Theiss weekly charts. The tick subset
+  stops being a constant of the full range: the visible category window becomes a typed rendering
+  input on `ManagedV2FigureInput`, documented like `viewport` - not analytical scope, not a query key,
+  not part of an export snapshot - while `weeklyLabelBudget` derives its stride from the visible pitch
+  and `ManagedChartRenderer` owns the window per chart from `plotly_relayout`. The window is carried
+  and consumed ONLY for the weekly category axis: `ManagedChartRenderer` renders every managed chart,
+  so a weekly-only guard is load-bearing and a relayout on any other chart must leave its figure and
+  the wrapper's props unchanged. The axis stays `type: 'category'` with ISO-key `tickvals`,
+  `DD/MM/YYYY` `ticktext` and the pinned `[-0.5, N-0.5]` range, so trace, hover and export identities
+  do not move. Two measured facts must be honoured rather than worked around: Plotly mutates and
+  retains the layout object it is given, so a rendered `presentation.figure.layout` is never a
+  baseline and never compared against; and a recompile with a fixed full range resets a user zoom
+  unless the app feeds the window back into the figure input. Task 347 lands first because both tasks
+  edit `managedChartPalette.ts` and `managedChartV2Figure.ts`.
 
 files:
   - path: frontend/src/features/dashboards/ui/charts/managedChartV2Figure.ts
     targets:
       - type: function
         name: "weeklyLabelBudget"
-  - path: frontend/src/features/dashboards/ui/charts/managedChartV2Figure.ts
-    targets:
       - type: function
         name: "marketStack"
+  - path: frontend/src/features/dashboards/ui/charts/managedChartPalette.ts
+    targets:
+      - type: interface
+        name: "ManagedV2FigureInput"
   - path: frontend/src/shared/components/PlotlyComponent.tsx
     targets:
       - type: component
         name: "PlotlyChart"
+  - path: frontend/src/features/dashboards/ui/charts/ManagedChartRenderer.tsx
+    targets:
+      - type: component
+        name: "ManagedChartRenderer"
+  - path: frontend/src/features/dashboards/ui/charts/managedWeeklyDisplayLabels.test.ts
+    targets:
+      - type: module
+        name: "visible-window tick budget, incl. the 960 px PNG row"
+  - path: frontend/src/features/dashboards/ui/charts/PlotlyChart.test.tsx
+    targets:
+      - type: module
+        name: "wrapper event forwarding"
+  - path: frontend/src/features/dashboards/ui/charts/ManagedChartRenderer.test.tsx
+    targets:
+      - type: module
+        name: "relayout wiring, payload shapes, loop guard, weekly-only guard, resize"
+  - path: docs/07-frontend/architecture.md
+    targets:
+      - type: document
+        name: "ISO-week label density paragraph"
 
 acceptance_criteria:
-  - "Zoom into a short fitting range and see intermediate week-start dates as space permits, including every fitting week; pan and reset update labels without losing the selected viewport or generating update loops."
-  - "Preserve tested wide/narrow initial geometry, ISO Monday and week 53 alignment, all trace/hover/group identities and stable full-range export labels. Use only Plotly configuration or supported application-side integration APIs."
+  - "Zooming re-derives labels so the realised drawn pitch satisfies the label footprint plus clearance for every visible week: the same realised-pitch inequality the suite already asserts, at 1838 and 390 screen typography and at 1600 PDF typography."
+  - "Fractional category-range boundaries label the correct first and last visible week, and a window partly outside the data clamps instead of producing an empty tick set."
+  - "Every accepted payload shape is handled: `xaxis.range[0]`/`xaxis.range[1]`, the `xaxis.range: [a, b]` array delivered by the reset arm, and `xaxis.autorange: true` translated back to the pinned `[-0.5, N-0.5]` range. An event carrying no x range (a legend-click or `dragmode` payload, or the app's own tick update) leaves the window unchanged, an identical range is not re-applied, and no update loop is generated."
+  - "Pan re-derives once per gesture and never loses the selected viewport; a card resize recompiles at the new width WITH the zoomed window and the pure model re-derives the subset for that width."
+  - "When no window is supplied, the model is bit-identical to today's documented rows the suite asserts (65 at 1838 px, 44 at 1366, 33 in the 1600 px PDF, 26 in the 1151 px pair slot, 7 on the 390 px phone card, 1 in the 94 px PDF phone case), and the 960 px PNG width is pinned at the documented 26 only after its pre-change count is recorded, with the pinned range, near-vertical angle and totals budget unchanged."
+  - "ISO Monday and week-53 alignment, `categoryarray` and `tickvals` identity, bar and prior-point `x`, annotation ordinals, hover `customdata` and every trace/group identity are unchanged."
+  - "Full-range export labels are bit-identical: the export input carries no window, and `managedDashboardExport.figureFor` and the export seam are untouched."
+  - "Only public Plotly configuration and supported application-side integration APIs are used: no fork, no patch, no dependency or lockfile change, no date-axis conversion, no `ticklabelindex`, no rangeslider, and no wrapper prop beyond `onRelayout`."
+  - "`uirevision` is not introduced as a second viewport authority; the application owns the range once the window is part of the figure input."
+  - "The mutable-layout fact is respected and recorded: a rendered `presentation.figure.layout` is never compared against nor used to derive a full-range baseline, and the recompile-resets-zoom behaviour is documented rather than left for a reader to rediscover."
+  - "The window is weekly-only: it is carried and consumed only for the weekly category axis (the ISO-week chart and its prior-year line), and a relayout on a non-weekly managed chart leaves that chart's figure and the wrapper's props unchanged."
+  - "`docs/07-frontend/architecture.md` no longer states a fixed tick subset that zoom cannot change; the policy is restated as a function of the visible window with the full-range counts unchanged, and it states that a partially visible week is labelled only when its band centre is inside the viewport."
 
 acceptance_evidence:
-  - "Deterministic range/tick model and event handling tests, rendered before/zoom/pan/reset evidence, and exported-axis comparison."
+  - "Pure-model cases in `managedWeeklyDisplayLabels.test.ts`: 6/12/26/65-week windows at the named surfaces, fractional first and last ordinals, clamping past the data, identity when capacity >= N, the existing `44 / 65 / 7 / 33 / 26 / 1` rows unchanged, and a new `{ label: '960 PNG (screen)', width: 960 }` row added after recording its pre-change count and confirming it equals the documented 26 - if it differs, the documented count and AC5 are corrected rather than encoding a new expectation."
+  - "Wrapper forwarding test in `PlotlyChart.test.tsx` (`onRelayout` only) and the extended `./PlotlyChart` fake in `ManagedChartRenderer.test.tsx`: an event with `{'xaxis.range[0]':20.3,'xaxis.range[1]':26.4}` and an event with `{'xaxis.range':[20.3,26.4]}` both move the window; `{'xaxis.autorange':true}` re-pins; an event with no x range leaves the window unchanged; an identical range is not re-applied."
+  - "Wiring cases for the resize path through the existing observer fake in `ManagedChartRenderer.test.tsx`: a resize recompiles at the new width with the zoomed window, and a relayout handed to a non-weekly managed chart leaves its figure and the recorded wrapper props unchanged."
+  - "Gate output at the delivery revision: `.\\Makefile.ps1 fe-test-fast managedWeeklyDisplayLabels.test.ts PlotlyChart.test.tsx ManagedChartRenderer.test.tsx` and `npm --prefix frontend run build`."
+  - "Documentation diff of the ISO-week density paragraph, including the partially-visible-week rule (research 355 §8.7); rendered zoom/pan/reset evidence and the exported-axis comparison remain task 316's runtime lane, not this task's."
 
 tests_to_run:
   - ".\\Makefile.ps1 fe-test-fast managedWeeklyDisplayLabels.test.ts PlotlyChart.test.tsx ManagedChartRenderer.test.tsx"
   - "npm --prefix frontend run build"
 
 out_of_scope:
-  - "No Plotly fork, dependency patch or change to underlying weekly data."
+  - "Colour assignment for segment and entity series - task 347 owns it and lands first on the same two modules."
+  - "The V1 legacy builder (`managedChartConversion.ts`), the unmanaged `ChartRenderer` and the export seam - no window and no change."
+  - "Any vendor change: no Plotly fork, patch, `npm` dependency or `package-lock.json` edit (research 355 §7.3)."
+  - "Axis-type conversion to `date` or `linear`, `ticklabelindex`, `xaxis.rangeslider` and `layout.datarevision` - all measured and rejected in research 355 §4."
+  - "`uirevision` as a substitute for app-owned range; it preserves the viewport but leaves the stale tick set (research 355 §8.6)."
+  - "A `revision` prop on the shared wrapper: the app-owned figure changes prop identity on every re-derivation, so `revision` would widen the shared contract with no criterion behind it."
+  - "Rendered browser proof of zoom, pan and reset and the exported-axis comparison - task 316 verifies them in its runtime lane."
+  - "Weekly labels for a week whose band centre is outside the viewport: the model follows Plotly's draw rule and labels only centre-visible weeks; the limitation is documented, not worked around (research 355 §8.7)."
+  - "The effect of a legend visibility toggle on a zoomed axis - handed to task 316's lane and recorded there as unverified input, not claimed here (research 355 §9)."
