@@ -575,6 +575,100 @@ async def test_overwrite_inserts_and_never_merges_a_same_key_row(
 
 
 @pytest.mark.asyncio
+async def test_managed_publication_adds_while_legacy_upload_replaces(
+    manager: StorageManager, async_db_session: AsyncSession
+):
+    """One write path, two policies: each caller selects its own.
+
+    The managed publication path calls ``save_aggregates`` with
+    ``merge=AggregateMergePolicy.ADDITIVE`` (``store_prepared`` in
+    ``workers/ingestion_batch_worker.py``), so an existing key's additive
+    primitives combine. The legacy upload path calls ``save_aggregates`` with
+    the default ``REPLACE`` (``workers/data_worker.py``), so an existing key's
+    finished value is overwritten. This test fails if either policy is applied
+    to the other path: the managed row would stop summing, or the legacy row
+    would start summing.
+    """
+    dashboard = await DashboardRepository().create(
+        db=async_db_session,
+        name=f"merge_contract_{uuid4().hex[:12]}",
+        description="Managed additive versus legacy replace",
+    )
+    await async_db_session.commit()
+    managed_graph = await GraphRepository().create(
+        db=async_db_session,
+        dashboard_id=dashboard.id,
+        name=f"managed_graph_{uuid4().hex[:8]}",
+        type=GraphType.TABLE,
+        config={},
+        dimensions=["region"],
+        metrics=["RtgPerSum", "StandRtgPerSum"],
+    )
+    legacy_graph = await GraphRepository().create(
+        db=async_db_session,
+        dashboard_id=dashboard.id,
+        name=f"legacy_graph_{uuid4().hex[:8]}",
+        type=GraphType.TABLE,
+        config={},
+        dimensions=["region"],
+        metrics=["sales_mean"],
+    )
+    await async_db_session.commit()
+
+    # Managed publication: two APPENDs of the same key add their primitives.
+    for value, observed in ((5.0, 1), (7.0, 2)):
+        await manager.save_aggregates(
+            dashboard_id=dashboard.id,
+            aggregates=[
+                {
+                    "graph_id": managed_graph.id,
+                    "dims": {"region": "A"},
+                    "metrics": _managed_metrics(
+                        {"RtgPerSum": value, "StandRtgPerSum": value},
+                        observed={"RtgPerSum": observed, "StandRtgPerSum": observed},
+                        eligible=observed,
+                    ),
+                }
+            ],
+            clear_old=False,
+            merge=AggregateMergePolicy.ADDITIVE,
+        )
+
+    # Legacy upload: two APPENDs of the same key replace the finished value.
+    for value in (5.0, 7.0):
+        await manager.save_aggregates(
+            dashboard_id=dashboard.id,
+            aggregates=[
+                {
+                    "graph_id": legacy_graph.id,
+                    "dims": {"region": "A"},
+                    "metrics": {"sales_mean": value},
+                }
+            ],
+            clear_old=False,
+        )
+
+    managed_row = await async_db_session.scalar(
+        select(AggregatedData).where(
+            AggregatedData.dashboard_id == dashboard.id,
+            AggregatedData.graph_id == managed_graph.id,
+        )
+    )
+    legacy_row = await async_db_session.scalar(
+        select(AggregatedData).where(
+            AggregatedData.dashboard_id == dashboard.id,
+            AggregatedData.graph_id == legacy_graph.id,
+        )
+    )
+    assert managed_row is not None and legacy_row is not None
+    # Managed APPEND added the primitives (5 + 7, observations 1 + 2).
+    assert managed_row.metrics["RtgPerSum"] == 12.0
+    assert managed_row.metrics[COVERAGE_KEY]["measures"]["RtgPerSum"]["observed"] == 3
+    # Legacy APPEND replaced the finished value (7, not 12).
+    assert legacy_row.metrics == {"sales_mean": 7.0}
+
+
+@pytest.mark.asyncio
 async def test_clear_graph_data_compat_deprecated(async_db_session: AsyncSession):
     """Test clear_graph_data_compat emits deprecation warning."""
     graph_id = uuid4()
