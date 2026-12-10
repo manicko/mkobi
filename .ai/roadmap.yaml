@@ -12,13 +12,14 @@
 # Accepted history is frozen in `docs/roadmap/archive/<year>.md`; it is never re-edited, only appended.
 
 version: 1
-updated: 2026-12-08
+updated: 2026-12-10
 
 # Track to document mapping. `render` builds the milestone link as `<doc>#<milestone id, lowercased>`.
 tracks:
   pa-ing: docs/roadmap/r-01-pa-ingestion.md
   m03: docs/roadmap/r-02-m03-release.md
   ia: docs/roadmap/r-03-identity-access.md
+  trr: docs/roadmap/r-04-theiss-row-reduction.md
 
 milestones:
   - id: PA-ING-05
@@ -82,3 +83,20 @@ milestones:
       - The hosted workflow runs the release gate on a pull request and reports a receipt
       - Weekly dependency candidates are produced by an automatic workflow
       - The release images qualify and roll back on a recorded run
+
+  - id: TRR-01
+    track: trr
+    title: Theiss row reduction and additive APPEND
+    status: in-progress
+    owner: tech-lead
+    plan: .ai/plans/91-theiss-row-reduction-and-additive-append.md
+    review_by: 2026-12-24
+    accepts_when:
+      - The retained-grain specification, the decision register and every contract, operator, schema, index, data-flow, frontend and reference document state APPEND adds and RESET + LOAD replaces, with three overlap levels and no channel-completeness rule
+      - The shipped Theiss definition stores no `source_channel` and publishes one base graph for G01-G04 after its apply, with no additional re-upload for the collapse and every chart returning the same values as before at the documented tolerance
+      - Managed APPEND merges additively with per-component proof; legacy and generic APPEND still replace and a test pins the asymmetry
+      - Overlap detection is set-based at the segment-graph grain, its plan is recorded, and its wall-clock meets the pre-registered bound or the batch reports that it does not
+      - Level 3 stops in AWAITING_CONFIRMATION with a required digest and re-confirms when the revision moved; a stale digest returns the refreshed report as problem+json; Level 2 auto-proceed exists only after the merge
+      - Idempotency, atomicity, freshness and reset/overwrite are proved by tests rather than asserted in prose
+      - test-all, check, migration-check, config-check --offline/--contracts, api-inventory -Check and the frontend build are clean at the pinned revision
+      - The APPEND path is verified end to end: every level loads, duplication never permanently blocks, Append anyway completes an additive load, and the appended totals equal a single full load

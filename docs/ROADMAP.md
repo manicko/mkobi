@@ -28,6 +28,7 @@ related:
 | [PA-ING-05](roadmap/r-01-pa-ingestion.md#pa-ing-05) | in-progress | implementor | 0 | - |
 | [PA-ING-06](roadmap/r-01-pa-ingestion.md#pa-ing-06) | in-progress | implementor | 1 | 282 - Validate the joint ingestion release in the production path |
 | [IA-01](roadmap/r-03-identity-access.md#ia-01) | in-progress | tech-lead | 0 | - |
+| [TRR-01](roadmap/r-04-theiss-row-reduction.md#trr-01) | in-progress | tech-lead | 0 | - |
 | [M03](roadmap/r-02-m03-release.md#m03) | blocked | maintainer | 2 | Maintainer publishes the PR workflow, runs the hosted pilot, and supplies the registry and rollback inputs |
 <!-- END:now -->
 
@@ -38,6 +39,7 @@ related:
 | [Ingestion remediation (PA-ING)](roadmap/r-01-pa-ingestion.md) | Typed ingestion failures, publication consistency, staging capacity, locks and residence. |
 | [Hosted CI and release (M03)](roadmap/r-02-m03-release.md) | Hosted pull-request gate, dependency reports and release-image qualification. |
 | [Identity and access (IA)](roadmap/r-03-identity-access.md) | Database concurrency, authentication, authorization and the security baseline. |
+| [Theiss row reduction and append (TRR)](roadmap/r-04-theiss-row-reduction.md) | Theiss stored-grain reduction and additive APPEND for managed dashboards. |
 
 ## Gates
 

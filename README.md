@@ -135,6 +135,28 @@ Sensitive data (passwords, JWT keys) is stored only in environment variables.
 - **Editor**: uploading CSV files, triggering data recalculation
 - **Viewer**: dashboard viewing only
 
+## Managed dashboards (current data contract)
+
+- **Reduced stored grain.** A managed package stores one aggregate row per retained grain:
+  `date`, `audience`, `category`, `advertiser`, `brand`, plus the one segment dimension of a
+  profile chart. The raw `source_channel` is a preprocessing input and is never stored; the G10
+  `channel` is derived from `tvCompanyName`.
+- **Eight stored graphs for eleven charts.** The Theiss package resolves its G01-G04 BAR charts onto
+  one shared base graph and keeps G11 (`weekly-weight-scatter`) on its own copy of the same grain.
+- **APPEND adds; RESET + LOAD replaces.** On a managed dashboard APPEND inserts a new key and merges
+  an existing key additively from its stored components. Legacy and generic dashboards keep
+  replace-by-key APPEND. Reset data followed by a fresh import replaces, and a correction that
+  changes a dimension is routed there.
+- **Three-level overlap.** Overlap is classified at the segment-graph grain: `none` publishes,
+  `date_overlap` publishes with a notice, and `key_overlap` (Level 3) stops in
+  `AWAITING_CONFIRMATION` until the operator chooses **Append anyway**. The confirmation is bound to
+  the digest of the report the operator saw, so a moved revision re-confirms and a stale digest is
+  refused. Partial batches are valid; there is no channel-completeness rule.
+
+Decisions: [ADR-008](docs/90-adr/adr-008-theiss-row-reduction-grain-and-collapse.md), with the ruling
+rows `TRR-R1`-`TRR-R6` in the [decision register](docs/00-overview/decision-register.md). Current
+milestones: [roadmap](docs/ROADMAP.md). Behaviour detail: [processing API](docs/03-processing/processing-api.md#processing-modes).
+
 ## API Endpoints
 
 ### Auth
