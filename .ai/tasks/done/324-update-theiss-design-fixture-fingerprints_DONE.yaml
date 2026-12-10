@@ -1,9 +1,10 @@
 id: '324'
 title: Update the Theiss design fixture, fingerprints and contract assertions for the reduced grain
+roadmap_milestone: TRR-01
 executor: DeepSeek V4.1 Flash
 verification_owner: Codex
 type: implementation
-status: pending
+status: done
 validate_gate: pending
 priority: high
 depends_on: ['319', '322']

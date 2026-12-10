@@ -1,9 +1,10 @@
 id: '328'
 title: Detect APPEND overlap at the segment-graph grain with a measured query plan
+roadmap_milestone: TRR-01
 executor: DeepSeek V4.1 Flash
 verification_owner: Codex
 type: implementation
-status: pending
+status: done
 validate_gate: pending
 priority: high
 depends_on: ['322']

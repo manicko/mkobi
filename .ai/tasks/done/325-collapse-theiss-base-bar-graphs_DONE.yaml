@@ -1,9 +1,10 @@
 id: '325'
 title: Declare the collapsed Theiss base graph and author its delete-only migration
+roadmap_milestone: TRR-01
 executor: DeepSeek V4.1 Flash
 verification_owner: Codex
 type: implementation
-status: pending
+status: done
 validate_gate: pending
 priority: high
 depends_on: ['320', '322', '324']
