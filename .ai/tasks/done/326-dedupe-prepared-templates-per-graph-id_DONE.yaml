@@ -1,0 +1,89 @@
+id: '326'
+title: Emit one prepared template per graph id and keep the duplicate-key refusal
+executor: DeepSeek V4.1 Flash
+verification_owner: Codex
+type: implementation
+status: pending
+validate_gate: pending
+priority: high
+depends_on: ['325']
+source_reference: .ai/tmp/theiss-row-reduction/append-additive-merge.md
+source_section: '§0 item 7a, §3.1 duplicate keys; direction findings table — TRR-8'
+source_findings: [TRR-8]
+description: >-
+  PostgreSQL refuses a statement that affects one conflict target twice ("cannot
+  affect row a second time"), and a pre-aggregating merge would silently double-add
+  the same key. Once several charts share one stored graph, the prepared set can
+  carry the same `(graph_id, dims)` key once per chart. The publisher must reduce the
+  incoming records to one per `(graph_id, dims)` before the write and must keep
+  refusing a batch that still carries a duplicate. This work is outside the current
+  roadmap milestones.
+  RELEASE GATE: this task's dedupe must be **deployed before the collapsed definition is
+  applied** — the apply is task 335, which is scheduled after this task for exactly that
+  reason. The definition that creates the shared graph id is applied second, so no
+  publication ever stages duplicate keys for one graph; the reverse order would expose
+  the refusal or a double add.
+files:
+  - path: src/mkobi/data/processing/package_batch.py
+    targets:
+      - type: function
+        name: iter_prepared_graph_chunks
+      - type: function
+        name: prepare_batch
+      - type: function
+        name: aggregate_record
+  - path: src/mkobi/workers/ingestion_batch_worker.py
+    targets:
+      - type: function
+        name: store_prepared
+  - path: src/mkobi/data/storage/manager.py
+    targets:
+      - type: method
+        name: StorageManager._write_set_based
+  - path: tests/test_storage_set_based_write.py
+    targets:
+      - type: function
+        name: test_duplicate_identity_in_one_write_raises_and_stores_nothing
+      - type: function
+        name: test_same_dims_written_twice_is_one_row
+changes:
+  - >-
+    Reduce the prepared output globally by `(graph_id, dims)` so a shared graph's base
+    grain is produced and published once per key, independent of how many charts
+    declare that graph. The reduction is exact for the managed contract because the
+    duplicate records are identical.
+  - >-
+    Keep the refusal: an incoming batch that still carries two records with the same
+    `(graph_id, dims)` must be refused before the write, or pre-aggregated exactly once
+    with a test that proves the value equals the single-record value. It must never
+    reach `INSERT ... ON CONFLICT DO UPDATE`.
+  - >-
+    Keep the per-graph chunking, the memory bound and the canonical `dims` text used by
+    the conflict target unchanged.
+acceptance_criteria:
+  - >-
+    With four charts declaring one stored graph, publication writes each base key once
+    per graph id: the written row count equals the distinct-key count, not four times
+    it.
+  - >-
+    A deliberately duplicated incoming key is still refused with the existing error,
+    and the existing duplicate-target test is preserved and passing.
+  - >-
+    At the write boundary there is never more than one record per `(graph_id, dims)`;
+    an assertion at that boundary holds even when the merge of task 327 is active.
+  - >-
+    Chunking and capacity behaviour are unchanged: the existing capacity and
+    set-based-write tests pass without edit.
+acceptance_evidence:
+  - >-
+    Criteria 1–3: the focused set-based-write and publication test output, plus the
+    assertion at the write boundary quoted from the test source.
+  - 'Criterion 4: the capacity selection run.'
+out_of_scope:
+  - >-
+    The additive merge rules — task 327. The graph identity rule — task 320 — and the
+    collapse declaration — task 325.
+  - >-
+    Any change to the conflict target, to canonical `dims`, or to the chunk size.
+tests_to_run:
+  - '.\Makefile.ps1 test-select tests/test_storage_set_based_write.py tests/dashboard_packages/test_batch_preparation.py tests/dashboard_packages/test_batch_capacity.py -q'

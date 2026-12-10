@@ -60,9 +60,33 @@ def input_bytes(rows):
     return text.getvalue().encode("utf-8")
 
 
-def batch_input(tmp_path, member_rows, compressed=False, *, policy=None):
-    definition = load_dashboard_package("theiss")
-    full, data = definition_fingerprints(definition)
+def batch_input(
+    tmp_path, member_rows, compressed=False, *, policy=None, collapsed=False
+):
+    packaged = load_dashboard_package("theiss")
+    full, data = definition_fingerprints(packaged)
+    if collapsed:
+        # The packaged definition's shared stored graph (G01-G04 -> one graph id)
+        # is the canonical post-collapse binding: ``runtime_ids.graphs`` is keyed
+        # by the stored-graph local key, so there are eight templates.
+        definition = packaged
+        graphs = {chart.stored_graph_key: uuid4() for chart in packaged.charts}
+    else:
+        # These preparation cases exercise the pre-collapse per-chart binding:
+        # one stored graph per chart. The packaged definition now declares a
+        # shared stored graph (G01-G04), so strip that runtime-only declaration
+        # to rebuild the frozen eleven-graph snapshot an un-migrated dashboard
+        # still holds. The fingerprints are unaffected because `stored_graph` is
+        # excluded from both.
+        definition = packaged.model_copy(
+            update={
+                "charts": [
+                    chart.model_copy(update={"stored_graph": None})
+                    for chart in packaged.charts
+                ]
+            }
+        )
+        graphs = {c.id: uuid4() for c in definition.charts}
     m = definition.manifest
     binding = DashboardPackageBinding(
         package_key=m.key,
@@ -74,9 +98,7 @@ def batch_input(tmp_path, member_rows, compressed=False, *, policy=None):
         fingerprint=full,
         data_contract_fingerprint=data,
         definition_revision=1,
-        runtime_ids=DashboardPackageRuntimeIds(
-            graphs={c.id: uuid4() for c in definition.charts}
-        ),
+        runtime_ids=DashboardPackageRuntimeIds(graphs=graphs),
     )
     admission = BatchAdmission(
         id=uuid4(),
@@ -134,6 +156,37 @@ def test_actual_polars_subtotal_global_merge_parquet_round_trip(tmp_path):
     assert result.counts.aggregate_rows == 11
     assert result.intermediate_rows == 33
     assert all(c.records[0].metrics["RtgPerSum"] == 250 for c in chunks)
+
+
+def test_collapsed_stored_graph_prepares_one_template_per_graph_id(tmp_path):
+    """Four charts sharing one stored graph prepare one template, not four.
+
+    The canonical collapsed binding keys ``runtime_ids.graphs`` by the stored-graph
+    local key, so preparation emits one template per graph id; the shared base
+    grain is grouped once and its key is unique at the chunk boundary.
+    """
+    inputs = batch_input(tmp_path, [[source_row()]], collapsed=True)
+    admission, _, staging = inputs
+    graphs = admission.context.binding.runtime_ids.graphs
+    assert len(graphs) == 8
+    result = prepare_batch(*inputs, ManagedBatchSettings(chunk_rows=1))
+    assert len(result.graphs) == len({graph.graph_id for graph in result.graphs}) == 8
+    assert len(result.members[0].graphs) == 8
+    chunks = list(iter_prepared_graph_chunks(result, staging, 1))
+    seen = set()
+    for chunk in chunks:
+        for record in chunk.records:
+            key = (chunk.graph_id, json.dumps(record.dims, sort_keys=True))
+            assert key not in seen
+            seen.add(key)
+    # The shared base grain is produced exactly once, carrying the single-record
+    # value rather than a multiple of it.
+    shared = graphs["annual-brand-volume"]
+    shared_chunks = [chunk for chunk in chunks if chunk.graph_id == shared]
+    assert len(shared_chunks) == 1
+    assert shared_chunks[0].records[0].metrics["RtgPerSum"] == 100.5
+    # Every declared stored graph still appears exactly once.
+    assert {chunk.graph_id for chunk in chunks} == set(graphs.values())
 
 
 def test_all_graph_grains_four_measures_variants_and_truthful_counts(tmp_path):

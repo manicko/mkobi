@@ -5,17 +5,20 @@ Only grouped scalar/chunk outputs leave Polars' lazy execution boundary.
 """
 
 import functools
-from collections.abc import Callable, Generator, Sequence
+from collections.abc import Callable, Generator, Mapping, Sequence
 from datetime import date
 from pathlib import Path
 from typing import Any, BinaryIO, cast
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import polars as pl
 from polars.exceptions import PanicException as _PolarsPanicException
 
 from mkobi.config import ManagedBatchSettings
-from mkobi.dashboard_packages.models import PackageProcessingDefinition
+from mkobi.dashboard_packages.models import (
+    DashboardPackageDefinition,
+    PackageProcessingDefinition,
+)
 from mkobi.dashboard_packages.registry import Preprocessor, get_preprocessor
 from mkobi.dashboard_packages.theiss.numeric_input import (
     is_blank_numeric,
@@ -731,6 +734,38 @@ def _prepare_member(
     )
 
 
+def _graph_templates(
+    definition: DashboardPackageDefinition,
+    graph_ids: Mapping[str, UUID],
+) -> tuple[PreparedGraph, ...]:
+    """One prepared template per distinct stored graph, in declaration order.
+
+    The definition contract already refuses a share whose data identity (graph
+    type, dimensions, measures, orientation) disagrees, so every chart resolving
+    to one stored graph renders identical keys. Preparing one template per stored
+    graph therefore produces each key once instead of once per chart; the
+    per-chart id the template carries is the first declaring chart and is used
+    only to join a member's parts back to the same template.
+    """
+    templates: list[PreparedGraph] = []
+    seen: set[str] = set()
+    for chart in definition.charts:
+        key = chart.stored_graph_key
+        if key in seen:
+            continue
+        seen.add(key)
+        templates.append(
+            PreparedGraph(
+                chart_id=chart.id,
+                graph_id=graph_ids[key],
+                dimensions=tuple(chart.dimensions),
+                measure_ids=tuple(chart.measure_ids),
+                parts=(),
+            )
+        )
+    return tuple(templates)
+
+
 def prepare_batch(
     admission: BatchAdmission,
     claim: ExecutionClaim,
@@ -772,21 +807,14 @@ def prepare_batch(
             code=ErrorCode.VALIDATION_ERROR,
             detail="Unsupported frozen processor version",
         ) from exc
-    if set(binding.runtime_ids.graphs) != {chart.id for chart in definition.charts}:
+    if set(binding.runtime_ids.graphs) != {
+        chart.stored_graph_key for chart in definition.charts
+    }:
         raise AppException(
             code=ErrorCode.VALIDATION_ERROR,
             detail="Frozen graph identities are incomplete",
         )
-    templates = tuple(
-        PreparedGraph(
-            chart_id=chart.id,
-            graph_id=binding.runtime_ids.graphs[chart.id],
-            dimensions=tuple(chart.dimensions),
-            measure_ids=tuple(chart.measure_ids),
-            parts=(),
-        )
-        for chart in definition.charts
-    )
+    templates = _graph_templates(definition, binding.runtime_ids.graphs)
     policy = admission.policy
     member_compressed_limit = policy.max_member_compressed_bytes
     budget = _Budget(

@@ -220,7 +220,8 @@ async def rebuild_options(
                 select(value)
                 .where(
                     AggregatedData.dashboard_id == dashboard_id,
-                    AggregatedData.graph_id == binding.runtime_ids.graphs[chart.id],
+                    AggregatedData.graph_id
+                    == binding.runtime_ids.graphs[chart.stored_graph_key],
                     value.is_not(None),
                 )
                 .distinct()

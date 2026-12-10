@@ -182,7 +182,7 @@ async def test_synthetic_service_worker_two_members_publish_all_graphs_and_years
     assert all(m.status == "completed" for m in result.members)
     assert result.result.counts.source_rows == 3
     rows, state, years = await snapshot(managed_case)
-    assert len(rows) == 22
+    assert len(rows) == 16
     assert {row.metrics["RtgPerSum"] for row in rows} == {250, 7}
     assert years == ["2024", "2025"]
     assert state.published_revision == 1
@@ -195,6 +195,66 @@ async def test_synthetic_service_worker_two_members_publish_all_graphs_and_years
             activated.dashboard_id, "year", db
         )
     assert raw_field_values == []
+
+
+async def test_collapsed_shared_graph_publishes_each_key_once_and_rebuilds_options(
+    managed_case, monkeypatch
+):
+    """A shared stored graph is published once per key and its options rebuild.
+
+    G01-G04 declare one stored graph, so a batch must write the base grain once
+    per graph id rather than once per chart, and the option vocabularies must
+    rebuild from the shared row without a chart-id ``KeyError``.
+    """
+    from mkobi.workers import ingestion_batch_worker as worker
+
+    maker, _, activated, _ = managed_case
+    graphs = activated.binding.runtime_ids.graphs
+    assert len(graphs) == 8
+    shared = graphs["annual-brand-volume"]
+    writes: list[tuple[object, str]] = []
+    original = worker.StorageManager.save_aggregates
+
+    async def record(store, dashboard_id, aggregates, **kwargs):
+        writes.extend(
+            (item["graph_id"], json.dumps(item["dims"], sort_keys=True))
+            for item in aggregates
+        )
+        return await original(store, dashboard_id, aggregates, **kwargs)
+
+    monkeypatch.setattr(worker.StorageManager, "save_aggregates", record)
+    result = await run(managed_case, await admit(managed_case, [_dated_rows(3)]))
+    assert result.status == State.COMPLETED
+    # At the write boundary there is never more than one record per
+    # (graph_id, dims), so no write can hit "cannot affect row a second time".
+    assert writes
+    assert len(writes) == len(set(writes))
+    # The shared graph holds one row per distinct key -- three, not twelve.
+    async with maker() as db:
+        shared_rows = (
+            await db.scalars(
+                select(AggregatedData).where(
+                    AggregatedData.dashboard_id == activated.dashboard_id,
+                    AggregatedData.graph_id == shared,
+                )
+            )
+        ).all()
+    assert len(shared_rows) == 3
+    # Option vocabularies rebuilt from the shared graph without a chart-id KeyError.
+    async with maker() as db:
+        repo = DashboardFilterValuesRepository()
+        audience = await repo.get_filter_values(
+            activated.dashboard_id,
+            owned_name(activated.dashboard_id, "audience"),
+            db,
+        )
+        years = await repo.get_filter_values(
+            activated.dashboard_id,
+            owned_name(activated.dashboard_id, "profile-year"),
+            db,
+        )
+    assert audience == ["Adults"]
+    assert years == ["2020"]
 
 
 async def test_overlap_load_reprepares_upserts_once_and_preserves_absent_keys(
@@ -236,7 +296,7 @@ async def test_overlap_load_reprepares_upserts_once_and_preserves_absent_keys(
     rows, state, _ = await snapshot(managed_case)
     assert completed.status == State.COMPLETED and state.published_revision == 2
     assert {r.metrics["RtgPerSum"] for r in rows} == {250, 8, 9}
-    assert len(rows) == len(before[0]) == 33
+    assert len(rows) == len(before[0]) == 24
     assert (await status_of(managed_case, first.id)).result == first.result
 
 
@@ -629,7 +689,7 @@ async def test_same_session_renewals_support_publication_longer_than_one_lease(
 
     monkeypatch.setattr(worker.StorageManager, "save_aggregates", slow)
     completed = await run(managed_case, batch)
-    assert completed.status == State.COMPLETED and calls == 11
+    assert completed.status == State.COMPLETED and calls == 8
     assert completed.result.published_revision == 1
 
 
