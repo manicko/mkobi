@@ -7,6 +7,7 @@ This module provides endpoints for:
 All operations require authentication and appropriate permissions.
 """
 
+import asyncio
 from pathlib import Path
 from typing import NoReturn, Protocol
 from uuid import UUID, uuid4
@@ -143,8 +144,16 @@ def _configured_budget_bytes(config) -> int:
     return int(getattr(config.upload, "data_volume_budget_bytes", 0) or 0)
 
 
-async def _budget_arguments(staging_root: Path, config, count_rows):
-    """Return the budget keyword arguments for one admission decision."""
+async def _budget_arguments(
+    staging_root: Path, config, count_rows, *, allow_reclaim: bool
+):
+    """Return the budget keyword arguments for one admission decision.
+
+    ``allow_reclaim`` must be false for the early, unlocked preflight: a
+    reclamation pass that deletes files and decrements the counter is only
+    sanctioned inside the volume lock, which the authoritative block writer
+    holds.
+    """
     budget_bytes = _configured_budget_bytes(config)
     if budget_bytes <= 0 or config is None:
         return {
@@ -158,8 +167,12 @@ async def _budget_arguments(staging_root: Path, config, count_rows):
         "budget_bytes": budget_bytes,
         "reservation_bytes": staging_capacity.preparing_reservation(rows, config),
         "log_bytes": staging_capacity.reserved_log_bytes(config, str(staging_root)),
-        "reclaim": lambda: staging_capacity.reclaim_eligible_bytes(
-            str(staging_root), config
+        "reclaim": (
+            (lambda: staging_capacity.reclaim_eligible_bytes(
+                str(staging_root), config
+            ))
+            if allow_reclaim
+            else None
         ),
     }
 
@@ -191,11 +204,19 @@ async def _preflight_staging_capacity(
         AppException: ``UPLOAD_STORAGE_UNAVAILABLE`` with ``Retry-After`` when
             the volume or the aggregate budget cannot hold ``required_bytes``.
     """
+    if _configured_budget_bytes(config) > 0:
+        await asyncio.to_thread(
+            staging_capacity.ensure_usable_counter, str(staging_root), config
+        )
     await staging_capacity.async_require_capacity(
         staging_root,
         required_bytes,
         reserve_bytes,
-        **(await _budget_arguments(staging_root, config, count_rows)),
+        **(
+            await _budget_arguments(
+                staging_root, config, count_rows, allow_reclaim=False
+            )
+        ),
     )
 
 
@@ -233,13 +254,21 @@ async def _write_admitted_block(
             busy past the bound, or the write reports a full filesystem.
     """
     budget_bytes = _configured_budget_bytes(config)
+    if budget_bytes > 0:
+        await asyncio.to_thread(
+            staging_capacity.ensure_usable_counter, str(staging_root), config
+        )
     try:
         async with staging_capacity.async_volume_lock(staging_root):
             await staging_capacity.async_require_capacity(
                 staging_root,
                 len(block),
                 reserve_bytes,
-                **(await _budget_arguments(staging_root, config, count_rows)),
+                **(
+                    await _budget_arguments(
+                        staging_root, config, count_rows, allow_reclaim=True
+                    )
+                ),
             )
             if budget_bytes > 0:
                 staging_capacity.charge_staged(str(staging_root), len(block))

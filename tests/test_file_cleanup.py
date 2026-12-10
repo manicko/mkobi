@@ -1950,3 +1950,55 @@ class TestBudgetOrderedSweep:
 
         assert result.deleted == 3
         assert result.reclaimed_bytes == 60
+
+    def test_pressure_pass_is_bounded_by_entries_and_seconds(
+        self, setup_temp_dir_fixture, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """R11: one pass enumerates and unlinks at most the entry budget."""
+        import types
+
+        from mkobi.services import file_cleanup as module
+
+        temp_dir = Path(setup_temp_dir_fixture)
+        for index in range(30):
+            self._stale(temp_dir, f"f{index}.csv", 1, 25 * 3600)
+
+        seen: list[str] = []
+        real_scandir = os.scandir
+
+        class _Wrapper:
+            def __init__(self, iterator):
+                self._iterator = iterator
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_exc):
+                self._iterator.close()
+                return False
+
+            def __iter__(self):
+                return self
+
+            def __next__(self):
+                entry = next(self._iterator)
+                seen.append(entry.name)
+                return entry
+
+        def _counting_scandir(path):
+            return _Wrapper(real_scandir(path))
+
+        monkeypatch.setattr(
+            module, "os", types.SimpleNamespace(scandir=_counting_scandir)
+        )
+
+        result = module.cleanup_stale_temp_files(
+            budget_bytes=10_000,
+            staged=10_000,
+            entry_budget=5,
+            seconds_budget=5.0,
+        )
+
+        assert len(seen) <= 5
+        assert result.deleted <= 5
+        assert len(list(temp_dir.glob("*.csv"))) == 30 - result.deleted

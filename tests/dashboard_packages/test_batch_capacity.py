@@ -461,6 +461,33 @@ class TestBudgetRefusal:
         assert after.budget_refusal_count == before.budget_refusal_count + 1
         assert after.refusal_count == before.refusal_count
 
+    async def test_early_preflight_refuses_without_reclaim_or_decrement(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The unlocked early check is refuse-only: no delete, no decrement."""
+        from mkobi.api.routes import upload as upload_route
+
+        _patch_free_bytes(monkeypatch, 64 * MIB)
+        config = _budget_settings(tmp_path, budget=1)
+
+        def _must_not_reclaim(*_args, **_kwargs):
+            raise AssertionError("the early preflight must not reclaim")
+
+        def _must_not_decrement(*_args, **_kwargs):
+            raise AssertionError("the early preflight must not decrement")
+
+        monkeypatch.setattr(
+            staging_capacity, "reclaim_eligible_bytes", _must_not_reclaim
+        )
+        monkeypatch.setattr(staging_capacity, "decrement_staged", _must_not_decrement)
+
+        with pytest.raises(AppException) as raised:
+            await upload_route._preflight_staging_capacity(
+                tmp_path, 100, 0, config=config, count_rows=_zero_rows
+            )
+
+        assert raised.value.code is ErrorCode.UPLOAD_STORAGE_UNAVAILABLE
+
     async def test_block_refusal_has_already_charged_the_block(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -644,3 +671,62 @@ class TestWorkerAttemptCharge:
             root, config, entry_budget=100_000, seconds_budget=10
         )
         assert published == usage.artefact_bytes
+
+
+def _plant_artefact(root: Path, size: int = 100) -> Path:
+    original = root / "batches" / str(UUID(int=1)) / "originals"
+    original.mkdir(parents=True)
+    path = original / "a.csv"
+    path.write_bytes(b"z" * size)
+    return path
+
+
+class TestMissingCounterIsRebuilt:
+    """§3(b): a decision with no usable counter runs one bounded walk first."""
+
+    async def test_locked_block_writer_rebuilds_a_deleted_counter(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        _patch_free_bytes(monkeypatch, 64 * MIB)
+        config = _budget_settings(tmp_path, budget=10 * MIB)
+        _plant_artefact(tmp_path, size=100)
+        assert not staging_capacity.counter_is_usable(tmp_path)
+
+        written = bytearray()
+
+        class _Handle:
+            def write(self, block: bytes) -> None:
+                written.extend(block)
+
+            def flush(self) -> None:
+                pass
+
+        await service_module._write_admitted_member_block(
+            _Handle(),
+            str(tmp_path),
+            b"x" * 8,
+            0,
+            config=config,
+            count_rows=_zero_rows,
+        )
+
+        assert staging_capacity.counter_is_usable(tmp_path)
+        assert staging_capacity.read_staged_bytes(tmp_path) == 100 + 8
+        assert bytes(written) == b"x" * 8
+
+    async def test_worker_preflight_rebuilds_a_deleted_counter(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from mkobi.workers import ingestion_batch_worker as worker_module
+
+        _patch_free_bytes(monkeypatch, 64 * MIB)
+        config = _budget_settings(tmp_path, budget=10 * MIB)
+        _plant_artefact(tmp_path, size=100)
+        assert not staging_capacity.counter_is_usable(tmp_path)
+
+        worker_module._preflight_intermediate_capacity(
+            config, 8, reservation_bytes=0
+        )
+
+        assert staging_capacity.counter_is_usable(tmp_path)
+        assert staging_capacity.read_staged_bytes(tmp_path) == 100

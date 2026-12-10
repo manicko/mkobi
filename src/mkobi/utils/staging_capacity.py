@@ -76,6 +76,7 @@ from contextlib import asynccontextmanager, contextmanager
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
+from uuid import UUID
 
 from mkobi.models.enums import ErrorCode
 from mkobi.utils.exceptions import AppException
@@ -576,6 +577,33 @@ def read_staged_bytes(root: str | Path) -> int:
     return value if value >= 0 else 0
 
 
+def counter_is_usable(root: str | Path) -> bool:
+    """Whether the shared counter exists, is a regular non-symlink and parses.
+
+    A missing, torn, symlinked or unparsable counter is not usable: the caller
+    must run one bounded walk (``ensure_staged_baseline``) before deciding, so a
+    lost counter cannot silently read as ``0`` and admit past the reservation.
+    """
+    counter = staged_counter_path(root)
+    try:
+        if counter.is_symlink() or not counter.is_file():
+            return False
+        descriptor = os.open(
+            counter, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+        )
+        try:
+            raw = os.read(descriptor, 64)
+        finally:
+            os.close(descriptor)
+    except OSError:
+        return False
+    try:
+        value = int(raw.decode("ascii", "ignore").strip())
+    except ValueError:
+        return False
+    return value >= 0
+
+
 def _write_staged_bytes(root: str | Path, value: int) -> None:
     """Atomically replace the counter with ``value`` (caller holds the lock)."""
     root_path = Path(root)
@@ -655,6 +683,14 @@ def _measured_log_bytes(root: str | Path, log_file: str | None) -> int:
     return total
 
 
+def _is_uuid_name(name: str) -> bool:
+    """Whether ``name`` is a canonical UUID residence directory name."""
+    try:
+        return str(UUID(name)) == name
+    except ValueError:
+        return False
+
+
 def _measure_artefact_bytes(
     root: str | Path, entry_budget: int, seconds_budget: float
 ) -> int | None:
@@ -673,6 +709,12 @@ def _measure_artefact_bytes(
     def over_budget() -> bool:
         return visited > entry_budget or time.monotonic() >= deadline
 
+    # ``batches/`` is counted recursively. The batch namespace shape is owned by
+    # ``BatchStaging`` (originals + generations) and its only sanctioned deleter
+    # is ``cleanup_pass``; counting every regular file below ``batches/`` is a
+    # deliberate conservative over-count, so a future owned file can never be
+    # outside the measured total. It is not an under-count and it never enters
+    # ``batch_locks/`` (a sibling of ``batches/``).
     stack = [root_path / "batches"]
     while stack:
         directory = stack.pop()
@@ -721,6 +763,9 @@ def _measure_artefact_bytes(
 
     if not count_csv_directory(root_path):
         return None
+    # ``users/`` is the per-user residence the sweep owns. Only a directory
+    # named by a canonical UUID is a residence; a foreign directory is not
+    # counted, matching ``file_cleanup._validated_residence``.
     user_directories: list[Path] = []
     try:
         with os.scandir(root_path / "users") as entries:
@@ -731,7 +776,9 @@ def _measure_artefact_bytes(
                 if entry.is_symlink():
                     continue
                 try:
-                    if entry.is_dir(follow_symlinks=False):
+                    if entry.is_dir(follow_symlinks=False) and _is_uuid_name(
+                        entry.name
+                    ):
                         user_directories.append(Path(entry.path))
                 except OSError:
                     continue
@@ -867,6 +914,34 @@ def ensure_staged_baseline(
     return published
 
 
+def ensure_usable_counter(root: str | Path, config: Any) -> None:
+    """Run one bounded baseline walk when the shared counter is not usable.
+
+    The caller must invoke this **outside** the volume lock. A usable counter is
+    left alone; a missing, torn or unparsable one is re-measured so the locked
+    decision that follows reads the measured value instead of a silent ``0``. A
+    lock timeout or I/O fault is a probe failure and leaves the additive guard
+    degraded to the reserve.
+    """
+    budget = int(getattr(config.upload, "data_volume_budget_bytes", 0) or 0)
+    if budget <= 0 or counter_is_usable(root):
+        return
+    try:
+        ensure_staged_baseline(
+            root,
+            config,
+            entry_budget=walk_entry_budget(config),
+            seconds_budget=WALK_SECONDS_BUDGET,
+        )
+    except (VolumeLockTimeout, OSError):
+        record_budget_probe_failure()
+        logger.error(
+            "Staged-byte baseline walk failed for an unusable counter; the "
+            "additive guard degrades to the free-space reserve",
+            exc_info=True,
+        )
+
+
 def reclaim_eligible_bytes(root: str | Path, config: Any) -> int:
     """Run one bounded eligible legacy sweep and report the bytes it unlinked.
 
@@ -885,6 +960,20 @@ def reclaim_eligible_bytes(root: str | Path, config: Any) -> int:
         budget_bytes=budget,
         staged=read_staged_bytes(root),
         root=root,
+        entry_budget=int(
+            getattr(
+                getattr(config, "managed_batch", None),
+                "cleanup_entries_per_pass",
+                200,
+            )
+        ),
+        seconds_budget=float(
+            getattr(
+                getattr(config, "managed_batch", None),
+                "cleanup_pass_seconds",
+                5,
+            )
+        ),
     )
     return result.reclaimed_bytes
 
@@ -1119,8 +1208,10 @@ __all__ = [
     "capacity_observation",
     "charge_staged",
     "configured_reserve_bytes",
+    "counter_is_usable",
     "decrement_staged",
     "ensure_staged_baseline",
+    "ensure_usable_counter",
     "is_storage_exhausted",
     "lock_file_path",
     "preparing_reservation",

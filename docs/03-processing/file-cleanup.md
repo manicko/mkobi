@@ -489,13 +489,22 @@ walk closes it. The free-space reserve absorbs the transient in the meantime.
 
 The shared counter is the state; there is no admitting cache. It is measured by a
 bounded `os.scandir` walk that runs **outside** the volume lock: at startup, on every
-reconciler tick, and when the counter is missing or corrupt. Publish rule: if the walk
-completed and the counter under the lock still equals the value read before the walk,
-the measured truth is written exactly (downward allowed, so deletions converge);
-otherwise `max(walked, current)` is written so a concurrent charge is never lowered
-away. An incomplete walk (entry or second budget, `OSError`, lock timeout) changes
-nothing, records a `budget_probe_failure`, and degrades the additive guard to the
-free-space reserve — never a refusal loop and never an aborted startup.
+reconciler tick, and when a decision finds the counter **missing, torn or unparsable**
+(`counter_is_usable` is false). In that last case every preflight site — the API route,
+the managed service and the worker — runs one bounded walk *before* taking the volume
+lock, so the locked decision reads the measured value instead of a silent `0`. Publish
+rule: if the walk completed and the counter under the lock still equals the value read
+before the walk, the measured truth is written exactly (downward allowed, so deletions
+converge); otherwise `max(walked, current)` is written so a concurrent charge is never
+lowered away. An incomplete walk (entry or second budget, `OSError`, lock timeout)
+changes nothing, records a `budget_probe_failure`, and degrades the additive guard to
+the free-space reserve — never a refusal loop and never an aborted startup.
+
+Scope of the walk: `batches/**` is counted recursively (a deliberate conservative
+over-count of the batch namespace, so a future owned file cannot fall outside the
+measurement), and under `users/` only directories named by a canonical UUID are
+counted, matching the sweep's ownership. A foreign `users/<name>` directory is not
+counted.
 
 The walk's entry budget is derived from the configured limits (`max_attempts`,
 `max_intermediate_bytes`, members and the legacy file size), not from the 200-entry

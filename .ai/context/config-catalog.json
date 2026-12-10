@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "generated_at": "2026-12-10T22:09:49Z",
+  "generated_at": "2026-12-10T22:34:56Z",
   "generator": ".ai/tools/generate_config_catalog.py",
   "source": "src/mkobi/config.py",
   "compose_files": [
@@ -1714,7 +1714,7 @@
       "visibility": "operator",
       "owner": "mkobi.config.LoggingSettings",
       "source": "src/mkobi/config.py#LoggingSettings.file_backup_count",
-      "restart": "process",
+      "restart": "service",
       "sources": [
         "environment",
         ".env",
@@ -1726,8 +1726,14 @@
         "core/logging_config.py"
       ],
       "compose": {
-        "services": [],
-        "files": []
+        "services": [
+          "app",
+          "queue-metrics",
+          "rq-worker"
+        ],
+        "files": [
+          "docker/docker-compose.yml"
+        ]
       }
     },
     {
@@ -1746,7 +1752,7 @@
       "visibility": "operator",
       "owner": "mkobi.config.LoggingSettings",
       "source": "src/mkobi/config.py#LoggingSettings.file_max_bytes",
-      "restart": "process",
+      "restart": "service",
       "sources": [
         "environment",
         ".env",
@@ -1758,8 +1764,14 @@
         "core/logging_config.py"
       ],
       "compose": {
-        "services": [],
-        "files": []
+        "services": [
+          "app",
+          "queue-metrics",
+          "rq-worker"
+        ],
+        "files": [
+          "docker/docker-compose.yml"
+        ]
       }
     },
     {

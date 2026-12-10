@@ -602,6 +602,8 @@ def _preflight_intermediate_capacity(
     staging_root = config.upload.temp_dir
     reserve_bytes = config.upload.data_volume_reserve_bytes
     budget_bytes = int(getattr(config.upload, "data_volume_budget_bytes", 0) or 0)
+    if budget_bytes > 0:
+        staging_capacity.ensure_usable_counter(staging_root, config)
     try:
         with staging_capacity.volume_lock(staging_root):
             staging_capacity.require_capacity(

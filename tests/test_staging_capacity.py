@@ -519,6 +519,18 @@ class TestStagedCounterAndWalk:
         assert usage.log_bytes == 30
         assert usage.total_bytes == 72
 
+    def test_a_foreign_users_directory_is_not_counted(self, tmp_path: Path) -> None:
+        """Only UUID-named residences are owned; a foreign dir is ignored."""
+        self._plant(tmp_path)
+        foreign = tmp_path / "users" / "foo"
+        foreign.mkdir()
+        (foreign / "keep.csv").write_bytes(b"zz")
+
+        usage = capacity.staged_usage(tmp_path, entry_budget=10_000, seconds_budget=5)
+
+        assert usage is not None
+        assert usage.artefact_bytes == 10 + 20 + 5 + 7
+
     def test_counter_reads_charges_decrements_and_clamps(self, tmp_path: Path) -> None:
         assert capacity.read_staged_bytes(tmp_path) == 0
         assert capacity.charge_staged(tmp_path, 11) == 11
@@ -599,7 +611,7 @@ class TestStagedCounterAndWalk:
         assert capacity.preparing_reservation(1, config) == 3 * 128
         assert capacity.preparing_reservation(0, config) == 0
 
-    async def test_unreadable_count_returns_the_stale_high_value(
+    async def test_unreadable_count_returns_the_running_maximum(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         try:
@@ -608,8 +620,16 @@ class TestStagedCounterAndWalk:
             pytest.skip("libmagic is unavailable on this host")
         from mkobi.services import ingestion_batch_service as service_module
 
-        service_module._LAST_PREPARING_ROWS = 3
+        service_module._LAST_PREPARING_ROWS = 0
         before = capacity.capacity_observation().budget_probe_failures
+
+        async def _three(self, _db):
+            return 3
+
+        monkeypatch.setattr(
+            service_module.IngestionBatchRepository, "count_preparing", _three
+        )
+        assert await service_module.preparing_batch_count(object()) == 3
 
         async def _boom(self, _db):
             raise RuntimeError("count unavailable")
@@ -617,8 +637,22 @@ class TestStagedCounterAndWalk:
         monkeypatch.setattr(
             service_module.IngestionBatchRepository, "count_preparing", _boom
         )
+        assert await service_module.preparing_batch_count(object()) == 3
 
+        async def _one(self, _db):
+            return 1
+
+        monkeypatch.setattr(
+            service_module.IngestionBatchRepository, "count_preparing", _one
+        )
+        assert await service_module.preparing_batch_count(object()) == 1
+
+        # A second fault must fall back to the running maximum (3), not the
+        # latest successful drop (1), or the reservation could under-count.
+        monkeypatch.setattr(
+            service_module.IngestionBatchRepository, "count_preparing", _boom
+        )
         assert await service_module.preparing_batch_count(object()) == 3
         assert (
-            capacity.capacity_observation().budget_probe_failures == before + 1
+            capacity.capacity_observation().budget_probe_failures == before + 2
         )

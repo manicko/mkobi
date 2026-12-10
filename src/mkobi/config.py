@@ -2006,14 +2006,13 @@ class LoggingSettings(BaseModel):
     # Rotation shape of the optional file log. These are the two literals that
     # used to be hardcoded in ``build_logging_config`` (10 MiB per file, five
     # backups). The file handler is read once when the process configures
-    # logging, so a change needs a process restart; Compose does not project
-    # either key, so ``restart`` stays PROCESS rather than SERVICE.
+    # logging. Compose projects both keys to app, rq-worker and queue-metrics, so
+    # a ``.env`` change needs the service recreated (the group's SERVICE restart).
     file_max_bytes: int = Field(
         default=10 * 1024 * 1024,
         ge=1024 * 1024,
         json_schema_extra=setting_field_metadata({
             "unit": "bytes",
-            "restart": SettingRestart.PROCESS,
             "valid_range": ">= 1048576",
             "consumers": ("core/logging_config.py",),
         }),
@@ -2024,7 +2023,6 @@ class LoggingSettings(BaseModel):
         le=50,
         json_schema_extra=setting_field_metadata({
             "unit": "files",
-            "restart": SettingRestart.PROCESS,
             "valid_range": "1..50",
             "consumers": ("core/logging_config.py",),
         }),

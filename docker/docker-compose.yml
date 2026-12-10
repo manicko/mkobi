@@ -269,6 +269,11 @@ services:
       # silently serving a permissive policy.
       CORS_ORIGINS: ${CORS_ORIGINS:-["http://localhost:5173"]}
       LOGGING__LEVEL: ${LOGGING__LEVEL:-INFO}
+      # File-log rotation shape (only used when LOGGING__LOG_FILE is set). Both
+      # keys are projected here so an operator's .env value reaches the process;
+      # defaults equal LoggingSettings in src/mkobi/config.py.
+      LOGGING__FILE_MAX_BYTES: "${LOGGING__FILE_MAX_BYTES:-10485760}"
+      LOGGING__FILE_BACKUP_COUNT: "${LOGGING__FILE_BACKUP_COUNT:-5}"
       # uvicorn's ProxyHeadersMiddleware consults X-Forwarded-For only when the
       # direct peer is in this trusted set. Trust is tied to the dedicated
       # ``edge`` network: nginx holds the fixed address NGINX_EDGE_IP (default
@@ -489,6 +494,9 @@ services:
       CORS_ORIGINS: ${CORS_ORIGINS:-["http://localhost:5173"]}
       UPLOAD__TEMP_DIR: *upload_temp_dir
       LOGGING__LEVEL: ${LOGGING__LEVEL:-INFO}
+      # File-log rotation shape, same keys and defaults as the app service.
+      LOGGING__FILE_MAX_BYTES: "${LOGGING__FILE_MAX_BYTES:-10485760}"
+      LOGGING__FILE_BACKUP_COUNT: "${LOGGING__FILE_BACKUP_COUNT:-5}"
       # Redis connection for consuming jobs from the queue the app produces to.
       # Default host is "localhost" (config.py), which is the container itself,
       # so it must be overridden to the compose service name. Without these the
@@ -658,6 +666,9 @@ services:
       QUEUE__WAITING_BUDGET_SECONDS: "${QUEUE__WAITING_BUDGET_SECONDS:-3600}"
       LOGGING__LEVEL: ${LOGGING__LEVEL:-INFO}
       LOGGING__JSON_LOGGING: ${LOGGING__JSON_LOGGING:-true}
+      # File-log rotation shape, same keys and defaults as the app service.
+      LOGGING__FILE_MAX_BYTES: "${LOGGING__FILE_MAX_BYTES:-10485760}"
+      LOGGING__FILE_BACKUP_COUNT: "${LOGGING__FILE_BACKUP_COUNT:-5}"
     # Container-network only. ``expose`` documents the scrape port; it is not a
     # published mapping and must never become one.
     expose:

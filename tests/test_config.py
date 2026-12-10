@@ -6426,3 +6426,17 @@ class TestUploadBudgetAndRotationSettings(TestSettingsBase):
         assert environment["UPLOAD__DATA_VOLUME_BUDGET_BYTES"] == (
             "${UPLOAD__DATA_VOLUME_BUDGET_BYTES:-53687091200}"
         )
+
+    @pytest.mark.parametrize(
+        "service_name", ["app", "rq-worker", "queue-metrics"]
+    )
+    def test_rotation_keys_reach_every_logging_service(self, service_name):
+        """A configured rotation shape reaches each process that logs."""
+        environment = _service("base", service_name).get("environment") or {}
+
+        assert environment["LOGGING__FILE_MAX_BYTES"] == (
+            "${LOGGING__FILE_MAX_BYTES:-10485760}"
+        )
+        assert environment["LOGGING__FILE_BACKUP_COUNT"] == (
+            "${LOGGING__FILE_BACKUP_COUNT:-5}"
+        )

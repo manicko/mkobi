@@ -194,7 +194,11 @@ async def preparing_batch_count(db: AsyncSession) -> int:
         )
         return rows
     with _LAST_PREPARING_GUARD:
-        _LAST_PREPARING_ROWS = rows
+        # A running maximum, never a plain assignment: the fault fallback must
+        # be stale-high so it can only refuse early. Writing the latest count
+        # would let a later successful drop (e.g. 3 -> 1) lower the reservation
+        # and admit past in-flight preparation.
+        _LAST_PREPARING_ROWS = max(_LAST_PREPARING_ROWS, rows)
     return rows
 
 
@@ -227,6 +231,10 @@ async def _preflight_member_capacity(
     clean up.
     """
     budget_bytes = _configured_budget_bytes(config)
+    if budget_bytes > 0 and config is not None:
+        await asyncio.to_thread(
+            staging_capacity.ensure_usable_counter, staging_root, config
+        )
     try:
         async with staging_capacity.async_volume_lock(staging_root):
             rows = await count_rows() if (budget_bytes > 0 and count_rows) else 0
@@ -245,11 +253,9 @@ async def _preflight_member_capacity(
                     if budget_bytes > 0 and config is not None
                     else 0
                 ),
-                reclaim=(
-                    (lambda: staging_capacity.reclaim_eligible_bytes(staging_root, config))
-                    if budget_bytes > 0 and config is not None
-                    else None
-                ),
+                # Early preflight is refuse-only: a reclamation pass belongs to
+                # the locked, authoritative block writer.
+                reclaim=None,
             )
     except staging_capacity.VolumeLockTimeout as busy:
         logger.warning("Staging volume busy; refusing the managed member upload")
@@ -277,6 +283,10 @@ async def _write_admitted_member_block(
     it. The flush is what lets the next admission observe these bytes.
     """
     budget_bytes = _configured_budget_bytes(config)
+    if budget_bytes > 0 and config is not None:
+        await asyncio.to_thread(
+            staging_capacity.ensure_usable_counter, staging_root, config
+        )
     try:
         async with staging_capacity.async_volume_lock(staging_root):
             rows = await count_rows() if (budget_bytes > 0 and count_rows) else 0

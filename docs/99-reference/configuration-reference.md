@@ -126,8 +126,8 @@ from this document.
 | `jwt.algorithm` | `JWT__ALGORITHM` | operational | string | algorithm | `HS256` | — | operator | service | app, migrate, queue-metrics, rq-worker, test-app, test-migr… |
 | `jwt.refresh_token_expire_minutes` | `JWT__REFRESH_TOKEN_EXPIRE_MINUTES` | operational | integer | minutes | `10080` | — | operator | process | — |
 | `jwt.secret_key` | `JWT__SECRET_KEY` | secret | string (optional) | secret | [redacted] | — | secret | service | app, migrate, queue-metrics, rq-worker, test-app, test-migr… |
-| `logging.file_backup_count` | `LOGGING__FILE_BACKUP_COUNT` | operational | integer | files | `5` | 1..50 | operator | process | — |
-| `logging.file_max_bytes` | `LOGGING__FILE_MAX_BYTES` | operational | integer | bytes | `10485760` | >= 1048576 | operator | process | — |
+| `logging.file_backup_count` | `LOGGING__FILE_BACKUP_COUNT` | operational | integer | files | `5` | 1..50 | operator | service | app, queue-metrics, rq-worker |
+| `logging.file_max_bytes` | `LOGGING__FILE_MAX_BYTES` | operational | integer | bytes | `10485760` | >= 1048576 | operator | service | app, queue-metrics, rq-worker |
 | `logging.json_logging` | `LOGGING__JSON_LOGGING` | operational | boolean | boolean | `true` | — | operator | service | app, migrate, queue-metrics, rq-worker |
 | `logging.level` | `LOGGING__LEVEL` | operational | string | level | `INFO` | — | operator | service | app, migrate, queue-metrics, rq-worker, test-app |
 | `logging.log_file` | `LOGGING__LOG_FILE` | operational | string (optional) | path | `null` | — | operator | service | app |

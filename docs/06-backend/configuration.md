@@ -198,6 +198,8 @@ are in the [Configuration Reference](../99-reference/configuration-reference.md)
 | `ENV` | `environment` | `development` | tier | service | app, migrate, queue-metrics, rq-worker, test-app, test-migr… |
 | `JWT__ALGORITHM` | `jwt.algorithm` | `HS256` | algorithm | service | app, migrate, queue-metrics, rq-worker, test-app, test-migr… |
 | `JWT__SECRET_KEY` | `jwt.secret_key` | [redacted] | secret | service | app, migrate, queue-metrics, rq-worker, test-app, test-migr… |
+| `LOGGING__FILE_BACKUP_COUNT` | `logging.file_backup_count` | `5` | files | service | app, queue-metrics, rq-worker |
+| `LOGGING__FILE_MAX_BYTES` | `logging.file_max_bytes` | `10485760` | bytes | service | app, queue-metrics, rq-worker |
 | `LOGGING__JSON_LOGGING` | `logging.json_logging` | `true` | boolean | service | app, migrate, queue-metrics, rq-worker |
 | `LOGGING__LEVEL` | `logging.level` | `INFO` | level | service | app, migrate, queue-metrics, rq-worker, test-app |
 | `LOGGING__LOG_FILE` | `logging.log_file` | `null` | path | service | app |

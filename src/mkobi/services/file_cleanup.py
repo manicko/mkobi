@@ -4,6 +4,9 @@ Provides functions for cleaning up stale temporary files from the upload
 directory.
 """
 
+import fnmatch
+import os
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from uuid import UUID
@@ -72,6 +75,8 @@ def cleanup_stale_temp_files(
     budget_bytes: int = 0,
     staged: int | None = None,
     root: str | Path | None = None,
+    entry_budget: int = 200,
+    seconds_budget: float = 5.0,
 ) -> CleanupResult:
     """Delete stale temporary files older than the specified threshold.
 
@@ -114,6 +119,11 @@ def cleanup_stale_temp_files(
         root: Optional explicit staging root. The admission-path reclamation
             passes the root it is guarding; the periodic tick omits it and the
             configured root is used. The sweep never creates it.
+        entry_budget: Maximum directory entries enumerated by the pressure scan
+            (and, separately, maximum unlinking attempts). The periodic tick and
+            the admission-path reclamation pass ``cleanup_entries_per_pass``.
+        seconds_budget: Wall-clock bound for the pressure pass; it stops cleanly
+            when either bound is reached.
 
     Returns:
         CleanupResult: Counts of files deleted, already gone (lost a race),
@@ -172,6 +182,8 @@ def cleanup_stale_temp_files(
             current_time,
             budget_bytes=budget_bytes,
             staged=budget_bytes if staged is None else staged,
+            entry_budget=entry_budget,
+            seconds_budget=seconds_budget,
         )
     else:
         deleted_count = 0
@@ -207,37 +219,67 @@ def _budget_ordered_sweep(
     *,
     budget_bytes: int,
     staged: int,
+    entry_budget: int,
+    seconds_budget: float,
 ) -> CleanupResult:
     """Reclaim already-eligible legacy files oldest-first until the watermark.
 
     Only files past the age threshold are candidates; the threshold is never
     shortened. The pass stops at ``budget * (1 - EVICTION_LOW_WATERMARK_FRACTION)``
-    so consecutive ticks do not thrash. ``batches/`` is never a base, so no
-    managed namespace, lock file or counter is reachable from here.
+    so consecutive ticks do not thrash, and at the entry or wall-clock bound
+    (R11): the enumeration stops after ``entry_budget`` entries, and the unlink
+    loop stops after ``entry_budget`` attempts or ``seconds_budget``. An
+    unfinished pass is simply incomplete; the next tick or refusal resumes from
+    the oldest remaining candidate. ``batches/`` is never a base, so no managed
+    namespace, lock file or counter is reachable from here.
     """
     low_watermark = budget_bytes * (1.0 - EVICTION_LOW_WATERMARK_FRACTION)
+    deadline = time.monotonic() + max(0.0, seconds_budget)
     candidates: list[tuple[float, int, Path]] = []
     already_gone = 0
+    scanned = 0
     for base in bases:
-        for file_path in base.glob("*.csv*"):
-            if not file_path.is_file():
-                continue
-            try:
-                info = file_path.stat()
-            except FileNotFoundError:
-                already_gone += 1
-                continue
-            if current_time - info.st_mtime > cutoff_seconds:
-                candidates.append((info.st_mtime, info.st_size, file_path))
+        if scanned >= entry_budget or time.monotonic() >= deadline:
+            break
+        try:
+            with os.scandir(base) as entries:
+                iterator = iter(entries)
+                while scanned < entry_budget and time.monotonic() < deadline:
+                    try:
+                        entry = next(iterator)
+                    except StopIteration:
+                        break
+                    scanned += 1
+                    if entry.is_symlink() or not entry.is_file(follow_symlinks=False):
+                        continue
+                    if not fnmatch.fnmatch(entry.name, "*.csv*"):
+                        continue
+                    try:
+                        info = entry.stat(follow_symlinks=False)
+                    except FileNotFoundError:
+                        already_gone += 1
+                        continue
+                    if current_time - info.st_mtime > cutoff_seconds:
+                        candidates.append(
+                            (info.st_mtime, info.st_size, Path(entry.path))
+                        )
+        except FileNotFoundError:
+            continue
+        except OSError:
+            logger.error("Error scanning stale temp base %s", base, exc_info=True)
 
     candidates.sort(key=lambda candidate: candidate[0])
     deleted = 0
     failed = 0
     reclaimed = 0
     remaining = staged
+    attempts = 0
     for _mtime, size, file_path in candidates:
         if remaining <= low_watermark:
             break
+        if attempts >= entry_budget or time.monotonic() >= deadline:
+            break
+        attempts += 1
         try:
             file_path.unlink()
         except FileNotFoundError:

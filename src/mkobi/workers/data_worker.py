@@ -2000,7 +2000,16 @@ async def _sweep_stale_temp_files_off_loop(config: Settings) -> CleanupResult:
             cleanup_stale_temp_files,
             None,
             **(
-                {"budget_bytes": budget_bytes, "staged": staged}
+                {
+                    "budget_bytes": budget_bytes,
+                    "staged": staged,
+                    "entry_budget": int(
+                        config.managed_batch.cleanup_entries_per_pass
+                    ),
+                    "seconds_budget": float(
+                        config.managed_batch.cleanup_pass_seconds
+                    ),
+                }
                 if budget_bytes > 0
                 else {}
             ),
