@@ -216,8 +216,9 @@ error.
 | `INVALID_TRANSITION` | 400 | Invalid state transition | Processing |
 
 Two `503` codes are deliberately **retryable** and both carry a finite
-`Retry-After`: `UPLOAD_STORAGE_UNAVAILABLE` (the staging volume cannot hold the
-bytes) and `UPLOAD_QUEUE_UNAVAILABLE` (the shared RQ queue is at its admission
+`Retry-After`: `UPLOAD_STORAGE_UNAVAILABLE` (the staging volume above its reserve,
+or the aggregate artefact-and-log budget, cannot hold the bytes) and
+`UPLOAD_QUEUE_UNAVAILABLE` (the shared RQ queue is at its admission
 depth). Neither leaves a durable transition. They are distinct from
 `SERVICE_UNAVAILABLE`, which is a dependency outage with no retry promise.
 

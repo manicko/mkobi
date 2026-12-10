@@ -407,10 +407,17 @@ successful load is logged at debug level.
 
 > **Per-process log file default removed.** No compose service sets
 > `LOGGING__LOG_FILE` anymore. It used to be set for `app` and `rq-worker`, so
-> four processes each opened one rotating handler against the same file
-> (`4 writers x 6 files x 10 MB ~= 240 MB`). The setting still works when an
-> operator supplies it explicitly in `.env`; it is simply no longer set for
-> everyone. See [Logging](logging.md) for the rotation arithmetic.
+> each container opened its own rotating handler against the same file at the
+> then-fixed 10 MiB x 6 files (60 MiB per writer). The path key still works when
+> an operator supplies it explicitly in `.env`, for **one writer per path**. The
+> rotation shape itself is now configurable: `LOGGING__FILE_MAX_BYTES` and
+> `LOGGING__FILE_BACKUP_COUNT` are projected to `app`, `rq-worker` and
+> `queue-metrics` with the Python defaults, so a `.env` change reaches the
+> handler in every logging process and takes effect when the service is
+> recreated. The family ceiling is
+> `file_max_bytes x (file_backup_count + 1)` — 60 MiB at the defaults — and is
+> reserved, not measured, in the aggregate storage budget. See
+> [Logging](logging.md) for the rotation arithmetic.
 
 > **Behaviour change.** Only the five names in the table above are honoured. A
 > `*_FILE` variable naming a real but non-secret field, for example

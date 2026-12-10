@@ -481,7 +481,9 @@ flat compatibility `upload_temp_dir` (one level, regular files only) and each ow
 residence `<UploadSettings.temp_dir>/users/<uuid>`; `IngestionBatchReconciler.tick()`
 then reconciles managed batches. The temp-file sweep is **not** part of `DatabaseStarter.startup`: it
 runs here so a removal that fails is retried on the next tick instead of waiting for a process
-restart.
+restart. With the aggregate budget enabled, the tick then rewrites the shared artefact counter
+from one bounded walk, so a tick that freed bytes publishes the post-deletion value in the same
+tick ([Temp File Cleanup → The Aggregate Budget](../03-processing/file-cleanup.md#the-aggregate-budget-dp-10-7-v2)).
 
 **Why one horizon, and what it fixed.** The `PROCESSING` transition is a **durable commit on its own
 session before the work begins**, so a committed `processing` row now exists for the first time and

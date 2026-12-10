@@ -69,11 +69,22 @@ Content-Type: multipart/form-data
   same contract covers every managed member (no partial, no accepted member) and the
   managed worker's intermediates (the previous published generation is preserved). A
   part that declares no length is reserved at the per-file ceiling, so an unknown-length
-  stream cannot consume the reserve either. `/health/detailed` publishes the last
-  decision's observed free bytes, required bytes, effective reserve and cumulative
-  refusal count under the existing `stale_processing_reconciler` component (see
-  [Health API → The capacity observation](../05-health/health-api.md#the-capacity-observation)),
-  which is how an operator distinguishes capacity pressure from a hard failure.
+  stream cannot consume the reserve either.
+- **Aggregate artefact-and-log budget.** The same preflight also enforces
+  `UPLOAD__DATA_VOLUME_BUDGET_BYTES` (default `53687091200`, i.e. 50 GiB; `0`
+  disables it and is allowed only outside a guarded tier) as
+  `counter + R * C_attempt + L + required <= B` (`DP-10-7-v2`). A budget refusal
+  answers the same retryable `503` with the same no-partial guarantee.
+  `/health/detailed` publishes the last decision's observed free bytes, required
+  bytes, effective reserve and cumulative refusal count under the existing
+  `stale_processing_reconciler` component, plus the budget counters
+  (`staged_bytes`, `budget_bytes`, `budget_reserved_bytes`,
+  `budget_refusal_count`, `budget_probe_failures`); a budget refusal advances only
+  `budget_refusal_count` (see
+  [Health API → The capacity observation](../05-health/health-api.md#the-capacity-observation)).
+  That is how an operator distinguishes capacity pressure from a hard failure; the
+  derivation and the correcting walk are in
+  [Temp File Cleanup → The Aggregate Budget](file-cleanup.md#the-aggregate-budget-dp-10-7-v2).
 - Maximum file size is enforced on the backend, including cumulative byte tracking during streaming writes (applies even when the client does not provide `Content-Length`). The ceiling comes from configuration (`UploadSettings.max_file_size_mb`, default 100 MB), not a literal in the loader, and it applies to the **decompressed** stream for `.csv.gz`: the gzip member is measured through `gzip.open` in bounded chunks and the read aborts the moment it passes the budget, so a small gzip of a multi-gigabyte CSV is rejected rather than fully expanded by the reader. The default value is unchanged.
 - The input file is **removed on every terminal state** — see [Temp File Cleanup](file-cleanup.md#the-terminal-state-rule)
 
@@ -305,7 +316,7 @@ out is reported as in-progress rather than failed.
 | `FILE_PROCESSING_ERROR` | In the worker: an encoding fault, or a CSV read/parse fault. On the **upload** path, separately: the job could not be submitted to RQ |
 | `FILE_TOO_LARGE` | The file — the **decompressed** stream for `.csv.gz` — exceeds the configured ceiling |
 | `INVALID_FILE_TYPE` | The detected MIME type is not one of `MimeTypeEnum`'s members. On the **upload** path this is an admission refusal (`415`); in the **worker** it is a malformed archive or a path ending `.gz` over non-gzip bytes, refused by the loader's reader boundary |
-| `UPLOAD_STORAGE_UNAVAILABLE` | The staging volume cannot currently accept the declared bytes above the configured free-space reserve (`UPLOAD__DATA_VOLUME_RESERVE_BYTES`; `0` disables the check). The refusal is **retryable**: wait for the finite `Retry-After` interval before retrying, and no partial file, accepted row or accepted member is left behind. A busy volume lock and a filesystem-reported `ENOSPC` answer the same code, so a temporary storage condition is never reported as a generic failure. The last decision is visible on `/health/detailed` (`stale_processing_reconciler.capacity`: observed free, required, reserve and refusal count) — see [Health API → The capacity observation](../05-health/health-api.md#the-capacity-observation) |
+| `UPLOAD_STORAGE_UNAVAILABLE` | The staging volume cannot currently accept the declared bytes above the configured free-space reserve (`UPLOAD__DATA_VOLUME_RESERVE_BYTES`; `0` disables the check), or the aggregate artefact-and-log budget (`UPLOAD__DATA_VOLUME_BUDGET_BYTES`, default 50 GiB, `DP-10-7-v2`) cannot hold the write plus the in-flight preparation reservation. The refusal is **retryable**: wait for the finite `Retry-After` interval before retrying, and no partial file, accepted row or accepted member is left behind. A busy volume lock and a filesystem-reported `ENOSPC` answer the same code, so a temporary storage condition is never reported as a generic failure. The last decision is visible on `/health/detailed` (`stale_processing_reconciler.capacity`: observed free, required, reserve, refusal count, and the budget counters) — see [Health API → The capacity observation](../05-health/health-api.md#the-capacity-observation) |
 | `UPLOAD_QUEUE_UNAVAILABLE` | The shared RQ queue is at its admission depth (`waiting jobs + outstanding admission permits` against the derived depth). The refusal is **retryable**: wait for the finite `Retry-After` interval before retrying, and it is raised **before** anything durable exists, so no processing log, `QUEUED` row, batch transition, generation bump or artefact change is left behind. The same answer is returned when the broker cannot be verified (fail closed). The permit set and refusal counter are exported by `queue-metrics` (`mkobi_rq_queue_admission_*`) — see [Deployment → Queue telemetry](../10-deployment/deployment.md#queue-telemetry-collected-internally-alerting-operator-gated) |
 | `PROCESSING_IN_PROGRESS` | Another rebuild holds this dashboard's exclusion and the wait timed out |
 | `PROCESSING_EMPTY_SELECTION` | The aggregation produced no records for one or more dashboard graphs, or the dashboard has no graphs at all (a graph-less dashboard). The run is failed **before** either clear, so the previous aggregate rows and filter values are preserved |

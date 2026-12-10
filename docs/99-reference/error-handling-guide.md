@@ -315,8 +315,10 @@ export function DashboardForm() {
 
 This is the only *expected* `503` a client should retry without changing the
 request: the staging volume refused the bytes above its free-space reserve
-(`UPLOAD__DATA_VOLUME_RESERVE_BYTES`), the volume lock was busy, or the filesystem reported
-`ENOSPC`. It is a temporary storage condition, not a malformed request.
+(`UPLOAD__DATA_VOLUME_RESERVE_BYTES`), the aggregate artefact-and-log budget
+(`UPLOAD__DATA_VOLUME_BUDGET_BYTES`, `DP-10-7-v2`) cannot hold the write plus the
+in-flight preparation reservation, the volume lock was busy, or the filesystem
+reported `ENOSPC`. It is a temporary storage condition, not a malformed request.
 
 - **Honour `Retry-After`.** The header carries the finite interval to wait before
   retrying; do not retry immediately in a tight loop.
@@ -326,9 +328,13 @@ request: the staging volume refused the bytes above its free-space reserve
 - **Distinguish pressure from a hard failure.** `GET /health/detailed` publishes
   the last admission decision under `components.stale_processing_reconciler.capacity`
   (`observed_free_bytes`, `last_required_bytes`, `effective_reserve_bytes`,
-  `refusal_count`). A rising `refusal_count` beside shrinking
-  `observed_free_bytes` is capacity pressure; a refusal with ample free space
-  instead points at a busy volume lock or an `ENOSPC` from another writer. See
+  `refusal_count`, plus `staged_bytes`, `budget_bytes`, `budget_reserved_bytes`,
+  `budget_refusal_count` and `budget_probe_failures`). A rising `refusal_count`
+  beside shrinking `observed_free_bytes` is free-space pressure; a refusal with
+  ample free space instead points at a busy volume lock or an `ENOSPC` from
+  another writer. A rising `budget_refusal_count` with
+  `staged_bytes + budget_reserved_bytes` near `budget_bytes` is aggregate-budget
+  pressure, counted apart from the free-space `refusal_count`. See
   [Health API → The capacity observation](../05-health/health-api.md#the-capacity-observation).
 - **Do not retry a different `503`.** `SERVICE_UNAVAILABLE` (database or a Redis
   revocation read) is a dependency outage, and the request may need to wait for

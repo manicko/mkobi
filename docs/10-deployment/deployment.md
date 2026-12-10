@@ -451,7 +451,9 @@ Before a live managed import, verify the operational preflight the overlay
 cannot express: the disk-backed `app_data` volume needs **at least 4 GiB free**
 (`minimum_free_bytes_before_live_run = 4294967296`). That figure is the sizing
 target for the approved full import. What admission enforces is the staging
-reserve: with `UPLOAD__DATA_VOLUME_RESERVE_BYTES` (`upload.data_volume_reserve_bytes`,
+reserve together with the aggregate artefact-and-log budget (see
+[Artefact and log volume budget](#artefact-and-log-volume-budget)): with
+`UPLOAD__DATA_VOLUME_RESERVE_BYTES` (`upload.data_volume_reserve_bytes`,
 default `4294967296`, i.e. 4 GiB; a deployed tier refuses `0`) positive, the legacy upload
 route, every managed member and the managed worker refuse any write that would
 consume the reserve, answering the retryable `503` `UPLOAD_STORAGE_UNAVAILABLE`

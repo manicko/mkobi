@@ -163,6 +163,7 @@ requires recreating the service, not restarting or rebuilding it.
 | `UPLOAD__ALLOWED_EXTENSIONS` | `upload.allowed_extensions` | `["csv.gz", "csv"]` | `app` | legacy upload admission |
 | `UPLOAD__LAZY_THRESHOLD_MB` | `upload.lazy_threshold_mb` | 10.0 | `rq-worker` | CSV loader builder selection |
 | `UPLOAD__DATA_VOLUME_RESERVE_BYTES` | `upload.data_volume_reserve_bytes` | 4294967296 | `app` | upload free-space preflight (`utils/staging_capacity.py`); a guarded tier refuses `0`, which only a non-guarded tier such as `ENV=test` may use |
+| `UPLOAD__DATA_VOLUME_BUDGET_BYTES` | `upload.data_volume_budget_bytes` | 53687091200 | `app`, `rq-worker` | aggregate artefact-and-log budget (`utils/staging_capacity.py`, `DP-10-7-v2`); `0` disables it and is allowed only outside a guarded tier, and a positive value must fit one managed batch |
 
 No service receives all host environment variables: a value crosses the boundary
 only through these explicit `${KEY:-default}` entries. The `migrate` service keeps
@@ -442,16 +443,24 @@ Admission itself is enforced. When `UPLOAD__DATA_VOLUME_RESERVE_BYTES`
 tier refuses `0`) is positive, the staging writers refuse work the volume cannot hold
 while leaving that reserve free: the legacy upload route before its partial
 exists, every managed member before its own partial, and the managed worker
-before it prepares intermediates. A refusal is the retryable `503`
+before it prepares intermediates. The same decision enforces the aggregate
+artefact-and-log budget (`UPLOAD__DATA_VOLUME_BUDGET_BYTES`, default
+`53687091200`, i.e. 50 GiB; `DP-10-7-v2`), evaluated in the same critical section
+as `counter + R * C_attempt + L + required <= B`. A refusal is the retryable `503`
 `UPLOAD_STORAGE_UNAVAILABLE` problem with a finite `Retry-After`, it leaves no
 retained partial, no accepted row and no accepted member, and a retry after space
 is freed needs no manual repair. `/health/detailed` publishes the last decision's
 observed free bytes, required bytes, effective reserve and cumulative refusal
-count under the existing `stale_processing_reconciler` component, so pressure is
-visible without a metrics exporter (see [Health API](../05-health/health-api.md#the-capacity-observation)).
+count under the existing `stale_processing_reconciler` component, together with
+the budget counters (`staged_bytes`, `budget_bytes`, `budget_reserved_bytes`,
+`budget_refusal_count`, `budget_probe_failures`); a budget refusal advances only
+`budget_refusal_count`, so pressure is visible without a metrics exporter (see
+[Health API](../05-health/health-api.md#the-capacity-observation)).
 Capacity refusal is owned by plan 06 (this worktree); the volume sizing and the
 reserve derivation remain plan 10's. The final production reserve number is gated
-on plan 06 (artifact ceiling) and plan 11 (measured amplification).
+on plan 06 (artifact ceiling) and plan 11 (measured amplification). The aggregate
+budget's derivation, correcting walk and reclamation bound are in
+[Temp File Cleanup → The Aggregate Budget](../03-processing/file-cleanup.md#the-aggregate-budget-dp-10-7-v2).
 
 **What the preflight does not guard.** FastAPI/Starlette parses and spools the
 multipart body to `TMPDIR` **before** the route function runs, so by the time
@@ -467,7 +476,9 @@ files](../10-deployment/deployment.md#multipart-spool-and-request-body-temp-file
 See [Deployment → B07 managed-import profile](../10-deployment/deployment.md#b07-managed-import-profile)
 for the approved precondition and [Artefact and log volume
 budget](../10-deployment/deployment.md#artefact-and-log-volume-budget) for the
-50 GiB operating budget, which is declared rather than enforced per request.
+50 GiB operating budget, which is enforced at admission as the aggregate budget
+above — with the bounded walk, the accepted `W` transient and the external sinks
+stated in [Temp File Cleanup → The Aggregate Budget](../03-processing/file-cleanup.md#the-aggregate-budget-dp-10-7-v2).
 
 ```powershell
 docker compose -p mkobi --env-file .env -f docker/docker-compose.yml -f docker/docker-compose.override.yml exec app df -h /app/data

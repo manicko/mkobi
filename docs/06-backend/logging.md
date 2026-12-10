@@ -277,8 +277,8 @@ The API process and the RQ worker write their events to **stdout**. The deployed
 migration CLI writes them to **stderr** (see [Migrator Logging](#migrator-logging)),
 so an offline `alembic upgrade --sql` run keeps stdout consumable as rendered SQL.
 
-An optional rotating file handler can be configured for the API process and the
-RQ worker:
+An optional rotating file handler can be configured for the API process, the
+RQ worker and the queue-metrics exporter:
 
 - **Max file size:** `LOGGING__FILE_MAX_BYTES` (`logging.file_max_bytes`),
   default `10 485 760` (10 MiB), minimum 1 MiB
@@ -316,10 +316,10 @@ migration CLI never installs a file handler: `setup_migrator_logging` passes
 
 Container stdout is the other sink. The base compose file declares
 `logging: {driver: local, max-size: 10m, max-file: 3}` on `db`, `migrate`, `app`,
-`rq-worker`, `queue-metrics` and `nginx`, and the dev override adds it to `frontend`,
-so each service's daemon-owned log store is bounded at 30 MiB. It is a hardcoded
-deployment constant (the daemon default is host-owned and unbounded with the stock
-`json-file` driver), not a new ENV key.
+`redis`, `rq-worker`, `queue-metrics` and `nginx`, and the dev override adds it to
+`frontend`, so each service's daemon-owned log store is bounded at 30 MiB. It is a
+hardcoded deployment constant (the daemon default is host-owned and unbounded with
+the stock `json-file` driver), not a new ENV key.
 
 ## Credential Path Redaction
 
@@ -374,6 +374,8 @@ setup_logging(
     log_level=config.log_level,
     log_file=config.log_file,
     json_logging=config.logging.json_logging,
+    file_max_bytes=config.logging.file_max_bytes,
+    file_backup_count=config.logging.file_backup_count,
 )
 ```
 
@@ -383,9 +385,10 @@ handler (JSON or plain) rather than Python's bare `lastResort` handler. RQ's own
 guard is needed. `LOGGING__LEVEL` and `LOGGING__JSON_LOGGING` therefore govern the
 worker identically to the application tier.
 
-The same `setup_logging` function is the application's sole call site
-(`app.py`), so both the API process and the worker resolve log format from the
-same `Settings` fields.
+`setup_logging` has **three** process call sites — `app.py`,
+`rq_worker_wrapper.py` and `queue_exporter.py` — and each passes the two rotation
+values, so the API process, the worker and the metrics exporter resolve log format
+and rotation from the same `Settings` fields.
 
 ## Migrator Logging
 

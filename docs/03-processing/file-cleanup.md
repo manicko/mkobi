@@ -254,14 +254,15 @@ only the single lease holder sweeps — one elected sweeper, not one per worker.
 
 ### The sweep's result is a `CleanupResult`
 
-`cleanup_stale_temp_files()` returns a `CleanupResult` frozen dataclass with three counts
-kept deliberately distinct:
+`cleanup_stale_temp_files()` returns a `CleanupResult` frozen dataclass with three
+counts kept deliberately distinct, plus the bytes it actually unlinked:
 
 | Field | Meaning | Log level |
 | ----- | ------- | --------- |
 | `deleted` | Candidates **this** process removed. Concurrent sweepers' `deleted` values sum to the number of files removed exactly once — no file is counted twice. | INFO |
 | `already_gone` | Candidates that had already disappeared when this sweep reached them — the **ordinary** outcome of two reclaimers racing over one file | **DEBUG** |
 | `failed` | A genuine removal failure: any `OSError` other than `FileNotFoundError`, e.g. `EACCES` | **ERROR** with a traceback |
+| `reclaimed_bytes` | Bytes this sweep actually unlinked, summed only over the files whose `unlink` succeeded. The tick decrements the shared artefact counter by exactly this total | — |
 
 `FileNotFoundError` is **no longer an ERROR**. Losing that race is the expected outcome of
 several sweepers, not a fault, and folding it into one count with a real failure hid the
@@ -407,14 +408,16 @@ Stating these is part of the contract; they are the accepted limits, not oversig
 
 ## Configuration
 
-`cleanup_stale_temp_files(max_age_hours=None, *, budget_bytes=0, staged=None, root=None)`
+`cleanup_stale_temp_files(max_age_hours=None, *, budget_bytes=0, staged=None, root=None, entry_budget=200, seconds_budget=5.0)`
 reads the configured threshold when called with no argument. `0` deletes every file
 regardless of age; a negative value is refused, logged, and returns an all-zero
 `CleanupResult` without deleting anything. A missing upload directory is likewise an
 all-zero result, not an error. The keyword-only `budget_bytes` and `staged` select the
 oldest-first pressure sweep described below; `root` pins the bases to an explicit
-staging root for the admission-path reclamation. `max_age_hours` stays positional so the
-existing call sites are unchanged.
+staging root for the admission-path reclamation; `entry_budget` and `seconds_budget`
+bound that pressure pass (the periodic tick and the refusal path pass
+`cleanup_entries_per_pass` and `cleanup_pass_seconds`). `max_age_hours` stays positional
+so the existing call sites are unchanged.
 
 ```python
 result = cleanup_stale_temp_files()
@@ -496,7 +499,7 @@ lock, so the locked decision reads the measured value instead of a silent `0`. P
 rule: if the walk completed and the counter under the lock still equals the value read
 before the walk, the measured truth is written exactly (downward allowed, so deletions
 converge); otherwise `max(walked, current)` is written so a concurrent charge is never
-lowered away. An incomplete walk (entry or second budget, `OSError`, lock timeout)
+lowered away. An incomplete walk (entry or wall-clock budget, `OSError`, lock timeout)
 changes nothing, records a `budget_probe_failure`, and degrades the additive guard to
 the free-space reserve — never a refusal loop and never an aborted startup.
 
@@ -530,9 +533,11 @@ namespace_lock -> cleanup_pass -> _finish`; the budget adds no deletion authorit
 
 ### Refusal path and accepted costs
 
-A shortfall runs one bounded eligible-reclamation pass, re-reads the counter once, and
-still refuses with the same retryable `503` `UPLOAD_STORAGE_UNAVAILABLE` problem and
-finite `Retry-After`. The refusal leaves no partial, no accepted row and no accepted
+A shortfall on the locked admission path runs one bounded eligible-reclamation pass,
+re-reads the counter once, and still refuses with the same retryable `503`
+`UPLOAD_STORAGE_UNAVAILABLE` problem and finite `Retry-After`. The earlier,
+unlocked bytes-only preflight is **refuse-only**: it neither reclaims nor charges,
+so a deletion and its decrement can only happen while the volume lock is held. The refusal leaves no partial, no accepted row and no accepted
 member; a retry after space is freed needs no manual repair. A budget refusal advances
 `budget_refusal_count` only, never the free-space `refusal_count`.
 
