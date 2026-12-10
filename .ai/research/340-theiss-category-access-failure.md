@@ -208,9 +208,9 @@ Preconditions to pin before the run: branch SHA `6116c757…`, SPA build id, das
 5. Discriminators, in order of power:
    - **401 + no `Authorization` + `exp` already passed** → rank 1 confirmed;
    - **403 `PERMISSION_DENIED`** → rank 2; then record which of the three guard refusals applies (the `detail` string distinguishes them) and the actor's `DashboardAccess` row;
-   - **500/503** → rank 4; verify the on-screen string is `Failed to load the managed dashboard data.`, not the access copy;
+   - **500/503** → rank 4; verify the on-screen string is **not** the access copy — `Failed to load the managed dashboard data.` for a chart read (`ManagedDashboardView.tsx:1691-1705`), or `Could not load the filter options. Try again.` for an option read (`:1710-1718`, `managedDashboardViewState.ts:98-99`);
    - **reload restores the same category** → 401 (a 403 survives the reload unchanged);
-   - **the whole app still works and other dashboards load** → 401, not session revocation (revocation clears the store and the route guard leaves `/dashboard`).
+   - **other dashboards and the rest of the app still work, but the detail request for this dashboard also fails** → not a single scoped read; identity/session loss has its own signatures (the route guard redirects once no token remains, `shared/components/ProtectedRoute.tsx:48-50`; otherwise the host shows `Failed to load dashboard…`, `DashboardView.tsx:46-52`).
 6. Control run: repeat 1-4 with a category that works, same identity and scope, and record both pairs.
 
 ### 7.2 jsdom recipe (no stack) — with the existing harness
