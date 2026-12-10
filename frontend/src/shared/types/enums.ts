@@ -118,6 +118,10 @@ export const SERVER_ONLY_FAMILIES = [
   // packaging validators; the client never selects a processor version.
   'PackageProcessorVersion',
   'PackageSemanticTag',
+  // APPEND overlap and merge policy (tasks 327/329): backend storage and
+  // detection vocabulary the client consumes only as generated wire types.
+  'OverlapLevel',
+  'AggregateMergePolicy',
 ] as const
 
 /**
