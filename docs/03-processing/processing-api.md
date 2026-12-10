@@ -329,6 +329,18 @@ The upload pipeline automatically fetches the dashboard's `processing_config` fr
 | Overwrite | `UploadMode.OVERWRITE` | Replaces all existing aggregated data for the dashboard |
 | Append | `UploadMode.APPEND` | Adds to existing aggregated data |
 
+A managed APPEND batch also reports a three-level overlap classification in
+`BatchStatus.overlap` (`OverlapLevel`, see
+[Enums](../09-database/enums.md)): `none` publishes silently;
+`date_overlap` shares only stored dates and publishes with an informational
+notice; `key_overlap` shares a stored segment-graph key and stops in
+`AWAITING_CONFIRMATION` until the operator chooses **Append anyway**. The
+confirmation is bound to the digest of the report the operator saw, so a changed
+report re-confirms and a stale digest is refused instead of publishing — no level
+is a permanent block. The merge rules themselves are stated under
+[Stage Details](#stage-details); the decision surface is
+[Upload UI → Overlap warning and Load](../07-frontend/upload-ui.md#overlap-warning-and-load-three-levels).
+
 ---
 
 ## Background Processing

@@ -1305,7 +1305,12 @@ Recovery is the documented reset and re-import: `DELETE /api/v1/dashboards/{id}/
 then a fresh managed ingestion batch. The full operator sequence, including
 preview, is in
 [Managed Dashboard Query API → Operational consequence of a data-invalidating upgrade](../02-dashboards/dashboards-managed-query-api.md#operational-consequence-of-a-data-invalidating-upgrade).
-Plan a re-import window for any release that changes `processor_version`.
+The processor version is one instance of the rule: **any** definition change that
+moves `data_contract_fingerprint` — for example the stored-grain `source_channel`
+drop of [ADR-008](../90-adr/adr-008-theiss-row-reduction-grain-and-collapse.md) —
+invalidates retained data in exactly the same way. Plan a re-import window for any
+release that changes `data_contract_fingerprint`, of which `processor_version` is
+the most common cause.
 
 **It does.** At the time of measurement, `uv build --offline --wheel` produced
 `mkobi-1.0.8-py3-none-any.whl` with 154 members, including the runtime entry

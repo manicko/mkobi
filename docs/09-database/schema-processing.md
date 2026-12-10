@@ -148,6 +148,22 @@ The managed query repository reads these counts through an explicit JSONB path
 rather than through the measure allowlist, so a legacy row yields a SQL `NULL`
 count and the caller applies the value-only rule.
 
+### Managed batch overlap state
+
+A managed APPEND batch's overlap decision is stored on the batch row, never on an
+aggregate row. Two nullable columns carry it:
+
+| Column | Type | Meaning |
+| --- | --- | --- |
+| `overlap_report` | nullable `JSONB` | The persisted typed overlap report — the three-level classification, per-graph counts, the alternative and the digest. Written after preparation and before publication on both the `AWAITING_CONFIRMATION` pause and the proceed path, so a status reload can show the notice again after completion. |
+| `confirmed_report_digest` | nullable string | The digest of the report the operator confirmed. `load` compare-and-sets `(generation, warning_revision, report_digest)` against it. |
+
+Both columns are derived from the batch's own prepared and published state and are
+backfilled by nothing, so a historical batch reads as "no overlap decision". The
+DDL, the forward-only revisions and the downgrade behaviour are owned by
+[Migration Index Policy → Forward-only nullable APPEND overlap columns](./migration-index-policy.md#11-forward-only-nullable-append-overlap-columns-000000000010-000000000011);
+the operator surface is
+[Upload UI → Overlap warning and Load](../07-frontend/upload-ui.md#overlap-warning-and-load-three-levels).
 
 ### Dimension identity
 

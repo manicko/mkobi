@@ -59,9 +59,17 @@ from bounded, complete typed inputs. Clients format these supplied values.
 | **Auth level** | Authenticated actor with active `VIEW`, rechecked inside the snapshot by `ManagedDashboardGuard` |
 
 Only the actor UUID is taken from the authentication session; this operation
-neither reads nor commits that session's transaction. Every frozen chart-to-graph
-mapping must identify a distinct graph belonging to this dashboard inside the
-snapshot, including for options-only requests.
+neither reads nor commits that session's transaction. Every frozen
+chart-to-stored-graph key must resolve to a graph row owned by this dashboard
+inside the snapshot, including for options-only requests. **Several charts may
+share one stored graph**: a chart declares the local `stored_graph` key it
+publishes into, so two charts resolve to the same row whenever their graph type,
+dimensions, measures and orientation agree, and the read verifies a shared row by
+identity instead of expecting one row per chart. The shipped Theiss definition
+resolves its eleven charts to eight stored graph rows. A share whose row
+disagrees with either chart's declaration is refused; the mechanism and its
+fingerprint boundary are in
+[ADR-006](../90-adr/adr-006-graph-identity-and-shared-host-graphs.md).
 
 **Request body** (`DashboardPackageQueryRequest`, closed and frozen):
 
@@ -384,7 +392,12 @@ currently `2`; both versions remain served by `get_preprocessor("theiss_v1", v)`
 
 Because `data_contract_fingerprint` folds the processor version, any v1 ↔ v2
 transition is **data-invalidating** even though the definition version may be
-unchanged. The operator sequence is:
+unchanged. The processor version is one instance of the rule: **any** definition
+change that moves `data_contract_fingerprint` — for example the stored-grain
+`source_channel` drop recorded in
+[ADR-008](../90-adr/adr-008-theiss-row-reduction-grain-and-collapse.md) — is
+equally data-invalidating and takes the identical reset-and-re-import path. The
+operator sequence is:
 
 1. **Preview.** `POST /api/v1/dashboards/packages/{package_key}/preview` reports
    `requires_acknowledgement: true` when the bound dashboard's

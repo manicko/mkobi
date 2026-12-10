@@ -210,6 +210,14 @@ point.
 
 ## Extending Graph Types
 
+> **Graph sharing is not a graph type.** A managed package chart declares the
+> local `stored_graph` key it publishes into, and several charts may resolve to
+> one stored graph when their type, dimensions, measures and orientation agree —
+> the shipped Theiss definition resolves eleven charts to eight graph rows.
+> Sharing is a package-definition concept governed by
+> [ADR-006](../90-adr/adr-006-graph-identity-and-shared-host-graphs.md); it adds
+> no `GraphType` value, no PostgreSQL ENUM member and no migration.
+
 ### Step 1: Add the Value to `GraphType` StrEnum
 
 Edit `src/mkobi/models/enums.py` and add the new value to the `GraphType` class:

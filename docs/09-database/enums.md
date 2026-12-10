@@ -22,7 +22,16 @@ related:
 
 All fixed values in the system are defined as `StrEnum` classes in `src/mkobi/models/enums.py`. StrEnum members are string-valued, making them directly serializable and compatible with PostgreSQL ENUM types.
 
-**Total StrEnum classes:** 24
+**Total StrEnum classes:** 53
+
+This page documents the families that carry a storage, wire or package-contract
+role on the pages it cross-links — aggregate storage, the managed query and
+options contract, the managed batch contract and the package manifest. The
+remaining classes live in the same module and are documented by the flow page
+that owns them (ingestion batches, the reconciler, package validation). The
+reference table and the detailed definitions are numbered independently, so a
+table number is not the number of the detailed section that describes the same
+class.
 
 ---
 
@@ -54,6 +63,8 @@ All fixed values in the system are defined as `StrEnum` classes in `src/mkobi/mo
 | 22 | `DashboardQueryRowStatus` | `complete`, `empty`, `output_limit`, `unavailable` | — | Managed chart result availability |
 | 23 | `DashboardQueryCoverage` | `observed_only` | — | Managed query coverage reporting |
 | 24 | `DashboardQueryValueReason` | `no_data`, `no_current_data`, `no_prior_data`, `zero_denominator`, `no_qualifying_weeks`, `no_defined_aww`, `missing_iso_week`, `output_limit` | — | Why a managed-query value is unavailable |
+| 25 | `OverlapLevel`         | `none`, `date_overlap`, `key_overlap`             | —                     | Managed APPEND overlap classification (`BatchStatus.overlap`) |
+| 26 | `AggregateMergePolicy` | `replace`, `additive`                            | —                     | APPEND conflict action (managed write contract) |
 
 ---
 
@@ -566,6 +577,59 @@ class PackageSemanticTag(StrEnum):
 
 **Not a PostgreSQL ENUM** — declared in `src/mkobi/models/enums.py` and used in
 the package processor contract.
+
+---
+
+### 24. `OverlapLevel`
+
+Classifies how an APPEND batch's incoming aggregate keys relate to data already
+published for the dashboard. A managed batch reports it as
+`BatchStatus.overlap.level`, and the interface uses it to publish silently, show
+an informational notice, or stop for a decision.
+
+```python
+class OverlapLevel(StrEnum):
+    NONE = "none"
+    DATE_OVERLAP = "date_overlap"
+    KEY_OVERLAP = "key_overlap"
+```
+
+| Value | Description |
+| ----- | ----------- |
+| `none` | No incoming key touches a published date. The batch publishes with no notice. |
+| `date_overlap` | The batch shares at least one stored date but no aggregate key. It publishes with an informational notice and needs no confirmation. |
+| `key_overlap` | The batch shares a stored segment-graph key — the same dimensions on the same graph. It stops in `AWAITING_CONFIRMATION` until the operator chooses **Append anyway**; the additive load proceeds, so the level is never a permanent block. A confirmation is bound to the report digest the operator saw. |
+
+**Not a PostgreSQL ENUM** — declared in `src/mkobi/models/enums.py` and returned
+on the managed batch status. Server-only: the frontend consumes it only as a
+generated wire type and does not mirror the family. See
+[Processing API → Processing Modes](../03-processing/processing-api.md#processing-modes)
+and
+[Upload UI → Overlap warning and Load](../07-frontend/upload-ui.md#overlap-warning-and-load-three-levels).
+
+---
+
+### 25. `AggregateMergePolicy`
+
+Selects how an APPEND write combines an incoming aggregate row with the stored
+row at the same key.
+
+```python
+class AggregateMergePolicy(StrEnum):
+    REPLACE = "replace"
+    ADDITIVE = "additive"
+```
+
+| Value | Description |
+| ----- | ----------- |
+| `replace` | The stored `metrics` document is overwritten by the incoming one. Legacy and generic APPEND keep this policy because those rows store finished, non-additive values. |
+| `additive` | The managed publication path merges the row's additive components — measure sums, observation counts, joint pair sums, `eligible_facts` and coverage — instead of overwriting them. |
+
+**Not a PostgreSQL ENUM** — declared in `src/mkobi/models/enums.py` and selected
+by the write contract. Server-only: the frontend consumes it only as a generated
+wire type. The generic mergeable-state design that would extend `additive` beyond
+the managed contract is
+[ADR-007](../90-adr/adr-007-mergeable-generic-aggregate-states.md).
 
 ---
 

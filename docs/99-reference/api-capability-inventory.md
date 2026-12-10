@@ -228,6 +228,10 @@ dependency callables in `src/mkobi/api/deps.py` is:
 > Moving `processor_version` across the v1/v2 boundary changes
 > `data_contract_fingerprint`, so the apply is data-invalidating; see
 > [Dashboards API → Operational consequence of a data-invalidating upgrade](../02-dashboards/dashboards-managed-query-api.md#operational-consequence-of-a-data-invalidating-upgrade).
+> The processor version is one instance: any definition change that moves the
+> fingerprint — for example the `source_channel` grain drop of
+> [ADR-008](../90-adr/adr-008-theiss-row-reduction-grain-and-collapse.md) — takes
+> the identical reset-and-re-import path.
 
 ### Managed query (per-dashboard package query)
 

@@ -348,6 +348,12 @@ recovery are in [Import capacity and container resources](docker-capacity.md).
 - **overwrite** — Clears all existing aggregated data for the dashboard, then stores new aggregates
 - **append** — Keeps existing aggregated data and adds: a managed batch merges the incoming additive primitives into an existing key and inserts a new key; legacy/generic APPEND still replaces by key. **RESET + LOAD** (Reset data, then a fresh import) is the replacement path.
 
+An overlapping managed load can stop before publishing. When the batch shares a
+stored segment-graph key (Level 3) it waits for an explicit **Append anyway**;
+when it shares dates alone (Level 2) it publishes with only an informational
+notice. RESET + LOAD remains the replacement path — see
+[Upload UI → Overlap warning and Load](../07-frontend/upload-ui.md#overlap-warning-and-load-three-levels).
+
 **Processing pipeline:**
 
 When a file is uploaded, the following happens automatically:

@@ -241,7 +241,7 @@ renders the packaged controls, the chart cards and two data actions:
 | --- | --- | --- |
 | Export a chart as PNG | `ManagedChartCard` card action (`useManagedChartPngAction`) | Calls `exportManagedChartPng`; no request |
 | Export the dashboard as PDF | V2 header action (`ManagedDashboardPdfAction` over `useManagedDashboardPdfAction`) | Calls `exportManagedDashboardPdf`; client-side encoding. A chart too dense to print legibly is exported at the largest population that fits, and its caption states the retained population. See [Export → A dense dashboard is bounded](architecture.md#export-png-and-pdf) |
-| Upload data | `ManagedDashboardActions` → `ManagedBatchUploadModal` | The managed ingestion batch (not the legacy `/upload` route) |
+| Upload data | `ManagedDashboardActions` → `ManagedBatchUploadModal` | The managed ingestion batch (not the legacy `/upload` route). The dialog renders the server's three-level overlap report; a Level 3 (`key_overlap`) stop is resolved by **Append anyway** (the Load) or a client-local cancel that sends no request — see [Upload UI → Overlap warning and Load](upload-ui.md#overlap-warning-and-load-three-levels) |
 | Clear data | `ManagedDashboardActions` → `ClearDashboardDataDialog` | One confirmed `DELETE …/data` |
 
 After either data write, the host fences the dashboards cache so the charts and

@@ -245,8 +245,8 @@ statuses, because the disposition differs:
 
 | Code | Status | Meaning | Client action |
 | --- | --- | --- | --- |
-| `DASHBOARD_CHART_LIMIT_EXCEEDED` | 409 | Creating a chart (either create route or a package apply) would leave the dashboard above `DATA__MAX_GRAPHS_PER_DASHBOARD` charts. | **Client error.** Remove a chart, or raise the deployment ceiling. |
-| `DASHBOARD_CHART_LIMIT_DRIFT` | 500 | The all-graphs aggregate read found a dashboard already above the ceiling (externally drifted data). | **Server state.** Read one chart with `?graph_id=`, or remove charts through graph management, then retry. `details.observed_at_least` is `ceiling + 1`, not a true count. |
+| `DASHBOARD_CHART_LIMIT_EXCEEDED` | 409 | Creating a chart (either create route or a package apply) would leave the dashboard above the `DATA__MAX_GRAPHS_PER_DASHBOARD` ceiling of stored **graph rows**. The ceiling counts rows, not charts, because several charts may share one stored graph. | **Client error.** Remove the chart(s) that use an excess graph row, or raise the deployment ceiling. |
+| `DASHBOARD_CHART_LIMIT_DRIFT` | 500 | The all-graphs aggregate read found a dashboard already above the stored-graph-row ceiling (externally drifted data). | **Server state.** Read one chart with `?graph_id=`, or remove charts through graph management, then retry. `details.observed_at_least` is `ceiling + 1`, not a true count. |
 
 ## Security Considerations
 

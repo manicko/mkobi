@@ -586,10 +586,13 @@ SQL applies allowlisted filters, display-group folding, and additive reductions,
 while the service calculates shares, duration-family ratios, AWW, and population
 means from bounded, complete typed inputs. Each chart result may carry an optional
 `metric_coverage` object counted in **source facts**, the same unit the worker
-stores in `__mkobi_coverage.eligible_facts`. A data-invalidating upgrade (moving
-the processor version across the 1 ↔ 2 boundary) withdraws the old aggregates:
-the apply is refused without `acknowledge_data_invalidation`, and a read before
-the reset-and-re-import returns `409 DASHBOARD_PACKAGE_DATA_INCOMPATIBLE`.
+stores in `__mkobi_coverage.eligible_facts`. A data-invalidating upgrade — any
+definition change that moves `data_contract_fingerprint`, of which moving the
+processor version across the 1 ↔ 2 boundary is one instance, and the stored-grain
+`source_channel` drop of [ADR-008](../90-adr/adr-008-theiss-row-reduction-grain-and-collapse.md)
+another — withdraws the old aggregates: the apply is refused without
+`acknowledge_data_invalidation`, and a read before the reset-and-re-import returns
+`409 DASHBOARD_PACKAGE_DATA_INCOMPATIBLE`.
 
 ---
 
@@ -738,7 +741,7 @@ Two settings bound it (`src/mkobi/config.py`, `DataSettings`):
 | --- | --- | --- |
 | `DATA__MAX_ROWS_PER_GRAPH` | `2000` | Rows returned for one graph in one response. |
 | `DATA__MAX_ROWS_TOTAL` | `20000` | Rows returned across the whole dashboard response. |
-| `DATA__MAX_GRAPHS_PER_DASHBOARD` | `50` | Maximum number of charts one dashboard may hold. Bounds the all-graphs read's plan/subplan count and its per-request latency, and is enforced before a chart is created or imported. |
+| `DATA__MAX_GRAPHS_PER_DASHBOARD` | `50` | Maximum number of stored graph rows one dashboard may hold. A chart may share a stored graph, so the chart count can exceed the row count (Theiss: 11 charts, 8 rows). Bounds the all-graphs read's plan/subplan count and its per-request latency, and is enforced before a chart is created or imported that would add a row. |
 
 **One page statement.** The filtered per-chart counts and the bounded rows are
 read by a single statement, so they come from the same snapshot. Each chart's
@@ -850,16 +853,21 @@ only the number of rows is bounded. The client renders "Showing N of M" from
 the server's `returned_rows`/`total_rows`/`rows_truncated` fields (`DP-13-C`),
 not from any client-side count.
 
-**Chart ceiling and the drift refusal.** `DATA__MAX_GRAPHS_PER_DASHBOARD` bounds
-chart creation: both creation routes and package apply refuse a result above the
-ceiling with `409 DASHBOARD_CHART_LIMIT_EXCEEDED`. A dashboard that already holds
-more charts than the ceiling — externally drifted data — is refused on the
-all-graphs read with `500 DASHBOARD_CHART_LIMIT_DRIFT`, an RFC 9457 problem whose
-`details` carry `observed_at_least`, `ceiling` and a recovery hint. The refusal
-runs before any aggregate statement and does not list the charts. The
-single-graph read (`?graph_id=`) is never ceiling-checked: it, and graph
-management (`GET`/`DELETE /api/v1/graphs`), are the recovery paths until the
-excess charts are removed.
+**Graph-row ceiling and the drift refusal.** `DATA__MAX_GRAPHS_PER_DASHBOARD`
+bounds the stored **graph rows** a dashboard may hold, not its charts: several
+charts may share one stored graph
+([ADR-006](../90-adr/adr-006-graph-identity-and-shared-host-graphs.md)), so a
+dashboard can legitimately show more charts than it holds rows (Theiss: 11
+charts, 8 rows). Both creation routes and package apply refuse a result that
+would add a row above the ceiling with `409 DASHBOARD_CHART_LIMIT_EXCEEDED`. A
+dashboard that already holds more graph rows than the ceiling — externally
+drifted data — is refused on the all-graphs read with
+`500 DASHBOARD_CHART_LIMIT_DRIFT`, an RFC 9457 problem whose `details` carry
+`observed_at_least`, `ceiling` and a recovery hint. The refusal runs before any
+aggregate statement and does not list the graphs. The single-graph read
+(`?graph_id=`) is never ceiling-checked: it, and graph management
+(`GET`/`DELETE /api/v1/graphs`), are the recovery paths until the excess rows are
+removed — removing the chart or charts that use an excess row removes the row.
 
 ---
 

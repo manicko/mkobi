@@ -258,11 +258,11 @@ features/dashboards/ui/charts/
 
 ## Enum Synchronization
 
-The frontend does **not** mirror the backend enum surface wholesale. `src/mkobi/models/enums.py` declares **47** `StrEnum` classes; `shared/types/enums.ts` declares **26** families. **25** of those 26 mirror a backend class one-for-one. The twenty-sixth, `FileUploadStatus`, is **client-only** and has no backend counterpart.
+The frontend does **not** mirror the backend enum surface wholesale. `src/mkobi/models/enums.py` declares **53** `StrEnum` classes; `shared/types/enums.ts` declares **26** families. **25** of those 26 mirror a backend class one-for-one. The twenty-sixth, `FileUploadStatus`, is **client-only** and has no backend counterpart.
 
 The mirrored set is the original nine — `UserRole`, `DashboardPermission`, `GraphType`, `FilterType`, `RegistrationStatus`, `UploadMode`, `ProcessingStatus`, `BarmodeEnum` and `ErrorCode` — plus the packaged-dashboard vocabulary (`PackageDataStatus`, `PackageDiffAction`, `PackageEntityKind`, `DashboardPackageCapability`, `DashboardQueryDimensionMode`, `DashboardQueryGroupKind`, `DashboardQueryAnnotationKind`, `DashboardQueryRowStatus`, `DashboardQueryCoverage`, `DashboardQueryValueReason`, `PackageControlKind`, `PackageChartKind`), the managed-ingestion families `IngestionBatchStatus`, `IngestionMemberStatus`, `IngestionCleanupStatus` and `FileExtensionEnum`.
 
-The remaining **22** backend classes are deliberately **not** mirrored, either because nothing on the client consumes them or because they are backend presentation vocabulary with no client counterpart — `ButtonVariant` and `ComponentSize` among them, which the server does not enforce (see [`SPEC.md`](../SPEC.md) row `3.42`). `IngestionDeliveryStatus` stays server-only on purpose. The suite asserts exact sets in both directions, so it is the executable statement of these numbers.
+The remaining **28** backend classes are deliberately **not** mirrored, either because nothing on the client consumes them or because they are backend presentation vocabulary with no client counterpart — `ButtonVariant` and `ComponentSize` among them, which the server does not enforce (see [`SPEC.md`](../SPEC.md) row `3.42`). `IngestionDeliveryStatus` stays server-only on purpose. The APPEND batch contract added two more: `OverlapLevel` and `AggregateMergePolicy` are server-only wire-type families — the client reads the classification and the merge policy only through generated response types and never selects either. The suite asserts exact sets in both directions, so it is the executable statement of these numbers.
 
 The managed-ingestion mirrors were added together with their client (the seven-route typed client in `features/upload/api/ingestionBatchApi.ts`). The four names were removed from `SERVER_ONLY_FAMILIES` in the **same** change that added them, because the guard asserts an exact set — adding a mirror without removing it from the allow-list fails the suite.
 
@@ -270,7 +270,7 @@ The asymmetry is **two-directional** and is now declared, not implied. Two named
 
 | Allow-list             | Contents                | Meaning                                                                                                    |
 | ---------------------- | ----------------------- | ---------------------------------------------------------------------------------------------------------- |
-| `SERVER_ONLY_FAMILIES` | 22 backend class names  | A backend `StrEnum` with no mirror, recorded so the absence is an explicit decision rather than an oversight. |
+| `SERVER_ONLY_FAMILIES` | 28 backend class names  | A backend `StrEnum` with no mirror, recorded so the absence is an explicit decision rather than an oversight. |
 | `CLIENT_ONLY_FAMILIES` | `FileUploadStatus`      | A frontend family with no backend counterpart.                                                              |
 
 `shared/types/__tests__/enums.test.ts` asserts **exact sets** in both directions rather than membership: every member of every mirrored family matches the backend, every unmirrored backend class appears in `SERVER_ONLY_FAMILIES`, every client-only family appears in `CLIENT_ONLY_FAMILIES`, and neither allow-list may name a mirrored family. A newly added family on either tier therefore fails the suite until its placement is declared.
