@@ -383,6 +383,8 @@ class IngestionBatchRepository(IIngestionBatchRepository):
         incoming_dates: tuple[date, ...],
         revision: int,
         db: AsyncSession,
+        *,
+        overlap_report: dict[str, Any] | None = None,
     ) -> bool:
         if revision < 0:
             raise ValueError("Warning revision must be nonnegative")
@@ -393,8 +395,29 @@ class IngestionBatchRepository(IIngestionBatchRepository):
                 status=State.AWAITING_CONFIRMATION,
                 incoming_dates=[d.isoformat() for d in incoming_dates],
                 warning_revision=revision,
+                overlap_report=overlap_report,
                 execution_token=None,
                 lease_deadline=None,
+            )
+            is not None
+        )
+
+    async def store_overlap_report(
+        self,
+        claim: ExecutionClaim,
+        report: dict[str, Any],
+        db: AsyncSession,
+    ) -> bool:
+        """Persist the overlap classification without changing the batch status.
+
+        Used on the proceed path, where the report is informational only; the
+        pause path carries the same document through :meth:`await_confirmation`.
+        """
+        return (
+            await self._change(
+                db,
+                and_(self._claim(claim), self._ready(MemberState.PREPARED)),
+                overlap_report=report,
             )
             is not None
         )

@@ -72,6 +72,7 @@ class IngestionBatch(Base):
     incoming_dates: Mapped[list[str]] = mapped_column(JSONB, nullable=False)
     warning_revision: Mapped[int | None] = mapped_column(BigInteger)
     confirmed_revision: Mapped[int | None] = mapped_column(BigInteger)
+    overlap_report: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
     result: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
     error: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
     cleanup_status: Mapped[IngestionCleanupStatus] = mapped_column(

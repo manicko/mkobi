@@ -1,0 +1,137 @@
+id: '328'
+title: Detect APPEND overlap at the segment-graph grain with a measured query plan
+executor: DeepSeek V4.1 Flash
+verification_owner: Codex
+type: implementation
+status: pending
+validate_gate: pending
+priority: high
+depends_on: ['322']
+source_reference: .ai/tmp/theiss-row-reduction/append-additive-merge.md
+source_section: '§4 detection grain and §4.5 performance gate; direction findings table — TRR-5C'
+source_findings: [TRR-5C]
+description: >-
+  The stored graphs are siblings, not a hierarchy: each segment graph refines a
+  different attribute, so there is no single most detailed stored key. A base-key
+  match is not evidence of overlap, because a new fact that differs only in a segment
+  shares the base key. Detection therefore classifies overlap from the segment-graph
+  keys and uses the base key only for the date question, and it runs set-based inside
+  the publication transaction, not row by row in Python. The check is unmeasured at
+  production row counts, so it ships with a pre-registered plan and wall-clock gate.
+  This task is **behaviour-neutral**: it computes, classifies and persists the report,
+  and it keeps today's publication decision — every batch whose dates overlap the
+  published range still stops for confirmation. Narrowing the gate to Level 3 only is
+  task 329, and it may not happen before the additive merge of task 327 exists. Doing
+  it here would be unsafe: while publication still replaces an exact key, a Level 2
+  "top-up" can match the base-graph key and overwrite a published partial total.
+  Hierarchy is not implied: the classification is a **warning input**, never a refusal.
+  Overlap never hard-blocks an upload — the detection only decides whether the batch
+  proceeds silently, proceeds with a notice, or pauses for a confirmation that can
+  always be given (task 329).
+  `src/mkobi/workers/ingestion_batch_worker.py` is shared with tasks 327 and 329: this
+  task owns the detection call site in `publish_prepared` and lands first. This work
+  is outside the current roadmap milestones.
+files:
+  - path: src/mkobi/db/repositories/aggregated_data_repo.py
+    targets:
+      - type: method
+        name: AggregatedDataRepository.represented_dates_for_graph
+      - type: method
+        name: new set-based segment-key match query
+  - path: src/mkobi/workers/ingestion_batch_worker.py
+    targets:
+      - type: function
+        name: publish_prepared
+  - path: src/mkobi/db/repositories/ingestion_batch_repo.py
+    targets:
+      - type: method
+        name: IngestionBatchRepository.await_confirmation
+  - path: src/mkobi/db/models/ingestion_batch.py
+    targets:
+      - type: class
+        name: IngestionBatch
+  - path: alembic/versions
+  - path: tests/dashboard_packages/test_batch_publication.py
+  - path: tests/dashboard_packages/test_dashboard_query_generic_plan.py
+changes:
+  - >-
+    Add one set-based query that materialises the incoming segment-graph keys and joins
+    them to `aggregated_data` on `(dashboard_id, graph_id, (dims)::text)` against
+    `uq_aggregated_data_dashboard_graph_dims`, returning per graph: incoming rows,
+    matching rows and rows whose stored `metrics` equal the incoming `metrics`.
+    Materialisation may be a `ON COMMIT DROP` temporary table fed by the existing
+    `jsonb_to_recordset` chunk shape or per-chunk joins; both shapes are measured and the
+    cheaper one ships.
+  - >-
+    Classify in the publication transaction: no incoming date present in the base graph
+    is Level 1; dates present with no segment-graph key match is Level 2; any segment
+    graph key match is Level 3. The base graph and G11 are excluded from the Level 3
+    match and used only for the date question.
+  - >-
+    Persist the classification and the counts as a nullable JSONB `overlap_report` on
+    the batch, added by one Alembic revision that is nullable, forward-only and backfilled
+    by nothing, but leave the publication decision unchanged: a Level 1 batch proceeds,
+    and every batch with an overlapping date keeps today's confirmation requirement
+    regardless of its level. No level may auto-proceed in this task. The typed contract,
+    the digest and the narrowed gate are task 329.
+  - >-
+    Count aggregate rows per graph, never source facts, and label them as aggregate
+    rows in the returned structure. Identical-value counting compares the stored and
+    incoming `metrics` documents exactly and is reported as a signal, not as proof of
+    duplication.
+  - >-
+    Pre-register the performance gate before measuring: the join uses
+    `uq_aggregated_data_dashboard_graph_dims` and the date step uses the shipped date
+    index, no sequential scan of `aggregated_data` appears, and the whole check stays
+    within the pre-registered bound (default: at most 10 % of publication wall-clock on
+    the fixture, expressed also as an absolute seconds bound). If neither shape passes,
+    stop and report — do not ship a full scan or a new summary table.
+acceptance_criteria:
+  - >-
+    Level 1, Level 2 and Level 3 classifications are each covered by a test, including
+    a base-key collision with new segment keys that must stay Level 2 and a single
+    segment-key match that must be Level 3.
+  - >-
+    Behaviour is unchanged at the decision point: a Level 2 batch whose dates overlap
+    still requires confirmation, and a test proves that a Level 2 top-up sharing a
+    base-graph key cannot publish without confirmation — so it cannot replace a
+    published partial total while replace-by-key is still in force.
+  - >-
+    Per-graph counts are correct against a hand-built fixture: incoming, matching, new
+    and identical rows per segment graph, and the headline totals are the sum of the
+    per-graph rows with the base and G11 graphs excluded from the Level 3 match.
+  - >-
+    The identical-row count equals exact `metrics` equality, including coverage; a
+    documented test fixes whether a missing coverage document counts as different.
+  - >-
+    `EXPLAIN (ANALYZE, BUFFERS)` evidence shows the unique index on the key join and
+    the date index on the date step, with no sequential scan of `aggregated_data`.
+  - >-
+    The measured wall-clock and buffer counts are recorded against the pre-registered
+    bound, and the chosen shape (temporary table or chunked joins) is stated with the
+    measurement that chose it.
+  - >-
+    The new column is nullable with no backfill, `migration-check` is clean, and a batch
+    created before the change still reads back without a report.
+acceptance_evidence:
+  - >-
+    Criteria 1–2: the classification and count test output, quoted per level and per
+    graph, plus the Level 2 confirmation test showing no publication.
+  - >-
+    Criterion 3–4: the per-graph count assertions and the identical-row equality test.
+  - >-
+    Criteria 5–6: the captured `EXPLAIN (ANALYZE, BUFFERS)` output, the measured
+    wall-clock, and the pre-registered bound recorded before the measurement.
+  - 'Criterion 7: `.\Makefile.ps1 migration-check` output and the pre-change batch read-back.'
+out_of_scope:
+  - >-
+    Narrowing the publication gate to Level 3 — task 329, which may not run before the
+    additive merge. The merge rules — task 327. Freshness and re-confirmation after a
+    concurrent publication — task 331.
+  - >-
+    Any new summary, cube or coarse serving relation; any change to the 308 date index;
+    any exactness claim that a key match proves duplication.
+tests_to_run:
+  - '.\Makefile.ps1 test-select tests/dashboard_packages/test_batch_publication.py tests/dashboard_packages/test_dashboard_query_generic_plan.py -q'
+  - '.\Makefile.ps1 migration-check'
+  - '.\Makefile.ps1 config-check --offline'

@@ -6,6 +6,8 @@ import threading
 import time
 from collections.abc import Coroutine, Iterator
 from concurrent.futures import TimeoutError as FutureTimeout
+from dataclasses import dataclass
+from datetime import date
 from typing import Any
 from uuid import UUID
 
@@ -19,8 +21,9 @@ from mkobi.data.processing.package_batch import (
     iter_prepared_graph_chunks,
     prepare_batch,
 )
-from mkobi.data.storage.manager import StorageManager
+from mkobi.data.storage.manager import StorageManager, _canonicalize_dims
 from mkobi.db.models.aggregated_data import AggregatedData
+from mkobi.db.models.dashboard import Dashboard
 from mkobi.db.models.ingestion_batch import IngestionBatch, IngestionBatchMember
 from mkobi.db.repositories.aggregated_data_repo import AggregatedDataRepository
 from mkobi.db.repositories.dashboard_filter_values_repo import (
@@ -28,7 +31,10 @@ from mkobi.db.repositories.dashboard_filter_values_repo import (
 )
 from mkobi.db.repositories.ingestion_batch_repo import IngestionBatchRepository
 from mkobi.db.session import dispose_engine, get_async_sessionlocal
-from mkobi.models.dashboard_package import DashboardPackageDataState
+from mkobi.models.dashboard_package import (
+    DashboardPackageBinding,
+    DashboardPackageDataState,
+)
 from mkobi.models.enums import (
     ErrorCode,
     FileExtensionEnum,
@@ -244,6 +250,124 @@ def next_chunk[T](iterator: Iterator[T]) -> tuple[bool, T | None]:
         return False, None
 
 
+@dataclass(frozen=True)
+class AppendOverlap:
+    """Classified date/key overlap: a warning input, never a refusal."""
+
+    overlapping_dates: tuple[date, ...]
+    report: dict[str, Any]
+
+
+async def detect_append_overlap(
+    target: Dashboard,
+    binding: DashboardPackageBinding,
+    prepared: PreparedBatch,
+    staging: BatchStaging,
+    db: AsyncSession,
+    *,
+    chunk_rows: int,
+) -> AppendOverlap:
+    """Classify APPEND overlap at the segment-graph grain, inside the transaction.
+
+    The date question is asked of the stored base graph only (``none`` means no
+    incoming date is already represented). The key question is asked of the six
+    segment graphs that refine one attribute each; the base graph and G11 are
+    excluded because a base key collides on genuinely new segment facts. A key
+    match is a risk signal, never proof of duplication.
+
+    The publication decision is deliberately unchanged in this task: a batch with
+    any overlapping date keeps today's confirmation requirement, whatever level
+    it is, because publication still replaces an exact key. Counts are aggregate
+    rows (one fact can appear in several segment graphs), and ``identical`` is
+    exact ``metrics`` equality including coverage.
+    """
+    definition = binding.snapshot
+    graph_ids = binding.runtime_ids.graphs
+    repository = AggregatedDataRepository()
+    base = next(
+        chart
+        for chart in definition.charts
+        if chart.dimensions == definition.processing.base_grain
+    )
+    overlapping = await repository.represented_dates_for_graph(
+        target.id,
+        graph_ids[base.stored_graph_key],
+        db,
+        prepared.incoming_dates,
+    )
+    segment_charts = [
+        chart for chart in definition.charts if chart.segment_field is not None
+    ]
+    segment_graph_ids = {graph_ids[chart.stored_graph_key] for chart in segment_charts}
+    rows_by_graph = {
+        graph.graph_id: sum(part.rows for part in graph.parts)
+        for graph in prepared.graphs
+    }
+    counts = {}
+    if overlapping and segment_graph_ids and prepared.counts.eligible_rows:
+        stream = iter_prepared_graph_chunks(prepared, staging, chunk_rows)
+        try:
+            matches = await repository.segment_key_overlap(
+                target.id,
+                (
+                    # The writer canonicalises dims at the storage boundary, so
+                    # the probe must materialise the identical rendering: a
+                    # numeric segment would otherwise never match its stored key.
+                    (chunk.graph_id, _canonicalize_dims(record.dims), record.metrics)
+                    for chunk in stream
+                    if chunk.graph_id in segment_graph_ids
+                    for record in chunk.records
+                ),
+                db,
+            )
+        finally:
+            stream.close()
+        counts = {row.graph_id: row for row in matches}
+
+    per_graph: list[dict[str, Any]] = []
+    totals = {"incoming": 0, "matching": 0, "new": 0, "identical": 0}
+    for chart in segment_charts:
+        graph_id = graph_ids[chart.stored_graph_key]
+        found = counts.get(graph_id)
+        incoming = (
+            found.incoming_rows if found is not None else rows_by_graph.get(graph_id, 0)
+        )
+        matching = found.matching_rows if found is not None else 0
+        identical = found.identical_rows if found is not None else 0
+        per_graph.append({
+            "graph_id": str(graph_id),
+            "chart_id": chart.id,
+            "dimensions": list(chart.dimensions),
+            "incoming": incoming,
+            "matching": matching,
+            "new": incoming - matching,
+            "identical": identical,
+        })
+        totals["incoming"] += incoming
+        totals["matching"] += matching
+        totals["new"] += incoming - matching
+        totals["identical"] += identical
+
+    if not overlapping:
+        level = "none"
+    elif totals["matching"]:
+        level = "key_overlap"
+    else:
+        level = "date_overlap"
+    report: dict[str, Any] = {
+        "level": level,
+        # Today's gate: every overlapping date still pauses for confirmation.
+        "confirmation_required": bool(overlapping),
+        "incoming_dates": sorted(item.isoformat() for item in prepared.incoming_dates),
+        "overlapping_dates": sorted(item.isoformat() for item in overlapping),
+        "aggregate_rows": {**totals, "per_graph": per_graph},
+        "excluded_chart_ids": sorted(
+            chart.id for chart in definition.charts if chart.segment_field is None
+        ),
+    }
+    return AppendOverlap(overlapping_dates=tuple(sorted(overlapping)), report=report)
+
+
 async def publish_prepared(
     admission: BatchAdmission,
     claim: ExecutionClaim,
@@ -272,26 +396,34 @@ async def publish_prepared(
                 package_data_state(target.config),
                 admission.context.binding,
             )
-            base = next(
-                c
-                for c in binding.snapshot.charts
-                if c.dimensions == binding.snapshot.processing.base_grain
-            )
-            overlap = await AggregatedDataRepository().represented_dates_for_graph(
-                target.id,
-                binding.runtime_ids.graphs[base.id],
+            overlap = await detect_append_overlap(
+                target,
+                binding,
+                prepared,
+                staging,
                 db,
-                prepared.incoming_dates,
+                chunk_rows=effective_chunk_rows(
+                    admission.policy, config.managed_batch.chunk_rows
+                ),
             )
             await renew_publication(claim, db, config)
-            if overlap and batch.confirmed_revision != (state.published_revision or 0):
+            if overlap.overlapping_dates and batch.confirmed_revision != (
+                state.published_revision or 0
+            ):
                 require_transition(
                     await repo.await_confirmation(
-                        claim, tuple(sorted(overlap)), state.published_revision or 0, db
+                        claim,
+                        overlap.overlapping_dates,
+                        state.published_revision or 0,
+                        db,
+                        overlap_report=overlap.report,
                     )
                 )
                 await db.commit()
                 return
+            require_transition(
+                await repo.store_overlap_report(claim, overlap.report, db)
+            )
             require_transition(await repo.enter_publication(claim, db))
             revision = state.published_revision
             if prepared.counts.eligible_rows:
