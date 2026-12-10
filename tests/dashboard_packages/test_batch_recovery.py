@@ -2,6 +2,7 @@
 
 import asyncio
 import gzip
+import json
 import shutil
 import time
 from datetime import timedelta
@@ -11,12 +12,15 @@ from uuid import uuid4
 
 import pytest
 from rq.job import Job
-from sqlalchemy import func, update
+from sqlalchemy import delete, func, select, update
 
 from mkobi.core import task_queue
 from mkobi.core.reconciler_lease import ReconcilerStatus
+from mkobi.data.storage.manager import StorageManager
+from mkobi.db.models.aggregated_data import AggregatedData
 from mkobi.db.models.ingestion_batch import IngestionBatch
 from mkobi.db.repositories.ingestion_batch_repo import IngestionBatchRepository
+from mkobi.models.dashboard_package import DashboardPackageApplyRequest
 from mkobi.models.enums import (
     ErrorCode,
     FileExtensionEnum,
@@ -610,6 +614,121 @@ async def test_concurrent_expired_claim_sweepers_have_one_redelivery_winner(
         and current.generation == 2
         and len(delivered) == 1
     )
+
+
+async def _rows_by_key(case):
+    """Stored aggregates keyed by ``(stored graph key, dims)``, dashboard-agnostic."""
+    maker, _, activated, _ = case
+    inverse = {
+        identity: key for key, identity in activated.binding.runtime_ids.graphs.items()
+    }
+    async with maker() as db:
+        rows = (
+            await db.execute(
+                select(
+                    AggregatedData.graph_id,
+                    AggregatedData.dims,
+                    AggregatedData.metrics,
+                ).where(AggregatedData.dashboard_id == activated.dashboard_id)
+            )
+        ).all()
+    return {
+        (inverse[row.graph_id], json.dumps(row.dims, sort_keys=True)): json.dumps(
+            row.metrics, sort_keys=True
+        )
+        for row in rows
+    }
+
+
+async def test_rolled_back_publication_redelivers_and_merges_exactly_once(
+    managed_case, package_env, monkeypatch
+):
+    """A publication that fails before commit leaves no merge; redelivery merges once.
+
+    A worker claims the batch, writes part of the merge, then dies before the
+    transaction commits. The write is rolled back, the expired lease is
+    redelivered at the next generation, and the re-run applies exactly one merge
+    whose stored rows equal one clean publication of the same input.
+    """
+    maker, service, activated, config = managed_case
+    batch = await admit(managed_case, [[source_row(RtgPerSum="100")]])
+    repo = IngestionBatchRepository()
+    base_graph = activated.binding.runtime_ids.graphs["annual-brand-volume"]
+
+    # A claimed worker that never commits its partial merge.
+    async with maker() as db:
+        claim = await repo.claim_execution(batch.id, 1, config.managed_batch, db)
+        assert claim is not None
+        await db.commit()
+    async with maker() as db:
+        await StorageManager(db).save_aggregates(
+            activated.dashboard_id,
+            [
+                {
+                    "graph_id": base_graph,
+                    "dims": {
+                        "date": "2024-01-03",
+                        "audience": "Adults",
+                        "category": "Clean category",
+                        "advertiser": "Clean advertiser",
+                        "brand": "Clean brand",
+                    },
+                    "metrics": {"RtgPerSum": 999.0},
+                }
+            ],
+            clear_old=False,
+        )
+        await db.rollback()  # the publication never commits
+
+    # The crashed lease expires and the reconciler redelivers the next generation.
+    async with maker() as db:
+        await db.execute(
+            update(IngestionBatch)
+            .where(IngestionBatch.id == batch.id)
+            .values(lease_deadline=func.clock_timestamp() - timedelta(seconds=1))
+        )
+        await db.commit()
+
+    async def deliver(*args):
+        return None
+
+    monkeypatch.setattr(
+        "mkobi.services.ingestion_batch_reconciliation.ensure_batch_delivery", deliver
+    )
+    await IngestionBatchReconciler(config).recover(
+        await candidate(managed_case, batch.id), maker
+    )
+    redelivered = await status_of(managed_case, batch.id)
+    assert redelivered.generation == 2 and redelivered.status == State.QUEUED
+
+    completed = await run(managed_case, redelivered)
+    assert completed.status == State.COMPLETED
+
+    # One clean publication of the same input on a fresh dashboard.
+    clean_maker, _actor, package_service = package_env
+    async with clean_maker() as db:
+        clean = await package_service.apply(
+            "theiss",
+            DashboardPackageApplyRequest(name="Clean publication control"),
+            db,
+        )
+        await db.commit()
+    clean_case = (maker, service, clean, config)
+    try:
+        clean_batch = await admit(clean_case, [[source_row(RtgPerSum="100")]])
+        assert (await run(clean_case, clean_batch)).status == State.COMPLETED
+        assert await _rows_by_key(managed_case) == await _rows_by_key(clean_case)
+    finally:
+        # ``managed_case`` only owns its own dashboard's batches; remove this
+        # control batch so a later reconciler tick never adopts it.
+        async with maker() as db:
+            await db.execute(
+                delete(IngestionBatch).where(
+                    IngestionBatch.context["dashboard_id"].astext
+                    == str(clean.dashboard_id)
+                )
+            )
+            await db.commit()
 
 
 # --- Admitted timing: delivery and execution (task 221) ----------------------

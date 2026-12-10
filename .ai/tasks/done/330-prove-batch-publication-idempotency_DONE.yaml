@@ -1,0 +1,74 @@
+id: '330'
+title: Prove managed batch publication is idempotent and merges at most once
+executor: DeepSeek V4.1 Flash
+verification_owner: Codex
+type: implementation
+status: pending
+validate_gate: pending
+priority: high
+depends_on: ['329']
+source_reference: .ai/tmp/theiss-row-reduction/append-additive-merge.md
+source_section: '§2.2 idempotency tension, §3 guarantee table; direction findings table — TRR-5E'
+source_findings: [TRR-5E]
+description: >-
+  At-most-once already exists: `claim_execution` claims only a queued batch with no
+  execution token, the merge, option rebuild, revision bump and `complete_publication`
+  share one transaction, and stale work is redelivered only by incrementing the
+  generation and invalidating prepared outputs. The additive merge is not idempotent
+  across different batches by design, so this boundary must be proved rather than
+  assumed. This task adds proof only: it changes tests, and it stops and reports if a
+  defect is found instead of editing production code.
+  `tests/dashboard_packages/test_batch_publication.py` is shared with tasks 327, 328,
+  329, 331 and 332, and `tests/dashboard_packages/test_batch_recovery.py` with task 331,
+  so this task is serialized after 329 and before them. This work is outside the current
+  roadmap milestones.
+files:
+  - path: tests/dashboard_packages/test_batch_recovery.py
+  - path: tests/dashboard_packages/test_batch_publication.py
+  - path: tests/dashboard_packages/test_batch_repository.py
+changes:
+  - >-
+    Prove the committed-merge boundary: after a successful additive publication, a
+    redelivery or worker restart for the same batch and generation must not call
+    `save_aggregates` again and must leave every aggregate value unchanged.
+  - >-
+    Prove the rolled-back boundary: a publication that fails before commit re-runs after
+    redelivery and merges exactly once, not twice.
+  - >-
+    Prove the claim boundary: a completed batch cannot be reclaimed, a batch with an
+    execution token cannot be claimed twice, and a repeated Load with the same
+    `(generation, warning_revision, report_digest)` tuple fails.
+  - >-
+    Assert, rather than describe, that the merge sits inside `publish_prepared`'s
+    transaction: no separate commit exists between the aggregate write and
+    `complete_publication`.
+acceptance_criteria:
+  - >-
+    A test shows that a redelivered or retried same-batch publication does not merge a
+    second time: the stored values before and after the retry are identical.
+  - >-
+    A test shows that a rolled-back publication re-runs and applies exactly one merge,
+    with the resulting values equal to a single clean publication of the same input.
+  - >-
+    A test shows that a completed batch cannot be reclaimed, and that a repeated Load
+    with the same tuple is refused.
+  - >-
+    The single-transaction placement is asserted, so a future change that commits the
+    merge separately fails this task's tests.
+  - >-
+    On a discovered defect the task stops and reports it with the failing reproduction;
+    no production file is edited and no assertion is weakened to pass.
+acceptance_evidence:
+  - >-
+    Criteria 1–4: the focused recovery, publication and repository test output, naming
+    each boundary case.
+  - 'Criterion 5: `git show --stat` showing test files only, or the stopped report.'
+out_of_scope:
+  - >-
+    Fixing a production defect found by these tests — that is rework on task 327 with
+    its own evidence. Freshness and concurrency — task 331. Reset behaviour — task 332.
+  - >-
+    Any claim that additive APPEND is idempotent across different batches; it is not,
+    and Level 3 confirmation is the only gate.
+tests_to_run:
+  - '.\Makefile.ps1 test-select tests/dashboard_packages/test_batch_recovery.py tests/dashboard_packages/test_batch_publication.py tests/dashboard_packages/test_batch_repository.py -q'

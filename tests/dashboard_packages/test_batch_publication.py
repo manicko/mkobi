@@ -487,6 +487,94 @@ async def test_overlap_load_reprepares_upserts_once_and_preserves_absent_keys(
     assert (await status_of(managed_case, first.id)).result == first.result
 
 
+async def test_completed_publication_is_not_merged_again_on_a_same_generation_rerun(
+    managed_case, monkeypatch
+):
+    """A completed batch cannot be re-run: no second merge, identical values.
+
+    At-most-once is the claim's job: a ``COMPLETED`` batch fails
+    ``claim_execution``, so a redelivery or a restarted worker at the same
+    generation writes nothing and leaves every aggregate value unchanged.
+    """
+    from mkobi.data.storage.manager import StorageManager
+
+    maker, _, activated, _ = managed_case
+    batch = await admit(managed_case, [[source_row(RtgPerSum="100")]])
+    completed = await run(managed_case, batch)
+    assert completed.status == State.COMPLETED
+    before = await snapshot(managed_case)
+
+    writes: list[int] = []
+    original = StorageManager.save_aggregates
+
+    async def record(self, *args, **kwargs):
+        writes.append(1)
+        return await original(self, *args, **kwargs)
+
+    monkeypatch.setattr(StorageManager, "save_aggregates", record)
+    # The same batch+generation is redelivered / the worker is restarted.
+    retried = await run(managed_case, batch)
+    assert retried.status == State.COMPLETED
+    assert writes == [], "a completed batch must never write its merge again"
+    assert await snapshot(managed_case) == before
+
+
+async def test_merge_and_completion_share_one_publication_transaction(managed_case):
+    """No separate commit exists between the aggregate merge and completion.
+
+    A future change that commits the merge separately would insert a commit
+    between the aggregate ``INSERT`` and the completion ``UPDATE``, failing this
+    assertion.
+    """
+    from sqlalchemy import event
+
+    maker, _, _, _ = managed_case
+    engine = maker.kw["bind"].sync_engine
+    timeline: list[tuple[str, str]] = []
+
+    def on_sql(conn, cursor, statement, parameters, context, executemany):
+        timeline.append(("sql", statement.lower()))
+
+    def on_commit(conn):
+        timeline.append(("commit", ""))
+
+    def on_rollback(conn):
+        timeline.append(("rollback", ""))
+
+    event.listen(engine, "before_cursor_execute", on_sql)
+    event.listen(engine, "commit", on_commit)
+    event.listen(engine, "rollback", on_rollback)
+    try:
+        batch = await admit(managed_case, [[source_row(RtgPerSum="100")]])
+        completed = await run(managed_case, batch)
+    finally:
+        event.remove(engine, "before_cursor_execute", on_sql)
+        event.remove(engine, "commit", on_commit)
+        event.remove(engine, "rollback", on_rollback)
+    assert completed.status == State.COMPLETED
+
+    merge_at = next(
+        index
+        for index, (kind, statement) in enumerate(timeline)
+        if kind == "sql" and "insert into aggregated_data" in statement
+    )
+    commit_after = next(
+        index
+        for index in range(merge_at, len(timeline))
+        if timeline[index][0] == "commit"
+    )
+    window = timeline[merge_at:commit_after]
+    assert not [entry for entry in window if entry[0] in ("commit", "rollback")], window
+    completion = [
+        statement
+        for kind, statement in window
+        if kind == "sql"
+        and "update ingestion_batches" in statement
+        and "status" in statement
+    ]
+    assert completion, window
+
+
 # --- APPEND overlap detection and the three-level gate (task 329) ------------
 #
 # The detector classifies the overlap and persists the report. The publication

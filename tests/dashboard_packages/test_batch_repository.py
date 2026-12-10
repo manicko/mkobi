@@ -433,6 +433,77 @@ async def test_warning_confirmation_invalidates_old_outputs_preserves_originals(
         await db.commit()
 
 
+async def test_claim_boundary_blocks_a_token_holder_and_a_completed_batch(batch_case):
+    """At-most-once is at the batch/generation level, not per write.
+
+    A batch already holding an execution token cannot be claimed again, and a
+    completed batch is terminal: neither its own nor a later generation can be
+    reclaimed, so a redelivery can never re-run its merge.
+    """
+    claim = await prepared(batch_case)
+    maker, repo, admission, settings = batch_case
+    async with maker() as db:
+        assert await repo.claim_execution(admission.id, 1, settings, db) is None
+        await db.commit()
+    async with maker() as db:
+        assert await repo.enter_publication(claim, db)
+        await db.commit()
+    async with maker() as db:
+        assert await repo.complete_publication(
+            claim,
+            BatchPublicationResult(
+                counts=BatchCounts(
+                    source_rows=8, eligible_rows=6, excluded_rows=2, aggregate_rows=4
+                ),
+                published_revision=1,
+                incoming_dates=(),
+            ),
+            db,
+        )
+        await db.commit()
+    async with maker() as db:
+        assert await repo.claim_execution(admission.id, 1, settings, db) is None
+        assert await repo.claim_execution(admission.id, 2, settings, db) is None
+        await db.commit()
+
+
+async def test_repeated_load_with_the_same_tuple_is_refused(batch_case):
+    """A Load is a one-shot compare-and-set: the same tuple cannot confirm twice."""
+    claim = await prepared(batch_case)
+    maker, repo, admission, _ = batch_case
+    report = {
+        "level": "key_overlap",
+        "confirmation_required": True,
+        "incoming_dates": ["2026-01-01"],
+        "overlapping_dates": ["2026-01-01"],
+        "aggregate_rows": {
+            "incoming": 1,
+            "matching": 1,
+            "new": 0,
+            "identical": 0,
+            "per_graph": [],
+        },
+        "excluded_chart_ids": [],
+    }
+    digest = overlap_report_digest(report)
+    async with maker() as db:
+        assert await repo.await_confirmation(
+            claim, (date(2026, 1, 1),), 4, db, overlap_report=report
+        )
+        await db.commit()
+    async with maker() as db:
+        assert await repo.confirm_load(admission.id, 1, 4, digest, db)
+        await db.commit()
+    async with maker() as db:
+        # The first Load minted generation 2 and left AWAITING_CONFIRMATION; the
+        # same tuple is now stale and can never confirm again.
+        assert not await repo.confirm_load(admission.id, 1, 4, digest, db)
+        current = await repo.get(admission.id, db)
+        assert current is not None
+        assert current.generation == 2 and current.status == State.QUEUED
+        await db.commit()
+
+
 async def test_member_failure_is_attributed_and_fenced(batch_case):
     claim = await claimed(batch_case)
     maker, repo, admission, _ = batch_case
