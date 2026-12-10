@@ -1,4 +1,4 @@
-id: '364'
+id: '365'
 title: "Remediate managed read-path capacity for the full-dashboard 10x read"
 roadmap_milestone: TRR-02
 executor: DeepSeek
@@ -7,7 +7,7 @@ status: pending
 priority: high
 
 # Ordered after 342 (the baseline and the fixture design, both under correction) and after 343 (which edits
-# the same two backend modules). Running 364 in parallel with 343 would put two writers inside
+# the same two backend modules). Running 365 in parallel with 343 would put two writers inside
 # `dashboard_query_service.py`'s per-family reductions and `dashboard_query_repo.py`'s count/scan path; it
 # also needs 343's final refusal payload (uniform `metric_coverage` on every `output_limit` branch and the
 # published effective limit) before it re-plans the scans that produce those refusals.
@@ -164,7 +164,7 @@ files:
     targets:
       - type: document
         name: "measured managed read envelope, supported scale and the cardinality boundary"
-  - path: .ai/research/364-managed-read-path-capacity.md
+  - path: .ai/research/365-managed-read-path-capacity.md
     targets:
       - type: document
         name: "measurement report, two-axis results, selected changes and per-change effect"
@@ -222,7 +222,7 @@ acceptance_evidence:
   - "Criterion 3: the per-chart-family attribution table with saved `EXPLAIN (ANALYZE, BUFFERS)` output at each scale, per-relation execution counts, per-census timings and the resolution (or reported non-resolution) of the scan-uniformity and 2.9 M-row contradictions."
   - "Criterion 4: one before/after record per applied change with its measured effect and plan change, plus the rejected-candidate list with the measurement that rejected it."
   - "Criterion 5: the environment manifest of the acceptance runs and, separately, the manifest and result of any additional-resource or configuration experiment, labelled non-acceptance."
-  - "Criterion 6: the residual list — every component still consuming budget at 10x, with its measured share — and the report at `.ai/research/364-managed-read-path-capacity.md`."
+  - "Criterion 6: the residual list — every component still consuming budget at 10x, with its measured share — and the report at `.ai/research/365-managed-read-path-capacity.md`."
 
 tests_to_run:
   - ".\\Makefile.ps1 test-select tests/dashboard_packages/test_dashboard_query_coverage.py tests/test_aggregate_row_caps.py tests/dashboard_packages/test_batch_null_aggregates.py"

@@ -1,8 +1,8 @@
-# Plan 94 — Complete chart results and matched old/new input benchmark
+# Plan 95 — Complete chart results and matched old/new input benchmark
 
 | Field | Value |
 | --- | --- |
-| Plan | 94 (next free integer; `.ai/plans/` holds 85–93) |
+| Plan | 95 (this branch holds 85–93; `94` is taken twice on `feat/react`, so our plan takes the next integer) |
 | Milestone | `TRR-02` — *Theiss dashboard follow-ups* · `track: trr` · owner `tech-lead` · `review_by: 2026-12-24` · registered in `.ai/roadmap.yaml`; this plan serves it and performs no milestone transition |
 | Track document | [r-04 Theiss row reduction › TRR-02](../../docs/roadmap/r-04-theiss-row-reduction.md#trr-02) |
 | Repository / revision | `C:\py_dev\mkobi\.worktrees\playful-tiger` · branch `worktree/mkobi-playful-tiger-6afbe07a` · HEAD `6116c757` · tree clean at plan time |
@@ -319,18 +319,18 @@ section records what changed, so a later reader does not have to diff task files
 
 | Adjustment | Where it landed | Why |
 | --- | --- | --- |
-| New capacity task `364` with `depends_on: [342, 343]` | `.ai/tasks/todo/364-remediate-managed-read-path-capacity.yaml` | `OI-3`'s capacity work had no task; without it `343` AC3 and `362`'s ≥10× step were unsatisfiable by construction (validation §11.1) |
-| `343`'s capacity scope narrowed, not withdrawn: its ≥10× clause is met by the measured refusal plus the envelope, the performance half by `364` | `343` `g1_addendum.capacity_scope_narrowed_not_withdrawn` | Keeps the original AC3 text intact while removing the contradiction |
-| Two-axis 10× workload and two-part acceptance in `364` (scale axis inside the budget; cardinality axis refutes truthfully) | `364` `acceptance_criteria` and `out_of_scope` | The 10× fixture held output cardinality constant by construction, so a green tick from it cannot evidence the requirement (`V-9`) |
-| Baseline corrected: capacity numbers cited as provisional; "~800 k rows per chart" not repeated as fact; six missing-dimension passes; census ≈14.1 s ≈ 47 % of budget | `364` `extra_context`; `343` `measured_state_to_record` | `V-3`, `V-4` |
+| New capacity task `365` with `depends_on: [342, 343]` | `.ai/tasks/todo/365-remediate-managed-read-path-capacity.yaml` | `OI-3`'s capacity work had no task; without it `343` AC3 and `362`'s ≥10× step were unsatisfiable by construction (validation §11.1) |
+| `343`'s capacity scope narrowed, not withdrawn: its ≥10× clause is met by the measured refusal plus the envelope, the performance half by `365` | `343` `g1_addendum.capacity_scope_narrowed_not_withdrawn` | Keeps the original AC3 text intact while removing the contradiction |
+| Two-axis 10× workload and two-part acceptance in `365` (scale axis inside the budget; cardinality axis refutes truthfully) | `365` `acceptance_criteria` and `out_of_scope` | The 10× fixture held output cardinality constant by construction, so a green tick from it cannot evidence the requirement (`V-9`) |
+| Baseline corrected: capacity numbers cited as provisional; "~800 k rows per chart" not repeated as fact; six missing-dimension passes; census ≈14.1 s ≈ 47 % of budget | `365` `extra_context`; `343` `measured_state_to_record` | `V-3`, `V-4` |
 | Uniform refusal payload: five omitting branches enumerated, three priced for a new refusal-path census | `343` `uniform_refusal_payload` | `V-10`; the report's count of six was wrong |
 | Per-surface label contract with one named state; `tone: complete` and empty-label readings both forbidden | `343` `label_removal_per_surface_contract` | `V-2`; the naive change leaves the sentence on screen or writes a false `Complete:` note into a versioned artifact |
-| `managedDashboardPdfPlan.ts` **not** a target, stated explicitly | `343` `files` and `label_removal_per_surface_contract` | The PDF line derives from the frozen note, so a null note removes it without a PDF edit; plan 94's `G1` candidate 1 is withdrawn for this reading |
+| `managedDashboardPdfPlan.ts` **not** a target, stated explicitly | `343` `files` and `label_removal_per_surface_contract` | The PDF line derives from the frozen note, so a null note removes it without a PDF edit; plan 95's `G1` candidate 1 is withdrawn for this reading |
 | `managedDashboardPdfPlan.test.ts:596` not inverted; no-line assertion moved to a capture → snapshot → context test | `343` `test_plan_corrections`; `362` `oracle_corrections` | `V-7`; inverting it deletes the legacy-artifact print gate |
 | Omitted assertions added (`ManagedChartCard.test.tsx:541`, `managedExportCoverage.test.ts:196`, `229-234`), plus the card sentence and `missing_dimension_facts` preservation | `343` `test_plan_corrections`, `preserved_dimension_diagnostic` | `V-7` |
 | G03 `16856/16778`, gap 78, cutoffs to `2024-12-05` seeded as the comparable-YTD oracle and as the real counter-case | `343` `witness_oracles`; `362` `oracle_corrections` | `V-5`; the counter-case is in the capture the batch already owns |
 | Completeness definition corrected to `observed_facts == applicable_facts` and `measured_facts == applicable_facts` | `343` `completeness_definition_correction`; `362` `oracle_corrections` | `V-1`; the draft definition fails the witness it certifies complete |
-| `362` gated on `364` (`depends_on` + `verifies`) and given the cardinality challenge and per-family limit check | `362` `g1_addendum` | The gate must not pass on a batch whose 10× requirement is unmet |
+| `362` gated on `365` (`depends_on` + `verifies`) and given the cardinality challenge and per-family limit check | `362` `g1_addendum` | The gate must not pass on a batch whose 10× requirement is unmet |
 | Ordinary branch: no pre-registered envelope, so AC3 reduces to correctness plus recorded latency | `343` `test_plan_corrections` | `V-13` |
 
 ### Register note for the future `TRR-R7` row
@@ -349,18 +349,18 @@ narrowed to the ordinary path in its own text, while this register's convention 
 
 ## Split rationale
 
-`364` is not part of `343` because the two changes have different acceptance surfaces, different risk and different
+`365` is not part of `343` because the two changes have different acceptance surfaces, different risk and different
 reviewers. `343` changes what a chart says: one derivation, its four display surfaces, the refusal payload and the
-typed limit. `364` changes what the read costs: index or scan changes, census arithmetic, memory tuning and the
+typed limit. `365` changes what the read costs: index or scan changes, census arithmetic, memory tuning and the
 fixture design, with a per-change performance record. Combining them would let a label change ride on an unmeasured
 capacity claim, and would put index and write-path risk behind a frontend acceptance.
 
-`364` is ordered after `343` rather than beside it because both edit `dashboard_query_service.py` and
+`365` is ordered after `343` rather than beside it because both edit `dashboard_query_service.py` and
 `dashboard_query_repo.py`: `343` touches every `output_limit` branch and attaches coverage there, which changes the
-statements `364` is meant to profile, and `343` also publishes the effective limit `364`'s refusals must report. Two
+statements `365` is meant to profile, and `343` also publishes the effective limit `365`'s refusals must report. Two
 writers in those modules would produce a conflict neither task's acceptance can describe.
 
-`364` is ordered after `342` because it consumes the baseline and re-derives the scale program; it is ordered before
+`365` is ordered after `342` because it consumes the baseline and re-derives the scale program; it is ordered before
 `362` because the full-dashboard 10× verdict is the one thing `362` cannot produce without it. `357` stays in
 parallel: it owns the write path and the client render measurement, and `360` owns its independent repeat.
 
@@ -369,22 +369,22 @@ parallel: it owns the write path and the client render measurement, and `360` ow
 ```mermaid
 flowchart LR
     T342["342 · Research · pending"] --> T343["343 · Implementor · blocked"]
-    T342 --> T364["364 · Implementor · pending"]
-    T343 --> T364
+    T342 --> T365["365 · Implementor · pending"]
+    T343 --> T365
     T342 --> T362["362 · Verifier · pending"]
     T343 --> T362
-    T364 --> T362
+    T365 --> T362
     T357["357 · Research · pending"] --> T360["360 · Verifier · pending"]
     G1["G1 · Tech Lead · discharged"] -.-> T343
     G2["G2 · owner ruling row · open"] -.-> T343
     G2 -.-> T362
     classDef task fill:#cfe8ff,stroke:#2f6f9f,stroke-width:1px,color:#000000
     classDef gate fill:#ffffff,stroke:#2f6f9f,stroke-width:1px,stroke-dasharray:4 3,color:#000000
-    class T342,T343,T364,T362,T357,T360 task
+    class T342,T343,T365,T362,T357,T360 task
     class G1,G2 gate
 ```
 
 Solid = `depends_on` (a task). Dashed = a prerequisite that is not a task: `G1`'s verdict review (discharged) and
 `G2`'s decision-register row, which is still unwritten. Task `339`'s `dims` GIN index is not drawn because it is an
-environmental confounder recorded in `364`'s manifest, not a dependency.
+environmental confounder recorded in `365`'s manifest, not a dependency.
 

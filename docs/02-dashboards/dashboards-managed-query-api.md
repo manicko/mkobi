@@ -225,7 +225,7 @@ success path only, because a census on the refusal path would add one or two
 scans to a read that is already at its budget; their refusal therefore carries no
 `metric_coverage` object at all. That is a documented shape, not a lost
 diagnostic: the warning statement no longer exists, so nothing can be rendered
-from it. Task 364 owns making a refusal-path census cheap enough to attach
+from it. Task 365 owns making a refusal-path census cheap enough to attach
 everywhere.
 
 ```json

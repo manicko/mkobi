@@ -12,12 +12,12 @@ depends_on:
   - "342"
   - "343"
   # G1/2026-12-10: the full-dashboard 10x capacity verdict cannot be produced before the capacity work
-  # lands, so verification of the capacity claim is gated on task 364.
-  - "364"
+  # lands, so verification of the capacity claim is gated on task 365.
+  - "365"
 verifies:
   - "342"
   - "343"
-  - "364"
+  - "365"
 
 source_reference: .ai/plans/93-theiss-dashboard-rework-and-ingestion-observability.md
 source_section: THF-02
@@ -67,7 +67,7 @@ g1_addendum:
 
   dependency_and_scope:
     graph_change: >-
-      `364` (`.ai/tasks/todo/364-remediate-managed-read-path-capacity.yaml`) is added to `depends_on` and
+      `365` (`.ai/tasks/todo/365-remediate-managed-read-path-capacity.yaml`) is added to `depends_on` and
       `verifies`: the full-dashboard 10x capacity claim is verified here, and it cannot be verified before
       the capacity work lands. The original `342`/`343` edges are unchanged.
     why: >-
@@ -86,8 +86,8 @@ g1_addendum:
       only; the full-dashboard 10x verdict is produced from a full-dashboard 10x run and from nothing
       else.
     full_dashboard_10x_verdict: >-
-      Until task `364` lands its measured full-dashboard 10x evidence, this verdict is `BLOCKED`, names
-      `364`, and states what is missing. It is never `PASS` by inference, never "partially passed", and
+      Until task `365` lands its measured full-dashboard 10x evidence, this verdict is `BLOCKED`, names
+      `365`, and states what is missing. It is never `PASS` by inference, never "partially passed", and
       never derived from the 1x/3x runs, from per-chart probes or from the ordinary branch.
 
   capacity_challenge:
@@ -120,7 +120,7 @@ g1_addendum:
       superseded is the closing instruction to treat the branch count as a defect to be closed and its
       cost as still owed. The five-branch omission is now the intended shipped contract, not a gap: the
       interference-free reading is that coverage is attached where the census already runs before the
-      count check (`_comparable_ytd_chart`, `_profile_scatter_chart`) and nowhere else until `364` makes
+      count check (`_comparable_ytd_chart`, `_profile_scatter_chart`) and nowhere else until `365` makes
       the refusal-path census cheap. Verify each family's actual payload rather than a uniform shape, and
       apply the shipped refusal contract in `refusal_superseded_R1_2026_12_10` below.
 
@@ -157,7 +157,7 @@ g1_addendum:
       census (comparable-window facts for G03, `0` for the scatter), and is absent on the other five —
       `_annual_chart` shares, `_annual_chart` totals, `_weekly_chart`, `_profile_chart`, `_scatter_chart` —
       and documented as deliberately absent in `docs/02-dashboards/dashboards-managed-query-api.md` and in
-      `343…DONE.yaml`'s `uniform_refusal_payload` correction, with attachment deferred to task `364`;
+      `343…DONE.yaml`'s `uniform_refusal_payload` correction, with attachment deferred to task `365`;
       (3) a refused chart never renders or exports a completeness statement — no coverage chip, no card
       sentence, no warning sentence in the frozen export snapshot note and no `Покрытие …` PDF line — and
       in particular no `Complete: N of N` claim, including on a refused G03 whose coverage object is
