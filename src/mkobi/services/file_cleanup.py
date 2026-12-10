@@ -77,6 +77,8 @@ def cleanup_stale_temp_files(
     root: str | Path | None = None,
     entry_budget: int = 200,
     seconds_budget: float = 5.0,
+    pressure: bool = False,
+    target_bytes: int = 0,
 ) -> CleanupResult:
     """Delete stale temporary files older than the specified threshold.
 
@@ -124,12 +126,18 @@ def cleanup_stale_temp_files(
             the admission-path reclamation pass ``cleanup_entries_per_pass``.
         seconds_budget: Wall-clock bound for the pressure pass; it stops cleanly
             when either bound is reached.
+        pressure: Force the oldest-first bounded pressure branch even when
+            ``staged < budget_bytes``. The admission path always sets it, because
+            a reservation- or log-caused shortfall is the normal refusal and must
+            never fall through to the unbounded age sweep.
+        target_bytes: For a pressure pass, the shortfall to free. The pass stops
+            once the target is met or ``budget * (1 - 0.10)`` is reached.
 
     Returns:
         CleanupResult: Counts of files deleted, already gone (lost a race),
             failed (a real removal error) and the bytes actually unlinked.
     """
-    from time import time
+    from time import monotonic, time
 
     from mkobi.utils.file_utils import USERS_SEGMENT
 
@@ -157,13 +165,20 @@ def cleanup_stale_temp_files(
     # compatibility base and every UUID-named residence under ``users``. The
     # ``*.csv*`` glob is a single level, so the flat base never descends into the
     # owned ``users`` segment.
+    # Base discovery is bounded too: the admission-path pressure pass runs under
+    # the volume lock, so it must never enumerate an unbounded ``users`` tree.
     bases: list[Path] = []
     if legacy_dir.exists():
         bases.append(legacy_dir)
     else:
         logger.info("Upload temp directory does not exist: %s", legacy_dir)
+    discovery_deadline = monotonic() + max(0.0, seconds_budget)
+    discovered = 0
     if users_root.exists():
         for candidate in users_root.iterdir():
+            discovered += 1
+            if discovered > entry_budget or monotonic() >= discovery_deadline:
+                break
             if not candidate.is_dir() or not _validated_residence(candidate.name):
                 # A directory not named by a UUID is not a residence this sweep
                 # owns; leave it alone rather than guess at its contents.
@@ -175,7 +190,10 @@ def cleanup_stale_temp_files(
     else:
         logger.info("Per-user upload base directory does not exist: %s", users_root)
 
-    if budget_bytes > 0 and (staged is None or staged >= budget_bytes):
+    use_pressure = budget_bytes > 0 and (
+        pressure or staged is None or staged >= budget_bytes
+    )
+    if use_pressure:
         result = _budget_ordered_sweep(
             bases,
             cutoff_seconds,
@@ -184,6 +202,7 @@ def cleanup_stale_temp_files(
             staged=budget_bytes if staged is None else staged,
             entry_budget=entry_budget,
             seconds_budget=seconds_budget,
+            target_bytes=target_bytes,
         )
     else:
         deleted_count = 0
@@ -221,19 +240,30 @@ def _budget_ordered_sweep(
     staged: int,
     entry_budget: int,
     seconds_budget: float,
+    target_bytes: int = 0,
 ) -> CleanupResult:
     """Reclaim already-eligible legacy files oldest-first until the watermark.
 
     Only files past the age threshold are candidates; the threshold is never
-    shortened. The pass stops at ``budget * (1 - EVICTION_LOW_WATERMARK_FRACTION)``
-    so consecutive ticks do not thrash, and at the entry or wall-clock bound
-    (R11): the enumeration stops after ``entry_budget`` entries, and the unlink
-    loop stops after ``entry_budget`` attempts or ``seconds_budget``. An
-    unfinished pass is simply incomplete; the next tick or refusal resumes from
-    the oldest remaining candidate. ``batches/`` is never a base, so no managed
-    namespace, lock file or counter is reachable from here.
+    shortened. The pass stops when the target shortfall is met, at
+    ``budget * (1 - EVICTION_LOW_WATERMARK_FRACTION)`` so consecutive ticks do
+    not thrash, and at the entry or wall-clock bound (R11): the enumeration stops
+    after ``entry_budget`` entries, and the unlink loop stops after
+    ``entry_budget`` attempts or ``seconds_budget``. An unfinished pass is simply
+    incomplete; the next tick or refusal resumes from the oldest remaining
+    candidate. ``batches/`` is never a base, so no managed namespace, lock file
+    or counter is reachable from here.
     """
     low_watermark = budget_bytes * (1.0 - EVICTION_LOW_WATERMARK_FRACTION)
+    # ``remaining`` falls as files are freed. A reservation/log shortfall asks
+    # for ``target_bytes`` even when ``staged < B`` (the normal case); the low
+    # watermark is an additional floor only once usage is at/above the budget.
+    if target_bytes > 0:
+        stop_level = max(0, staged - target_bytes)
+        if staged >= budget_bytes:
+            stop_level = max(stop_level, low_watermark)
+    else:
+        stop_level = low_watermark
     deadline = time.monotonic() + max(0.0, seconds_budget)
     candidates: list[tuple[float, int, Path]] = []
     already_gone = 0
@@ -275,7 +305,7 @@ def _budget_ordered_sweep(
     remaining = staged
     attempts = 0
     for _mtime, size, file_path in candidates:
-        if remaining <= low_watermark:
+        if remaining <= stop_level:
             break
         if attempts >= entry_budget or time.monotonic() >= deadline:
             break

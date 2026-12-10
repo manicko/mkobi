@@ -197,7 +197,11 @@ async def preparing_batch_count(db: AsyncSession) -> int:
         # A running maximum, never a plain assignment: the fault fallback must
         # be stale-high so it can only refuse early. Writing the latest count
         # would let a later successful drop (e.g. 3 -> 1) lower the reservation
-        # and admit past in-flight preparation.
+        # and admit past in-flight preparation. The cost is availability: a
+        # one-time spike reserves `spike * C_attempt` for every later fault until
+        # the process restarts; a fault with no prior successful count returns 0
+        # and fails open by at most `N_preparing * C_attempt` (bounded and
+        # published in the runbook).
         _LAST_PREPARING_ROWS = max(_LAST_PREPARING_ROWS, rows)
     return rows
 
@@ -306,7 +310,9 @@ async def _write_admitted_member_block(
                     else 0
                 ),
                 reclaim=(
-                    (lambda: staging_capacity.reclaim_eligible_bytes(staging_root, config))
+                    (lambda target: staging_capacity.reclaim_eligible_bytes(
+                        staging_root, config, target_bytes=target
+                    ))
                     if budget_bytes > 0 and config is not None
                     else None
                 ),

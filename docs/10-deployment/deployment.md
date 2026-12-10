@@ -1226,18 +1226,18 @@ tier). Retention is **temporary files 24 hours** and **processing logs 90 days**
 (`DP-10-7` / `DP-11-H`, Product Owner, 2026-10-03); the enforcement is
 `DP-10-7-v2`. The derivation, published beside it:
 
-- **Processing logs (90-day retention, the dominant reclaimed term).** The log
-  ceiling is expressed as rotating **file** handlers only when an operator
-  explicitly sets `LOGGING__LOG_FILE`; no compose service does so by default, so
-  the **default deployment installs zero rotating file handlers** and this term
-  is **0 MB**. When an operator sets `LOGGING__LOG_FILE`, each process owns one
-  rotating handler whose family ceiling is
-  `LOGGING__FILE_MAX_BYTES * (LOGGING__FILE_BACKUP_COUNT + 1)` — 60 MiB at the
-  defaults. That family is **reserved** as `L` in the aggregate budget and is
-  defined for one writer per path; two processes on one file exceed it by up to
-  one family and are a deployment error, not a supported shape. At 90 days the
-  retained log set is bounded by that rotating ceiling plus the database-side
-  `processing_logs` rows.
+- **The optional rotating file-log family (0 MB by default).** This term is
+  distinct from the 90-day `processing_logs` rows, which live on
+  `postgres_data` and are bounded by `LOGS_RETENTION_DAYS` (purged at startup).
+  A rotating **file** handler is installed only when an operator explicitly
+  enables a path; no compose service projects `LOGGING__LOG_FILE`, so the
+  **default deployment installs zero rotating file handlers** and this
+  `app_data` term is **0 MB**. When enabled, each process owns one handler whose
+  family ceiling is `LOGGING__FILE_MAX_BYTES * (LOGGING__FILE_BACKUP_COUNT + 1)`
+  — 60 MiB at the defaults plus at most one in-flight record. That family is
+  **reserved** as `L` in the aggregate budget and is defined for one writer per
+  path; two processes on one file exceed it by up to one family and are a
+  deployment error, not a supported shape.
 - **Upload scratch (24-hour retention).** Uploads are admitted at up to
   `UPLOAD__MAX_FILE_SIZE_MB` (100 MiB default) and removed at a terminal job
   state or by the 24-hour stale sweep; the live set is bounded by the 24-hour
@@ -1279,6 +1279,20 @@ a guard on the body spool. The residue on a killed preparation is
 topology, closed at the next complete walk. The reserve *value* and the final
 volume sizing remain plan 10's (`C06-04`); the final production reserve is gated on
 plan 06 (artifact ceiling) and plan 11 (measured amplification).
+
+**Upgrade note.** `UPLOAD__DATA_VOLUME_BUDGET_BYTES` is positive by default, so the
+aggregate guard becomes **enforced** on the day this release lands. A volume already
+retaining more than `B`, or holding only <24 h artefacts that the eligible-only rule
+forbids evicting, will start refusing uploads. There is **no supported disable switch**
+in production or staging (`0` is refused by the guarded-tier validator); the only
+mitigation is raising `B` and recreating **both** `app` and `rq-worker` (the compose
+pair carries the same key and default).
+
+**Cold-start note.** The baseline walk runs in `lifespan` before readiness, outside the
+volume lock after a locked baseline read, with a 60 s ceiling and a derived entry budget
+(≈1.4 M entries at the defaults, ≈2.8 M under B07). It is fail-open and cannot abort
+startup, but a cold large tree can delay readiness by up to the ceiling; G-361 measures
+the real latency on a disposable stack.
 
 ### Package artefact (installed release gate)
 

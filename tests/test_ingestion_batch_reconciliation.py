@@ -66,6 +66,69 @@ def _candidate(index: int):
 
 
 @pytest.mark.asyncio
+class TestCleanupDecrementIsOncePerClaim:
+    """F-03: a retirement failure after a successful finish decrements once."""
+
+    async def test_a_retirement_failure_does_not_decrement_twice(
+        self, tmp_path, monkeypatch
+    ):
+        from contextlib import contextmanager
+
+        from mkobi.utils import staging_capacity
+        from mkobi.utils.batch_staging import BatchStaging
+
+        config = MagicMock()
+        config.upload.temp_dir = str(tmp_path)
+        config.upload.data_volume_budget_bytes = 1000
+        config.managed_batch.execution_lease_seconds = 60
+        config.managed_batch.cleanup_entries_per_pass = 10
+        config.managed_batch.cleanup_pass_seconds = 5
+        config.managed_batch.db_statement_timeout_seconds = 5
+        config.managed_batch.db_lock_timeout_seconds = 5
+        reconciler = IngestionBatchReconciler(config=config)
+        candidate = _candidate(0)
+        claim = MagicMock()
+
+        async def claim_cleanup(*_args, **_kwargs):
+            return claim
+
+        async def renew_cleanup(*_args, **_kwargs):
+            return True
+
+        async def finish_cleanup(*_args, **_kwargs):
+            return True
+
+        reconciler.repo.claim_cleanup = claim_cleanup
+        reconciler.repo.renew_cleanup = renew_cleanup
+        reconciler.repo.finish_cleanup = finish_cleanup
+
+        @contextmanager
+        def _lock(_self):
+            yield True
+
+        def _cleanup_pass(self, *_args, **_kwargs):
+            self.last_removed_bytes = 100
+            return True
+
+        async def _retire(*_args, **_kwargs):
+            raise RuntimeError("retirement failed after a successful finish")
+
+        monkeypatch.setattr(BatchStaging, "namespace_lock", _lock)
+        monkeypatch.setattr(BatchStaging, "cleanup_pass", _cleanup_pass)
+        monkeypatch.setattr(
+            IngestionBatchReconciler, "_retire_completed_lock", _retire
+        )
+        staging_capacity.rewrite_staged_bytes(tmp_path, 500)
+
+        result = await reconciler.cleanup(
+            candidate, _SessionMaker(datetime.now(UTC))
+        )
+
+        assert result is False
+        assert staging_capacity.read_staged_bytes(tmp_path) == 400
+
+
+@pytest.mark.asyncio
 class TestTickOwnershipCheck:
     """The tick consults the supplied position before every bounded unit."""
 

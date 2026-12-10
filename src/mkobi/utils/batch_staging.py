@@ -449,50 +449,13 @@ class BatchStaging:
 
         return visit(self.root, 0)
 
-    def usage_bytes(self, entry_budget: int, seconds_budget: float) -> int | None:
-        """Measure this batch's namespace bytes without deleting anything.
+    def take_removed_bytes(self) -> int:
+        """Return and reset the bytes the last cleanup pass unlinked.
 
-        The walk applies the same ``resolve`` identity guard ``cleanup_pass``
-        uses (so a symlink or an escaped reference is refused) and is bounded by
-        the same entry/second budget. It returns ``None`` when the budget is
-        exceeded, so a caller can treat an incomplete measurement as
-        no-information rather than as a zero footprint.
+        The handoff is one-shot: the reconciler consumes it exactly once, so a
+        later exception path that re-enters ``_finish`` cannot decrement the same
+        bytes a second time.
         """
-        if entry_budget <= 0 or seconds_budget <= 0:
-            raise ValueError("Usage bounds must be positive")
-        total = 0
-        visited = 0
-        deadline = time.monotonic() + seconds_budget
-
-        def visit(directory: Path) -> bool:
-            nonlocal total, visited
-            if not directory.exists():
-                return True
-            with os.scandir(directory) as entries:
-                for entry in entries:
-                    visited += 1
-                    if visited > entry_budget or time.monotonic() >= deadline:
-                        return False
-                    path = Path(entry.path)
-                    reference = path.relative_to(self.root).as_posix()
-                    if entry.is_symlink():
-                        raise AppException(
-                            ErrorCode.VALIDATION_ERROR,
-                            detail="Unsafe batch usage entry",
-                        )
-                    self.resolve(reference)
-                    if entry.is_dir(follow_symlinks=False):
-                        if not visit(path):
-                            return False
-                    elif entry.is_file(follow_symlinks=False):
-                        try:
-                            total += entry.stat(follow_symlinks=False).st_size
-                        except FileNotFoundError:
-                            continue
-            return True
-
-        try:
-            complete = visit(self.root)
-        except FileNotFoundError:
-            return 0
-        return total if complete else None
+        removed = self.last_removed_bytes
+        self.last_removed_bytes = 0
+        return removed

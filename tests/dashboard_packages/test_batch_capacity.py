@@ -23,20 +23,26 @@ from __future__ import annotations
 import asyncio
 import errno
 from contextlib import asynccontextmanager
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import select, text
 
-from mkobi.db.models.ingestion_batch import IngestionBatchMember
+from mkobi.db.models.ingestion_batch import IngestionBatch, IngestionBatchMember
 from mkobi.models.enums import (
     ErrorCode,
     FileExtensionEnum,
     IngestionBatchStatus as State,
+    IngestionCleanupStatus as Cleanup,
 )
-from mkobi.models.ingestion_batch import BatchCreateRequest, BatchInput
+from mkobi.models.ingestion_batch import (
+    BatchCreateRequest,
+    BatchInput,
+    RecoveryObservation,
+)
 from mkobi.services import ingestion_batch_service as service_module
 from mkobi.utils import staging_capacity
 from mkobi.utils.exceptions import AppException
@@ -488,6 +494,59 @@ class TestBudgetRefusal:
 
         assert raised.value.code is ErrorCode.UPLOAD_STORAGE_UNAVAILABLE
 
+    async def test_a_second_block_refusal_leaves_no_partial_or_member(
+        self,
+        managed_case,  # noqa: F811 - imported fixture
+        monkeypatch: pytest.MonkeyPatch,  # noqa: F811 - imported fixture
+    ) -> None:
+        """F-04(e/F5): a mid-stream budget refusal is end to end clean."""
+        maker, service, activated, config = managed_case
+        root = Path(config.upload.temp_dir)
+        config.upload.data_volume_reserve_bytes = 0
+        config.upload.data_volume_budget_bytes = MIB + 1
+        _patch_free_bytes(monkeypatch, 1024 * MIB)
+
+        payload = input_bytes([source_row() for _ in range(5000)])
+        assert len(payload) > MIB
+
+        async with maker() as db:
+            status = await service.create(
+                activated.dashboard_id, _one_member_request(), db
+            )
+        member_id = status.members[0].id
+
+        async def chunks():
+            for offset in range(0, len(payload), 8192):
+                yield payload[offset : offset + 8192]
+
+        with pytest.raises(AppException) as raised:
+            async with maker() as db:
+                await service.upload_member(
+                    activated.dashboard_id,
+                    status.id,
+                    member_id,
+                    chunks(),
+                    "text/csv",
+                    db,
+                    # A small declared size passes the early preflight; the
+                    # second real block is what the budget refuses.
+                    declared_size=1,
+                )
+
+        assert raised.value.code is ErrorCode.UPLOAD_STORAGE_UNAVAILABLE
+        assert _member_partials(root, status.id) == []
+        async with maker() as db:
+            stored = (
+                await db.execute(
+                    select(IngestionBatchMember.status).where(
+                        IngestionBatchMember.batch_id == status.id
+                    )
+                )
+            ).all()
+        assert stored and all(row[0] != "completed" for row in stored)
+        # The first block's charge is still on disk (charge-before-write).
+        assert staging_capacity.read_staged_bytes(root) >= MIB
+
     async def test_block_refusal_has_already_charged_the_block(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -679,6 +738,203 @@ def _plant_artefact(root: Path, size: int = 100) -> Path:
     path = original / "a.csv"
     path.write_bytes(b"z" * size)
     return path
+
+
+async def _commit_preparing_row(maker, dashboard_id, uploader_id) -> UUID:
+    """Insert and commit one real PREPARING row so ``count_preparing`` sees it."""
+    row_id = uuid4()
+    now = datetime.now(UTC)
+    async with maker() as db:
+        db.add(
+            IngestionBatch(
+                id=row_id,
+                dashboard_id=dashboard_id,
+                uploader_id=uploader_id,
+                context={},
+                expected_members=1,
+                status=State.PREPARING,
+                created_at=now,
+                updated_at=now,
+                admission_deadline=now,
+                expires_at=now + timedelta(hours=1),
+                generation=1,
+                job_id=f"capacity-test-{row_id}",
+                attempts=1,
+                incoming_dates=[],
+                cleanup_status=Cleanup.PENDING,
+            )
+        )
+        await db.commit()
+    return row_id
+
+
+class TestNonZeroReservationInvariant:
+    """F-04(a): R and L are non-zero and the invariant holds at every decision."""
+
+    async def test_committed_preparing_row_and_log_are_in_the_invariant(
+        self, managed_case, monkeypatch: pytest.MonkeyPatch  # noqa: F811
+    ) -> None:
+        maker, service, activated, config = managed_case
+        root = Path(config.upload.temp_dir)
+        config.upload.data_volume_budget_bytes = 100 * MIB
+        config.managed_batch.max_intermediate_bytes = MIB
+        config.managed_batch.max_attempts = 3
+        config.logging.log_file = str(root / "logs" / "app.log")
+        _patch_free_bytes(monkeypatch, 1024 * MIB)
+        preparing_id = await _commit_preparing_row(
+            maker, activated.dashboard_id, service.guard.actor_user_id
+        )
+        decisions: list[tuple[int, int, int, int, int]] = []
+        real_require = staging_capacity.require_capacity
+
+        def recording(path, required, reserve=0, **kwargs):
+            if kwargs.get("budget_bytes", 0) > 0:
+                staged = kwargs.get("staged_bytes")
+                if staged is None:
+                    staged = staging_capacity.read_staged_bytes(path)
+                decisions.append(
+                    (
+                        staged,
+                        kwargs.get("reservation_bytes", 0),
+                        kwargs.get("log_bytes", 0),
+                        required,
+                        kwargs["budget_bytes"],
+                    )
+                )
+            return real_require(path, required, reserve, **kwargs)
+
+        monkeypatch.setattr(staging_capacity, "require_capacity", recording)
+        try:
+            async with maker() as db:
+                status = await service.create(
+                    activated.dashboard_id, _one_member_request(), db
+                )
+            payload = input_bytes([source_row()])
+
+            async def chunks():
+                yield payload
+
+            async with maker() as db:
+                await service.upload_member(
+                    activated.dashboard_id,
+                    status.id,
+                    status.members[0].id,
+                    chunks(),
+                    "text/csv",
+                    db,
+                    declared_size=len(payload),
+                )
+        finally:
+            async with maker() as db:
+                await db.execute(
+                    text("DELETE FROM ingestion_batches WHERE id = :id"),
+                    {"id": preparing_id},
+                )
+                await db.commit()
+
+        assert decisions
+        assert any(reservation == 3 * MIB for _, reservation, _, _, _ in decisions)
+        assert all(log == 60 * MIB for _, _, log, _, _ in decisions)
+        for staged, reservation, log, required, budget in decisions:
+            assert staged + reservation + log + required <= budget
+
+        usage = staging_capacity.staged_usage(
+            root, entry_budget=100_000, seconds_budget=10
+        )
+        assert usage is not None
+        assert usage.artefact_bytes <= config.upload.data_volume_budget_bytes
+
+
+async def _run_attempt(case, batch_id: UUID, generation: int):
+    from mkobi.workers.ingestion_batch_worker import run_ingestion_batch
+
+    maker, _, _, config = case
+    await run_ingestion_batch(
+        batch_id, generation, maker=maker, config=config
+    )
+    return await publication.status_of(case, batch_id)
+
+
+async def _generation(maker, batch_id: UUID) -> int:
+    async with maker() as db:
+        batch = await db.get(IngestionBatch, batch_id)
+        assert batch is not None
+        return batch.generation
+
+
+async def _expire_and_redeliver(maker, config, batch_id: UUID) -> None:
+    """Simulate a crash between attempts, then use the real redelivery CAS."""
+    from mkobi.db.repositories.ingestion_batch_repo import IngestionBatchRepository
+
+    repo = IngestionBatchRepository()
+    past = datetime.now(UTC) - timedelta(hours=1)
+    token = uuid4()
+    async with maker() as db:
+        await db.execute(
+            text(
+                "UPDATE ingestion_batches SET status = 'preparing', "
+                "execution_token = :token, lease_deadline = :deadline, "
+                "finished_at = NULL, error = NULL WHERE id = :id"
+            ),
+            {"token": token, "deadline": past, "id": batch_id},
+        )
+        await db.commit()
+        batch = await db.get(IngestionBatch, batch_id)
+        assert batch is not None
+        observation = RecoveryObservation(
+            batch_id=batch_id,
+            generation=batch.generation,
+            status=State.PREPARING,
+            token=token,
+            lease_deadline=past,
+        )
+        won = await repo.revoke_and_redeliver(
+            observation, config.managed_batch, db
+        )
+        await db.commit()
+        assert won
+
+
+class TestRealRetryChargesEveryAttempt:
+    """F-04(c): two failed attempts and one success charge three caps."""
+
+    async def test_two_failures_and_a_success_charge_three_caps(
+        self, managed_case, monkeypatch: pytest.MonkeyPatch  # noqa: F811
+    ) -> None:
+        from mkobi.workers import ingestion_batch_worker as worker_module
+
+        maker, _, _, config = managed_case
+        root = Path(config.upload.temp_dir)
+        config.upload.data_volume_budget_bytes = 10 * 1024**3
+        config.managed_batch.max_intermediate_bytes = MIB
+        config.managed_batch.max_attempts = 3
+        _patch_free_bytes(monkeypatch, 1024 * MIB)
+
+        real_prepare = worker_module.prepare_batch
+        calls = {"n": 0}
+
+        def flaky(*args, **kwargs):
+            calls["n"] += 1
+            if calls["n"] <= 2:
+                raise RuntimeError("synthetic attempt failure")
+            return real_prepare(*args, **kwargs)
+
+        monkeypatch.setattr(worker_module, "prepare_batch", flaky)
+        batch = await publication.admit(managed_case, [[source_row()]])
+        before = staging_capacity.read_staged_bytes(root)
+
+        await _run_attempt(managed_case, batch.id, batch.generation)
+        await _expire_and_redeliver(maker, config, batch.id)
+        generation = await _generation(maker, batch.id)
+        await _run_attempt(managed_case, batch.id, generation)
+        await _expire_and_redeliver(maker, config, batch.id)
+        generation = await _generation(maker, batch.id)
+        result = await _run_attempt(managed_case, batch.id, generation)
+
+        after = staging_capacity.read_staged_bytes(root)
+        assert calls["n"] == 3
+        assert result.status == State.COMPLETED
+        assert after - before == 3 * MIB
 
 
 class TestMissingCounterIsRebuilt:

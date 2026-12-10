@@ -311,9 +311,18 @@ def record_budget_probe_failure() -> None:
     _bump("budget_probe_failures")
 
 
-def record_budget_measurement(artefact_bytes: int) -> None:
-    """Publish a measured artefact-byte total without moving any refusal count."""
-    _replace_observation(staged_bytes=max(0, artefact_bytes))
+def record_measurement(artefact_bytes: int, budget_bytes: int) -> None:
+    """Publish a measurement without moving counters or the last reservation.
+
+    A baseline/tick rewrite is a measurement, not an admission decision. It
+    updates the measured artefact bytes and the configured budget but preserves
+    ``budget_reserved_bytes`` from the last decision, so health does not collapse
+    the in-flight reservation to ``L`` after every tick (F-10/A4).
+    """
+    _replace_observation(
+        staged_bytes=max(0, artefact_bytes),
+        budget_bytes=max(0, budget_bytes),
+    )
 
 
 def record_decision(
@@ -392,7 +401,7 @@ def require_capacity(
     staged_bytes: int | None = None,
     reservation_bytes: int = 0,
     log_bytes: int = 0,
-    reclaim: Callable[[], int] | None = None,
+    reclaim: Callable[[int], int] | None = None,
 ) -> CapacitySnapshot:
     """Refuse the write when the volume or the aggregate budget cannot hold it.
 
@@ -424,7 +433,9 @@ def require_capacity(
             ``path`` when the budget is enabled.
         reservation_bytes: Bytes held for in-flight preparation (``R * C_attempt``).
         log_bytes: Bytes reserved for the file-log family (``L``).
-        reclaim: Optional bounded eligible-reclamation callback.
+        reclaim: Optional bounded eligible-reclamation callback. It receives the
+            shortfall in bytes and returns the bytes it actually unlinked; the
+            caller (holding the volume lock) applies the decrement.
 
     Returns:
         CapacitySnapshot: The observed free/required/reserve accounting; only
@@ -473,7 +484,15 @@ def require_capacity(
             staged, reservation_bytes, log_bytes, required_bytes, budget_bytes
         ):
             if reclaim is not None:
-                reclaimed = reclaim()
+                shortfall = max(
+                    0,
+                    staged
+                    + reservation_bytes
+                    + log_bytes
+                    + required_bytes
+                    - budget_bytes,
+                )
+                reclaimed = reclaim(shortfall)
                 if reclaimed > 0:
                     decrement_staged(path, reclaimed)
                     staged = read_staged_bytes(path)
@@ -609,7 +628,10 @@ def _write_staged_bytes(root: str | Path, value: int) -> None:
     root_path = Path(root)
     root_path.mkdir(parents=True, exist_ok=True)
     target = staged_counter_path(root_path)
-    temp = root_path / f"{STAGED_COUNTER_FILE_NAME}.{os.getpid()}.tmp"
+    # One fixed temp name: every writer holds the volume lock, so there is no
+    # concurrent temp, and a crash between create and replace leaves at most one
+    # bounded file that the next write truncates and reuses (AV-4).
+    temp = root_path / f"{STAGED_COUNTER_FILE_NAME}.tmp"
     payload = str(max(0, value)).encode("ascii")
     descriptor = os.open(
         temp,
@@ -894,7 +916,13 @@ def ensure_staged_baseline(
         return read_staged_bytes(root)
     if entry_budget is None:
         entry_budget = walk_entry_budget(config)
-    observed_before = read_staged_bytes(root)
+    # Read the baseline under the volume lock. A charge-before-write writer holds
+    # this lock across charge -> write -> flush, so the read is either before the
+    # whole critical section or after it. A charge that starts later changes the
+    # counter before publish and forces the raise-only branch, so the walk cannot
+    # erase an in-flight block that was not yet on disk when it measured.
+    with volume_lock(root):
+        observed_before = read_staged_bytes(root)
     usage = staged_usage(
         root,
         log_file=getattr(getattr(config, "logging", None), "log_file", None),
@@ -910,7 +938,8 @@ def ensure_staged_baseline(
         )
         return None
     published = publish_walk(root, usage, observed_before)
-    record_decision(published, budget, reserved_log_bytes(config, root))
+    # A measurement, not a decision: keep the last decision's reservation.
+    record_measurement(published, budget)
     return published
 
 
@@ -924,7 +953,12 @@ def ensure_usable_counter(root: str | Path, config: Any) -> None:
     degraded to the reserve.
     """
     budget = int(getattr(config.upload, "data_volume_budget_bytes", 0) or 0)
-    if budget <= 0 or counter_is_usable(root):
+    if budget <= 0:
+        return
+    # Serialize the usability read with the charge critical section too.
+    with volume_lock(root):
+        usable = counter_is_usable(root)
+    if usable:
         return
     try:
         ensure_staged_baseline(
@@ -942,12 +976,19 @@ def ensure_usable_counter(root: str | Path, config: Any) -> None:
         )
 
 
-def reclaim_eligible_bytes(root: str | Path, config: Any) -> int:
-    """Run one bounded eligible legacy sweep and report the bytes it unlinked.
+def reclaim_eligible_bytes(
+    root: str | Path, config: Any, *, target_bytes: int = 0
+) -> int:
+    """Run one bounded eligible pressure sweep and report the bytes it unlinked.
 
     The caller already holds the volume lock on the admission path, so the sweep
-    itself is lock-free and the caller applies the decrement. It never enters
-    ``batches/`` and never shortens the age threshold.
+    itself is lock-free and the caller applies the decrement. ``target_bytes`` is
+    the shortfall that caused the refusal: the pass always uses the oldest-first
+    pressure branch (even when ``staged < B``, the normal reservation-caused
+    case) and stops at the target or ``B * (1 - 0.10)``, whichever is reached
+    first. It is bounded by ``cleanup_entries_per_pass`` and
+    ``cleanup_pass_seconds``, never enters ``batches/``, and never shortens the
+    age threshold.
     """
     from mkobi.services.file_cleanup import cleanup_stale_temp_files
 
@@ -974,6 +1015,8 @@ def reclaim_eligible_bytes(root: str | Path, config: Any) -> int:
                 5,
             )
         ),
+        pressure=True,
+        target_bytes=max(0, target_bytes),
     )
     return result.reclaimed_bytes
 
@@ -1172,7 +1215,7 @@ async def async_require_capacity(
     staged_bytes: int | None = None,
     reservation_bytes: int = 0,
     log_bytes: int = 0,
-    reclaim: Callable[[], int] | None = None,
+    reclaim: Callable[[int], int] | None = None,
 ) -> CapacitySnapshot:
     """Async counterpart of :func:`require_capacity`; the probe is offloaded."""
     return await asyncio.to_thread(
@@ -1218,7 +1261,6 @@ __all__ = [
     "publish_walk",
     "read_staged_bytes",
     "reclaim_eligible_bytes",
-    "record_budget_measurement",
     "record_budget_probe_failure",
     "record_decision",
     "require_capacity",

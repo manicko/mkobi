@@ -438,6 +438,98 @@ class TestFilesystemExhaustionIsMapped:
         assert raised.value.code is ErrorCode.UPLOAD_STORAGE_UNAVAILABLE
 
 
+class TestPrimitiveChargeOrder:
+    """R1: the block is charged before it is written, in the same lock."""
+
+    async def test_the_block_is_charged_before_the_write(
+        self, capacity_tree: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        _patch_free_bytes(monkeypatch, 64 * MIB)
+        config = SimpleNamespace(
+            upload=SimpleNamespace(
+                data_volume_budget_bytes=10 * MIB,
+                data_volume_reserve_bytes=0,
+                temp_dir=str(capacity_tree),
+                max_file_size_mb=100,
+            ),
+            managed_batch=SimpleNamespace(
+                max_attempts=3,
+                max_intermediate_bytes=128,
+                max_members=64,
+            ),
+            logging=SimpleNamespace(log_file=None, file_retention_bytes=0),
+            per_batch_ceiling_bytes=512,
+        )
+        observed: list[int] = []
+
+        class _Handle:
+            async def write(self, block: bytes) -> None:
+                observed.append(staging_capacity.read_staged_bytes(capacity_tree))
+
+            async def flush(self) -> None:
+                pass
+
+        async def _zero_rows() -> int:
+            return 0
+
+        await upload_route._write_admitted_block(
+            _Handle(),
+            capacity_tree,
+            b"x" * 8,
+            0,
+            config=config,
+            count_rows=_zero_rows,
+        )
+
+        assert observed == [8]
+
+    async def test_a_block_over_the_remaining_budget_is_refused(
+        self, capacity_tree: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The legacy block refusal writes nothing and keeps the prior charge."""
+        _patch_free_bytes(monkeypatch, 64 * MIB)
+        config = SimpleNamespace(
+            upload=SimpleNamespace(
+                data_volume_budget_bytes=100,
+                data_volume_reserve_bytes=0,
+                temp_dir=str(capacity_tree),
+                max_file_size_mb=100,
+            ),
+            managed_batch=SimpleNamespace(
+                max_attempts=3,
+                max_intermediate_bytes=128,
+                max_members=64,
+            ),
+            logging=SimpleNamespace(log_file=None, file_retention_bytes=0),
+            per_batch_ceiling_bytes=512,
+        )
+        staging_capacity.rewrite_staged_bytes(capacity_tree, 99)
+        written: list[bytes] = []
+
+        class _Handle:
+            async def write(self, block: bytes) -> None:
+                written.append(block)
+
+            async def flush(self) -> None:
+                pass
+
+        async def _zero_rows() -> int:
+            return 0
+
+        with pytest.raises(AppException):
+            await upload_route._write_admitted_block(
+                _Handle(),
+                capacity_tree,
+                b"xx",
+                0,
+                config=config,
+                count_rows=_zero_rows,
+            )
+
+        assert written == []
+        assert staging_capacity.read_staged_bytes(capacity_tree) == 99
+
+
 class TestRecoveryAndValidWork:
     """A refusal is temporary: freed space and valid work both succeed."""
 

@@ -304,15 +304,16 @@ by up to one family and interleaves rotations; the single-writer rule is therefo
 deployment precondition, not a supported shape.
 
 File output is enabled by setting the `log_file` configuration property
-(`LOGGING__LOG_FILE`). That *path* key is **not set by any compose service by
-default** (unlike the two rotation keys above): the docker services previously set it
-for `app` and `rq-worker`, which made four processes (app, rq-worker, migrate and the
-dev worker) each open one `RotatingFileHandler` against the same file. With the
-per-process default removed the file ceiling is **zero** by default — one process owns
-the file only when an operator sets the key explicitly in `.env`. The deployed
-migration CLI never installs a file handler: `setup_migrator_logging` passes
-`log_file=None`, so its events stay on stderr even when `.env` sets
-`LOGGING__LOG_FILE` for the app and worker.
+(`LOGGING__LOG_FILE`). That *path* key is **not projected into `app` or
+`rq-worker` by either compose file** (unlike the two rotation keys above): the dev
+override blanks it (`LOGGING__LOG_FILE: ""`), and the base file only comments on it.
+A value in `.env` is therefore used for interpolation only and does not reach the
+container; the supported way to enable a file log is an explicit compose `environment:`
+entry (or `docker compose run -e LOGGING__LOG_FILE=...`). With the per-process default
+removed the file ceiling is **zero** by default — one process owns the file only when a
+deployment supplies the path explicitly. The deployed migration CLI never installs a
+file handler: `setup_migrator_logging` passes `log_file=None`, so its events stay on
+stderr even when a deployment supplies `LOGGING__LOG_FILE` for the app and worker.
 
 Container stdout is the other sink. The base compose file declares
 `logging: {driver: local, max-size: 10m, max-file: 3}` on `db`, `migrate`, `app`,

@@ -1160,7 +1160,7 @@ correct ownership for the non-root `app` user.
 |-----------|---------------|---------|-----------|
 | `tmp_uploads` | `/app/data/tmp_uploads` (the configured root, `UPLOAD__TEMP_DIR`) | Shared staging volume: the capacity preflight measures it, the cross-process volume lock is keyed by it, and it is the flat compatibility sweep base | Files left directly in it are reclaimed by the lease-guarded periodic reconciler tick (`STALE_PROCESSING_CLEANUP_INTERVAL_SECONDS`, default 300 s); its `users/` subdirectories hold the residences below |
 | `uploads` (per-user) | `/app/data/tmp_uploads/users/<user_id>` (under `UPLOAD__TEMP_DIR`) | Per-user residence: the route streams the accepted upload into it and the committed artefact is renamed to its admitted name in the same directory; the worker reads from here | The worker deletes the artefact after processing completes (success or failure); stale `*.csv*` files are reclaimed by the periodic sweep, which never removes the user directories |
-| `logs` | `/app/data/logs` | Application log files only when `LOGGING__LOG_FILE` points here — no compose service sets it by default | Rotated by `LOGGING__FILE_MAX_BYTES` x (`LOGGING__FILE_BACKUP_COUNT` + 1); `LOGS_RETENTION_DAYS` is the database-row retention, never a file age |
+| `logs` | `/app/data/logs` | Application log files only when `LOGGING__LOG_FILE` points here — the base compose file does not project that path key and the dev override blanks it, so a `.env` value does not reach the container | Rotated by `LOGGING__FILE_MAX_BYTES` x (`LOGGING__FILE_BACKUP_COUNT` + 1) plus one in-flight record; `LOGS_RETENTION_DAYS` is the database-row retention, never a file age |
 
 ### Upload Temp Directories
 

@@ -1223,9 +1223,8 @@ class UploadSettings(BaseModel):
             "valid_range": (
                 ">= 0 in a non-guarded tier; > 0 in the guarded tiers "
                 "(production and staging) and, when positive, >= "
-                "Settings.per_batch_ceiling_bytes "
-                "(536870912 + 3 x 134217728 = 939524096 bytes at the defaults); "
-                "0 disables the budget"
+                "Settings.per_batch_ceiling_bytes (derived); 0 disables the "
+                "budget"
             ),
         }),
     )
@@ -2014,7 +2013,12 @@ class LoggingSettings(BaseModel):
         json_schema_extra=setting_field_metadata({
             "unit": "bytes",
             "valid_range": ">= 1048576",
-            "consumers": ("core/logging_config.py",),
+            "consumers": (
+                "app.py",
+                "core/logging_config.py",
+                "queue_exporter.py",
+                "rq_worker_wrapper.py",
+            ),
         }),
     )
     file_backup_count: int = Field(
@@ -2024,7 +2028,12 @@ class LoggingSettings(BaseModel):
         json_schema_extra=setting_field_metadata({
             "unit": "files",
             "valid_range": "1..50",
-            "consumers": ("core/logging_config.py",),
+            "consumers": (
+                "app.py",
+                "core/logging_config.py",
+                "queue_exporter.py",
+                "rq_worker_wrapper.py",
+            ),
         }),
     )
 

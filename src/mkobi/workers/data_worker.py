@@ -1990,8 +1990,11 @@ async def _sweep_stale_temp_files_off_loop(config: Settings) -> CleanupResult:
             the bytes it reclaimed.
     """
     budget_bytes = int(getattr(config.upload, "data_volume_budget_bytes", 0) or 0)
+    # Read the counter under the volume lock: a lock-free read can hold the file
+    # open while a charge's ``os.replace`` runs (Windows sharing violation), and
+    # it is the read F-01 identified as unserialized.
     staged = (
-        staging_capacity.read_staged_bytes(config.upload.temp_dir)
+        await asyncio.to_thread(_read_counter_locked, config.upload.temp_dir)
         if budget_bytes > 0
         else None
     )
@@ -2032,6 +2035,12 @@ async def _sweep_stale_temp_files_off_loop(config: Settings) -> CleanupResult:
             _apply_sweep_decrement, config.upload.temp_dir, result.reclaimed_bytes
         )
     return result
+
+
+def _read_counter_locked(staging_root: str) -> int:
+    """Read the shared counter under the volume lock (no lock-free reader)."""
+    with staging_capacity.volume_lock(staging_root):
+        return staging_capacity.read_staged_bytes(staging_root)
 
 
 def _rewrite_staged_counter(config: Settings) -> None:
@@ -2413,6 +2422,7 @@ async def start_stale_processing_cleanup_task(
                 if int(
                     getattr(config.upload, "data_volume_budget_bytes", 0) or 0
                 ) > 0:
+                    _require_ownership(lease)
                     try:
                         await asyncio.to_thread(
                             _rewrite_staged_counter, config

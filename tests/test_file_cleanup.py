@@ -1938,6 +1938,85 @@ class TestBudgetOrderedSweep:
         assert not old.exists()
         assert young.exists()
 
+    def test_pressure_pass_never_enters_a_managed_namespace(
+        self, setup_temp_dir_fixture
+    ) -> None:
+        """A valid ``batches/<uuid>`` namespace survives the pressure pass."""
+        temp_dir = Path(setup_temp_dir_fixture)
+        managed = temp_dir / "batches" / str(uuid4()) / "originals"
+        managed.mkdir(parents=True)
+        keep = managed / "a.csv"
+        keep.write_bytes(b"keep")
+        stale = self._stale(temp_dir, "old.csv", 10, 25 * 3600)
+
+        result = cleanup_stale_temp_files(budget_bytes=1000, staged=1000)
+
+        assert result.deleted >= 1
+        assert not stale.exists()
+        assert keep.read_bytes() == b"keep"
+
+    def test_pressure_eacces_is_counted_logged_and_retried(
+        self, setup_temp_dir_fixture, monkeypatch: pytest.MonkeyPatch, caplog
+    ) -> None:
+        """A failed unlink is counted, logged, retried, and admission refuses."""
+        from mkobi.core.reconciler_lease import ReconcilerStatus
+        from mkobi.utils import staging_capacity
+        from mkobi.utils.exceptions import AppException
+
+        temp_dir = Path(setup_temp_dir_fixture)
+        blocked = self._stale(temp_dir, "a.csv", 10, 25 * 3600)
+        removable = self._stale(temp_dir, "b.csv", 10, 26 * 3600)
+        real_unlink = Path.unlink
+
+        def _deny(self, *args, **kwargs):
+            if self.name == "a.csv":
+                raise PermissionError("denied")
+            return real_unlink(self, *args, **kwargs)
+
+        monkeypatch.setattr(Path, "unlink", _deny)
+        with caplog.at_level(logging.ERROR, logger="mkobi.services.file_cleanup"):
+            result = cleanup_stale_temp_files(
+                budget_bytes=1000, staged=1000, target_bytes=20
+            )
+
+        assert result.failed == 1
+        assert blocked.exists()
+        assert not removable.exists()
+        assert any(
+            "Error removing stale temp file" in record.getMessage()
+            for record in caplog.records
+            if record.name == "mkobi.services.file_cleanup"
+        )
+
+        status = ReconcilerStatus()
+        status.record_success(0, result.failed)
+        assert status.last_failed_count == 1
+        with pytest.raises(AppException):
+            staging_capacity.require_capacity(
+                temp_dir, 1, 0, budget_bytes=1000, staged_bytes=1000
+            )
+
+        monkeypatch.setattr(Path, "unlink", real_unlink)
+        retried = cleanup_stale_temp_files(
+            budget_bytes=1000, staged=900, target_bytes=20
+        )
+        assert retried.failed == 0
+        assert not blocked.exists()
+
+    def test_tick_decrement_reduces_the_counter(
+        self, setup_temp_dir_fixture
+    ) -> None:
+        """The legacy deletion path actually decrements the shared counter."""
+        from mkobi.utils import staging_capacity
+        from mkobi.workers import data_worker
+
+        root = Path(setup_temp_dir_fixture)
+        staging_capacity.rewrite_staged_bytes(root, 500)
+
+        data_worker._apply_sweep_decrement(str(root), 200)
+
+        assert staging_capacity.read_staged_bytes(root) == 300
+
     def test_reclaimed_bytes_matches_the_unlinked_set(
         self, setup_temp_dir_fixture
     ) -> None:
@@ -1950,6 +2029,29 @@ class TestBudgetOrderedSweep:
 
         assert result.deleted == 3
         assert result.reclaimed_bytes == 60
+
+    def test_reservation_shortfall_forces_the_bounded_pressure_pass(
+        self, setup_temp_dir_fixture
+    ) -> None:
+        """`staged < B` must still take the bounded, target-driven branch."""
+        temp_dir = Path(setup_temp_dir_fixture)
+        for index in range(30):
+            self._stale(temp_dir, f"f{index}.csv", 10, 25 * 3600)
+
+        result = cleanup_stale_temp_files(
+            budget_bytes=1000,
+            staged=100,
+            pressure=True,
+            target_bytes=50,
+            entry_budget=4,
+            seconds_budget=5.0,
+        )
+
+        # The shortfall is 50 B and each file is 10 B: it frees the target but
+        # never the unbounded age sweep, and the entry bound caps the pass.
+        assert result.deleted <= 4
+        assert result.reclaimed_bytes <= 50
+        assert len(list(temp_dir.glob("*.csv"))) == 30 - result.deleted
 
     def test_pressure_pass_is_bounded_by_entries_and_seconds(
         self, setup_temp_dir_fixture, monkeypatch: pytest.MonkeyPatch

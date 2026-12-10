@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "generated_at": "2026-12-10T22:34:56Z",
+  "generated_at": "2026-12-10T23:16:53Z",
   "generator": ".ai/tools/generate_config_catalog.py",
   "source": "src/mkobi/config.py",
   "compose_files": [
@@ -1723,7 +1723,10 @@
       ],
       "dependencies": [],
       "consumers": [
-        "core/logging_config.py"
+        "app.py",
+        "core/logging_config.py",
+        "queue_exporter.py",
+        "rq_worker_wrapper.py"
       ],
       "compose": {
         "services": [
@@ -1761,7 +1764,10 @@
       ],
       "dependencies": [],
       "consumers": [
-        "core/logging_config.py"
+        "app.py",
+        "core/logging_config.py",
+        "queue_exporter.py",
+        "rq_worker_wrapper.py"
       ],
       "compose": {
         "services": [
@@ -3357,7 +3363,7 @@
       "constraints": {
         "ge": 0
       },
-      "valid_range": ">= 0 in a non-guarded tier; > 0 in the guarded tiers (production and staging) and, when positive, >= Settings.per_batch_ceiling_bytes (536870912 + 3 x 134217728 = 939524096 bytes at the defaults); 0 disables the budget",
+      "valid_range": ">= 0 in a non-guarded tier; > 0 in the guarded tiers (production and staging) and, when positive, >= Settings.per_batch_ceiling_bytes (derived); 0 disables the budget",
       "visibility": "operator",
       "owner": "mkobi.config.UploadSettings",
       "source": "src/mkobi/config.py#UploadSettings.data_volume_budget_bytes",

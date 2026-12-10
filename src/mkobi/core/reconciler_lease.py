@@ -223,14 +223,6 @@ class ReconcilerStatus:
     locks_reclaimed_count: int = 0
     locks_busy_count: int = 0
     locks_unsafe_count: int = 0
-    # Aggregate-budget observation riding the existing capacity sub-record. It
-    # is the API process's view: the tick rewrite runs in the API process, so a
-    # worker-only pressure period becomes visible at the next rewrite. The
-    # heartbeat payload intentionally carries timestamps and operations only;
-    # these are read from the process-local snapshot by ``/health/detailed``.
-    staged_bytes: int | None = None
-    budget_reserved_bytes: int = 0
-    budget_probe_failures: int = 0
     _last_warning_at: datetime | None = field(default=None, repr=False)
 
     def record_operation(

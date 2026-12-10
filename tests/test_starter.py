@@ -1338,14 +1338,29 @@ class TestChunkedProcessingLogPurge:
             def __init__(self, rowcount: int) -> None:
                 self.rowcount = rowcount
 
+        expected_calls = (
+            starter_module.PROCESSING_LOG_PURGE_MAX_ROWS_PER_RUN
+            // starter_module.PROCESSING_LOG_PURGE_CHUNK_SIZE
+        )
+
         class _ChunkConnection:
             def __init__(self, recorder: list[int]) -> None:
                 self.dialect = postgresql.dialect()
                 self._recorder = recorder
 
             async def execute(self, statement, params=None):
-                rendered = str(statement.compile(dialect=self.dialect))
+                if len(self._recorder) >= expected_calls:
+                    # Fail fast: a removed per-run cap would otherwise loop
+                    # forever because this fake always returns a full chunk.
+                    raise AssertionError(
+                        "the purge exceeded the expected per-run cap"
+                    )
+                rendered = " ".join(
+                    str(statement.compile(dialect=self.dialect)).split()
+                )
                 assert "DELETE FROM processing_logs" in rendered
+                assert "id IN (SELECT id FROM processing_logs" in rendered
+                assert "LIMIT" in rendered
                 chunk = params["chunk"]
                 self._recorder.append(chunk)
                 return _ChunkResult(chunk)

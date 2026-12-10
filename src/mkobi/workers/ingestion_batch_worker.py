@@ -618,7 +618,9 @@ def _preflight_intermediate_capacity(
                     else 0
                 ),
                 reclaim=(
-                    (lambda: staging_capacity.reclaim_eligible_bytes(staging_root, config))
+                    (lambda target: staging_capacity.reclaim_eligible_bytes(
+                        staging_root, config, target_bytes=target
+                    ))
                     if budget_bytes > 0
                     else None
                 ),
@@ -736,6 +738,9 @@ async def run_ingestion_batch(
     deadline: float | None = None
     writer: asyncio.Task[PreparedBatch] | None = None
     scope: asyncio.Timeout | None = None
+    # Set immediately before ``prepare_batch`` runs; a preflight refusal that
+    # never reaches preparation is not an attempt and is not charged (F-07).
+    attempt_started = [False]
     try:
         # The batch's admitted workload policy is loaded with the inventory. A
         # NULL column follows the one legacy resolution path and an unreadable
@@ -882,6 +887,7 @@ async def run_ingestion_batch(
                             policy.max_intermediate_bytes,
                             reservation_bytes=reservation_bytes,
                         )
+                        attempt_started[0] = True
                         try:
                             return prepare_batch(
                                 admission,
@@ -926,9 +932,10 @@ async def run_ingestion_batch(
             finally:
                 # Charge this attempt's cap on both the success and the failure
                 # path, before settlement can remove the row from ``PREPARING``.
-                # The charge is conservative: a failed attempt may have written
-                # less, and the next complete walk lowers the counter exactly.
-                await _charge_attempt(config, policy.max_intermediate_bytes)
+                # Only when preparation actually started: a preflight refusal
+                # wrote nothing and must not consume phantom headroom (F-07).
+                if attempt_started[0]:
+                    await _charge_attempt(config, policy.max_intermediate_bytes)
             # Observational marker in its own committed transaction, immediately
             # before the publication transaction (never inside it). It may fail
             # silently; the atomic publication is unchanged by it.

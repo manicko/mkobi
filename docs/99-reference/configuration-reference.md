@@ -228,8 +228,8 @@ relation so a reader does not have to find it.
 | `jwt.algorithm` | — | `core/security.py` |
 | `jwt.refresh_token_expire_minutes` | — | `core/security.py` |
 | `jwt.secret_key` | — | `core/security.py` |
-| `logging.file_backup_count` | — | `core/logging_config.py` |
-| `logging.file_max_bytes` | — | `core/logging_config.py` |
+| `logging.file_backup_count` | — | `app.py`, `core/logging_config.py`, `queue_exporter.py`, `rq_worker_wrapper.py` |
+| `logging.file_max_bytes` | — | `app.py`, `core/logging_config.py`, `queue_exporter.py`, `rq_worker_wrapper.py` |
 | `logging.json_logging` | — | `core/logging_config.py` |
 | `logging.level` | — | `core/logging_config.py` |
 | `logging.log_file` | — | `core/logging_config.py` |

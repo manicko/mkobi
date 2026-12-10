@@ -531,6 +531,175 @@ class TestStagedCounterAndWalk:
         assert usage is not None
         assert usage.artefact_bytes == 10 + 20 + 5 + 7
 
+    def test_walk_skips_a_symlinked_file(self, tmp_path: Path) -> None:
+        """A symlink is never counted, nor followed (container lane)."""
+        self._plant(tmp_path)
+        outside = tmp_path / "outside" / "target.csv"
+        outside.parent.mkdir()
+        outside.write_bytes(b"z" * 99)
+        link = tmp_path / "batches" / "b1" / "originals" / "link.csv"
+        try:
+            link.symlink_to(outside)
+        except (OSError, NotImplementedError):
+            pytest.skip("symlink creation is unavailable on this host")
+
+        usage = capacity.staged_usage(tmp_path, entry_budget=10_000, seconds_budget=5)
+
+        assert usage is not None
+        assert usage.artefact_bytes == 10 + 20 + 5 + 7
+
+    def test_walk_entry_budget_covers_the_planning_trees(self) -> None:
+        """The derived entry budget covers the default and B07 planning trees."""
+        from types import SimpleNamespace
+
+        def config(ceiling: int, intermediate: int) -> SimpleNamespace:
+            return SimpleNamespace(
+                upload=SimpleNamespace(
+                    data_volume_budget_bytes=53_687_091_200,
+                    temp_dir=str(Path.cwd()),
+                    max_file_size_mb=100,
+                ),
+                managed_batch=SimpleNamespace(
+                    max_attempts=3,
+                    max_intermediate_bytes=intermediate,
+                    max_members=64,
+                ),
+                logging=SimpleNamespace(log_file=None, file_retention_bytes=0),
+                per_batch_ceiling_bytes=ceiling,
+            )
+
+        default_budget = capacity.walk_entry_budget(config(939_524_096, 134_217_728))
+        b07_budget = capacity.walk_entry_budget(config(6_845_104_128, 2_147_483_648))
+
+        assert default_budget >= 1_400_000
+        assert b07_budget >= 2_700_000
+
+    def test_reserved_log_bytes_containment(self, tmp_path: Path) -> None:
+        """L is the family ceiling only when the log resolves inside the root."""
+        config = _budget_config(
+            tmp_path, budget=1_000_000, log_file=str(tmp_path / "logs" / "app.log")
+        )
+        assert capacity.reserved_log_bytes(config, tmp_path) == 60
+
+        config.logging.log_file = str(tmp_path.parent / "outside.log")
+        assert capacity.reserved_log_bytes(config, tmp_path) == 0
+
+        config.logging.log_file = None
+        assert capacity.reserved_log_bytes(config, tmp_path) == 0
+
+    def test_a_free_space_refusal_leaves_the_budget_counter_flat(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """S1: the free-space refusal advances refusal_count only."""
+        _patch_free(monkeypatch, 1000)
+        before = capacity.capacity_observation()
+
+        with pytest.raises(AppException):
+            capacity.require_capacity(tmp_path, 1001, 0)
+
+        after = capacity.capacity_observation()
+        assert after.refusal_count == before.refusal_count + 1
+        assert after.budget_refusal_count == before.budget_refusal_count
+
+    def test_a_measurement_preserves_the_last_reservation(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A tick/startup rewrite must not collapse budget_reserved_bytes to L."""
+        _patch_free(monkeypatch, 10_000)
+        config = _budget_config(tmp_path, budget=10_000)
+        capacity.require_capacity(
+            tmp_path,
+            1,
+            0,
+            budget_bytes=10_000,
+            staged_bytes=100,
+            reservation_bytes=300,
+            log_bytes=40,
+        )
+        before = capacity.capacity_observation()
+
+        capacity.ensure_staged_baseline(
+            tmp_path, config, entry_budget=10_000, seconds_budget=5
+        )
+
+        after = capacity.capacity_observation()
+        assert after.budget_reserved_bytes == before.budget_reserved_bytes == 340
+        assert after.budget_bytes == 10_000
+
+    def test_publish_does_not_erase_an_inflight_charge(
+        self, tmp_path: Path
+    ) -> None:
+        """F-01: a charge-before-write in flight must not be lowered away."""
+        self._plant(tmp_path)
+        capacity.rewrite_staged_bytes(tmp_path, 42)
+        config = _budget_config(tmp_path, budget=1_000_000)
+        charged = threading.Event()
+        allow_write = threading.Event()
+
+        def writer() -> None:
+            with capacity.volume_lock(tmp_path, timeout_seconds=10):
+                capacity.charge_staged(tmp_path, 1000)
+                charged.set()
+                allow_write.wait(10)
+                (tmp_path / "batches" / "b1" / "originals" / "inflight.csv").write_bytes(
+                    b"x" * 1000
+                )
+
+        writer_thread = threading.Thread(target=writer)
+        writer_thread.start()
+        assert charged.wait(10)
+
+        baseline_thread = threading.Thread(
+            target=lambda: capacity.ensure_staged_baseline(
+                tmp_path, config, entry_budget=100_000, seconds_budget=10
+            )
+        )
+        baseline_thread.start()
+        time.sleep(0.1)
+        allow_write.set()
+        writer_thread.join(10)
+        baseline_thread.join(10)
+
+        assert capacity.read_staged_bytes(tmp_path) >= 42 + 1000
+
+    def test_w_transient_against_a_nearly_full_budget(self, tmp_path: Path) -> None:
+        """W=1: an uncharged attempt can exceed B but is bounded by C_attempt."""
+        config = _budget_config(tmp_path, budget=1_000_000)
+        config.managed_batch.max_attempts = 3
+        config.managed_batch.max_intermediate_bytes = 2000
+        attempt_cap = 3 * 2000
+        originals = 1000
+        residue = attempt_cap // 2
+
+        original = tmp_path / "batches" / "b1" / "originals" / "a.csv"
+        original.parent.mkdir(parents=True)
+        original.write_bytes(b"o" * originals)
+        generation = tmp_path / "batches" / "b1" / "generations" / "1" / "t" / "p.parquet"
+        generation.parent.mkdir(parents=True)
+        generation.write_bytes(b"g" * residue)
+        # The attempt charge did not land: the counter holds originals only.
+        capacity.rewrite_staged_bytes(tmp_path, originals)
+        budget = originals + residue - 1
+
+        usage = capacity.staged_usage(tmp_path, entry_budget=100_000, seconds_budget=5)
+        assert usage is not None
+        assert usage.artefact_bytes == originals + residue
+        assert usage.artefact_bytes > budget
+        assert usage.artefact_bytes <= budget + attempt_cap
+
+        published = capacity.ensure_staged_baseline(
+            tmp_path, config, entry_budget=100_000, seconds_budget=5
+        )
+        assert published == originals + residue
+
+        # Managed cleanup removes the residue; a fresh measurement restores the
+        # normal <= B bound. The rewrite alone publishes the measured truth.
+        generation.unlink()
+        published_after_cleanup = capacity.ensure_staged_baseline(
+            tmp_path, config, entry_budget=100_000, seconds_budget=5
+        )
+        assert published_after_cleanup == originals <= budget
+
     def test_counter_reads_charges_decrements_and_clamps(self, tmp_path: Path) -> None:
         assert capacity.read_staged_bytes(tmp_path) == 0
         assert capacity.charge_staged(tmp_path, 11) == 11
@@ -620,7 +789,7 @@ class TestStagedCounterAndWalk:
             pytest.skip("libmagic is unavailable on this host")
         from mkobi.services import ingestion_batch_service as service_module
 
-        service_module._LAST_PREPARING_ROWS = 0
+        monkeypatch.setattr(service_module, "_LAST_PREPARING_ROWS", 0)
         before = capacity.capacity_observation().budget_probe_failures
 
         async def _three(self, _db):

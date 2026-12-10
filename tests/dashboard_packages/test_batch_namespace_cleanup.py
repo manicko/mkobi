@@ -294,18 +294,3 @@ def test_cleanup_reports_removed_bytes_without_changing_completion(tmp_path):
 
     assert not staging.root.exists()
     assert staging.last_removed_bytes == len(payload) * len(references)
-
-
-def test_usage_bytes_measures_without_deleting(tmp_path):
-    """The measurement walk sums the namespace and removes nothing."""
-    staging = BatchStaging(tmp_path, uuid4())
-    staging.create_parent("originals/a.csv").write_bytes(b"12345")
-    staging.create_parent(
-        staging.generation_reference(1, uuid4(), "part.parquet")
-    ).write_bytes(b"678")
-
-    measured = staging.usage_bytes(100, 5)
-
-    assert measured == 8
-    assert staging.root.exists()
-    assert staging.last_removed_bytes == 0

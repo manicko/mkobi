@@ -415,13 +415,16 @@ class IngestionBatchReconciler:
                             continue
                     removal.result()
                     raise
+                # Consume the removed-byte total once. If a later exception
+                # re-enters the handler below, ``take_removed_bytes`` returns 0,
+                # so the counter is decremented exactly once per claim.
                 finished = await self._finish(
                     claim,
                     maker,
                     None
                     if complete
                     else "Bounded cleanup pass is incomplete; cleanup will retry",
-                    removed_bytes=staging.last_removed_bytes,
+                    removed_bytes=staging.take_removed_bytes(),
                 )
             # ``_finish`` committed the durable outcome and the execution
             # namespace lock is released here. Retiring the per-batch mutex
@@ -443,7 +446,7 @@ class IngestionBatchReconciler:
                 claim,
                 maker,
                 "Batch artifacts could not be removed; cleanup will retry",
-                removed_bytes=staging.last_removed_bytes,
+                removed_bytes=staging.take_removed_bytes(),
             )
             return False
 

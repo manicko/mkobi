@@ -408,8 +408,10 @@ successful load is logged at debug level.
 > **Per-process log file default removed.** No compose service sets
 > `LOGGING__LOG_FILE` anymore. It used to be set for `app` and `rq-worker`, so
 > each container opened its own rotating handler against the same file at the
-> then-fixed 10 MiB x 6 files (60 MiB per writer). The path key still works when
-> an operator supplies it explicitly in `.env`, for **one writer per path**. The
+> then-fixed 10 MiB x 6 files (60 MiB per writer). The path key is **not projected
+> into the containers**: the dev override blanks it, so a `.env` value is used for
+> interpolation only. Enable a file log with an explicit compose `environment:`
+> entry (or `docker compose run -e`), for **one writer per path**. The
 > rotation shape itself is now configurable: `LOGGING__FILE_MAX_BYTES` and
 > `LOGGING__FILE_BACKUP_COUNT` are projected to `app`, `rq-worker` and
 > `queue-metrics` with the Python defaults, so a `.env` change reaches the

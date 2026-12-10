@@ -496,12 +496,23 @@ reconciler tick, and when a decision finds the counter **missing, torn or unpars
 (`counter_is_usable` is false). In that last case every preflight site — the API route,
 the managed service and the worker — runs one bounded walk *before* taking the volume
 lock, so the locked decision reads the measured value instead of a silent `0`. Publish
-rule: if the walk completed and the counter under the lock still equals the value read
-before the walk, the measured truth is written exactly (downward allowed, so deletions
-converge); otherwise `max(walked, current)` is written so a concurrent charge is never
-lowered away. An incomplete walk (entry or wall-clock budget, `OSError`, lock timeout)
-changes nothing, records a `budget_probe_failure`, and degrades the additive guard to
-the free-space reserve — never a refusal loop and never an aborted startup.
+rule: the pre-walk read is taken **under the volume lock**, so a charge-before-write
+writer (which holds that lock across charge, write and flush) is either before the read
+or after it; a charge that starts later changes the counter before publish and forces
+the raise-only branch. If the walk completed and the counter under the lock still equals
+the value read before the walk, the measured truth is written exactly (downward allowed,
+so deletions converge); otherwise `max(walked, current)` is written so a concurrent
+charge is never lowered away. An incomplete walk (entry or wall-clock budget,
+`OSError`, lock timeout) changes nothing, records a `budget_probe_failure`, and degrades
+the additive guard to the free-space reserve — never a refusal loop and never an aborted
+startup. The residual is a coincidental decrement-plus-charge that nets back to the
+pre-walk value; it is bounded by one reclamation pass and closed at the next walk.
+
+When the `PREPARING` count itself cannot be read and no successful count has ever been
+observed, `R = 0` and the additive guard fails open by at most
+`N_preparing × C_attempt` until the next complete walk. If a prior high-water count
+exists, the fallback reserves that higher value instead (stale-high), which can only
+refuse early. Both bounds are accepted and closed by the next measurement.
 
 Scope of the walk: `batches/**` is counted recursively (a deliberate conservative
 over-count of the batch namespace, so a future owned file cannot fall outside the
@@ -519,17 +530,28 @@ change re-derives it.
 
 Every sanctioned deleter decrements the counter by the bytes it actually unlinked,
 clamped at zero, under the volume lock: `BatchStaging.cleanup_pass` reports the removed
-bytes and the reconciler applies the decrement on the managed path; the legacy sweep
-reports `reclaimed_bytes` and the tick applies the same decrement. A decrement cannot
-under-count: the counter is an upper bound, and every deleted byte was already charged
-or measured.
+bytes and the reconciler consumes that total exactly once (`take_removed_bytes()`);
+the legacy sweep reports `reclaimed_bytes` and the tick applies the same decrement.
+The counter is an upper bound on the fully charged path. During the documented `W`
+transient an uncharged preparation is on disk but absent from the counter, so removing
+that namespace decrements bytes the counter never held; the clamp keeps the counter at
+zero, and the published bound is `total_retained <= B + W * C_attempt` until the same
+tick's measurement rewrites the truth. The absolute claim is therefore **not** "a
+decrement can never under-count": it is "the counter is an upper bound on charged
+bytes, and the `W` residual is bounded and closed at the next complete walk".
 
-When the volume is over budget, the legacy sweep orders eligible files by `st_mtime`
-ascending across both bases and stops at `B * (1 - 0.10)`. It is one bounded pass per
-refusal or tick (the existing `cleanup_entries_per_pass` and `cleanup_pass_seconds`), it
-never enters `batches/`, and it never shortens `STALE_FILE_THRESHOLD_HOURS`. Managed
-namespaces are still reclaimed only through `cleanup_candidates -> claim_cleanup ->
-namespace_lock -> cleanup_pass -> _finish`; the budget adds no deletion authority.
+Every admission-path reclaim — including the normal reservation- or log-caused
+shortfall while `staged < B` — uses the **same** bounded pressure branch: eligible
+files ordered by `st_mtime` ascending across both bases, stopping at the shortfall
+target or at `B * (1 - 0.10)`, whichever is reached first. It is one bounded pass per
+refusal or tick (`cleanup_entries_per_pass` and `cleanup_pass_seconds`), and base
+discovery under `users/` is bounded by the same entry/second budget because the pass
+runs under the volume lock. It never enters `batches/` and never shortens
+`STALE_FILE_THRESHOLD_HOURS`. Managed namespaces are still reclaimed only through
+`cleanup_candidates -> claim_cleanup -> namespace_lock -> cleanup_pass -> _finish`; the
+budget adds no deletion authority. The pass re-scans from the first directory entry;
+a base whose first `entry_budget` entries are all young can delay progress until they
+age out (recorded follow-up AV-2, cleanup lane).
 
 ### Refusal path and accepted costs
 
@@ -570,6 +592,22 @@ The last decision is visible: `/health/detailed` publishes the artefact counter,
 configured budget, the reservation, and the two budget counters beside the reserve
 observation under the existing `stale_processing_reconciler` component (see [Health API
 → The capacity observation](../05-health/health-api.md#the-capacity-observation)).
+
+### Per-deployment controls
+
+| Deployment | `B` / reserve | File log | stdout bound | Spool | `processing_logs` |
+| --- | --- | --- | --- | --- | --- |
+| Base production (`docker-compose.yml`, profile `production`) | `53687091200` / `4294967296` | `LOGGING__LOG_FILE` unset; `L = 0` | compose `local` 10 MiB × 3 on `migrate`, `app`, `rq-worker`, `queue-metrics`, `nginx`, `db`, `redis` | 256 MiB tmpfs; covered by the reserve | 90 days, startup purge |
+| Dev override (`docker-compose.override.yml`) | inherited base values; `LOGGING__LOG_FILE=""` | blank path → no handler; `L = 0` | same base services plus `frontend` (10 MiB × 3) | inherited tmpfs | 90 days |
+| B07 overlay (`docker-compose.b07.override.yml`) | same `B`, B07 managed limits (`per_batch_ceiling = 6845104128`) | as base | as base | spools onto `app_data`; covered by the reserve, not the budget | 90 days |
+| Test (`docker-compose.test.yml`) | harness: `conftest.py` sets `UPLOAD__DATA_VOLUME_RESERVE_BYTES=0` and `UPLOAD__DATA_VOLUME_BUDGET_BYTES=0` | not enabled | no `logging:` block (non-operational stack) | run-scoped temp root | not exercised |
+| Parity (`docker-compose.parity.yml`) | harness: zeroed as the test tier | not enabled | no `logging:` block | tmpfs | not exercised |
+
+The test and parity stacks are non-operational harnesses: zeroing the budget and
+reserve is what keeps them independent of host free space, and they intentionally do
+not declare a container `logging:` bound. Criterion 2 applies to the deployable forms
+(production, dev, B07); the harness forms are recorded here so the omission is explicit,
+not silent.
 
 ## Retired Helpers
 
