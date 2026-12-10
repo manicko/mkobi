@@ -2122,6 +2122,8 @@ async def test_refused_load_keeps_generation_warning_and_prepared_references(
 
     after = (await client.get(base + f"/ingestion-batches/{warning.id}")).json()
     assert after["status"] == "awaiting_confirmation"
+    # D4 projection: the pause is published as its own measured stage.
+    assert after["stage"] == "awaiting_confirmation"
     assert after["generation"] == warning.generation
     assert after["warning_revision"] == warning.warning_revision
 

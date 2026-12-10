@@ -236,13 +236,35 @@ opens the new one. An operator therefore
 retrieves stage starts, completions, durations, outcomes and reasons in order without
 knowing any identifier the batch row does not already publish.
 
+### Transition versus commit
+
+The seam records divide into two classes, and the distinction is what an operator
+reads when an attempt rolls back:
+
+* **Transition markers** — `queued`, `claimed`, `member_prepared` and
+  `confirmation_required` (with `confirmed` its binding counterpart) are logged at
+  the repository seam, after the fenced compare-and-set matched and before the
+  caller commits. They name a transition this process won.
+* **Commit markers** — `member_uploaded`, `preparation_completed` and
+  `publication_committed` are logged only after their own commit has landed, so
+  they name a durable outcome.
+
+A rollback therefore leaves a transition with no commit marker — a start with no
+outcome. That is by design, not a lost record: it is exactly how an operator tells
+a rolled-back attempt from a committed one.
+
 ### Volume and cost
 
-A run emits **at most `2 + member count` structural records per attempt**
-(`queued`, `claimed`, one `member_prepared` per member) plus the bounded
-boundary/terminal evidence (`preparation_completed`, `finalizing_started` or
-`confirmation_required`, `publication_committed` or `settled`) — 13 + terminal for an
-11-file batch. It never logs per row, **never from the status path** (a client may
+An execution attempt emits **at most `2 + member count` structural records**
+(`queued`, `claimed` and one `member_prepared` per member) plus the bounded
+boundary/terminal evidence (`preparation_completed`, `finalizing_started` *or*
+`confirmation_required`, `publication_committed` *or* `settled`) — so 13 + up to 3,
+i.e. at most 16 records for an 11-file attempt. The admission lane is bounded
+separately by **one `member_uploaded` per accepted member** (at most 11 for the
+same batch), because it runs before any attempt exists; the attempt totals above
+exclude it. An 11-file batch therefore produces roughly `11 + 16` records, and each
+retry adds one more bounded attempt set. It never logs per row, **never from the
+status path** (a client may
 poll hundreds of times per run) and **never on heartbeat lease renewal**. Durations
 come from `time.perf_counter()` at the seam, or from the instants the same statement
 already wrote; none is reconstructed from a second database read, and no record adds

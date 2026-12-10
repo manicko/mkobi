@@ -928,13 +928,13 @@ class BatchStage(StrEnum):
     PREPARING = "preparing"
     FINALIZING = "finalizing"
     AWAITING_CONFIRMATION = "awaiting_confirmation"
-    CLEANUP = "cleanup"
 
 
 #: A batch's stage span chain is bounded: at most these many ordered spans, with
-#: at most one still open. One attempt has at most five spans (the six stages
-#: minus the post-terminal ``cleanup``); the headroom keeps a legacy or extended
-#: chain readable without a new bound.
+#: at most one still open. One attempt has at most one span per stage, so five at
+#: most; the headroom keeps a legacy or extended chain readable without a new
+#: bound. Owned-artifact cleanup is deliberately not a stage: it runs only after
+#: a terminal settlement, when no execution stage is current.
 MAX_BATCH_STAGE_SPANS = 8
 
 #: Statuses after which no execution stage is current. A terminal batch falls

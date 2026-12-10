@@ -103,10 +103,6 @@ class IngestionBatch(Base):
     confirmation_started_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True)
     )
-    cleanup_started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
-    cleanup_finished_at: Mapped[datetime | None] = mapped_column(
-        DateTime(timezone=True)
-    )
 
     __table_args__ = (
         CheckConstraint("expected_members >= 1", name="ck_ingestion_members_count"),

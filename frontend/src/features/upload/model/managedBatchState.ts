@@ -1151,7 +1151,6 @@ const STAGE_LABELS: Readonly<Record<BatchStage, string>> = Object.freeze({
   preparing: 'preparing files',
   finalizing: 'finalizing publication',
   awaiting_confirmation: 'awaiting your confirmation',
-  cleanup: 'cleaning up',
 })
 
 /** One measured stage duration: completed spans are frozen, the current ticks. */

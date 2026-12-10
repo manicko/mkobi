@@ -611,8 +611,7 @@
           "queued",
           "preparing",
           "finalizing",
-          "awaiting_confirmation",
-          "cleanup"
+          "awaiting_confirmation"
         ],
         "title": "BatchStage",
         "type": "string"

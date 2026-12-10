@@ -868,7 +868,7 @@ export interface components {
      * status still reports as ``preparing``.
      * @enum {string}
      */
-    BatchStage: "admitting" | "queued" | "preparing" | "finalizing" | "awaiting_confirmation" | "cleanup";
+    BatchStage: "admitting" | "queued" | "preparing" | "finalizing" | "awaiting_confirmation";
     /**
      * BatchStageSpan
      * @description One observed stage boundary of the current attempt, on the DB clock.

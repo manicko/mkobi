@@ -635,10 +635,13 @@ class IngestionBatchRepository(IIngestionBatchRepository):
             confirmed_report_digest=report_digest,
             generation=generation + 1,
             job_id=batch_job_id(batch_id, generation + 1),
-            # A new attempt starts a fresh stage chain: queue is reset and the
-            # previous attempt's preparation/finalization instants are cleared.
+            # A new attempt starts a fresh stage chain: the queue is reset and the
+            # previous attempt's preparation and finalization instants are
+            # cleared, including ``preparation_started_at`` so no superseded
+            # ``preparing`` span leaks into the new chain.
             # ``confirmation_started_at`` survives so the pause stays measurable.
             queued_at=func.clock_timestamp(),
+            preparation_started_at=None,
             preparation_completed_at=None,
             finalizing_started_at=None,
             execution_token=None,
@@ -903,8 +906,11 @@ class IngestionBatchRepository(IIngestionBatchRepository):
                 job_id=batch_job_id(batch.id, generation),
                 # A redelivered attempt starts a fresh stage chain: reset the
                 # queue instant and clear the superseded attempt's preparation and
-                # finalization instants. Confirmation history is preserved.
+                # finalization instants, including ``preparation_started_at`` so a
+                # stale ``preparing`` span cannot enter the new chain. Confirmation
+                # history is preserved.
                 queued_at=func.clock_timestamp(),
+                preparation_started_at=None,
                 preparation_completed_at=None,
                 finalizing_started_at=None,
                 execution_token=None,
@@ -1009,7 +1015,6 @@ class IngestionBatchRepository(IIngestionBatchRepository):
             cleanup_token=token,
             cleanup_deadline=func.clock_timestamp() + timedelta(seconds=lease_seconds),
             cleanup_error=None,
-            cleanup_started_at=func.clock_timestamp(),
         )
         return (
             CleanupClaim(batch_id=batch_id, token=token) if batch is not None else None
@@ -1053,7 +1058,6 @@ class IngestionBatchRepository(IIngestionBatchRepository):
                 cleanup_token=None,
                 cleanup_deadline=None,
                 cleanup_error=failure.model_dump(mode="json") if failure else None,
-                cleanup_finished_at=func.clock_timestamp(),
             )
             is not None
         )

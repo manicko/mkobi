@@ -349,7 +349,7 @@ the managed status surfaces (create, member upload, finalize, cancel, Load and
 
 | Field | Type | Meaning |
 | --- | --- | --- |
-| `stage` | `BatchStage \| null` | What the server is doing now: `admitting`, `queued`, `preparing`, `finalizing`, `awaiting_confirmation` or `cleanup`. `null` when the batch is terminal, the owning execution lease is dead, or an older row has no instants; the surface falls back to `status`. |
+| `stage` | `BatchStage \| null` | What the server is doing now: `admitting`, `queued`, `preparing`, `finalizing` or `awaiting_confirmation`. `null` when the batch is terminal, the owning execution lease is dead, or an older row has no instants; the surface falls back to `status`. Owned-artifact cleanup is never a stage: it runs only after a terminal settlement. |
 | `stage_started_at` | `datetime \| null` | When the current stage began; present exactly when `stage` is present. |
 | `stages` | `BatchStageSpan[]` | The current attempt's ordered spans (`stage`, `started_at`, `ended_at`), at most 8 with at most one open. A retry starts a new chain; `attempts` states how many runs preceded it. |
 | `created_at` / `finished_at` | `datetime \| null` | The admission start and the terminal settlement instant, on the database clock. |
@@ -360,7 +360,7 @@ the managed status surfaces (create, member upload, finalize, cancel, Load and
 2026-11-28) decided *no new telemetry table, no status polling loop, no weighted
 percent or ETA*, and introduced the truthful indeterminate finalization view.
 THF-07 supersedes the "no telemetry" part **for the managed upload path only**:
-stages and durations are now measured from database-clock instants (seven nullable
+stages and durations are now measured from database-clock instants (five nullable
 batch columns plus two member columns), because the indeterminate view alone
 cannot say what the server is doing. 178's decisions that still hold are retained:
 there is **no new table** (only columns and the single best-effort marker), still

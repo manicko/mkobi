@@ -716,12 +716,15 @@ Revision **`000000000012`** adds the managed-batch stage observability storage.
 It follows the same narrow forward-only pattern as section 11: nullable columns,
 no server default, no backfill and no index.
 
-- **`ingestion_batches`** gains seven nullable `timestamptz` instants:
+- **`ingestion_batches`** gains five nullable `timestamptz` instants:
   `queued_at`, `preparation_started_at`, `preparation_completed_at`,
-  `finalizing_started_at`, `confirmation_started_at`, `cleanup_started_at` and
-  `cleanup_finished_at`.
+  `finalizing_started_at` and `confirmation_started_at`.
 - **`ingestion_batch_members`** gains two nullable `timestamptz` instants:
   `preparing_started_at` and `prepared_at`.
+
+Owned-artifact cleanup is not among them: it runs only after a terminal
+settlement, so the stage projection can never publish it, and its own
+`cleanup_status`/token columns already describe it.
 
 Each instant is written by the compare-and-set statement that already performs
 the transition, except the single fenced best-effort `finalizing` marker, which is
@@ -735,7 +738,7 @@ is lossless because every instant is observational and derivable from the batch
 lifecycle. The columns ride existing rows and publish no new table.
 
 Rehearsal follows section 2: apply forward from `000000000011` to
-`000000000012` on a disposable database, confirm the nine nullable columns exist
+`000000000012` on a disposable database, confirm the seven nullable columns exist
 and no row was written, then `.\Makefile.ps1 migration-check`.
 
 ---

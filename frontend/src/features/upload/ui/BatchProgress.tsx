@@ -506,19 +506,20 @@ function Paused({ snapshot }: { snapshot: ManagedBatchSnapshot }) {
  * The current reading of the injected clock, refreshed locally once per second
  * while a measured stage is running.
  *
- * The timer only re-renders this region: it reads no server, dispatches no
- * request and starts no observation. When no stage is being measured the
- * interval is not created at all.
+ * The rendered value is read from `now` during render; the timer owns no value
+ * of its own and only forces a re-render, so no state is written synchronously
+ * from the effect body. The timer reads no server, dispatches no request and
+ * starts no observation. When no stage is being measured the interval is not
+ * created at all.
  */
 function useElapsedNow(active: boolean, now: () => number): number {
-  const [value, setValue] = useState(() => now())
+  const [, setTick] = useState(0)
   useEffect(() => {
-    setValue(now())
     if (!active) return undefined
-    const timer = window.setInterval(() => setValue(now()), 1_000)
+    const timer = window.setInterval(() => setTick((tick) => tick + 1), 1_000)
     return () => { window.clearInterval(timer) }
-  }, [active, now])
-  return value
+  }, [active])
+  return now()
 }
 
 export function BatchProgress({ controller, readWriteIntent, now = Date.now }: BatchProgressProps) {

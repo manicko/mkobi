@@ -2,14 +2,16 @@
 
 Stage timing cannot be served from the columns that already exist: ``updated_at``
 is rewritten by every compare-and-set and by the 20-second lease heartbeat, and
-member rows carry no timestamp at all. This revision adds seven nullable
+member rows carry no timestamp at all. This revision adds five nullable
 ``timestamptz`` instants to ``ingestion_batches`` and two to
 ``ingestion_batch_members`` so each stage boundary is recorded by the statement
 that already performs the transition.
 
-Every column is nullable, forward-only and has no default and no index: a batch
-or member written before this revision reads back with no instants, and no row is
-backfilled. Downgrade drops the columns and nothing else.
+Owned-artifact cleanup is deliberately absent: it runs only after a terminal
+settlement, so no execution stage is current and the stage projection never
+publishes it. Every column is nullable, forward-only and has no default and no
+index: a batch or member written before this revision reads back with no
+instants, and no row is backfilled. Downgrade drops the columns and nothing else.
 """
 
 import sqlalchemy as sa
@@ -27,8 +29,6 @@ _BATCH_COLUMNS = (
     "preparation_completed_at",
     "finalizing_started_at",
     "confirmation_started_at",
-    "cleanup_started_at",
-    "cleanup_finished_at",
 )
 _MEMBER_COLUMNS = (
     "preparing_started_at",

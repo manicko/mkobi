@@ -281,9 +281,10 @@ def _stage_spans(batch: IngestionBatch) -> tuple[BatchStageSpan, ...]:
     if batch.preparation_started_at is not None:
         candidates.append((BatchStage.PREPARING, batch.preparation_started_at))
     if batch.confirmation_started_at is not None:
-        candidates.append(
-            (BatchStage.AWAITING_CONFIRMATION, batch.confirmation_started_at)
-        )
+        candidates.append((
+            BatchStage.AWAITING_CONFIRMATION,
+            batch.confirmation_started_at,
+        ))
     if batch.finalizing_started_at is not None:
         candidates.append((BatchStage.FINALIZING, batch.finalizing_started_at))
     # Stable sort keeps the canonical stage order on equal instants.
@@ -298,7 +299,9 @@ def _stage_spans(batch: IngestionBatch) -> tuple[BatchStageSpan, ...]:
         spans.append(
             BatchStageSpan(stage=stage, started_at=started_at, ended_at=ended_at)
         )
-    return tuple(spans[:MAX_BATCH_STAGE_SPANS])
+    # Keep the newest spans: the open current stage is the one a reader needs,
+    # and dropping it would leave a chain whose tail disagrees with ``stage``.
+    return tuple(spans[-MAX_BATCH_STAGE_SPANS:])
 
 
 class IngestionBatchService(IIngestionBatchService):
@@ -506,10 +509,7 @@ class IngestionBatchService(IIngestionBatchService):
         stages = (
             _stage_spans(batch)
             if stage is not None
-            or (
-                batch.status in TERMINAL_BATCH_STATES
-                and batch.finished_at is not None
-            )
+            or (batch.status in TERMINAL_BATCH_STATES and batch.finished_at is not None)
             else ()
         )
         payload = BatchStatus(

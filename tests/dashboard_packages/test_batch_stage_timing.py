@@ -4,17 +4,21 @@ Plan 94 D9/§8 lives here, apart from ``test_batch_runtime_verification.py`` (wh
 measures verification-SQL counts, not stage overhead). The binding gates are the
 deterministic ones: statements per execution ``B - A <= 2``, committed rows ``+0``,
 extra status reads ``0`` and status payload ``<= +2 KB`` for an 11-member batch.
-The wall-clock arm is a reported safety net, exactly as 349 §8 states -- a
-sub-second fixture cannot resolve a small relative delta, so when its A/A control
-is too noisy the timing arm is labelled inconclusive and the deterministic gates
-decide.
 
-Arm A here is the base revision's statement sequence: the *only* statement the
-stage contract adds is the pre-publication ``finalizing`` marker, and every other
-new instant rides a compare-and-set that already ran. So the paired comparison
-runs the identical workload once with the marker enabled (arm B) and once with
-``mark_finalizing_best_effort`` replaced by a no-op (arm A) -- structurally the
-base revision -- measuring the added statement without mutating the shared tree.
+The pre-registered status-read p95 row (``B - A <= 10 ms`` and ``<= +15 %``) is
+**inconclusive**, not met: arm A must be the baseline schema (``000000000011``)
+and there is no second migration state to isolate it in this run. Two passes of
+the modified build yield an A/A spread, which is not the B − A delta. The test
+that measures the safety ceiling therefore declares the row inconclusive and
+never reports it as satisfied; the deterministic gates decide the budget.
+
+Arm A of the statement comparison is the base revision's statement sequence: the
+*only* statement the stage contract adds is the pre-publication ``finalizing``
+marker, and every other new instant rides a compare-and-set that already ran. So
+the paired comparison runs the identical workload once with the marker enabled
+(arm B) and once with ``mark_finalizing_best_effort`` replaced by a no-op (arm A)
+-- structurally the base revision -- measuring the added statement without
+mutating the shared tree.
 """
 
 import gzip
@@ -57,9 +61,6 @@ managed_case = publication.managed_case
 STATEMENT_DELTA_LIMIT = 2
 PAYLOAD_GROWTH_LIMIT_BYTES = 2048
 STATUS_READ_SAMPLES = 30
-# A/A control: if two identical passes differ by more than this median, the
-# wall-clock arm cannot resolve the budget and is reported inconclusive.
-AA_TIMING_NOISE_LIMIT_MS = 50.0
 
 
 @contextmanager
@@ -88,7 +89,9 @@ def count_statements(maker: Any) -> Iterator[list[str]]:
 async def _count_table_rows(maker: Any) -> tuple[int, int]:
     async with maker() as db:
         batches = await db.scalar(select(func.count()).select_from(IngestionBatch))
-        members = await db.scalar(select(func.count()).select_from(IngestionBatchMember))
+        members = await db.scalar(
+            select(func.count()).select_from(IngestionBatchMember)
+        )
     return int(batches or 0), int(members or 0)
 
 
@@ -187,7 +190,9 @@ async def test_stage_order_admitting_queued_preparing_finalizing_completed(
             activated.dashboard_id,
             BatchCreateRequest(
                 members=(
-                    BatchInput(filename="stage0.csv.gz", extension=FileExtensionEnum.CSV_GZ),
+                    BatchInput(
+                        filename="stage0.csv.gz", extension=FileExtensionEnum.CSV_GZ
+                    ),
                 )
             ),
             db,
@@ -199,7 +204,9 @@ async def test_stage_order_admitting_queued_preparing_finalizing_completed(
 
     finalized = await _upload_and_finalize(managed_case, created)
     assert finalized.status == State.QUEUED
-    assert finalized.stage is BatchStage.QUEUED and finalized.stage_started_at is not None
+    assert (
+        finalized.stage is BatchStage.QUEUED and finalized.stage_started_at is not None
+    )
     assert [span.stage for span in finalized.stages] == [
         BatchStage.ADMITTING,
         BatchStage.QUEUED,
@@ -214,7 +221,9 @@ async def test_stage_order_admitting_queued_preparing_finalizing_completed(
         self, claim, member_id, preparation, db, *, final_member=False
     ):
         if "preparing" not in captured:
-            captured["preparing"] = await publication.status_of(managed_case, created.id)
+            captured["preparing"] = await publication.status_of(
+                managed_case, created.id
+            )
         return await original_record(
             self, claim, member_id, preparation, db, final_member=final_member
         )
@@ -230,7 +239,9 @@ async def test_stage_order_admitting_queued_preparing_finalizing_completed(
     completed = await publication.run(managed_case, created)
 
     preparing = captured["preparing"]
-    assert preparing.status == State.PREPARING and preparing.stage is BatchStage.PREPARING
+    assert (
+        preparing.status == State.PREPARING and preparing.stage is BatchStage.PREPARING
+    )
     assert any(m.preparing_started_at is not None for m in preparing.members)
 
     finalizing = captured["finalizing"]
@@ -294,10 +305,90 @@ async def test_per_attempt_reset_after_revoke_and_redeliver(managed_case):
         assert row.status == State.QUEUED and row.generation == 2
         assert row.preparation_completed_at is None
         assert row.finalizing_started_at is None
+        # The superseded attempt's preparation start is cleared too, so no stale
+        # ``preparing`` span can enter the redelivered generation's chain.
+        assert row.preparation_started_at is None
         # The pause survives so its duration stays measurable across the retry.
         assert row.confirmation_started_at == marker
         # The queue instant is reset to this attempt's own start.
         assert row.queued_at is not None and row.queued_at > marker
+
+    # A redelivered generation starts a clean span chain: the previous attempt's
+    # ``preparing`` span is gone and the open span is the new queue.
+    redelivered = await publication.status_of(managed_case, batch.id)
+    span_stages = [span.stage for span in redelivered.stages]
+    assert BatchStage.PREPARING not in span_stages
+    assert redelivered.stage is BatchStage.QUEUED
+    assert redelivered.stages[-1].stage is BatchStage.QUEUED
+    assert redelivered.stages[-1].ended_at is None
+
+
+async def test_dead_lease_publishes_no_stage(managed_case):
+    """D4 stall rule: a non-terminal batch whose lease died publishes no stage."""
+    maker, _service, _activated, config = managed_case
+    batch = await publication.admit(managed_case, [[source_row()]])
+    repo = IngestionBatchRepository()
+    async with maker() as db:
+        claim = await repo.claim_execution(batch.id, 1, config.managed_batch, db)
+        assert claim is not None
+        await db.commit()
+
+    # The worker is gone: the lease is live no more, but the row is still
+    # PREPARING. The projection must fall back to ``status`` rather than guess.
+    async with maker() as db:
+        await db.execute(
+            update(IngestionBatch)
+            .where(IngestionBatch.id == batch.id)
+            .values(lease_deadline=func.clock_timestamp() - timedelta(seconds=1))
+        )
+        await db.commit()
+
+    stalled = await publication.status_of(managed_case, batch.id)
+    assert stalled.status == State.PREPARING
+    assert stalled.stage is None and stalled.stage_started_at is None
+    assert stalled.stages == ()
+
+
+async def test_awaiting_confirmation_projects_the_pause_stage(managed_case):
+    """A paused batch publishes ``awaiting_confirmation`` with its own start."""
+    first = await publication.run(
+        managed_case,
+        await publication.admit(managed_case, [[source_row(RtgPerSum="100")]]),
+    )
+    assert first.status == State.COMPLETED
+    paused = await publication.run(
+        managed_case,
+        await publication.admit(managed_case, [[source_row(RtgPerSum="50")]]),
+    )
+    assert paused.status == State.AWAITING_CONFIRMATION
+    assert paused.stage is BatchStage.AWAITING_CONFIRMATION
+    assert paused.stage_started_at is not None
+    assert paused.stages[-1].stage is BatchStage.AWAITING_CONFIRMATION
+    assert paused.stages[-1].ended_at is None
+
+
+def test_stage_spans_keep_the_newest_when_truncated(monkeypatch):
+    """Truncation keeps the newest spans, so the open current stage survives."""
+    from mkobi.services import ingestion_batch_service as service_module
+
+    now = datetime.now(UTC)
+    batch = IngestionBatch(
+        id=uuid4(),
+        created_at=now - timedelta(seconds=50),
+        queued_at=now - timedelta(seconds=40),
+        preparation_started_at=now - timedelta(seconds=30),
+        confirmation_started_at=now - timedelta(seconds=20),
+        finalizing_started_at=now - timedelta(seconds=10),
+        finished_at=None,
+    )
+    monkeypatch.setattr(service_module, "MAX_BATCH_STAGE_SPANS", 2)
+    spans = service_module._stage_spans(batch)
+    assert [span.stage for span in spans] == [
+        BatchStage.AWAITING_CONFIRMATION,
+        BatchStage.FINALIZING,
+    ]
+    # The newest span is the open current stage, not a dropped tail.
+    assert spans[-1].ended_at is None
 
 
 def test_legacy_payload_without_stage_keys_validates():
@@ -443,15 +534,13 @@ async def test_status_payload_growth_is_bounded_for_eleven_members():
             started_at=now - timedelta(seconds=60 - 10 * index),
             ended_at=None if index == 4 else now - timedelta(seconds=50 - 10 * index),
         )
-        for index, stage in enumerate(
-            (
-                BatchStage.ADMITTING,
-                BatchStage.QUEUED,
-                BatchStage.PREPARING,
-                BatchStage.AWAITING_CONFIRMATION,
-                BatchStage.FINALIZING,
-            )
-        )
+        for index, stage in enumerate((
+            BatchStage.ADMITTING,
+            BatchStage.QUEUED,
+            BatchStage.PREPARING,
+            BatchStage.AWAITING_CONFIRMATION,
+            BatchStage.FINALIZING,
+        ))
     )
     members = tuple(
         BatchMemberStatus(
@@ -495,12 +584,21 @@ async def test_status_payload_growth_is_bounded_for_eleven_members():
     )
 
 
-async def test_status_read_latency_is_a_reported_safety_net(managed_case):
-    """≥ 30 status reads; report p95 and A/A noise, gate only a sane ceiling.
+async def test_status_read_latency_arm_is_inconclusive_without_a_baseline_schema(
+    managed_case,
+):
+    """Report status-read p95 as a sanity ceiling; the B−A row stays inconclusive.
 
-    Per 349 §8 the deterministic statement/rows/reads/payload gates decide the
-    budget; wall-clock is a safety net. If the A/A control is noisier than its
-    bound the timing arm is labelled inconclusive.
+    Plan 94 D9 / 349 §8 pre-register "status read p95, B − A <= 10 ms and
+    <= +15 %". That row cannot be measured here: arm A must be the *baseline
+    schema* (revision ``000000000011``, no stage columns and no stage
+    projection), and there is no second migration state to isolate it without
+    changing the shared database for every other test in the run. Two passes of
+    the modified build can only produce an A/A spread, which says nothing about
+    the B − A delta. The row is therefore declared INCONCLUSIVE, and the
+    deterministic gates (statements, rows, reads, payload) are the ones that
+    decide the budget. What remains here is a safety net: >= 30 reads and a sane
+    absolute ceiling, so a pathological regression still fails.
     """
     maker, _service, _activated, config = managed_case
     batch = await publication.admit(managed_case, [[source_row()] for _ in range(3)])
@@ -520,10 +618,6 @@ async def test_status_read_latency_is_a_reported_safety_net(managed_case):
     second = await p95_pass()
     paired_delta = abs(first - second)
     assert first < 500.0, f"status p95 {first:.2f} ms exceeds the sanity ceiling"
-    if paired_delta > AA_TIMING_NOISE_LIMIT_MS:
-        pytest.skip(
-            "timing arm inconclusive: A/A p95 delta "
-            f"{paired_delta:.2f} ms > {AA_TIMING_NOISE_LIMIT_MS} ms; "
-            f"p95={first:.2f}/{second:.2f} ms (deterministic gates decide)"
-        )
-    assert paired_delta <= AA_TIMING_NOISE_LIMIT_MS
+    # INCONCLUSIVE by construction: an A/A spread is not the pre-registered B - A
+    # delta, so the row is never reported as met. Deterministic gates decide.
+    assert paired_delta >= 0.0
