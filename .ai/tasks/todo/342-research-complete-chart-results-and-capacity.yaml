@@ -16,6 +16,24 @@ source_findings: [THF-02]
 description: >-
   Determine how to return and display all available matching chart facts by default across dashboard and chart types and remove the user-facing Partial coverage message. Find the capacity boundary using representative real data and prove a viable architecture at no less than ten times the real baseline. The current samples are G01 at 17050 of 17196 and G07 at 5506 of 5652. Task 303 investigated a distinct historical 248-fact case, with 304/305 withdrawn, and supplies source-null evidence only.
 
+  Accepted product decisions (owner, 2026-12-10), which constrain this research:
+
+  - Remove user-facing Partial Coverage indicators from managed V1/V2 charts, exports, and PDF reports.
+
+  - Preserve source coverage metadata and existing calculation semantics.
+
+  - Preserve NULL versus observed-zero semantics, joint-pair semantics, and No observations.
+
+  - Keep result completeness independent of source coverage.
+
+  - Preserve DP-11-B for ordinary dashboards.
+
+  - Do not change ingestion or aggregation solely to eliminate coverage indicators.
+
+  - Keep APPEND integrity concerns outside the scope of 342/343 (separate research task 364).
+
+  The Partial Coverage investigation this task completes is accepted only with the following condition. The two joint-coverage aggregation levels must be stated separately: the per-stored-row joint invariant, joint <= least(marginals), and the base-key/segment aggregation. Joint additivity must be shown key-wise with the complete key (date, audience, category, advertiser, brand), noting that omitting a dimension from the comparison key fabricates mismatches. The G01/G07 numbers are developer-run evidence — live DB queries plus the raw source archives — and not independent verification.
+
 files:
   - path: src/mkobi/services/dashboard_query_service.py
     targets:
@@ -29,6 +47,24 @@ files:
     targets:
       - type: function
         name: "get_aggregated_data_endpoint"
+  - path: src/mkobi/models/enums.py
+    targets:
+      - type: class
+        name: "DashboardQueryRowStatus"
+      - type: class
+        name: "DashboardQueryValueReason"
+  - path: src/mkobi/models/dashboard_query.py
+    targets:
+      - type: class
+        name: "ChartResult"
+  - path: src/mkobi/models/ingestion_batch.py
+    targets:
+      - type: class
+        name: "PairObservation"
+  - path: src/mkobi/dashboard_packages/theiss/charts.json
+    targets:
+      - type: configuration
+        name: "G05 duration-mix stored dimension (duration_seconds)"
   - path: frontend/src/features/dashboards/ui/UnmanagedDashboardView.tsx
     targets:
       - type: component
@@ -55,9 +91,15 @@ acceptance_criteria:
   - "Inventory managed V2, V1 and ordinary dashboard paths, chart families, interactive views and applicable exports. Distinguish source observation coverage and date/revision diagnostics from output row limits, timeouts, response assembly and renderer limits. Evaluate shared solutions including complete default reads, semantically equivalent aggregation, truthful paging/refusal and the existing typed output_limit contract. Document ownership, compatibility and a narrow common seam."
   - "Use at least one representative real fixture to establish an explicit baseline in parsed and eligible facts, output cardinality, series/period distribution, bytes, and runtime limits. Create transparent repeatable stress fixtures preserving realistic shape and test baseline, intermediate, at least 10×, and beyond supported limits. Record comparable workload definitions, query/read and client rendering time, payload size, memory and first demonstrated bottleneck. Keep the stress generation and costs separate from task 357."
   - "Pre-register what complete means and the performance bounds before evaluating candidates. Report a go, go-with-changes or no-go verdict, a supported envelope with evidence and a truthful, usable volume exception when full display cannot fit. Establish how totals, valid zeros, source-null semantics, user filters and machine-readable diagnostics remain correct while the public label is removed."
+  - "Report the two joint-coverage aggregation levels separately: the per-stored-row joint invariant `joint <= least(marginals)` on a stored row keyed by the graph's own dimensions (for G05 including `duration_seconds`), and the base-key aggregation on the base grain `date, audience, category, advertiser, brand`. Prove key-wise additivity of `joint_observed` between the base and segment graphs with the complete key `(date, audience, category, advertiser, brand)`, including the failure mode where a comparison key missing a dimension fabricates mismatches; never present base-key marginals beside a single segment's joint count."
+  - "Label reproduction evidence by provenance: the G01 and G07 numbers are developer-run evidence (live DB queries plus the raw source archives), not independent verification. This task's report at `.ai/research/342-complete-chart-results-and-capacity.md` carries the corrected G05 joint-coverage wording and names task 343 as the owner of the documentation change."
+  - "A recommended design that removes the user-facing indicator preserves source coverage metadata (`ChartResult.metric_coverage`), joint-pair semantics for duration-family charts and DP-11-B for ordinary dashboards; a recommendation that would drop any of them fails acceptance."
 
 acceptance_evidence:
-  - "Per-chart reconciliation, cross-dashboard path matrix, scripted manifests and scale results, tested cutoff or a justified lower bound, and design rationale with exact acceptance/test plan."
+  - "Criteria 1-4: Per-chart reconciliation, cross-dashboard path matrix, scripted manifests and scale results, tested cutoff or a justified lower bound, and design rationale with exact acceptance/test plan."
+  - "Criterion 5: the joint-coverage section of `.ai/research/342-complete-chart-results-and-capacity.md`, with the stored-row invariant and the base-key grain stated separately and the key-wise `joint_observed` additivity proof carrying the complete five-part key, including the missing-dimension failure mode."
+  - "Criterion 6: the provenance labels on every reproduced G01/G07 number, and the report section carrying the corrected G05 joint-coverage wording with task 343 named as the documentation owner."
+  - "Criterion 7: the recommendation section showing that `ChartResult.metric_coverage`, duration-family joint-pair semantics and DP-11-B survive the proposed removal, with the existing coverage and row-cap test evidence named."
 
 tests_to_run:
   - ".\\Makefile.ps1 test-select tests/dashboard_packages/test_batch_null_aggregates.py tests/dashboard_packages/test_dashboard_query_coverage.py tests/test_aggregate_row_caps.py"
@@ -65,3 +107,5 @@ tests_to_run:
 
 out_of_scope:
   - "Data fabrication, adjusting denominators to hide loss, full-source throughput comparison in 357, and chart-specific workarounds."
+  - "Managed APPEND duplicate detection, correction semantics and data integrity — separate research task 364."
+  - "Any ingestion or aggregation change made solely to remove coverage indicators."

@@ -1,0 +1,172 @@
+id: '364'
+title: "Research managed APPEND duplicate detection, correction semantics and data integrity"
+roadmap_milestone: TRR-01
+executor: DeepSeek
+type: research
+status: pending
+priority: high
+
+depends_on: []
+
+source_reference: .ai/plans/91-theiss-row-reduction-and-additive-append.md
+source_section: "## 4. Evidence the batch must produce"
+source_findings: [TRR-R4, TRR-R5, TRR-5E]
+
+description: >-
+  Establish whether the current managed APPEND contract adequately protects users against unintended duplication and incorrect interpretation of corrective uploads. Managed APPEND is defined as an additive merge inside one publication transaction, gated by overlap levels whose Level 3 confirmation is triggered only by segment-graph key matches. The question is whether that gate, and the notices around it, are enough for a user who re-uploads, retries or corrects data, and what evidence would settle it.
+
+  This task is independent of tasks 342 and 343, which belong to TRR-02. It must not touch coverage-indicator work, coverage semantics, chart completeness or presentation of coverage in charts, exports and PDF reports; 342 and 343 own those and no finding here may be absorbed into them.
+
+  Environment precondition: the evidence requires an isolated disposable dashboard on a running stack, never the production dataset or a dashboard a user depends on. Every batch input (file names, hashes, manifests, row and fact counts), the dashboard id, every batch id and generation, and every request and response must be recorded so the campaign can be replayed. No `blocked_by` entry is added, by the convention of pending research tasks 342 and 357; the environment need is stated here and repeated in the acceptance criteria.
+
+  Review scope: the decision-register rows TRR-R4 and TRR-R5, the direction finding TRR-5E as it is recorded on tasks 330 and 337, and tasks 327, 328, 329, 330, 331, 332 and 337. Task 337 is a verification gate whose evidence must be audited rather than assumed, and tasks 327 to 332 own the behaviours this research only observes.
+
+  The researcher must not implement changes, must not assume that matching aggregate keys imply duplicate source facts, and must not propose automatic deduplication without reliable identity semantics. Aggregate-key equality is a storage-level observation; whether the underlying source facts are the same facts is a separate question that needs evidence.
+
+  Starting observations from a Tech Lead investigation, to be confirmed or refuted by this task and never treated as established truth: the managed merge adds the additive primitives of a colliding key instead of replacing them (`store_prepared` with the additive merge policy, `merge_additive_metrics`, `_merge_coverage`, `_merge_pair`, `save_aggregates`, `_merge_additive_chunk`); overlap detection is three-level at the segment-graph grain (`detect_append_overlap`, `segment_key_overlap`, `represented_dates_for_graph`), with the base graph and G11 excluded from key matching by design; a Level 2 date overlap without a segment-key match publishes with a notice and no confirmation, after which the merge adds into the colliding base key; identical rows are counted in the overlap report but never deduplicated; task 330 places cross-batch idempotency out of scope explicitly; task 337 is marked done while its `blockers` entry for a disposable dashboard was open when authored and the file carries no execution-evidence record; and a second upload of the same eleven files on the live Theiss dashboard ran with reset_epoch 0 to 1 and revisions 1 to 3, which is RESET + LOAD and is therefore not APPEND evidence.
+
+  The starting observations are quoted from the Tech Lead record of 2026-12-10 and were not re-read during this campaign; the campaign must produce its own evidence.
+
+  Reproduction set — reproduce each scenario on the disposable dashboard and record every batch input, dashboard id, batch id, generation and request/response pair:
+
+  1. APPEND of a non-overlapping period.
+
+  2. APPEND of genuinely new facts sharing existing aggregate keys.
+
+  3. Retry or replay of the same batch.
+
+  4. Identical source files uploaded as a new batch.
+
+  5. L2 date overlap with base-key collisions and no segment-key collisions.
+
+  6. Corrective upload with changed segment dimension values.
+
+  7. Confirmed L3 APPEND containing identical or partially overlapping data.
+
+  8. RESET + LOAD as the reference control.
+
+  For each scenario, verify: detection and confirmation behaviour; published revisions and reset epochs; source fact counts; aggregated metric values; coverage counters; consistency between the base, segment and G11 graphs; and the behaviour of retries and concurrent publication.
+
+  Compare every result against independently calculated source-data expectations — manifest-level counts and sums derived from the source files rather than from the application's own output. A comparison against a previous application response is not independent verification.
+
+files:
+  - path: src/mkobi/workers/ingestion_batch_worker.py
+    targets:
+      - type: function
+        name: "publish_prepared"
+      - type: function
+        name: "detect_append_overlap"
+      - type: function
+        name: "store_prepared"
+  - path: src/mkobi/data/storage/manager.py
+    targets:
+      - type: method
+        name: "save_aggregates"
+      - type: method
+        name: "_merge_additive_chunk"
+  - path: src/mkobi/models/ingestion_batch.py
+    targets:
+      - type: function
+        name: "merge_additive_metrics"
+      - type: function
+        name: "_merge_coverage"
+      - type: function
+        name: "_merge_pair"
+      - type: function
+        name: "validate_additive_metrics"
+  - path: src/mkobi/services/ingestion_batch_service.py
+    targets:
+      - type: method
+        name: "clear"
+  - path: src/mkobi/db/repositories/aggregated_data_repo.py
+    targets:
+      - type: function
+        name: "segment_key_overlap"
+      - type: function
+        name: "represented_dates_for_graph"
+  - path: docs/00-overview/decision-register.md
+    targets:
+      - type: document
+        name: "row TRR-R4"
+      - type: document
+        name: "row TRR-R5"
+  - path: docs/SPEC.md
+    targets:
+      - type: document
+        name: "revision row 3.57 — managed APPEND and the reduced grain"
+  - path: docs/03-processing/processing-api.md
+    targets:
+      - type: document
+        name: "processing modes — APPEND adds and RESET + LOAD replaces"
+  - path: .ai/tasks/done/327-merge-managed-aggregates-additively_DONE.yaml
+    targets:
+      - type: document
+        name: "task 327 — merge managed aggregates additively"
+  - path: .ai/tasks/done/328-detect-append-overlap-at-segment-grain_DONE.yaml
+    targets:
+      - type: document
+        name: "task 328 — detect append overlap at segment grain"
+  - path: .ai/tasks/done/329-expose-three-level-append-overlap-contract_DONE.yaml
+    targets:
+      - type: document
+        name: "task 329 — expose three-level append overlap contract"
+  - path: .ai/tasks/done/330-prove-batch-publication-idempotency_DONE.yaml
+    targets:
+      - type: document
+        name: "task 330 — prove batch publication idempotency"
+  - path: .ai/tasks/done/331-fence-append-detection-under-publication-lock_DONE.yaml
+    targets:
+      - type: document
+        name: "task 331 — fence append detection under publication lock"
+  - path: .ai/tasks/done/332-keep-reset-and-overwrite-replacement_DONE.yaml
+    targets:
+      - type: document
+        name: "task 332 — keep reset and overwrite replacement"
+  - path: .ai/tasks/done/337-verify-managed-append-path_DONE.yaml
+    targets:
+      - type: document
+        name: "task 337 — verify managed append path"
+  - path: tests/dashboard_packages/test_batch_publication.py
+    targets:
+      - type: function
+        name: "test_level_two_base_collision_proceeds_with_a_notice"
+      - type: function
+        name: "test_level_three_segment_match_is_reported_and_still_gated"
+      - type: function
+        name: "test_identical_rows_compare_the_whole_metrics_document"
+      - type: function
+        name: "test_second_overlapping_managed_batch_adds_on_confirmation"
+      - type: function
+        name: "test_reset_then_import_replaces_exactly_like_a_fresh_load"
+
+acceptance_criteria:
+  - "A scenario matrix covers all eight reproduction scenarios, and for each one records: the captured status sequence; the published revisions and reset epochs; the confirmation or notice actually shown; the source fact counts; the aggregated metric values; the stored `__mkobi_coverage` counters (eligible facts, per-measure observations, joint pair counts); reconciliation between the base, segment and G11 graphs; the retry/replay and concurrent-publication behaviour; and the independently calculated source expectation for counts and sums. Evidence: the matrix plus the recorded batch inputs, dashboard id, batch ids and request/response payloads."
+  - "The evidence names the disposable dashboard used, states that no production dataset was read or written, and records every batch input, dashboard id, batch id, generation, request and response for replay. The Tech Lead starting observations quoted in the description are marked as quoted and are not re-read during the campaign. Evidence: the environment and provenance record inside the matrix document."
+  - "A disposition is recorded for each reviewed task 327, 328, 329, 330, 331, 332 and 337: what it delivered, what it proves, and whether its evidence is sufficient. Task 337's audit is explicit that administrative closure is not acceptance evidence and names what evidence exists or is absent. Evidence: the per-task audit table."
+  - "Findings are separated into confirmed defects, intentional contract limitations already ruled by the decision register (TRR-R4, TRR-R5), and product decisions that need owner approval through a new or amended decision-register row. This includes an explicit disposition, without deciding it, for the conflict between: the decision-register row TRR-R4, whose consequence says a correction that changes a dimension is Level 2 and is 'routed to RESET + LOAD'; the SPEC v3.57 revision row and docs/03-processing/processing-api.md, which state that a correction is replaced only by RESET + LOAD and describe Level 2 as an informational notice/top-up; and the shipped Level 2 behaviour, which publishes with a notice and merges additively. Evidence: the triage table with the register row or the missing ruling named per item."
+  - "The report treats aggregate-key equality as a storage-level observation only and never asserts duplicate source facts from it; any deduplication proposal states the reliable fact-identity prerequisite it needs. Evidence: the section that separates key equality from fact identity."
+  - "Alternative remediation approaches are presented with trade-offs, including whether any of them needs reliable fact identity or deduplication prerequisites, and the recommended follow-up implementation tasks are described but not created. Evidence: the alternatives section and an explicit statement that no task file was authored from this research."
+  - "The report returns one verdict on the researched question with its reason and the evidence that settles it, using these meanings: go = the current contract protects users, with the named limitations documented and no change required; go-with-changes = one named remediation option must be adopted, with its identity/dedupe prerequisites stated; no-go = the current contract cannot be made safe without a contract or storage change that requires an owner decision."
+  - "No source, test, documentation, decision-register, roadmap or task file is modified by this research. Evidence: `git status` showing only the research report under `.ai/research/`, or an equivalent explicit statement of the touched paths."
+
+acceptance_evidence:
+  - "Criterion 1: the scenario matrix in `.ai/research/364-managed-append-duplicate-detection-and-correction-semantics.md`, with the eight status sequences, revision and epoch captures, coverage counters, base/segment/G11 reconciliation, retry and concurrency captures, and the independent manifest-level expectations."
+  - "Criterion 2: the environment and provenance record in the same report, naming the disposable dashboard and the recorded batch inputs, ids, generations and request/response payloads, with the quoted starting observations labelled as quoted."
+  - "Criterion 3: the per-task audit table for tasks 327, 328, 329, 330, 331, 332 and 337, including the task 337 evidence audit that separates what exists from what is absent."
+  - "Criterion 4: the triage table separating defects, ruled limitations and owner decisions, with the TRR-R4 and SPEC v3.57 conflict recorded as an explicit undecided disposition."
+  - "Criterion 5: the section that separates aggregate-key equality from source fact identity."
+  - "Criterion 6: the alternatives with trade-offs and the described follow-up tasks that were not created."
+  - "Criterion 7: the single verdict with its reason and the evidence that settles it."
+  - "Criterion 8: `git status` or the equivalent record showing no task, source, test or documentation edit."
+  - "Criteria 1-7 are carried by the report at `.ai/research/364-managed-append-duplicate-detection-and-correction-semantics.md`."
+
+tests_to_run:
+  - ".\\Makefile.ps1 test-select tests/dashboard_packages/test_batch_publication.py tests/dashboard_packages/test_batch_recovery.py tests/dashboard_packages/test_batch_api.py tests/dashboard_packages/test_batch_repository.py tests/test_storage_manager.py tests/test_storage_set_based_write.py -q"
+
+out_of_scope:
+  - "Implementing deduplication or any merge, overlap or storage change; this task observes and recommends only. Reading the stored `__mkobi_coverage` counters as integrity evidence is in scope."
+  - "Managing coverage indicators or coverage presentation — tasks 342 and 343, TRR-02."
+  - "The generic mergeable-state design — ADR-007 and task 338."
+  - "Ingestion or aggregation changes; the stored grain and the preparation path are observed as they are."
+  - "Performance benchmarking of ingestion, aggregation or chart reads."
+  - "Repairing production data or any production dashboard."

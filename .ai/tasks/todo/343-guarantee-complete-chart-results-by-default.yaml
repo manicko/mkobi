@@ -17,6 +17,8 @@ source_findings: [THF-02]
 description: >-
   Implement the shared architecture selected by task 342. Across all dashboard and chart types, display the result of every available matching fact by default and remove the user-facing Partial coverage label. The product requirement still holds when a reproduced metric gap is due to genuine source blanks. Use a justified measured volume exception with a truthful outcome and correct totals. Preserve available machine-readable source and completeness diagnostics.
 
+  Owner-approved product decisions of 2026-12-10 constrain this task: they are listed in its acceptance criteria and out-of-scope list and take precedence over any reading of this description that would keep a user-facing Partial coverage indicator or change calculation semantics.
+
 files:
   - path: src/mkobi/services/dashboard_query_service.py
     targets:
@@ -30,6 +32,12 @@ files:
     targets:
       - type: function
         name: "get_aggregated_data_endpoint"
+  - path: src/mkobi/models/dashboard_query.py
+    targets:
+      - type: class
+        name: "MeasureCoverageValue"
+      - type: class
+        name: "ChartResult"
   - path: frontend/src/features/dashboards/ui/UnmanagedDashboardView.tsx
     targets:
       - type: component
@@ -50,6 +58,18 @@ files:
     targets:
       - type: module
         name: "exported coverage notes and snapshot take decisions"
+      - type: class
+        name: "ManagedExportSnapshotV1"
+      - type: class
+        name: "ManagedExportChartCoverage"
+  - path: frontend/src/features/dashboards/model/managedDashboardPdfPlan.ts
+    targets:
+      - type: function
+        name: "managedPdfSnapshotContext"
+  - path: docs/00-overview/decision-register.md
+    targets:
+      - type: document
+        name: "DP-11-B and the completeness ruling row"
   - path: docs/02-dashboards/dashboards-managed-query-api.md
     targets:
       - type: document
@@ -63,9 +83,19 @@ acceptance_criteria:
   - "Managed V2, V1 and ordinary chart paths where applicable use an explicit common completeness rule. Match a source-derived oracle for representative dashboard and chart families, including G01 and G07. Preserve valid zeros, truthful absent measurements, exact authorized filters and each chart's intended grouping. Default series/presentation rules may preserve equivalent displayed aggregates only if totals and contributor accounting stay complete."
   - "The dashboard UI and applicable visible export notes omit the generic Partial coverage label. System-imposed omissions have an explicit bounded outcome using the existing typed limit/refusal semantics where suitable. At and beyond the supported limit, verify the chosen paging, aggregation or refusal behavior and the stated impact on totals and usability. Preserve compatible diagnostics and defined API error behavior."
   - "Run the reproducible representative real and at-least-10× stress scenarios against the chosen workload, with truthful results and measured query/render performance inside the pre-registered envelope. Verify a known measured boundary on both sides, and document the global rule, benchmark shape, compatibility, measured limit and behavior in the dashboard API and frontend guidance."
+  - "Managed V1 and V2 charts, PNG/PDF exports and the PDF context line produced by `managedPdfSnapshotContext` omit the user-facing Partial coverage indicator, while the raw source `metric_coverage` stays available in `ChartResult.metric_coverage` (API) and in `ManagedExportSnapshotV1.results` (client export snapshot). The embedded artifact metadata `metadata.charts` keeps each chart's `state` and sets `note` to null, with no snapshot-schema addition."
+  - "No calculation semantics change: NULL versus observed-zero, joint-pair semantics for duration-family charts (where measures[m].observed states the joint pair count) and the No observations state are preserved; document the G05 meaning of `observed` in docs/02-dashboards/dashboards-managed-query-api.md and the MeasureCoverageValue docstring."
+  - "Result completeness is decoupled from source coverage: the default read returns every available matching fact independently of source nulls, and any presentation or volume exception uses the existing typed limit/refusal semantics."
+  - "DP-11-B stays in force for ordinary dashboards: the per-graph row cap with the untruncated total and the 'showing N of M' statement is unchanged."
+  - "No ingestion or aggregation change is made solely to eliminate coverage indicators."
 
 acceptance_evidence:
-  - "Pinned source/API/figure/export examples, exact completeness and no-silent-loss test output, measured baseline/10×/over-limit matrix, and public contract diff. Reference the maintainer's global completeness ruling in docs/00-overview/decision-register.md before acceptance."
+  - "Criteria 1-3: Pinned source/API/figure/export examples, exact completeness and no-silent-loss test output, measured baseline/10×/over-limit matrix, and public contract diff. Reference the maintainer's global completeness ruling in docs/00-overview/decision-register.md before acceptance."
+  - "Criterion 4: the pinned chart-card and export-snapshot surfaces — `ManagedChartCard` output for a partial chart, the `ManagedExportSnapshotV1.results` payload, and the `managedPdfSnapshotContext` context line from the `managedDashboardPdfPlan.test.ts` run — showing the indicator absent, `metric_coverage` present, and `metadata.charts` carrying `state` with `note` null."
+  - "Criterion 5: the preserved-semantics evidence — a NULL versus observed-zero case, a duration-family joint-pair case with its `measures[m].observed` count, and a No observations case — plus the documentation diff in docs/02-dashboards/dashboards-managed-query-api.md and the `MeasureCoverageValue` docstring stating the G05 meaning of `observed`."
+  - "Criterion 6: the completeness evidence — the default read returning every matching fact independently of source nulls, and the typed limit or refusal outcome when a presentation or volume exception applies."
+  - "Criterion 7: the DP-11-B evidence — the per-graph row-cap test showing the untruncated total and the 'showing N of M' statement unchanged."
+  - "Criterion 8: `git diff --stat` over `src/mkobi` showing no ingestion or aggregation change made solely to eliminate coverage indicators."
 
 tests_to_run:
   - ".\\Makefile.ps1 test-select tests/dashboard_packages/test_batch_null_aggregates.py tests/dashboard_packages/test_dashboard_query_coverage.py tests/test_aggregate_row_caps.py"
@@ -75,3 +105,5 @@ tests_to_run:
 
 out_of_scope:
   - "No measure imputation, unexplained result truncation, chart-specific workaround, or separate old/new ingestion speed benchmark."
+  - "Managed APPEND duplicate/correction integrity — separate research task 364."
+  - "Ingestion or aggregation changes made only to remove coverage indicators."
