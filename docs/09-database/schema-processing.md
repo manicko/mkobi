@@ -155,12 +155,15 @@ aggregate row. Two nullable columns carry it:
 
 | Column | Type | Meaning |
 | --- | --- | --- |
-| `overlap_report` | nullable `JSONB` | The persisted typed overlap report — the three-level classification, per-graph counts, the alternative and the digest. Written after preparation and before publication on both the `AWAITING_CONFIRMATION` pause and the proceed path, so a status reload can show the notice again after completion. |
-| `confirmed_report_digest` | nullable string | The digest of the report the operator confirmed. `load` compare-and-sets `(generation, warning_revision, report_digest)` against it. |
+| `overlap_report` | nullable `JSONB` | The persisted typed overlap report — the three-level classification, per-graph counts, `excluded_chart_ids` and the digest. Written after preparation and before publication on both the `AWAITING_CONFIRMATION` pause and the proceed path, so a status reload can show the Level 2 notice or the Level 3 warning again after completion. |
+| `confirmed_report_digest` | nullable string | The digest of the report the operator confirmed, echoed by `BatchLoadRequest.report_digest`. `confirm_load` compare-and-sets `(status, generation, warning_revision, digest)` and verifies the digest against the **persisted** report, so a stale tuple is refused with `400 INVALID_TRANSITION` and `details.current_report`. The digest covers the decision-relevant report content only — level, dates, excluded charts, confirmation requirement and the aggregate `incoming`/`matching` totals — and excludes the `identical` diagnostic, so a re-preparation cannot invalidate a confirmation. |
 
 Both columns are derived from the batch's own prepared and published state and are
 backfilled by nothing, so a historical batch reads as "no overlap decision". The
-DDL, the forward-only revisions and the downgrade behaviour are owned by
+confirmation binding — prepared batch plus the report the operator saw, re-evaluated
+when the published revision changes — is the canonical rule in
+[Processing API → Processing Modes](../03-processing/processing-api.md#the-append-overlap-contract-product-wide-standard).
+The DDL, the forward-only revisions and the downgrade behaviour are owned by
 [Migration Index Policy → Forward-only nullable APPEND overlap columns](./migration-index-policy.md#11-forward-only-nullable-append-overlap-columns-000000000010-000000000011);
 the operator surface is
 [Upload UI → Overlap warning and Load](../07-frontend/upload-ui.md#overlap-warning-and-load-three-levels).

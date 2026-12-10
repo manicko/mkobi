@@ -265,15 +265,21 @@ dependency callables in `src/mkobi/api/deps.py` is:
 
 > **Load is the Level 3 confirmation; no endpoint was added.** `GET
 > …/ingestion-batches/{batch_id}` returns a typed `BatchStatus.overlap` (level
-> `none` / `date_overlap` / `key_overlap`, the per-graph counts and a `digest`). When
-> the level is `key_overlap` (a segment-graph key match), the batch stops in
+> `none` / `date_overlap` / `key_overlap`, the per-graph counts and a `digest`). A
+> `date_overlap` shares stored dates but no matching key and publishes with an
+> informational notice and no confirmation. When the level is `key_overlap` (at least
+> one aggregated key matches at the most detailed suitable level — the segment graphs
+> G05–G10; the base graph and G11 serve the date step), the batch stops in
 > `AWAITING_CONFIRMATION`; `POST …/{batch_id}/load` is the confirmation and its body
 > carries `report_digest` beside `generation` and `warning_revision`. A missing or
 > stale digest is a problem+json `400` `INVALID_TRANSITION` carrying
 > `details.current_report`. The API name stays Load; the UI labels the Level 3 action
-> **Append anyway**. `POST …/{batch_id}/cancel` remains the server-side terminal
-> cancel; a client-local Cancel on the warning sends no request and leaves the batch
-> loadable. The three-level contract added no operation.
+> **Append anyway**. The level is decided by keys, never by metric values. `POST
+> …/{batch_id}/cancel` is the server-side terminal cancel, and the warning's Cancel
+> action sends the same request; the three-level contract added no operation. The rule
+> is product-wide (`TRR-R8`); the segment grain named here is this package's instance of
+> it — see
+> [Processing API → Processing Modes](../03-processing/processing-api.md#the-append-overlap-contract-product-wide-standard).
 
 > **Member blank-cell diagnostics.** Member preparation persists
 > `{counts, blank_numeric_cells}` into the member `counts` JSONB. The `BatchStatus`

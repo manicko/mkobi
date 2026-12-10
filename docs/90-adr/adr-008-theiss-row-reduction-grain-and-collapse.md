@@ -136,6 +136,21 @@ counts are exact.
   [ADR-007](./adr-007-mergeable-generic-aggregate-states.md) is ruled and
   implemented, because generic rows store finished non-additive values.
 
+> **Amended 2026-12-10 (maintainer ruling).** The contract bullets above remain the
+> record as written. The shipped rule has three overlap levels: Level 1 (dates do not
+> overlap) runs the normal APPEND; Level 2 (dates overlap, no matching key) runs it
+> with an informational notice and no confirmation; Level 3 (at least one aggregated
+> key matches) warns of possible double counting with exactly **Append anyway** or
+> **Cancel**. The level is decided by keys checked at the most detailed appropriate
+> aggregate grain the dashboard declares — for this package the segment graphs
+> (G05–G10), whose key includes the segment dimension; the base graph and G11 are
+> coarser and serve the date step — never by metric values, which are diagnostics
+> only. No correction or rewrite is classified and no `RESET` transition is routed
+> from the upload contract; `Reset data` remains a separate operation. The rule is a
+> product-wide standard under `TRR-R8`, which supersedes `TRR-R4`; this package's
+> segment grain is its current instance, not a product constant. The grain drop and
+> collapse above are unchanged.
+
 ## Rejected alternatives
 
 1. **Time-grain coarsening (day → ISO week, week × month, month).** Non-exact and
@@ -175,11 +190,13 @@ the only `SCATTER`; the write contract is pinned by
 ## Related
 
 - [Decision Register](../00-overview/decision-register.md) — `TRR-R1` (dimension
-  drop), `TRR-R2` (collapse), `TRR-R3` (reset instead of migration)
+  drop), `TRR-R2` (collapse), `TRR-R3` (reset instead of migration), `TRR-R8` (the
+  product-wide APPEND overlap standard, successor to `TRR-R4`)
 - [ADR-006: Graph Identity and Shared Host Graphs](./adr-006-graph-identity-and-shared-host-graphs.md)
 - [ADR-007: Mergeable Aggregate States for Generic Dashboard Metrics](./adr-007-mergeable-generic-aggregate-states.md)
 - [Processing API](../03-processing/processing-api.md) — processing modes, the
-  three overlap levels and the reset-and-re-import path
+  three-level overlap rule and the reset-and-re-import path for an incompatible
+  data definition
 - [Schema Processing](../09-database/schema-processing.md) — the stored grain and
   the coverage object
 - [Enums](../09-database/enums.md) — `OverlapLevel`, `AggregateMergePolicy`

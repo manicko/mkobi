@@ -263,27 +263,43 @@ status that carries it; a later read never rebases it.
 
 The server's typed `BatchStatus.overlap` report is authoritative. The dialog does
 not infer an overlap from the incoming dates or the client's own inventory, and the
-client inventory **no longer suppresses Load**: a Level 3 report requires a decision
-even when the client sent every reported date.
+client inventory **no longer suppresses Load**: a `key_overlap` report requires a
+decision even when the client sent every reported date.
 
-- **Level 1 — `none`.** The batch publishes silently; no notice and no decision.
-- **Level 2 — `date_overlap`, no segment-graph key match.** The status carries an
-  informational top-up notice; the batch proceeds **without** a confirmation.
-- **Level 3 — `key_overlap`, a segment-graph key match.** The status stops in
+- **Level 1 — `none`.** Dates do not overlap; the batch publishes silently, with no
+  notice and no decision.
+- **Level 2 — `date_overlap`, no matching key.** The batch shares stored dates but no
+  aggregated key at the dashboard's overlap grain. The status carries an informational
+  notice that those dates are added to rather than replaced; the batch proceeds
+  **without** a confirmation.
+- **Level 3 — `key_overlap`, at least one aggregated key matches.** The status stops in
   `AWAITING_CONFIRMATION` with the per-graph counts (aggregate rows, not source
-  facts) and a `digest`. The warning offers **Append anyway** — which calls the
-  existing `/load` with `{generation, warning_revision, report_digest}` — and a
-  local **Cancel** that dismisses the warning **without issuing a request**, leaving
-  the batch `AWAITING_CONFIRMATION` and loadable. Load sends the digest the status
-  carried; a missing or stale digest is refused with a problem+json `400`
-  (`INVALID_TRANSITION`) carrying `details.current_report`, after which the dialog
-  re-reads the status and shows the refreshed report.
+  facts) and a `digest`. The warning states a possible double count because at
+  least one aggregated key matches, whatever the metric values are — equal values do
+  not make the upload a duplicate. Two controls are offered:
+  - **Append anyway** calls `POST …/ingestion-batches/{batch_id}/load` with the observed
+    `{generation, warning_revision, report_digest}` (`loadObservedWarning`), which adds
+    the whole batch. A missing or stale tuple is refused with a problem+json `400`
+    (`INVALID_TRANSITION`) carrying `details.current_report`, after which the dialog
+    re-reads the status and shows the refreshed report.
+  - **Cancel** calls the server cancel,
+    `POST …/ingestion-batches/{batch_id}/cancel`, which writes no aggregate row and
+    moves the batch to terminal `cancelled`. The published data, `published_revision`
+    and `reset_epoch` are unchanged.
 
-Level 3 is triggered **only** by a segment-graph (G05–G10) key match, never by the
-base or G11 key, which serve the date step; a match is a risk signal, not proof of
-duplication. For replacement rather than addition the dialog states **“Reset + Load
-for a replacement”** — Reset data, then a fresh import — and keeps Reset a
-replacement, never an append.
+The check runs at the **most detailed appropriate aggregate grain the dashboard
+declares** — for the current Theiss package the segment graphs (G05–G10), whose key
+includes the segment dimension; the base graph and G11 are coarser and serve the date
+step. The level is decided by keys, never by metric values: exact numeric equality may
+serve only as a diagnostic, and `identical` counts stay in the report. A match is a
+risk signal, not proof of duplication. The confirmation binds to the prepared batch and
+the overlap report the operator saw, and the report digest covers only decision-relevant
+content, so a drifting diagnostic count cannot re-prompt. If the published revision
+changes before the write, the intersections are re-checked and the warning is shown
+again only when a key still matches. The canonical contract is
+[Processing API → Processing Modes](../03-processing/processing-api.md#the-append-overlap-contract-product-wide-standard).
+The upload contract has no correction or rewrite step and does not route a user to
+Reset; `Reset data` is a separate operation.
 
 | Module | Role |
 | --- | --- |

@@ -45,23 +45,32 @@ and the [managed package-query API](../02-dashboards/dashboards-managed-query-ap
 **Accepts when** all of the following hold:
 
 - The retained-grain specification, the decision register and every contract, operator, schema,
-  index, data-flow, frontend and reference document state APPEND adds and RESET + LOAD replaces,
-  with three overlap levels and no channel-completeness rule.
+  index, data-flow, frontend and reference document state **one upload operation, APPEND** with
+  three overlap levels: Level 2 — dates overlap, no matching key — publishes with an
+  informational notice and no confirmation; Level 3 — at least one aggregated key matches at the
+  segment-graph level — warns of possible double counting with exactly **Append anyway** or
+  **Cancel**. The level is decided by keys, metric values are diagnostics only, and no correction
+  or rewrite is classified or routed; `Reset data` is a separate operation. (Amended by
+  maintainer ruling, 2026-12-10.)
 - The shipped Theiss definition stores no `source_channel` and publishes one base graph for G01-G04
   after its apply, with no additional re-upload for the collapse and every chart returning the same
   values as before at the documented tolerance.
 - Managed APPEND merges additively with per-component proof; legacy and generic APPEND still replace
   and a test pins the asymmetry.
-- Overlap detection is set-based at the segment-graph grain, its plan is recorded, and its wall-clock
-  meets the pre-registered bound or the batch reports that it does not.
-- Level 3 stops in `AWAITING_CONFIRMATION`, requires the digest, and re-confirms when the revision
-  moved; a stale digest returns the refreshed report as `problem+json`; Level 2 auto-proceed exists
-  only after the merge.
+- Overlap detection is set-based on the segment-graph key — the most detailed suitable aggregation
+  level; the base graph and G11 are coarser and serve the date step — its plan is recorded, and its
+  wall-clock meets the pre-registered bound or the batch reports that it does not.
+- Level 3 (`key_overlap`, at least one aggregated key matches) stops in `AWAITING_CONFIRMATION`,
+  requires the digest echo, and re-confirms when the revision moved and a key still matches
+  (the product-wide refinement recorded in `TRR-R8`); a stale digest returns the
+  refreshed report as `problem+json`; Level 2 (`date_overlap`) publishes with an informational
+  notice and needs no confirmation.
 - Idempotency, atomicity, freshness and reset/overwrite are proved by tests, not asserted in prose.
 - `test-all`, `check`, `migration-check`, `config-check --offline`, `api-inventory -Check` and the
   frontend build are clean at the pinned revision.
-- The APPEND path is verified end to end: every level loads, duplication never permanently blocks,
-  `Append anyway` completes an additive load, and the appended totals equal a single full load.
+- The APPEND path is verified end to end: every level publishes, a Level 3 match never permanently
+  blocks, `Append anyway` completes an additive load, `Cancel` writes no row, and the appended
+  totals equal a single full load.
 
 ### Plan
 
@@ -82,7 +91,8 @@ The repository gates were clean at the delivery revision:
 - `npm --prefix frontend run check` and `npm --prefix frontend run build`.
 
 Live environment evidence - the reset and re-import of the development dashboard, the reduced graph
-set with its chart parity, and the end-to-end APPEND walk across the three overlap levels - is
+set with its chart parity, and the end-to-end APPEND walk across Levels 1-3 (no overlap, date
+overlap, key match) - is
 retained with the batch under `.ai/tmp/theiss-row-reduction/` and is deleted with it. This page
 therefore names the shape of that evidence and defers the artefact register to
 [Plan 91 §4](../../.ai/plans/91-theiss-row-reduction-and-additive-append.md#4-evidence-the-batch-must-produce)

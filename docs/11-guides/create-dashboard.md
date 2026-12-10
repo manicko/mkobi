@@ -304,6 +304,39 @@ stored as a sum.
 **An unknown `settings` key is a `422`.** The settings model forbids extras, so a
 misspelled setting is named in the error rather than silently dropped.
 
+### Plan the overlap grain
+
+An APPEND compares the incoming aggregate keys with the keys already published in the
+same dashboard, so a dashboard needs its key decisions recorded before its first
+upload. The operational rule is stated once in
+[Processing API → Processing Modes](../03-processing/processing-api.md#the-append-overlap-contract-product-wide-standard);
+this checklist is what a new dashboard or package must answer.
+
+- [ ] **Authoritative overlap grain.** Name the most detailed aggregate grain the
+  dashboard declares — the one whose key still resolves to a single stored row. Keys
+  are compared only at that grain; coarser charts are outside key matching and serve
+  the date step. Theiss, the current package, uses the six segment charts G05–G10; the
+  base graph shared by G01–G04 and the G11 scatter are coarser.
+- [ ] **Canonical key dimensions.** Name the dimensions that make two rows the same
+  aggregate. In the current model a key is `(graph_id, dims)` inside one dashboard, so
+  every dimension that differentiates a fact — a segment field such as `channel` — must
+  be part of `dims`, and every value is compared in the canonical form the storage
+  layer writes.
+- [ ] **Mergeable metric components.** Name which measures are additive from stored
+  components (sums with their per-measure observation counts, joint pair counts and
+  jointly observed sums) and which are derived at read time (shares, `Av`, AWW, summary
+  means). A metric that cannot be recomputed from stored components cannot be merged,
+  and its APPEND still replaces the finished value until the generic component state
+  ships — see [ADR-007](../90-adr/adr-007-mergeable-generic-aggregate-states.md).
+- [ ] **Confirmation rule.** A single matching key at that grain is enough to require
+  confirmation, whatever the metric values are. Metric values are a diagnostic, never
+  the test.
+
+The product standard applies to every dashboard, managed or ordinary. The shipped
+capability is narrower: only the managed write contract merges additively and reports
+the overlap levels today; an ordinary dashboard's `append` and the legacy upload still
+replace an existing key's finished value and run no overlap detection.
+
 **Important:** The upload pipeline automatically fetches the dashboard's processing config and passes it to the background worker. No manual wiring is needed.
 
 **Character Support:** All text fields support both Cyrillic and Latin characters through UTF-8 encoding. Russian and English content can be displayed side-by-side in dashboard data, chart labels, and filter values.
@@ -330,6 +363,11 @@ the equivalent endpoint below.
 | **Query param** | `mode` — `overwrite` (default) or `append` |
 | **Body** | `multipart/form-data` with file field |
 
+> A managed (package-bound) dashboard uploads through the ingestion-batch operations —
+> `POST /api/v1/dashboards/{dashboard_id}/ingestion-batches` plus its member, finalize
+> and Load calls — not through this legacy route. Only the managed batch merges
+> additively and runs overlap detection.
+
 **File constraints:**
 
 - Allowed extensions: `.csv`, `.csv.gz`
@@ -346,13 +384,30 @@ recovery are in [Import capacity and container resources](docker-capacity.md).
 **Upload modes:**
 
 - **overwrite** — Clears all existing aggregated data for the dashboard, then stores new aggregates
-- **append** — Keeps existing aggregated data and adds: a managed batch merges the incoming additive primitives into an existing key and inserts a new key; legacy/generic APPEND still replaces by key. **RESET + LOAD** (Reset data, then a fresh import) is the replacement path.
+- **append** — Keeps existing aggregated data and adds: a managed batch merges the incoming additive components into an existing key and inserts a new key; legacy/generic APPEND still replaces by key. A key match at the dashboard's overlap grain raises the possible-double-counting warning before publication; a date-only overlap gets an informational notice and no confirmation.
 
-An overlapping managed load can stop before publishing. When the batch shares a
-stored segment-graph key (Level 3) it waits for an explicit **Append anyway**;
-when it shares dates alone (Level 2) it publishes with only an informational
-notice. RESET + LOAD remains the replacement path — see
+An overlapping managed load reports one of three levels; the full contract is
+[Processing API → Processing Modes](../03-processing/processing-api.md#the-append-overlap-contract-product-wide-standard).
+What the operator sees:
+
+- **Level 1 — dates do not overlap.** Nothing is shown; the batch publishes normally.
+- **Level 2 — dates overlap, no matching key.** An informational notice says the
+  incoming values are added to the existing dates rather than replacing them. There is
+  no decision to make and the batch proceeds.
+- **Level 3 — at least one aggregate key matches.** A warning states the possible double
+  count and names the two actions: **Append anyway** adds the entire batch, **Cancel**
+  leaves the published data unchanged. The warning appears whatever the metric values
+  are — equal values do not make the upload a duplicate.
+
+The level is decided by keys at the dashboard's authoritative overlap grain (the
+Theiss package uses G05–G10; the base graph and G11 serve the date step), never by
+metric values. The upload contract has no correction or rewrite route; `Reset data` is
+a separate operation — see
 [Upload UI → Overlap warning and Load](../07-frontend/upload-ui.md#overlap-warning-and-load-three-levels).
+
+> The legacy `POST /api/v1/upload/{dashboard_id}?mode=append` route runs no overlap
+> detection and reports no level; its `append` still replaces an existing key's
+> finished value. The three levels above apply to the managed ingestion batch.
 
 **Processing pipeline:**
 
@@ -457,7 +512,7 @@ Dashboard management continues after initial setup. Common ongoing tasks include
 
 **Re-uploading data:**
 
-Upload new data files at any time. Use `overwrite` to replace existing data or `append` to add to it (a managed batch merges the incoming additive primitives; legacy append replaces by key). To replace a correction rather than add to it, use **RESET + LOAD** — Reset data, then a fresh import. The `dashboard_filter_values` table is also rebuilt on each upload, and the client's cached option lists are invalidated with it.
+Upload new data files at any time. Use `overwrite` to replace existing data or `append` to add to it (a managed batch merges the incoming additive components; legacy append replaces by key). An append always adds; if the upload's keys match published rows at the dashboard's overlap grain, it warns before publication and offers **Append anyway** or **Cancel**, while a date-only overlap publishes with an informational notice. The `dashboard_filter_values` table is also rebuilt on each upload, and the client's cached option lists are invalidated with it.
 
 **Modifying processing config:**
 

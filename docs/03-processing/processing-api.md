@@ -164,17 +164,13 @@ Upload → Parse (Polars) → Transform (processing_config) → Aggregate → Sa
 - **`APPEND`**: the new aggregates are **upserted** onto the existing rows (every prior
   row is kept) rather than rebuilding from the file, so the result accumulates across
   appends. For a **managed package batch**, `APPEND` **adds**: a key that already
-  exists merges the incoming additive primitives — the four measure sums and their
-  per-measure observation counts, the pair joint counts and jointly observed sums,
-  `eligible_facts`, and the `__mkobi_coverage` object — while a new key inserts.
-  Shares, `Av`, AWW and the summary means are read-time derivations and are never
-  stored or merged. The **legacy/generic upload** `APPEND` is unchanged: it still
-  replaces an existing key's finished metric value, because those metrics have no
-  stored additive components (the generic mergeable state is ADR-007's, task 321).
-  Because addition is the contract, a **partial batch is valid** and there is no
-  channel-completeness rule. A **correction** is replaced only by **RESET + LOAD**
-  (Reset data, then a fresh import), never by appending again — see
-  [Clear incompatible dashboard data before uploading](#clear-incompatible-dashboard-data-before-uploading).
+  exists merges the incoming additive components, while a new key inserts; a **partial
+  batch is valid** and there is no channel-completeness rule. The **legacy/generic
+  upload** `APPEND` is unchanged: it still replaces an existing key's finished metric
+  value, because those metrics have no stored additive components (the generic
+  mergeable state is ADR-007's, task 321). The three overlap outcomes, the grain and
+  key selection and the confirmation rule are stated once under
+  [Processing Modes](#processing-modes); this stage only writes the prepared batch.
   Before writing, it enforces a **stored measure-key contract**: for each
   affected chart the expected keys — one `models/measure_keys.py::build_measure_key`
   result per declared metric, the same `f"{metric}_{agg}"` builder the aggregation
@@ -246,8 +242,9 @@ There is **no backfill, data-migration revision or republish** for this path: th
 single source of truth, and a re-import reproduces exactly what a fresh load would. The import needs
 its aggregate-row ceiling widened (`MANAGED_BATCH__MAX_AGGREGATE_ROWS`; the default stays
 `250000`, and each operator records the value actually used). Do not confuse Reset + re-import with
-the load-confirmation action: **RESET + LOAD** here means Reset data, then a fresh import, and it is
-the only replacement path after a correction.
+the Level 3 confirmation: here it is the recovery from an incompatible data definition — Reset data,
+then a fresh import — not a step of the upload contract. Appending never replaces; it adds.
+`Reset data` remains its own operation.
 
 ### Aggregation Architecture
 
@@ -338,19 +335,157 @@ The upload pipeline automatically fetches the dashboard's `processing_config` fr
 | Mode | Enum Value | Description |
 | ---- | ----------- | ----------- |
 | Overwrite | `UploadMode.OVERWRITE` | Replaces all existing aggregated data for the dashboard |
-| Append | `UploadMode.APPEND` | Adds to existing aggregated data |
+| Append | `UploadMode.APPEND` | Adds the incoming data to the dashboard's existing aggregates |
 
-A managed APPEND batch also reports a three-level overlap classification in
-`BatchStatus.overlap` (`OverlapLevel`, see
-[Enums](../09-database/enums.md)): `none` publishes silently;
-`date_overlap` shares only stored dates and publishes with an informational
-notice; `key_overlap` shares a stored segment-graph key and stops in
-`AWAITING_CONFIRMATION` until the operator chooses **Append anyway**. The
-confirmation is bound to the digest of the report the operator saw, so a changed
-report re-confirms and a stale digest is refused instead of publishing — no level
-is a permanent block. The merge rules themselves are stated under
-[Stage Details](#stage-details); the decision surface is
+#### The APPEND overlap contract (product-wide standard)
+
+This subsection is the **canonical operational rule** for APPEND overlap detection.
+Other documents summarise it and link here; none restates it in full. It applies to
+every dashboard — present and future, managed package or ordinary — with the shipped
+capability limits stated at the end of this subsection.
+
+**APPEND adds incoming data.** A new aggregate key is inserted. A key that already
+exists merges the underlying aggregate **components**, and a derived metric is
+recomputed from those components rather than summed as a finished value. In the
+managed write contract the merged components are the four measure sums with their
+per-measure observation counts, the pair joint counts and jointly observed sums,
+`eligible_facts` and the `__mkobi_coverage` object
+(`models/ingestion_batch.py::merge_additive_metrics`); shares, `Av`, AWW and the
+summary means are read-time derivations and are never stored or merged. A **partial
+batch is valid**: channel completeness is not a prerequisite, and no upload is
+classified as a correction.
+
+**Scope and identity.** Incoming keys are compared with the keys already published in
+the **same dashboard** — never across dashboards — reusing that dashboard's canonical
+aggregate identity. The stored identity in the current model is
+`(dashboard_id, graph_id, dims)`, enforced by `uq_aggregated_data_dashboard_graph_dims`,
+so within one dashboard a key is `(graph_id, dims)`. `dims` is compared in the storage
+canonical form (`StorageManager._canonicalize_dims`, via
+`utils/dimension_identity.py::render_dimension_scalar`), so an incoming numeric segment
+matches the identity it will actually be written as.
+
+**Grain and key selection.** The comparison runs at the **most detailed aggregate grain
+the dashboard declares**. The grain is a property of the dashboard definition, not a
+product-wide constant:
+
+| Question | Rule |
+| --- | --- |
+| Which grain decides a match? | The most detailed aggregate grain that dashboard declares — the one whose key still resolves to a single stored row. |
+| Which dimensions define a match? | That grain's canonical key dimensions: in the current model `graph_id` plus every key in `dims`. |
+| Which charts are compared? | The charts storing rows at that grain. Charts resolved to a coarser grain are outside key matching and serve the date step only. |
+
+Theiss is the current package-specific example: G05–G10 each add one segment dimension
+(`duration_seconds`, `ad_type`, `distribution`, `prime_status`, `position`, `channel`)
+to the base grain, so they are the probe — their `PackageChartDefinition.segment_field`
+is set; the base graph shared by G01–G04 and the G11 scatter are coarser and are
+reported in `excluded_chart_ids`. The date step is asked of the chart whose dimensions
+equal `PackageProcessingDefinition.base_grain`
+(`workers/ingestion_batch_worker.py::detect_append_overlap`). Two definition
+requirements follow, because the probe resolves its charts from the definition: a
+definition must contain a chart whose dimensions equal `base_grain` for the date step
+(the lookup is a bare `next(...)`, so a definition without one raises `StopIteration`
+and fails the run), and a chart with `segment_field` set for the key step — a
+definition with no segment chart runs the date step only and can never report Level 3.
+A future dashboard or package selects its own overlap grain when it is defined — see
+[Create Dashboard → Plan the overlap grain](../11-guides/create-dashboard.md#plan-the-overlap-grain).
+
+**Metric values play no part in key matching.** The level is decided by keys alone.
+`GraphOverlap.identical` counts incoming rows whose whole `metrics` document equals the
+stored one; it stays in the report as a diagnostic, never proves duplication and never
+gates publication. Equal and unequal values produce the same level for the same keys.
+
+**The three outcomes.**
+
+| Level | Condition | Required behaviour |
+| --- | --- | --- |
+| 1 — `none` | No date overlap | Publish normally, with no notice and no decision. |
+| 2 — `date_overlap` | Dates overlap and aggregate keys are distinct | Publish additively and show an informational notice. No confirmation. |
+| 3 — `key_overlap` | At least one aggregate key matches | Warn before publication. Offer **Append anyway**, which adds the entire batch, and **Cancel**, which leaves published data unchanged. |
+
+A match signals **possible double counting**; it does not prove the source records are
+duplicates. The persisted report also carries the incoming and overlapping dates,
+per-graph counts (`incoming`, `matching`, `new`, `identical`), `excluded_chart_ids` and
+a `digest`. It is published as `BatchStatus.overlap`
+(`OverlapLevel`, see [Enums](../09-database/enums.md)); `status` stays the
+authoritative batch state machine.
+
+**Worked cases.**
+
+| Incoming batch | Stored data | Level | What happens |
+| --- | --- | --- | --- |
+| Dates not yet published | Any | 1 `none` | Publishes silently. |
+| A stored date, but a distinct `(graph_id, dims)` key at the probe grain | A stored date with different keys | 2 `date_overlap` | Publishes additively with an informational notice; no confirmation. |
+| The same key with metrics **equal** to the stored values | Key `K` = 100 | 3 `key_overlap` | Warns and waits. Equality is a diagnostic, not a reason to skip the warning. |
+| The same key with metrics **different** from the stored values | Key `K` = 100 | 3 `key_overlap` | Warns and waits; the values are added on **Append anyway**. |
+| The same key carrying 50 | Key `K` = 100 | 3 `key_overlap` | **Append anyway** publishes 150; **Cancel** leaves 100 published and writes none of the batch's rows. |
+
+**Confirmation freshness.** A Level 3 batch pauses in `AWAITING_CONFIRMATION` and the
+report is persisted on `ingestion_batches.overlap_report`. Load is the confirmation —
+there is no separate confirm endpoint:
+
+`POST /api/v1/dashboards/{dashboard_id}/ingestion-batches/{batch_id}/load` with
+`{generation, warning_revision, report_digest}`.
+
+The confirmation is bound to the **prepared batch** and to the **overlap report the
+operator saw**, which is why the body echoes the observed `generation`,
+`warning_revision` and `report_digest`. The digest covers the **decision-relevant**
+report content — the level, the incoming and overlapping dates, the excluded charts,
+the confirmation requirement and the aggregate `incoming` / `matching` totals — and
+deliberately excludes the `identical` diagnostic
+(`models/ingestion_batch.py::overlap_report_digest`), so a re-preparation that only
+moves a diagnostic count cannot invalidate a confirmation. A missing or stale tuple
+answers `400 INVALID_TRANSITION` (problem+json), carrying `details.current_report` when
+a report is persisted, so the client re-reads the status and re-confirms against the
+current report.
+
+Publication re-runs detection under the dashboard's publication lock, so the overlap
+check, the merge and the completion are one atomic commit. If the published revision
+moved since the confirmation, the intersections are re-evaluated and fresh confirmation
+is required **when Level 3 still applies**; a moved revision with no remaining key match
+publishes without a new warning.
+
+> **Verified behaviour (2026-12-10).** `workers/ingestion_batch_worker.py::publish_prepared`
+> re-requests confirmation only when `confirmation_required` is true **and** the
+> published revision moved or the decision digest changed, so a stale Level 2 result
+> never re-pauses and a drifting diagnostic count never blocks a confirmed Level 3
+> batch. The same transaction performs the check, the additive merge, the revision bump
+> and the completion.
+
+**Cancellation.** **Cancel** leaves the published data exactly as it was: no aggregate
+row, `published_revision` or `reset_epoch` changes. The route is
+`POST /api/v1/dashboards/{dashboard_id}/ingestion-batches/{batch_id}/cancel`; it answers
+`200 BatchStatus` with `cancelled`, writes only the batch's status and terminal
+instants, and refuses a publishing, terminal or expired batch with
+`400 INVALID_TRANSITION`. The managed dialog's Level 3 **Cancel** sends this request
+(`useManagedBatchController.ts::cancel` via `BatchProgress.tsx`), so the batch ends
+`cancelled` rather than staying loadable. See
 [Upload UI → Overlap warning and Load](../07-frontend/upload-ui.md#overlap-warning-and-load-three-levels).
+
+**Idempotency and atomicity.** A retry of the same prepared batch never adds its values
+twice: `IngestionBatchRepository.confirm_load` compare-and-sets
+`(status, generation, warning_revision, digest)`, so a repeated Load with a consumed
+tuple is refused (`400 INVALID_TRANSITION`) instead of republished. A publication still
+commits its aggregate writes, filter vocabulary, revision bump and completion in one
+transaction.
+
+**An explicit reset is a separate operation.** APPEND has no replacement mode and no
+correction classification. Replacing a dashboard's data is
+`DELETE /api/v1/dashboards/{dashboard_id}/data`, which deletes every aggregate row and
+bumps `reset_epoch`; a full re-import then starts from an empty dashboard. An
+incompatible data definition is recovered by reset then re-import — see
+[Clear incompatible dashboard data before uploading](#clear-incompatible-dashboard-data-before-uploading).
+
+**Shipped write contracts.** The standard above is the target for every dashboard, but
+merge capability differs by write contract today:
+
+- the **managed** write contract (`POST /api/v1/dashboards/{dashboard_id}/ingestion-batches`,
+  published under `AggregateMergePolicy.ADDITIVE`) already implements additive component
+  merging and reports the three levels;
+- the **legacy upload**
+  (`POST /api/v1/upload/{dashboard_id}?mode=append`) and an **ordinary dashboard** still
+  replace an existing key's finished metric value, because those rows store no additive
+  components (`TRR-R5`, [ADR-007](../90-adr/adr-007-mergeable-generic-aggregate-states.md)).
+  They run no overlap detection, so none of the three levels applies to them yet.
 
 ### Managed batch stage and timing
 

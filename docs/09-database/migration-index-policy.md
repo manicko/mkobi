@@ -697,11 +697,11 @@ lossless for the report/digest because they are derived from the batch's own
 prepared and published state.
 
 **This is not a data migration.** A definition change that moves the
-data-contract fingerprint is recovered by **RESET + LOAD** — Reset data (delete
-every aggregate row, status `EMPTY`, `reset_epoch` + 1) then a fresh import — and
-never by rewriting retained rows or a data-migration revision. The two columns
-describe a *new* batch's overlap decision; they carry no retained aggregate and
-backfill nothing. See [Clear incompatible dashboard data before
+data-contract fingerprint is recovered by **Reset data** (delete every aggregate row,
+status `EMPTY`, `reset_epoch` + 1) followed by a full Theiss reimport — a separate DEV
+scenario, not a step of the upload contract — and never by rewriting retained rows or
+a data-migration revision. The two columns describe a *new* batch's overlap decision;
+they carry no retained aggregate and backfill nothing. See [Clear incompatible dashboard data before
 uploading](../03-processing/processing-api.md#clear-incompatible-dashboard-data-before-uploading).
 
 Rehearsal follows section 2: apply forward from `000000000009` to

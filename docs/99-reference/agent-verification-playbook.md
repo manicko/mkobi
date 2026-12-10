@@ -387,8 +387,7 @@ Notes:
   existing aggregate set instead of recomputing from the file. This legacy upload
   path replaces by key (the finished metric value is overwritten); the **managed
   package batch** in Recipe 8 is the path that **adds** (merges the additive
-  primitives). Replacement, not addition, is **RESET + LOAD** — Reset data, then a
-  fresh import.
+  primitives), and a segment-graph key match there warns before publication.
 - A scalar filter value is one `->>` equality; a `list` is a membership union; an
   empty list imposes no constraint. `metrics`/`dimensions` on each graph entry
   are the *post-alias* keys actually present; `returned_rows`/`total_rows`/
@@ -433,28 +432,37 @@ Notes:
   extension. Members are declared within the advertised capability (default 64,
   declaration ceiling 657, 500-file transfer qualification pending), read from
   `GET .../ingestion-batches/capabilities` and never mirrored by the client.
-- **Load/Cancel fork — three overlap levels:** after `finalize`, poll
-  `GET .../{batch_id}`. The status carries a typed `overlap` report: Level 1
-  (`none`) publishes silently; Level 2 (`date_overlap`, no segment-graph key match)
-  publishes with an informational top-up notice and no decision; Level 3
-  (`key_overlap`, a segment-graph key match) stops in `awaiting_confirmation`. Only
-  an observed `awaiting_confirmation` state enables Load: submit that status's exact
-  `generation`, `warning_revision` and `overlap.digest`, and do not assert date-only
-  confirmation — Level 3 is triggered only by a segment-graph key match. Acceptance
-  answers 202/`queued` and advances generation; poll again. A later publication can
-  require another confirmation. Do not send Load for an ordinary queued batch or
-  hardcode the tuple. A missing or stale digest answers 400 problem+json
-  `INVALID_TRANSITION` with `details.current_report`; other stale or invalid
-  transitions answer 400 `INVALID_TRANSITION`; missing required body fields answer
-  422.
+- **Load/Cancel fork:** after `finalize`, poll
+  `GET .../{batch_id}`. The status carries a typed `overlap` report at the dashboard's
+  most detailed appropriate aggregate grain (the current Theiss package uses the segment
+  graphs G05–G10; the base graph and G11 serve the date step): Level 1 (`none`) publishes
+  silently; Level 2 (`date_overlap`, dates overlap but no matching key) publishes with an
+  informational notice and no decision; Level 3 (`key_overlap`, at least one aggregated
+  key matches) stops in `awaiting_confirmation`. Only an observed
+  `awaiting_confirmation` state enables Load: submit that status's exact `generation`,
+  `warning_revision` and `overlap.digest` — the digest is an echo of the report the
+  operator saw, not a decision input — and do not assert a Level 2 confirmation: the
+  level is decided by keys, never by metric values. Acceptance answers 202/`queued` and
+  advances generation; poll again. A later publication can move the published revision
+  and require another confirmation — an expected re-warning, not an error. Do not send
+  Load for an ordinary queued batch or hardcode the tuple. A missing or stale tuple
+  answers 400 problem+json `INVALID_TRANSITION` with `details.current_report`; other
+  stale or invalid transitions answer 400 `INVALID_TRANSITION`; missing required body
+  fields answer 422. A repeated Load with an already-consumed tuple is refused the same
+  way, so a retried batch never adds its values twice.
   For example, a status with generation 4, warning revision 2 and
   `overlap.digest="abc"` requires
   `{"generation":4,"warning_revision":2,"report_digest":"abc"}`.
+  The canonical contract, including the grain and identity rule and the confirmation
+  binding, is
+  [Processing API → Processing Modes](../03-processing/processing-api.md#the-append-overlap-contract-product-wide-standard).
 - Cancel is available for live `admitting`, `queued`, `preparing` and
   `awaiting_confirmation` batches. Publishing, terminal or expired batches refuse
   cancellation with 400 `INVALID_TRANSITION`. Successful cancellation returns
-  200/`cancelled`. Status remains the authority for per-member states, `counts`,
-  `progress`, `published_revision` and `cleanup_status`.
+  200/`cancelled` and leaves every aggregate row, `published_revision` and `reset_epoch`
+  untouched; the managed dialog's Level 3 Cancel sends this same request. Status remains
+  the authority for per-member states, `counts`, `progress`, `published_revision` and
+  `cleanup_status`.
 - **Clear (`DELETE .../data`)** resets the dashboard's data only and bumps
   `data_state.reset_epoch`; stale jobs are fenced by the epoch.
 

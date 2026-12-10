@@ -29,7 +29,7 @@ Proposed — awaiting the owner ruling requested at the end of this record. This
 
 Additive APPEND is the owner-ruled target semantics for every dashboard, but it is only correct where the stored row is additive. Managed package rows already store additive primitives: four measure sums, per-measure observed counts, joint pair counts and sums, the eligible-fact count and coverage. Generic dashboards do not. `AggregationService.aggregate_for_dashboard` writes one **finished** value per metric, keyed `f"{metric}_{agg}"` by `build_measure_key`, where `agg` is the dashboard's configured `ProcessingConfig.metric_agg`. `AGG_FUNC_MAP` implements every `AggregationFunctionEnum` member — `sum`, `mean`, `count`, `min`, `max`, `median`, `std`, `var`, `first`, `last` — as a finished Polars reduction.
 
-`StorageManager._bulk_upsert` and its `_write_set_based` statement are shared by managed publication and the legacy upload path, and their conflict action assigns `metrics = excluded.metrics`. A merge that "adds the metrics" would therefore corrupt every non-additive function, and replace-by-key never combines. The owner scoped the shipped merge to the managed write contract (decision-register `TRR-R5`) and asked for this separate design of the mergeable generic state.
+`StorageManager._bulk_upsert` and its `_write_set_based` statement are shared by managed publication and the legacy upload path, and their conflict action assigns `metrics = excluded.metrics`. A merge that "adds the metrics" would therefore corrupt every non-additive function, and replace-by-key never combines. The owner scoped the shipped merge to the managed write contract (decision-register `TRR-R5`) and asked for this separate design of the mergeable generic state. The overlap standard that consumes that state is product-wide (`TRR-R8`), so a generic dashboard joins it only once this record is ruled and implemented.
 
 ## Decision
 
@@ -37,7 +37,7 @@ Additive APPEND is the owner-ruled target semantics for every dashboard, but it 
 
 ### The universal combination rule
 
-A merge combines the underlying aggregate **components** of two rows mathematically correctly. It never sums finished values, and it never turns a derived ratio into an additive one. A row that carries no components for its function is not mergeable: APPEND is refused and the replacement path is RESET + LOAD.
+A merge combines the underlying aggregate **components** of two rows mathematically correctly. It never sums finished values, and it never turns a derived ratio into an additive one. A row that carries no components for its function is not mergeable: APPEND is refused and the replacement path is RESET + LOAD (generic/legacy only — not the managed upload contract, whose one operation is APPEND).
 
 ### Per-function classification and the state each one needs
 
@@ -50,7 +50,7 @@ A merge combines the underlying aggregate **components** of two rows mathematica
 | `mean` | derivable from a named sufficient statistic | `count` (non-null) and `sum` | `(sum1 + sum2) / (n1 + n2)`; the merged mean is derived, never summed |
 | `var` | derivable from a named sufficient statistic | `count`, `sum`, `sum_of_squares`, or the Welford triple `count`, `mean`, `m2` | `m2 = m2₁ + m2₂ + δ²·n1·n2 / (n1 + n2)`, `var = m2 / (n − ddof)` |
 | `std` | derivable from a named sufficient statistic | same state as `var` | `sqrt(merged var)` |
-| `median` | not mergeable from a finished value | the exact multiset of non-null values, or an exact order-statistics structure — unbounded in a JSONB row; a bounded histogram or quantile sketch is approximate | refused for APPEND; RESET + LOAD |
+| `median` | not mergeable from a finished value | the exact multiset of non-null values, or an exact order-statistics structure — unbounded in a JSONB row; a bounded histogram or quantile sketch is approximate | refused for APPEND; RESET + LOAD (generic/legacy) |
 | `first` | not mergeable from a finished value | a declared ordering key stored with the value, plus a tie rule — the input row order is not persisted | with a declared unique ordering key: pick by key; without one: refused |
 | `last` | not mergeable from a finished value | same as `first` | same as `first` |
 
@@ -92,7 +92,7 @@ The finished key remains the read projection and is always derived from the comp
 
 ### Refusal behaviour
 
-APPEND is refused with a problem+json refusal (reusing the existing validation vocabulary until a dedicated stable code is ruled) when: the function has no exact bounded state (`median`; `first`/`last` without a declared ordering key); the stored row lacks the state the function needs (legacy `mean`/`var`/`std`); ordering keys tie with different values; or the stored state's `function` disagrees with `ProcessingConfig.metric_agg`. The refusal names RESET + LOAD as the replacement path.
+APPEND is refused with a problem+json refusal (reusing the existing validation vocabulary until a dedicated stable code is ruled) when: the function has no exact bounded state (`median`; `first`/`last` without a declared ordering key); the stored row lacks the state the function needs (legacy `mean`/`var`/`std`); ordering keys tie with different values; or the stored state's `function` disagrees with `ProcessingConfig.metric_agg`. The refusal names RESET + LOAD as the replacement path in the generic/legacy path only; it is not a step of the managed upload contract.
 
 ## Consequences
 
@@ -118,7 +118,7 @@ Addressed to the owner: adopt the per-function mergeable state above — with `m
 
 ## Related
 
-- [Decision Register](../00-overview/decision-register.md) — `TRR-R5`, the managed-only scope and universal target
+- [Decision Register](../00-overview/decision-register.md) — `TRR-R8`, the product-wide APPEND overlap standard this state would let generic dashboards join (successor to `TRR-R4`); `TRR-R5`, the managed-only scope and universal target
 - [Processing API](../03-processing/processing-api.md)
 - [Schema Processing](../09-database/schema-processing.md)
 - [ADR-006: Graph Identity and Shared Host Graphs](./adr-006-graph-identity-and-shared-host-graphs.md)

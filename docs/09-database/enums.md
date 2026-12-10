@@ -229,7 +229,7 @@ class UploadMode(StrEnum):
 | Value       | Description                                  |
 | ----------- | -------------------------------------------- |
 | `overwrite` | Replace all existing data for the dashboard  |
-| `append`    | Add to existing data: the managed path merges the incoming **additive primitives** into an existing key and inserts a new key; generic/legacy APPEND still replaces by key (the generic component state is ADR-007's), and **RESET + LOAD** (Reset data, then a fresh import) is the replacement path. |
+| `append`    | Add to existing data: the managed path merges the incoming **additive components** into an existing key and inserts a new key; generic/legacy APPEND still replaces by key (the generic component state is ADR-007's). An aggregated-key match at the dashboard's overlap grain raises the possible-double-counting warning; a date-only overlap publishes with an informational notice. See [Processing API → Processing Modes](../03-processing/processing-api.md#the-append-overlap-contract-product-wide-standard). |
 
 **Not a PostgreSQL ENUM** — used as an API query parameter.
 
@@ -584,8 +584,10 @@ the package processor contract.
 
 Classifies how an APPEND batch's incoming aggregate keys relate to data already
 published for the dashboard. A managed batch reports it as
-`BatchStatus.overlap.level`, and the interface uses it to publish silently, show
-an informational notice, or stop for a decision.
+`BatchStatus.overlap.level`, and the interface uses it to publish silently, publish
+with an informational notice, or stop for a decision. The level is decided by keys at
+the dashboard's most detailed appropriate aggregate grain, never by metric values; the
+current Theiss package uses the segment graphs G05–G10.
 
 ```python
 class OverlapLevel(StrEnum):
@@ -597,8 +599,8 @@ class OverlapLevel(StrEnum):
 | Value | Description |
 | ----- | ----------- |
 | `none` | No incoming key touches a published date. The batch publishes with no notice. |
-| `date_overlap` | The batch shares at least one stored date but no aggregate key. It publishes with an informational notice and needs no confirmation. |
-| `key_overlap` | The batch shares a stored segment-graph key — the same dimensions on the same graph. It stops in `AWAITING_CONFIRMATION` until the operator chooses **Append anyway**; the additive load proceeds, so the level is never a permanent block. A confirmation is bound to the report digest the operator saw. |
+| `date_overlap` | The batch shares at least one stored date but no matching aggregate key at the dashboard's overlap grain. It publishes with an informational notice and needs no confirmation. |
+| `key_overlap` | At least one aggregated key matches at that grain — for the current package the segment graphs G05–G10, whose key includes the segment dimension. It stops in `AWAITING_CONFIRMATION` with exactly two actions: **Append anyway** adds the whole batch, **Cancel** leaves published data unchanged. The level is never a permanent block; the confirmation binding and its freshness rule are stated in [Processing API → Processing Modes](../03-processing/processing-api.md#the-append-overlap-contract-product-wide-standard). |
 
 **Not a PostgreSQL ENUM** — declared in `src/mkobi/models/enums.py` and returned
 on the managed batch status. Server-only: the frontend consumes it only as a
@@ -629,7 +631,8 @@ class AggregateMergePolicy(StrEnum):
 by the write contract. Server-only: the frontend consumes it only as a generated
 wire type. The generic mergeable-state design that would extend `additive` beyond
 the managed contract is
-[ADR-007](../90-adr/adr-007-mergeable-generic-aggregate-states.md).
+[ADR-007](../90-adr/adr-007-mergeable-generic-aggregate-states.md); the product-wide
+APPEND overlap standard this policy serves is decision-register `TRR-R8`.
 
 ---
 

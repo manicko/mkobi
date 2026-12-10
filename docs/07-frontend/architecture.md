@@ -459,13 +459,23 @@ programmatic caller use the same commands.
 The managed model consumes the server's typed `BatchStatus.overlap` report and
 treats it as authoritative: it no longer infers an overlap from the incoming dates
 or the client's own inventory, and the inventory no longer suppresses Load. Level 1
-publishes silently; Level 2 shows an informational top-up notice and proceeds
-without a decision; Level 3 (`key_overlap`, a segment-graph key match) stops in
-`AWAITING_CONFIRMATION` and its `Append anyway` sends the observed
-`{generation, warning_revision, report_digest}`. The local `Cancel` dismisses the
-warning without a request and leaves the batch loadable; a stale digest is a
-problem+json `400` carrying `details.current_report`. Replacement is **Reset +
-Load** — Reset data, then a fresh import.
+publishes silently; Level 2 (`date_overlap`) shares stored dates but no matching key
+and proceeds with an informational notice and no decision; Level 3 (`key_overlap`, at
+least one aggregated key at the dashboard's overlap grain) stops in
+`AWAITING_CONFIRMATION` and its `Append anyway` sends the observed `{generation,
+warning_revision, report_digest}`, while `Cancel` calls the server cancel, which writes
+no aggregate row. The check runs at the most detailed appropriate aggregate grain the
+dashboard declares — for the current Theiss package the segment graphs (G05–G10), whose
+key includes the segment dimension; the base graph and G11 are coarser and serve the
+date step — and the level is decided by keys, never by metric values, which are
+diagnostics only. The confirmation binds to the prepared batch and the report the
+operator saw; its digest covers decision-relevant content only, and a moved published
+revision re-prompts only while a key still matches. A stale tuple is a problem+json
+`400` carrying `details.current_report`. The upload contract has no correction or
+rewrite step; `Reset data` is a separate operation. The canonical rule is
+[Processing API → Processing Modes](../03-processing/processing-api.md#the-append-overlap-contract-product-wide-standard);
+the rendered behaviour is in
+[Upload UI → Overlap warning and Load](upload-ui.md#overlap-warning-and-load-three-levels).
 
 ### Cache fence after a data write
 

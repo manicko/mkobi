@@ -206,7 +206,7 @@ The following indexes are also defined in the schema:
 | `idx_processing_logs_started_at`          | `processing_logs`    | B-tree    | `started_at`           | Satisfy the repository's unconditional `ORDER BY started_at DESC` |
 | `uq_aggregated_data_dashboard_graph_dims` | `aggregated_data`    | `UNIQUE`  | `dashboard_id`, `graph_id`, `((dims)::text)` | UPSERT conflict detection and the APPEND overlap key join (expression index) |
 | `idx_aggregated_data_dashboard_graph_audience` | `aggregated_data` | B-tree | `dashboard_id`, `graph_id`, `((dims ->> 'audience'))` | Managed audience predicate access path (expression index) |
-| `idx_aggregated_data_dashboard_graph_date` | `aggregated_data` | B-tree | `dashboard_id`, `graph_id`, `((dims ->> 'date'))` | Managed period predicate access path; serves the Level 1 date step of overlap detection (expression index) |
+| `idx_aggregated_data_dashboard_graph_date` | `aggregated_data` | B-tree | `dashboard_id`, `graph_id`, `((dims ->> 'date'))` | Managed period predicate access path; serves the date step that separates Level 1 from Level 2 in overlap detection (expression index) |
 | `uq_dashboard_filter_values`              | `dashboard_filter_values` | `UNIQUE` | `dashboard_id`, `filter_name`, `filter_value` | Idempotent filter value writes |
 | `idx_dashboard_filter_values_lookup`      | `dashboard_filter_values` | B-tree | `dashboard_id`, `filter_name` | Fast lookup of filter values by dashboard + name |
 | `ix_ingestion_recovery`                   | `ingestion_batches`  | B-tree    | `status`, `expires_at`, `lease_deadline` | Recovery eligibility sweep |
@@ -223,11 +223,13 @@ The following indexes are also defined in the schema:
 > `uq_ingestion_member_original`) except `ix_ingestion_paging`, added by revision
 > `000000000007` as the ordered access path for the two reconciler keyset sweeps.
 
-> **APPEND overlap detection needs no new aggregate index.** The Level 1 date step
-> (`represented_dates_for_graph`) uses
+> **APPEND overlap detection needs no new aggregate index.** The date step
+> (`represented_dates_for_graph`), which separates Level 1 from Level 2, uses
 > `idx_aggregated_data_dashboard_graph_date` on `((dims ->> 'date'))`; the Level 3
-> segment-graph key join probes `uq_aggregated_data_dashboard_graph_dims` on
-> `(dashboard_id, graph_id, ((dims)::text))`. The measured plan (task 328) nested-loops
+> key join probes `uq_aggregated_data_dashboard_graph_dims` on
+> `(dashboard_id, graph_id, ((dims)::text))` at the segment-graph level, the most
+> detailed suitable aggregation level (the base graph and G11 keys serve the date step
+> only). The measured plan (task 328) nested-loops
 > into the unique index with all three key columns bound and index-scans the date
 > expression, so no additional aggregate index shipped. The `ix_ingestion_*` indexes
 > below serve batch recovery and cleanup, not the aggregate read.
