@@ -1,0 +1,61 @@
+id: '347'
+title: "Enforce distinct neighboring series across dashboard charts"
+roadmap_milestone: TRR-02
+executor: DeepSeek
+type: implementation
+status: blocked
+priority: high
+blocked_by: '346'
+
+depends_on:
+  - "346"
+  - "302"
+
+source_reference: .ai/plans/93-theiss-dashboard-rework-and-ingestion-observability.md
+source_section: "THF-05"
+source_findings:
+  - "THF-05"
+
+description: >-
+  Extend the deliverable from task 302 using the compatible shared default approved through task 346. Adjacent marks for different color-coded series must be visually distinguishable and each legend swatch must match its plotted series across dashboard types and supported surfaces.
+
+files:
+  - path: frontend/src/features/dashboards/ui/charts/managedChartV2Figure.ts
+    targets:
+      - type: function
+        name: "marketStack"
+  - path: frontend/src/features/dashboards/ui/charts/managedChartV2Figure.ts
+    targets:
+      - type: function
+        name: "profileStack"
+  - path: frontend/src/features/dashboards/ui/charts/managedChartPalette.ts
+    targets:
+      - type: function
+        name: "segmentSeriesStyle"
+  - path: frontend/src/features/dashboards/ui/charts/chartConversion.ts
+    targets:
+      - type: module
+        name: "generic chart series conversion"
+  - path: docs/07-frontend/architecture.md
+    targets:
+      - type: document
+        name: "dashboard chart default styling"
+  - path: docs/00-overview/decision-register.md
+    targets:
+      - type: document
+        name: "existing chart color ruling and global default"
+
+acceptance_criteria:
+  - "G07 Unknown and non-prime-time are distinguishable where adjacent, including R.O.C.S. Equivalent adjacent series cases across color-coded chart types and dashboard types use the shared default. Match the legend swatch to the actual fill or marker in screen, PNG and PDF for each series."
+  - "Style assignment remains deterministic and preserves semantic identities, order, totals, pooling and prior-year styling. Document the product-wide default in frontend guidance and align the decision register with it."
+
+acceptance_evidence:
+  - "Callable figure tests and matched rendered/export evidence for G07, a different scope and another applicable dashboard path, including overflow and supported palettes."
+  - "Documentation diff and focused test/build output."
+
+tests_to_run:
+  - ".\\Makefile.ps1 fe-test-fast managedChartConversion.test.ts ManagedChartRenderer.test.tsx ChartRenderer.test.tsx"
+  - "npm --prefix frontend run build"
+
+out_of_scope:
+  - "Task 356 owns weekly axis labels. Existing chart data and identities stay intact."

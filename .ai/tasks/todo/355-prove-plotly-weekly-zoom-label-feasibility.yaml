@@ -1,0 +1,46 @@
+id: '355'
+title: "Prove supported Plotly weekly zoom labels"
+roadmap_milestone: TRR-02
+executor: DeepSeek
+type: research
+status: pending
+priority: high
+
+depends_on:
+  - "310"
+  - "313"
+
+source_reference: .ai/plans/93-theiss-dashboard-rework-and-ingestion-observability.md
+source_section: "THF-11"
+source_findings:
+  - "THF-11"
+
+description: >-
+  Reproduce the zoom behavior after 310 and assess supported approaches on the locked Plotly version. Existing weekly labels are selected from a fixed array built for the initial category-axis extent. Establish whether the rendered subset can get intermediate weekly labels through supported application configuration or public APIs.
+
+files:
+  - path: frontend/src/features/dashboards/ui/charts/managedChartV2Figure.ts
+    targets:
+      - type: function
+        name: "weeklyLabelBudget"
+  - path: frontend/src/features/dashboards/ui/charts/managedChartV2Figure.ts
+    targets:
+      - type: function
+        name: "marketStack"
+  - path: frontend/src/shared/components/PlotlyComponent.tsx
+    targets:
+      - type: component
+        name: "PlotlyChart"
+
+acceptance_criteria:
+  - "Capture long-range G04 before and after zoom/pan and reset. Compare stock tick configuration with the public relayout event/application-level tick recomputation and test any date-axis candidate for semantic compatibility. Cite version-relevant Plotly documentation and record the installed version."
+  - "Issue go only when a small public-API proof reveals weeks as space permits, handles fractional category range boundaries, resize, pan and reset without render/event loops, and preserves ISO Monday text, existing chart alignment and deterministic full-range exports. Issue no-go if a library patch is needed."
+
+acceptance_evidence:
+  - "Reproducible branch prototype or minimal fixture, official ref links and zoom/pan/reset evidence with the selected boundary and verdict."
+
+tests_to_run:
+  - ".\\Makefile.ps1 fe-test-fast managedWeeklyDisplayLabels.test.ts PlotlyChart.test.tsx"
+
+out_of_scope:
+  - "No production implementation or modification of the Plotly dependency."

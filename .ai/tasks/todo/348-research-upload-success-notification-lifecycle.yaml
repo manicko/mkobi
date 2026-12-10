@@ -1,0 +1,44 @@
+id: '348'
+title: "Recommend a lifecycle for upload success feedback"
+roadmap_milestone: TRR-02
+executor: DeepSeek
+type: research
+status: pending
+priority: high
+
+depends_on: []
+
+source_reference: .ai/plans/93-theiss-dashboard-rework-and-ingestion-observability.md
+source_section: "THF-06"
+source_findings:
+  - "THF-06"
+
+description: >-
+  Research current accessible success-feedback patterns and recommend when the dashboard's published-revision message should appear and disappear. User approval is required before authoring the implementation task.
+
+files:
+  - path: frontend/src/features/dashboards/ui/managed/ManagedDashboardActions.tsx
+    targets:
+      - type: function
+        name: "ManagedDashboardActions"
+  - path: frontend/src/features/dashboards/ui/managed/managedDataActionsState.ts
+    targets:
+      - type: function
+        name: "dataActionView"
+  - path: frontend/src/features/dashboards/ui/managed/managedDataActionsState.ts
+    targets:
+      - type: function
+        name: "writeDataActionRecord"
+
+acceptance_criteria:
+  - "Trace the visible success notice through publication reconciliation, the session-stored action record, reload and route changes. Compare timed feedback, explicit dismissal and state-based dismissal using current linked platform/design guidance and accessibility considerations."
+  - "Recommend an exact lifetime and trigger, assistive announcement and dismissal affordance, the rule for repeats/revisions/remounts, and separate handling of persistent failure or recovery states. Present alternatives with trade-offs and request the maintainer's ruling before implementation is planned."
+
+acceptance_evidence:
+  - "Research note with official source links, current-state trace and exact proposed rule. Record decision as pending until the maintainer supplies it."
+
+tests_to_run:
+  - ".\\Makefile.ps1 fe-test-fast managedDashboardActions.test.tsx"
+
+out_of_scope:
+  - "No implementation, retention rewrite or upload-status modal redesign."

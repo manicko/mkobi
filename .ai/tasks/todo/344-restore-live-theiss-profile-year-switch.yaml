@@ -1,0 +1,50 @@
+id: '344'
+title: "Restore immediate Theiss profile-year switching on the live path"
+roadmap_milestone: TRR-02
+executor: DeepSeek
+type: implementation
+status: pending
+priority: high
+
+depends_on:
+  - "341"
+  - "306"
+  - "312"
+
+source_reference: .ai/plans/93-theiss-dashboard-rework-and-ingestion-observability.md
+source_section: "THF-03"
+source_findings:
+  - "THF-03"
+
+description: >-
+  Reproduce the regression reported after task 306 using the request-lifecycle approach researched by 312. Verify that the affected bundle actually runs the managed V2 code path before changing it. Repair the proven divergence or record the deployment/reproduction evidence when the path already behaves as required.
+
+files:
+  - path: frontend/src/features/dashboards/ui/managed/ManagedDashboardView.tsx
+    targets:
+      - type: function
+        name: "ManagedV2DashboardView"
+  - path: frontend/src/features/dashboards/model/managedDashboardState.ts
+    targets:
+      - type: module
+        name: "applied and draft profile-year transition"
+  - path: frontend/src/features/dashboards/api/managedDashboardApi.ts
+    targets:
+      - type: module
+        name: "managed V2 market and structure request builders"
+
+acceptance_criteria:
+  - "On an applied result, make a dirty main-filter edit and switch 2024, 2025 and 2026 where supported by the fixture. The structure updates immediately inside the last applied main scope, market is not refetched by year alone, and the dirty edit remains a draft until Apply."
+  - "Check request races, selected-year fallback and export from the accepted response. V2 G11 uses profile_year intersected with the applied date interval."
+  - "If the same interaction passes on a pinned branch while the report fails on another bundle, record the revision and request evidence for Codex instead of making speculative changes."
+
+acceptance_evidence:
+  - "Branch bundle/package/publication identity, before/after request sequence and applied/draft state evidence with the exact year scenario."
+  - "Focused callable and frontend tests plus a rendered check when a browser is available."
+
+tests_to_run:
+  - ".\\Makefile.ps1 fe-test-fast ManagedDashboardView.test.tsx ManagedDashboardFilters.test.tsx managedDashboardApi.test.tsx"
+  - "npm --prefix frontend run build"
+
+out_of_scope:
+  - "Task 341 owns category failure/recovery. Task 345 owns layout."

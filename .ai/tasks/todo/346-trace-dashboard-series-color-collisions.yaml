@@ -1,0 +1,53 @@
+id: '346'
+title: "Trace color collisions across dashboard chart renderers"
+roadmap_milestone: TRR-02
+executor: DeepSeek
+type: research
+status: pending
+priority: high
+
+depends_on: []
+
+source_reference: .ai/plans/93-theiss-dashboard-rework-and-ingestion-observability.md
+source_section: "THF-05"
+source_findings:
+  - "THF-05"
+
+description: >-
+  Task 311 studied Theiss entity-series collisions and task 302 addressed that path. The current Theiss G07 example shows identical swatches for Unknown and non-prime-time and adjoining 16% and 29% segments for R.O.C.S. Other charts and categories also reportedly exhibit collisions. Identify every applicable default chart path and the narrowest common rule.
+
+files:
+  - path: frontend/src/features/dashboards/ui/charts/managedChartV2Figure.ts
+    targets:
+      - type: function
+        name: "marketStack"
+  - path: frontend/src/features/dashboards/ui/charts/managedChartV2Figure.ts
+    targets:
+      - type: function
+        name: "profileStack"
+  - path: frontend/src/features/dashboards/ui/charts/managedChartPalette.ts
+    targets:
+      - type: function
+        name: "assignEntitySeriesStyles"
+  - path: frontend/src/features/dashboards/ui/charts/managedChartPalette.ts
+    targets:
+      - type: function
+        name: "segmentSeriesStyle"
+  - path: frontend/src/features/dashboards/ui/charts/chartConversion.ts
+    targets:
+      - type: module
+        name: "generic chart series conversion"
+
+acceptance_criteria:
+  - "Reproduce the G07 case and verify distinct semantic series IDs. Inventory shared managed and non-Theiss/unmanaged when applicable, vertical/horizontal stacks, legends and PNG/PDF exports. Include supported palettes, adjacency after sparse/hidden values, overflow and explicit per-series style constraints."
+  - "Compare relying on the existing style assignment versus a common adjacency-aware default where multiple builders own conflicting selection. Identify compatible preservation of intentional semantic identities and formats. Specify a checkable distinction criterion and an overflow fallback."
+
+acceptance_evidence:
+  - "Chart-path and style-entry inventory, extracted marker/fill and legend values, fixture evidence and prioritized regression matrix."
+  - "Go, go-with-changes or no-go verdict including the proposed shared boundary, compatibility and tests."
+
+tests_to_run:
+  - ".\\Makefile.ps1 fe-test-fast managedChartConversion.test.ts ManagedChartRenderer.test.tsx ChartRenderer.test.tsx"
+
+out_of_scope:
+  - "Chart selection, ranking, coverage, queries and data changes."

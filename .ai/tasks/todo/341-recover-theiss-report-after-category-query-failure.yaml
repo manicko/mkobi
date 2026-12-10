@@ -1,0 +1,44 @@
+id: '341'
+title: "Restore the Theiss report after a category-driven query failure"
+roadmap_milestone: TRR-02
+executor: DeepSeek
+type: implementation
+status: blocked
+priority: high
+blocked_by: '340'
+
+depends_on:
+  - "340"
+
+source_reference: .ai/plans/93-theiss-dashboard-rework-and-ingestion-observability.md
+source_section: "THF-01"
+source_findings:
+  - "THF-01"
+
+description: >-
+  Implement the layer-owned fix established by task 340. Correct the request or response path where applicable and keep authorized users able to recover from a scoped recoverable failure. Category-specific handling is warranted only when the captured data contract requires it.
+
+files:
+  - path: frontend/src/features/dashboards/ui/managed/ManagedDashboardView.tsx
+    targets:
+      - type: function
+        name: "v2Terminal"
+  - path: frontend/src/features/dashboards/api/managedDashboardApi.ts
+    targets:
+      - type: configuration
+        name: "skipAuthRefresh"
+
+acceptance_criteria:
+  - "The failing category and a working control produce the fixture's expected chart data or an honest supported empty state for the same authorized principal, with no dashboard-wide access loss."
+  - "A recoverable category query failure has a usable retry or filter recovery path with stale results fenced. Actual permission denial remains enforced, and any API error change follows RFC 9457."
+
+acceptance_evidence:
+  - "Matched branch fixture capture and callable/API regression with expected request scope and result."
+  - "Defensive failure-class tests from the boundary identified by 340 and focused view/API test output."
+
+tests_to_run:
+  - ".\\Makefile.ps1 fe-test-fast ManagedDashboardView.test.tsx managedDashboardApi.test.tsx managedDashboardFence.test.tsx"
+  - "npm --prefix frontend run build"
+
+out_of_scope:
+  - "Task 344 owns immediate year selection. Task 345 owns action placement."

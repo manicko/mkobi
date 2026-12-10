@@ -1,0 +1,48 @@
+id: '345'
+title: "Place the dashboard action panel between the header and filters"
+roadmap_milestone: TRR-02
+executor: DeepSeek
+type: implementation
+status: pending
+priority: medium
+
+depends_on:
+  - "344"
+  - "301"
+
+source_reference: .ai/plans/93-theiss-dashboard-rework-and-ingestion-observability.md
+source_section: "THF-04"
+source_findings:
+  - "THF-04"
+
+description: >-
+  Follow up task 301, which put the actions ahead of the fields inside the filter container. Place the complete action panel in a sibling region outside the managed V2 filter panel, between the dashboard header and filters.
+
+files:
+  - path: frontend/src/features/dashboards/ui/managed/ManagedDashboardView.tsx
+    targets:
+      - type: function
+        name: "ManagedV2DashboardView"
+  - path: frontend/src/features/dashboards/ui/managed/ManagedDashboardFilters.tsx
+    targets:
+      - type: function
+        name: "ManagedDashboardFilters"
+  - path: frontend/src/features/dashboards/ui/managed/ManagedDashboardActions.tsx
+    targets:
+      - type: function
+        name: "ManagedDashboardActions"
+
+acceptance_criteria:
+  - "The sibling action panel contains Upload Data, Reset Data, the upload outcome, Export Dashboard as PDF and the chart palette selector when authorized and applicable. The gray filter section owns filter fields, Apply and Discard."
+  - "Use the existing page spacing tokens for separately visible gaps above and below the panel. The row wraps at narrow width with usable reading, tab and action order. Preserve handlers, permission states, existing data semantics and the V1 layout."
+
+acceptance_evidence:
+  - "Component assertions for sibling DOM and action ordering, with representative wide and narrow rendered captures checking the two gaps and wrapping."
+  - "Existing action and permissions tests plus focused view test output."
+
+tests_to_run:
+  - ".\\Makefile.ps1 fe-test-fast ManagedDashboardView.test.tsx ManagedDashboardFilters.test.tsx managedDashboardActions.test.tsx"
+  - "npm --prefix frontend run build"
+
+out_of_scope:
+  - "Task 348 owns notification lifetime research. Keep existing notification and filter actions."

@@ -1,0 +1,64 @@
+id: '350'
+title: "Publish measured stage progress and durations"
+roadmap_milestone: TRR-02
+executor: DeepSeek
+type: implementation
+status: blocked
+priority: high
+blocked_by: '349'
+
+depends_on:
+  - "349"
+
+source_reference: .ai/plans/93-theiss-dashboard-rework-and-ingestion-observability.md
+source_section: "THF-07"
+source_findings:
+  - "THF-07"
+
+description: >-
+  Implement the compatible server-owned progress and timing contract established by 349 on managed status surfaces. Keep the existing transfer contract meaningful and make stage information available programmatically through the same service logic the UI uses. Task 178 documented truthful indeterminate finalization on the earlier status path; reuse that evidence and preserve the publication fence.
+
+files:
+  - path: src/mkobi/api/routes/ingestion_batches.py
+    targets:
+      - type: function
+        name: "batch_status"
+  - path: src/mkobi/models/ingestion_batch.py
+    targets:
+      - type: class
+        name: "BatchStatus"
+  - path: src/mkobi/models/ingestion_batch.py
+    targets:
+      - type: class
+        name: "BatchMemberStatus"
+  - path: src/mkobi/workers/ingestion_batch_worker.py
+    targets:
+      - type: function
+        name: "run_ingestion_batch"
+  - path: src/mkobi/workers/ingestion_batch_worker.py
+    targets:
+      - type: function
+        name: "publish_prepared"
+  - path: src/mkobi/data/processing/package_batch.py
+    targets:
+      - type: function
+        name: "prepare_batch"
+  - path: src/mkobi/db/repositories/ingestion_batch_repo.py
+    targets:
+      - type: module
+        name: "batch progress persistence"
+
+acceptance_criteria:
+  - "The typed status reports the current stage, measurable per-file work, authoritative stage start/end or elapsed and useful bounded counters. Its ordering, resume/retry and terminal semantics remain correct across worker restart and old response compatibility. Existing status consumers remain compatible."
+  - "Successful, failed, cancelled and confirmation/retry scenarios demonstrate the applicable stage boundaries. Timing collection meets the pre-registered budget, leaves transactions and publication semantics intact and avoids new per-row or tight polling work."
+
+acceptance_evidence:
+  - "Focused API/worker test results, typed contract snapshots, one callable lifecycle trace and baseline/modified timing evidence."
+  - "Generated contract checks with the migration path exercised if persistence changes are necessary."
+
+tests_to_run:
+  - ".\\Makefile.ps1 test-select tests/dashboard_packages/test_batch_api.py tests/dashboard_packages/test_batch_runtime_verification.py tests/dashboard_packages/test_batch_publication.py tests/dashboard_packages/test_batch_recovery.py"
+  - ".\\Makefile.ps1 config-check --contracts"
+
+out_of_scope:
+  - "Task 351 renders progress and timers. Task 352 adds operator logs."

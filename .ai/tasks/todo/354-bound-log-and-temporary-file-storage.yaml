@@ -1,0 +1,69 @@
+id: '354'
+title: "Enforce a combined log and temporary-file budget"
+roadmap_milestone: TRR-02
+executor: DeepSeek
+type: implementation
+status: blocked
+priority: high
+blocked_by: '353'
+
+depends_on:
+  - "353"
+  - "352"
+
+source_reference: .ai/plans/93-theiss-dashboard-rework-and-ingestion-observability.md
+source_section: "THF-10"
+source_findings:
+  - "THF-10"
+
+description: >-
+  Implement the bounded retention design approved through 353 for audited repository-managed sinks. Retain existing admission/residence guarantees, configure supported deployment limits and include managed stage logs emitted through the audited sinks where available.
+
+files:
+  - path: src/mkobi/core/logging_config.py
+    targets:
+      - type: function
+        name: "build_logging_config"
+  - path: src/mkobi/services/file_cleanup.py
+    targets:
+      - type: module
+        name: "file cleanup scheduler and retention"
+  - path: src/mkobi/utils/batch_staging.py
+    targets:
+      - type: module
+        name: "managed staging residence"
+  - path: docs/06-backend/logging.md
+    targets:
+      - type: document
+        name: "logging rotation and combined storage limits"
+  - path: docs/06-backend/configuration.md
+    targets:
+      - type: document
+        name: "deployment storage policy"
+  - path: src/mkobi/db/starter.py
+    targets:
+      - type: method
+        name: "DatabaseStarter.cleanup_old_logs"
+  - path: src/mkobi/services/ingestion_batch_reconciliation.py
+    targets:
+      - type: method
+        name: "IngestionBatchReconciler.cleanup"
+  - path: docs/03-processing/file-cleanup.md
+    targets:
+      - type: document
+        name: "staging and temporary cleanup scope"
+
+acceptance_criteria:
+  - "A configured combined byte budget bounds audited logs and temporary files, and every managed file sink rotates or is forcibly cleaned. Active artifacts and applied data are protected. The approved backpressure or cleanup behavior handles concurrent writes, pressure, restart and failed cleanup without uncontrolled growth."
+  - "The runbook names accounting scope, limits, owner, inspection and cleanup controls for each relevant deployment and calls out external enforcement where needed."
+
+acceptance_evidence:
+  - "Single- and concurrent-writer constrained-volume tests with observed combined sizes, rotation/cleanup sequence and preserved active work."
+  - "Runtime configuration and operator guidance review, including the safe degraded behavior."
+
+tests_to_run:
+  - ".\\Makefile.ps1 test-select tests/test_file_cleanup.py tests/test_container_legacy_upload_residence.py tests/dashboard_packages/test_batch_capacity.py tests/dashboard_packages/test_batch_namespace_cleanup.py"
+  - ".\\Makefile.ps1 config-check --offline"
+
+out_of_scope:
+  - "No pruning outside the approved managed roots or active batch cleanup."

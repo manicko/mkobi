@@ -1,0 +1,41 @@
+id: '360'
+title: "Verify the Theiss input performance campaign"
+roadmap_milestone: TRR-02
+executor: Codex
+verification_owner: Codex
+validate_gate: pending
+type: verification
+status: pending
+priority: high
+
+depends_on:
+  - "357"
+verifies:
+  - "357"
+
+source_reference: .ai/plans/93-theiss-dashboard-rework-and-ingestion-observability.md
+source_section: "THF-12"
+source_findings:
+  - "THF-12"
+
+description: >-
+  Independently assess DeepSeek's benchmark and rerun a bounded matched input pair on the same pinned setup. Verify causal claims against the evidence for data shape, pipeline, query and render stages.
+
+verification_steps:
+  - "Check manifest hashing, logical counts and sample selection ratio against the recorded files. Re-run one matched pair with the fixed stage metrics and pre-registered tolerances, using an isolated disposable stack or scheduled exclusive shared-stack slot."
+  - "Review forwarded stage evidence, distributions, variance, cold/warm state, payload/population parity and confounders. Distinguish evidence for speed attribution from observations that only support a hypothesis."
+
+pass_criteria:
+  - "The row ratio, sampling, stage splits and high-impact findings are independently reproduced or their variance or blockers are explained. No unmeasured bottleneck is accepted as causal."
+
+acceptance_evidence:
+  - "Audited manifests, rerun parameters and stage measurements, and one independent verdict in .ai/tasks/validation/."
+
+tests_to_run:
+  - ".\\Makefile.ps1 test-select tests/dashboard_packages/test_theiss_v2_managed_batch_rehearsal.py"
+
+out_of_scope:
+  - "Task 309's historical index and parity verification, full fixture upload and production changes."
+
+failure_action: >-
+  Return task 357 with the unmatched comparison, unproven claim or missing repeatability input.

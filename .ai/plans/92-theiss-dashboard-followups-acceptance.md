@@ -15,20 +15,22 @@ This plan carries no task status and no milestone state. Task state lives only i
 state only in `.ai/roadmap.yaml`. Where this plan and a task file disagree, the task file wins on what must
 be proven and the registry wins on what the milestone accepts.
 
-## 0. What this batch is, and is not
+The [execution addendum for current follow-ups](93-theiss-dashboard-rework-and-ingestion-observability.md) adds research, rework and independent checks and extends 314, 315 and 316. The baseline below defines the original TRR-02 acceptance evidence. Use it together with the addendum.
 
-**Is.** Five verification gates over work that has already shipped. Each gate re-derives its evidence
+## 0. Original verification scope
+
+This baseline defines five verification gates over work that has already shipped. Each gate re-derives its evidence
 independently at a pinned revision and either accepts the shipped change or returns its owner task to
-rework. The gates are the last step before `TRR-02` can be accepted, and they exist because the changes
+rework. The gates provide the original acceptance evidence for `TRR-02`. They exist because the changes
 they verify were delivered without an independent verifier: the row-reduction batch (`TRR-01`) was
 verified, the dashboard presentation and read-path fixes were not.
 
-**Is not.**
+The original verification scope has three boundaries.
 
 - **No production code, and no acceptance, is produced here.** A gate that finds a defect returns its owner
   task to rework with a minimal failing fixture; it never patches the defect it found, and it never
   restates an acceptance criterion.
-- **No new findings are absorbed.** The six numbered findings of the source report are routed exactly once:
+- The original six findings retain their baseline routing:
   `THEISS-02 → 314`, `THEISS-04 → 315`, `THEISS-05 → 309`, `THEISS-06 → 316`; `THEISS-01` and `THEISS-03` are
   covered by delivered tasks and are re-opened only through the gates below if a gate fails.
 - **Not the `TRR-01` batch.** The stored-grain reduction, the collapsed graphs and the managed additive
@@ -42,19 +44,19 @@ verified, the dashboard presentation and read-path fixes were not.
 | `216` | `215` | `THEISS-01` rollout (read and filter) | `214`, `215` (accepted at `f60425aa`) | request counts per interaction sequence, multi-select and audience states, matched three-sample timing, export and summary consistency |
 | `309` | `308` | `THEISS-05` | `307`, `308` | matched arms with the index dropped and restored, chart parity, row counts, storage bytes, paired timing statistics, rollback and recovery |
 | `314` | `302` | `THEISS-02` | `311`, `302` | neighbour-distinct fills and legend swatches for every supported palette, screen plus export of the same snapshot, a second category, totals preserved |
-| `315` | `306` | `THEISS-04` | `312`, `306` | year switch against a dirty draft, Apply and Discard request counts, invalid year and stale-response behaviour, `structure_year` and visible-versus-export scatter equality for V2 G11 |
+| `315` | `306` | `THEISS-04` | `312`, `306` | year switch against a dirty draft, Apply and Discard request counts, invalid year and stale-response behaviour, `profile_year` and visible-versus-export scatter equality for V2 G11 |
 | `316` | `310` | `THEISS-06` | `313`, `310` | 130-week and short-range tick counts at the reference and narrow widths, overlap and overflow measurements, ISO-Monday and week-53 cases, export ticks |
 
 ## 2. Order and dependencies
 
-The five gates are leaves: no gate depends on another, and no finding is proven twice. Two serialization
+The original gates are independent of one another. The execution addendum supplies additional prerequisites for 314, 315 and 316. Two serialization
 constraints come from the source report and are binding:
 
 1. **Shared-stack work is sequential.** Uploads, publication and every upload-dependent measurement run one
    at a time on the same stack; a gate that needs a rebuilt or disposable fixture owns the stack for its
    window and records when it held it.
 2. **Read-only and frontend work is concurrent.** `314`, `315` and `316` read an existing published revision
-   and may run alongside each other; `216` and `309` take a measurement slot each.
+   and may run alongside each other once their task prerequisites are met; `216` and `309` take a measurement slot each.
 
 Comparisons are made on one fixture, one runtime and one revision. A gate that has to change any of the three
 records the divergence and the reason rather than presenting the pair as comparable.
@@ -85,7 +87,7 @@ records the divergence and the reason rather than presenting the pair as compara
   gates it runs are the ones each task names in `tests_to_run`.
 - **Scratch does not outlive the milestone.** Captures, plans and measurement logs live under `.ai/tmp/` and
   are deleted with the milestone; nothing durable is kept only there, and no `docs/` page links to them.
-- **No acceptance criterion of the five gates is changed by this plan.** Where the text is silent, this plan
+- **Original gate criteria remain in use.** The execution addendum extends their checks. Where the text is silent, this plan
   adds context only.
 
 ## 5. Exit criteria
@@ -111,22 +113,22 @@ pinned revision:
 ## 6. Evidence the batch must produce
 
 Per gate: the revision and fixture identity, the commands run with their output line, the captures or plans
-the criterion needs, and one explicit verdict. The five verdicts are carried into a single consolidated
+the criterion needs, and one explicit verdict. This baseline and the execution addendum feed a single consolidated
 report under `.ai/tasks/validation/` at a pinned revision; that report is what the acceptance gate reads, and
 it is deleted with the milestone. Task statuses are never written here — they move in the task files.
 
 ## Split rationale
 
-The milestone exists for one reason: five open verification gates had no registered milestone, so the
-roadmap could not show them and no acceptance pass could own them. It is not a new work package — every task
-in it was authored earlier and three of the five already carry prepared evidence.
+The original registration covered five open verification gates, so the
+roadmap could show them and assign an acceptance pass. Every task
+in this baseline was authored earlier and three of the five already carry prepared evidence.
 
-The set is not merged into `TRR-01` because `TRR-01` accepts the stored-grain reduction and the managed
+This baseline has its own milestone because `TRR-01` accepts the stored-grain reduction and the managed
 additive APPEND; three of these five gates verify presentation and read-scope changes that touch no grain
 field, and folding them in would make `TRR-01` wait on unrelated presentation work — exactly the coupling the
 row-reduction batch avoided when it recorded that `309` and `308` must not be folded into its registration.
 
-The set is not split further, one milestone per gate, because the five gates share the same owner, the same
+The original gates share one milestone because they use the same owner, the same
 live stack, the same review window and the same exit shape (verify, or return the owner task to rework). A
 milestone each would add five rows that move together, and the roadmap would gain structure without gaining
 visible state.
@@ -143,24 +145,20 @@ single task `215` and a verifier cannot accept one without the other.
 
 ## Task graph
 
-Node labels carry the id and the owner only; task status is read from the task files and is never copied
-here. Solid arrows are `depends_on` edges between the batch's own tasks (there are none — the gates are
-independent leaves). Dashed arrows are prerequisites outside the batch: already-delivered tasks whose result
-each gate verifies.
+This baseline graph shows original delivered prerequisites. Current rework dependencies are in the execution addendum graph. Node labels carry the id and the owner only; task status is read from the task files and is never copied
+here. Solid arrows show the original task dependencies.
 
 ```mermaid
 flowchart LR
-    P215["215 · accepted · read and filter fix"] -.-> T216["216 · Codex"]
-    P308["308 · accepted · aggregate optimization"] -.-> T309["309 · Codex"]
-    P302["302 · accepted · series colours"] -.-> T314["314 · Codex"]
-    P306["306 · accepted · profile-year switch"] -.-> T315["315 · Codex"]
-    P310["310 · accepted · weekly axis labels"] -.-> T316["316 · Codex"]
+    P215["215"] --> T216["216 · Codex"]
+    P308["308"] --> T309["309 · Codex"]
+    P302["302"] --> T314["314 · Codex"]
+    P306["306"] --> T315["315 · Codex"]
+    P310["310"] --> T316["316 · Codex"]
     classDef task fill:#cfe8ff,stroke:#2f6f9f,stroke-width:1px,color:#000000
-    classDef gate fill:#ffffff,stroke:#2f6f9f,stroke-width:1px,stroke-dasharray:4 3,color:#000000
-    class T216,T309,T314,T315,T316 task
-    class P215,P308,P302,P306,P310 gate
+    class T216,T309,T314,T315,T316,P215,P308,P302,P306,P310 task
 ```
 
-Legend: `task` = filled light blue, `gate` = white dashed outline; dashed = a prerequisite that is not a node
-of this batch. No edge joins two batch nodes, so the five gates dispatch in parallel subject to the
+Legend: light blue nodes are tasks. Solid arrows are dependencies.
+No edge joins two baseline verification nodes. Run each gate once its current prerequisites are met, subject to the
 shared-stack serialization in §2.

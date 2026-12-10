@@ -1,0 +1,67 @@
+id: '352'
+title: "Log correlated managed upload and processing events"
+roadmap_milestone: TRR-02
+executor: DeepSeek
+type: implementation
+status: blocked
+priority: high
+blocked_by: '349'
+
+depends_on:
+  - "349"
+  - "350"
+
+source_reference: .ai/plans/93-theiss-dashboard-rework-and-ingestion-observability.md
+source_section: "THF-09"
+source_findings:
+  - "THF-09"
+
+description: >-
+  Implement structured stage-level evidence for upload, processing and publication using the event seams researched by 349 and the timing contract implemented by 350. Keep correlation and failure detail useful to operators across API and workers.
+
+files:
+  - path: src/mkobi/api/routes/ingestion_batches.py
+    targets:
+      - type: function
+        name: "upload_member"
+  - path: src/mkobi/services/ingestion_batch_service.py
+    targets:
+      - type: method
+        name: "IngestionBatchService.upload_member"
+  - path: src/mkobi/workers/ingestion_batch_worker.py
+    targets:
+      - type: function
+        name: "run_ingestion_batch"
+  - path: src/mkobi/services/ingestion_batch_service.py
+    targets:
+      - type: method
+        name: "IngestionBatchService.upload_member"
+  - path: src/mkobi/workers/ingestion_batch_worker.py
+    targets:
+      - type: function
+        name: "publish_prepared"
+  - path: src/mkobi/data/processing/package_batch.py
+    targets:
+      - type: function
+        name: "prepare_batch"
+  - path: src/mkobi/core/logging_config.py
+    targets:
+      - type: class
+        name: "JSONFormatter"
+  - path: docs/06-backend/logging.md
+    targets:
+      - type: document
+        name: "log lookup by managed batch correlation"
+
+acceptance_criteria:
+  - "Using a stable batch correlation identifier and safe file/attempt identity where useful, an operator can retrieve ordered stage starts, completions, durations, outcomes and reason information across services for success and failure/retry cases."
+  - "Use the existing structured sink and filtering. Bound event volume, avoid per-row debug logging and repeated stage events from status polling and avoid sensitive payloads or credentials. The timings and batch/attempt ownership agree with the progress contract and withstand retries."
+
+acceptance_evidence:
+  - "Redacted example traces and a documented lookup recipe, regression coverage for success/failure/retry ordering and evidence the logging cost stays within the registered budget."
+
+tests_to_run:
+  - ".\\Makefile.ps1 test-select tests/dashboard_packages/test_batch_runtime_verification.py tests/dashboard_packages/test_batch_recovery.py"
+
+out_of_scope:
+  - "Task 354 owns rotation and cumulative retention."

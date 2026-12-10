@@ -1,0 +1,80 @@
+id: '363'
+title: Keep managed filter options in place while selecting
+roadmap_milestone: TRR-02
+executor: DeepSeek
+type: implementation
+status: pending
+priority: medium
+depends_on:
+  - '345'
+
+source_reference: .ai/plans/93-theiss-dashboard-rework-and-ingestion-observability.md
+source_section: THF-13
+source_findings: [THF-13]
+
+description: >-
+  Keep managed V2 category and entity multiselects visually stable while the
+  user checks or unchecks options. The server's option page excludes its own
+  selected values. selectionPanelOptions adds them at the end so they stay
+  deselectable, which moves an existing row when the new page arrives
+  (a8de3b44). Draft changes also refresh contextual option pages and reissue
+  active search (3e343959).
+  Separate the open list's presentation from option and validity updates. Keep
+  each useful dependent refresh and skip a read only if it is demonstrably
+  redundant for the current scope. Task 216 verifies the broader filter flow.
+
+files:
+  - path: frontend/src/features/dashboards/ui/managed/ManagedV2MultiSelect.tsx
+    targets:
+      - type: function
+        name: selectionPanelOptions
+      - type: component
+        name: ManagedV2MultiSelect
+  - path: frontend/src/features/dashboards/ui/managed/ManagedDashboardView.tsx
+    targets:
+      - type: function
+        name: ManagedV2DashboardView
+  - path: frontend/src/features/dashboards/__tests__/ManagedDashboardFilters.test.tsx
+    targets:
+      - type: test
+        name: keeps a selected row value listed and checked after a page replacement drops it, and deselects it
+  - path: frontend/src/features/dashboards/__tests__/ManagedDashboardView.test.tsx
+    targets:
+      - type: test
+        name: ManagedDashboardView option panel stays open with deselectable selections (U7)
+
+acceptance_criteria:
+  - >-
+    Check and uncheck an item in the middle of an open category or entity list.
+    The checkbox and summary promptly reflect the draft, and the visible row
+    and the relative order of other surviving rows stay in place when the next
+    page omits or restores the toggled value. The menu stays open with stable
+    scroll, keyboard focus, and the active search term during a refresh of the
+    current list. Prevent visible clearing or rebuilding of an otherwise usable
+    list while the response is pending.
+  - >-
+    Search, pagination, clear, keyboard deselection, and retry remain usable.
+    Only current authoritative option responses govern eligibility. A genuine
+    change in search, page, filter scope, or authority can update the available
+    rows, and stale responses cannot reintroduce invalid choices. Preserve
+    selected labels and individually deselectable selections when a page omits
+    them.
+  - >-
+    Category and entity changes remain draft until Apply. Required contextual
+    option reads still run. Capture request counts and confirm there are zero
+    chart requests from these draft toggles. Justify any skipped option read by
+    proving that the response would be equivalent for the active scope.
+
+acceptance_evidence:
+  - Focused component and view assertions for exact row order, checked state, continued menu and search, contextual refresh, and chart request counts.
+  - Before-and-after rendered evidence on a disposable Theiss dashboard from the task branch for category and entity toggles, including a scrolled list and one delayed or searched refresh.
+
+tests_to_run:
+  - '.\Makefile.ps1 fe-test-fast ManagedDashboardFilters.test.tsx ManagedDashboardView.test.tsx'
+  - 'npm --prefix frontend run build'
+
+out_of_scope:
+  - >-
+    API option-page ordering and eligibility contracts, changes to Apply or the
+    profile-year selector, layout owned by 345, and blanket suppression of
+    React updates.

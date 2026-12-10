@@ -1,0 +1,77 @@
+id: '343'
+title: "Guarantee complete chart results by default"
+roadmap_milestone: TRR-02
+executor: DeepSeek
+type: implementation
+status: blocked
+priority: high
+blocked_by: '342'
+
+depends_on:
+  - "342"
+
+source_reference: .ai/plans/93-theiss-dashboard-rework-and-ingestion-observability.md
+source_section: THF-02
+source_findings: [THF-02]
+
+description: >-
+  Implement the shared architecture selected by task 342. Across all dashboard and chart types, display the result of every available matching fact by default and remove the user-facing Partial coverage label. The product requirement still holds when a reproduced metric gap is due to genuine source blanks. Use a justified measured volume exception with a truthful outcome and correct totals. Preserve available machine-readable source and completeness diagnostics.
+
+files:
+  - path: src/mkobi/services/dashboard_query_service.py
+    targets:
+      - type: class
+        name: "DashboardQueryService"
+  - path: src/mkobi/db/repositories/dashboard_query_repo.py
+    targets:
+      - type: module
+        name: "managed chart result row and coverage projections"
+  - path: src/mkobi/api/routes/data.py
+    targets:
+      - type: function
+        name: "get_aggregated_data_endpoint"
+  - path: frontend/src/features/dashboards/ui/UnmanagedDashboardView.tsx
+    targets:
+      - type: component
+        name: "UnmanagedDashboardView"
+  - path: frontend/src/features/dashboards/api/dashboardApi.ts
+    targets:
+      - type: function
+        name: "useAggregatedData"
+  - path: frontend/src/features/dashboards/model/managedMetricCoverage.ts
+    targets:
+      - type: function
+        name: "describeMeasureCoverage"
+  - path: frontend/src/features/dashboards/ui/managed/ManagedChartCard.tsx
+    targets:
+      - type: component
+        name: "ManagedChartCard"
+  - path: frontend/src/features/dashboards/model/managedDashboardExportSnapshot.ts
+    targets:
+      - type: module
+        name: "exported coverage notes and snapshot take decisions"
+  - path: docs/02-dashboards/dashboards-managed-query-api.md
+    targets:
+      - type: document
+        name: "result status, true row counts, and chart coverage semantics"
+  - path: docs/07-frontend/pages.md
+    targets:
+      - type: document
+        name: "dashboard chart result and coverage UI"
+
+acceptance_criteria:
+  - "Managed V2, V1 and ordinary chart paths where applicable use an explicit common completeness rule. Match a source-derived oracle for representative dashboard and chart families, including G01 and G07. Preserve valid zeros, truthful absent measurements, exact authorized filters and each chart's intended grouping. Default series/presentation rules may preserve equivalent displayed aggregates only if totals and contributor accounting stay complete."
+  - "The dashboard UI and applicable visible export notes omit the generic Partial coverage label. System-imposed omissions have an explicit bounded outcome using the existing typed limit/refusal semantics where suitable. At and beyond the supported limit, verify the chosen paging, aggregation or refusal behavior and the stated impact on totals and usability. Preserve compatible diagnostics and defined API error behavior."
+  - "Run the reproducible representative real and at-least-10× stress scenarios against the chosen workload, with truthful results and measured query/render performance inside the pre-registered envelope. Verify a known measured boundary on both sides, and document the global rule, benchmark shape, compatibility, measured limit and behavior in the dashboard API and frontend guidance."
+
+acceptance_evidence:
+  - "Pinned source/API/figure/export examples, exact completeness and no-silent-loss test output, measured baseline/10×/over-limit matrix, and public contract diff. Reference the maintainer's global completeness ruling in docs/00-overview/decision-register.md before acceptance."
+
+tests_to_run:
+  - ".\\Makefile.ps1 test-select tests/dashboard_packages/test_batch_null_aggregates.py tests/dashboard_packages/test_dashboard_query_coverage.py tests/test_aggregate_row_caps.py"
+  - ".\\Makefile.ps1 fe-test-fast managedMetricCoverage.test.ts ManagedChartCard.test.tsx UnmanagedDashboardView.test.tsx managedExportCoverage.test.ts managedDashboardPdfPlan.test.ts"
+  - ".\\Makefile.ps1 config-check --contracts"
+  - "npm --prefix frontend run build"
+
+out_of_scope:
+  - "No measure imputation, unexplained result truncation, chart-specific workaround, or separate old/new ingestion speed benchmark."

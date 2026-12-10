@@ -1,0 +1,44 @@
+id: '358'
+title: "Verify Theiss category query recovery and authorization"
+roadmap_milestone: TRR-02
+executor: Codex
+verification_owner: Codex
+type: verification
+status: pending
+validate_gate: pending
+priority: high
+
+depends_on:
+  - "340"
+  - "341"
+verifies:
+  - "340"
+  - "341"
+
+source_reference: .ai/plans/93-theiss-dashboard-rework-and-ingestion-observability.md
+source_section: "THF-01"
+source_findings:
+  - "THF-01"
+
+description: >-
+  Independently verify the reported category selection and the scoped recovery change or the causal evidence from a withdrawn implementation.
+
+verification_steps:
+  - "Pin current revisions, load fixture as needed and re-run the matching category/control session and isolation/recovery checks."
+  - "Inspect typed API outcomes, actual denial controls and authorized retry or reselection. Review independently reproduced no-go evidence if 341 is withdrawn."
+
+pass_criteria:
+  - "The authorized category flow and recovery meet task 341 outcomes while actual denial remains enforced. If the issue cannot be reproduced, record exact evidence and which reported scope or revision is unavailable."
+
+acceptance_evidence:
+  - "Pinned fixture, sanitized callable traces and rendered outcome with independent verdict under .ai/tasks/validation/."
+
+tests_to_run:
+  - ".\\Makefile.ps1 fe-test-fast ManagedDashboardView.test.tsx managedDashboardApi.test.tsx managedDashboardFence.test.tsx"
+  - "npm --prefix frontend run build"
+
+out_of_scope:
+  - "Task 362 independently verifies source coverage. Task 345 owns layout and its inline checks."
+
+failure_action: >-
+  Return 341 or the cause evidence in 340 to rework with a minimal reproducer.

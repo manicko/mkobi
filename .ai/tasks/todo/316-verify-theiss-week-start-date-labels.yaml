@@ -7,25 +7,27 @@ type: verification
 status: pending
 validate_gate: pending
 priority: high
-depends_on: ['310']
-verifies: ['310']
-source_reference: .ai/problems/04_theiss_dashboard_followup_problems.md
-source_section: '6. Label the weekly axis with start dates'
-source_findings: [THEISS-06]
+depends_on: ['310', '355', '356']
+verifies: ['310', '355', '356']
+source_reference: .ai/plans/93-theiss-dashboard-rework-and-ingestion-observability.md
+source_section: THF-11
+source_findings: [THF-11]
+extra_context: Prior THEISS-06 evidence is retained in .ai/problems/04_theiss_dashboard_followup_problems.md.
 description: >-
-  Independently repeat the rendered geometry and date alignment acceptance
-  after task 310. This work is outside the current roadmap milestones.
+  Independently verify baseline density from 310 and supported Plotly zoom behavior researched in 355 and delivered in 356 on a pinned revision. Treat prior prepared captures as historical.
 verification_steps:
   - Capture the 130-week and short fitting fixtures at the approved reference width and a narrow responsive width. Record visible date counts, angle and extent before and after resize.
   - Check actual ISO Mondays for midweek start, new year and ISO week 53 across timezones. Compare ISO keys and plotted bar, hover and prior-year coordinates, plus affected exports.
+  - Zoom into an initial sparse range, pan to a second range, reset and resize. Record tick density and supported Plotly event integration. Independently assess the 355 feasibility proof if 356 is withdrawn.
 pass_criteria:
   - The wide 130-week axis shows at least 65 readable start dates and the short fitting range shows each week, with no clipping, overlaps or narrow page overflow.
   - Date and week alignment remains exact, annual labels remain unchanged, and applicable exported ticks fit the figure.
+  - Fitting intermediate ISO week starts appear on zoom and adjust appropriately on reset, without range loops or changes to full-range export output. Report the independently verified limitation if the proposed solution is withdrawn.
 acceptance_evidence:
   - Attach fixture and revision identity, render bounds and tick counts, example dates, retained key alignment, any export observations and test output.
 out_of_scope:
-  - Task 310 owns axis changes. Task 302 owns palette changes and task 308 owns storage changes.
-failure_action: Return task 310 to rework with the failing viewport, range and rendered evidence.
+  - Task 356 owns the follow-up work. Task 302 owns palette changes and task 308 owns storage changes.
+failure_action: Return the failing viewport, range and rendered evidence to task 356, or challenge task 355 if its implementation is withdrawn.
 tests_to_run:
   - '.\Makefile.ps1 fe-test-fast managedWeeklyDisplayLabels.test.ts managedChartConversion.test.ts ManagedChartRenderer.test.tsx'
   - 'npm --prefix frontend run build'

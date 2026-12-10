@@ -1,0 +1,48 @@
+id: '356'
+title: "Show intermediate weekly tick labels during zoom"
+roadmap_milestone: TRR-02
+executor: DeepSeek
+type: implementation
+status: blocked
+priority: high
+blocked_by: '355'
+
+depends_on:
+  - "355"
+  - "347"
+
+source_reference: .ai/plans/93-theiss-dashboard-rework-and-ingestion-observability.md
+source_section: "THF-11"
+source_findings:
+  - "THF-11"
+
+description: >-
+  Implement the public-API approach accepted in 355 on Theiss weekly charts. Recompute the visible tick density against the viewport while keeping weekly values and alignment stable.
+
+files:
+  - path: frontend/src/features/dashboards/ui/charts/managedChartV2Figure.ts
+    targets:
+      - type: function
+        name: "weeklyLabelBudget"
+  - path: frontend/src/features/dashboards/ui/charts/managedChartV2Figure.ts
+    targets:
+      - type: function
+        name: "marketStack"
+  - path: frontend/src/shared/components/PlotlyComponent.tsx
+    targets:
+      - type: component
+        name: "PlotlyChart"
+
+acceptance_criteria:
+  - "Zoom into a short fitting range and see intermediate week-start dates as space permits, including every fitting week; pan and reset update labels without losing the selected viewport or generating update loops."
+  - "Preserve tested wide/narrow initial geometry, ISO Monday and week 53 alignment, all trace/hover/group identities and stable full-range export labels. Use only Plotly configuration or supported application-side integration APIs."
+
+acceptance_evidence:
+  - "Deterministic range/tick model and event handling tests, rendered before/zoom/pan/reset evidence, and exported-axis comparison."
+
+tests_to_run:
+  - ".\\Makefile.ps1 fe-test-fast managedWeeklyDisplayLabels.test.ts PlotlyChart.test.tsx ManagedChartRenderer.test.tsx"
+  - "npm --prefix frontend run build"
+
+out_of_scope:
+  - "No Plotly fork, dependency patch or change to underlying weekly data."

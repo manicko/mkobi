@@ -1,0 +1,44 @@
+id: '361'
+title: "Verify bounded log and temporary-file retention"
+roadmap_milestone: TRR-02
+executor: Codex
+verification_owner: Codex
+type: verification
+status: pending
+validate_gate: pending
+priority: high
+
+depends_on:
+  - "353"
+  - "354"
+verifies:
+  - "353"
+  - "354"
+
+source_reference: .ai/plans/93-theiss-dashboard-rework-and-ingestion-observability.md
+source_section: "THF-10"
+source_findings:
+  - "THF-10"
+
+description: >-
+  Independently verify the combined retention budget and rotation behavior against the audited sinks and active-artifact boundaries.
+
+verification_steps:
+  - "Set up constrained disposable runtime roots and test aggregate byte accounting, applicable rotation, stalled or failed cleanup and concurrent writes."
+  - "Confirm configured limits are discoverable, pressure and restarts preserve in-flight work, and the cleanup scope matches the documented roots and retention policy."
+
+pass_criteria:
+  - "Audited logs and temporary files stay within the aggregate budget or enter documented and measured safe degraded behavior. File logs rotate or are forcibly cleaned, and protected active work remains intact."
+
+acceptance_evidence:
+  - "Constrained-volume measurements, rotation and retry sequence, revision/configuration pins, and one independent verdict under .ai/tasks/validation/."
+
+tests_to_run:
+  - ".\\Makefile.ps1 test-select tests/test_file_cleanup.py tests/test_container_legacy_upload_residence.py tests/dashboard_packages/test_batch_capacity.py tests/dashboard_packages/test_batch_namespace_cleanup.py"
+  - ".\\Makefile.ps1 config-check --offline"
+
+out_of_scope:
+  - "Task 359 verifies upload timing and stage logs independently. No production pruning."
+
+failure_action: >-
+  Return task 354 or its scope evidence in 353 to rework with the minimal constrained fixture.

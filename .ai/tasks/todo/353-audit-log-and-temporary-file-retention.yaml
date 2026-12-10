@@ -1,0 +1,64 @@
+id: '353'
+title: "Audit log sinks and temporary-file retention"
+roadmap_milestone: TRR-02
+executor: DeepSeek
+type: research
+status: pending
+priority: high
+
+depends_on: []
+
+source_reference: .ai/plans/93-theiss-dashboard-rework-and-ingestion-observability.md
+source_section: "THF-10"
+source_findings:
+  - "THF-10"
+
+description: >-
+  Inventory where repository-managed logs and temporary files are stored, which limits and cleanup already apply and where a cumulative cap is missing. Preserve existing ingestion reserve and residence protections from tasks 278, 281, 282 and 283.
+
+files:
+  - path: src/mkobi/core/logging_config.py
+    targets:
+      - type: function
+        name: "build_logging_config"
+  - path: src/mkobi/services/file_cleanup.py
+    targets:
+      - type: module
+        name: "file cleanup scheduler and retention"
+  - path: src/mkobi/utils/batch_staging.py
+    targets:
+      - type: module
+        name: "managed staging residence"
+  - path: docs/06-backend/logging.md
+    targets:
+      - type: document
+        name: "API, worker and persistent log sinks"
+  - path: src/mkobi/db/starter.py
+    targets:
+      - type: method
+        name: "DatabaseStarter.cleanup_old_logs"
+  - path: src/mkobi/services/ingestion_batch_reconciliation.py
+    targets:
+      - type: method
+        name: "IngestionBatchReconciler.cleanup"
+  - path: docker
+    targets:
+      - type: directory
+        name: "container logging and storage declarations"
+  - path: docs/03-processing/file-cleanup.md
+    targets:
+      - type: document
+        name: "staging and temporary cleanup scope"
+
+acceptance_criteria:
+  - "Inventory API/RQ console and optional rotating files, managed container logging, database-backed operational history, managed and legacy staging, parser spool, exports and other runtime temporary files. For each applicable sink record root/owner, active artifacts, lifetime, current volume, bound, collection and cleanup methods. Name external sinks and any host resources outside the app's direct control."
+  - "Propose a configurable combined byte budget with owners, separate file rotation or forced cleanup, precedence and eviction rules, admission/backpressure when protected active bytes cannot fit, and race-safe tests. Compare centralized sweeping, sink budgets with a defensible aggregate bound, and the existing age/reserve controls. Account for cleanup failure and restart."
+
+acceptance_evidence:
+  - "Measured inventory and deployment matrix, cumulative accounting design and safety cases, plus go, go-with-changes or no-go verdict and boundary to existing residence tasks."
+
+tests_to_run:
+  - ".\\Makefile.ps1 test-select tests/test_file_cleanup.py tests/dashboard_packages/test_batch_capacity.py"
+
+out_of_scope:
+  - "Production data, active upload deletion, project fixtures and global host pruning."

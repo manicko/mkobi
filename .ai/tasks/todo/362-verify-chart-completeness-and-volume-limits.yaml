@@ -1,0 +1,47 @@
+id: '362'
+title: "Verify complete chart default and measured volume exception"
+roadmap_milestone: TRR-02
+executor: Codex
+verification_owner: Codex
+validate_gate: pending
+type: verification
+status: pending
+priority: high
+
+depends_on:
+  - "342"
+  - "343"
+verifies:
+  - "342"
+  - "343"
+
+source_reference: .ai/plans/93-theiss-dashboard-rework-and-ingestion-observability.md
+source_section: THF-02
+source_findings: [THF-02]
+
+description: >-
+  Independently verify the product-wide completeness and visible label change from 343, including the current Theiss witnesses, multiple dashboard/chart families and the capacity claim from 342. A historical explanation involving source blanks does not satisfy the product requirement.
+
+verification_steps:
+  - "Recompute the sample manifests, eligible coverage and expected grouped values. Compare G01 and G07, applicable managed and ordinary chart paths, selection and controls for category, brand count and period on the revised build."
+  - "Independently repeat the representative baseline and at-least-10× runs on a pinned setup. If 10× cannot be reproduced, record a blocked scale verdict with the reason. Repeat the over-limit case or inject a bounded equivalent for that branch alone and label what must be inferred. Check query response and client render measurements separately. Verify user-visible over-limit feedback and retained machine diagnostics."
+
+pass_criteria:
+  - "Matching eligible facts and valid zeros contribute exactly once at the chart's intended grain. Source nulls and filters retain their semantics. API and display completeness agree and the generic Partial coverage label is absent from applicable interactive and exported output."
+  - "The representative real and at-least-10× tests support the stated completeness and performance claim within the measured envelope. The over-limit case follows the explicit documented outcome and never appears silently complete."
+  - "If the chosen implementation is withdrawn after a supported no-go, independently assess the causal proof and return the unsatisfied product requirement to the maintainer with precise limits. Do not accept the feature on the no-go finding alone."
+
+acceptance_evidence:
+  - "Independent oracle, manifests and rerun limits, pinned representative output checks and per-category verdict under .ai/tasks/validation/."
+
+tests_to_run:
+  - ".\\Makefile.ps1 test-select tests/dashboard_packages/test_batch_null_aggregates.py tests/dashboard_packages/test_dashboard_query_coverage.py tests/test_aggregate_row_caps.py"
+  - ".\\Makefile.ps1 fe-test-fast managedMetricCoverage.test.ts ManagedChartCard.test.tsx UnmanagedDashboardView.test.tsx managedExportCoverage.test.ts managedDashboardPdfPlan.test.ts"
+  - ".\\Makefile.ps1 config-check --contracts"
+  - "npm --prefix frontend run build"
+
+out_of_scope:
+  - "Programmatic source and renderer parity are the acceptance surface. Task 360 separately verifies the old/new input speed comparison."
+
+failure_action: >-
+  Return task 343 or the capacity and design evidence in 342 with the independently reproduced failure and observable scope.

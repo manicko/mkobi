@@ -1,0 +1,45 @@
+id: '340'
+title: "Trace the Theiss muscle-and-joint category access failure"
+roadmap_milestone: TRR-02
+executor: DeepSeek
+type: research
+status: pending
+priority: high
+
+depends_on: []
+
+source_reference: .ai/plans/93-theiss-dashboard-rework-and-ingestion-observability.md
+source_section: "THF-01"
+source_findings:
+  - "THF-01"
+
+description: >-
+  Reproduce and classify why the category СРЕДСТВА ОТ БОЛИ В МЫШЦАХ И СУСТАВАХ leads to a dashboard-wide access screen. Prior research 214 observed identical copy after credential expiry. Task 289 addressed access-check error classification. These are comparison cases for the current symptom.
+
+files:
+  - path: frontend/src/features/dashboards/ui/managed/ManagedDashboardView.tsx
+    targets:
+      - type: function
+        name: "ManagedV2DashboardView"
+  - path: frontend/src/features/dashboards/ui/managed/ManagedDashboardView.tsx
+    targets:
+      - type: function
+        name: "v2Terminal"
+  - path: frontend/src/features/dashboards/api/managedDashboardApi.ts
+    targets:
+      - type: configuration
+        name: "skipAuthRefresh"
+
+acceptance_criteria:
+  - "Pin the app, SPA, package definition and published data revisions. Use the same authorized principal, applied period, audience, mode, metric and brands for the failing category and a working control. Capture the first failing options, market, structure or authority request, with request parameters, status and sanitized RFC 9457 problem identity where available."
+  - "Compare the fresh-session path with ordinary session expiry, genuine permission denial, and a recoverable query or transport failure. Record which state renders the alert, which surfaces disappear and how an authorized session returns to a working category. Recommend a narrow layer-owned fix only when evidence identifies the failing boundary."
+
+acceptance_evidence:
+  - "Pinned request/response and view-state trace with matched comparison attempts."
+  - "Reproduction recipe and a go, go-with-changes or no-go verdict with the exact remediation target. State when the reported dashboard revision or inputs are unavailable."
+
+tests_to_run:
+  - ".\\Makefile.ps1 fe-test-fast ManagedDashboardView.test.tsx managedDashboardApi.test.tsx managedDashboardFence.test.tsx"
+
+out_of_scope:
+  - "Separate chart source coverage and general session redesign. Do not alter permissions or expose tokens."

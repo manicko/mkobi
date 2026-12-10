@@ -1,0 +1,58 @@
+id: '357'
+title: "Benchmark matched Theiss old and reduced inputs"
+roadmap_milestone: TRR-02
+executor: DeepSeek
+type: research
+status: pending
+priority: high
+
+depends_on: []
+
+source_reference: .ai/plans/93-theiss-dashboard-rework-and-ingestion-observability.md
+source_section: "THF-12"
+source_findings:
+  - "THF-12"
+
+description: >-
+  Measure where time is spent with old and new Theiss archives. The user reports several times fewer source rows after upstream pre-aggregation and removal of source_channel from grouping, without a visible processing or rendering speedup. This comparison concerns producer input and user-facing performance. Tasks 216 and 309 cover different read/filter and stored-grain checks.
+
+files:
+  - path: tests/dashboard_packages/theiss_v2_managed_batch_rehearsal.py
+    targets:
+      - type: class
+        name: "BatchApi"
+  - path: src/mkobi/data/processing/package_batch.py
+    targets:
+      - type: function
+        name: "prepare_batch"
+  - path: src/mkobi/workers/ingestion_batch_worker.py
+    targets:
+      - type: function
+        name: "publish_prepared"
+  - path: frontend/src/features/dashboards/api/managedDashboardApi.ts
+    targets:
+      - type: module
+        name: "managed package-query transport"
+  - path: frontend/src/features/dashboards/ui/charts/managedChartV2Figure.ts
+    targets:
+      - type: function
+        name: "convertManagedV2Figure"
+  - path: tests/dashboard_packages/test_theiss_grain_parity.py
+    targets:
+      - type: module
+        name: "existing parity oracle and common-source grain controls"
+
+acceptance_criteria:
+  - "Compute the actual parsed logical-row ratio of data_old to data across full manifests, including headers/bytes as separate descriptors. Construct small deterministic, matched-date/category/audience slices at approximately that ratio, for example old 4M to new 1M only if that is the measured ratio and fits the run budget. Record selection, cardinalities, file effects and functional parity limits. The inspected headers have 38 old and 22 new columns and both expose tvCompanyName as raw input. Verify manifests and distinguish raw channel fields from source_channel in the stored grouping."
+  - "Pin the execution revision, data manifests, CPU and container limits, settings, cache state and test order. Pre-register at least three paired, interleaved trials on one environment where the time budget allows, one upload/publication at a time. Record the shortfall and its effect on confidence if fewer pairs fit. Measure client transfer, queue/prepare/aggregate/publish, query response separately from client figure/Plotly rendering, and report variance and payload/published-row differences. Use focused existing timing signals where available; make optional profiler instrumentation explicit."
+  - "Use prior-version comparison or same-source regrouping as a control only where needed to distinguish formats from source mix, and quantify confounders. Identify evidenced bottlenecks and next research only when data supports it. Keep the elapsed campaign practical; report any unavailable comparison."
+
+acceptance_evidence:
+  - "Full manifest ratio and reproducible sample construction with hashes and row counts, raw stage and render measurements, analysis and exact replay commands."
+  - "Controlled parity or documented confounders and a ranked, evidence-labeled bottleneck report. No whole-archive upload is required."
+
+tests_to_run:
+  - ".\\Makefile.ps1 test-select tests/dashboard_packages/test_theiss_v2_managed_batch_rehearsal.py"
+
+out_of_scope:
+  - "Task 309 owns its existing aggregate parity verification. No optimization or full production replay is dispatched from this benchmark without evidence."

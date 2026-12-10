@@ -1,0 +1,67 @@
+id: '342'
+title: "Research complete chart results and product-wide capacity"
+roadmap_milestone: TRR-02
+executor: DeepSeek
+type: research
+status: pending
+priority: high
+
+depends_on: []
+
+
+source_reference: .ai/plans/93-theiss-dashboard-rework-and-ingestion-observability.md
+source_section: THF-02
+source_findings: [THF-02]
+
+description: >-
+  Determine how to return and display all available matching chart facts by default across dashboard and chart types and remove the user-facing Partial coverage message. Find the capacity boundary using representative real data and prove a viable architecture at no less than ten times the real baseline. The current samples are G01 at 17050 of 17196 and G07 at 5506 of 5652. Task 303 investigated a distinct historical 248-fact case, with 304/305 withdrawn, and supplies source-null evidence only.
+
+files:
+  - path: src/mkobi/services/dashboard_query_service.py
+    targets:
+      - type: class
+        name: "DashboardQueryService"
+  - path: src/mkobi/db/repositories/dashboard_query_repo.py
+    targets:
+      - type: module
+        name: "managed chart result row and coverage projections"
+  - path: src/mkobi/api/routes/data.py
+    targets:
+      - type: function
+        name: "get_aggregated_data_endpoint"
+  - path: frontend/src/features/dashboards/ui/UnmanagedDashboardView.tsx
+    targets:
+      - type: component
+        name: "UnmanagedDashboardView"
+  - path: frontend/src/features/dashboards/api/dashboardApi.ts
+    targets:
+      - type: function
+        name: "useAggregatedData"
+  - path: frontend/src/features/dashboards/model/managedMetricCoverage.ts
+    targets:
+      - type: function
+        name: "describeMeasureCoverage"
+  - path: frontend/src/features/dashboards/ui/managed/ManagedChartCard.tsx
+    targets:
+      - type: component
+        name: "ManagedChartCard"
+  - path: frontend/src/features/dashboards/model/managedDashboardExportSnapshot.ts
+    targets:
+      - type: module
+        name: "exported coverage notes and snapshot take decisions"
+
+acceptance_criteria:
+  - "Pin each G01/G07 reproduction as tightly as possible. Reconcile source eligibility, valid observations including zero, blanks, invalid cells, explicit user filters and system-imposed omissions independently per chart through aggregation, API, display and exports. Identify actual losses and current limits rather than inferring identical missing rows from equal gaps."
+  - "Inventory managed V2, V1 and ordinary dashboard paths, chart families, interactive views and applicable exports. Distinguish source observation coverage and date/revision diagnostics from output row limits, timeouts, response assembly and renderer limits. Evaluate shared solutions including complete default reads, semantically equivalent aggregation, truthful paging/refusal and the existing typed output_limit contract. Document ownership, compatibility and a narrow common seam."
+  - "Use at least one representative real fixture to establish an explicit baseline in parsed and eligible facts, output cardinality, series/period distribution, bytes, and runtime limits. Create transparent repeatable stress fixtures preserving realistic shape and test baseline, intermediate, at least 10×, and beyond supported limits. Record comparable workload definitions, query/read and client rendering time, payload size, memory and first demonstrated bottleneck. Keep the stress generation and costs separate from task 357."
+  - "Pre-register what complete means and the performance bounds before evaluating candidates. Report a go, go-with-changes or no-go verdict, a supported envelope with evidence and a truthful, usable volume exception when full display cannot fit. Establish how totals, valid zeros, source-null semantics, user filters and machine-readable diagnostics remain correct while the public label is removed."
+
+acceptance_evidence:
+  - "Per-chart reconciliation, cross-dashboard path matrix, scripted manifests and scale results, tested cutoff or a justified lower bound, and design rationale with exact acceptance/test plan."
+
+tests_to_run:
+  - ".\\Makefile.ps1 test-select tests/dashboard_packages/test_batch_null_aggregates.py tests/dashboard_packages/test_dashboard_query_coverage.py tests/test_aggregate_row_caps.py"
+  - ".\\Makefile.ps1 fe-test-fast managedMetricCoverage.test.ts ManagedChartCard.test.tsx UnmanagedDashboardView.test.tsx managedExportCoverage.test.ts managedDashboardPdfPlan.test.ts"
+
+out_of_scope:
+  - "Data fabrication, adjusting denominators to hide loss, full-source throughput comparison in 357, and chart-specific workarounds."

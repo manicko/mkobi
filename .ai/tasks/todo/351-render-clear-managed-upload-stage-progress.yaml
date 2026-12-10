@@ -1,0 +1,57 @@
+id: '351'
+title: "Render clear managed upload stages and timers"
+roadmap_milestone: TRR-02
+executor: DeepSeek
+type: implementation
+status: blocked
+priority: high
+blocked_by: '349'
+
+depends_on:
+  - "349"
+  - "350"
+
+source_reference: .ai/plans/93-theiss-dashboard-rework-and-ingestion-observability.md
+source_section: "THF-08"
+source_findings:
+  - "THF-08"
+
+description: >-
+  Present transfer and server processing phases in a coherent sequence using the authoritative status from 350. Put total elapsed and completed/current stage durations on the progress screen. Task 178 documented truthful indeterminate finalization on the earlier status path; reuse that evidence and preserve the publication fence.
+
+files:
+  - path: frontend/src/features/upload/model/useManagedBatchController.ts
+    targets:
+      - type: function
+        name: "createManagedBatchController"
+  - path: frontend/src/features/upload/model/managedBatchState.ts
+    targets:
+      - type: function
+        name: "resolveBatchView"
+  - path: frontend/src/features/upload/model/managedBatchState.ts
+    targets:
+      - type: function
+        name: "resolveFinalizationPresentation"
+  - path: frontend/src/features/upload/ui/BatchProgress.tsx
+    targets:
+      - type: function
+        name: "BatchProgress"
+  - path: docs/07-frontend/upload-ui.md
+    targets:
+      - type: document
+        name: "managed batch upload progress"
+
+acceptance_criteria:
+  - "When all files are transferred, transfer reads complete while publication follows the actual current phase. Show elapsed time, current/completed stage timing, measurable file progress and an honest indeterminate presentation for work without a denominator. Expose confirmation, pause, wait, retry and terminal outcomes clearly."
+  - "Verify current timing after modal reopen/reload and polling interruptions, with frozen completed durations and correct batch association. Preserve control behavior and accessible progress/status semantics. Local stopwatch updates do not cause extra network work."
+
+acceptance_evidence:
+  - "View model and component tests with fake clock/poll state, callable status parity, rendered recording or screenshots for active processing, publication and terminal states."
+  - "Updated operator-facing upload UI guidance and frontend build output."
+
+tests_to_run:
+  - ".\\Makefile.ps1 fe-test-fast BatchProgress.test.tsx ManagedBatchUploadModal.test.tsx managedBatchState.test.ts useManagedBatchController.test.ts"
+  - "npm --prefix frontend run build"
+
+out_of_scope:
+  - "Task 348 owns post-publication notification lifetime. Task 350 owns server timing."
