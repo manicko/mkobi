@@ -1,0 +1,67 @@
+id: '336'
+title: Verify the collapsed Theiss graph and chart parity after the reset
+executor: DeepSeek V4.1 Flash
+verification_owner: Codex
+type: verification
+status: pending
+validate_gate: pending
+priority: high
+depends_on: ['323', '335']
+verifies: ['322', '325', '326', '323']
+source_reference: .ai/tmp/theiss-row-reduction/direction.md
+source_section: 'Findings table — TRR-2, TRR-6; owner rulings 1-3; plan 91 §1.3'
+source_findings: [TRR-2, TRR-6]
+description: >-
+  The row reduction only becomes observable after the reset and re-import: task 335
+  applies the composed definition and leaves the dashboard in `REUPLOAD_REQUIRED`, task
+  323 resets and imports the archives again, and this task reads the result. It changes
+  no file and owns no code; it verifies the delivered behaviour and the release order
+  that produced it.
+  This task is undispatchable until task 323 completes, and therefore inherits task
+  323's and task 335's environment blockers; the dependency chain is the record of that.
+  This work is outside the current roadmap milestones.
+verification_steps:
+  - >-
+    Read the dashboard's graph rows and chart-to-graph resolution: exactly eight rows,
+    G01–G04 resolving to one BAR graph, G11 the only SCATTER graph, every chart
+    resolving to an owned graph.
+  - >-
+    Read the package data status and the batch outcomes: COMPATIBLE after the re-import,
+    every batch COMPLETED, and the aggregate row totals per graph matching the reduced
+    model for the archive count used.
+  - >-
+    Compare all 11 charts against the pre-change results on the same fixture and scope
+    (task 322's parity harness), at the documented tolerance with exact counts, including
+    the filter options and the per-chart coverage metadata.
+  - >-
+    Measure `pg_total_relation_size` and the index sizes and record the deltas rather
+    than extrapolations.
+  - >-
+    Check the release order in the recorded evidence: task 326's dedupe commit preceded
+    task 335's apply, and task 335's apply preceded task 323's reset.
+pass_criteria:
+  - The dashboard holds exactly eight graph rows, G01–G04 share one BAR graph, G11 remains the only SCATTER graph, and every chart resolves to an owned graph.
+  - The package data status is COMPATIBLE, every batch is COMPLETED, and the per-graph aggregate row totals match the reduced model for the named archive set.
+  - All 11 charts return values identical to the pre-change results at the documented tolerance, with exact counts, filter options and coverage metadata.
+  - Heap and index sizes fall consistently with the removed rows, and the measured deltas are recorded.
+  - The evidence shows the dedupe deployed before the apply and the apply before the reset; a missing link is a failure of the release order, not a documentation gap.
+failure_action: Return task 322, 325 or 326 to rework with the failing parity diff, graph count or release-order gap; never re-verify against a reassembled dashboard.
+acceptance_evidence:
+  - The graph-row listing and the chart-to-graph resolution.
+  - The package data status, the batch list and the per-graph row totals.
+  - The 11-chart comparison, the filter-option and coverage comparison, and the recorded relation sizes.
+  - The recorded release order with the three commit or batch identifiers.
+rollback_note: >-
+  Rollback is a re-import with the prior definition plus the pre-change dump or image;
+  it is never an `alembic downgrade`, and this task does not restore data itself.
+out_of_scope:
+  - >-
+    The apply — task 335 — the reset and re-import — task 323 — and the declaration,
+    dedupe and detection code — tasks 322, 325 and 326. The additive APPEND contract and
+    its proofs — tasks 327 to 333.
+  - >-
+    Any data repair, any republish and any change to the source definition. A failure
+    here is reported to the owning task, not fixed in place.
+tests_to_run:
+  - '.\Makefile.ps1 test-select tests/dashboard_packages/test_theiss_grain_parity.py tests/dashboard_packages/test_dashboard_query_coverage.py -q'
+  - '.\Makefile.ps1 migration-check'
