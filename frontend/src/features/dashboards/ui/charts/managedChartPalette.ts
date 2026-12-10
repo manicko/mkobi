@@ -331,6 +331,14 @@ function segmentColors(palette: ChartPalette, field: string): readonly string[] 
   }
 }
 
+/**
+ * Resolves ONE label's catalogue colour, without any chart-wide context.
+ *
+ * It cannot see the other rendered segments, so two labels that hash onto the
+ * same catalogue slot still share a fill. Anything that shades a whole chart must
+ * go through {@link assignSegmentSeriesStyles}, which owns the chart-wide
+ * distinctness; this helper stays as the single-label oracle and the pin source.
+ */
 export function segmentSeriesStyle(paletteId: ChartPaletteId, field: string, segment: string): SeriesStyle {
   const palette = CHART_PALETTES[resolveManagedChartPalette(paletteId)]
   const colors = segmentColors(palette, field)
@@ -341,8 +349,8 @@ export function segmentSeriesStyle(paletteId: ChartPaletteId, field: string, seg
   return seriesStyle(colors, hash, 1 + Math.floor(hash / colors.length))
 }
 
-/** The CIE76 distance a derived segment colour must clear against every used colour. */
-const SEGMENT_OVERFLOW_MIN_DISTANCE = 10
+/** A CIE L*a*b* (D65) triple this module derives colours in. */
+type LabColor = readonly [number, number, number]
 
 /** An sRGB channel in the 0-255 range as a linear-light value. */
 function linearChannel(channel: number): number {
@@ -380,7 +388,7 @@ function cssToRgb(color: string): readonly [number, number, number] {
 }
 
 /** CIE L*a*b* (D65) coordinates of a CSS hex or `hsl()` colour. */
-function labCoordinates(color: string): readonly [number, number, number] {
+function labCoordinates(color: string): LabColor {
   const [red, green, blue] = cssToRgb(color).map(linearChannel)
   const x = 0.4124564 * red + 0.3575761 * green + 0.1804375 * blue
   const y = 0.2126729 * red + 0.7151522 * green + 0.0721750 * blue
@@ -393,39 +401,114 @@ function labCoordinates(color: string): readonly [number, number, number] {
   return [116 * fy - 16, 500 * (fx - fy), 200 * (fy - fz)]
 }
 
-/** The CIE76 distance between two CSS colours this module emits. */
-function perceptualDistance76(first: string, second: string): number {
-  const a = labCoordinates(first)
-  const b = labCoordinates(second)
-  return Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2])
+/** The CIE76 distance between two Lab colours. */
+function perceptualDistance76(first: LabColor, second: LabColor): number {
+  return Math.hypot(first[0] - second[0], first[1] - second[1], first[2] - second[2])
+}
+
+/** The squared CIE76 distance, so the search loop needs no `Math.sqrt`. */
+function squaredDistance76(first: LabColor, second: LabColor): number {
+  const lightness = first[0] - second[0]
+  const greenRed = first[1] - second[1]
+  const blueYellow = first[2] - second[2]
+  return lightness * lightness + greenRed * greenRed + blueYellow * blueYellow
+}
+
+/** The lightness (%), saturation (%) pairs the segment overflow searches, in order. */
+const SEGMENT_OVERFLOW_LEVELS: readonly (readonly [number, number])[] = [
+  [50, 65], [38, 45], [62, 80], [28, 30], [72, 95], [20, 65],
+  [80, 45], [44, 80], [56, 30], [34, 55], [68, 40], [24, 90],
+  [76, 70], [42, 35], [58, 85], [30, 75], [70, 50], [48, 25],
+]
+
+/** Hue steps per level in the bounded search: 18 levels x 24 hues = 432 candidates. */
+const SEGMENT_OVERFLOW_HUES_PER_LEVEL = 24
+
+/** Hue steps per level in the widening walk used when every bounded candidate is used. */
+const SEGMENT_OVERFLOW_WIDEN_HUE_STEPS = 3600
+
+/**
+ * The squared CIE76 distance a derived segment colour must clear.
+ *
+ * The product guarantee is ΔE76 >= 10; `10.5` is the rounding margin for the
+ * three-decimal `hsl()` string the browser parses.
+ */
+const SEGMENT_OVERFLOW_MIN_SQUARED_DISTANCE = 10.5 * 10.5
+
+/** A widened candidate is acceptable only when it is unused exactly and perceptually. */
+function isUnusedCandidate(
+  color: string,
+  candidate: LabColor,
+  used: ReadonlySet<string>,
+  usedLabs: readonly LabColor[],
+): boolean {
+  if (used.has(color)) return false
+  for (const other of usedLabs) if (perceptualDistance76(candidate, other) === 0) return false
+  return true
 }
 
 /**
  * A derived solid for a segment once its catalogue colours are all held.
  *
- * The hue starts from the segment's own stable hash and steps by the golden
- * angle until the candidate clears every colour already used in the chart by
- * CIE76 >= 10, so a derived hue is outside the approved catalogue and never
- * indistinguishable from a catalogue or an earlier derived fill. The walk is
- * bounded like {@link overflowSeriesStyle}; a finite used-colour set cannot hold
- * all 360 candidates, so the final return is unreachable in practice.
+ * The candidate space is deterministic and bounded over hue, lightness and
+ * saturation: each of {@link SEGMENT_OVERFLOW_LEVELS}' lightness/saturation pairs
+ * carries {@link SEGMENT_OVERFLOW_HUES_PER_LEVEL} golden-angle hue steps from the
+ * segment's own stable hash, for 432 candidates. The walk returns the first
+ * candidate whose CIE76 distance is >= 10 against every colour used in the chart
+ * (pins, catalogue picks and earlier derived fills); the threshold is squared so
+ * the inner loop needs no `Math.sqrt`. If none clears, it returns the candidate
+ * with the largest minimum distance (maximum separation). If even that is
+ * perceptually identical to a used colour, it widens deterministically over each
+ * level's {@link SEGMENT_OVERFLOW_WIDEN_HUE_STEPS} golden-angle steps and returns
+ * the first unused colour, so exact distinctness is unconditional at every
+ * cardinality. Used and candidate Lab values are cached, so the bounded search
+ * costs one parse per distinct colour, not one per comparison.
  */
-function segmentOverflowSeriesStyle(key: string, used: ReadonlySet<string>): SeriesStyle {
-  let hue = (stableHash(key) % 3600) / 10
-  let color = `hsl(${hue.toFixed(3)} 65% 50%)`
-  for (let attempt = 0; attempt < 360; attempt += 1) {
-    color = `hsl(${hue.toFixed(3)} 65% 50%)`
-    let clears = true
-    for (const other of used) {
-      if (perceptualDistance76(color, other) < SEGMENT_OVERFLOW_MIN_DISTANCE) {
-        clears = false
-        break
-      }
+function segmentOverflowSeriesStyle(
+  key: string,
+  used: ReadonlySet<string>,
+  usedLabs: readonly LabColor[],
+  labOf: (color: string) => LabColor,
+): SeriesStyle {
+  const startHue = (stableHash(key) % 3600) / 10
+  const total = SEGMENT_OVERFLOW_LEVELS.length * SEGMENT_OVERFLOW_HUES_PER_LEVEL
+  let bestColor = ''
+  let bestMinSquared = -1
+  for (let index = 0; index < total; index += 1) {
+    const level = SEGMENT_OVERFLOW_LEVELS[Math.floor(index / SEGMENT_OVERFLOW_HUES_PER_LEVEL)]
+    const hue = (startHue + (index % SEGMENT_OVERFLOW_HUES_PER_LEVEL) * OVERFLOW_HUE_STEP) % 360
+    const color = `hsl(${hue.toFixed(3)} ${level[1]}% ${level[0]}%)`
+    const candidate = labOf(color)
+    let minSquared = Infinity
+    for (const other of usedLabs) {
+      const squared = squaredDistance76(candidate, other)
+      if (squared < minSquared) minSquared = squared
+      if (minSquared <= bestMinSquared) break
     }
-    if (clears) return { color, pattern: '', symbol: 'circle' }
-    hue = (hue + OVERFLOW_HUE_STEP) % 360
+    if (minSquared > bestMinSquared) {
+      bestMinSquared = minSquared
+      bestColor = color
+    }
+    if (bestMinSquared >= SEGMENT_OVERFLOW_MIN_SQUARED_DISTANCE) {
+      return { color: bestColor, pattern: '', symbol: 'circle' }
+    }
   }
-  return { color, pattern: '', symbol: 'circle' }
+  // No candidate clears the guard: keep the deterministic maximum-separation colour.
+  if (bestMinSquared > 0) return { color: bestColor, pattern: '', symbol: 'circle' }
+  // Every bounded candidate is perceptually identical to a used colour: widen to
+  // the first exactly-unused colour so distinctness never depends on the guard.
+  for (const level of SEGMENT_OVERFLOW_LEVELS) {
+    let hue = startHue
+    for (let step = 0; step < SEGMENT_OVERFLOW_WIDEN_HUE_STEPS; step += 1) {
+      const color = `hsl(${hue.toFixed(3)} ${level[1]}% ${level[0]}%)`
+      if (isUnusedCandidate(color, labOf(color), used, usedLabs)) {
+        return { color, pattern: '', symbol: 'circle' }
+      }
+      hue = (hue + OVERFLOW_HUE_STEP) % 360
+    }
+  }
+  // Defensive: reachable only if one chart holds more than 6.48 million distinct fills.
+  return { color: bestColor, pattern: '', symbol: 'circle' }
 }
 
 /**
@@ -436,12 +519,17 @@ function segmentOverflowSeriesStyle(key: string, used: ReadonlySet<string>): Ser
  * so a canonical label never moves and no unlisted label can take a pinned
  * colour. The unlisted labels are then walked once in the rendered order, taking
  * the first free catalogue slot from the slot their own hash prefers. Only when
- * every catalogue colour is held does the caller fall through to the perceptual
- * overflow, which steps a keyed golden-angle `hsl()` until it clears CIE76 >= 10
- * against every colour already used in the chart (pins, catalogue slots and any
- * earlier derived colour). The result is a pure function of the palette, the
- * field and the ordered rendered segments; it reads no viewport, typography,
- * clock, locale or storage, and it changes no value or trace identity.
+ * every catalogue colour is held does the caller fall through to the bounded
+ * perceptual overflow, which searches a deterministic hue/lightness/saturation
+ * candidate space until a candidate clears CIE76 >= 10 against every colour
+ * already used in the chart (pins, catalogue slots and any earlier derived
+ * colour); exact distinctness is unconditional, while ΔE76 >= 10 holds whenever a
+ * clear candidate exists and a population that cannot be perceptually separated
+ * takes the maximum-separation exactly-distinct colour. Used and candidate Lab
+ * values are cached, so a dense chart stays cheap. The result is a pure function
+ * of the palette, the field and the ordered rendered segments; it reads no
+ * viewport, typography, clock, locale or storage, and it changes no value or
+ * trace identity.
  */
 export function assignSegmentSeriesStyles(
   input: ManagedV2FigureInput,
@@ -453,22 +541,35 @@ export function assignSegmentSeriesStyles(
   const slotList = Object.hasOwn(sourceSlots, field) ? sourceSlots[field] : undefined
   const duration = field === 'duration_seconds'
   const knownSlot = (segment: string): number => slotList?.indexOf(duration ? String(Number(segment)) : segment) ?? -1
+  const labCache = new Map<string, LabColor>()
+  const labOf = (color: string): LabColor => {
+    const cached = labCache.get(color)
+    if (cached) return cached
+    const coordinates = labCoordinates(color)
+    labCache.set(color, coordinates)
+    return coordinates
+  }
   const styles = new Map<string, SeriesStyle>()
   const used = new Set<string>()
+  // One Lab value per used colour, parallel to `used`, so the guarded walk never
+  // re-parses or re-converts a colour it has already seen.
+  const usedLabs: LabColor[] = []
+  const reserve = (segment: string, style: SeriesStyle): void => {
+    styles.set(segment, style)
+    used.add(style.color)
+    usedLabs.push(labOf(style.color))
+  }
   for (const segment of segments) {
     const slot = knownSlot(segment)
     if (slot < 0) continue
-    const style = seriesStyle(colors, slot, 0)
-    styles.set(segment, style)
-    used.add(style.color)
+    reserve(segment, seriesStyle(colors, slot, 0))
   }
   for (const segment of segments) {
     if (knownSlot(segment) >= 0) continue
     const hash = stableHash(`${field}:${segment}`)
     const catalogue = resolveCatalogueStyle(colors, hash % colors.length, 1 + Math.floor(hash / colors.length), used)
-    const style = catalogue ?? segmentOverflowSeriesStyle(`${field}:${segment}`, used)
-    styles.set(segment, style)
-    used.add(style.color)
+    const style = catalogue ?? segmentOverflowSeriesStyle(`${field}:${segment}`, used, usedLabs, labOf)
+    reserve(segment, style)
   }
   return styles
 }

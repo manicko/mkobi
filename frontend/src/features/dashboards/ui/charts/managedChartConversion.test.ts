@@ -29,8 +29,8 @@ import {
   DEFAULT_PAIR_SLOT_WIDTH_PX, pairFramesFor, pairMemberRailText, type PairFrameChartSource,
 } from '../managed/managedDashboardPairFrames'
 import {
-  CHART_PALETTES, CHART_PALETTE_IDS, CHART_PALETTE_STORAGE_KEY, assignEntitySeriesStyles, entitySeriesStyle,
-  readManagedChartPalette, saveManagedChartPalette, segmentSeriesStyle, yearSeriesStyle,
+  CHART_PALETTES, CHART_PALETTE_IDS, CHART_PALETTE_STORAGE_KEY, assignEntitySeriesStyles, assignSegmentSeriesStyles,
+  entitySeriesStyle, readManagedChartPalette, saveManagedChartPalette, segmentSeriesStyle, yearSeriesStyle,
   type EntityPresence, type ManagedV2FigureInput,
 } from './managedChartPalette'
 import { MANAGED_PDF_FIGURE_TYPE, MANAGED_SCREEN_FIGURE_TYPE, type ManagedFigureTypography } from './managedChartFigureType'
@@ -1054,6 +1054,8 @@ describe('segment series fill assignment (P15)', () => {
   })
 
   it('keeps the semantic slot of a known segment while an unlisted label moves', () => {
+    // The trailing-`а`-less `Вне прайм-тайм` is deliberately NOT in the slot map
+    // (the canonical label is `Вне прайм-тайма`), so it must be the label that moves.
     const primeCanonical = ['Вне блока', 'Вне прайм-тайма', 'Прайм-тайм', 'Unknown']
     for (const paletteId of CHART_PALETTE_IDS) {
       const prime = convertManagedChart(profileDefinition('prime_status'), renderedResult([BRAND_A], [...primeCanonical, 'Вне прайм-тайм']), { ...v2, paletteId })
@@ -1061,6 +1063,8 @@ describe('segment series fill assignment (P15)', () => {
       for (const label of primeCanonical) {
         expect(primeColours.get(label)).toBe(segmentSeriesStyle(paletteId, 'prime_status', label).color)
       }
+      // The canonical prime label keeps its literal third year slot, not just the oracle.
+      expect(primeColours.get('Прайм-тайм')).toBe(CHART_PALETTES[paletteId].years[2])
       const unlisted = primeColours.get('Вне прайм-тайм')!
       for (const label of primeCanonical) expect(unlisted).not.toBe(primeColours.get(label))
 
@@ -1157,6 +1161,31 @@ describe('segment series fill assignment (P15)', () => {
           if (colour === other) continue
           expect(perceptualDistance76(colour, other)).toBeGreaterThanOrEqual(10)
         }
+      }
+    }
+  })
+
+  it('keeps 209 unlisted channel segments exactly distinct with the perceptual guard', () => {
+    // The dense export fixture's `channel-mix`: 209 brands, none of which is in the
+    // `channel` slot map, so the walk takes 17 catalogue fills and derives 192.
+    const segments = Array.from({ length: 209 }, (_, index) => `brand:${index}`)
+    const fills = (): string[] => [...assignSegmentSeriesStyles(v2, 'channel', segments).values()].map((style) => style.color)
+    const first = fills()
+    const second = fills()
+    const palette = CHART_PALETTES[v2.paletteId]
+    expect(first).toHaveLength(segments.length)
+    expect(second).toEqual(first)
+    expect(new Set(first).size).toBe(segments.length)
+    const catalogue = first.filter((color) => !color.startsWith('hsl('))
+    const derived = first.filter((color) => color.startsWith('hsl('))
+    expect(catalogue).toHaveLength(palette.channels.length)
+    expect(new Set(catalogue)).toEqual(new Set(palette.channels))
+    expect(derived).toHaveLength(segments.length - palette.channels.length)
+    // The bounded search keeps the CIE76 guard at this cardinality.
+    for (const colour of derived) {
+      for (const other of first) {
+        if (colour === other) continue
+        expect(perceptualDistance76(colour, other)).toBeGreaterThanOrEqual(10)
       }
     }
   })

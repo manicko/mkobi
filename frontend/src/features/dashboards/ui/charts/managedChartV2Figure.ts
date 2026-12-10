@@ -1541,6 +1541,9 @@ function profileStack(
     const segmentLabel = segmentLegendName(field, segment)
     return [barTrace({
       name: wrapPlotlyLabel(segmentLabel, DEFAULT_LABEL_WIDTH),
+      // `renderedSegments` is exactly the traced set, so the map always has this
+      // label; the `??` stays as a defensive single-label resolver (never a
+      // second colour source) for a caller that traces outside the walk list.
       style: styles.get(segment) ?? segmentSeriesStyle(input.paletteId, field, segment), rows,
       category: (key) => rowDimension(key, 'group'), label: (id) => `${entityHoverLabel(groups.get(id), id)} · ${segmentLabel}`,
       horizontal, shareWidth: share, shareLabel: true, legendRank: horizontal ? index : segments.length - index,

@@ -195,12 +195,14 @@ for the callable → test map.
 ### Chart series colour default
 
 All default series colours for managed V2 charts are assigned in
-`features/dashboards/ui/charts/managedChartPalette.ts`; no builder picks a series
-colour independently. Two catalogue sources feed it: the ten `brand` slots plus
-`palette.others` for entity stacks, and the field-specific lists in
-`segmentColors` for segment stacks. `theissV2PaletteSlots.json` is the only
-semantic slot catalogue: a label listed for a field is pinned to that list's
-index, and every other label is unlisted.
+`features/dashboards/ui/charts/managedChartPalette.ts`; no builder derives a
+*categorical* series colour independently. The G11 single-point marker
+(`brand[0]`) and the prior-year comparison line (`COMPARISON_LINE_COLOR` in
+`managedChartPlotValues.ts`) are declared constants, not per-series assignments.
+Two catalogue sources feed it: the ten `brand` slots plus `palette.others` for
+entity stacks, and the field-specific lists in `segmentColors` for segment stacks.
+`theissV2PaletteSlots.json` is the only semantic slot catalogue: a label listed
+for a field is pinned to that list's index, and every other label is unlisted.
 
 **Catalogue pins are reserved first and are absolute.** A rendered entity keeps
 its hash slot unless an earlier rendered entity that physically touches it holds
@@ -216,18 +218,35 @@ segments with rows (otherwise the sorted rendered keys), taking the first free
 catalogue slot from the slot their own stable hash prefers and avoiding every
 pin and every earlier unlisted fill. Because per-brand presence can omit any
 intermediate segment, the rule is all rendered segments pairwise distinct, not
-merely consecutive in nominal order.
+merely consecutive in nominal order. `segmentSeriesStyle` stays the single-label
+resolver and the pin source; chart-wide assignment goes through
+`assignSegmentSeriesStyles`, and `profileStack`'s `?? segmentSeriesStyle(...)` is
+a defensive single-label fallback because the walk list is exactly the traced
+segment set.
 
-**Overflow is a perceptual derived solid.** On catalogue exhaustion the segment
-takes a deterministic golden-angle `hsl(H 65% 50%)` colour keyed by
-`${field}:${segment}`. The candidate steps until the module-private
-`perceptualDistance76` helper (sRGB→linear→XYZ→Lab D65, CIE76) reports ΔE76 ≥ 10
-against every colour used in that chart: pins, catalogue slots and any earlier
-derived colour. The walk is bounded at 360 attempts and returns its last
-candidate if none clears, which is unreachable for a finite used-colour set. A
-derived colour is palette-independent and outside the approved catalogue; the
-entity `overflowSeriesStyle` keeps `P14`'s exact-string blocking and is
-unchanged. `culori` is not imported.
+**Overflow is a bounded perceptual derived solid.** On catalogue exhaustion the
+segment takes a colour from a deterministic, bounded candidate space over hue,
+lightness and saturation — not a single fixed S/L ring — keyed by
+`${field}:${segment}`: eighteen lightness/saturation levels, each with
+twenty-four golden-angle hue steps from the segment's own stable hash, for 432
+candidates. Candidate Lab values and every used colour's Lab value are cached, so
+the walk converts each distinct colour once instead of once per comparison, and
+the inner loop compares squared CIE76 distances. The walk returns the first
+candidate that clears the module-private `perceptualDistance76` helper
+(sRGB→linear→XYZ→Lab D65, CIE76) at ΔE76 ≥ 10 against every colour used in that
+chart: pins, catalogue slots and any earlier derived colour. Exact distinctness is
+unconditional at every cardinality: catalogue colours are only required to differ
+exactly, and a population that cannot be perceptually separated — for example the
+209-segment `channel-mix` export stress fixture against its 17-colour catalogue —
+takes the deterministic maximum-separation exactly-distinct colour, which is the
+recorded best-effort residual rather than a perceptual guarantee, while the ΔE76
+≥ 10 guarantee holds for every derived colour whenever a clear candidate exists.
+If even the maximum-separation colour is perceptually identical to a used colour,
+the walk widens deterministically across the eighteen levels to the first unused
+colour, so exact distinctness never depends on the guard. A derived colour is
+palette-independent and outside the approved catalogue; the entity
+`overflowSeriesStyle` keeps `P14`'s exact-string blocking and is unchanged.
+`culori` is not imported.
 
 **Surfaces.** Entity stacks G01/G02/G04 keep the `P14` walk. Segment stacks
 G05–G10 (including horizontal stacks) adopt the segment rule through the single
@@ -246,7 +265,10 @@ an accepted limitation, not coverage. Under PDF population truncation a
 walk list is declared, while a row-derived order can move a later unlisted
 label's fill when a middle label vanishes (research 346 R2). Entity charts above
 ten rendered identities can still show a duplicate legend swatch for two entities
-that never touch (`P14`).
+that never touch (`P14`). The `duration_seconds` key normalisation
+(`String(Number(segment))`) can pin two spellings of one numeric duration — `5`,
+`05`, `5.0` — to the same slot and would duplicate if both rendered; integer
+duration data cannot reach it.
 
 ### Export (PNG and PDF)
 
@@ -368,7 +390,10 @@ unchanged by construction. The pitch becomes the visible band pitch (`plot width
 weeks that actually fit. The fractional ends follow Plotly's own draw rule: a week
 is labelled only when its band centre is inside the viewport, so `ceil(from)` is the
 first and `floor(to)` the last labelled week, and a window panned past the data
-clamps to `[-0.5, N - 0.5]` instead of producing an empty tick set. The numeric
+clamps to `[-0.5, N - 0.5]` instead of producing an empty tick set. A window
+whose span contains no band centre — narrower than one week and lying between two
+centres — draws no tick at all, matching Plotly's draw rule; this zero-label case
+is stated, not treated as a defect. The numeric
 totals are drawn on a second, width-based stride of those labelled weeks at the
 annotation font, so a wide total thins the totals and never the axis. The category
 range is pinned to the visible window — `[-0.5, N - 0.5]` when nothing is zoomed —
