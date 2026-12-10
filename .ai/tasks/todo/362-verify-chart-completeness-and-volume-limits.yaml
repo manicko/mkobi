@@ -34,13 +34,14 @@ pass_criteria:
   - "Matching eligible facts and valid zeros contribute exactly once at the chart's intended grain. Source nulls and filters retain their semantics. API and display completeness agree and the generic Partial coverage label is absent from applicable interactive and exported output."
   - "The representative real and at-least-10× tests support the stated completeness and performance claim within the measured envelope. The over-limit case follows the explicit documented outcome and never appears silently complete."
   - "If the chosen implementation is withdrawn after a supported no-go, independently assess the causal proof and return the unsatisfied product requirement to the maintainer with precise limits. Do not accept the feature on the no-go finding alone."
+  - "R-1/2026-12-10 — completeness is a property of a **non-refused** result. A chart with `status: output_limit` is never complete regardless of the coverage counters it carries, and a coverage object with `measured_facts == applicable_facts > 0` does not imply completeness on its own. A refused chart is judged on its typed refusal payload and on rendering, freezing and exporting no completeness statement, never on the numbers inside its coverage object — the refused G03 carries the same object as the complete G03."
 
 acceptance_evidence:
   - "Independent oracle, manifests and rerun limits, pinned representative output checks and per-category verdict under .ai/tasks/validation/."
 
 tests_to_run:
-  - ".\\Makefile.ps1 test-select tests/dashboard_packages/test_batch_null_aggregates.py tests/dashboard_packages/test_dashboard_query_coverage.py tests/test_aggregate_row_caps.py"
-  - ".\\Makefile.ps1 fe-test-fast managedMetricCoverage.test.ts ManagedChartCard.test.tsx UnmanagedDashboardView.test.tsx managedExportCoverage.test.ts managedDashboardPdfPlan.test.ts managedDashboardExportSnapshot.test.ts managedDashboardExport.boundedPopulation.test.ts"
+  - ".\\Makefile.ps1 test-select tests/dashboard_packages/test_batch_null_aggregates.py tests/dashboard_packages/test_dashboard_query_coverage.py tests/test_aggregate_row_caps.py tests/dashboard_packages/test_theiss_witness_oracle.py"
+  - ".\\Makefile.ps1 fe-test-fast managedMetricCoverage.test.ts ManagedChartCard.test.tsx UnmanagedDashboardView.test.tsx managedExportCoverage.test.ts managedDashboardPdfPlan.test.ts managedDashboardExportSnapshot.test.ts managedDashboardExport.boundedPopulation.test.ts ManagedChartRenderer.test.tsx managedChartConversion.test.ts"
   - ".\\Makefile.ps1 config-check --contracts"
   - "npm --prefix frontend run build"
 
@@ -112,6 +113,16 @@ g1_addendum:
       `_annual_chart` totals, `_weekly_chart`, `_profile_chart`, `_scatter_chart`) and three of those need
       a census on the refusal path (`_annual_chart` shares, `_annual_chart` totals, `_weekly_chart`). Check
       every limit family, not a sample, and verify each refusal's payload and its cost.
+    limit_families_superseded_R1_2026_12_10: >-
+      ATTRIBUTED CORRECTION — validation `R-1` (`.ai/tasks/validation/batch-342-343-357.md`, revalidation
+      of commit `ea634724`). The family enumeration in `limit_families` above matches the shipped tree and
+      is retained: two of the seven refusal branches attach `metric_coverage`, five attach none. What is
+      superseded is the closing instruction to treat the branch count as a defect to be closed and its
+      cost as still owed. The five-branch omission is now the intended shipped contract, not a gap: the
+      interference-free reading is that coverage is attached where the census already runs before the
+      count check (`_comparable_ytd_chart`, `_profile_scatter_chart`) and nowhere else until `364` makes
+      the refusal-path census cheap. Verify each family's actual payload rather than a uniform shape, and
+      apply the shipped refusal contract in `refusal_superseded_R1_2026_12_10` below.
 
   label_and_refusal_checks:
     label: >-
@@ -133,6 +144,29 @@ g1_addendum:
       distinct from a partially displayed one. The sentence must never stand for missing source values,
       incomplete coverage or an ordinary NULL, and no query behaviour, capacity limit or completeness
       semantics may move with it.
+    refusal_superseded_R1_2026_12_10: >-
+      ATTRIBUTED CORRECTION — validation `R-1` (`.ai/tasks/validation/batch-342-343-357.md`, revalidation
+      of commit `ea634724`). This REPLACES the first sentence of the `refusal` block above ("Verify the
+      uniform payload on every `output_limit` branch"), which is superseded: 343's uniform attachment was
+      implemented, measured as a refusal-latency risk, and reverted, so it is not the shipped contract.
+      Verify instead, across every limit family and not a sample:
+      (1) every refusal carries the exact `true_row_count`, `returned_row_count: 0` and
+      `unavailable_reason: output_limit`, with no partial payload and no silent truncation;
+      (2) `metric_coverage` is present only on the two families whose census runs before the limit check —
+      `_comparable_ytd_chart` (G03) and `_profile_scatter_chart` — with `measured_facts` reflecting that
+      census (comparable-window facts for G03, `0` for the scatter), and is absent on the other five —
+      `_annual_chart` shares, `_annual_chart` totals, `_weekly_chart`, `_profile_chart`, `_scatter_chart` —
+      and documented as deliberately absent in `docs/02-dashboards/dashboards-managed-query-api.md` and in
+      `343…DONE.yaml`'s `uniform_refusal_payload` correction, with attachment deferred to task `364`;
+      (3) a refused chart never renders or exports a completeness statement — no coverage chip, no card
+      sentence, no warning sentence in the frozen export snapshot note and no `Покрытие …` PDF line — and
+      in particular no `Complete: N of N` claim, including on a refused G03 whose coverage object is
+      identical to that of its complete chart.
+      Everything else in the `refusal` block above still applies unchanged: the status guard, the verbatim
+      superseding sentence, the two payload values, the retained `Output limit` chip, the no-new-query and
+      no-`DISTINCT` constraint, the grouped-rows-not-series wording and the source-null boundary. Refusal
+      latency must not regress: a refusal that grows a census and crosses the deadline returns `503`, and
+      that is a failure of this verification, not a passing refusal.
 
   gates:
     export_tests_added: >-
@@ -166,3 +200,16 @@ g1_addendum:
     The managed above-limit ruling row is still absent from `docs/00-overview/decision-register.md`. The
     approved wording is recorded in the task files, but the original pass criteria cite the ruling, so a
     `PASS` that rests on it is reported as blocked on that row rather than accepted.
+  unresolved_owner_input_superseded_R1_2026_12_10: >-
+    ATTRIBUTED CORRECTION — validation `R-1` (`.ai/tasks/validation/batch-342-343-357.md`). The paragraph
+    above records the position before the row was written and is retained verbatim; it is no longer true.
+    The row exists: `TRR-R7` at `docs/00-overview/decision-register.md:142`, status `active`, narrowing
+    `DP-11-B` by name, recorded as the maintainer's ruling of 2026-12-10. A `PASS` that rests on the ruling
+    is therefore NOT blocked for the row's absence. What the verifier does instead is check the written row
+    against the content it was required to contain — the checklist in
+    `.ai/tasks/done/343-guarantee-complete-chart-results-by-default_DONE.yaml`
+    (`g1_addendum.unresolved_register_row.required_register_content`): narrow `DP-11-B` by name; keep
+    `DP-13-C` with its scope stated; bound grouped output rows and not distinct chart series; derive the
+    cap from `data.max_rows_per_graph` rather than a numeric literal in prose; and state what happens to
+    the `missing_dimension_facts` clause. A shortfall against that checklist is reported as a documentation
+    finding, not as a blocked ruling.

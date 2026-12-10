@@ -11,6 +11,11 @@ priority: high
 # `dashboard_query_service.py`'s per-family reductions and `dashboard_query_repo.py`'s count/scan path; it
 # also needs 343's final refusal payload (uniform `metric_coverage` on every `output_limit` branch and the
 # published effective limit) before it re-plans the scans that produce those refusals.
+# R-1/2026-12-10 CORRECTION: the "uniform `metric_coverage` on every `output_limit` branch" half of that
+# sentence is superseded. 343 ships the published effective limit, but attaches coverage only on the two
+# families whose census runs before the limit check and deliberately omits it on the other five to protect
+# refusal latency. See `refusal_payload_correction` at the end of this file; the outcome that would make
+# attachment uniform is now one of this task's own obligations.
 depends_on:
   - "342"
   - "343"
@@ -326,3 +331,67 @@ evidence_correction:
       predate the correction; §4.3 of the revised report reports its own rows. They remain a scale
       anchor only, and the attribution above replaces them as the premise. This task still produces
       its own EXPLAIN plans, per-stage timings and artifacts instead of inheriting 342's.
+
+# ─────────────────────────────────────────────────────────────────────────────
+# REFUSAL-PAYLOAD CORRECTION — attributed amendment, 2026-12-10.
+#
+# Appended by validation `R-1` (`.ai/tasks/validation/batch-342-343-357.md`, revalidation of commit
+# `ea634724`). It corrects one half-sentence of the header comment and adds one outcome requirement.
+# It removes no criterion, reworded none, selects no optimization and moves no dependency; both
+# acceptance axes keep their shipped text.
+# ─────────────────────────────────────────────────────────────────────────────
+refusal_payload_correction:
+
+  attribution: >-
+    Validation `R-1` on the delivered `343`, which implemented the uniform attachment this task's header
+    assumed, measured its refusal-path cost, and reverted it.
+
+  superseded_header_requirement: >-
+    The header sentence "it also needs 343's final refusal payload (uniform `metric_coverage` on every
+    `output_limit` branch and the published effective limit)" is superseded and is retained verbatim, in
+    the header and here, as history. `343` does publish the effective limit (`ChartResult.output_limit` =
+    `min(data.max_rows_per_graph, remaining_budget)`), and it attaches `metric_coverage` on the two
+    families whose census runs before the limit check — `_comparable_ytd_chart` and
+    `_profile_scatter_chart`. The other five refusal branches — `_annual_chart` shares, `_annual_chart`
+    totals, `_weekly_chart`, `_profile_chart`, `_scatter_chart` — deliberately carry no coverage object.
+    That omission protects refusal latency; it is not a gap a verifier or this task's planner may assume
+    `343` will close.
+
+  measured_basis: >-
+    Measured on the wide 10x scope from 342's census matrix, the statements such an attachment needs cost
+    ~6.95 s on G09 `position-mix` (3,045.5 ms census + 3,902.8 ms missing-dimension) against a chart whose
+    10x reduction already takes 26.799 s, and ~45.3 s on G10 `channel-mix` (20,485.9 ms + 24,820.8 ms)
+    against a reduction already at 30.286 s. On a read that is already over budget, a refusal-path census
+    of that size converts a truthful `output_limit` into a `503`, which is a worse product outcome than an
+    omitted diagnostic object.
+
+  outcome_requirement: >-
+    One outcome of this task is a refusal-path census cheap enough to attach `metric_coverage` on every
+    `output_limit` branch without pushing a refusal past `managed_query_timeout_seconds`. This is stated
+    as an outcome, not as a prescribed optimisation: no census rewrite, index, memory setting or query
+    shape is selected here, and the means are chosen from this task's own measurement like every other
+    candidate in `changes`, with a before/after record per change. Until that outcome is measured and met,
+    the five branches carry no coverage object and that is the correct shipped behaviour. `343`'s record
+    states the same deferral
+    (`.ai/tasks/done/343-guarantee-complete-chart-results-by-default_DONE.yaml`,
+    `g1_addendum.uniform_refusal_payload`).
+
+  acceptance_criterion_2_unchanged: >-
+    `acceptance_criteria` item 2 keeps its "the uniform `metric_coverage` present" clause exactly as
+    written. That axis refuses by cardinality growth, and the obligation is discharged by this task's own
+    cheap-refusal-census outcome rather than by `343`. This correction relaxes, rewords and withdraws
+    nothing in either acceptance axis; only the header's assumption about what `343` hands over is
+    corrected. If the measurement shows the outcome cannot be met inside the budget, that is reported as
+    residual evidence under criterion 6, not as a silent reinstatement of the uniform-attachment demand
+    against `343`.
+
+  completeness_is_a_property_of_a_non_refused_result: >-
+    DEFINITIONAL CLAUSE — recorded once here, where this task reasons about the refused result, because
+    neither acceptance axis nor the published definition carries it. Completeness is a property of a
+    **non-refused** result. A chart with `status: output_limit` is never complete regardless of the
+    coverage counters it carries, and a coverage object with `measured_facts == applicable_facts > 0` does
+    not imply completeness on its own: the refused G03 carries exactly the same coverage object as the
+    complete G03 because its census runs before the limit check. Criterion 1's "every chart `complete`, no
+    `output_limit`" and criterion 2's refusal payload are therefore disjoint claims — a refusal on the
+    cardinality axis can never be scored as a completeness success, and no capacity or census change made
+    here may cause a completeness claim to be attached to a refused chart.

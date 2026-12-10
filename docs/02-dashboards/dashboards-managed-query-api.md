@@ -272,7 +272,13 @@ whole scope.
 **Completeness rule.** A managed chart result is **complete** when, for the
 applied filter scope, `observed_facts == applicable_facts` — every fact in scope
 is placeable — and `measured_facts == applicable_facts` — the reduction read
-every applicable fact. A chart whose dimension cannot place some facts states
+every applicable fact. Completeness is a property of a **non-refused** result: a
+chart with `status: output_limit` is never complete, regardless of the coverage
+counters it carries; a coverage object whose `measured_facts == applicable_facts`
+does not by itself establish completeness; and a completeness statement is
+emitted only for a result that is neither refused nor truncated — the coverage
+object is diagnostics, never a completeness certificate. A chart whose dimension
+cannot place some facts states
 `observed_facts = applicable_facts + missing_dimension_facts` instead. A measure
 may still be observed fewer times than `applicable_facts` where the deficit is
 **source-absent** — the source cell was blank. That residue is a diagnostic

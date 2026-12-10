@@ -25,6 +25,10 @@ files:
       - type: class
         name: "DashboardQueryService"
       # G1/2026-12-10: every `output_limit` branch must carry the coverage object (F-3).
+      # R-1/2026-12-10 CORRECTION (validation `.ai/tasks/validation/batch-342-343-357.md`): that is NOT
+      # what shipped. The refusal payload attaches `metric_coverage` only on the two families whose census
+      # already runs before the limit check. The requirement above is retained as history; the shipped
+      # contract is `g1_addendum.uniform_refusal_payload.requirement_superseded_R1_2026_12_10`.
       - type: function
         name: "_finalize"
       - type: function
@@ -115,7 +119,7 @@ acceptance_evidence:
   - "Criterion 8: `git diff --stat` over `src/mkobi` showing no ingestion or aggregation change made solely to eliminate coverage indicators."
 
 tests_to_run:
-  - ".\\Makefile.ps1 test-select tests/dashboard_packages/test_batch_null_aggregates.py tests/dashboard_packages/test_dashboard_query_coverage.py tests/test_aggregate_row_caps.py"
+  - ".\\Makefile.ps1 test-select tests/dashboard_packages/test_batch_null_aggregates.py tests/dashboard_packages/test_dashboard_query_coverage.py tests/test_aggregate_row_caps.py tests/dashboard_packages/test_theiss_witness_oracle.py"
   - ".\\Makefile.ps1 fe-test-fast managedMetricCoverage.test.ts ManagedChartCard.test.tsx UnmanagedDashboardView.test.tsx managedExportCoverage.test.ts managedDashboardPdfPlan.test.ts managedDashboardExportSnapshot.test.ts managedDashboardExport.boundedPopulation.test.ts ManagedChartRenderer.test.tsx managedChartConversion.test.ts"
   - ".\\Makefile.ps1 config-check --contracts"
   - "npm --prefix frontend run build"
@@ -169,12 +173,52 @@ g1_addendum:
       Attach `metric_coverage` on every `output_limit` branch, and suppress the coverage statement in
       the UI whenever `status === 'output_limit'`. This sits inside AC2's existing "system-imposed
       omissions have an explicit bounded outcome", so AC2 is not rewritten.
+    requirement_superseded_R1_2026_12_10: >-
+      ATTRIBUTED CORRECTION — validation `R-1` (`.ai/tasks/validation/batch-342-343-357.md`,
+      revalidation of commit `ea634724`). The `requirement` text above is retained verbatim as the G1
+      record of what was required before the change was reverted; it is NOT the shipped contract and
+      must not be enforced as written. Its first sentence ("Attach `metric_coverage` on every
+      `output_limit` branch") is withdrawn. Its second sentence (suppress the coverage statement in the
+      UI whenever `status === 'output_limit'`) shipped unchanged and stays in force.
+    shipped_state: >-
+      Coverage now rides only on the two families whose census is computed before the limit check —
+      `_comparable_ytd_chart` (G03) and `_profile_scatter_chart` — and on nothing else. The other five
+      refusal branches — `_annual_chart` shares, `_annual_chart` totals, `_weekly_chart`,
+      `_profile_chart` and `_scatter_chart` — deliberately carry no `metric_coverage` object until task
+      `364` (`.ai/tasks/todo/364-remediate-managed-read-path-capacity.yaml`) makes the refusal-path
+      census cheap, and the backend test asserts the object absent on each of them
+      (`test_dashboard_query_coverage.py`). Every refusal regardless of family still carries the exact
+      `true_row_count`, `returned_row_count: 0` and `unavailable_reason: output_limit`.
+    why_the_alternative_was_rejected: >-
+      Refusal latency must not regress. The refused read is the path that is already over budget, so a
+      census taken on it can convert a truthful `status: output_limit` into a
+      `503 MANAGED QUERY EXCEEDED ITS TIME BUDGET`. Measured on the wide 10x scope from 342's own census
+      matrix, the added statements cost ~6.95 s on G09 `position-mix` (3,045.5 ms census + 3,902.8 ms
+      missing-dimension) against a chart whose 10x reduction already takes 26.799 s, and ~45.3 s on G10
+      `channel-mix` (20,485.9 ms + 24,820.8 ms) against a reduction already at 30.286 s. Uniform
+      attachment now is the rejected alternative: it was demanded by the earlier record, it was
+      implemented, and it was reverted for exactly this measured reason. The 1.28 s per census figure the
+      change was originally budgeted against is the number 342's Revision 3 withdrew.
+    what_removes_the_ambiguity_instead: >-
+      The user-visible ambiguity the uniform object was meant to remove is gone without it. The card's
+      status guard suppresses the coverage statement on a refused card, the derivation returns a silent
+      `source_gap` state for a source-null gap, and a refused card therefore renders neither the chip nor
+      the sentence. The absent object on five branches is machine-readable only, and
+      `docs/02-dashboards/dashboards-managed-query-api.md` states which families carry it, why the
+      others do not and that `364` owns the remaining attachment.
     verified_branches: >-
       Verified in this tree; enumerate the branches rather than trusting a count. Two of the seven limit
       branches pass `metric_coverage` today — `_comparable_ytd_chart` (census taken before the count
       check) and `_profile_scatter_chart`. Five omit it: `_annual_chart` shares, `_annual_chart` totals,
       `_weekly_chart`, `_profile_chart`, `_scatter_chart`. The earlier count of six is wrong and is
       corrected here; the requirement ("every branch") is unchanged.
+    verified_branches_closing_clause_superseded_R1_2026_12_10: >-
+      The enumeration in `verified_branches` above matches the shipped tree and is retained as written.
+      Only its closing sentence — "the requirement ('every branch') is unchanged" — is superseded: the
+      requirement did change, per `requirement_superseded_R1_2026_12_10`. Likewise the "up to 1.28 s"
+      figure in `refusal_census_cost` below is the value 342's Revision 3 withdrew; the measured cost of
+      that census on the wide 10x scope is the ~6.95 s / ~45.3 s pair recorded in
+      `why_the_alternative_was_rejected`, which is why the five branches now carry no object at all.
     refusal_census_cost: >-
       Three of the five need a census computed on the refusal path, because their coverage is derived
       from the reduced buckets the refusal discards: `_annual_chart` shares, `_annual_chart` totals and
@@ -215,6 +259,20 @@ g1_addendum:
       date-range `Coverage:` line stay exactly as they are; no zero imputation, no fabricated observation
       and no denominator adjustment. Keep the `partial` member of `MeasureCoverageState` readable for
       legacy v2 artifacts even if the classifier stops producing it.
+    completeness_is_a_property_of_a_non_refused_result: >-
+      DEFINITIONAL CLAUSE — missing from the definition this task published; recorded here from validation
+      A-1 ("the one finding most likely to bite the next maintainer",
+      `.ai/tasks/validation/batch-342-343-357.md`). Completeness is a property of a **non-refused**
+      result. A chart with `status: output_limit` is never complete, regardless of the coverage counters
+      it carries: a refused G03 reports exactly the same coverage object as a complete G03 — including
+      `measured_facts == applicable_facts > 0` — because its census runs before the limit check. A
+      coverage object with `measured_facts == applicable_facts > 0` therefore does not imply completeness
+      on its own, and neither does `observed_facts == applicable_facts` alone. `classifyMeasureCoverage`
+      is deliberately status-blind, so the contract is enforced at the consumers — the card's
+      `!isOutputLimit` guard and the export's whole-document refusal — and every future consumer of a
+      coverage object (report, API client, second export path, verifier applying the rule literally) must
+      carry the same status check. No consumer may publish a `complete` state, a `Complete: N of N`
+      statement or any other completeness claim for a refused result.
 
   preserved_dimension_diagnostic:
     finding: V-7 gap 5; validation warning "removing the source-null warning also removes the dimension-loss warning".
@@ -347,6 +405,24 @@ g1_addendum:
       (`TRR-R1`..`TRR-R6` and `DP-11-B` exist; no `TRR-R7` and no completeness row). The wording above is
       the approved text, but the register row is what the original `acceptance_evidence` requires, so this
       task is not acceptable until the row is written or the evidence line is amended by the owner.
+    state_superseded_R1_2026_12_10: >-
+      ATTRIBUTED CORRECTION — validation `R-1` (`.ai/tasks/validation/batch-342-343-357.md`). The `state`
+      text above records the position before the row was written and is retained verbatim; it is no longer
+      true. The managed above-limit ruling row exists: `TRR-R7` at
+      `docs/00-overview/decision-register.md:142`, status `active`, narrowing `DP-11-B` by name. It was
+      written as the maintainer's ruling of 2026-12-10. The original `acceptance_evidence` requirement it
+      was blocking — "Reference the maintainer's global completeness ruling in
+      `docs/00-overview/decision-register.md` before acceptance" — is therefore satisfied, and this task is
+      no longer blocked on that row.
+    required_register_content_status: >-
+      `required_register_content` below is retained as the checklist the written row was required to meet,
+      not as an open action, and `TRR-R7` meets it: it narrows `DP-11-B` by name rather than claiming not to
+      affect it, keeps `DP-13-C` unchanged with its scope stated, says the cap bounds grouped output rows
+      and never calls them series, binds `{series_limit}` to the payload's effective cap
+      (`ChartResult.output_limit` = `min(data.max_rows_per_graph, remaining_budget)`), derives that cap from
+      `data.max_rows_per_graph` instead of hardcoding a numeric limit in prose, and places
+      `missing_dimension_facts` among the machine-readable diagnostics that replace the removed visible
+      statement.
     required_register_content: >-
       When the row is written it must narrow `DP-11-B` (and `DP-13-C`) by name rather than claiming not to
       affect them: both are active and neither is scoped to the ordinary path in its own text, and this
