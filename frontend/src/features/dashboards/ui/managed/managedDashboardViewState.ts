@@ -50,6 +50,16 @@ export const MANAGED_GENERATION_CONFLICT_MESSAGE =
 /** Shown when access to the managed dashboard is denied. */
 export const MANAGED_ACCESS_DENIED_MESSAGE = 'You do not have access to this dashboard.'
 
+/**
+ * Shown when a scoped read failed because the session credential was not accepted.
+ *
+ * A 401 is a recoverable credential/session fault, not an authorization decision,
+ * so it never reuses the access-denied copy: the reader gets a retry that
+ * re-issues exactly the scopes that failed.
+ */
+export const MANAGED_SESSION_RECOVERY_MESSAGE =
+  'Your session needs to be refreshed. Retry to restore this report.'
+
 /** Shown when a successful managed response carries no charts. */
 export const MANAGED_EMPTY_DATA_MESSAGE =
   'This dashboard has no charts to display for the current selection.'

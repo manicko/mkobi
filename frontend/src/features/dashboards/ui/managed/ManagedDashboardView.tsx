@@ -97,6 +97,7 @@ import {
   MANAGED_NO_PUBLISHED_DATA_MESSAGE,
   MANAGED_OPTIONS_FAILED_MESSAGE,
   MANAGED_QUERY_FAILED_MESSAGE,
+  MANAGED_SESSION_RECOVERY_MESSAGE,
   MANAGED_VALIDITY_PENDING_MESSAGE,
   UNSUPPORTED_MANAGED_CAPABILITY_MESSAGE,
   ManagedDashboardQueryLifecycle,
@@ -730,7 +731,7 @@ interface V2OptionResult {
 }
 
 function v2Terminal(error: unknown, failure: ManagedQueryFailure): boolean {
-  return error instanceof ManagedV2ResponseMismatchError || failure.status === 401 ||
+  return error instanceof ManagedV2ResponseMismatchError ||
     failure.kind === 'forbidden' || failure.kind === 'not_found' || failure.kind === 'data_incompatible'
 }
 
@@ -1686,7 +1687,17 @@ function ManagedV2DashboardView({
   if (blank) state = <Alert severity="warning">{UNSUPPORTED_MANAGED_CAPABILITY_MESSAGE}</Alert>
   else if (currentProblem?.recovering && !metadataError) state = <Alert severity="info">{MANAGED_LOADING_MESSAGE}</Alert>
   else if (dataIncompatible || failed?.kind === 'data_incompatible') state = <Alert severity="error">{MANAGED_DATA_INCOMPATIBLE_MESSAGE}</Alert>
-  else if (failed?.kind === 'forbidden' || failed?.status === 401) state = <Alert severity="error">{MANAGED_ACCESS_DENIED_MESSAGE}</Alert>
+  else if (failed?.kind === 'forbidden') state = <Alert severity="error">{MANAGED_ACCESS_DENIED_MESSAGE}</Alert>
+  else if (failed?.kind === 'unauthenticated') state = (
+    <Alert
+      severity="error"
+      action={!metadataError && (marketQuery.error || (!!marketRequest.audience && structureQuery.error))
+        ? <Button color="inherit" size="small" onClick={retryFailedApply}>Retry</Button>
+        : undefined}
+    >
+      {MANAGED_SESSION_RECOVERY_MESSAGE}
+    </Alert>
+  )
   else if (currentProblem?.failure.kind === 'generation_conflict') state = <Alert severity="warning">{MANAGED_GENERATION_CONFLICT_MESSAGE}</Alert>
   else if (failed) state = (
     <Alert

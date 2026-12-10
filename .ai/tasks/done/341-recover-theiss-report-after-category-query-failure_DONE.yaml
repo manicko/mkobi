@@ -3,9 +3,8 @@ title: "Restore the Theiss report after a category-driven query failure"
 roadmap_milestone: TRR-02
 executor: DeepSeek
 type: implementation
-status: blocked
+status: pending
 priority: high
-blocked_by: '340'
 
 depends_on:
   - "340"
@@ -42,3 +41,27 @@ tests_to_run:
 
 out_of_scope:
   - "Task 344 owns immediate year selection. Task 345 owns action placement."
+
+amendments:
+  - date: '2026-12-10'
+    attributed: 'Tech Lead, TRR-02 batch dispatch; evidence .ai/research/340-theiss-category-access-failure.md and .ai/tmp/audit-trr02-batch.md'
+    scope_clarification: >-
+      Task 340 established that the reported dashboard-wide access screen is the
+      managed scoped-read authentication boundary, not a category-scoped
+      authorization decision: a 401 returned to `requestManagedV2Query` (which
+      sends `skipAuthRefresh: true`) when the request interceptor omitted the
+      bearer for an expired access token. The backend has no category-scoped
+      authorization, so the fix must not add any. It must instead distinguish a
+      401 credential/session fault, which is recoverable (a distinct
+      session-recovery surface, at most one refresh-and-retry, stale results
+      fenced), from a 403 genuine denial, which keeps the access-denied copy and
+      offers no retry. The fix must cover the option-store read (`chart_ids: []`)
+      dispatched by a category draft edit as well as the market and structure
+      chart reads, because all three share the same boundary and the same
+      `execute` path. Do not add category-specific server authorization.
+    requirement_unchanged: >-
+      The original acceptance is unchanged: the failing category and a working
+      control must produce the fixture's expected chart data or an honest
+      supported empty state for the same authorized principal with no
+      dashboard-wide access loss; a genuine permission denial must remain
+      enforced; and any API error change must follow RFC 9457.

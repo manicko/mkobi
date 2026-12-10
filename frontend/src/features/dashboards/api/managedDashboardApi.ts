@@ -388,7 +388,16 @@ export const MANAGED_READ_TIMEOUT_MS = 45_000
 /** The one admission instance every managed V2 read passes through. */
 const managedReadAdmission = createManagedReadAdmission()
 
-/** Send the exact V2 key body once. The host owns recovery on a typed conflict. */
+/**
+ * Send the exact V2 key body once. The host owns recovery on a typed conflict.
+ *
+ * A 401 is left to the shared response interceptor, exactly as an option read
+ * leaves it: the credential is refreshed once and this same axios call is
+ * replayed with the same ``authSessionRevision``. The replay is the same call, so
+ * it never re-enters this function or its read admission lease. Reads recover
+ * like reads; only a write sets ``skipAuthRefresh``, because replaying a
+ * mutation would be wrong.
+ */
 export async function requestManagedV2Query(
   dashboardId: string,
   request: ManagedV2QueryRequest,
@@ -408,7 +417,7 @@ export async function requestManagedV2Query(
   try {
     requireCurrent()
     const { data } = await axiosInstance.post<DashboardPackageQueryResponse>(managedQueryPath(dashboardId), request, {
-      signal, authSessionRevision: authority.sessionRevision, skipErrorToast: true, skipAuthRefresh: true,
+      signal, authSessionRevision: authority.sessionRevision, skipErrorToast: true,
       timeout: MANAGED_READ_TIMEOUT_MS, transitional: { clarifyTimeoutError: true },
     })
     requireCurrent()
@@ -449,6 +458,7 @@ export type ManagedQueryFailureKind =
   | 'generation_conflict'
   | 'data_incompatible'
   | 'forbidden'
+  | 'unauthenticated'
   | 'not_found'
   | 'validation'
   | 'timeout'
@@ -511,8 +521,9 @@ function transportCode(error: unknown): string | null {
  * managed-read POST sets ``transitional.clarifyTimeoutError``) is the same
  * ``timeout`` kind as a server-side 503. Cancellation codes
  * (``ECONNABORTED``, ``ERR_CANCELED``, a native ``AbortError``) stay ``unknown``
- * so a filter change never renders as a failed read, and 401 keeps its ``unknown``
- * kind so the host can compensate for it.
+ * so a filter change never renders as a failed read. A 401 is its own
+ * ``unauthenticated`` kind: it is a credential/session fault the host recovers
+ * through its session-recovery surface, never an authorization decision.
  */
 export function classifyManagedQueryError(error: unknown): ManagedQueryFailure {
   const extracted = extractApiError(error)
@@ -529,6 +540,9 @@ export function classifyManagedQueryError(error: unknown): ManagedQueryFailure {
     extracted.code === ErrorCode.DASHBOARD_PACKAGE_DATA_INCOMPATIBLE
   ) {
     return { kind: 'data_incompatible', status, ...extracted }
+  }
+  if (status === 401) {
+    return { kind: 'unauthenticated', status, ...extracted }
   }
   if (status === 403) {
     return { kind: 'forbidden', status, ...extracted }

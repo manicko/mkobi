@@ -214,7 +214,7 @@ describe('callable V2 managed query commands', () => {
     },
   }
 
-  it('sends the key body once, rejects a mismatched response and skips auth replay', async () => {
+  it('sends the key body once, rejects a mismatched response and lets the interceptor recover the credential', async () => {
     const sessionRevision = beginAuthenticatedSession('current')
     const request = buildManagedV2OptionsRequest({ ...input, options: [{ control_id: 'names', offset: 12, limit: 20, search: '%_' }] })
     const { signal } = new AbortController()
@@ -227,7 +227,7 @@ describe('callable V2 managed query commands', () => {
       entity_scope: { ...request.entity_scope, entity_ids: [] } } })
     await expect(requestManagedV2Query('dash-1', request, caller, signal)).resolves.toEqual(valid)
     expect(post.mock.calls[0]).toEqual([managedQueryPath('dash-1'), request,
-      { signal, skipAuthRefresh: true, skipErrorToast: true, authSessionRevision: sessionRevision,
+      { signal, skipErrorToast: true, authSessionRevision: sessionRevision,
         timeout: 45_000, transitional: { clarifyTimeoutError: true } }])
     await expect(requestManagedV2Query('dash-1', request, caller, signal)).rejects.toBeInstanceOf(ManagedV2ResponseMismatchError)
     beginAuthenticatedSession('replacement')
@@ -959,7 +959,7 @@ describe('managed read admission and transport ceiling', () => {
 
     expect(MANAGED_READ_TIMEOUT_MS).toBe(45_000)
     expect(post.mock.calls[0][2]).toEqual({
-      signal, authSessionRevision: caller.sessionRevision, skipErrorToast: true, skipAuthRefresh: true,
+      signal, authSessionRevision: caller.sessionRevision, skipErrorToast: true,
       timeout: MANAGED_READ_TIMEOUT_MS, transitional: { clarifyTimeoutError: true },
     })
   })
@@ -1011,7 +1011,7 @@ describe('managed read admission and transport ceiling', () => {
     expect(probe.retainedScopeCount()).toBe(0)
   })
 
-  it('keeps cancellation, supersession and authentication failures out of the timeout kind', () => {
+  it('keeps cancellation and supersession out of the timeout kind and names a 401 as a session fault', () => {
     const classify = (error: unknown) => managedDashboardApi.classifyError(error).kind
     // Cancellation keeps today's `unknown` so a filter change never renders a
     // failed read; only the clarified transport timeout joins `503`.
@@ -1019,7 +1019,10 @@ describe('managed read admission and transport ceiling', () => {
     expect(classify(Object.assign(new Error('aborted'), { name: 'CanceledError', code: 'ECONNABORTED' }))).toBe('unknown')
     expect(classify(Object.assign(new Error('The operation was aborted'), { name: 'AbortError' }))).toBe('unknown')
     expect(classify(new AuthSessionSupersededError())).toBe('unknown')
-    expect(classify({ response: { status: 401, data: {} } })).toBe('unknown')
+    // A 401 is a recoverable credential/session fault, never an authorization
+    // decision: the host renders its own recovery surface for this kind.
+    expect(managedDashboardApi.classifyError({ response: { status: 401, data: {} } }))
+      .toMatchObject({ kind: 'unauthenticated', status: 401 })
     // The existing server-side timeout keeps its kind.
     expect(classify({ response: { status: 503, data: {} } })).toBe('timeout')
     expect(classify(Object.assign(new Error('timeout'), { code: 'ETIMEDOUT', isAxiosError: true }))).toBe('timeout')

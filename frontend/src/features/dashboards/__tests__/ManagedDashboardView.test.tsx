@@ -67,6 +67,7 @@ import {
   MANAGED_NO_PUBLISHED_DATA_MESSAGE,
   MANAGED_OPTIONS_FAILED_MESSAGE,
   MANAGED_QUERY_FAILED_MESSAGE,
+  MANAGED_SESSION_RECOVERY_MESSAGE,
   MANAGED_VALIDITY_PENDING_MESSAGE,
   UNSUPPORTED_MANAGED_CAPABILITY_MESSAGE,
   managedApplyOutcomeNotice,
@@ -1330,7 +1331,7 @@ describe('ManagedDashboardView V2 request and authority integration', () => {
     for (const [, body, { signal, ...options }] of post.mock.calls) {
       expect(body.entity_scope).toEqual({ dimension_mode: 'brand', category_ids: [], entity_ids: [] })
       expect(signal).toBeInstanceOf(AbortSignal)
-      expect(options).toEqual({ skipAuthRefresh: true, skipErrorToast: true, authSessionRevision: authority.sessionRevision,
+      expect(options).toEqual({ skipErrorToast: true, authSessionRevision: authority.sessionRevision,
         timeout: 45_000, transitional: { clarifyTimeoutError: true } })
     }
     const marketReads = () => chartBodies().filter((body) => body.chart_ids?.includes('annual')).length
@@ -3146,6 +3147,95 @@ describe('ManagedDashboardView retained result safety and recovery affordances',
     await waitFor(() => expect(post.mock.calls.length).toBeGreaterThan(calls))
     expect(await screen.findByText(MANAGED_AUDIENCE_REQUIRED_MESSAGE)).toBeInTheDocument()
     expect(screen.queryByText(MANAGED_OPTIONS_FAILED_MESSAGE)).not.toBeInTheDocument()
+  })
+
+  it('offers session recovery, not access denial, when a scoped read returns 401', async () => {
+    const dashboard = makeV2Dashboard()
+    dashboard.config.package_binding!.snapshot.filters[0].default = 'Adults 18+'
+    let failStructure = true
+    const held = hold<{ data: DashboardPackageQueryResponse }>()
+    post.mockImplementation((_url, request) => failStructure && request.chart_ids?.includes('channels')
+      ? held.promise : Promise.resolve({ data: makeV2Response(request, dashboard) }))
+    const user = userEvent.setup()
+    renderView(dashboard)
+    expect(await screen.findByText('Annual volume')).toBeInTheDocument()
+    const structureReads = () => chartBodies().filter((body) => body.chart_ids?.includes('channels')).length
+    expect(structureReads()).toBe(1)
+
+    await act(async () => { held.reject(apiError(401, ErrorCode.AUTHENTICATION_FAILED)); await Promise.allSettled([held.promise]) })
+
+    // A 401 is a credential/session fault, never an authorization decision: the
+    // distinct recovery copy replaces the access-denied copy, and the accepted
+    // market result plus the filters stay in place because nothing is fenced.
+    expect(await screen.findByText(MANAGED_SESSION_RECOVERY_MESSAGE)).toBeInTheDocument()
+    expect(screen.queryByText(MANAGED_ACCESS_DENIED_MESSAGE)).not.toBeInTheDocument()
+    expect(screen.getByText('Annual volume')).toBeInTheDocument()
+    expect(screen.getByRole('combobox', { name: 'Audience' })).toBeInTheDocument()
+
+    failStructure = false
+    await user.click(screen.getByRole('button', { name: 'Retry' }))
+    await waitFor(() => expect(structureReads()).toBe(2))
+    // Retry re-issues exactly the failed structure scope, not the market read.
+    expect(chartBodies().filter((body) => body.chart_ids?.includes('annual'))).toHaveLength(1)
+    await waitFor(() => expect(screen.queryByText(MANAGED_SESSION_RECOVERY_MESSAGE)).not.toBeInTheDocument())
+    expect(screen.getAllByTestId('plotly-values')).toHaveLength(2)
+  })
+
+  it('keeps a genuine 403 a hard denial with no recovery action', async () => {
+    const dashboard = makeV2Dashboard()
+    dashboard.config.package_binding!.snapshot.filters[0].default = 'Adults 18+'
+    const held = hold<{ data: DashboardPackageQueryResponse }>()
+    post.mockImplementation((_url, request) => request.chart_ids?.includes('channels')
+      ? held.promise : Promise.resolve({ data: makeV2Response(request, dashboard) }))
+    renderView(dashboard)
+    expect(await screen.findByText('Annual volume')).toBeInTheDocument()
+
+    await act(async () => { held.reject(apiError(403, ErrorCode.PERMISSION_DENIED)); await Promise.allSettled([held.promise]) })
+
+    expect(await screen.findByText(MANAGED_ACCESS_DENIED_MESSAGE)).toBeInTheDocument()
+    expect(screen.queryByText(MANAGED_SESSION_RECOVERY_MESSAGE)).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Retry' })).not.toBeInTheDocument()
+    expect(screen.queryByText('Annual volume')).not.toBeInTheDocument()
+    expect(screen.queryByRole('combobox')).not.toBeInTheDocument()
+  })
+
+  it('recovers a 401 on the option-store read a category draft edit dispatches', async () => {
+    const dashboard = makeV2Dashboard()
+    dashboard.config.package_binding!.snapshot.filters[0].default = 'Adults 18+'
+    let failOptions = false
+    post.mockImplementation((_url, request) => failOptions && (request.chart_ids?.length ?? 0) === 0
+      ? Promise.reject(apiError(401, ErrorCode.AUTHENTICATION_FAILED))
+      : Promise.resolve({ data: makeV2Response(request, dashboard) }))
+    const user = userEvent.setup()
+    renderView(dashboard)
+    expect(await screen.findByText('Annual volume')).toBeInTheDocument()
+    await expectOptionStoreSettled()
+    const optionReads = () => post.mock.calls
+      .filter(([, request]) => (request.chart_ids?.length ?? 0) === 0).length
+    const initialReads = optionReads()
+
+    // A category draft edit dispatches the option-store read (`chart_ids: []`)
+    // before any Apply; a 401 on it is the same credential fault as a chart read.
+    failOptions = true
+    await user.click(screen.getByRole('combobox', { name: 'Category' }))
+    const listbox = await screen.findByRole('listbox', { name: 'Category' })
+    await user.click(within(listbox).getByRole('option', { name: 'Retail' }))
+
+    expect(await screen.findByTestId('managed-options-error')).toBeInTheDocument()
+    expect(screen.queryByText(MANAGED_ACCESS_DENIED_MESSAGE)).not.toBeInTheDocument()
+    expect(screen.queryByText(MANAGED_SESSION_RECOVERY_MESSAGE)).not.toBeInTheDocument()
+    expect(screen.getByText('Annual volume')).toBeInTheDocument()
+    expect(optionReads()).toBe(initialReads + 1)
+
+    // The open panel marks the rest of the page aria-hidden, so close it before
+    // addressing the recovery action.
+    await user.keyboard('{Escape}')
+    await waitFor(() => expect(screen.queryByRole('listbox', { name: 'Category' })).not.toBeInTheDocument())
+    failOptions = false
+    await user.click(within(screen.getByTestId('managed-options-error')).getByRole('button', { name: 'Retry' }))
+    await waitFor(() => expect(optionReads()).toBe(initialReads + 2))
+    await waitFor(() => expect(screen.queryByTestId('managed-options-error')).not.toBeInTheDocument())
+    expect(screen.queryByText(MANAGED_ACCESS_DENIED_MESSAGE)).not.toBeInTheDocument()
   })
 
   it('surfaces every refused Apply outcome and stays quiet on acceptance', () => {
