@@ -24,12 +24,25 @@ import axiosInstance from '../../../../shared/api/axiosInstance'
 // The renderer's only boundary is the Plotly wrapper; capture exactly what it
 // receives so the conversion (typed traces/layout) stays under test.
 const plotProps = vi.hoisted(() => ({
-  last: null as { data: Data[]; layout: Partial<Layout>; config?: Partial<Config> } | null,
+  last: null as {
+    data: Data[]
+    layout: Partial<Layout>
+    config?: Partial<Config>
+    onRelayout?: (event: Record<string, unknown>) => void
+  } | null,
+  /** How many times the wrapper rendered: the loop guard is a "no re-render" fact. */
+  renders: 0,
 }))
 
 vi.mock('./PlotlyChart', () => ({
-  PlotlyChart: ({ data, layout, config }: { data: Data[]; layout: Partial<Layout>; config?: Partial<Config> }) => {
-    plotProps.last = { data, layout, config }
+  PlotlyChart: ({ data, layout, config, onRelayout }: {
+    data: Data[]
+    layout: Partial<Layout>
+    config?: Partial<Config>
+    onRelayout?: (event: Record<string, unknown>) => void
+  }) => {
+    plotProps.last = { data, layout, config, onRelayout }
+    plotProps.renders += 1
     return <div data-testid="plotly-stub" />
   },
 }))
@@ -1614,4 +1627,195 @@ describe('paired frame geometry follows the measured card width (task 160 rechec
   })
 })
 
+/*
+ * Task 356: the weekly axis follows the visible window. The renderer owns the
+ * window per chart, reads it from `plotly_relayout` and feeds it into the figure
+ * input, so the pure model re-derives the tick subset and the pinned range for
+ * the visible pitch. Every payload shape the library emits is exercised below;
+ * rendered proof of zoom/pan/reset stays with task 316.
+ */
+describe('weekly axis follows the plotly_relayout window (task 356)', () => {
+  const WEEKS = 130
+  /** The six weeks of the `[20.3, 26.4]` window: `ceil`/`floor` of the ordinals. */
+  const SIX_WEEKS = ['2024-W22', '2024-W23', '2024-W24', '2024-W25', '2024-W26', '2024-W27']
+  const SIX_MONDAYS = ['27/05/2024', '03/06/2024', '10/06/2024', '17/06/2024', '24/06/2024', '01/07/2024']
 
+  function weeklyDefinition(): PackageChartDefinition {
+    return chart({
+      id: 'theiss-g04', code: 'G04', kind: 'bar_line', period: 'iso_week_previous_year', show_totals: true,
+    })
+  }
+
+  /** The dense 130-week G04 slice: 2024-W01 .. 2026-W26, one brand, one total per week. */
+  function denseG04(): ChartResult {
+    const rows: TypedRow[] = []
+    const annotations: ChartResult['annotations'] = []
+    let index = 0
+    for (const year of [2024, 2025, 2026]) {
+      for (let week = 1; week <= 52 && index < WEEKS; week += 1) {
+        rows.push(row({ iso_year: year, iso_week: week, group: BRAND_A.id }, { value: { value: 10, reason: null } }))
+        annotations.push({
+          key: `stack:${year}:${week}`, kind: 'stack_total',
+          dimensions: { iso_year: year, iso_week: week }, value: { value: 10, reason: null },
+        })
+        index += 1
+      }
+    }
+    return result({ chart_id: 'theiss-g04', groups: [BRAND_A], rows, annotations })
+  }
+
+  interface Axis {
+    readonly categoryarray: string[]
+    readonly tickvals: string[]
+    readonly ticktext: string[]
+    readonly range?: number[]
+  }
+
+  function axis(): Axis {
+    return plotProps.last?.layout.xaxis as Axis
+  }
+
+  function relayout(): (event: Record<string, unknown>) => void {
+    const handler = plotProps.last?.onRelayout
+    if (!handler) throw new Error('the weekly chart handed no relayout seam to Plotly')
+    return handler
+  }
+
+  /** The figure the same builder produces at one measured width, with no window. */
+  function fullRangeLayout(width: number): Partial<Layout> {
+    return convertManagedChartPresentation(
+      weeklyDefinition(), denseG04(), { ...v2, viewport: { width, sizing: 'content' } },
+    ).figure.layout
+  }
+
+  function renderWeekly(): void {
+    render(<ManagedChartRenderer chart={weeklyDefinition()} result={denseG04()} v2={v2} />)
+    act(() => observer.emit(1838, 460))
+  }
+
+  beforeEach(() => {
+    observer.reset()
+    plotProps.renders = 0
+    vi.stubGlobal('ResizeObserver', class {
+      private readonly entry: (typeof observer.instances)[number]
+      constructor(callback: (entries: Array<{ contentRect: { width: number; height: number } }>) => void) {
+        this.entry = { callback, observer: this, targets: [] }
+        observer.instances.push(this.entry)
+      }
+      observe(target: Element) { this.entry.targets.push(target) }
+      unobserve(target: Element) { this.entry.targets = this.entry.targets.filter((item) => item !== target) }
+      disconnect() { this.entry.targets = [] }
+    })
+  })
+
+  afterEach(() => { vi.unstubAllGlobals() })
+
+  it('moves the window from the attribute-path payload and re-derives the labels', () => {
+    renderWeekly()
+    expect(axis().range).toEqual([-0.5, 129.5])
+
+    act(() => relayout()({ 'xaxis.range[0]': 20.3, 'xaxis.range[1]': 26.4 }))
+
+    // The axis range is the window, so the drawn pitch is the visible one, and the
+    // six centre-visible weeks are the ones Plotly would draw.
+    expect(axis().range).toEqual([20.3, 26.4])
+    expect(axis().tickvals).toEqual(SIX_WEEKS)
+    expect(axis().ticktext).toEqual(SIX_MONDAYS)
+    // Only the ticks are budgeted: every category, bar and total is still drawn.
+    expect(axis().categoryarray).toHaveLength(WEEKS)
+    expect((plotProps.last?.data[0] as { x: string[] }).x).toHaveLength(WEEKS)
+  })
+
+  it('accepts the range-array payload the reset arm delivers', () => {
+    renderWeekly()
+    act(() => relayout()({ 'xaxis.range': [20.3, 26.4] }))
+    expect(axis().range).toEqual([20.3, 26.4])
+    expect(axis().tickvals).toEqual(SIX_WEEKS)
+    expect(axis().ticktext).toEqual(SIX_MONDAYS)
+  })
+
+  it('re-pins the full range when Plotly reports autorange', () => {
+    renderWeekly()
+    const pinned = axis().tickvals
+    act(() => relayout()({ 'xaxis.range[0]': 20.3, 'xaxis.range[1]': 26.4 }))
+    expect(axis().range).toEqual([20.3, 26.4])
+
+    // The addressed `xaxis.autorange: true` unpins the axis to Plotly's padded
+    // range; the app translates it back to the pinned full range instead.
+    act(() => relayout()({ 'xaxis.autorange': true }))
+
+    expect(axis().range).toEqual([-0.5, 129.5])
+    expect(axis().tickvals).toEqual(pinned)
+    expect(plotProps.last?.layout).toEqual(fullRangeLayout(1838))
+  })
+
+  it('ignores a payload that carries no x range', () => {
+    renderWeekly()
+    act(() => relayout()({ 'xaxis.range[0]': 20.3, 'xaxis.range[1]': 26.4 }))
+    const zoomed = plotProps.last
+    const renders = plotProps.renders
+
+    // A pan also edits the hidden y axis; a legend click or a `dragmode` change
+    // carries no x range at all. Neither is an x-window statement.
+    act(() => relayout()({ 'yaxis.range[0]': 0, 'yaxis.range[1]': 3026.821705426357 }))
+    act(() => relayout()({ dragmode: 'pan' }))
+
+    expect(plotProps.last).toBe(zoomed)
+    expect(plotProps.renders).toBe(renders)
+    expect(axis().range).toEqual([20.3, 26.4])
+    expect(axis().tickvals).toEqual(SIX_WEEKS)
+  })
+
+  it('does not re-apply an identical range, so no update loop is generated', () => {
+    renderWeekly()
+    act(() => relayout()({ 'xaxis.range[0]': 20.3, 'xaxis.range[1]': 26.4 }))
+    const applied = plotProps.last
+    const renders = plotProps.renders
+
+    act(() => {
+      // The same gesture, then a sub-thousandth jitter that rounds onto it: both
+      // reduce to the recorded signature and must not recompile the figure.
+      relayout()({ 'xaxis.range[0]': 20.3, 'xaxis.range[1]': 26.4 })
+      relayout()({ 'xaxis.range[0]': 20.30004, 'xaxis.range[1]': 26.39996 })
+    })
+
+    expect(plotProps.renders).toBe(renders)
+    expect(plotProps.last).toBe(applied)
+  })
+
+  it('recompiles at the new measured width with the zoomed window', () => {
+    renderWeekly()
+    act(() => relayout()({ 'xaxis.range[0]': 20.4, 'xaxis.range[1]': 46.6 }))
+    // 26 visible weeks fit the 1838 px card's 1610 px plot.
+    expect(axis().tickvals).toHaveLength(26)
+
+    // A card resize is an application recompile, not a Plotly event: the window is
+    // already part of the figure input, so the subset is re-derived for the new
+    // width instead of snapping back to the full range.
+    act(() => observer.emit(390, 460))
+
+    expect(plotProps.last?.layout.width).toBe(390)
+    expect(axis().range).toEqual([20.4, 46.6])
+    expect(axis().tickvals).toHaveLength(7)
+    expect(axis().tickvals[0]).toBe('2024-W22')
+    expect(axis().tickvals.at(-1)).toBe('2024-W47')
+  })
+
+  it('hands a non-weekly managed chart no relayout seam at all', () => {
+    const definition = chart({ id: 'annual-mix', code: 'G01', kind: 'stacked_bar', period: 'calendar_year' })
+    const annual = result({
+      chart_id: 'annual-mix', groups: [BRAND_A],
+      rows: [row({ year: 2024, group: BRAND_A.id }, { value: { value: 100, reason: null } })],
+    })
+    render(<ManagedChartRenderer chart={definition} result={annual} v2={v2} />)
+    act(() => observer.emit(1366, 460))
+
+    const figure = plotProps.last
+    expect(figure?.onRelayout).toBeUndefined()
+    // The figure is the plain measured-width build: no window, no range pin.
+    expect(figure?.layout).toEqual(convertManagedChartPresentation(
+      definition, annual, { ...v2, viewport: { width: 1366, sizing: 'content' } },
+    ).figure.layout)
+    expect((figure?.layout.xaxis as { range?: number[] }).range).toBeUndefined()
+  })
+})

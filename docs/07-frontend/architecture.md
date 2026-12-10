@@ -357,19 +357,46 @@ label near vertical (`tickangle: -90`) and budgets two independent densities.
 The axis capacity comes from the rotated label's horizontal footprint
 (`ceil(1.3 x axis font)`, Plotly's line spacing) plus an 8 px clearance, from which
 an integer stride and an evenly spaced subset of the ISO week ids follow. The
-numeric totals are drawn on a second, width-based stride of those labelled weeks at
-the annotation font, so a wide total thins the totals and never the axis. The
-category range is pinned to `[-0.5, N - 0.5]`, so the modelled band pitch is the
-drawn pitch. The axis text is the scope's `week_start` (split as text), with a
-pure-UTC ISO derivation from the week key as the fallback — never the local-time
-civil helpers, never a clipped `effective_start`; the ISO week key itself stays the
-category id for bars, totals, the prior-year line and hover. The date band is 92 px
-on the screen profile and 127 px in print, weekly-only: the weekly legend minimum is
-458 px, so the screen plot keeps 318 px, while the PDF frame stays capped at 650.
-At 130 weeks this shows 65 dates on the 1838 px card, 44 at 1366, 26 in the
-960 x 540 PNG, 33 in the 1600 x 650 PDF, 26 in the 1151 px pair slot and 7 on the
-390 px phone card; any range of 65 weeks or fewer labels every week at the wide
-reference. If no full numeric total fits, optional annotations are omitted while a
+subset is a function of the **visible window**, not of the full range: when the host
+zooms or pans, the renderer reads the axis range from the graph's own
+`plotly_relayout` event — fractional category ordinals in the pinned range's own
+coordinate space — and carries it into the figure input as a rendering input only,
+like the viewport. It is not analytical scope, not a query key and not part of an
+export snapshot: the PNG/PDF input carries no window, so their full-range labels are
+unchanged by construction. The pitch becomes the visible band pitch (`plot width /
+(to - from)`) and the stride is re-derived from it, so a zoomed axis labels the
+weeks that actually fit. The fractional ends follow Plotly's own draw rule: a week
+is labelled only when its band centre is inside the viewport, so `ceil(from)` is the
+first and `floor(to)` the last labelled week, and a window panned past the data
+clamps to `[-0.5, N - 0.5]` instead of producing an empty tick set. The numeric
+totals are drawn on a second, width-based stride of those labelled weeks at the
+annotation font, so a wide total thins the totals and never the axis. The category
+range is pinned to the visible window — `[-0.5, N - 0.5]` when nothing is zoomed —
+so the modelled band pitch is the drawn pitch. A reset (`xaxis.autorange`) is
+translated back to that pin rather than left at Plotly's padded autorange, and
+because the window is part of the figure input, a card resize recompiles at the new
+width with the zoom in place and re-derives its subset for that width — a recompile
+with a fixed full range would otherwise snap the axis back. A payload with no x
+range (a legend click, a `dragmode` change, the app's own tick update) leaves the
+window untouched, and an identical range, reduced to a rounded `from`/`to`
+signature, is not re-applied, so no update loop is generated. The seam is wired for
+the ISO-week axis only; `uirevision` is deliberately not used as a second viewport
+authority, because it keeps a zoom while leaving the tick set stale. Plotly mutates
+and retains the layout object it is given, so a rendered figure layout is never
+compared against and never used as a full-range baseline. The axis stays
+`type: 'category'` with ISO-key `tickvals` and `DD/MM/YYYY` `ticktext` and no
+date-axis conversion, so trace, hover and export identities do not move. The axis
+text is the scope's `week_start` (split as text), with a pure-UTC ISO derivation
+from the week key as the fallback — never the local-time civil helpers, never a
+clipped `effective_start`; the ISO week key itself stays the category id for bars,
+totals, the prior-year line and hover. The date band is 92 px on the screen profile
+and 127 px in print, weekly-only: the weekly legend minimum is 458 px, so the
+screen plot keeps 318 px, while the PDF frame stays capped at 650. With no window
+the subset is unchanged by any of this: at 130 weeks it shows 65 dates on the
+1838 px card, 44 at 1366, 26 in the 960 x 540 PNG, 33 in the 1600 x 650 PDF, 26 in
+the 1151 px pair slot, 7 on the 390 px phone card and 1 in the 94 px PDF phone
+case; any range of 65 weeks or fewer labels every week at the wide reference. If no
+full numeric total fits, optional annotations are omitted while a
 fitting tick subset remains. Missing totals have no verbose inline sentence; their
 complete typed reasons remain in hover and the existing coverage notices. Every
 plotted category, bar, prior value and missing-prior state is kept, and every week's

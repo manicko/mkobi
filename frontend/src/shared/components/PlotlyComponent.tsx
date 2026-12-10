@@ -3,7 +3,7 @@
 // consumer (and the dev server's interop for one) can still hand back
 // { default: Component }, so the resolved value is unwrapped defensively.
 import { type ComponentType, type CSSProperties } from 'react'
-import type { Config, Data, Layout } from 'plotly.js'
+import type { Config, Data, Layout, PlotRelayoutEvent } from 'plotly.js'
 import PlotlyDefault from 'react-plotly.js'
 import { PLOTLY_CHART_DEFAULT_CONFIG } from './plotlyChartConfig'
 
@@ -12,6 +12,15 @@ interface PlotlyChartProps {
   layout?: Partial<Layout>
   config?: Partial<Config>
   style?: CSSProperties
+  /**
+   * Forwarded untouched to the graph's `plotly_relayout` handler.
+   *
+   * The wrapper adds no behaviour of its own: it neither parses the payload nor
+   * refreshes the plot. A caller that owns a range keeps it in its own figure
+   * input, which changes prop identity and so re-renders through Plotly.react —
+   * no `revision` channel is needed (task 356).
+   */
+  onRelayout?: (event: PlotRelayoutEvent) => void
 }
 
 // Resolve the actual Plotly component.
@@ -31,6 +40,7 @@ export function PlotlyChart({
   layout,
   config,
   style,
+  onRelayout,
 }: PlotlyChartProps) {
   if (!PlotComponent) return null
 
@@ -49,6 +59,7 @@ export function PlotlyChart({
         ...config,
       }}
       style={{ width: '100%', height: '100%', ...style }}
+      onRelayout={onRelayout}
     />
   )
 }

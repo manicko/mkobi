@@ -9,6 +9,18 @@ export type ChartPaletteId = (typeof CHART_PALETTE_IDS)[number]
 export const DEFAULT_CHART_PALETTE: ChartPaletteId = 'D'
 export const CHART_PALETTE_STORAGE_KEY = 'mkobi.dashboard.chart_palette.v2'
 
+/**
+ * A visible window on a category axis, in fractional category ordinals.
+ *
+ * The coordinates are the pinned range's own (`-0.5 … N - 0.5`), which is what
+ * Plotly reports for a category axis, so `from`/`to` are never category names and
+ * never dates. A window may reach past the drawn data; the figure clamps it.
+ */
+export interface ManagedVisibleWindow {
+  readonly from: number
+  readonly to: number
+}
+
 export interface ManagedV2FigureInput {
   paletteId: ChartPaletteId
   dimensionMode: DashboardQueryDimensionMode
@@ -71,6 +83,17 @@ export interface ManagedV2FigureInput {
     }
   }
   viewport?: ManagedFigureViewport
+  /**
+   * The visible category window the host is drawing, when it has zoomed the axis.
+   *
+   * It is a rendering input only, exactly like `viewport`: not part of the
+   * analytical scope, not a query key and not part of any export snapshot, and
+   * omitting it keeps the full-range figure unchanged. The export seam builds its
+   * own input without it, so a PNG/PDF keeps the full-range subset by construction.
+   * Only the ISO-week category axis consumes it; the figure clamps it to its own
+   * category count, so a caller never needs to know how many weeks are drawn.
+   */
+  visibleWindow?: ManagedVisibleWindow
 }
 
 interface ChartPalette {

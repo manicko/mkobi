@@ -10,7 +10,7 @@ import {
 } from './managedChartFigureType'
 import {
   CHART_PALETTES, assignEntitySeriesStyles, assignSegmentSeriesStyles, entitySeriesStyle, resolveManagedChartPalette, segmentSeriesStyle, yearSeriesStyle,
-  type ManagedV2FigureInput, type SeriesStyle,
+  type ManagedV2FigureInput, type ManagedVisibleWindow, type SeriesStyle,
 } from './managedChartPalette'
 import {
   COMPARISON_LINE_COLOR, UNAVAILABLE_REASON_TEXT, civilDateToDdMmYyyy, ddMmYyyyUtc, escapeHtml,
@@ -929,8 +929,16 @@ function marketStack(
       : [])
     : []
   const budget = weekly
-    ? weeklyLabelBudget(categories, type, stackPlotWidth(input, traces.map((trace) => trace.name ?? ''), type), numericTotals)
+    ? weeklyLabelBudget(
+      categories, type, stackPlotWidth(input, traces.map((trace) => trace.name ?? ''), type), numericTotals,
+      input.visibleWindow,
+    )
     : undefined
+  // The axis pin: the clamped visible window (which is the whole range when the
+  // caller supplied none), so the modelled band pitch is the drawn pitch.
+  const pinnedRange: [number, number] = budget === undefined
+    ? [-0.5, categories.length - 0.5]
+    : [budget.range[0], budget.range[1]]
   // Not even one complete numeric total fits a category band: omit the optional
   // annotations for this frame (every total stays in native hover) instead of clamping
   // a zero fit to one. The axis keeps its own independently budgeted ticks.
@@ -956,10 +964,12 @@ function marketStack(
     // angle is the same policy completed — never "fix" the angle back to 0. The
     // category range is pinned because Plotly's autorange pads this axis (~10 % tighter
     // drawn bands) and insets the bars by several categories; the pin makes the
-    // budget's `plotWidth / N` pitch the drawn pitch (research 313 §6.1).
+    // budget's visible pitch the drawn pitch (research 313 §6.1). When the host has
+    // zoomed, the pin IS the visible window, so a recompile keeps both the zoom and its
+    // re-derived subset instead of snapping back to the full range (task 356).
     xaxis: {
       ...categoricalAxis(categories, undefined, type, DEFAULT_LABEL_WIDTH, tickLabels),
-      ...(weekly ? { tickangle: -90, range: [-0.5, categories.length - 0.5], autorange: false } : {}),
+      ...(weekly ? { tickangle: -90, range: pinnedRange, autorange: false } : {}),
     },
     yaxis: { ...hiddenValueAxis, ...(share ? { range: [0, 100] } : {}) },
     annotations: drawTotals
@@ -1082,6 +1092,11 @@ interface WeeklyLabelBudget {
   readonly ticks: GroupTickLabels
   /** How many evenly spaced rotated labels the plot width holds. */
   readonly capacity: number
+  /**
+   * The category range the axis pins, in fractional ordinals: the visible window
+   * clamped to `[-0.5, N - 0.5]`, or the whole range when the caller supplied none.
+   */
+  readonly range: readonly [number, number]
   /** The width one complete numeric total annotation needs at the annotation font. */
   readonly totalWidth: number
   /**
@@ -1125,20 +1140,38 @@ function realisedDrawnPitchPx(ordinals: readonly number[], pitch: number, stride
 }
 
 /**
+ * A fractional category ordinal clamped into the pinned range `[-0.5, count - 0.5]`.
+ *
+ * A pan can put either end outside the drawn data; clamping keeps the visible
+ * span inside the axis so a window never resolves to an empty tick set.
+ */
+function clampOrdinal(value: number, count: number): number {
+  return Math.min(Math.max(value, -0.5), count - 0.5)
+}
+
+/**
  * The weekly axis' display budgets: the axis capacity from the rotated label
  * geometry and the drawn totals from their own text width (research 313 §4.4).
  *
  * The axis draws a deterministic, evenly spaced subset of the ISO week ids. One
  * `-90°` date occupies `footprint = ceil(1.3 x axisPx)` horizontal pixels plus the
- * documented clearance, so a band of `plotWidth / N` holds one label every
- * `stride = max(1, ceil((footprint + clearance) / (plotWidth / N)))` categories:
- * `capacity = min(N, floor((N - 1) / stride) + 1)`. The average-width form the
+ * documented clearance, so a band of `plotWidth / visible` holds one label every
+ * `stride = max(1, ceil((footprint + clearance) / pitch))` categories, where the
+ * pitch is the VISIBLE band pitch (`plotWidth / (to - from)`). `capacity` is
+ * `min(visible, floor((visible - 1) / stride) + 1)`. The average-width form the
  * horizontal policy used over-packs once the ordinals round — 66 labels overlap at
  * a 1610 px plot — so capacity is derived from the stride floor. The chosen
- * ordinals stay `round(k x (N-1) / (n-1))`, so both endpoints are exact for
- * `n >= 2` and the sequence is strictly increasing. `N` is the caller's category
- * count, never a literal. A capacity that holds every id returns them unchanged —
- * the identity a fitting small fixture relies on.
+ * ordinals stay `round(k x (visible-1) / (n-1))` from the first visible ordinal, so
+ * both window endpoints are exact for `n >= 2` and the sequence is strictly
+ * increasing. A capacity that holds every visible id returns them unchanged — the
+ * identity a fitting small fixture relies on.
+ *
+ * `window` is the host's visible category window in the pinned range's own
+ * coordinates (a `plotly_relayout` x range), clamped here to `[-0.5, N - 0.5]`. Its
+ * fractional ends follow Plotly's own draw rule: `ceil(from)` is the first and
+ * `floor(to)` the last week whose band centre is inside the viewport. Without a
+ * window the range is `[-0.5, N - 0.5]` and every value below is bit-identical to
+ * the pre-window budget, including the totals stride.
  *
  * The totals keep their own width budget at the annotation font. A total is wider
  * than a rotated label, so only every `totalStride`-th drawn tick also draws its
@@ -1147,19 +1180,26 @@ function realisedDrawnPitchPx(ordinals: readonly number[], pitch: number, stride
  * category band, and every omitted total stays in native hover.
  */
 export function weeklyLabelBudget(
-  ids: readonly string[], type: ManagedFigureTypography, plotWidth: number, totalTexts: readonly string[] = [],
+  ids: readonly string[], type: ManagedFigureTypography, plotWidth: number,
+  totalTexts: readonly string[] = [], window?: ManagedVisibleWindow,
 ): WeeklyLabelBudget {
   const count = ids.length
-  const pitch = count === 0 ? 0 : plotWidth / count
+  const from = count === 0 ? -0.5 : clampOrdinal(window?.from ?? -0.5, count)
+  const to = count === 0 ? -0.5 : clampOrdinal(window?.to ?? count - 0.5, count)
+  const span = to - from
+  const pitch = count === 0 || span <= 0 ? 0 : plotWidth / span
   const stride = pitch > 0
     ? Math.max(1, Math.ceil((rotatedLabelFootprintPx(type) + ROTATED_TICK_CLEARANCE_PX) / pitch))
     : Math.max(1, count)
-  const capacity = count === 0 ? 0 : Math.min(count, Math.floor((count - 1) / stride) + 1)
-  const ordinals = count === 0
+  const first = count === 0 ? 0 : Math.min(Math.max(Math.ceil(from), 0), count - 1)
+  const last = count === 0 ? -1 : Math.min(Math.max(Math.floor(to), 0), count - 1)
+  const visible = Math.max(0, last - first + 1)
+  const capacity = visible === 0 ? 0 : Math.min(visible, Math.floor((visible - 1) / stride) + 1)
+  const ordinals = capacity === 0
     ? []
     : capacity < 2
-      ? [0]
-      : Array.from({ length: capacity }, (_, index) => Math.round((index * (count - 1)) / (capacity - 1)))
+      ? [first]
+      : Array.from({ length: capacity }, (_, index) => first + Math.round((index * (visible - 1)) / (capacity - 1)))
   const chosen = ordinals.map((ordinal) => ids[ordinal])
   const totalWidth = widestLinePx(totalTexts, type.labelPx)
   const annotationCapacity = totalTexts.length === 0
@@ -1170,7 +1210,7 @@ export function weeklyLabelBudget(
     ? Math.max(1, Math.ceil((totalWidth + GUTTER_ROOM_PX) / drawnPitch))
     : 1
   const totalIds = chosen.filter((_, index) => index % totalStride === 0)
-  return { ticks: { ids: chosen, labels: chosen }, capacity, totalWidth, annotationCapacity, totalIds }
+  return { ticks: { ids: chosen, labels: chosen }, capacity, range: [from, to], totalWidth, annotationCapacity, totalIds }
 }
 
 /**

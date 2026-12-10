@@ -9,9 +9,9 @@
  * conversion.
  */
 
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Box } from '@mui/material'
-import type { Config, ModeBarDefaultButtons } from 'plotly.js'
+import type { Config, ModeBarDefaultButtons, PlotRelayoutEvent } from 'plotly.js'
 import type { PackageChartDefinition } from '../../../../shared/types/api.types'
 import type { ChartResult } from '../../../../shared/types/managedDashboard.types'
 import { PLOTLY_CHART_DEFAULT_CONFIG } from '../../../../shared/components/plotlyChartConfig'
@@ -22,7 +22,7 @@ import {
   stateMessage,
   type ManagedChartPresentationState,
 } from './managedChartConversion'
-import type { ManagedV2FigureInput } from './managedChartPalette'
+import type { ManagedV2FigureInput, ManagedVisibleWindow } from './managedChartPalette'
 import type { ManagedFigureViewport } from './managedChartFigureType'
 import { PlotlyChart } from './PlotlyChart'
 
@@ -172,6 +172,72 @@ function measuredRequest(measured: ManagedFigureViewport): ManagedFigureViewport
 }
 
 /**
+ * The zoomed window one chart reported, keyed by the chart it belongs to.
+ *
+ * The key is part of the state, not an effect: a different chart never inherits a
+ * previous chart's zoom, and the derived window below simply reads as absent until
+ * this chart reports its own.
+ */
+interface WeeklyWindowState {
+  readonly chartId: string
+  /** `null` is the pinned full range: Plotly reported `autorange`. */
+  readonly window: ManagedVisibleWindow | null
+}
+
+/** The signature precision of a reported window: three decimals of a category band. */
+const WINDOW_SIGNATURE_FACTOR = 1000
+
+/** One reported window, reduced to the signature the loop guard compares. */
+function roundedWindow(from: number, to: number): ManagedVisibleWindow {
+  return {
+    from: Math.round(from * WINDOW_SIGNATURE_FACTOR) / WINDOW_SIGNATURE_FACTOR,
+    to: Math.round(to * WINDOW_SIGNATURE_FACTOR) / WINDOW_SIGNATURE_FACTOR,
+  }
+}
+
+/** A finite numeric relayout attribute, or `null` when the payload carries none. */
+function finiteAttribute(attributes: Record<string, unknown>, key: string): number | null {
+  const value = attributes[key]
+  return typeof value === 'number' && Number.isFinite(value) ? value : null
+}
+
+/**
+ * The window a `plotly_relayout` payload asks for.
+ *
+ * Plotly reports a category axis' range as fractional ordinals in the pinned
+ * range's own coordinate space, in one of three shapes: the two attribute paths a
+ * box zoom, a pan or a programmatic relayout emits; the `xaxis.range` array the
+ * reset arm emits; or `xaxis.autorange: true`, which unpins the axis to Plotly's
+ * padded range and must be translated back to the pinned one (task 356).
+ *
+ * Any other payload — a legend click, a `dragmode` change, or this app's own tick
+ * update — says nothing about the x window, so it returns `undefined` and the
+ * caller leaves the window untouched.
+ */
+function windowUpdate(event: PlotRelayoutEvent): ManagedVisibleWindow | null | undefined {
+  const attributes = event as Record<string, unknown>
+  const from = finiteAttribute(attributes, 'xaxis.range[0]')
+  const to = finiteAttribute(attributes, 'xaxis.range[1]')
+  if (from !== null && to !== null) return roundedWindow(from, to)
+  const pair: unknown = attributes['xaxis.range']
+  if (Array.isArray(pair) && pair.length === 2) {
+    const [start, end] = pair as unknown[]
+    if (typeof start === 'number' && typeof end === 'number'
+      && Number.isFinite(start) && Number.isFinite(end)) {
+      return roundedWindow(start, end)
+    }
+  }
+  if (attributes['xaxis.autorange'] === true) return null
+  return undefined
+}
+
+/** Whether two reports are the same statement, which is the loop guard's reducer. */
+function sameWindow(left: ManagedVisibleWindow | null, right: ManagedVisibleWindow | null): boolean {
+  if (left === null || right === null) return left === right
+  return left.from === right.from && left.to === right.to
+}
+
+/**
  * Render one managed chart result through the shared Plotly wrapper.
  *
  * The figure is capability-driven; the explicit presentation state (ready,
@@ -199,10 +265,22 @@ export function ManagedChartRenderer({
   const chartId = chart.id
   const measured = useLogicalViewport(host, enabledViewport,
     (width) => onContentWidth?.(chartId, width))
-  const input = useMemo<ManagedV2FigureInput | undefined>(
-    () => v2 === undefined || measured === null ? v2 : { ...v2, viewport: authoredViewport(measured, v2.viewport) },
-    [v2, measured],
-  )
+  // The weekly axis owns a visible window that the host reports through relayout.
+  // It is kept for the ISO-week category axis only: this renderer serves every
+  // managed chart, and a layout is rebuilt on each render, so an unconditionally
+  // wired relayout would recompile (and re-autorange) a zoomed non-weekly chart.
+  const weekly = chart.period === 'iso_week_previous_year'
+  const [weeklyWindow, setWeeklyWindow] = useState<WeeklyWindowState | null>(null)
+  const visibleWindow = weekly && weeklyWindow !== null && weeklyWindow.chartId === chart.id
+    ? weeklyWindow.window
+    : null
+  const input = useMemo<ManagedV2FigureInput | undefined>(() => {
+    if (v2 === undefined) return undefined
+    const withViewport = measured === null ? v2 : { ...v2, viewport: authoredViewport(measured, v2.viewport) }
+    // The window is a rendering input on the figure, exactly like the viewport: it
+    // is part of the input only for the weekly axis, and only once the host zoomed.
+    return visibleWindow === null ? withViewport : { ...withViewport, visibleWindow }
+  }, [v2, measured, visibleWindow])
   const presentation = useMemo(
     () => convertManagedChartPresentation(chart, result, input),
     [chart, result, input],
@@ -210,6 +288,25 @@ export function ManagedChartRenderer({
   const message = stateMessage(presentation.state)
   const drawable = isManagedChartDrawable(presentation.state)
   const config = plotlyConfig(presentation.figure.config, v2 !== undefined && replacePngModeBarButton && drawable)
+
+  /**
+   * Fold one relayout payload into the visible window.
+   *
+   * The guard is a rounded `(from, to)` signature: an identical range — including
+   * the handler's own tick update and a sub-thousandth jitter of the same gesture —
+   * returns the previous state object, so React skips the re-render and
+   * `react-plotly.js` sees identical prop identities. The figure itself clamps the
+   * window to its own category count, so this owner never reads the rendered layout:
+   * Plotly mutates and retains the object it was given, and it is never a baseline.
+   */
+  const handleRelayout = useCallback((event: PlotRelayoutEvent) => {
+    const update = windowUpdate(event)
+    if (update === undefined || !weekly) return
+    setWeeklyWindow((previous) => {
+      const current = previous !== null && previous.chartId === chart.id ? previous.window : null
+      return sameWindow(current, update) ? previous : { chartId: chart.id, window: update }
+    })
+  }, [chart.id, weekly])
 
   // Report the state to the observer whenever it changes.
   useEffect(() => {
@@ -240,6 +337,7 @@ export function ManagedChartRenderer({
           data={presentation.figure.data}
           layout={showTitle ? presentation.figure.layout : { ...presentation.figure.layout, title: { text: '' } }}
           config={config}
+          onRelayout={weekly ? handleRelayout : undefined}
         />
       </Box>}
       {presentation.notes.length > 0 && (

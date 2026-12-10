@@ -125,6 +125,9 @@ const SURFACES: readonly Surface[] = [
   { label: '1366 card (screen)', width: 1366, type: MANAGED_SCREEN_FIGURE_TYPE },
   { label: '1838 card (screen)', width: 1838, type: MANAGED_SCREEN_FIGURE_TYPE },
   { label: '390 card (screen)', width: 390, type: MANAGED_SCREEN_FIGURE_TYPE },
+  // Task 356: the 960 x 540 PNG surface had no assertion, so its count was
+  // recorded on the pre-window builder before this row pinned it (it is 26).
+  { label: '960 PNG (screen)', width: 960, type: MANAGED_SCREEN_FIGURE_TYPE },
   { label: 'PDF plan 1600 (pdf)', width: 1600, type: MANAGED_PDF_FIGURE_TYPE },
   { label: 'PDF narrow 1151 (pdf)', width: 1151, type: MANAGED_PDF_FIGURE_TYPE },
   { label: 'PDF phone 94 (pdf)', width: 94, type: MANAGED_PDF_FIGURE_TYPE },
@@ -169,6 +172,7 @@ describe('weekly display budget (168)', () => {
       '1366 card (screen)': 44,
       '1838 card (screen)': 65,
       '390 card (screen)': 7,
+      '960 PNG (screen)': 26,
       'PDF plan 1600 (pdf)': 33,
       'PDF narrow 1151 (pdf)': 26,
       'PDF phone 94 (pdf)': 1,
@@ -666,3 +670,165 @@ describe('weekly start dates are UTC-safe (310)', () => {
   })
 })
 
+/*
+ * Task 356: the drawn subset is a function of the VISIBLE window, not of the full
+ * range. The window arrives from `plotly_relayout` in the pinned range's own
+ * coordinate space (fractional category ordinals), so the model keeps `ceil`/
+ * `floor` for the partially visible ends, clamps a pan past the data and
+ * re-derives the stride from the visible pitch. With no window the output stays
+ * bit-identical to the pinned rows above (research 355 §7.1).
+ */
+
+interface WindowCase {
+  readonly surface: string
+  readonly width: number
+  readonly type: ManagedFigureTypography
+  readonly from: number
+  readonly to: number
+  /** The weeks whose band centre is inside the window. */
+  readonly weeks: number
+  /** The labels an application recompute draws for that window. */
+  readonly labels: number
+}
+
+const WINDOW_CASES: readonly WindowCase[] = [
+  // 1838 px card: every window in this table fits every visible week.
+  { surface: '1838 card (screen)', width: 1838, type: MANAGED_SCREEN_FIGURE_TYPE, from: 20.3, to: 26.4, weeks: 6, labels: 6 },
+  { surface: '1838 card (screen)', width: 1838, type: MANAGED_SCREEN_FIGURE_TYPE, from: 40.2, to: 52.4, weeks: 12, labels: 12 },
+  { surface: '1838 card (screen)', width: 1838, type: MANAGED_SCREEN_FIGURE_TYPE, from: 20.4, to: 46.6, weeks: 26, labels: 26 },
+  { surface: '1838 card (screen)', width: 1838, type: MANAGED_SCREEN_FIGURE_TYPE, from: 10.5, to: 75.5, weeks: 65, labels: 65 },
+  // 390 px phone card: the visible pitch is ~6 px, so the wave thins every other
+  // week from twelve weeks on and lands its stride ceiling at seven labels.
+  { surface: '390 card (screen)', width: 390, type: MANAGED_SCREEN_FIGURE_TYPE, from: 20.3, to: 26.4, weeks: 6, labels: 6 },
+  { surface: '390 card (screen)', width: 390, type: MANAGED_SCREEN_FIGURE_TYPE, from: 40.2, to: 52.4, weeks: 12, labels: 6 },
+  { surface: '390 card (screen)', width: 390, type: MANAGED_SCREEN_FIGURE_TYPE, from: 20.4, to: 46.6, weeks: 26, labels: 7 },
+  { surface: '390 card (screen)', width: 390, type: MANAGED_SCREEN_FIGURE_TYPE, from: 10.5, to: 75.5, weeks: 65, labels: 7 },
+  // 1600 px PDF typography: a wider footprint, so a 65-week window keeps the
+  // full-range 33.
+  { surface: 'PDF plan 1600 (pdf)', width: 1600, type: MANAGED_PDF_FIGURE_TYPE, from: 20.3, to: 26.4, weeks: 6, labels: 6 },
+  { surface: 'PDF plan 1600 (pdf)', width: 1600, type: MANAGED_PDF_FIGURE_TYPE, from: 40.2, to: 52.4, weeks: 12, labels: 12 },
+  { surface: 'PDF plan 1600 (pdf)', width: 1600, type: MANAGED_PDF_FIGURE_TYPE, from: 20.4, to: 46.6, weeks: 26, labels: 26 },
+  { surface: 'PDF plan 1600 (pdf)', width: 1600, type: MANAGED_PDF_FIGURE_TYPE, from: 10.5, to: 75.5, weeks: 65, labels: 33 },
+]
+
+describe('the weekly tick subset follows the visible window (356)', () => {
+  /** The figure input carrying a visible window on the weekly axis. */
+  function windowed(width: number, from: number, to: number): ManagedV2FigureInput {
+    return { ...screen(width), visibleWindow: { from, to } }
+  }
+
+  function windowFigure(
+    width: number, from: number, to: number, type: ManagedFigureTypography = MANAGED_SCREEN_FIGURE_TYPE,
+  ): ManagedChartFigure {
+    return convertManagedChartPresentation(chart(), weekly(), windowed(width, from, to), type).figure
+  }
+
+  it('pins the axis range to the window and labels only its visible weeks', () => {
+    const axis = axisOf(windowFigure(1838, 20.3, 26.4))
+    // The range is the window itself, so the drawn band pitch is the visible one.
+    expect(axis.range).toEqual([20.3, 26.4])
+    // `ceil(20.3) = 21` and `floor(26.4) = 26`: six visible weeks, six labels.
+    expect(axis.tickvals).toEqual(['2024-W22', '2024-W23', '2024-W24', '2024-W25', '2024-W26', '2024-W27'])
+    expect(axis.tickvals).toEqual(axis.categoryarray.slice(21, 27))
+    // The text is still each week's canonical Monday: the identity never moves.
+    expect(axis.ticktext).toEqual([
+      '27/05/2024', '03/06/2024', '10/06/2024', '17/06/2024', '24/06/2024', '01/07/2024',
+    ])
+  })
+
+  it('labels the correct first and last visible week at fractional boundaries', () => {
+    // Both ends fall inside a band, so `ceil`/`floor` select the weeks whose band
+    // centre is inside the viewport — the rule Plotly draws by.
+    const wide = axisOf(windowFigure(1838, 19.9, 26.1))
+    expect(wide.tickvals[0]).toBe('2024-W21')
+    expect(wide.tickvals.at(-1)).toBe('2024-W27')
+    expect(wide.tickvals).toHaveLength(7)
+
+    // A window starting at a band edge keeps that band (`ceil(20.0) = 20`).
+    const edge = axisOf(windowFigure(1838, 20, 26.4))
+    expect(edge.tickvals[0]).toBe('2024-W21')
+    expect(edge.range).toEqual([20, 26.4])
+
+    // A window that starts inside the first band starts at week 1.
+    const start = axisOf(windowFigure(1838, -0.4, 4.2))
+    expect(start.tickvals[0]).toBe('2024-W01')
+    expect(start.tickvals.at(-1)).toBe('2024-W05')
+  })
+
+  it('re-derives the stride from the visible pitch at every accepted typography', () => {
+    for (const item of WINDOW_CASES) {
+      const figure = windowFigure(item.width, item.from, item.to, item.type)
+      const axis = axisOf(figure)
+      const plotWidth = plotWidthOf(figure, item.width, item.type)
+      const pitch = plotWidth / (item.to - item.from)
+      const required = rotatedFootprint(item.type) + 8
+      const ordinals = drawnOrdinals(figure)
+
+      // The window is the range, and only its visible weeks can be labelled.
+      expect(axis.range, item.surface).toEqual([item.from, item.to])
+      expect(axis.tickvals, item.surface).toHaveLength(item.labels)
+      // Endpoints are exact whenever two labels fit; the sequence is increasing.
+      expect(ordinals[0]).toBe(Math.ceil(item.from))
+      if (item.labels >= 2) expect(ordinals.at(-1)).toBe(Math.floor(item.to))
+      expect(ordinals.every((ordinal) => ordinal >= Math.ceil(item.from) && ordinal <= Math.floor(item.to))).toBe(true)
+      for (let index = 1; index < ordinals.length; index += 1) expect(ordinals[index]).toBeGreaterThan(ordinals[index - 1])
+      // The realised drawn pitch clears the rotated footprint plus the 8 px clearance.
+      for (let index = 1; index < ordinals.length; index += 1) {
+        expect((ordinals[index] - ordinals[index - 1]) * pitch).toBeGreaterThanOrEqual(required)
+      }
+      // A window never labels a week outside it: the count is bounded by the weeks.
+      expect(item.labels).toBeLessThanOrEqual(item.weeks)
+    }
+  })
+
+  it('clamps a window partly outside the data instead of an empty tick set', () => {
+    // Panned past the first week: the window clamps to the pinned range's start.
+    const early = windowFigure(1838, -5, 5)
+    const earlyAxis = axisOf(early)
+    expect(earlyAxis.range).toEqual([-0.5, 5])
+    expect(earlyAxis.tickvals[0]).toBe('2024-W01')
+    expect(earlyAxis.tickvals.at(-1)).toBe('2024-W06')
+    expect(earlyAxis.tickvals).toHaveLength(6)
+
+    // Panned past the last week: the window clamps to `N - 0.5`.
+    const late = windowFigure(1838, 124, 999)
+    const lateAxis = axisOf(late)
+    expect(lateAxis.range).toEqual([124, 129.5])
+    expect(lateAxis.tickvals[0]).toBe('2026-W21')
+    expect(lateAxis.tickvals.at(-1)).toBe('2026-W26')
+    expect(lateAxis.tickvals).toHaveLength(6)
+    // Every bar and every total survives the clamp: only the ticks are budgeted.
+    expect((early.data[0] as { x: string[] }).x).toHaveLength(130)
+  })
+
+  it('keeps every visible week when the window fits them', () => {
+    // Capacity `>= N` of the window is the identity: every visible week in order.
+    for (const [from, to, start, end, weeks] of [
+      [20.4, 46.6, 21, 47, 26],
+      [10.5, 75.5, 11, 76, 65],
+    ] as const) {
+      const axis = axisOf(windowFigure(1838, from, to))
+      expect(axis.tickvals).toEqual(axis.categoryarray.slice(start, end))
+      expect(axis.tickvals).toHaveLength(weeks)
+    }
+    // No label of a fitted window is thinned away: the totals budget still applies.
+    const fitted = windowFigure(1838, 20.4, 46.6)
+    expect((fitted.layout.annotations ?? []).length).toBeGreaterThan(0)
+    expect((fitted.layout.annotations ?? []).length).toBeLessThanOrEqual(axisOf(fitted).tickvals.length)
+  })
+
+  it('keeps the no-window figure bit-identical, including an explicit full range', () => {
+    for (const surface of SURFACES) {
+      const plain = compiled(chart(), weekly(), surface.width, surface.type)
+      const explicit = windowFigure(surface.width, -0.5, 129.5, surface.type)
+      const boundary = windowFigure(surface.width, -0.5, 129.5, surface.type)
+      // An explicit full-range window is the same value as no window at all.
+      expect(axisOf(explicit).tickvals).toEqual(axisOf(plain).tickvals)
+      expect(axisOf(explicit).ticktext).toEqual(axisOf(plain).ticktext)
+      expect(axisOf(explicit).range).toEqual(axisOf(plain).range)
+      expect(explicit.layout.annotations).toEqual(plain.layout.annotations)
+      // The model is pure: the same window twice is the same figure.
+      expect(boundary.layout.annotations).toEqual(explicit.layout.annotations)
+    }
+  })
+})

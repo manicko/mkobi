@@ -2,23 +2,28 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { render, screen, waitFor } from '@testing-library/react'
 import type { Layout, Config } from 'plotly.js'
 
-// Mock component
-function MockPlot(props: {
-  data?: unknown
-  layout?: Record<string, unknown>
-  config?: Record<string, unknown>
-  style?: Record<string, string>
-}) {
-  const { data, layout, config, style } = props
-  return (
-    <div data-testid="plotly-chart" data-layout={JSON.stringify(layout)} data-config={JSON.stringify(config)} data-style={JSON.stringify(style)}>
-      <div data-testid="plotly-data">{JSON.stringify(data)}</div>
-    </div>
-  )
-}
+const plotProps = vi.hoisted(() => ({
+  last: null as { onRelayout?: unknown; revision?: unknown } | null,
+}))
 
+// The wrapper's only boundary is react-plotly.js: record exactly which props
+// cross it, so the forwarding contract is asserted at the seam (task 356).
 vi.mock('react-plotly.js', () => ({
-  default: MockPlot,
+  default: ({ data, layout, config, style, onRelayout, revision }: {
+    data?: unknown
+    layout?: Record<string, unknown>
+    config?: Record<string, unknown>
+    style?: Record<string, string>
+    onRelayout?: (event: unknown) => void
+    revision?: unknown
+  }) => {
+    plotProps.last = { onRelayout, revision }
+    return (
+      <div data-testid="plotly-chart" data-layout={JSON.stringify(layout)} data-config={JSON.stringify(config)} data-style={JSON.stringify(style)}>
+        <div data-testid="plotly-data">{JSON.stringify(data)}</div>
+      </div>
+    )
+  },
 }))
 
 // Import AFTER mock
@@ -27,6 +32,7 @@ import { PlotlyChart } from './PlotlyChart'
 describe('PlotlyChart', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    plotProps.last = null
   })
 
   const mockBarData = {
@@ -204,5 +210,32 @@ describe('PlotlyChart', () => {
     await waitFor(() => {
       expect(screen.getByTestId('plotly-chart')).toBeInTheDocument()
     })
+  })
+
+  // Task 356: the wrapper gains ONE optional event prop and forwards it untouched.
+  // No `revision` is added: the app-owned figure changes prop identity on every
+  // re-derivation, so the wrapper never needs a second refresh channel.
+  it('forwards onRelayout to Plotly untouched', async () => {
+    const onRelayout = vi.fn()
+    render(<PlotlyChart data={mockBarData} onRelayout={onRelayout} />)
+
+    await waitFor(() => {
+      expect(plotProps.last?.onRelayout).toBe(onRelayout)
+    })
+    // The payload shape is Plotly's own; the wrapper hands it over verbatim.
+    const event = { 'xaxis.range[0]': 20.3, 'xaxis.range[1]': 26.4 }
+    ;(plotProps.last?.onRelayout as (payload: unknown) => void)(event)
+    expect(onRelayout).toHaveBeenCalledTimes(1)
+    expect(onRelayout).toHaveBeenCalledWith(event)
+  })
+
+  it('passes no onRelayout and never invents a revision when the caller supplies none', async () => {
+    render(<PlotlyChart data={mockBarData} />)
+
+    await waitFor(() => {
+      expect(screen.getByTestId('plotly-chart')).toBeInTheDocument()
+    })
+    expect(plotProps.last?.onRelayout).toBeUndefined()
+    expect(plotProps.last?.revision).toBeUndefined()
   })
 })
