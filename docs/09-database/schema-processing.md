@@ -244,7 +244,35 @@ Using `AggregatedData.dims` (a plain column reference) would generate `ON CONFLI
 
 **Affected methods:** `StorageManager.upsert_aggregate()` (single-row UPSERT) and `StorageManager._bulk_upsert()`, which delegates the set-based statement to `StorageManager._write_set_based()`.
 
-**Bind form:** the rows of one chunk are bound as a single typed JSON document — one `JSONB` bind plus one dashboard UUID bind — and expanded by `jsonb_to_recordset` into the insert-from-select, so a statement carries two parameters regardless of its row count; the conflict target and the metrics-only replacement on APPEND are unchanged. The single document replaced the array form because that form encoded every UUID and JSON value client-side per row, and that encoding dominated the write's client CPU.
+**Bind form:** the rows of one chunk are bound as a single typed JSON document — one `JSONB` bind plus one dashboard UUID bind — and expanded by `jsonb_to_recordset` into the insert-from-select, so a statement carries two parameters regardless of its row count; the conflict target and the canonical `dims` are unchanged. The conflict action still assigns `excluded.metrics` (a **replace**), which is what every generic and legacy caller keeps; the managed APPEND path pre-merges the incoming document additively before this unchanged UPSERT (see [APPEND additive merge](#append-additive-merge-managed-write-contract)). The single document replaced the array form because that form encoded every UUID and JSON value client-side per row, and that encoding dominated the write's client CPU.
+
+#### APPEND additive merge (managed write contract)
+
+For an existing `(dashboard_id, graph_id, dims)` key the **managed** APPEND merges
+the stored document `E` and the incoming `I` per component, and writes the result
+through the unchanged UPSERT:
+
+- **Measure value `m`.** `obs = both stated ? E.obs + I.obs : null`; the result is
+  `null` when both values are `null`, otherwise `coalesce(E.m, 0) + coalesce(I.m, 0)`.
+  An observed `0.0` is preserved (the producer stores `null` only when the
+  observation count is `0`); a value with zero observations, or observations with
+  no value, is refused rather than guessed.
+- **Counts.** `measures[m].observed`, `pairs[p].joint_observed` and `eligible_facts`
+  sum when both sides state them and are `null` when either is `null` (`0` is a real
+  count; `null` is unknown).
+- **Pair sums.** `pairs[p].raw_sum` / `standard_sum` are `null` when the merged joint
+  count is `null` or `0`, else `coalesce(E.sum, 0) + coalesce(I.sum, 0)` — the sums
+  exist exactly when the pair was jointly observed.
+- **Coverage.** `__mkobi_coverage` is **omitted** from the merged row when **either**
+  side lacks the object (the merged population is not fully stated, so the reader
+  keeps value-only arithmetic); when both carry it, its fields are merged by the
+  rules above.
+- **Derived values** (share, `Av`, AWW, summary means) are not stored and are never
+  merged; `placements`, `duration_seconds` and `channel` are dimensions, not metrics.
+
+A differing measure-key set is refused before the write. A matching key updates the
+existing row in place — no new aggregate row or dimension is created — so the
+conflict target and canonical `dims` are unchanged. A new key inserts.
 
 ---
 

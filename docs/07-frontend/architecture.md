@@ -346,6 +346,17 @@ A second `createManagedBatchController` for the same lane is refused
 controller is exported from `features/upload/index.ts`, so the dialog and a
 programmatic caller use the same commands.
 
+The managed model consumes the server's typed `BatchStatus.overlap` report and
+treats it as authoritative: it no longer infers an overlap from the incoming dates
+or the client's own inventory, and the inventory no longer suppresses Load. Level 1
+publishes silently; Level 2 shows an informational top-up notice and proceeds
+without a decision; Level 3 (`key_overlap`, a segment-graph key match) stops in
+`AWAITING_CONFIRMATION` and its `Append anyway` sends the observed
+`{generation, warning_revision, report_digest}`. The local `Cancel` dismisses the
+warning without a request and leaves the batch loadable; a stale digest is a
+problem+json `400` carrying `details.current_report`. Replacement is **Reset +
+Load** — Reset data, then a fresh import.
+
 ### Cache fence after a data write
 
 `features/dashboards/api/managedDashboardApi.ts` exposes three functions the V2

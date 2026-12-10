@@ -346,7 +346,7 @@ recovery are in [Import capacity and container resources](docker-capacity.md).
 **Upload modes:**
 
 - **overwrite** — Clears all existing aggregated data for the dashboard, then stores new aggregates
-- **append** — Keeps existing aggregated data and adds new records
+- **append** — Keeps existing aggregated data and adds: a managed batch merges the incoming additive primitives into an existing key and inserts a new key; legacy/generic APPEND still replaces by key. **RESET + LOAD** (Reset data, then a fresh import) is the replacement path.
 
 **Processing pipeline:**
 
@@ -451,7 +451,7 @@ Dashboard management continues after initial setup. Common ongoing tasks include
 
 **Re-uploading data:**
 
-Upload new data files at any time. Each upload triggers a full recalculation of aggregates. Use `overwrite` mode to replace existing data or `append` mode to add to it. The `dashboard_filter_values` table is also rebuilt on each upload, and the client's cached option lists are invalidated with it.
+Upload new data files at any time. Use `overwrite` to replace existing data or `append` to add to it (a managed batch merges the incoming additive primitives; legacy append replaces by key). To replace a correction rather than add to it, use **RESET + LOAD** — Reset data, then a fresh import. The `dashboard_filter_values` table is also rebuilt on each upload, and the client's cached option lists are invalidated with it.
 
 **Modifying processing config:**
 

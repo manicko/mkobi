@@ -383,8 +383,12 @@ Notes:
 
 - **`mode` is lowercase `overwrite` or `append`** (`UploadMode` values), matching
   the `?mode=` query parameter. A capitalized value is refused.
-- **OVERWRITE** fully recomputes the dashboard's aggregates; **APPEND** upserts
-  new records onto the existing aggregate set without recomputing from the file.
+- **OVERWRITE** fully recomputes the dashboard's aggregates. **APPEND** keeps the
+  existing aggregate set instead of recomputing from the file. This legacy upload
+  path replaces by key (the finished metric value is overwritten); the **managed
+  package batch** in Recipe 8 is the path that **adds** (merges the additive
+  primitives). Replacement, not addition, is **RESET + LOAD** — Reset data, then a
+  fresh import.
 - A scalar filter value is one `->>` equality; a `list` is a membership union; an
   empty list imposes no constraint. `metrics`/`dimensions` on each graph entry
   are the *post-alias* keys actually present; `returned_rows`/`total_rows`/
@@ -418,7 +422,7 @@ the status read enforces VIEW). Filenames are display text only — never paths.
 | 1 | `POST /api/v1/dashboards/{dashboard_id}/ingestion-batches` | `{"members":[{"filename":"a.csv","extension":"csv"}]}` | 201 | `BatchStatus` |
 | 2 | `PUT /api/v1/dashboards/{dashboard_id}/ingestion-batches/{batch_id}/members/{member_id}` | multipart `file=<csv>` | 200 | `BatchStatus` |
 | 3 | `POST /api/v1/dashboards/{dashboard_id}/ingestion-batches/{batch_id}/finalize` | — | 202 | `BatchStatus` |
-| 4 | `POST /api/v1/dashboards/{dashboard_id}/ingestion-batches/{batch_id}/load` | JSON with the observed integer `generation` and `warning_revision` | 202 | `BatchStatus` |
+| 4 | `POST /api/v1/dashboards/{dashboard_id}/ingestion-batches/{batch_id}/load` | JSON with the observed integer `generation`, `warning_revision` and the report `report_digest` | 202 | `BatchStatus` |
 | 5 | `POST /api/v1/dashboards/{dashboard_id}/ingestion-batches/{batch_id}/cancel` | — | 200 | `BatchStatus` |
 | 6 | `GET /api/v1/dashboards/{dashboard_id}/ingestion-batches/{batch_id}` | — | 200 | `BatchStatus` |
 | 7 | `DELETE /api/v1/dashboards/{dashboard_id}/data` | — | 200 | `BatchClearResult` |
@@ -429,16 +433,23 @@ Notes:
   extension. Members are declared within the advertised capability (default 64,
   declaration ceiling 657, 500-file transfer qualification pending), read from
   `GET .../ingestion-batches/capabilities` and never mirrored by the client.
-- **Load/Cancel fork:** after `finalize`, poll `GET .../{batch_id}`. The worker
-  publishes automatically when no date overlap requires confirmation. Only an
-  observed `awaiting_confirmation` state enables Load: submit that status's exact
-  `generation` and `warning_revision` to accept the warning. Acceptance answers
-  202/`queued` and advances generation; poll again. A later publication can require
-  another confirmation. Do not send Load for an ordinary queued batch or hardcode
-  the tuple. Stale or invalid transitions answer 400 `INVALID_TRANSITION`;
-  missing required body fields answer 422.
-  For example, a status with generation 4 and warning revision 2 requires
-  `{"generation":4,"warning_revision":2}`.
+- **Load/Cancel fork — three overlap levels:** after `finalize`, poll
+  `GET .../{batch_id}`. The status carries a typed `overlap` report: Level 1
+  (`none`) publishes silently; Level 2 (`date_overlap`, no segment-graph key match)
+  publishes with an informational top-up notice and no decision; Level 3
+  (`key_overlap`, a segment-graph key match) stops in `awaiting_confirmation`. Only
+  an observed `awaiting_confirmation` state enables Load: submit that status's exact
+  `generation`, `warning_revision` and `overlap.digest`, and do not assert date-only
+  confirmation — Level 3 is triggered only by a segment-graph key match. Acceptance
+  answers 202/`queued` and advances generation; poll again. A later publication can
+  require another confirmation. Do not send Load for an ordinary queued batch or
+  hardcode the tuple. A missing or stale digest answers 400 problem+json
+  `INVALID_TRANSITION` with `details.current_report`; other stale or invalid
+  transitions answer 400 `INVALID_TRANSITION`; missing required body fields answer
+  422.
+  For example, a status with generation 4, warning revision 2 and
+  `overlap.digest="abc"` requires
+  `{"generation":4,"warning_revision":2,"report_digest":"abc"}`.
 - Cancel is available for live `admitting`, `queued`, `preparing` and
   `awaiting_confirmation` batches. Publishing, terminal or expired batches refuse
   cancellation with 400 `INVALID_TRANSITION`. Successful cancellation returns

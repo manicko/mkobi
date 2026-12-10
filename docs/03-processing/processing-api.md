@@ -152,7 +152,19 @@ Upload → Parse (Polars) → Transform (processing_config) → Aggregate → Sa
   for the dashboard.
 - **`APPEND`**: the new aggregates are **upserted** onto the existing rows (every prior
   row is kept) rather than rebuilding from the file, so the result accumulates across
-  appends. Before writing, it enforces a **stored measure-key contract**: for each
+  appends. For a **managed package batch**, `APPEND` **adds**: a key that already
+  exists merges the incoming additive primitives — the four measure sums and their
+  per-measure observation counts, the pair joint counts and jointly observed sums,
+  `eligible_facts`, and the `__mkobi_coverage` object — while a new key inserts.
+  Shares, `Av`, AWW and the summary means are read-time derivations and are never
+  stored or merged. The **legacy/generic upload** `APPEND` is unchanged: it still
+  replaces an existing key's finished metric value, because those metrics have no
+  stored additive components (the generic mergeable state is ADR-007's, task 321).
+  Because addition is the contract, a **partial batch is valid** and there is no
+  channel-completeness rule. A **correction** is replaced only by **RESET + LOAD**
+  (Reset data, then a fresh import), never by appending again — see
+  [Clear incompatible dashboard data before uploading](#clear-incompatible-dashboard-data-before-uploading).
+  Before writing, it enforces a **stored measure-key contract**: for each
   affected chart the expected keys — one `models/measure_keys.py::build_measure_key`
   result per declared metric, the same `f"{metric}_{agg}"` builder the aggregation
   service writes with, with computed metrics included and `_`-prefixed helper

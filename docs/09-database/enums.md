@@ -218,7 +218,7 @@ class UploadMode(StrEnum):
 | Value       | Description                                  |
 | ----------- | -------------------------------------------- |
 | `overwrite` | Replace all existing data for the dashboard  |
-| `append`    | Add new data to existing records             |
+| `append`    | Add to existing data: the managed path merges the incoming **additive primitives** into an existing key and inserts a new key; generic/legacy APPEND still replaces by key (the generic component state is ADR-007's), and **RESET + LOAD** (Reset data, then a fresh import) is the replacement path. |
 
 **Not a PostgreSQL ENUM** — used as an API query parameter.
 

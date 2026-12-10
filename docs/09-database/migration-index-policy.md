@@ -675,6 +675,41 @@ lookup, matches `lower(email)` against the canonical value.
 
 ---
 
+## 11. Forward-only nullable APPEND overlap columns (`000000000010`, `000000000011`)
+
+Two forward-only revisions add the APPEND overlap contract's storage. Neither
+backfills and neither rewrites an aggregate row:
+
+- **`000000000010`** adds `ingestion_batches.overlap_report` as a **nullable
+  `JSONB`** column, with no server default and no backfill. The report is computed
+  after preparation and before publication and persisted on both the pause
+  (`AWAITING_CONFIRMATION`) path and the proceed path, so a status reload can show
+  the Level 2 notice again after completion.
+- **`000000000011`** adds `ingestion_batches.confirmed_report_digest` as a
+  **nullable** column, with no server default and no backfill. It records the
+  digest of the report the user confirmed; `load` compare-and-sets
+  `(generation, warning_revision, report_digest)` against it.
+
+A historical batch keeps `NULL` in both columns and is read through the model's
+optional fields (`BatchStatus.overlap` absent, no confirmed digest), so an older
+row is valid. `upgrade` only adds the columns; `downgrade` drops them, which is
+lossless for the report/digest because they are derived from the batch's own
+prepared and published state.
+
+**This is not a data migration.** A definition change that moves the
+data-contract fingerprint is recovered by **RESET + LOAD** — Reset data (delete
+every aggregate row, status `EMPTY`, `reset_epoch` + 1) then a fresh import — and
+never by rewriting retained rows or a data-migration revision. The two columns
+describe a *new* batch's overlap decision; they carry no retained aggregate and
+backfill nothing. See [Clear incompatible dashboard data before
+uploading](../03-processing/processing-api.md#clear-incompatible-dashboard-data-before-uploading).
+
+Rehearsal follows section 2: apply forward from `000000000009` to
+`000000000011` on a disposable database, confirm the two nullable columns exist
+and no row was written, then `.\Makefile.ps1 migration-check`.
+
+---
+
 ## Cross-References
 
 - [Database Indexes](./indexes.md) — index inventory

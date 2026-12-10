@@ -259,6 +259,18 @@ dependency callables in `src/mkobi/api/deps.py` is:
 > single-send Load/Cancel, explicit clear). No operation was added or renamed by
 > the Theiss V2 resource work — the backend was already complete.
 
+> **Load is the Level 3 confirmation; no endpoint was added.** `GET
+> …/ingestion-batches/{batch_id}` returns a typed `BatchStatus.overlap` (level
+> `none` / `date_overlap` / `key_overlap`, the per-graph counts and a `digest`). When
+> the level is `key_overlap` (a segment-graph key match), the batch stops in
+> `AWAITING_CONFIRMATION`; `POST …/{batch_id}/load` is the confirmation and its body
+> carries `report_digest` beside `generation` and `warning_revision`. A missing or
+> stale digest is a problem+json `400` `INVALID_TRANSITION` carrying
+> `details.current_report`. The API name stays Load; the UI labels the Level 3 action
+> **Append anyway**. `POST …/{batch_id}/cancel` remains the server-side terminal
+> cancel; a client-local Cancel on the warning sends no request and leaves the batch
+> loadable. The three-level contract added no operation.
+
 > **Member blank-cell diagnostics.** Member preparation persists
 > `{counts, blank_numeric_cells}` into the member `counts` JSONB. The `BatchStatus`
 > projection reads both that wrapper and the legacy bare-counts payload, and

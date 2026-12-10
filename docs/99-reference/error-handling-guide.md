@@ -349,8 +349,12 @@ verified (the gate fails closed). Like the storage refusal it is an *expected*
   managed batch stays `ADMITTING` (finalize) or `AWAITING_CONFIRMATION` (load)
   with its staged bytes and prepared references intact.
 - **Replay the same identity.** A retried `finalize` re-derives the same job id;
-  a retried `load` must send the same `(generation, warning_revision)` tuple.
-  Never re-`create` or re-`PUT` the members to escape the refusal.
+  a retried `load` must send the same `(generation, warning_revision,
+  report_digest)` tuple, where `report_digest` identifies the overlap report the
+  user confirmed. A missing or stale digest is not retryable as-is: it answers a
+  problem+json `400` `INVALID_TRANSITION` whose `details.current_report` is the
+  refreshed report, and the client re-confirms against that report. Never re-`create`
+  or re-`PUT` the members to escape the refusal.
 - **It is not terminal for the batch.** Treat it as retryable, not as a failed
   upload and not as an ambiguous (unknown-outcome) write.
 

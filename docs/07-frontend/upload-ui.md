@@ -259,6 +259,32 @@ A create's local admission budget derives from the advertised
 pair is anchored once on the client's monotonic clock from the first accepted
 status that carries it; a later read never rebases it.
 
+### Overlap warning and Load (three levels)
+
+The server's typed `BatchStatus.overlap` report is authoritative. The dialog does
+not infer an overlap from the incoming dates or the client's own inventory, and the
+client inventory **no longer suppresses Load**: a Level 3 report requires a decision
+even when the client sent every reported date.
+
+- **Level 1 — `none`.** The batch publishes silently; no notice and no decision.
+- **Level 2 — `date_overlap`, no segment-graph key match.** The status carries an
+  informational top-up notice; the batch proceeds **without** a confirmation.
+- **Level 3 — `key_overlap`, a segment-graph key match.** The status stops in
+  `AWAITING_CONFIRMATION` with the per-graph counts (aggregate rows, not source
+  facts) and a `digest`. The warning offers **Append anyway** — which calls the
+  existing `/load` with `{generation, warning_revision, report_digest}` — and a
+  local **Cancel** that dismisses the warning **without issuing a request**, leaving
+  the batch `AWAITING_CONFIRMATION` and loadable. Load sends the digest the status
+  carried; a missing or stale digest is refused with a problem+json `400`
+  (`INVALID_TRANSITION`) carrying `details.current_report`, after which the dialog
+  re-reads the status and shows the refreshed report.
+
+Level 3 is triggered **only** by a segment-graph (G05–G10) key match, never by the
+base or G11 key, which serve the date step; a match is a risk signal, not proof of
+duplication. For replacement rather than addition the dialog states **“Reset + Load
+for a replacement”** — Reset data, then a fresh import — and keeps Reset a
+replacement, never an append.
+
 | Module | Role |
 | --- | --- |
 | `api/ingestionBatchApi.ts` | Typed callable per route: create, upload member, finalize, status, load, cancel, clear (`DELETE /data`). Captures the session revision before dispatch; no retry, no replay. |

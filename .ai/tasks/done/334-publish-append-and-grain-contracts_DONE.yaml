@@ -1,0 +1,127 @@
+id: '334'
+title: Publish the additive APPEND and reduced-grain contracts across docs and OpenAPI
+executor: DeepSeek V4.1 Flash
+verification_owner: Codex
+type: implementation
+status: pending
+validate_gate: pending
+priority: high
+depends_on: ['323', '329', '333']
+source_reference: .ai/tmp/theiss-row-reduction/append-additive-merge.md
+source_section: '§6 documents and contracts to update; direction findings table — TRR-5I'
+source_findings: [TRR-5I]
+description: >-
+  The shipped behaviour and the documents now disagree in a way an operator will act
+  on: storage and processing pages still describe an exact-key replacement, the enum
+  page still reads `append` as replace, the frontend page still describes a client-side
+  overlap inference, and the verification playbook still asserts date-only
+  confirmation. Update every surface the ruling touches so a reader of the documents
+  reaches the behaviour the code has. This work is outside the current roadmap
+  milestones.
+files:
+  - path: docs/03-processing/processing-api.md
+    targets:
+      - type: section
+        name: append and clear semantics
+  - path: docs/09-database/schema-processing.md
+    targets:
+      - type: section
+        name: aggregated_data conflict handling
+  - path: docs/09-database/enums.md
+    targets:
+      - type: section
+        name: upload and append vocabulary
+  - path: docs/09-database/indexes.md
+    targets:
+      - type: section
+        name: aggregate conflict and date indexes
+  - path: docs/09-database/migration-index-policy.md
+  - path: docs/00-overview/data-flow.md
+  - path: docs/11-guides/create-dashboard.md
+  - path: docs/07-frontend/upload-ui.md
+  - path: docs/07-frontend/architecture.md
+  - path: docs/99-reference/api-capability-inventory.md
+  - path: docs/99-reference/error-handling-guide.md
+  - path: docs/99-reference/agent-verification-playbook.md
+  - path: docs/roadmap/r-01-pa-ingestion.md
+  - path: docs/SPEC.md
+changes:
+  - >-
+    State the load contract once and consistently: APPEND adds and merges the additive
+    primitives, RESET + LOAD (Reset data then a fresh import) replaces, partial batches
+    are valid, no channel-completeness rule exists, corrections use RESET + LOAD, the
+    overlap notice has three levels, and Level 3 is triggered only by segment-graph key
+    matches. Additive APPEND is the universal target; the shipped merge is scoped to
+    the managed write contract, with the generic state owned by the mergeable-state
+    design.
+  - >-
+    Storage pages: the conflict target and canonical `dims` are unchanged, but the
+    conflict action merges metrics additively instead of assigning `excluded.metrics`;
+    state the per-component rules and the coverage rule. Index pages state which index
+    serves the key join and which serves the date step, and that no new aggregate index
+    ships unless the measured plan required one.
+  - >-
+    Migration page: record the nullable report and digest columns as a forward-only
+    revision with no backfill, and how the definition-change reset path differs from a
+    data migration.
+  - >-
+    Frontend pages: the server report is authoritative, the client inventory no longer
+    suppresses Load, and the dialog shows the three levels with the Reset + Load
+    sentence for corrections.
+  - >-
+    Verification and reference pages: the retried Load carries
+    `(generation, warning_revision, report_digest)`, a stale report is a problem+json
+    refusal, and the capability inventory states the load operation as the Level 3
+    confirmation with no new endpoint.
+  - >-
+    Verify, do not regenerate, the API artefacts: task 329 owns
+    `.ai/context/openapi.json` and `frontend/src/shared/api/generated/api.ts` because it
+    changes the wire shape. This task runs `npm --prefix frontend run check` and
+    `.\Makefile.ps1 config-check --contracts` against what 329 committed, and adds one
+    `docs/SPEC.md` version-history row for the contract change.
+acceptance_criteria:
+  - >-
+    Every listed document states the load contract as above and contains no remaining
+    claim that APPEND replaces stored values, that confirmation is date-only, or that a
+    channel-complete batch is required.
+  - >-
+    The storage, enum, index and migration pages match the shipped implementation of
+    tasks 327, 328 and 329, including the conflict action, the coverage rule, the
+    serving indexes and the nullable columns from both revisions.
+  - >-
+    The generated artefacts committed by task 329 are verified unchanged and current
+    (no regeneration, no hand edit): `npm --prefix frontend run check` and
+    `config-check --contracts` are clean against them.
+  - >-
+    `docs/SPEC.md` carries exactly one new version-history row for this contract change,
+    and `docs/roadmap/r-01-pa-ingestion.md` states the additive-merge and reset-load
+    rule beside the retained measure-key contract.
+  - >-
+    `.\Makefile.ps1 config-check --offline` and `.\Makefile.ps1 api-inventory -Check`
+    are clean.
+  - >-
+    The operator reset procedure added by task 323 remains intact and is linked, not
+    duplicated.
+acceptance_evidence:
+  - >-
+    Criteria 1–2: a repo-wide search of the affected phrases with every surviving hit
+    either corrected or explicitly labelled historical, quoted beside the changed
+    sections.
+  - >-
+    Criteria 3–5: `npm --prefix frontend run check`, `config-check --contracts`,
+    `config-check --offline` and `api-inventory -Check` results, with the generated
+    files unmodified by this task (`git show --stat`).
+  - 'Criterion 6: the document section from task 323, quoted unchanged.'
+out_of_scope:
+  - >-
+    The specification amendment and the decision-register rows — task 319. The
+    implementation of the merge, the detection and the contract — tasks 327, 328, 329.
+  - >-
+    Regenerating the OpenAPI document or the TypeScript module — task 329 owns both.
+    The consumer disposition review — task 333. Any new document created only to hold the
+    same rule twice.
+tests_to_run:
+  - '.\Makefile.ps1 config-check --offline'
+  - '.\Makefile.ps1 config-check --contracts'
+  - '.\Makefile.ps1 api-inventory -Check'
+  - 'npm --prefix frontend run check'

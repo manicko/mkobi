@@ -30,7 +30,7 @@ The two PA-ING milestones that carry the ingestion audit remediation, with their
 - Year-over-year entity keys derive from the declared group-by keys.
 - Graph preflight blocks both write tables being cleared when a declared dimension or measure is missing.
 - One bounded vocabulary rebuild runs unconditionally in both write modes.
-- APPEND refuses an incompatible stored measure-key set before any mutation.
+- APPEND refuses an incompatible stored measure-key set before any mutation. The measure-key contract remains beside the additive rule: a managed batch APPEND **adds** (merges the stored additive primitives for an existing key), and **RESET + LOAD** — Reset data, then a fresh import — replaces.
 - Writer and reader share one numeric renderer; no legacy data repair is required because no legacy data exists.
 - Legacy jobs carry a deterministic identity, refusal is inspected, claim is conditional and settlement is cohort-gated.
 - Operator documentation matches the shipped keys, expressions and field list.
