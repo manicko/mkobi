@@ -109,3 +109,65 @@ out_of_scope:
   - "Data fabrication, adjusting denominators to hide loss, full-source throughput comparison in 357, and chart-specific workarounds."
   - "Managed APPEND duplicate detection, correction semantics and data integrity — separate research task 364."
   - "Any ingestion or aggregation change made solely to remove coverage indicators."
+
+amendments:
+  - date: '2026-12-10'
+    attributed: >-
+      Tech Lead, on the maintainer's ruling that this branch delivers against the
+      main-branch criteria set (`.ai/tmp/main-specs/342.yaml`). This is an appended
+      attribution: every line above is retained verbatim and none of its requirements
+      is re-opened, relaxed or restated.
+    disposition: delivered against the feat/react criteria set
+    criteria:
+      main_branch_AC1_AC4: >-
+        Unchanged and already met by the report as delivered. Criteria 1-4 keep their
+        original wording in the main-branch set, and revisions 3 and 4 of
+        `.ai/research/342-complete-chart-results-and-capacity.md` carry the
+        per-chart reconciliation, the path matrix, the scale program and the
+        pre-registered verdict and exception that meet them; revision 4 explicitly
+        adds only criteria 5-7 and retracts nothing from §1-§6.
+      AC5: >-
+        Met by §7 "Joint coverage — the two aggregation levels, stated separately",
+        with its measured counts. §7.1 checks the per-stored-row invariant
+        `joint <= least(marginals)` per pair on every stored row of the G05 duration
+        graph (six-part key unique over 55,272 rows; 110,544 row-pair observations,
+        0 failures) and on all eight graphs (1,354,698 pair checks, 0 failures).
+        §7.2 proves base-key additivity of `joint_observed` key-wise on the complete
+        five-part key `(date, audience, category, advertiser, brand)` (695 witness keys
+        and 35,832 store keys, 0 mismatches) and agrees with the source archives as a
+        third, independent side. §7.3 measures the missing-dimension failure mode
+        (omitting `date`: 111,914 of 148,184 joined pairs differ, a phantom loss of
+        135,940), and §7.4 forbids placing base-key marginals beside a segment joint.
+      AC6: >-
+        Met by §8 "Provenance labels and the corrected G05 wording", which labels the
+        G01/G07 numbers as developer-run evidence — live DB queries plus the raw source
+        archives — and not independent verification (§8.1), explains how to re-derive
+        rather than trust (§8.2), carries the corrected G05 joint-pair wording and names
+        task 343 as the owner of the documentation change in
+        `docs/02-dashboards/dashboards-managed-query-api.md` and in the
+        `MeasureCoverageValue` docstring (§8.3).
+      AC7: >-
+        Met by §9 "Recommendation check", which shows that the proposed removal of the
+        visible indicator preserves `ChartResult.metric_coverage`, duration-family
+        joint-pair semantics and `DP-11-B` for ordinary dashboards, naming the existing
+        coverage, joint-pair and row-cap tests that evidence each one; the tests were
+        read, not executed, in this revision and the pass/fail state remains task 343's.
+    files_read: >-
+      The main-branch `files` list was read for the analysis:
+      `src/mkobi/models/enums.py` (`DashboardQueryRowStatus`,
+      `DashboardQueryValueReason`), `src/mkobi/models/dashboard_query.py`
+      (`ChartResult`), `src/mkobi/models/ingestion_batch.py` (`PairObservation`) and
+      `src/mkobi/dashboard_packages/theiss/charts.json` (G05 `duration_seconds`). No
+      source file was modified, because this task is research; the report is its only
+      deliverable, and the documentation and code changes those files imply are task
+      343's.
+    evidence: >-
+      `.ai/research/342-complete-chart-results-and-capacity.md` revision 4, which adds
+      §7-§9 as cited above, records the read-only `SELECT` method and the
+      `r4_joint_coverage.py` reproduction command, and states the one new limitation
+      (the strict-inequality side of the invariant is exercised by the model contract,
+      not by a real stored row). The same commit renumbers the report's plan
+      references from plan 94 to plan 95
+      (`.ai/plans/95-complete-chart-results-and-input-benchmark.md`) after commit
+      `20804946` moved our batch plan to 95; no criterion or evidence changed with the
+      renumbering.

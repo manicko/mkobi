@@ -3,7 +3,7 @@
 - Task: `.ai/tasks/todo/342-research-complete-chart-results-and-capacity.yaml` (TRR-02, THF-02)
 - Repository: `C:\py_dev\mkobi\.worktrees\playful-tiger`, branch `worktree/mkobi-playful-tiger-6afbe07a`
 - Research measurements: code state of `6116c757` (the revision the audit and plan 93 describe). The working tree has since advanced to `b18bec34` **plus uncommitted 343 implementation work**; §3.8 and §5.4 are cross-checked against that tree and say so.
-- Governing plan: `.ai/plans/93-theiss-dashboard-rework-and-ingestion-observability.md` THF-02; successor plan `.ai/plans/94-complete-chart-results-and-input-benchmark.md`
+- Governing plan: `.ai/plans/93-theiss-dashboard-rework-and-ingestion-observability.md` THF-02; successor plan `.ai/plans/95-complete-chart-results-and-input-benchmark.md`
 - Consumed: `.ai/tmp/audit-342-343-357.md` (signed), `.ai/tmp/validation-342.md` (validator, **V-1…V-14**)
 - Maintainer inputs: the ordinary-path ruling of 2026-12-10 (managed **and** ordinary in scope; `DP-11-B` retained for the ordinary branch) and the ruling that 10× full-dashboard capacity acceptance moves to a separate capacity task.
 - Mode: **read-only for source and tests**. All scratch, fixtures, scripts and captured artifacts are under `.ai/tmp/342/`. No Git mutation.
@@ -27,9 +27,27 @@
 | V-10 count wrong (five, not six) | Corrected, and the census cost of each attachment priced | §3.5, §5.1 |
 | V-12 invalid cells unexercised | Stated: the source-side count covers null/blank cells only; non-numeric cells are refused at ingest and were not observed | §6.1 |
 | V-13 no ordinary envelope | Ordinary bound pre-registered as correctness-only plus the measured range (27–53 s at 10×, no enforced deadline) | §1.3, §4.5 |
-| V-14 plan 94 quotes "Showing N **to** M" | Recorded as a doc fix; not this report's text | §6.3 |
+| V-14 plan 95 quotes "Showing N **to** M" | Recorded as a doc fix; not this report's text | §6.3 |
 
 Verdict: **unchanged in direction, changed in content** — still `go-with-changes`, with the capacity clause moved to a separate task per the owner's ruling (§5.1).
+
+---
+
+## Revision 4 — 2026-12-10: the two joint-coverage levels, provenance, and the recommendation check
+
+**Why.** Revision 3 satisfied criteria 1–4 and 7's direction but not the main-branch acceptance condition of task 342 (`.ai/tmp/main-specs/342.yaml`, the description block and criteria 5–7). This revision adds exactly those three items and touches nothing else.
+
+**Method.** Read-only throughout: the measurements were taken with HEAD at `4c6f2c6a` and the tree clean; while this revision was being written the branch advanced to `20804946`, a `.ai/` + `docs/` task-renumbering commit that touches no `src/` or `tests/` file, so no measured source line below moved. `SELECT` only against the shared reference publication in container `mkobi-db-1` (dashboard `3e570154-fb75-4678-a9f2-c3fd1770899a`, 677,349 stored rows before and after, never reset, nothing uploaded, no dev stack started); the raw archives under `C:\py_dev\mkobi\data\tmp_uploads\theiss\data` read with polars as the independent source side. No production file, test, document or database row was modified. Every number below is produced by `.venv\Scripts\python.exe .ai/tmp/342/r4_joint_coverage.py`, whose statements are saved verbatim beside their results.
+
+| Criterion | Added here | Section |
+| --- | --- | --- |
+| **5** | The per-stored-row invariant `joint <= least(marginals)` measured per pair on every stored row of the duration graph (110,544 row-pair observations, 0 failures) and of all eight graphs (1,354,698 checks, 0 failures); base-key additivity of `joint_observed` proved **key-wise** on the complete five-part key (695/695 keys in the witness scope and 35,832/35,832 in the full store, zero mismatches, plus a three-way agreement with the archive); and the fabricated mismatches a key that omits one dimension produces, measured for all five omissions | §7 |
+| **6** | Provenance labels on every reproduced G01/G07 number where it first appears (§2.1) and where it is summarised (§2.2, §2.4, §5.4, §8); the corrected G05 joint-coverage wording, naming task 343 as the owner of the change in `docs/02-dashboards/dashboards-managed-query-api.md` and in the `MeasureCoverageValue` docstring | §8 |
+| **7** | The recommendation check: `ChartResult.metric_coverage`, duration-family joint-pair semantics and `DP-11-B` all survive the proposed removal, each named with its existing test evidence | §9 |
+
+**New artifacts** in `.ai/tmp/342/`: `r4_joint_coverage.py`, `r4-row-invariant.sql.txt`, `r4-base-key-additivity.sql.txt`, `r4-short-key-failure.sql.txt`, `r4-archive-joint.json`, `r4-model-contract.txt`.
+
+**Nothing in §1–§6 is retracted by this revision.** One limitation is newly stated, here and in §6.1: this publication never states one member of a duration family without the other, so the strict-inequality side of `joint <= least(marginals)` is exercised by the model contract (§7.1e), not by a real stored row.
 
 ---
 
@@ -98,6 +116,8 @@ An ordinary latency bound would be invented: nothing in the code enforces one, a
 
 ### 2.1 The witness, pinned and reproduced
 
+> **Provenance — developer-run evidence, not independent verification.** Every G01/G07 number in this section and in §2.2–§2.4 is developer-run evidence: live `SELECT` queries against the reference publication plus counts taken directly from the raw source archives. It is **not independent verification**. No second party ran it, there is no external harness and no third-party reproduction; the store-side figures and the API figures are two projections of the same stored object, and the archive (§2.2a) is the only side independent of that object. Read the agreement below as a reproduced measurement, not as external confirmation.
+
 **Request** (`POST /api/v1/dashboards/{id}/package-query`) **[A `theiss_witness.json`]**:
 
 ```json
@@ -158,11 +178,15 @@ An ordinary latency bound would be invented: nothing in the code enforces one, a
 
 `missing_dimension_facts = 0` on both charts rules out dimension-unplaceable facts; the 2,000-row cap rules out `output_limit` (27 and 15 output rows); no timeout occurred (1.3–1.4 s **[A `managed-B-1x.json`]**).
 
+**Provenance of the 17050 / 5652 / 5506 / 146 figures summarised here.** They are developer-run evidence — live DB queries plus the raw source archives — and **not independent verification** (§2.1, §8). The archive side of the table above is the only measurement independent of the stored object; (b) and (c) reproduce it from inside.
+
 ### 2.3 Why the denominators differ 3.04× while the gaps are equal
 
 G01's scope is all years; G07's is one profile year. `17196 / 5652 = 3.04` and, by the same construction, `340` of G01's facts are outside G03's comparable windows (§2.4). The equality of the *gaps* is therefore a property of where the 146 blanks sit, not of the population sizes — which is exactly the trap F-2 named, now resolved in the favourable direction with a proof and a counter-case.
 
 ### 2.4 G03's gap 78 — attributed, and the real counter-case (V-5)
+
+The 16,856 / 16,778 / 78 figures of this subsection are, like every other G01/G07 number here, **developer-run evidence — live DB queries plus the raw source archives — and not independent verification** (§2.1, §8).
 
 G03 is `brand-year-comparison` (`comparable_ytd`). Its windows are `2024-01-01…2024-12-05`, `2025-01-01…2025-12-05`, `2026-01-01…2026-12-05` **[A `witness-g01-g07-r4.json`]**. The union excludes 6–31 December of every year, so 340 of G01's 17,196 facts are outside G03's population.
 
@@ -287,7 +311,7 @@ Contract mechanics:
 - `classifyMeasureCoverage` keeps the disjoint states and adds `source_gap` for `observed < applicable_facts`; `partial` survives only as a value read from **old artifacts**.
 - `describeMeasureCoverage` returns a statement **only** for `unavailable`, and the machine note **only** for `complete` (whose numbers are true by construction: `observed ≥ applicable`), and `null` for `absent`, `source_gap`, `partial`.
 - The card must guard the statement on status (`!isOutputLimit`); `tone === 'complete'` suppression alone is not enough, because the status guard is what prevents the co-render of §3.5.
-- The PDF needs **no change**: it already skips `note === null` and `state === 'complete'`, so plan 94's "add `managedDashboardPdfPlan.ts`" candidate is **withdrawn** for this reading.
+- The PDF needs **no change**: it already skips `note === null` and `state === 'complete'`, so plan 95's "add `managedDashboardPdfPlan.ts`" candidate is **withdrawn** for this reading.
 - Old artifacts are read as-is: a stored `state: 'partial'` with a note still prints its `Покрытие` line. Compatibility is deliberate, not accidental.
 - **`missing_dimension_facts` disappears from the screen** under this rule, because its clause lives in the suppressed sentence. That is a broader change than "remove the source-null warning", so §5.3 states it explicitly: the count survives in the API payload and in nothing visible. If the maintainer wants a visible dimension notice, that is a separate decision (OI-5), not an accident of this formatter.
 
@@ -472,6 +496,9 @@ Rationale for the four changes from revision 1: `DP-11-B` (and `DP-13-C`) claim 
 | `tests/test_aggregate_row_caps.py` | **add** `test_ordinary_complete_within_capacity_reports_equal_counts`, `test_ordinary_truncation_counters_stay_exact_at_scale` (2,000 of 3,260), `test_ordinary_dashboard_total_is_unfiltered_and_exact`; **keep** every existing bounded-and-visible assertion (107, 139, 169, 197, 220, 255, 280, 454, 539, 568, 591, 643, 964, 1007, 1046, 1123) |
 | `tests/dashboard_packages/test_batch_null_aggregates.py` | **unchanged** |
 
+The literal expectations those fixtures carry (17196/17050, 5652/5506, 16856/16778) are the **developer-run** figures of §2 — live DB queries plus the raw source archives — and not independent verification (§8); they are pinned so a regression is detectable, not because an outside party confirmed them.
+
+
 **Fixtures to commit** (all deterministic, prepared in `.ai/tmp/342/`): `theiss_witness.json` and `archive-sha256.json` (hashes close substitution, the regeneration command closes drift); a small synthetic builder at a documented divisor that pins the *quadruple* `(observed_facts, applicable_facts, observed, gap)` rather than a direction — and that must not claim to preserve the real year split (the real 2024 share is 32.9 %, a 50 % toy fixture does not reproduce it); a skip-when-absent real-archive oracle that fails on hash drift; an ordinary counter oracle (326 complete, 3,260 truncated at a 2,000 cap).
 
 **Frontend (Vitest).**
@@ -500,6 +527,7 @@ Rationale for the four changes from revision 1: `DP-11-B` (and `DP-13-C`) claim 
 | --- | --- |
 | Client-side render time (figure conversion, Plotly draw) for either branch | no harness, no browser evidence; §4.6 states the consequence |
 | The 3×–10× boundary | not measured; both endpoints are |
+| A stored row whose joint count is strictly **below** its least marginal | this publication never states one family member without the other (archive: 885,696 both / 0 raw-only / 0 standard-only for the rating family, 884,133 / 0 / 0 for the sales family, §7.1e), so every real row satisfies the invariant with equality. The strict-inequality branch is exercised only by the model contract, not by real stored rows |
 | Whether a composite `(dashboard, graph, audience, category)` index that the planner actually chooses would meet 30 s | no counterfactual run; the measured plans show the planner avoiding the composite index for the channel graph, which is the precondition to test |
 | Non-numeric "invalid cells" in the source | `attribute_source.py` counts null/blank cells only; the ingest parser refuses malformed decimals rather than coercing them, so no such cell was observed. AC1's "invalid cells" dimension is therefore exercised only for blanks |
 | The historical `feat/react@91fff3cb` capture | not read; the witness reproduces exactly on the current build, so the delta for the pinned scope is zero |
@@ -515,7 +543,7 @@ Rationale for the four changes from revision 1: `DP-11-B` (and `DP-13-C`) claim 
 1. **`/data/aggregated` fails response validation on rows carrying `__mkobi_coverage`, mapped to a misleading `404 NOT_FOUND`** [A][C]. Real; reproduced twice here. `data: list[dict[str, int|float|str]]` cannot hold a nested object, and `ValidationError` is a `ValueError` caught by the route's generic handler. MEDIUM, not 343's, but must not be forgotten: it is the reason a shared fact-coverage object across paths is not a small change.
 2. **`GET /graphs/` has no `dashboard_id` parameter at all** [C] (`graphs.py:151-198`), so FastAPI ignores the query string; the per-dashboard route is `/dashboards/{id}/graphs`. API hygiene only (LOW), access is enforced elsewhere — my earlier "ignores the filter" wording is corrected.
 3. **The shipped `managed_batch` defaults cannot ingest the maintainer's only real fixture** [A]: **three** ceilings bind — total expanded 100 MiB, member expanded 100 MiB, intermediate 128 MiB — against 1.4 GB expanded and 677,349 aggregate rows. The approved profile is documented and commented out at `.env:178-186`. Closer to a deployment-profile defect than an environment trap; 357's.
-4. Plan 94 §3/§4 quote `DP-11-B` as "Showing N **to** M"; the register and the code say **of**. Doc fix.
+4. Plan 95 §3/§4 quote `DP-11-B` as "Showing N **to** M"; the register and the code say **of**. Doc fix.
 
 ### 6.4 Teardown
 
@@ -541,5 +569,279 @@ Rationale for the four changes from revision 1: `DP-11-B` (and `DP-13-C`) claim 
 | `managed-limit-boundary.json`, `output-limit-corender.json` | the 2,000/2,001 boundary and the co-render (§3.5) |
 | `collect_sql_artifacts.py`, `probe_managed.py`, `query_witness.py`, `token_cache.py` | the scripts that produced the files above |
 | `sql-1x-graphs.txt`, `sql-10x-graphs.txt`, `ordinary-fixture.json` | the graph-id maps and the ordinary fixture identity used by the scripts above |
+| `r4-row-invariant.sql.txt`, `r4-model-contract.txt` | the per-stored-row invariant on all eight graphs, its slack distribution, and the `AggregateCoverage`/`_merge_pair`/`merge_additive_metrics` rules that hold it (§7.1) |
+| `r4-base-key-additivity.sql.txt`, `r4-archive-joint.json` | key-wise `joint_observed` additivity on the complete five-part key, and the archive-side per-key counts that confirm both stored graphs (§7.2) |
+| `r4-short-key-failure.sql.txt` | the fabricated mismatches produced by a comparison key that omits one dimension, for all five omissions (§7.3) |
+| `r4_joint_coverage.py` | the single script that regenerates every `r4-*` file above |
 
 `token.json` is a live JWT and must not be copied into any shared archive.
+
+---
+
+## 7. Joint coverage — the two aggregation levels, stated separately (criterion 5)
+
+**These are two different objects and they are never interchangeable.** The per-stored-row invariant is a statement about **one stored aggregate row**. The base-key aggregation is a statement about **one base key** spanning that key's rows. They use the same counter (`pairs.<raw>__<standard>.joint_observed`) in the same unit (source facts), and that is exactly why they are easy to mix up. §7.1 measures the first; §7.2 measures the second; §7.3 shows what a comparison key that is neither produces.
+
+**Reproduce everything below with one command:**
+
+```powershell
+.venv\Scripts\python.exe .ai\tmp\342\r4_joint_coverage.py
+```
+
+It writes `.ai/tmp/342/r4-*.txt|json`, each file holding the exact SQL text followed by the exact `psql` output. The statements were run as `docker exec -i mkobi-db-1 psql -X -q -U postgres -d bidb` — `SELECT` only, no temp table, no write. The graphs are G01 `ab95304a-2d55-556d-8a20-f1848744160b` (`Динамика объемов`, the base graph) and G05 `4f1319b5-a3fb-5417-bfcb-4a38c695de63` (`Хронометражи`, the duration graph), from `src/mkobi/dashboard_packages/theiss/charts.json` [C].
+
+### 7.1 The per-stored-row joint invariant
+
+**The stored shape, read from the code, not assumed [C].** One aggregate row's `metrics` JSONB carries the measure values and, under the reserved key `__mkobi_coverage`:
+
+```
+{"eligible_facts": int|null,
+ "measures": {"<m>": {"observed": int|null}, ...},
+ "pairs": {"<raw>__<standard>": {"joint_observed": int|null,
+                                 "raw_sum": float|null,
+                                 "standard_sum": float|null}, ...}}
+```
+
+It is written by `_stored_coverage` (`package_batch.py:924-953`), built from the reduction columns `__mkobi_joint_<raw>__<standard>`, `__mkobi_observed_<m>` and `__mkobi_eligible_facts`, where the joint contribution is literally `present * (raw.is_not_null() & standard.is_not_null())` (`package_batch.py:457-479`) — **the joint count is the number of facts that stated both members**. It is validated by `AggregateCoverage.counts_within_their_population` (`ingestion_batch.py:602-634`), merged by `merge_additive_metrics` → `_merge_coverage` → `_merge_pair` (`ingestion_batch.py:701-809`), and read back by the service through `_family_bucket`/`_measure_coverage` (`dashboard_query_service.py:335-341`, `:309-320`). The duration families are declared in the package's `metrics.json` [C]: `RtgPerSum→StandRtgPerSum` and `SalesRtgPerSum→StandSalesRtgPerSum`, so every chart in this package carries exactly **two** pair entries per row.
+
+One real stored row of the duration graph, produced by
+
+```sql
+select jsonb_pretty(jsonb_build_object('dims', dims, 'metrics', metrics))
+from aggregated_data
+where dashboard_id = '3e570154-fb75-4678-a9f2-c3fd1770899a'
+  and graph_id = '4f1319b5-a3fb-5417-bfcb-4a38c695de63'
+limit 2;
+```
+
+(first row, trimmed to the coverage object):
+
+```json
+{"dims": {"date":"2025-04-06","audience":"W 50+","category":"СРЕДСТВА ОТ КАШЛЯ",
+          "advertiser":"KREWEL MEUSELBACH","brand":"ГЕДЕЛИКС","duration_seconds":"10"},
+ "metrics": {"RtgPerSum":0.016032932,"StandRtgPerSum":0.008016466,
+             "SalesRtgPerSum":0.120047878,"StandSalesRtgPerSum":0.060023939,
+             "__mkobi_coverage": {"eligible_facts": 2,
+               "measures": {"RtgPerSum":{"observed":2},"StandRtgPerSum":{"observed":2},
+                            "SalesRtgPerSum":{"observed":2},"StandSalesRtgPerSum":{"observed":2}},
+               "pairs": {
+                 "RtgPerSum__StandRtgPerSum":{"joint_observed":2,"raw_sum":0.016032932,"standard_sum":0.008016466},
+                 "SalesRtgPerSum__StandSalesRtgPerSum":{"joint_observed":2,"raw_sum":0.120047878,"standard_sum":0.060023939}}}}}
+```
+
+`joint 2 <= least(2,2)`. The row is one **segment**: `duration_seconds` is part of its key, so this counter is a segment-grain joint count and nothing else.
+
+**(a) The key shape of the duration graph [A `r4-row-invariant.sql.txt`, SQL 1].** The invariant can only be checked per row if the row is one observation, so the key was verified first:
+
+| Measure | Value |
+| --- | --- |
+| stored rows | **55,272** |
+| distinct `(date, audience, category, advertiser, brand)` | 35,832 |
+| distinct `(date, audience, category, advertiser, brand, duration_seconds)` | **55,272** |
+| rows whose `dims` has other than six keys | 0 |
+| rows with a null `duration_seconds` | 0 |
+| distinct `duration_seconds` | 7 (`0,5,10,14,15,20,25`) |
+| segments per base key (whole graph) | 1 → 19,062 keys · 2 → 14,250 · 3 → 2,370 · 4 → 150 |
+
+The six-part key is unique over 55,272 rows, so one row is one observation and the check below is per row rather than per bucket.
+
+A stored `duration_seconds` of `0` is a **real segment, not a missing value**: the archive states `adStandardDuration = 0` for **7,863** eligible facts of the whole publication (281 of them in the witness scope), and those facts are placed in a segment rather than excluded. The only thing `missing_dimension_facts` counts is a **blank** duration, and the archive has **none** — `blank_duration = 0` of 886,198 eligible facts [A `r4-archive-joint.json`, `source_coobservation`] — so G05's dimension-exclusion branch is unexercised by this publication, exactly as the `missing = 0` of §2.1 reports. That is a limitation of the fixture, not a property of the contract.
+
+**(b) The check itself [A `r4-row-invariant.sql.txt`, SQL 2].** Per pair, over **every stored row of the graph** (no scope filter — the invariant is a property of the row):
+
+| Pair | row-pair observations | `joint_observed` unstated | marginal unstated | **holds** | **fails** | joint > `eligible_facts` | slack min | slack max |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `RtgPerSum__StandRtgPerSum` | 55,272 | 0 | 0 | **55,272** | **0** | 0 | 0 | 0 |
+| `SalesRtgPerSum__StandSalesRtgPerSum` | 55,272 | 0 | 0 | **55,272** | **0** | 0 | 0 | 0 |
+| **total** | **110,544** | 0 | 0 | **110,544** | **0** | 0 | — | — |
+
+The SQL uses `LEAST(a, b)` on the two stated marginals; no row is ambiguous here because neither marginal is ever unstated in this store, so PostgreSQL's null-ignoring `LEAST` is not doing any silent work.
+
+**(c) The distribution [A `r4-row-invariant.sql.txt`, SQL 3–4].** Bucketed by the joint count, with the slack `least(marginals) − joint` per bucket:
+
+| `joint_observed` | rows, rating pair | rows, sales pair | slack min/max |
+| --- | --- | --- | --- |
+| 0 | 0 | 0 | — |
+| 1–4 | 17,442 | 17,649 | 0 / 0 |
+| 5–9 | 7,746 | 7,551 | 0 / 0 |
+| 10–24 | 15,825 | 15,834 | 0 / 0 |
+| 25–49 | 12,168 | 12,147 | 0 / 0 |
+| 50+ (max 109) | 2,091 | 2,091 | 0 / 0 |
+| **total** | **55,272** | **55,272** | — |
+
+The distribution is not degenerate: joint counts run from 1 to 109 per segment, so the invariant is being checked against real variation and not against a constant. **The slack has exactly one distinct value, 0**, i.e. on this publication `joint == least(marginals)` on every row and not merely `<=`. That is a property of the source, not of the check (see (e)), and it makes the check sharp: any row that dropped a joint count or invented one would move the slack off 0 immediately.
+
+**(d) All eight graphs [A `r4-row-invariant.sql.txt`, SQL 5].** Every graph in the package binds the same four measures, so every graph carries both pairs:
+
+| graph | pair checks | unstated | holds | fails | max slack |
+| --- | --- | --- | --- | --- | --- |
+| `Динамика объемов` (G01) | 71,664 | 0 | 71,664 | 0 | 0 |
+| `Недельные веса YTD vs YA` (G11) | 71,664 | 0 | 71,664 | 0 | 0 |
+| `Позиция в рекламном блоке` (G09) | 258,432 | 0 | 258,432 | 0 | 0 |
+| `Прайм-тайм` (G08) | 130,992 | 0 | 130,992 | 0 | 0 |
+| `Распределение по телеканалам` (G10) | 539,784 | 0 | 539,784 | 0 | 0 |
+| `Распространение` (G07) | 87,972 | 0 | 87,972 | 0 | 0 |
+| `Тип ролика` (G06) | 83,646 | 0 | 83,646 | 0 | 0 |
+| `Хронометражи` (G05) | 110,544 | 0 | 110,544 | 0 | 0 |
+| **total** | **1,354,698** | **0** | **1,354,698** | **0** | **0** |
+
+The chart code in brackets is the chart whose title names the stored graph, except that G02, G03 and G04 read the `annual-brand-volume` graph (their binding's `stored_graph` is `annual-brand-volume`, read from the dashboard's `package_binding.snapshot` in the store), so one graph's 71,664 checks cover them as well.
+
+**(e) Why the slack is always 0 — measured on the source, independently [A `r4-archive-joint.json`, field `source_coobservation`].** Over **all 886,198 eligible archive rows** (every audience, category and year — not just the witness scope):
+
+| | rating family | sales family |
+| --- | --- | --- |
+| both members stated | **885,696** | **884,133** |
+| raw stated, standard blank | **0** | **0** |
+| raw blank, standard stated | **0** | **0** |
+| neither stated | 502 | 2,065 |
+
+The source never states one member of a family alone, so "jointly observed" and "observed the raw member" are the same set of facts, and `joint == least(marginals)` follows. 885,696 and 884,133 are also exactly the stored base-graph totals for the two joints (§7.2); the archive is the independent side there, not the store. **Consequence for honesty:** the strict-inequality side of `joint <= least(marginals)` — a fact that observed one member only — cannot occur in this publication, so it is exercised by the model contract below and by no real row (§6.1).
+
+**(f) The rules that hold the invariant, exercised in memory [A `r4-model-contract.txt`].** No database access; `AggregateCoverage`, `PairObservation`, `_merge_pair` and `merge_additive_metrics` imported from `src/mkobi/models/ingestion_batch.py`:
+
+- a row with `joint=4` and marginals `(3, 5)` is **refused** at the model boundary — `ValueError: A joint pair count exceeds its measure observation count`;
+- rows with `joint == least(marginals)`, `joint = 0`, and `joint = null` are accepted;
+- `merge_additive_metrics` sums the two sides' joints and marginals independently, and the merged row `joint 4 <= least(4, 7)` still satisfies the invariant (if both inputs satisfy `joint_i <= m_i` then `Σjoint <= Σm` — arithmetic, not faith);
+- `_merge_pair` with both sides stated returns `{"joint_observed":8,"raw_sum":3.0,"standard_sum":1.5}`, i.e. the sum, and `8 <= 10`;
+- `_merge_pair` with **one** side unstated returns `joint_observed: null` and both sums null — the merged count is withheld, never a partial 5;
+- a joint count of 0 yields `joint_observed: 0` with both sums null, so an unobserved pair is never asserted as a `0.0` total.
+
+### 7.2 Base-key additivity on the complete five-part key
+
+**The grain.** The base grain is `(date, audience, category, advertiser, brand)`. The base graph G01's stored grain **is** that key: 35,832 stored rows and 35,832 distinct five-part keys over the whole publication [A `r4-base-key-additivity.sql.txt`, SQL 4]. The duration graph G05 is that key **plus** `duration_seconds`: 55,272 rows collapse to the same 35,832 base keys. Additivity therefore has an exact statement: **for every base key, the base graph's `joint_observed` equals the sum of the segment graph's `joint_observed` over that key's rows**, for each of the two pairs.
+
+**Measured scope — the publication's own profile year [A `r4-base-key-additivity.sql.txt`, SQL 1].** Audience `W 50+`, categories `('ЗУБНАЯ ПАСТА','ЗУБНАЯ ПАСТА ДЛЯ ДЕТЕЙ')`, `date` 2024-01-01…2024-12-31. This is the profile-year slice of the witness scope: the request in §2.1 sends no `date_interval`, and the year is G05's own period, so the filter reproduces the population the duration chart actually reads while giving both graphs the identical predicate.
+
+| | value |
+| --- | --- |
+| base-graph rows = distinct five-part keys | **695** |
+| segment-graph rows | 804 |
+| segment-graph base keys | **695** |
+| keys only in the base graph / only in the segment graph | **0 / 0** |
+| **keys compared (`FULL OUTER JOIN` on all five parts)** | **695** |
+| **keys where both pairs' `joint_observed` are equal** | **695** |
+| **keys with a mismatch** | **0** |
+| keys where `eligible_facts` is also equal | 695 (0 mismatches) |
+| Σ `joint_observed`, rating pair: base / segment | **5,506 / 5,506** |
+| Σ `joint_observed`, sales pair: base / segment | **5,208 / 5,208** |
+
+The same statement over the **whole store** (no scope filter, [A same file, SQL 3]): 35,832 base keys, 55,272 segment rows, 0 keys on one side only, **35,832/35,832 equal for both pairs and for `eligible_facts`**, totals 885,696 / 885,696 and 884,133 / 884,133.
+
+**The third, independent side [A `r4-archive-joint.json`].** The archives were aggregated by the same five-part key directly with polars (`researchDate`, `targetAudience`, `articleLevel4Name_clean`, `advertiserName_clean`, `brandName_clean`, eligible rows only, `RtgPerSum`/`StandRtgPerSum`/`SalesRtgPerSum`/`StandSalesRtgPerSum` non-blank), and each key was compared with both stored graphs:
+
+| side | base keys | facts | rating joint | sales joint |
+| --- | --- | --- | --- | --- |
+| raw archive (independent) | 695 | 5,652 | 5,506 | 5,208 |
+| stored base graph G01 | 695 | 5,652 | 5,506 | 5,208 |
+| stored segment graph G05, summed over `duration_seconds` | 695 | 5,652 | 5,506 | 5,208 |
+| **keys compared three ways** | **695** | — | **0 mismatches** | **0 mismatches** |
+| keys present on only one/two sides | **0** | — | — | — |
+
+The archive is the only side independent of the stored object; it agrees key for key on all 695 keys, so the additivity is not an artefact of comparing two projections of one store. Note also that the two pairs carry **different** joint totals (5,506 vs 5,208, a 298-fact difference): pairing is per family and a per-measure marginal is not a substitute for either.
+
+**The scope is exactly the chart's own population.** The archive's 5,652 facts and 5,506 rating-pair joint observations are the same two numbers §2.1 reports for G05 (`observed_facts = 5,652`, `RtgPerSum.observed = 5,506`), so this is the population the duration chart reads and not a convenient slice. That also means the 146-fact source gap of §2.2 sits inside these 5,652 facts: 5,652 − 5,506 = 146, the same 146 blank `RtgPerSum` cells, now located key by key.
+
+**Per-key evidence, eight real keys [A `r4-base-key-additivity.sql.txt`, SQL 2].** Columns: `base_joint` is a **base-grain** joint count (one value per five-part key); `breakdown` is the **segment-grain** contribution of each `duration_seconds` row of that same key. Both are joint counts of the rating pair; they are the same unit at **different grains** and the second is a decomposition of the first, not a rival measurement of it.
+
+| date | brand | advertiser | `base_joint` (base grain) | segments | `breakdown` (segment grain) | Σ segments |
+| --- | --- | --- | --- | --- | --- | --- |
+| 2024-03-05 | АСЕПТА | ВЕРТЕКС | 54 | 2 | `10=32 + 20=22` | 54 |
+| 2024-03-21 | АСЕПТА | ВЕРТЕКС | 53 | 2 | `10=26 + 20=27` | 53 |
+| 2024-03-12 | АСЕПТА | ВЕРТЕКС | 52 | 2 | `10=26 + 20=26` | 52 |
+| 2024-03-19 | АСЕПТА | ВЕРТЕКС | 50 | 2 | `10=29 + 20=21` | 50 |
+| 2024-03-06 | АСЕПТА | ВЕРТЕКС | 49 | 2 | `10=30 + 20=19` | 49 |
+| 2024-03-13 | АСЕПТА | ВЕРТЕКС | 48 | 2 | `10=25 + 20=23` | 48 |
+| 2024-03-14 | АСЕПТА | ВЕРТЕКС | 47 | 2 | `10=27 + 20=20` | 47 |
+| 2024-03-11 | АСЕПТА | ВЕРТЕКС | 45 | 2 | `10=28 + 20=17` | 45 |
+
+(All eight rows are category `ЗУБНАЯ ПАСТА`, audience `W 50+`, as the scope fixes; the `breakdown` strings and every other key are in the artifact.)
+
+### 7.3 The missing-dimension failure mode, measured
+
+A comparison key that omits one of the five dimensions is **not a key on either side**, so joining the two stored objects on it stops being a comparison and becomes a cross product. Measured on exactly the scope of §7.2 [A `r4-short-key-failure.sql.txt`, SQL 2–6] — one statement per omitted dimension, each a `JOIN` of stored base rows to stored segment rows on the remaining four parts:
+
+| comparison key | joined row pairs | pairs that **differ** | pairs that agree | share of pairs that differ |
+| --- | --- | --- | --- | --- |
+| **complete five-part key** (§7.2) | **695** | **0** | 695 | **0 %** |
+| omit `date` | 148,184 | **111,914** | 36,270 | **75.5 %** |
+| omit `audience` | 804 | 218 | 586 | 27.1 % |
+| omit `category` | 876 | 218 | 658 | 24.9 % |
+| omit `advertiser` | 892 | 305 | 587 | 34.2 % |
+| omit `brand` | 832 | 246 | 586 | 29.6 % |
+
+**What the fabricated result looks like.** Concretely, from the same scope [A same file, SQL 8–9]:
+
+- Omitting `date` inflates the pair count by two orders of magnitude (892 → 148,184), and the fabricated numbers even look like a *systematic* discrepancy: over the `date`-less join the base-side sum is 646,433 against the segment-side 510,493, which a naive report would read as "the segment graph loses 135,940 jointly observed facts". Nothing is lost; every base row was simply counted against many unrelated segment rows.
+- Of the 892 advertiser-less joined pairs, **88** bring two *different advertisers* into one comparison and **87 of those 88 differ** — a mismatch that exists only because the key allowed one advertiser's base row to meet another advertiser's segment row.
+- The remaining same-advertiser pairs differ because the base row's total met one of its own finer rows: `2024-02-04 / PRESIDENT` has base `joint = 6`, and its two segment rows carry `joint = 2` (duration `0`) and `joint = 4` (duration `10`). A short-key report would print "6 vs 2 → difference 4" and "6 vs 4 → difference 2" for a key that is in fact perfectly additive (2 + 4 = 6).
+
+**Why the short key is invalid, stated exactly.** It fails on both sides of the join, and the failure is not a wrong total but a wrong *comparison*:
+
+| | base graph | segment graph |
+| --- | --- | --- |
+| rows per short key `(date, audience, category, brand)` — max | **2** | **3** |
+| distinct short keys | 656 | 656 |
+
+Re-aggregating **both** sides to that short key gives 656 keys and **656 equal, 0 mismatching** [A same file, SQL 7] — because summing both sides of a consistent decomposition still agrees. That is precisely why the short key is dangerous rather than merely wrong: it produces a plausible answer at the aggregate level and a flood of false mismatches at the row level. A key used for a row-level comparison must be unique on both sides; on this data only the complete five-part key is, because `advertiser` and `brand` are not functionally determined by each other and `duration_seconds` is what the segment graph adds. The rule that follows: **the comparison key is `(date, audience, category, advertiser, brand)` with no omissions, and the segment graph is compared only after summing it to that key.**
+
+### 7.4 The two numbers that must never be put side by side
+
+Stated explicitly, because both are called `joint_observed` and both are source facts:
+
+1. **A base-grain count beside a single segment's count is not a discrepancy.** Measured instance: base key `2024-03-05 / АСЕПТА / ВЕРТЕКС` has rating-pair `joint_observed = 54` at the **base** grain and `32 + 22` at the **segment** grain (§7.2). Printing "54" beside "32" would imply a loss of 22 that does not exist — the second number is a part of the first. The same error in mixed units — a base-key **marginal** (for example `RtgPerSum.observed` on that base key) beside a **segment's joint count** — is worse still, because the two then differ both in grain and in what they count, and no arithmetic relates them until both are re-aggregated to one grain.
+2. **The marginals in §2.2(b) are base-grain marginals, not segment joints.** That table sums the annual graph's stored rows per year — the base grain of G01, which is the base key of this section. It is the correct denominator for the "N of M facts observed" statement of that chart and must never be placed beside a duration segment's joint count from §7.1.
+
+No table in this report mixes the two levels in one row of comparison. Where both levels appear (§7.2), every column names its grain.
+
+---
+
+## 8. Provenance labels and the corrected G05 wording (criterion 6)
+
+### 8.1 What the G01/G07 numbers are, and what they are not
+
+**Provenance: developer-run evidence — live DB queries plus the raw source archives — and explicitly not independent verification.**
+
+That sentence governs every reproduced G01/G07 figure in this report: §2.1's 17,196 / 17,050 / 146 and 5,652 / 5,506, §2.2's per-year decomposition, §2.4's 16,856 / 16,778 / 78, §5.4's pinned literals, and §7.2's 695-key totals. What was done, precisely:
+
+| Side | How it was produced | Independent of the stored object? |
+| --- | --- | --- |
+| store | `SELECT` statements against the reference publication in `mkobi-db-1` (`sql-1x-*`, `r4-*`) | no |
+| API | `POST /api/v1/dashboards/{id}/package-query` against that same store (`witness-g01-g07-r4.json`) | no |
+| source | the 11 archives under `C:\py_dev\mkobi\data\tmp_uploads\theiss\data`, read directly with polars (`attribute_source.py`, `r4_joint_coverage.py`) | **yes** |
+
+So: one operator, one machine, one campaign, no second party and no external harness. The reproduction is strong — the store and the archive agree to the fact on the pinned scope — but it is **not** independent verification, and no claim in this report rests on the assumption that it is.
+
+### 8.2 How to re-derive rather than trust
+
+`attribute_source.py` re-counts the archive side; `collect_sql_artifacts.py` re-runs the store-side statements; `r4_joint_coverage.py` re-runs every §7 statement plus the archive aggregation and the three-way comparison; `archive-sha256.json` makes substitution of the input detectable. A third party re-running those three scripts against the same inputs is the only route to actual independent verification, and it has not been done.
+
+### 8.3 Corrected G05 wording — task 343 owns the documentation change
+
+`MeasureCoverageValue.observed` is documented as "the number of source facts in the chart that carried a numeric value for the measure" (`src/mkobi/models/dashboard_query.py:386-398`), and `charts.json`'s G05 binds `show_duration_average: true`. On that path the service builds each row's observation from the **pair** (`_family_bucket`, `dashboard_query_service.py:335-341`, `observed=ratio.joint_facts`), and `_measure_coverage` sums those bucket observations (`:311`, `:318`). Therefore:
+
+> **For duration-family charts, `measures[m].observed` states the joint pair count — the number of facts that observed *both* members of the selected raw/standard family — and not a per-measure marginal.** On G05 the single `measures[<selected measure>]` entry carries that joint figure, because the chart's population is defined by the pair (the coverage object holds only the selected measure, `dashboard_query_service.py:318`). It is not the count of facts that observed `RtgPerSum` alone, and it must not be compared with a base-grain marginal (§7.4).
+
+The two documents that still state the general definition without this qualification, and whose correction **task 343 owns** (this report does not edit them):
+
+1. `docs/02-dashboards/dashboards-managed-query-api.md` — line 211 ("It states how many **source facts** observed the selected measure") and the field table row at line 246 ("Per measure, the source facts that carried a numeric value").
+2. The `MeasureCoverageValue` docstring in `src/mkobi/models/dashboard_query.py:386-398` — the same two sentences, plus `MeasureCoverage`'s `measures` description at `:410-452`.
+
+The measured consequence for G05 is in §7.2: its `measures[m].observed` totals 5,506 on the 2024 scope, which is the rating-pair joint total, while the sales-pair joint total is 5,208 — one number cannot serve both measures, which is exactly why the wording must say "joint pair count".
+
+---
+
+## 9. Recommendation check (criterion 7)
+
+The recommendation of §3 and §5 is: remove the visible indicator per the §3.8 rule, keep every counter in the payload, keep `DP-11-B` for the ordinary branch. Criterion 7 fails the recommendation if it drops any of three things. It drops none, and the evidence that each survives is existing, not planned:
+
+| Must survive | How the recommendation preserves it | Existing test evidence (named, not run here — see the note) |
+| --- | --- | --- |
+| **`ChartResult.metric_coverage`** — the source-coverage metadata | §3.8's table changes only *presentation*: the API payload row reads "unchanged `metric_coverage`", and the field is still declared at `src/mkobi/models/dashboard_query.py:521` with `MeasureCoverage`/`MeasureCoverageValue` intact. `strict`, `observed_facts`, `applicable_facts`, `measured_facts`, `missing_dimension_facts`, `ratio_observed_weeks`, `measures`, `unavailable_reason` all remain in the contract. | `tests/dashboard_packages/test_dashboard_query_coverage.py` — 79 lines of assertion over `metric_coverage` / `observed_facts` / `applicable_facts`, including `test_weekly_scatter_coverage_reports_source_facts_not_weeks`, `…_does_not_count_week_buckets`, `…_zero_observation_is_unavailable`, `…_legacy_store_is_absent`, `test_query_request_still_validates_without_coverage`; frontend `frontend/src/features/dashboards/model/__tests__/managedMetricCoverage.test.ts` (the four-state classifier) and `…/__tests__/ManagedChartCard.test.tsx` (`data-metric-coverage` still emitted) |
+| **Duration-family joint-pair semantics** | §3.8 removes sentences, not arithmetic: `_family_bucket` continues to read `ratio.joint_facts` and `_family_average` continues to read `joint_raw`/`joint_standard` (`dashboard_query_service.py:335-361`); no ingestion or aggregation change is proposed (§1.1 "Forbidden", and out-of-scope list). | `tests/dashboard_packages/test_dashboard_query_coverage.py::test_duration_average_reads_the_joint_pair_sums`, `::test_missing_duration_keeps_the_fact_for_other_charts`; `tests/dashboard_packages/test_batch_null_aggregates.py::test_jointly_observed_pair_split_survives_member_and_global_merge`, `::test_pair_sums_are_stated_exactly_when_jointly_observed`, `::test_null_population_still_refuses_a_joint_over_its_marginal`, `::test_coverage_accepts_its_consistent_shape`; plus §7.1's measured row-level invariant |
+| **`DP-11-B`** for ordinary dashboards | §5.3 narrows `DP-11-B` **to the ordinary path by name** and keeps it unchanged there; `returned_rows` / `total_rows` / `rows_truncated` stay mandatory and exact (`src/mkobi/models/data.py:656-703`, `src/mkobi/api/routes/data.py:333, 432`). The ordinary surface still renders `Showing {N} of {M}`. | `tests/test_aggregate_row_caps.py` — every bounded-and-visible assertion (`test_bound_respected_per_graph_and_total`, `test_counts_are_true`, `test_determinism`, `test_filtered_and_unfiltered_totals_stay_independent`, `test_counts_and_rows_agree_at_the_boundary`, `test_all_graphs_aggregate_statements_are_fixed`, `test_metrics_and_dimensions_first_seen_order_with_late_key`, `test_orphan_aggregate_row_is_ignored`, `test_served_numeric_fidelity`); `tests/test_openapi.py:144-169` (the field is mandatory in the schema); frontend `frontend/src/features/dashboards/__tests__/UnmanagedDashboardView.test.tsx` — `Showing 250 of 5000` in "keeps the server truncation status while the local page moves", `Showing 2000 of 3260` in "states the exact server pair at the confirmed limit", and "states nothing when every matching row is on the response" |
+
+**Note on this evidence.** Those tests were **read, not executed**, in this revision: the method constraint for it is `SELECT`-only against the reference publication and no dev stack, so no pytest or vitest run was made here and no test database was touched. The naming above is [C]; the pass/fail state is the one recorded in §5.4 and is task 343's `tests_to_run` list. Nothing in this revision writes to `docs/02-dashboards/dashboards-managed-query-api.md` or to the `MeasureCoverageValue` docstring — both are handed to 343 (§8.3).
+
+**Verdict against criterion 7: passes.** The recommended design preserves all three, and the same counters that produce the numbers in §2 and §7 are the ones the recommendation keeps.
+
