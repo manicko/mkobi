@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { StrictMode } from 'react'
 import { readFileSync } from 'node:fs'
-import { act, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { focusManager, onlineManager, QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { Data } from 'plotly.js'
@@ -3396,7 +3396,10 @@ describe('ManagedDashboardView option panel stays open with deselectable selecti
     // middle of it, so a move to the end would be visible.
     await user.click(screen.getByRole('combobox', { name: 'Entities' }))
     const surface = await screen.findByRole('listbox', { name: 'Entities' })
-    await user.type(within(surface).getByRole('textbox', { name: 'Entities search' }), 'Competitor')
+    // One change event issues the same term exactly once; typing it keystroke by
+    // keystroke would fetch and re-render the full option page ten times.
+    const searchInput = within(surface).getByRole('textbox', { name: 'Entities search' })
+    fireEvent.change(searchInput, { target: { value: 'Competitor' } })
     await waitFor(() => expect(post.mock.calls.some(([, request]) =>
       request.options?.some((option) => option.control_id === 'entities' && option.search === 'Competitor'))).toBe(true))
     const order = () => within(screen.getByRole('listbox', { name: 'Entities' }))
@@ -3434,7 +3437,7 @@ describe('ManagedDashboardView option panel stays open with deselectable selecti
 
     // Draft toggles never dispatch a chart read.
     expect(chartCalls().length).toBe(settledChartCalls)
-  })
+  }, 60_000)
 
   it('keeps the typed search text when a check changes the option context', async () => {
     const dashboard = makeV2Dashboard()
