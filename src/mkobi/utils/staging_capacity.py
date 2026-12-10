@@ -955,12 +955,12 @@ def ensure_usable_counter(root: str | Path, config: Any) -> None:
     budget = int(getattr(config.upload, "data_volume_budget_bytes", 0) or 0)
     if budget <= 0:
         return
-    # Serialize the usability read with the charge critical section too.
-    with volume_lock(root):
-        usable = counter_is_usable(root)
-    if usable:
-        return
     try:
+        # Serialize the usability read with the charge critical section too.
+        with volume_lock(root):
+            usable = counter_is_usable(root)
+        if usable:
+            return
         ensure_staged_baseline(
             root,
             config,
@@ -968,10 +968,13 @@ def ensure_usable_counter(root: str | Path, config: Any) -> None:
             seconds_budget=WALK_SECONDS_BUDGET,
         )
     except (VolumeLockTimeout, OSError):
+        # A busy lock is not a raw failure here: the caller proceeds to its own
+        # locked decision, which maps the same busy lock to the retryable 503.
         record_budget_probe_failure()
         logger.error(
-            "Staged-byte baseline walk failed for an unusable counter; the "
-            "additive guard degrades to the free-space reserve",
+            "Staged-byte counter probe could not acquire the volume lock; the "
+            "caller proceeds to its locked decision and the additive guard "
+            "degrades to the free-space reserve",
             exc_info=True,
         )
 

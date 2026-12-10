@@ -16,6 +16,7 @@ import sys
 import sysconfig
 import threading
 import time
+from contextlib import contextmanager
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -699,6 +700,27 @@ class TestStagedCounterAndWalk:
             tmp_path, config, entry_budget=100_000, seconds_budget=5
         )
         assert published_after_cleanup == originals <= budget
+
+    def test_a_busy_lock_probe_is_a_probe_failure_not_a_raw_timeout(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """R-1: a busy probe lock must not escape as a raw VolumeLockTimeout."""
+        config = _budget_config(tmp_path, budget=1000)
+        before = capacity.capacity_observation().budget_probe_failures
+
+        @contextmanager
+        def _busy(*_args, **_kwargs):
+            raise capacity.VolumeLockTimeout("held elsewhere")
+            yield  # pragma: no cover - the acquisition never yields
+
+        monkeypatch.setattr(capacity, "volume_lock", _busy)
+
+        capacity.ensure_usable_counter(tmp_path, config)
+
+        assert (
+            capacity.capacity_observation().budget_probe_failures
+            == before + 1
+        )
 
     def test_counter_reads_charges_decrements_and_clamps(self, tmp_path: Path) -> None:
         assert capacity.read_staged_bytes(tmp_path) == 0

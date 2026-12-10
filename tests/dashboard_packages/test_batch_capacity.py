@@ -22,7 +22,7 @@ from __future__ import annotations
 
 import asyncio
 import errno
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, contextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
@@ -466,6 +466,44 @@ class TestBudgetRefusal:
         after = staging_capacity.capacity_observation()
         assert after.budget_refusal_count == before.budget_refusal_count + 1
         assert after.refusal_count == before.refusal_count
+
+    async def test_a_busy_probe_lock_maps_to_the_retryable_refusal(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """R-1: the probe timeout is absorbed; the locked decision answers 503."""
+        config = _budget_settings(tmp_path, budget=10 * MIB)
+
+        @contextmanager
+        def _busy_sync(*_args, **_kwargs):
+            raise staging_capacity.VolumeLockTimeout("held elsewhere")
+            yield  # pragma: no cover - the acquisition never yields
+
+        @asynccontextmanager
+        async def _busy_async(*_args, **_kwargs):
+            raise staging_capacity.VolumeLockTimeout("held elsewhere")
+            yield  # pragma: no cover - the acquisition never yields
+
+        monkeypatch.setattr(staging_capacity, "volume_lock", _busy_sync)
+        monkeypatch.setattr(staging_capacity, "async_volume_lock", _busy_async)
+
+        class _UnusedHandle:  # pragma: no cover - never reached
+            def write(self, _block: bytes) -> None:
+                raise AssertionError("nothing may be written")
+
+            def flush(self) -> None:
+                raise AssertionError("nothing may be flushed")
+
+        with pytest.raises(AppException) as raised:
+            await service_module._write_admitted_member_block(
+                _UnusedHandle(),
+                str(tmp_path),
+                b"x" * 8,
+                0,
+                config=config,
+                count_rows=_zero_rows,
+            )
+
+        assert raised.value.code is ErrorCode.UPLOAD_STORAGE_UNAVAILABLE
 
     async def test_early_preflight_refuses_without_reclaim_or_decrement(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch

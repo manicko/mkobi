@@ -268,7 +268,7 @@ The lease is a load-and-observability optimisation, never a correctness gate: on
 | `refusal_count` | Free-space capacity refusals this process has raised, cumulative. A refusal is the retryable `503` `UPLOAD_STORAGE_UNAVAILABLE` problem and never resets |
 | `staged_bytes` | The shared artefact-byte counter's value at the last budget decision, or `null` before the first measurement. It is **artefact bytes only**; the file-log family is reserved, not counted |
 | `budget_bytes` | The configured `UPLOAD__DATA_VOLUME_BUDGET_BYTES`; `0` means the aggregate budget is disabled |
-| `budget_reserved_bytes` | `R * C_attempt + L` at the last decision — the reservation for committed `PREPARING` batches plus the file-log family. An operator adds it to `staged_bytes` to read the whole |
+| `budget_reserved_bytes` | The reservation held by the last **decision** (`R * C_attempt + L`); a startup/tick measurement updates `staged_bytes` and `budget_bytes` but preserves this value. An operator adds it to `staged_bytes` to read the whole |
 | `budget_refusal_count` | Aggregate-budget refusals this process has raised, cumulative and kept apart from `refusal_count` |
 | `budget_probe_failures` | Counter, row-count or measurement failures. A probe failure degrades the additive guard to the free-space reserve; it is not a refusal |
 

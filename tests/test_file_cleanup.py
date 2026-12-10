@@ -1939,9 +1939,13 @@ class TestBudgetOrderedSweep:
         assert young.exists()
 
     def test_pressure_pass_never_enters_a_managed_namespace(
-        self, setup_temp_dir_fixture
+        self, setup_temp_dir_fixture, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """A valid ``batches/<uuid>`` namespace survives the pressure pass."""
+        import types
+
+        from mkobi.services import file_cleanup as module
+
         temp_dir = Path(setup_temp_dir_fixture)
         managed = temp_dir / "batches" / str(uuid4()) / "originals"
         managed.mkdir(parents=True)
@@ -1949,14 +1953,32 @@ class TestBudgetOrderedSweep:
         keep.write_bytes(b"keep")
         stale = self._stale(temp_dir, "old.csv", 10, 25 * 3600)
 
+        scanned: list[Path] = []
+        real_scandir = os.scandir
+
+        def _recording_scandir(path):
+            scanned.append(Path(path))
+            return real_scandir(path)
+
+        monkeypatch.setattr(
+            module, "os", types.SimpleNamespace(scandir=_recording_scandir)
+        )
+
         result = cleanup_stale_temp_files(budget_bytes=1000, staged=1000)
 
         assert result.deleted >= 1
         assert not stale.exists()
         assert keep.read_bytes() == b"keep"
+        # The pressure scan only opens the flat base and user residences; it
+        # never opens ``batches/`` or any path below it.
+        assert scanned
+        assert all(
+            path.name != "batches" and "batches" not in path.parts
+            for path in scanned
+        )
 
     def test_pressure_eacces_is_counted_logged_and_retried(
-        self, setup_temp_dir_fixture, monkeypatch: pytest.MonkeyPatch, caplog
+        self, setup_temp_dir_fixture, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """A failed unlink is counted, logged, retried, and admission refuses."""
         from mkobi.core.reconciler_lease import ReconcilerStatus
@@ -1973,19 +1995,24 @@ class TestBudgetOrderedSweep:
                 raise PermissionError("denied")
             return real_unlink(self, *args, **kwargs)
 
+        from mkobi.services import file_cleanup as module
+
         monkeypatch.setattr(Path, "unlink", _deny)
-        with caplog.at_level(logging.ERROR, logger="mkobi.services.file_cleanup"):
-            result = cleanup_stale_temp_files(
-                budget_bytes=1000, staged=1000, target_bytes=20
-            )
+        errors: list[tuple] = []
+        monkeypatch.setattr(
+            module.logger, "error", lambda *args, **kwargs: errors.append(args)
+        )
+
+        result = cleanup_stale_temp_files(
+            budget_bytes=1000, staged=1000, target_bytes=20
+        )
 
         assert result.failed == 1
         assert blocked.exists()
         assert not removable.exists()
         assert any(
-            "Error removing stale temp file" in record.getMessage()
-            for record in caplog.records
-            if record.name == "mkobi.services.file_cleanup"
+            "Error removing stale temp file" in " ".join(str(part) for part in args)
+            for args in errors
         )
 
         status = ReconcilerStatus()
