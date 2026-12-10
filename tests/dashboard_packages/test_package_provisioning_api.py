@@ -288,7 +288,7 @@ async def test_http_package_preview_apply_and_noop_serialize_complete_contract(
                 for change in preview.json()["changes"]
                 if change["entity"] == "graph"
             ])
-            == 11
+            == 8
         )
         async with maker() as observer:
             assert not list(
@@ -321,7 +321,7 @@ async def test_http_package_preview_apply_and_noop_serialize_complete_contract(
             activated["binding"]["data_contract_fingerprint"]
             != V1_THEISS_FINGERPRINTS[1]
         )
-        assert len(activated["binding"]["runtime_ids"]["graphs"]) == 11
+        assert len(activated["binding"]["runtime_ids"]["graphs"]) == 8
         assert activated["data_state"]["status"] == "empty"
         request = {"dashboard_id": activated["dashboard_id"]}
         target_preview = await client.post(

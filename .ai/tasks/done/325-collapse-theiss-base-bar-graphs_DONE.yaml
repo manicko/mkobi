@@ -1,0 +1,133 @@
+id: '325'
+title: Declare the collapsed Theiss base graph and author its delete-only migration
+executor: DeepSeek V4.1 Flash
+verification_owner: Codex
+type: implementation
+status: pending
+validate_gate: pending
+priority: high
+depends_on: ['320', '322', '324']
+source_reference: .ai/tmp/theiss-row-reduction/direction.md
+source_section: 'Findings table — TRR-6; conflict adjudication 1; owner ruling 2'
+source_findings: [TRR-6]
+description: >-
+  G01–G04 declare the same retained grain and the same four measures, so the four
+  stored graphs hold identical rows; one shared graph is exact and removes −23.5 % of
+  rows on its own. The data migration is delete-only: the rows become unreferenced when
+  three of the four graph identities stop being published into, and the foreign key
+  cascades. G11 stays a separate SCATTER graph; 5→1 is out of scope by owner ruling.
+  This task is the **declaration and its evidence**, not the apply: it ships the chart
+  declaration, the design-v2 fixture diff, the preview-level proof and the two
+  pre-flight statements. Applying the definition and asserting the expected invalidation
+  are task 335; observing the reduced graph rows and the chart parity after the reset is
+  task 336. The split exists because the apply must not precede that dedupe while the
+  dedupe cannot be proved without the declaration.
+  The collapse is identity-neutral but **not revision-neutral**: task 320 excludes the
+  stored-graph declaration from both `definition_fingerprints`, so no acknowledgement,
+  no `REUPLOAD_REQUIRED` and no re-upload is triggered — the retained data contract
+  does not move — while the graph REMOVE/CREATE changes make `changes` non-empty, so
+  `definition_revision` advances by one. That advance is the intended read fence: it
+  makes a stale reader refetch rather than keep a pre-collapse graph mapping.
+  This work is outside the current roadmap milestones.
+files:
+  - path: src/mkobi/dashboard_packages/theiss/charts.json
+    targets:
+      - type: configuration
+        name: Theiss chart definitions G01-G04 `stored_graph`
+  - path: tests/dashboard_packages/fixtures/theiss_design_v2/charts.json
+  - path: tests/dashboard_packages/test_resource_contracts.py
+    targets:
+      - type: function
+        name: test_presentation_definition_preserves_v1_and_binds_all_structure_rows
+  - path: tests/dashboard_packages/test_package_lifecycle.py
+    targets:
+      - type: function
+        name: test_preview_and_commit_free_activation
+  - path: tests/dashboard_packages/test_dashboard_query_api.py
+  - path: tests/dashboard_packages/test_package_provisioning_api.py
+changes:
+  - >-
+    Declare one `stored_graph` identity for G01–G04 and keep G05–G11 on their own
+    identities. Nothing else in the four chart definitions changes: kind, period,
+    denominator, segment labels and presentation stay per chart; the stored graph holds
+    the shared type, dimensions, metrics and orientation.
+  - >-
+    Update the design-v2 fixture's `charts.json` in the same commit so the packaged
+    definition and the fixture still agree document-for-document, and assert the
+    declared identity per chart on both sides — the field is excluded from the
+    serialized document, so a plain document comparison would not catch a drift.
+  - >-
+    Prove the expected diff without applying it. The baseline must be the **post-drop**
+    definition of task 322 — carried by the design-v2 fixture that task 324 fixes — never
+    a pre-322 dashboard. Previewing the collapse declaration against that baseline reports
+    exactly the three graph REMOVE changes and **no** DASHBOARD change: `_preview` inserts
+    a DASHBOARD change only when the complete-definition fingerprint differs, so an
+    unchanged-fingerprint preview cannot carry one. Both fingerprints equal the baseline's
+    stored values, and `definition_revision` is one higher than the binding's stored
+    value. No apply runs in this task.
+  - >-
+    Author the two pre-flight statements, parameterised by dashboard id, in the task's
+    completion note so task 335 executes them unchanged immediately before the apply:
+    (a) key coverage — rows of a redundant graph whose `(dims)::text` key is absent from
+    the surviving graph; (b) metrics identity — keys present in both graphs whose stored
+    `metrics` differ. Both must be answerable with a zero expected count and neither may
+    be run here.
+  - >-
+    Keep the delete-only reasoning explicit: no schema revision is expected because the
+    foreign key cascades; if one proves necessary it must be delete-only, guarded and
+    `migration-check` clean, and it is authored here for execution in task 335.
+acceptance_criteria:
+  - >-
+    The packaged definition and the design-v2 fixture agree document-for-document and on
+    the declared stored-graph identity per chart, and both of `definition_fingerprints`
+    are unchanged by the collapse.
+  - >-
+    The preview proof shows the collapse's diff against a post-drop baseline without
+    applying it: exactly three graph REMOVE changes, **no** DASHBOARD change, both
+    fingerprints equal to the baseline's stored values, and `definition_revision` one
+    higher than the baseline. No graph row is deleted by this task.
+  - >-
+    The preview is explicitly taken against the design-v2 fixture baseline of task 324,
+    and the evidence states that baseline's data-contract fingerprint so a pre-322
+    baseline cannot be substituted silently.
+  - >-
+    The two pre-flight statements are recorded verbatim, parameterised by dashboard id,
+    with their zero expected counts, and are not executed here.
+  - >-
+    A dashboard still bound to the eleven-graph layout keeps reading and publishing until
+    the apply of task 335 runs — proved by a test that exercises the pre-collapse binding,
+    not by prose.
+  - >-
+    Every chart still resolves to an owned graph in the pre-collapse binding, and one
+    SCATTER chart still resolves to one SCATTER graph.
+  - >-
+    No schema revision is added unless the delete-only exception applies, and
+    `migration-check` is clean either way.
+acceptance_evidence:
+  - >-
+    Criterion 1: the fixture-equality and per-chart identity assertions, plus the
+    before/after fingerprint values.
+  - >-
+    Criterion 2–3: the captured preview payload with its three REMOVE changes and no
+    DASHBOARD change, the baseline's stored fingerprints beside the post-preview values,
+    and the revision value beside the baseline's stored value.
+  - >-
+    Criterion 4: the two pre-flight statements quoted verbatim in the completion note,
+    with their parameter and their zero expected count.
+  - >-
+    Criteria 5–6: the backward-compatibility test output and the pre-collapse binding
+    read.
+  - 'Criterion 7: `.\Makefile.ps1 migration-check` output and `git show --stat`.'
+out_of_scope:
+  - >-
+    Applying the definition and asserting the expected invalidation — task 335. Running
+    the pre-flight checks — also task 335, on the statements authored here. Observing the
+    reduced graph rows and the chart parity after the reset — task 336. The per-graph
+    dedupe — task 326.
+  - >-
+    5→1 (G11 sharing), which the owner keeps out of scope. The `source_channel` drop —
+    task 322 — the fixture baseline — task 324 — and any change to chart presentation,
+    chart kind, period policy or the delivered chart count.
+tests_to_run:
+  - '.\Makefile.ps1 test-select tests/dashboard_packages/test_resource_contracts.py tests/dashboard_packages/test_package_lifecycle.py tests/dashboard_packages/test_dashboard_query_api.py tests/dashboard_packages/test_package_provisioning_api.py tests/dashboard_packages/test_dashboard_query_snapshot.py -q'
+  - '.\Makefile.ps1 migration-check'

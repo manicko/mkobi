@@ -32,7 +32,14 @@ from mkobi.models.dashboard_package import (
     DashboardPackagePreviewRequest,
     definition_fingerprints,
 )
-from mkobi.models.enums import ErrorCode, GraphType, PackageDataStatus, UserRole
+from mkobi.models.enums import (
+    ErrorCode,
+    GraphType,
+    PackageDataStatus,
+    PackageDiffAction,
+    PackageEntityKind,
+    UserRole,
+)
 from mkobi.services.dashboard_package_service import (
     DashboardPackageService,
     runtime_id,
@@ -128,7 +135,9 @@ async def test_preview_and_commit_free_activation(package_env):
     maker, _, service = package_env
     async with maker() as db:
         preview = await service.preview("theiss", DashboardPackagePreviewRequest(), db)
-        assert len([c for c in preview.changes if c.entity == "graph"]) == 11
+        # A fresh apply provisions one row per stored graph: G01-G04 collapse to
+        # one BAR row and G11 keeps its own SCATTER row, so eight, not eleven.
+        assert len([c for c in preview.changes if c.entity == "graph"]) == 8
         assert not list(await db.scalars(select(Dashboard)))
         result = await service.apply("theiss", DashboardPackageApplyRequest(), db)
         async with maker() as observer:
@@ -145,8 +154,8 @@ async def test_preview_and_commit_free_activation(package_env):
                 select(Graph).where(Graph.dashboard_id == result.dashboard_id)
             )
         )
-        assert len(graphs) == 11
-        assert len(result.binding.runtime_ids.graphs) == 11
+        assert len(graphs) == 8
+        assert len(result.binding.runtime_ids.graphs) == 8
         assert sum(graph.type == GraphType.SCATTER for graph in graphs) == 1
 
 
@@ -413,14 +422,14 @@ async def test_package_apply_uses_the_resulting_count_not_the_delta(package_env)
     """One restored chart at an already-drifted ceiling is refused.
 
     The preview sees one mapped chart missing (one CREATE) while an unmapped
-    extra chart row makes the stored count eleven at a ceiling of eleven. The
-    delta (+1) would pass; the resulting count (twelve) refuses.
+    extra chart row keeps the stored count at the ceiling of eight. The delta
+    (+1) would pass; the resulting count (nine) refuses.
     """
     maker, _, service = package_env
     result = await activate(package_env)
     caps = get_config().data
     original = caps.max_graphs_per_dashboard
-    caps.max_graphs_per_dashboard = 11
+    caps.max_graphs_per_dashboard = 8
     try:
         async with maker() as db:
             victim = next(iter(result.binding.runtime_ids.graphs.values()))
@@ -446,8 +455,8 @@ async def test_package_apply_uses_the_resulting_count_not_the_delta(package_env)
                 )
             await db.rollback()
         assert error.value.code == ErrorCode.DASHBOARD_CHART_LIMIT_EXCEEDED
-        assert error.value.details["ceiling"] == 11
-        assert error.value.details["resulting"] == 12
+        assert error.value.details["ceiling"] == 8
+        assert error.value.details["resulting"] == 9
     finally:
         caps.max_graphs_per_dashboard = original
 
@@ -492,7 +501,7 @@ async def test_package_sync_net_removal_is_not_refused(package_env, monkeypatch)
     monkeypatch.setattr(service, "_load_definition", lambda _: definition)
     caps = get_config().data
     original = caps.max_graphs_per_dashboard
-    caps.max_graphs_per_dashboard = 11
+    caps.max_graphs_per_dashboard = 8
     try:
         async with maker() as db:
             applied = await service.apply(
@@ -512,7 +521,7 @@ async def test_package_sync_net_removal_is_not_refused(package_env, monkeypatch)
                     select(Graph).where(Graph.dashboard_id == result.dashboard_id)
                 )
             )
-        assert len(graphs) == 11
+        assert len(graphs) == 8
     finally:
         caps.max_graphs_per_dashboard = original
 
@@ -562,6 +571,21 @@ def _declared_definition(
     return definition.model_copy(update={"charts": charts})
 
 
+def pre_collapse_definition() -> DashboardPackageDefinition:
+    """The post-drop design-v2 baseline of task 324: one stored graph per chart.
+
+    The design-v2 fixture is the accepted *post-drop* definition. Stripping the
+    stored-graph declaration reproduces the eleven-graph binding that an applied
+    dashboard still holds until task 335 applies the collapse. Its data-contract
+    fingerprint equals the accepted design-v2 one, so a pre-322 baseline (which
+    still carries ``source_channel``) cannot be substituted silently.
+    """
+    document = load_theiss_design_v2().model_dump(mode="json")
+    for chart in document["charts"]:
+        chart.pop("stored_graph", None)
+    return DashboardPackageDefinition.model_validate_json(json.dumps(document))
+
+
 def _frozen_v1_definition() -> DashboardPackageDefinition:
     root = Path(__file__).parent / "fixtures" / "theiss_frozen_v1"
     manifest = DashboardPackageManifest.model_validate_json(
@@ -602,6 +626,120 @@ def test_stored_graph_declaration_is_outside_the_definition_fingerprints() -> No
     declared_v2 = _declared_definition(v2)
     assert declared_v2.model_dump(mode="json")["charts"][1]["stored_graph"] is not None
     assert definition_fingerprints(declared_v2) == THEISS_FINGERPRINTS
+
+
+async def test_collapsed_preview_reports_three_graph_removes_and_no_dashboard_change(
+    package_env, monkeypatch
+):
+    """The collapse's diff against the eleven-graph baseline is three graph REMOVEs.
+
+    The baseline is the post-drop design-v2 definition of task 324, applied one
+    stored graph per chart. Declaring the collapse adds no DASHBOARD change
+    because the declaration is stripped from both fingerprints; it removes the
+    three redundant graph rows and advances ``definition_revision`` by one as the
+    read fence. Nothing is applied here.
+    """
+    maker, _, service = package_env
+    baseline = pre_collapse_definition()
+    # Record the baseline's data-contract fingerprint so a pre-322 baseline
+    # (which still carries ``source_channel``) cannot be substituted silently.
+    assert definition_fingerprints(baseline)[1] == THEISS_FINGERPRINTS[1]
+    assert "source_channel" not in baseline.processing.base_grain
+    monkeypatch.setattr(service, "_load_definition", lambda _key: baseline)
+    async with maker() as db:
+        applied = await service.apply(
+            "theiss", DashboardPackageApplyRequest(name="Pre-collapse baseline"), db
+        )
+        await db.commit()
+    baseline_revision = applied.binding.definition_revision
+    baseline_fingerprint = applied.binding.fingerprint
+    baseline_data_fingerprint = applied.binding.data_contract_fingerprint
+    assert len(applied.binding.runtime_ids.graphs) == 11
+
+    monkeypatch.setattr(
+        service, "_load_definition", lambda _key: load_dashboard_package("theiss")
+    )
+    async with maker() as db:
+        preview = await service.preview(
+            "theiss",
+            DashboardPackagePreviewRequest(dashboard_id=applied.dashboard_id),
+            db,
+        )
+        await db.rollback()
+
+    removed = sorted(
+        change.local_key
+        for change in preview.changes
+        if change.entity == PackageEntityKind.GRAPH
+        and change.action == PackageDiffAction.REMOVE
+    )
+    assert removed == [
+        "annual-brand-share",
+        "brand-year-comparison",
+        "weekly-brand-comparison",
+    ]
+    assert [
+        change
+        for change in preview.changes
+        if change.entity == PackageEntityKind.GRAPH
+        and change.action != PackageDiffAction.REMOVE
+    ] == []
+    assert [
+        change
+        for change in preview.changes
+        if change.entity == PackageEntityKind.DASHBOARD
+    ] == []
+    assert preview.fingerprint == baseline_fingerprint
+    assert preview.data_contract_fingerprint == baseline_data_fingerprint
+    assert preview.requires_acknowledgement is False
+    assert preview.definition_revision == baseline_revision + 1
+    # Nothing was applied: the baseline binding is untouched.
+    async with maker() as observer:
+        dashboard = await observer.get(Dashboard, applied.dashboard_id)
+    assert package_binding(dashboard.config) == applied.binding
+
+
+async def test_pre_collapse_binding_keeps_every_chart_on_an_owned_graph(
+    package_env, monkeypatch
+):
+    """An eleven-graph binding keeps resolving reads and accepts publication.
+
+    Until task 335 applies the collapse, an existing dashboard still holds the
+    frozen eleven-graph binding from the post-drop design-v2 baseline. Every
+    chart resolves to its own owned graph, the single SCATTER chart resolves to
+    the single SCATTER row, and the frozen graph map stays keyed by chart id and
+    covers every declared chart - the exact precondition the batch publisher
+    checks before it accepts a publication.
+    """
+    maker, _, service = package_env
+    baseline = pre_collapse_definition()
+    monkeypatch.setattr(service, "_load_definition", lambda _key: baseline)
+    async with maker() as db:
+        applied = await service.apply(
+            "theiss", DashboardPackageApplyRequest(name="Pre-collapse binding"), db
+        )
+        await db.commit()
+    snapshot = applied.binding.snapshot
+    graphs = applied.binding.runtime_ids.graphs
+    assert all(chart.stored_graph is None for chart in snapshot.charts)
+    # Reads: every chart resolves to an owned row through its stored-graph key.
+    resolved = {chart.id: graphs[chart.stored_graph_key] for chart in snapshot.charts}
+    assert resolved == {chart.id: graphs[chart.id] for chart in snapshot.charts}
+    assert len(set(resolved.values())) == 11
+    # Publishing: the frozen graph map is keyed by chart id and covers every chart.
+    assert set(graphs) == {chart.id for chart in snapshot.charts}
+    scatter = next(chart for chart in snapshot.charts if chart.code == "G11")
+    async with maker() as observer:
+        rows = {
+            row.id: row
+            for row in await observer.scalars(
+                select(Graph).where(Graph.dashboard_id == applied.dashboard_id)
+            )
+        }
+    assert len(rows) == 11
+    assert [
+        identity for identity, row in rows.items() if row.type == GraphType.SCATTER
+    ] == [resolved[scatter.id]]
 
 
 async def test_shared_stored_graph_is_accepted_and_reapplies_as_a_noop(

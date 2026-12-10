@@ -15,6 +15,7 @@
   {
     "id": "annual-brand-share",
     "code": "G02",
+    "stored_graph": "annual-brand-volume",
     "title": "Динамика доли",
     "kind": "share_bar",
     "orientation": "v",
@@ -27,6 +28,7 @@
   {
     "id": "brand-year-comparison",
     "code": "G03",
+    "stored_graph": "annual-brand-volume",
     "title": "YTD объемы",
     "kind": "grouped_bar",
     "orientation": "v",
@@ -39,6 +41,7 @@
   {
     "id": "weekly-brand-comparison",
     "code": "G04",
+    "stored_graph": "annual-brand-volume",
     "title": "Недельная динамика",
     "kind": "bar_line",
     "orientation": "v",

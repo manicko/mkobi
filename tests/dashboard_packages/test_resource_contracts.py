@@ -103,6 +103,27 @@ def test_presentation_definition_preserves_v1_and_binds_all_structure_rows() -> 
     assert definition_fingerprints(packaged) == THEISS_FINGERPRINTS
     assert definition_fingerprints(v2) == THEISS_FINGERPRINTS
     assert packaged.model_dump(mode="json") == v2.model_dump(mode="json")
+    # `stored_graph` is runtime identity, stripped from both fingerprints; assert
+    # the declaration chart-by-chart on both sides so a drift that a fingerprint
+    # comparison or a serialized document alone would miss cannot slip through.
+    shared_codes = {"G01", "G02", "G03", "G04"}
+    for shipped, fixture in zip(packaged.charts, v2.charts, strict=True):
+        expected_owner = (
+            "annual-brand-volume" if shipped.code in shared_codes else shipped.id
+        )
+        assert shipped.stored_graph_key == expected_owner, shipped.code
+        assert fixture.stored_graph_key == expected_owner, fixture.code
+        assert shipped.stored_graph == fixture.stored_graph, shipped.code
+    assert next(c for c in packaged.charts if c.code == "G01").stored_graph is None
+    assert {
+        chart.stored_graph
+        for chart in packaged.charts
+        if chart.code in {"G02", "G03", "G04"}
+    } == {"annual-brand-volume"}
+    # The base charts collapse to one stored row while G11 keeps its own SCATTER row.
+    assert len({chart.stored_graph_key for chart in packaged.charts}) == 8
+    scatter = next(chart for chart in packaged.charts if chart.code == "G11")
+    assert scatter.stored_graph is None and scatter.stored_graph_key == scatter.id
     # Only the accepted presentation grain moved; the section skeleton is unchanged.
     v1 = _v1_presentation()
     assert [section.id for section in packaged.layout.sections] == [
