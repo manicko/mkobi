@@ -46,3 +46,23 @@ tests_to_run:
 
 out_of_scope:
   - "Task 348 owns notification lifetime research. Keep existing notification and filter actions."
+
+amendments:
+  - date: '2026-12-10'
+    attributed: 'Tech Lead, TRR-02 batch dispatch; evidence .ai/tmp/audit-trr02-batch.md §6.2 and the task-301 amendment precedent'
+    acceptance_correction: >-
+      The `acceptance_evidence` line "with representative wide and narrow rendered
+      captures checking the two gaps and wrapping" is replaced with a jsdom component
+      test that asserts sibling DOM order (the action panel is a direct sibling
+      rendered before the V2 filter Paper) and action ordering at the declared layout
+      widths. No Playwright, Storybook or `@vitest/browser` capture harness exists in
+      `frontend/`, jsdom supplies no layout, and no live stack/browser is available in
+      this worktree, so a real visual capture cannot be produced by this toolchain.
+    requirement_unchanged: >-
+      The ordering requirement is unchanged: the complete action panel (Upload Data,
+      Reset Data, upload outcome, Export Dashboard as PDF, chart palette when
+      authorized) sits in a sibling region outside and above the V2 gray filter panel,
+      between the dashboard header and the filters, with the existing page spacing
+      tokens giving visible gaps above and below and wrapping at narrow width; the gray
+      filter section keeps filter fields, Apply and Discard; V1 layout and all
+      handlers/permission states are unchanged.

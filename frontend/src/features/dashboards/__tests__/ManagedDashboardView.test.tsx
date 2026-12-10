@@ -74,6 +74,7 @@ import {
   type ManagedHeaderActions,
 } from '../ui/managed/managedDashboardViewState'
 import { MANAGED_SELECT_ALL_FAILED_MESSAGE } from '../ui/managed/ManagedDashboardFilters'
+import { writeDataActionRecord } from '../ui/managed/managedDataActionsState'
 
 const chart: PackageChartDefinition = {
   id: 'annual', code: 'annual-volume', title: 'Annual volume', kind: 'stacked_bar',
@@ -1212,7 +1213,7 @@ describe('ManagedDashboardView V2 request and authority integration', () => {
     expect(screen.queryByText(allCategoriesSummary)).not.toBeInTheDocument()
   }, CONTENDED_INTERACTION_TIMEOUT_MS)
 
-  it('leads with the filter panel, keeps ancillary actions compact on its row and follows with the analytical content', async () => {
+  it('keeps the action row above the gray filter panel and follows with the analytical content', async () => {
     const dashboard = makeV2Dashboard()
     post.mockImplementation((_url, request) => Promise.resolve({ data: makeV2Response(request, dashboard) }))
     renderView(dashboard, <button>Dashboard action</button>)
@@ -1226,42 +1227,81 @@ describe('ManagedDashboardView V2 request and authority integration', () => {
     // The filter panel precedes the analytical summary and chart cards.
     expect(panel.compareDocumentPosition(summary) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     expect(panel.compareDocumentPosition(screen.getByTestId('managed-chart-slot-annual')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
-    // Ancillary actions sit inside that same panel: its secondary row now leads
-    // the panel, ahead of the first top filter, while Apply and Discard stay
-    // below the filter fields.
-    expect(panel).toContainElement(screen.getByRole('button', { name: 'Dashboard action' }))
-    expect(panel).toContainElement(screen.getByTestId('managed-dashboard-pdf-action'))
+    // The ancillary actions are a sibling region above the gray panel, never a
+    // part of it.
+    const actionsPanel = screen.getByTestId('managed-actions-panel')
+    expect(panel).not.toContainElement(actionsPanel)
+    expect(actionsPanel.compareDocumentPosition(panel) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(actionsPanel).toContainElement(screen.getByRole('button', { name: 'Dashboard action' }))
+    expect(actionsPanel).toContainElement(screen.getByTestId('managed-dashboard-pdf-action'))
     expect(screen.getAllByRole('button', { name: 'Dashboard action' })).toHaveLength(1)
-    // The compact panel row is not the chart grid: no analytical control shares it.
+    // The compact row is not the chart grid: no analytical control shares it.
     expect(panel).toContainElement(audienceField)
+    expect(panel).toContainElement(screen.getByTestId('managed-apply'))
     expect(panel).not.toContainElement(screen.getByTestId('managed-chart-slot-annual'))
-    // The secondary row is a full-width flex row with two distinct children: the
-    // ancillary actions container first, the palette last. The row itself must
-    // not be pushed to the trailing edge, which would flatten the distribution.
+    // The row is a full-width flex row with two distinct children: the ancillary
+    // actions container first, the palette last. The row itself must not be
+    // pushed to the trailing edge, which would flatten the distribution.
     const actions = screen.getByRole('button', { name: 'Dashboard action' }).parentElement as HTMLElement
     const palette = screen.getByRole('combobox', { name: /palette/i }).closest('.MuiFormControl-root') as HTMLElement
     const row = actions.parentElement!
-    expect(panel).toContainElement(row)
-    // The actions container is the first child and the palette the last, and the
-    // row distributes them across its own full width rather than being pushed
-    // (and shrunk) against the trailing edge by an outer wrapper.
+    expect(row).toBe(actionsPanel)
     expect(row.firstElementChild).toBe(actions)
     expect(row.lastElementChild).toContainElement(palette)
     expect(row.children).toHaveLength(2)
-    // The secondary row now leads the panel: it precedes the first top filter
-    // (audience is `top_filter_ids[0]`), and the filter fields precede Apply.
+    // The row precedes the first top filter (audience is `top_filter_ids[0]`),
+    // and the filter fields precede Apply.
     expect(row.compareDocumentPosition(audienceField) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     expect(audienceField.compareDocumentPosition(screen.getByTestId('managed-apply')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
-    // The row keeps distributing its two children; the outer slot makes it span
-    // the panel instead of being shrunk against the trailing edge.
     expect(row).toHaveStyle({ display: 'flex', justifyContent: 'space-between' })
-    expect(row.parentElement?.className).toContain('MuiBox-root')
-    expect(row.parentElement).toHaveStyle({ width: '100%' })
     // Reference outer padding is the responsive 16/24 px token, not a 24 px
     // frame at every width.
     const shell = panel.parentElement as HTMLElement
+    expect(row.parentElement).toBe(shell)
     expect(shell.className).toContain('MuiStack-root')
     expect(shell).not.toHaveStyle({ padding: '24px' })
+  })
+
+  it('renders the complete managed action panel as a sibling above the filters, never inside them', async () => {
+    const dashboard = makeV2Dashboard()
+    // An editor owns the mutation controls, so the panel carries every action.
+    dashboard.permission = 'edit'
+    // A recorded outcome proves the upload transcript keeps its place in the row.
+    writeDataActionRecord(sessionStorage, 'actor-1', dashboard.id,
+      { outcome: { kind: 'reset_refused', message: 'The reset failed.' }, at: Date.now() })
+    post.mockImplementation((_url, request) => Promise.resolve({ data: makeV2Response(request, dashboard) }))
+    renderView(dashboard, <button>Dashboard action</button>)
+    await choose('Audience', 'Adults 18+')
+    await applyFilters()
+    expect(await screen.findByRole('heading', { level: 3, name: 'Channel mix' })).toBeInTheDocument()
+
+    const audienceField = screen.getByRole('combobox', { name: 'Audience' })
+    const panel = audienceField.closest('.MuiPaper-root') as HTMLElement
+    const actionsPanel = screen.getByTestId('managed-actions-panel')
+    // The action panel is the first region of the view's root stack and the
+    // filter paper is its next sibling: the page spacing tokens separate them.
+    const shell = panel.parentElement as HTMLElement
+    expect(actionsPanel.parentElement).toBe(shell)
+    expect(shell.firstElementChild).toBe(actionsPanel)
+    expect(actionsPanel.compareDocumentPosition(panel) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    // The gray section never contains the action panel; it owns the fields, Apply
+    // and Discard alone.
+    expect(panel).not.toContainElement(actionsPanel)
+    expect(actionsPanel).not.toContainElement(audienceField)
+    expect(panel).toContainElement(screen.getByTestId('managed-apply'))
+    expect(within(panel).getByRole('button', { name: 'Discard' })).toBeInTheDocument()
+    // Action order inside the panel: upload, reset, the upload outcome, the PDF
+    // export and the palette selector last.
+    const ordered = [
+      within(actionsPanel).getByRole('button', { name: 'Upload data' }),
+      within(actionsPanel).getByRole('button', { name: 'Reset data' }),
+      within(actionsPanel).getByTestId('managed-data-action-transcript'),
+      within(actionsPanel).getByTestId('managed-dashboard-pdf-action'),
+      within(actionsPanel).getByRole('combobox', { name: /palette/i }),
+    ]
+    for (let index = 1; index < ordered.length; index += 1) {
+      expect(ordered[index - 1].compareDocumentPosition(ordered[index]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    }
   })
 
   it('uses the 12-16 px padding at 1366 and 20-24 px at 1920 from the responsive policy', () => {

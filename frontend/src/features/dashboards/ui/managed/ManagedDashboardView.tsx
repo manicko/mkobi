@@ -1733,11 +1733,12 @@ function ManagedV2DashboardView({
   else if (!optionStoreCurrent) state = <Alert severity="info">{MANAGED_VALIDITY_PENDING_MESSAGE}</Alert>
 
   if (!owned) return <Alert severity="error">{MANAGED_ACCESS_DENIED_MESSAGE}</Alert>
-  // Filter-first analytical content: the filter panel leads, the ancillary
-  // actions ride its secondary row (trailing, compact) and the palette stays at
-  // the right edge; the analytical summary and cards follow.
-  const secondaryRow = (
-    <Stack direction={{ xs: 'column', sm: 'row' }} sx={{ justifyContent: 'space-between', alignItems: 'center', gap: 1 }}>
+  // The action panel is its own region between the dashboard header and the
+  // filters: the gray filter section owns the fields, Apply and Discard alone,
+  // and the page spacing tokens leave a visible gap above and below this row.
+  const actionPanel = (
+    <Stack data-testid="managed-actions-panel"
+      direction={{ xs: 'column', sm: 'row' }} sx={{ justifyContent: 'space-between', alignItems: 'center', gap: 1 }}>
       <Stack direction="row" spacing={1} sx={{ flexWrap: 'wrap', alignItems: 'center' }}>
         {actions}
         {dataActions}
@@ -1750,7 +1751,8 @@ function ManagedV2DashboardView({
   // so xs 1.5 = 12 px (< 1200), lg 2 = 16 px (1200-1535, i.e. 1366) and
   // xl 3 = 24 px (>= 1536, i.e. 1920); narrow stays inside the viewport.
   return <Stack sx={{ p: { xs: 1.5, lg: 2, xl: 3 }, overflowX: 'hidden' }} spacing={2}>
-    {!blocked && <ManagedDashboardFilters {...filterProps} topFilterIds={binding.snapshot.layout.top_filter_ids} headerExtra={secondaryRow} />}
+    {!blocked && actionPanel}
+    {!blocked && <ManagedDashboardFilters {...filterProps} topFilterIds={binding.snapshot.layout.top_filter_ids} />}
     {blocked && <Stack direction={{ xs: 'column', sm: 'row' }} sx={{ justifyContent: 'flex-end', gap: 1, flexWrap: 'wrap' }}>
       {actions}
       {dataActions}
