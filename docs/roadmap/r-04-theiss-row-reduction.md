@@ -23,7 +23,8 @@ The TRR track carries the reduction of the Theiss dashboard's stored aggregate g
 additive APPEND contract for managed dashboards: the rulings that made each change, the milestone
 that proves them, and the pointers to the documents that own the behaviour. `TRR-02` carries the
 dashboard follow-ups the reduction did not cover: the independent verification of the presentation,
-read-scope and aggregate-parity fixes reported against the Theiss dashboard.
+read-scope and aggregate-parity fixes reported against the Theiss dashboard, plus the follow-up
+rework, ingestion observability and performance investigation triggered by the December 10 report.
 
 The rulings are the rows `TRR-R1` to `TRR-R6` of [the decision register](../00-overview/decision-register.md).
 The measurements, the rejected alternatives and the consequences are [ADR-008](../90-adr/adr-008-theiss-row-reduction-grain-and-collapse.md);
@@ -117,18 +118,18 @@ maintainer's gate.
 ### Plan
 
 [Plan 92 - Theiss dashboard follow-ups: acceptance batch](../../.ai/plans/92-theiss-dashboard-followups-acceptance.md)
-carries the five gates, their delivered prerequisites, the shared-stack serialization constraint and the exit
-criteria this milestone is accepted against. The gates are tasks `216`, `309`, `314`, `315` and `316`; the task
-queue is the only record of their state, joined through `roadmap_milestone`.
+carries the original gates, their delivered prerequisites, the shared-stack serialization constraint and
+the exit criteria this milestone is accepted against.
+[Plan 93 - Theiss dashboard rework and ingestion observability](../../.ai/plans/93-theiss-dashboard-rework-and-ingestion-observability.md)
+covers the December 10 findings and expanded gates. The task queue owns milestone membership through
+`roadmap_milestone`.
 
 ### Scope
 
-The gates verify work that already shipped and change no source file: a failing gate returns its owner task to
-rework (`216 → 215`, `309 → 308`, `314 → 302`, `315 → 306`, `316 → 310`) rather than patching it. The
-stored-grain reduction, the collapsed graphs and the managed additive APPEND belong to `TRR-01`; the generic
-mergeable state proposed by
-[ADR-007](../90-adr/adr-007-mergeable-generic-aggregate-states.md) is a `TRR-01` follow-up, not part of this
-milestone.
+Codex independently verifies the delivered behavior. A failing gate returns the applicable work to its owner for
+rework. DeepSeek owns the research and implementation in the addendum. The stored-grain reduction, the
+collapsed graphs, the managed additive APPEND and the generic mergeable state proposed by
+[ADR-007](../90-adr/adr-007-mergeable-generic-aggregate-states.md) belong to `TRR-01`.
 
 ### Status
 
