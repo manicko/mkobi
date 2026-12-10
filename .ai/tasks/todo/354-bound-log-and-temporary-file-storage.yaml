@@ -3,9 +3,8 @@ title: "Enforce a combined log and temporary-file budget"
 roadmap_milestone: TRR-02
 executor: DeepSeek
 type: implementation
-status: blocked
+status: pending
 priority: high
-blocked_by: '353'
 
 depends_on:
   - "353"
@@ -67,3 +66,212 @@ tests_to_run:
 
 out_of_scope:
   - "No pruning outside the approved managed roots or active batch cleanup."
+
+# Addendum recorded by the planning pass for plan 95 at HEAD 7148c0fa.
+# It adds the files and checks the signed research requires and resolves the
+# dependency edge. The original description, acceptance criteria, evidence and
+# out-of-scope line above are unchanged and remain the requirement.
+addendum:
+  recorded_at: "2026-12-10"
+  recorded_by: "planner, authoring .ai/plans/95-log-and-temporary-file-budget.md at 7148c0fa"
+  plan: ".ai/plans/95-log-and-temporary-file-budget.md"
+  research: ".ai/research/353-log-and-temporary-file-retention.md"
+  note: >-
+    Task 353 was delivered at 7148c0fa with verdict go-with-changes; its sections
+    4.2-4.6 and 7 are the design this task implements, and plan 95 records the
+    Tech Lead's rulings as D1-D12 plus two seam decisions (S1, S2). The 353
+    research edge is satisfied, so status becomes pending and blocked_by is
+    removed; depends_on keeps 353 and 352. Plan 93 rule 2 requires a
+    go-with-changes adjustment to be written into the dependent specification
+    before dispatch, which this block does.
+  dependency_resolution:
+    removed_blocked_by: "353"
+    previous_status: blocked
+    status_now: pending
+    depends_on_unchanged:
+      - "353"
+      - "352"
+    reason: "353 research committed at 7148c0fa; 352 delivered; no other open dependency."
+  decisions_reference: >-
+    Read plan 95 §2 (D1-D12), §2.1 (S1, S2) and §2.2 (counter, walk and
+    correction contract) before editing. Binding points:
+    D1 budget setting and derived ceilings; D2 accounting scope; D3 admission
+    invariant and charge placement; D4 eligible-only eviction; D5 rotation
+    settings and compose log bound; D6 DB purge stays restart-applied and chunked
+    (this supersedes the purge-on-tick row in 353 §7.1 and forbids
+    PROCESSING_LOG_RETENTION_INTERVAL_SECONDS); D7 five health fields on the
+    existing capacity record; D8 decision-register row is written by the docs
+    pass, not here; D10 generated artefacts only via the generator; D11 no new
+    table, sink, lock, sweeper or process; D12 nginx tmpfs documented, not
+    resized. S1 fixes the refusal-counter split and the observation helper S2
+    fixes how R is obtained per call site.
+  files_added:
+    - path: src/mkobi/config.py
+      targets:
+        - type: class
+          name: "UploadSettings"
+        - type: class
+          name: "LoggingSettings"
+        - type: method
+          name: "Settings.validate_upload_budget_covers_one_batch"
+        - type: method
+          name: "Settings.validate_guarded_data_volume_reserve"
+    - path: src/mkobi/utils/staging_capacity.py
+      targets:
+        - type: module
+          name: "staged counter, accounting walk and budget preflight"
+        - type: function
+          name: "storage_unavailable_error"
+    - path: src/mkobi/api/routes/upload.py
+      targets:
+        - type: function
+          name: "_preflight_staging_capacity"
+        - type: function
+          name: "_write_admitted_block"
+    - path: src/mkobi/services/ingestion_batch_service.py
+      targets:
+        - type: function
+          name: "_preflight_member_capacity"
+        - type: function
+          name: "_write_admitted_member_block"
+        - type: function
+          name: "preparing_batch_count"
+    - path: src/mkobi/workers/ingestion_batch_worker.py
+      targets:
+        - type: function
+          name: "_preflight_intermediate_capacity"
+        - type: function
+          name: "prepare_owned"
+        - type: function
+          name: "run_ingestion_batch"
+    - path: src/mkobi/db/repositories/ingestion_batch_repo.py
+      targets:
+        - type: method
+          name: "IngestionBatchRepository.count_preparing"
+    - path: src/mkobi/app.py
+      targets:
+        - type: function
+          name: "lifespan"
+        - type: module
+          name: "capacity sub-record projection"
+    - path: src/mkobi/core/reconciler_lease.py
+      targets:
+        - type: class
+          name: "ReconcilerStatus"
+    - path: src/mkobi/workers/data_worker.py
+      targets:
+        - type: function
+          name: "start_stale_processing_cleanup_task"
+    - path: src/mkobi/utils/batch_staging.py
+      targets:
+        - type: method
+          name: "BatchStaging.usage_bytes"
+        - type: method
+          name: "BatchStaging.cleanup_pass"
+    - path: src/mkobi/rq_worker_wrapper.py
+      targets:
+        - type: function
+          name: "setup_logging call site"
+    - path: src/mkobi/queue_exporter.py
+      targets:
+        - type: function
+          name: "setup_logging call site"
+    - path: docs/ROADMAP.md
+      targets:
+        - type: document
+          name: "rendered Now block"
+    - path: .env.example
+      targets:
+        - type: document
+          name: "budget, rotation and retention keys"
+    - path: docker/docker-compose.yml
+      targets:
+        - type: document
+          name: "per-service logging block and budget propagation"
+    - path: docker/docker-compose.override.yml
+      targets:
+        - type: document
+          name: "dev-only frontend logging block"
+    - path: docs/05-health/health-api.md
+      targets:
+        - type: document
+          name: "capacity observation fields"
+    - path: docs/10-deployment/deployment.md
+      targets:
+        - type: document
+          name: "enforced budget, volume sum and external sinks"
+    - path: docs/00-overview/decision-register.md
+      targets:
+        - type: document
+          name: "DP-10-7-v2 row (docs pass owns it)"
+    - path: tests/conftest.py
+      targets:
+        - type: function
+          name: "_apply_test_environment"
+    - path: tests/test_staging_capacity.py
+      targets:
+        - type: module
+          name: "counter, walk, reservation and restart"
+    - path: tests/test_logging.py
+      targets:
+        - type: module
+          name: "configured rotation and family ceiling"
+    - path: tests/test_config.py
+      targets:
+        - type: module
+          name: "budget and rotation settings coherence"
+    - path: tests/test_starter.py
+      targets:
+        - type: module
+          name: "chunked processing-log purge"
+    - path: tests/test_health.py
+      targets:
+        - type: module
+          name: "capacity record membership and refusal counters"
+    - path: tests/test_file_cleanup.py
+      targets:
+        - type: module
+          name: "budget-ordered sweep, watermark stop and reclaimed bytes"
+    - path: tests/dashboard_packages/test_batch_capacity.py
+      targets:
+        - type: module
+          name: "budget refusal, concurrent writers, retry and W transient"
+    - path: tests/test_container_legacy_upload_residence.py
+      targets:
+        - type: module
+          name: "legacy block no-partial guarantee under a budget refusal"
+    - path: tests/dashboard_packages/test_batch_namespace_cleanup.py
+      targets:
+        - type: module
+          name: "removed-byte total and counter decrement"
+    - path: .ai/context/config-catalog.json
+      targets:
+        - type: document
+          name: "regenerated catalog"
+    - path: docs/99-reference/configuration-reference.md
+      targets:
+        - type: document
+          name: "regenerated reference blocks"
+  tests_to_run_added:
+    - ".\\Makefile.ps1 test-select tests/test_file_cleanup.py tests/test_container_legacy_upload_residence.py tests/dashboard_packages/test_batch_capacity.py tests/dashboard_packages/test_batch_namespace_cleanup.py tests/test_staging_capacity.py tests/test_logging.py tests/test_config.py tests/test_starter.py tests/test_health.py"
+    - ".\\Makefile.ps1 config"
+    - ".\\Makefile.ps1 config-test"
+    - ".\\Makefile.ps1 roadmap-render"
+    - ".\\Makefile.ps1 roadmap-check"
+    - "docker compose -f docker/docker-compose.yml --profile production config"
+  tests_to_run_note: >-
+    The original four-module selection and `config-check --offline` are retained;
+    the first entry above is the same selection plus the five focused modules, so
+    it supersedes the shorter command rather than adding a second run. The
+    compose renders prove the logging block reaches every service that logs.
+  tests_notes:
+    - "tests/test_health.py is a compile-time requirement: its exact capacity-record key-set assertion and its exact record-equality assertion fail once the five D7 fields exist."
+    - "tests/test_starter.py proves D6: chunked, capped purge, existing age rule and guard, non-terminal rows untouched."
+    - "The W transient case lives in tests/dashboard_packages/test_batch_capacity.py and asserts the bound in both forms, never as 'the observed total never exceeds the budget'."
+    - "Charge order (D3/R1): every legacy and managed member block charges before it writes, inside the authorising lock; only the worker charges after prepare_batch, once per attempt, on success and failure."
+    - "Residual (D3/R2): assert total_retained <= B + W * C_attempt with C_attempt = max_attempts * max_intermediate_bytes and W <= 1; a single max_intermediate_bytes transient is not sufficient once attempts accumulate."
+    - "The counter holds artefact bytes only; the file-log family is reserved as L and never measured into it (D2/R4)."
+    - "The correcting walk is bounded by a derived entry budget and runs outside the volume lock; an incomplete walk changes nothing and degrades the additive guard to the reserve (plan 95 §2.2, R3/R10)."
+    - "roadmap-render runs last, after every queue and status edit, and the docs/ROADMAP.md hunk is committed; roadmap-check must exit 0 with 0 fail, and the warn delta from the pre-batch 56 is reported (the 354 move adds one tolerated done-status warn) (R7)."
+    - "docs/06-backend/configuration.md is a generated artefact (D10), not a hand-edited document."
+
