@@ -18,7 +18,7 @@ The reported screenshot state — *"11 of 11 transferred", "Transfer 99%", "Serv
 3. The `Transfer N%` line in the dialog is **a relabel of the server percentage**: `publishResponse` calls `resolveBatchView` without the local per-member byte ledger, so `transferFor` falls back to `batch.progress`. The lane's real byte ledger (`snapshot.transfer`) is never rendered (§3.3).
 4. `uploaded_members` counts every member that left `DECLARED`, **including failed members**, so "11 of 11 transferred" can coexist with a failed file (§3.4).
 
-None of the stage durations are measurable today because `updated_at` is rewritten by every CAS *and by the 20-second lease heartbeat*, and members carry no timestamps at all. The recommendation is an additive, optional, server-clock stage contract backed by six nullable batch columns and two member columns written inside compare-and-set statements that already run, plus **one** new fenced best-effort write immediately before the publication transaction. Measured cost gate: **≤ 2 extra statements, 0 extra rows, ≤ 2 KB payload, ≤ 10 ms status p95**.
+None of the stage durations are measurable today because `updated_at` is rewritten by every CAS *and by the 20-second lease heartbeat*, and members carry no timestamps at all. The recommendation is an additive, optional, server-clock stage contract backed by five nullable batch columns and two member columns written inside compare-and-set statements that already run, plus **one** new fenced best-effort write immediately before the publication transaction. Measured cost gate: **≤ 2 extra statements, 0 extra rows, ≤ 2 KB payload, ≤ 10 ms status p95**. *(Amended 2026-12-10 against the shipped batch 348–352: the original count was six batch columns, which included the two `cleanup` instants the implementation did not ship — see §7.1.)*
 
 ---
 
@@ -117,7 +117,8 @@ Stages are an **observational** vocabulary. `status` stays the authoritative sta
 | `finalizing` | new marker immediately before the publication transaction | yes | **invisible today** (masked by `PREPARING`) | new `finalizing_started_at` | overlap detection + store + options + revision, as one measured span |
 | `awaiting_confirmation` | `await_confirmation` | yes | `AWAITING_CONFIRMATION` | new `confirmation_started_at` | user think-time (not server work) |
 | `completed` / `failed` / `cancelled` / `expired` | `complete_publication` / `_terminal` | yes | terminal | `finished_at` (exists) | total wall clock, outcome |
-| `cleanup` | `claim_cleanup` … `finish_cleanup` | yes | `cleanup_status` | optional | artifact removal |
+
+> **Amendment (2026-12-10, against the shipped batch 348–352).** The proposed `cleanup` row is removed: owned-artifact cleanup runs only after a terminal settlement, when no execution stage is current, so the stage projection can never publish it. The closed vocabulary is the five values above; `claim_cleanup`/`finish_cleanup` keep their own `cleanup_status`/token columns and are never a stage.
 
 Transitions are strictly server-owned and already fenced by CAS predicates on `(id, generation, execution_token, lease_deadline)`; no proposed stage introduces a new transition authority.
 
@@ -189,7 +190,7 @@ Rule for 350/351: a number is either a **measured instant/count** or it is **not
 
 ### 6.1 The one gap stage must fill
 
-`admitting`, `queued`, `preparing`, `awaiting_confirmation`, `cleanup` map 1:1 to `status`/`cleanup_status`. The only reason a separate field is needed is the state the status machine cannot express: **member preparation is finished and the atomic finalization is running**. Today that state is indistinguishable from ordinary preparation, and it is where a 15–20 minute wait is reported as `Server: preparing` at 99 %.
+`admitting`, `queued`, `preparing` and `awaiting_confirmation` map 1:1 to `status`. The only reason a separate field is needed is the state the status machine cannot express: **member preparation is finished and the atomic finalization is running**. Today that state is indistinguishable from ordinary preparation, and it is where a 15–20 minute wait is reported as `Server: preparing` at 99 %.
 
 ### 6.2 Backend models (`src/mkobi/models/ingestion_batch.py`)
 
@@ -201,7 +202,8 @@ class BatchStage(StrEnum):
     PREPARING = "preparing"
     FINALIZING = "finalizing"          # members prepared; verify + store + options + revision
     AWAITING_CONFIRMATION = "awaiting_confirmation"
-    CLEANUP = "cleanup"
+    # No CLEANUP member shipped: cleanup runs after a terminal settlement, so no
+    # execution stage exists to publish (amended 2026-12-10, batch 348–352).
 
 
 class BatchStageSpan(BatchContract):
@@ -242,7 +244,7 @@ Defaults mean an **older server answer stays valid** for a new client (`stage` a
 ```ts
 export type BatchStage =
   | 'admitting' | 'queued' | 'preparing' | 'finalizing'
-  | 'awaiting_confirmation' | 'cleanup'
+  | 'awaiting_confirmation'
 
 export interface BatchStageSpan {
   stage: BatchStage
@@ -274,7 +276,7 @@ export interface BatchStatus {
 
 ## 7. Persistence and migration decision
 
-### 7.1 Decision: six nullable batch columns + two nullable member columns, one forward migration
+### 7.1 Decision: five nullable batch columns + two nullable member columns, one forward migration
 
 `alembic/versions/000000000012_add_ingestion_batch_stage_instants.py` (next free revision number, `down_revision = "000000000011"`), following the existing narrow pattern of `000000000011_add_ingestion_batch_confirmed_report_digest.py` — nullable, no default, **no backfill**:
 
@@ -285,9 +287,10 @@ export interface BatchStatus {
 | `preparation_completed_at` | `ingestion_batches` | `record_prepared_member`, only when the last member is recorded | preparation end |
 | `finalizing_started_at` | `ingestion_batches` | **one new fenced best-effort `UPDATE`** immediately before the publication transaction | finalization start |
 | `confirmation_started_at` | `ingestion_batches` | `await_confirmation` CAS | pause start |
-| `cleanup_started_at`, `cleanup_finished_at` | `ingestion_batches` | `claim_cleanup` / `finish_cleanup` CAS (optional; 353 may prefer logs) | cleanup span |
 | `preparing_started_at` | `ingestion_batch_members` | `start_member` CAS | per-file start |
 | `prepared_at` | `ingestion_batch_members` | `record_prepared_member` CAS | per-file end |
+
+**Amendment (2026-12-10, against the shipped batch 348–352).** The proposed `cleanup_started_at`/`cleanup_finished_at` pair was not shipped. `cleanup` is not a stage: it runs only after a terminal settlement, so the projection can never publish it, and `cleanup_status`/`cleanup_token` already describe it. Revision `000000000012` therefore adds **five** batch instants, not six — five batch plus two member columns, seven in total.
 
 `finished_at` already exists and serves as the terminal instant; `created_at` already exists and is simply published. Publication substeps (`overlap_checked`, `stored`, `options_rebuilt`) are **not persisted**.
 
@@ -295,11 +298,11 @@ export interface BatchStatus {
 
 | Criterion | Typed nullable timestamptz | Bounded JSONB timeline |
 |---|---|---|
-| Migration cost | one revision, 8 nullable columns, no backfill | one revision, 1–2 JSONB columns |
+| Migration cost | one revision, 7 nullable columns, no backfill | one revision, 1–2 JSONB columns |
 | Write cost | each value is added to a `values(...)` in a statement that already runs; **zero extra statements** | needs read-modify-write of the document in the same CAS, or a fetch+rewrite |
 | Typing | ORM + Pydantic scalar, no parser | needs a Pydantic model and legacy-shape tolerance (the repo has precedent: `member_counts_of`, `build_overlap_report`) |
 | Operator queries / indexes | direct SQL, indexable | `->>` extraction only |
-| Extensibility | a new stage = a new nullable column (small churn; the stage set is closed at six) | new keys, no migration |
+| Extensibility | a new stage = a new nullable column (small churn; the stage set is closed at five) | new keys, no migration |
 | Lost-update risk | none (disjoint columns) | a stale document copy can drop an entry |
 
 The stage set is **closed and small**, and the payload is a client-shaped document only for `result`, `overlap_report` and `counts`. Stage instants are scalar facts, so typed columns win. Choose JSONB only if 350's design review expects more than ~10 stage types — it does not.
@@ -314,8 +317,8 @@ The stage set is **closed and small**, and the payload is a client-shaped docume
 
 ### 7.4 Cost statement
 
-- Migration: one revision, 8 nullable columns on two existing tables, no data backfill, no index (`ix_ingestion_paging` on `updated_at` is unaffected). Downgrade drops the columns.
-- Runtime: **+1 statement per execution** (the pre-publication marker); the other seven values ride existing CAS updates; +0 rows; status payload grows by a bounded list (≤ 8 spans), measured in §8.
+- Migration: one revision, 7 nullable columns on two existing tables, no data backfill, no index (`ix_ingestion_paging` on `updated_at` is unaffected). Downgrade drops the columns.
+- Runtime: **+1 statement per execution** (the pre-publication marker); the other six values ride existing CAS updates; +0 rows; status payload grows by a bounded list (≤ 8 spans), measured in §8.
 - Risk: none to the publication transaction; the only new failure mode is a best-effort write that is deliberately non-fatal.
 
 ---
@@ -383,7 +386,7 @@ Log `batch_id`, `generation` and `attempt` on every event; add `execution_token`
 `go-with-changes` to 350 (backend contract + persistence), and 351 must implement the presentation rules below. The changes are mandatory conditions, not preferences:
 
 1. **Additive contract only.** New fields optional and defaulted; no endpoint or status change; regenerate `.ai/context/api-inventory.json`.
-2. **One extra statement, forward migration.** Six batch + two member nullable instants; one fenced, best-effort marker before the publication transaction; explicit per-attempt reset rules (§7.3).
+2. **One extra statement, forward migration.** Five batch + two member nullable instants (the `cleanup` pair was dropped at implementation; see §7.1); one fenced, best-effort marker before the publication transaction; explicit per-attempt reset rules (§7.3).
 3. **Publication stays atomic.** No commit inside the publication transaction, no earlier `enter_publication`, no weighted `progress`, no ETA, no "percent of publication".
 4. **Measurement ≠ estimate.** `progress` remains a milestone ratio; once `stage` exists the UI shows stage + measured elapsed, and stops presenting a percentage during `finalizing`.
 5. **Fix the transfer channel (351).** Either project the lane's own per-member byte ledger into `resolveBatchView` (preferred) or stop labelling server progress as `Transfer`. Today's label is a defect, not a design.
@@ -396,7 +399,7 @@ Log `batch_id`, `generation` and `attempt` on every event; add `execution_token`
 Task 178 (accepted 2026-11-28, `73c46999`; validated in the plan-62 batch entry at `4cfcd3cc`) deliberately decided: *no new telemetry table, no status polling loop, no weighted percent, no ETA*, and showed the honest indeterminate finalization that this note preserves as the fallback. **THF-07 supersedes that constraint for the managed upload path**: the maintainer's current directive is that stages and durations must be *measurable*, which the indeterminate presentation alone cannot deliver. The supersession is narrow and must be recorded in 350/351's docs:
 
 - 178's projection stays as the **fallback** whenever `stage` is absent (old server, legacy row, stalled lease);
-- 178's notice text ("the server is still finishing publication") stays truthful for `preparing`→`finalizing` transitions but must be replaced by the named stage once `stage` exists;
+- 178's notice text ("the server is still finishing publication") stays truthful for `preparing`→`finalizing` transitions and is **kept alongside** the named stage rather than replaced by it: the shipped presentation gates the indeterminate finalization on its own state (every member prepared while the status is still `preparing`/`publishing`), not on the presence of `stage`, and the notice is the only explanation of why the server percentage is withheld. *(Amended 2026-12-10 against the shipped `BatchProgress.tsx` and `managedBatchState.ts`: the earlier wording said the notice "must be replaced by the named stage once `stage` exists", which the delivered behaviour does not do — the finalizing capture shows the notice and `Server: finalizing publication` together.)*
 - 178's prohibition of a weighted percent and an ETA is **retained** — this note adds measurement, not estimation;
 - 178's prohibition of a "new telemetry table" is retained: the change adds columns and log events, no table;
 - the polling loop is retained unchanged.
@@ -443,7 +446,7 @@ Read on 2026-12-10:
 | `Transfer N%` is a relabel of server progress in the production controller | HIGH | `resolveBatchView` call site has no `transfer` argument; `transferFor` fallback |
 | `updated_at` cannot serve as a stage start | HIGH | `_change` on every CAS including the heartbeat |
 | No request/correlation id exists in the API tier | HIGH | grep across `src/mkobi` |
-| New columns can be written with zero extra statements at seven of eight boundaries | HIGH | each boundary already performs an `UPDATE` on the same row |
+| New columns can be written with zero extra statements at six of seven boundaries | HIGH | each boundary already performs an `UPDATE` on the same row |
 | One extra statement is required for the finalization start | HIGH | the transaction that finalizes is entered once and commits once |
 | The overhead budget is achievable | MEDIUM | derived from the statement count, not yet measured; 350 must measure it against §8 |
-| Six stages are sufficient (no substage persistence needed) | MEDIUM | follows from the atomicity of publication; if 353/359 later require substage evidence in the API, this note's §5.2 rejection must be revisited |
+| Five stages are sufficient (no substage persistence needed) | MEDIUM | follows from the atomicity of publication; if 353/359 later require substage evidence in the API, this note's §5.2 rejection must be revisited |

@@ -318,9 +318,12 @@ Behaviour that is deliberate and must not be "improved":
   publishes `stage`/`stage_started_at`/`stages` (task 350), the region names the
   server's current stage — including `finalizing publication`, which the committed
   status cannot show — and renders the current stage's elapsed time, the total
-  elapsed time, and the frozen durations of completed stages. Every duration is a
-  measurement: the server's own span instants plus the local tick since the
-  observation anchor (`view.server_time` paired with `view.at`, exactly the
+  elapsed time, and the frozen durations of completed stages. The finalization
+  notice described above stays visible **beside** a named `finalizing` stage: it
+  explains why the server percentage is withheld, so naming the stage does not
+  replace 178's presentation. Every duration is a measurement: the server's own
+  span instants plus the local tick since the observation anchor
+  (`view.server_time` paired with `view.at`, exactly the
   `admission_deadline` pattern). The clock is a local `setInterval` that re-renders
   the region only; it sends no request, starts no observation and adds no polling
   slot. When `stage` is absent (a legacy row, a terminal batch or a stalled lease),
