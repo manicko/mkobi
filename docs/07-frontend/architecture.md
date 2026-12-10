@@ -267,7 +267,7 @@ pre-task geometry remain valid: below the threshold nothing changes.
 | PDF page plan | `model/managedDashboardPdfPlan.ts` | Pure planner: A3 landscape, declared order, ≤2 charts per page, title/context/caption lines measured and wrapped once, 9 pt post-fit label floor (a refusal, never a clamp; a pair that would fall below 9 pt is refused and its charts are placed on their own pages, so no sub-floor image ever reaches a page), ≤24 pages |
 | PDF encoder | `ui/managed/managedDashboardPdf.ts` | Browser-only `pdfmake@0.3.13`, each page a `stack` of planned leaves; renders the plan's measured title/context/status/caption lines rather than re-deriving them; bundled Roboto (format-4 cmap, as shipped); `info` carries the same snapshot string |
 | Constructor inspection | `inspection/pdf/inspectManagedDashboardPdf.ts`, `inspection/png/inspectManagedChartPng.ts` | Read a stored artifact back under `mkobi.export.snapshot.v2`; a v1 artifact is read under `mkobi.export.snapshot.v1` and reports legacy coverage |
-| UI wiring | `ui/managed/useManagedChartPngAction.ts`, `ui/managed/useManagedDashboardPdfAction.tsx`, `ui/managed/ManagedChartCard.tsx`, `ui/managed/ManagedDashboardView.tsx` | Card-level PNG action, header PDF action; V1/unmanaged cards are untouched |
+| UI wiring | `ui/managed/useManagedChartPngAction.ts`, `ui/managed/useManagedDashboardPdfAction.tsx`, `ui/managed/ManagedChartCard.tsx`, `ui/managed/ManagedDashboardView.tsx` | Card-level PNG action, action-panel PDF action; V1/unmanaged cards are untouched |
 
 **Snapshot v2 embeds per-chart coverage.** The projection's `metadata` gained a
 `charts` array of `{chart_id, state, note}` entries, one per included position,

@@ -276,6 +276,21 @@ When multiple requests fail with `401` simultaneously (e.g., right after token e
 - If the refresh fails **transiently**, its waiters reject but the credential is kept, so each one can retry the same session in place.
 - A request whose session revision is no longer current is rejected as superseded rather than replayed.
 
+### Reads Recover in Place; Writes Do Not Replay
+
+`401` recovery belongs to the interceptor, not to the surface's own query. Every
+authenticated **read** leaves the outcome to the single refresh-and-replay above —
+including the managed V2 scoped chart read (`requestManagedV2Query`) and the
+options-only reads, which take the same path as an ordinary option read. A managed
+**write** opts out with `skipAuthRefresh`, because replaying a mutation is never
+safe; the upload dialog therefore treats its own `401` as terminal and never
+resends (see [Upload UI → Status-read authentication](upload-ui.md#status-read-authentication)).
+
+A `401` that survives the one replay is still a session fault, not an
+authorization decision: the managed report answers it with a retry that re-issues
+the failed scopes, and only a `403` renders the access-denied screen. See
+[Pages → Managed filters](pages.md#managed-filters-draft-apply-and-restore).
+
 ### Silent Refresh on App Initialization
 
 On app mount, `useAuth` checks if an access token exists in memory. If not, it attempts a silent refresh using the httpOnly cookie. This keeps users logged in across page refreshes without requiring re-authentication. During the refresh, `ProtectedRoute` shows a loading spinner to prevent a flash of the login page.

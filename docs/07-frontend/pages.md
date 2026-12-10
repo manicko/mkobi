@@ -240,14 +240,21 @@ renders the packaged controls, the chart cards and two data actions:
 | Action | Component | Effect |
 | --- | --- | --- |
 | Export a chart as PNG | `ManagedChartCard` card action (`useManagedChartPngAction`) | Calls `exportManagedChartPng`; no request |
-| Export the dashboard as PDF | V2 header action (`ManagedDashboardPdfAction` over `useManagedDashboardPdfAction`) | Calls `exportManagedDashboardPdf`; client-side encoding. A chart too dense to print legibly is exported at the largest population that fits, and its caption states the retained population. See [Export → A dense dashboard is bounded](architecture.md#export-png-and-pdf) |
+| Export the dashboard as PDF | V2 action panel (`ManagedDashboardPdfAction` over `useManagedDashboardPdfAction`) | Calls `exportManagedDashboardPdf`; client-side encoding. A chart too dense to print legibly is exported at the largest population that fits, and its caption states the retained population. See [Export → A dense dashboard is bounded](architecture.md#export-png-and-pdf) |
 | Upload data | `ManagedDashboardActions` → `ManagedBatchUploadModal` | The managed ingestion batch (not the legacy `/upload` route). The dialog renders the server's three-level overlap report; a Level 3 (`key_overlap`) stop is resolved by **Append anyway** (the Load) or a client-local cancel that sends no request — see [Upload UI → Overlap warning and Load](upload-ui.md#overlap-warning-and-load-three-levels) |
-| Clear data | `ManagedDashboardActions` → `ClearDashboardDataDialog` | One confirmed `DELETE …/data` |
+| Reset data | `ManagedDashboardActions` → `ClearDashboardDataDialog` | One confirmed `DELETE …/data` |
 
 After either data write, the host fences the dashboards cache so the charts and
 filter options never describe the previous data. See
 [Frontend Architecture → Managed V2 surface](architecture.md#managed-v2-surface)
 for the modules and their contracts.
+
+**Layout.** The action row — Upload data, Reset data, the data-write outcome,
+Export as PDF and the chart palette — is its own region directly above the gray
+filter panel, with the page's spacing left open above and below it. The filter
+panel holds the filter fields, Apply and Discard only. Because the row is a
+sibling of the panel rather than a child of it, it stays visible when a layout
+declares no top filters and the panel itself renders nothing.
 
 A selected managed filter keeps the accepted display label of its value while
 the replacement option read is loading or has failed; that label is presentation
@@ -312,6 +319,19 @@ four states:
 A saved audience that was rejected adds its own warning — the saved value is no
 longer available and an audience has to be chosen and applied.
 
+**A credential fault is not an access decision.** A scoped read classifies a `401`
+as `unauthenticated` (`classifyManagedQueryError`), never as a permission refusal.
+The shared interceptor has already refreshed the credential once and replayed the
+same request (see
+[Auth Flow → Reads Recover in Place](auth-flow.md#reads-recover-in-place-writes-do-not-replay)),
+so a `401` that still reaches the report is a residual one: the view
+shows *"Your session needs to be refreshed. Retry to restore this report."*, and
+when a scoped chart read is the failed one it carries a **Retry** that re-issues
+exactly those scopes while any retained chart stays in place. Only a `403` shows
+*"You do not have access to this dashboard."*, with no retry. A `401` on the
+options-only read surfaces through the *"Could not load the filter options. Try
+again."* retry above instead of either message.
+
 **Retention and retry.** Once a selection has been accepted, its charts stay on
 screen, captioned with that *applied* selection, until a replacement pair is
 accepted. While a replacement loads, an updating indicator names the selection
@@ -327,9 +347,13 @@ accepted pair, not the draft.
 that stays open while values are checked; selecting a value neither closes the
 surface nor clears the typed search text. Because the API omits a control's own
 selected values from its option page, the open list re-merges the draft selection:
-a selected value stays listed, checked and individually deselectable, with the
-last accepted label retained across searches and pages. An empty selection still
-means "all" as before.
+a selected value stays listed, checked and individually deselectable at the row
+position it last had — a toggle never appends it to the bottom — with the last
+accepted label retained across searches and pages. A same-term contextual refresh
+caused by that toggle keeps the open list, the active search term and the menu in
+place, and the reissued page replaces the rows only when it answers. A toggle is a
+draft edit, so it issues no chart request, and only an accepted option answer
+governs validity. An empty selection still means "all" as before.
 
 #### Managed coverage affordance
 
