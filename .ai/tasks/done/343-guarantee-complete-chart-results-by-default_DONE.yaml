@@ -116,7 +116,7 @@ acceptance_evidence:
 
 tests_to_run:
   - ".\\Makefile.ps1 test-select tests/dashboard_packages/test_batch_null_aggregates.py tests/dashboard_packages/test_dashboard_query_coverage.py tests/test_aggregate_row_caps.py"
-  - ".\\Makefile.ps1 fe-test-fast managedMetricCoverage.test.ts ManagedChartCard.test.tsx UnmanagedDashboardView.test.tsx managedExportCoverage.test.ts managedDashboardPdfPlan.test.ts managedDashboardExportSnapshot.test.ts managedDashboardExport.boundedPopulation.test.ts"
+  - ".\\Makefile.ps1 fe-test-fast managedMetricCoverage.test.ts ManagedChartCard.test.tsx UnmanagedDashboardView.test.tsx managedExportCoverage.test.ts managedDashboardPdfPlan.test.ts managedDashboardExportSnapshot.test.ts managedDashboardExport.boundedPopulation.test.ts ManagedChartRenderer.test.tsx managedChartConversion.test.ts"
   - ".\\Makefile.ps1 config-check --contracts"
   - "npm --prefix frontend run build"
 

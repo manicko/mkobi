@@ -1,0 +1,61 @@
+{
+  "fixture_dir": "C:\\py_dev\\mkobi\\data\\tmp_uploads\\theiss\\data",
+  "files": [
+    {
+      "filename": "data_table_20261210-123821_1.csv.gz",
+      "bytes": 3110955,
+      "sha256": "40755902fde30f943282e0e2837b945a033ca1301dbedd84790b0ea299667eeb"
+    },
+    {
+      "filename": "data_table_20261210-123821_10.csv.gz",
+      "bytes": 3297426,
+      "sha256": "43c0018d62414426517d0e8f506c1636d4a15683b4ad2cfef197eea971efe082"
+    },
+    {
+      "filename": "data_table_20261210-123821_11.csv.gz",
+      "bytes": 1500396,
+      "sha256": "0148c2fd93f6d0c3ed723192c52807ffcde0bdb54a3c140bfc8f3424176d7962"
+    },
+    {
+      "filename": "data_table_20261210-123821_2.csv.gz",
+      "bytes": 3200412,
+      "sha256": "06946d99c354d922bc8d8ea7b6b6899982fdf91d3ad5cc1838f0a5720330bdd1"
+    },
+    {
+      "filename": "data_table_20261210-123821_3.csv.gz",
+      "bytes": 3205779,
+      "sha256": "6549873022ae8b0948bb12eec3081fef5c3cf75bc26ad9654d9399cf8091a970"
+    },
+    {
+      "filename": "data_table_20261210-123821_4.csv.gz",
+      "bytes": 3304299,
+      "sha256": "4f5f8a7d8c7c568fe582b59304bf7c9be8e3d433d1fe34b9ddf07e31ee002046"
+    },
+    {
+      "filename": "data_table_20261210-123821_5.csv.gz",
+      "bytes": 3377878,
+      "sha256": "5d9f4ecba49b9f819b8b4d029987bde9b7e7649da612f10b77ffb25a7eb7733f"
+    },
+    {
+      "filename": "data_table_20261210-123821_6.csv.gz",
+      "bytes": 3118918,
+      "sha256": "42514699a6cdaf3b23b28ef3d0eafced3f707cf165e308bc04f44db9b8286f40"
+    },
+    {
+      "filename": "data_table_20261210-123821_7.csv.gz",
+      "bytes": 3290612,
+      "sha256": "e212d77a5d6f48ffb2694ba6dce882405a67e4da855a705f120a18e5f69e2f85"
+    },
+    {
+      "filename": "data_table_20261210-123821_8.csv.gz",
+      "bytes": 3451233,
+      "sha256": "b8562e0c1aa8a212df59a974f16854e5b6fc9f2ae0e21cbb5995a2754addf624"
+    },
+    {
+      "filename": "data_table_20261210-123821_9.csv.gz",
+      "bytes": 3362798,
+      "sha256": "3ad1c375e38bc57839dfcfe53c348a9d4725c9a5c79bf915a9375895795dc52b"
+    }
+  ],
+  "total_bytes": 34220706
+}

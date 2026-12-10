@@ -211,9 +211,22 @@ omitted from the serialized response when the chart has none (never sent as
 `null`). It states how many **source facts** observed the selected measure. This
 is a different concept from the response-level `coverage` (`CoverageMetadata`),
 which reports only the observed eligible *date range*; both are unchanged in
-meaning and coexist. A refused (`output_limit`) chart carries it too, on every
-family: the scope population and the measure's observations are stated and
-`measured_facts` is `0` because the refusal emitted no bucket.
+meaning and coexist.
+
+A refused (`output_limit`) chart carries the object **only** when its family
+computes the census before the limit check — the comparable-YTD and
+entity-scatter reductions — and its `measured_facts` then reflects that census
+rather than a fixed zero: a refused comparable-YTD chart states the
+comparable-window facts it measured, and a refused entity scatter states `0`
+because it emitted no point. Every refusal, with or without the object, carries
+the exact `true_row_count`, `returned_row_count: 0` and
+`unavailable_reason: "output_limit"`. The other families attach coverage on the
+success path only, because a census on the refusal path would add one or two
+scans to a read that is already at its budget; their refusal therefore carries no
+`metric_coverage` object at all. That is a documented shape, not a lost
+diagnostic: the warning statement no longer exists, so nothing can be rendered
+from it. Task 364 owns making a refusal-path census cheap enough to attach
+everywhere.
 
 ```json
 {"strict":true,"observed_facts":120,"applicable_facts":100,"measured_facts":100,
@@ -294,12 +307,12 @@ weeks pooled before AWW and full-population means are calculated.
 bounds **grouped output rows**, not distinct chart series: it is
 `min(data.max_rows_per_graph, remaining_budget)` and the service has already
 computed it to decide the refusal, so the payload states **that** value — no
-extra query, no `DISTINCT` pass, no additional count. A refused result also
-carries its `metric_coverage` on every family, so the diagnostics are never lost
-exactly where the chart was refused. The frontend renders one sentence from
+extra query, no `DISTINCT` pass, no additional count for the limit itself. The
+frontend renders one sentence from
 those two typed values, `This chart requires {true_row_count} data points,
 exceeding the limit of {series_limit}. Narrow the filters and try again.`, and
-shows no coverage statement beside it. The `{series_limit}` token keeps its
+shows no coverage statement beside it — once, in the card's status area, with no
+repeat in the chart body. The `{series_limit}` token keeps its
 approved name and binds to the payload's effective cap `ChartResult.output_limit`
 (`min(data.max_rows_per_graph, remaining_budget)`), never a hardcoded number,
 while the setting remains `data.max_rows_per_graph`; the cap bounds grouped

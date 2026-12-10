@@ -593,13 +593,16 @@ describe('non-complete results', () => {
     expect(convertManagedChartPresentation(chart({ kind: 'scatter' }), { ...fixture, status: 'output_limit' }).notes).toEqual([])
   })
 
-  it('returns an explicit empty figure for an OUTPUT_LIMIT result', () => {
+  it('returns an empty figure with no message for an OUTPUT_LIMIT result', () => {
+    // The card's status area states the single refusal sentence; the figure is
+    // empty and adds no annotation of its own.
     const figure = convertManagedChart(
       chart(),
-      result({ status: 'output_limit', rows: [], true_row_count: 9000 }),
+      result({ status: 'output_limit', rows: [], true_row_count: 9000, output_limit: 2000 }),
     )
     expect(figure.data).toHaveLength(0)
-    expect(figure.layout.annotations).toHaveLength(1)
+    expect(figure.layout.annotations ?? []).toHaveLength(0)
+    expect(stateMessage({ kind: 'output_limit', trueRowCount: 9000, outputLimit: 2000 })).toBe('')
   })
 })
 

@@ -1,0 +1,104 @@
+{
+  "fixture": "theiss witness coverage oracle",
+  "source": {
+    "dir": "C:\\py_dev\\mkobi\\data\\tmp_uploads\\theiss\\data",
+    "manifest": "theiss_archive_sha256.json (same directory)",
+    "total_bytes": 34220706,
+    "files": 11
+  },
+  "request": {
+    "method": "POST",
+    "path": "/api/v1/dashboards/{dashboard_id}/package-query",
+    "body": {
+      "audience": "W 50+",
+      "entity_scope": {
+        "dimension_mode": "brand",
+        "category_ids": [
+          "ЗУБНАЯ ПАСТА",
+          "ЗУБНАЯ ПАСТА ДЛЯ ДЕТЕЙ"
+        ],
+        "entity_ids": []
+      },
+      "profile_year": 2024
+    },
+    "chart_ids": "omitted (all 11)",
+    "measure": "omitted (package default RtgPerSum)"
+  },
+  "expected": {
+    "annual-brand-volume": {
+      "status": "complete",
+      "observed_facts": 17196,
+      "applicable_facts": 17196,
+      "measured_facts": 17196,
+      "missing_dimension_facts": 0,
+      "measures": {
+        "RtgPerSum": {
+          "observed": 17050,
+          "available": true
+        }
+      },
+      "gap": 146
+    },
+    "distribution-mix": {
+      "status": "complete",
+      "observed_facts": 5652,
+      "applicable_facts": 5652,
+      "measured_facts": 5652,
+      "missing_dimension_facts": 0,
+      "measures": {
+        "RtgPerSum": {
+          "observed": 5506,
+          "available": true
+        }
+      },
+      "gap": 146
+    },
+    "brand-year-comparison": {
+      "note": "comparable-YTD windows are 01-01..12-05 per year; the excluded December tail is outside the population, not lost",
+      "observed_facts": 16856,
+      "measures": {
+        "RtgPerSum": {
+          "observed": 16778
+        }
+      },
+      "gap": 78
+    },
+    "weekly-weight-scatter": {
+      "observed_facts": 5652,
+      "measures": {
+        "RtgPerSum": {
+          "observed": 5506
+        }
+      },
+      "ratio_observed_weeks": 129
+    }
+  },
+  "source_side": {
+    "scope_eligible_rows": 17196,
+    "scope_blank_measure_rows": 146,
+    "per_year": [
+      {
+        "year": 2024,
+        "eligible_rows": 5652,
+        "blank_rtg_rows": 146
+      },
+      {
+        "year": 2025,
+        "eligible_rows": 4525,
+        "blank_rtg_rows": 0
+      },
+      {
+        "year": 2026,
+        "eligible_rows": 7019,
+        "blank_rtg_rows": 0
+      }
+    ]
+  },
+  "invariants": [
+    "observed_facts == applicable_facts for every chart in the pinned scope (the population is fully placeable; missing_dimension_facts == 0)",
+    "measures.RtgPerSum.observed == applicable_facts - 146",
+    "the 146 blanks are all in 2024; that is why G01 (all years) and G07 (profile year 2024) show the same 146. This is a deduction, not a shared-row-set measurement.",
+    "G03 is the counter-case: its population excludes the December tail, so it reports 78, and 78 + 68 = 146."
+  ],
+  "regeneration": "publish the 11 archives listed in theiss_archive_sha256.json into a disposable dashboard through the production managed batch routes, then POST the request above to /package-query with all charts and the package default measure, and compare each chart's metric_coverage with `expected`. The archive-side counts in `source_side` are re-derived by tests/dashboard_packages/test_theiss_witness_oracle.py from the same files."
+}

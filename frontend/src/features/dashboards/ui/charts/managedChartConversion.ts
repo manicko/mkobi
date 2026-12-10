@@ -141,9 +141,9 @@ export type ManagedChartPresentationState =
   /**
    * A refused chart. `trueRowCount` is the exact grouped-row count the payload
    * reports (the quantity the per-chart cap bounds — not a series count) and
-   * `outputLimit` the effective limit the service computed. Either may be absent
-   * in an older payload; the refusal sentence then omits that number instead of
-   * inventing one.
+   * `outputLimit` the effective limit the service computed. Both may be absent
+   * in an older payload. The card's status area builds the one refusal sentence
+   * from the result's own values; this state states nothing in the body.
    */
   | { kind: 'output_limit'; trueRowCount: number | null; outputLimit?: number | null }
 
@@ -334,9 +334,8 @@ function formatCount(value: number): string {
  * and the limit the effective `output_limit` the service computed, so neither
  * number is a frontend literal. When the payload carries no count the sentence
  * omits it rather than inventing one, and it never falls back to a hardcoded
- * limit when the payload carries none. It is the only refusal wording in the
- * managed UI, shared by the card header and the chart body so the two can never
- * disagree.
+ * limit when the payload carries none. The card's status area is its only
+ * renderer: the chart body states nothing, so one refusal is one sentence.
  */
 export function managedOutputLimitSentence(
   trueRowCount: number | null | undefined,
@@ -357,7 +356,13 @@ export function managedOutputLimitSentence(
   return `This chart exceeds the display limit. ${tail}`
 }
 
-/** The state text shown for a chart that carries no renderable marks. */
+/**
+ * The state text shown for a chart that carries no renderable marks.
+ *
+ * An `output_limit` chart is the one state that states nothing here: its refusal
+ * sentence is rendered once, by the card's status area, and the body must not
+ * repeat it as a caption or a figure annotation.
+ */
 export function stateMessage(state: ManagedChartPresentationState): string {
   switch (state.kind) {
     case 'ready':
@@ -391,7 +396,9 @@ export function stateMessage(state: ManagedChartPresentationState): string {
         ? `Unavailable: ${UNAVAILABLE_REASON_TEXT[state.reason]}`
         : 'Unavailable'
     case 'output_limit':
-      return managedOutputLimitSentence(state.trueRowCount, state.outputLimit)
+      // The card's status area states the one refusal sentence; the body adds
+      // no second copy, neither as a caption nor as a figure annotation.
+      return ''
   }
 }
 

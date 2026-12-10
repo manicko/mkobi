@@ -950,7 +950,10 @@ describe('ManagedChartRenderer — G11 scatter literal fixture', () => {
 })
 
 describe('ManagedChartRenderer — explicit chart states', () => {
-  it('renders an OUTPUT_LIMIT figure with the true row count and no payload', () => {
+  it('leaves an OUTPUT_LIMIT body silent, because the card states the refusal once', () => {
+    // The refusal sentence belongs to the card's status area. The body used to
+    // repeat it as a caption and, on V1, as a figure annotation, so one card
+    // showed the same sentence up to three times.
     const { figure, view } = renderFigure(
       chart({ id: 'limited', code: 'G01' }),
       result({
@@ -958,14 +961,15 @@ describe('ManagedChartRenderer — explicit chart states', () => {
         status: 'output_limit',
         true_row_count: 9000,
         returned_row_count: 0,
+        output_limit: 2000,
         unavailable_reason: 'output_limit',
       }),
     )
     expect(figure.data).toHaveLength(0)
-    expect(figure.layout.annotations ?? []).toHaveLength(1)
-    const message = view.getByTestId('managed-chart-state-limited').textContent ?? ''
-    expect(message).toContain('9,000')
-    expect(message.toLowerCase()).toContain('too many rows')
+    expect(figure.layout.annotations ?? []).toHaveLength(0)
+    expect(view.queryByTestId('managed-chart-state-limited')).not.toBeInTheDocument()
+    expect(view.container.textContent ?? '').not.toContain('data points')
+    expect(view.container.textContent ?? '').not.toContain('Narrow the filters')
   })
 
   it('distinguishes empty, zero-denominator and missing-ISO-week states', () => {

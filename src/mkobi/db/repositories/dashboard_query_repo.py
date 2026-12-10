@@ -1315,55 +1315,6 @@ class DashboardQueryRepository:
         )
         return (int(row.facts or 0), int(row.covered_facts or 0), covered_rows)
 
-    async def scope_measure_census(
-        self,
-        graph_id: UUID,
-        dashboard_id: UUID,
-        scope: RowScope,
-        db: AsyncSession,
-    ) -> tuple[int, int, bool]:
-        """The scope's source-fact population beside one measure's observations.
-
-        Returns ``(facts, observed, store_covered)``: ``facts`` is the summed
-        stored ``eligible_facts`` of the chart's own frozen scope, ``observed``
-        the summed stored observation count of the selected measure over the same
-        rows, and ``store_covered`` whether the graph holds any covered row at
-        all.
-
-        It is the same statement shape ``comparable_ytd_census`` and
-        ``scatter_window_census`` already run over their own windows, for the
-        charts whose refusal path has no buckets to sum: a refused chart must
-        report the same coverage numbers as the complete chart just inside the
-        boundary. One bounded aggregate, never a DISTINCT pass, and it issues no
-        statement at all on the success path.
-        """
-        _value, observed = self._measure_observation(scope.measure)
-        typed = self._filtered_relation(
-            graph_id,
-            dashboard_id,
-            scope,
-            extra_columns={
-                "measure_observed": observed,
-                "fact_count": self._row_fact_count(),
-            },
-        )
-        row = (
-            await db.execute(
-                select(
-                    func.sum(typed.c.fact_count).label("facts"),
-                    func.sum(typed.c.measure_observed).label("observed"),
-                    func.bool_or(typed.c.row_covered).label("covered"),
-                    func.count().label("rows"),
-                )
-            )
-        ).one()
-        covered_rows = (
-            bool(row.covered)
-            if int(row.rows or 0) > 0
-            else await self._graph_is_covered(dashboard_id, graph_id, db)
-        )
-        return int(row.facts or 0), int(row.observed or 0), covered_rows
-
     async def _graph_is_covered(
         self,
         dashboard_id: UUID,

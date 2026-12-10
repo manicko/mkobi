@@ -419,6 +419,31 @@ describe('ManagedChartCard', { timeout: SUITE_TIMEOUT_MS }, () => {
     expect(screen.getByTestId('managed-chart-card-limit-c').textContent).toContain('2,001')
   })
 
+  it('states the refusal exactly once per card, with no body caption or annotation', () => {
+    const limited = result({
+      status: 'output_limit',
+      true_row_count: 9000,
+      returned_row_count: 0,
+      output_limit: 2000,
+      unavailable_reason: 'output_limit',
+    })
+    // V1 renders an empty figure through the card's own body: the sentence must
+    // appear once, at the card's status area, and never as an annotation.
+    const capturedLayout = () => plotProps.last?.layout
+    plotProps.last = null
+    const first = renderCard({ result: limited })
+    expect(screen.getAllByText(/This chart requires 9,000 data points/)).toHaveLength(1)
+    expect(capturedLayout()?.annotations ?? []).toHaveLength(0)
+    first.unmount()
+    cleanup()
+
+    // The marked V2 card draws no figure at all; the same single sentence stands
+    // at the card's status area, and the renderer body carries none of it.
+    renderCard({ result: limited, v2: { paletteId: 'D', dimensionMode: 'brand' } })
+    expect(screen.getAllByText(/This chart requires 9,000 data points/)).toHaveLength(1)
+    expect(screen.getByTestId('managed-chart-c').textContent ?? '').not.toContain('data points')
+  })
+
   it('renders an empty card distinctly from an output-limit card', () => {
     renderCard({ result: result({ status: 'empty' }) })
     expect(screen.getByTestId('managed-chart-card-c').getAttribute('data-chart-state')).toBe('empty')
