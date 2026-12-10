@@ -1,0 +1,102 @@
+id: '337'
+title: Verify the managed APPEND path end to end
+executor: DeepSeek V4.1 Flash
+verification_owner: Codex
+type: verification
+status: blocked
+validate_gate: pending
+priority: high
+depends_on: ['327', '328', '329', '330', '331', '332']
+blocked_by: []
+blockers:
+  - id: disposable_dashboard_for_append_evidence
+    owner: Repository maintainer (development environment)
+    state: open
+    reason: >-
+      The gate uploads real batches at all three levels and then resets the dashboard for
+      the replacement arm, so it needs a running stack and one dashboard it may freely
+      modify. The evidence cannot be produced from unit tests alone, and the batch inputs
+      must be the fixture set the parity comparison uses.
+verifies: ['327', '328', '329', '330', '331', '332']
+source_reference: .ai/tmp/theiss-row-reduction/append-additive-merge.md
+source_section: '§3 guarantees, §3.1 failure modes, §5 contract; direction findings table — TRR-5A..5G; owner ruling 5'
+source_findings: [TRR-5A, TRR-5C, TRR-5D, TRR-5E, TRR-5F, TRR-5G]
+description: >-
+  The APPEND path was delivered as six separate changes — additive merge, overlap
+  detection, the three-level contract, idempotency, freshness/atomicity and
+  reset/overwrite — and each proved its own boundary. Nobody has yet walked the whole
+  path as a user does, which is what the owner requires: a batch must load in every
+  scenario, duplication must only ever warn, `Append anyway` must complete the load, and
+  the resulting totals must equal a single full load of the same data.
+  This task is read-only verification over delivered behaviour. It writes no file, adds
+  no assertion to a task module and re-implements nothing; a failing expectation is
+  returned to the owning task with the reproduction. It is separate from the
+  implementing tasks because the owner requires an independent gate over the path, and a
+  self-check inside the implementing card cannot be independent of it.
+  This work is outside the current roadmap milestones.
+verification_steps:
+  - >-
+    Level 1: upload and load a batch whose dates do not overlap the published range, and
+    capture the status sequence. It must complete with no warning and no confirmation.
+  - >-
+    Level 2: upload a batch that shares dates but contributes no matching segment-graph
+    key, and capture the status. It must carry the informational notice, require no
+    confirmation, and reach COMPLETED.
+  - >-
+    Level 3: upload a batch with at least one matching segment-graph key, capture the
+    warning with its per-graph counts, its digest and the `AWAITING_CONFIRMATION` state,
+    then send `Append anyway` with `(generation, warning_revision, report_digest)` and
+    capture the completion and the stored values before and after.
+  - >-
+    Cancel arm: on a second Level 3 batch, dismiss the warning instead of confirming.
+    Capture that no server request left the client, that the batch is still
+    `AWAITING_CONFIRMATION`, and that a later `Append anyway` with the digest completes
+    the append — the batch is never permanently blocked by a dismissal.
+  - >-
+    Stale-digest arm: confirm once with an outdated or missing digest, capture the
+    problem+json refusal carrying `details.current_report`, and show that the batch
+    remains loadable and a re-confirmation succeeds.
+  - >-
+    Equivalence: compare the appended totals against one full load of the same data over
+    all 11 charts and several scopes, at the documented tolerance with exact counts and
+    exact coverage counts.
+  - >-
+    Idempotency and atomicity: redeliver or retry the same batch and generation, and
+    record that values do not double; move the published revision between confirmation
+    and the re-run and record the renewed confirmation; reset the dashboard and record
+    that the batch is refused by the frozen context.
+  - >-
+    Replacement: reset and load the same data again, and record that the result is exact
+    replacement rather than an addition.
+pass_criteria:
+  - Level 1 completes with no warning and no confirmation.
+  - Level 2 completes with an informational notice, no confirmation, and no user decision in the status history.
+  - Level 3 shows the warning, the counts and the digest, and its `Append anyway` completes the load additively; the captured stored values increase by the incoming primitives.
+  - A matched-key batch is never permanently blocked: the Level 3 batch reaches COMPLETED after one confirmation, and no captured status or problem document reports an overlap refusal.
+  - Cancel is a local dismissal: no request leaves the client, the batch stays `AWAITING_CONFIRMATION`, and a subsequent `Append anyway` with the digest completes the append.
+  - A missing or stale confirmation digest returns the refreshed report as problem+json with `details.current_report`, the batch stays loadable, and the re-confirmation then succeeds.
+  - Appended totals equal a single full load for the same data over all 11 charts and the named scopes, at the documented tolerance, with exact counts and coverage counts.
+  - A redelivered or retried same batch does not double-add, and a moved revision between confirmation and re-run forces a renewed confirmation.
+  - A reset is refused by the frozen context, and a reset followed by a load is exact replacement, not an addition.
+failure_action: Return the owning task (327 merge, 328 detection, 329 contract, 330 idempotency, 331 freshness, 332 reset/overwrite) to rework with the captured failing sequence; never weaken the check or repair data here.
+acceptance_evidence:
+  - The status captures, digests and request payloads for the Level 1, Level 2, Level 3, dismissal and stale-digest sequences, including the proof that a dismissal sent no request.
+  - The stored-values diff around the Level 3 `Append anyway` and the subsequent append after a dismissal.
+  - The appended-versus-full-load comparison over all 11 charts, with the tolerance, the counts and the coverage counts.
+  - The redelivery, moved-revision, reset-refusal and reset-then-load captures.
+rollback_note: >-
+  This task changes no data beyond the batches it uploads for evidence, and it names the
+  disposable dashboard it used. Restoring the pre-evidence state is a reset of that
+  dashboard, not a migration.
+out_of_scope:
+  - >-
+    Implementing or repairing any part of the path — tasks 327 to 332 own it. The
+    documents and generated contracts — tasks 334 and 329. The row reduction and the
+    collapse — tasks 322 to 336.
+  - >-
+    Any new endpoint, error code or contract change; a gap is a finding, not a licence to
+    extend the contract here.
+tests_to_run:
+  - '.\Makefile.ps1 test-select tests/dashboard_packages/test_batch_api.py tests/dashboard_packages/test_batch_publication.py tests/dashboard_packages/test_batch_repository.py tests/dashboard_packages/test_batch_recovery.py tests/dashboard_packages/test_batch_null_aggregates.py -q'
+  - '.\Makefile.ps1 test-select tests/test_storage_manager.py tests/test_storage_set_based_write.py tests/test_data_service.py -q'
+  - '.\Makefile.ps1 fe-test-fast managedBatchOverlapAndStop.test.ts useManagedBatchController.test.ts'
