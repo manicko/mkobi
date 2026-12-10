@@ -516,7 +516,17 @@ async def test_upgrade_from_previous_head_retains_legacy_rows_and_null_policy() 
         assert await _version(scratch.engine) == _SUBJECT_REVISION
 
         async with scratch.maker() as db:
-            legacy = await db.get(IngestionBatch, legacy_id)
+            # Read only the columns that exist at this revision (`000000000006`):
+            # the head ORM now carries later columns (`overlap_report`,
+            # `confirmed_report_digest`) that this chain does not add yet.
+            legacy = (
+                await db.execute(
+                    select(
+                        IngestionBatch.expected_members,
+                        IngestionBatch.accepted_execution_policy,
+                    ).where(IngestionBatch.id == legacy_id)
+                )
+            ).one_or_none()
             assert legacy is not None
             assert legacy.expected_members == 64
             assert legacy.accepted_execution_policy is None

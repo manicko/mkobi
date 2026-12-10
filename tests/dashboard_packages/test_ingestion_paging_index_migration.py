@@ -510,16 +510,22 @@ async def test_invalid_leftover_index_is_never_accepted() -> None:
 
 
 async def test_pagination_is_identical_with_and_without_the_index() -> None:
-    """The ordered pages are byte-identical at 006 and 007 for both queries.
+    """The ordered pages are identical with and without the paging index.
 
-    The index is an access-path-only change, so granting the planner an ordered
-    path must not reorder, duplicate or skip a single ``(updated_at, id)`` pair —
-    including pages that cross a 50-row timestamp tie and a cursor taken from the
-    middle of one.
+    Both arms read the head schema (the ORM now carries the later overlap
+    columns); one database drops ``ix_ingestion_paging`` so its query has no
+    ordered access path. The index is an access-path-only change, so granting the
+    planner an ordered path must not reorder, duplicate or skip a single
+    ``(updated_at, id)`` pair — including pages that cross a 50-row timestamp tie
+    and a cursor taken from the middle of one.
     """
-    async with _managed_database(_PARENT) as base_db:
-        async with _managed_database(_REVISION) as indexed_db:
-            # The 007 database was migrated on an empty table, then seeded here.
+    async with _managed_database("heads") as base_db:
+        async with _managed_database("heads") as indexed_db:
+            # The parity arm reads the same head schema without the paging index.
+            async with base_db.engine.begin() as connection:
+                await connection.execute(
+                    text("DROP INDEX IF EXISTS ix_ingestion_paging")
+                )
             await _seed_parity_rows(base_db.maker)
             await _seed_parity_rows(indexed_db.maker)
 
