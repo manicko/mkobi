@@ -78,3 +78,31 @@ out_of_scope:
     API option-page ordering and eligibility contracts, changes to Apply or the
     profile-year selector, layout owned by 345, and blanket suppression of
     React updates.
+
+amendments:
+  - date: '2026-12-10'
+    attributed: 'Tech Lead, TRR-02 batch dispatch; evidence .ai/tmp/audit-trr02-batch.md §1, §6.3 and .ai/research/340-theiss-category-access-failure.md §0'
+    acceptance_correction: >-
+      The second `acceptance_evidence` item ("Before-and-after rendered evidence on
+      a disposable Theiss dashboard ... scrolled list and one delayed or searched
+      refresh") is replaced, for this task at this revision, with focused jsdom
+      component/view assertions that cover the same behaviors: exact row order and
+      position after a toggle, checked state, menu still open, active search term
+      preserved, a delayed (held) option response not visibly clearing an otherwise
+      usable list, contextual refresh of the current list, and zero chart requests
+      from draft toggles. No live stack, authenticated principal, browser or
+      disposable Theiss dashboard exists in this worktree, and no
+      Playwright/Storybook/@vitest/browser layout harness exists in `frontend/`, so
+      rendered before/after capture cannot be produced here; the live rendered
+      scenario remains owned by the verification lanes (task 216 and 358). This
+      restriction does not weaken the requirement.
+    requirement_unchanged: >-
+      The behavioral requirement is unchanged: checking/unchecking a category or
+      entity keeps the toggled row and the relative order of surviving rows in
+      place; the open menu, scroll, keyboard focus and active search term stay
+      stable through a refresh; an otherwise usable list is not visibly cleared or
+      rebuilt while a response is pending; search, pagination, clear, keyboard
+      deselection and retry stay usable; only current authoritative option responses
+      govern eligibility and stale responses cannot reintroduce invalid choices;
+      selections remain individually deselectable; category/entity changes remain
+      draft until Apply with zero chart requests.
