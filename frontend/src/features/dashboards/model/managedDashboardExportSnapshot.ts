@@ -170,15 +170,18 @@ export interface ManagedExportGenerationProvenance {
 export interface ManagedExportChartCoverage {
   chart_id: string
   /**
-   * The state the card displayed: complete, partial, unavailable (never zero) or
-   * absent for a legacy response that carried no `metric_coverage`.
+   * The state the card displayed: complete, source_gap (a source-blank gap that
+   * states nothing), unavailable (never zero) or absent for a legacy response
+   * that carried no `metric_coverage`. A `partial` entry can only come from an
+   * artifact written before the global completeness ruling and is read as-is.
    */
   state: MeasureCoverageState['kind']
   /**
    * The shared coverage statement text the card shows, or `null` when the card
-   * showed none (an empty/absent chart). This is the exact
-   * {@link describeMeasureCoverage} text — which may carry a separate rated-week
-   * clause — not a short state word.
+   * showed none. It is the exact {@link describeMeasureCoverage} text, never a
+   * short state word, so a source-blank gap freezes a null note and the PDF
+   * context — which prints a `Покрытие` line only for a non-null note — adds no
+   * line without the PDF plan being touched.
    */
   note: string | null
 }

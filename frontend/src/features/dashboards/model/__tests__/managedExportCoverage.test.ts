@@ -135,7 +135,7 @@ describe('export snapshot — metric coverage projection', () => {
   it('embeds the card state of every chart in the serialized projection', () => {
     const { metadata, snapshot } = embedded(pdfCapture(coverage({ measures: { RtgPerSum: { observed: 4, available: true } } })))
     expect(metadata.version).toBe(2)
-    expect(metadata.charts).toEqual(declaredWith(marketVolume.id, 'partial', 'Partial: 4 of 10 facts observed'))
+    expect(metadata.charts).toEqual(declaredWith(marketVolume.id, 'source_gap', null))
     expect(metadata.charts?.every((entry) => Object.keys(entry).sort().join() === 'chart_id,note,state')).toBe(true)
     // The frozen results still carry the raw response evidence unchanged.
     expect(snapshot.results[marketVolume.id].metric_coverage).toEqual(
@@ -176,14 +176,15 @@ describe('export snapshot — metric coverage projection', () => {
     expect(metadata.charts).toEqual([{ chart_id: marketVolume.id, state: 'unavailable', note: NO_OBSERVATIONS_TEXT }])
   })
 
-  it('carries the same coverage statement in a single-chart PNG projection', () => {
+  it('carries the same silent coverage state in a single-chart PNG projection', () => {
     const { metadata } = embedded(pngCapture(coverage({ measures: { RtgPerSum: { observed: 4, available: true } } })))
-    expect(metadata.charts).toEqual([{ chart_id: marketVolume.id, state: 'partial', note: 'Partial: 4 of 10 facts observed' }])
+    expect(metadata.charts).toEqual([{ chart_id: marketVolume.id, state: 'source_gap', note: null }])
   })
 
-  it('freezes a note that keeps fact and rated-week counts as distinct units', () => {
+  it('freezes a note-less projection while keeping the rated-week count in the raw result', () => {
     // A scatter-shaped coverage: ten applicable facts, four observed and three
-    // rated weeks. The artifact note names both counts, each with its own unit.
+    // rated weeks. Both counts remain machine-readable in the frozen result, and
+    // neither becomes a warning sentence in the artifact.
     const scatterShaped = coverage({
       observed_facts: 10,
       applicable_facts: 10,
@@ -193,19 +194,20 @@ describe('export snapshot — metric coverage projection', () => {
     })
     const { metadata, snapshot } = embedded(pngCapture(scatterShaped))
     const projection = metadata.charts?.find((entry) => entry.chart_id === marketVolume.id)
-    expect(projection?.state).toBe('partial')
-    expect(projection?.note).toContain('facts')
-    expect(projection?.note).toContain('rated weeks')
+    expect(projection?.state).toBe('source_gap')
+    expect(projection?.note).toBeNull()
+    expect(snapshot.results[marketVolume.id].metric_coverage?.ratio_observed_weeks).toBe(3)
+    expect(snapshot.results[marketVolume.id].metric_coverage?.measures.RtgPerSum.observed).toBe(4)
     expect(projection?.note).toBe(describeMeasureCoverage(snapshot.results[marketVolume.id])?.text ?? null)
   })
 
   it('omits the rated-week clause when the chart reports no week count', () => {
-    // A non-scatter chart carries `ratio_observed_weeks: null`; the artifact note
-    // states source facts only and never invents a week count.
+    // A non-scatter chart carries `ratio_observed_weeks: null`; nothing is
+    // inventing a week count, because nothing is printed at all.
     const { metadata } = embedded(pngCapture(coverage({ measures: { RtgPerSum: { observed: 4, available: true } } })))
     const projection = metadata.charts?.find((entry) => entry.chart_id === marketVolume.id)
-    expect(projection?.note).toBe('Partial: 4 of 10 facts observed')
-    expect(projection?.note).not.toContain('weeks')
+    expect(projection?.note).toBeNull()
+    expect(JSON.stringify(metadata)).not.toContain('weeks')
   })
 
   it('freezes an observed zero under complete coverage as complete, never as unobserved', () => {
@@ -226,11 +228,11 @@ describe('export snapshot — metric coverage projection', () => {
     expect(serialized).not.toContain('NaN')
   })
 
-  it('keeps an observed-zero chart partial when only part of the facts was observed', () => {
-    const partial = coverage({ measures: { RtgPerSum: { observed: 4, available: true } } })
-    const { metadata } = embedded(zeroDrawingCapture(partial, OBSERVED_ZERO_ROWS))
+  it('keeps an observed-zero chart silent when only part of the facts was observed', () => {
+    const gap = coverage({ measures: { RtgPerSum: { observed: 4, available: true } } })
+    const { metadata } = embedded(zeroDrawingCapture(gap, OBSERVED_ZERO_ROWS))
     expect(metadata.charts?.find((entry) => entry.chart_id === marketVolume.id))
-      .toEqual({ chart_id: marketVolume.id, state: 'partial', note: 'Partial: 4 of 10 facts observed' })
+      .toEqual({ chart_id: marketVolume.id, state: 'source_gap', note: null })
   })
 
   it('states the singular rated week at the export seam', () => {
@@ -269,7 +271,7 @@ describe('stored snapshot compatibility', () => {
     const stored = parseManagedExportSnapshotMetadata(snapshot.serialized)
     expect(stored?.version).toBe(2)
     expect(stored?.legacy).toBe(false)
-    expect(stored?.charts).toEqual(declaredWith(marketVolume.id, 'partial', 'Partial: 4 of 10 facts observed'))
+    expect(stored?.charts).toEqual(declaredWith(marketVolume.id, 'source_gap', null))
   })
 
   it('still reads an already-stored v2 artifact whose note was the older short word', () => {

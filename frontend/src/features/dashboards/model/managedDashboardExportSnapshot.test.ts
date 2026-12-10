@@ -34,6 +34,7 @@ import {
   type ManagedExportCaptureTarget,
   type ManagedExportRefusalReason,
 } from './managedDashboardExportSnapshot'
+import { managedPdfSnapshotContext } from './managedDashboardPdfPlan'
 
 // ---------------------------------------------------------------------------
 // Fixture: a two-scope V2 binding whose declared layout is
@@ -763,6 +764,53 @@ describe('captureManagedExportSnapshot — single-chart PNG', () => {
     const { structure } = requests()
     const unresolved = response(structure.chart_ids ?? [], {}, () => ({ scope: { ...chartResult('x').scope, profile_year: null } }))
     expect(refusalReason(capture({ structureResponse: unresolved }))).toBe('year_unresolved')
+  })
+})
+
+describe('captureManagedExportSnapshot — a source-blank gap leaves no printed coverage line', () => {
+  /**
+   * One source-null chart in the full document: every fact in scope was read and
+   * served, but two of the twelve source cells never carried the measure.
+   */
+  const gapCoverage: ChartResult['metric_coverage'] = {
+    strict: true,
+    observed_facts: 12,
+    applicable_facts: 12,
+    measured_facts: 12,
+    missing_dimension_facts: 0,
+    ratio_observed_weeks: null,
+    measures: { RtgPerSum: { observed: 10, available: true } },
+    unavailable_reason: null,
+  }
+
+  it('freezes a source_gap entry with no note and prints no Покрытие line', () => {
+    // Re-capture with the source-null chart carried by the G01 result.
+    const withGap = captureManagedExportSnapshot(
+      {
+        ...input(),
+        marketResponse: (() => {
+          const { market } = requests()
+          return withScope(response(market.chart_ids ?? [], {}, (id) =>
+            id === marketVolume.id ? { metric_coverage: gapCoverage } : {}), market)
+        })(),
+      },
+      pdfTarget,
+    )
+    if (!withGap.ok) throw new Error(`unexpected refusal: ${withGap.reason}`)
+    const entry = withGap.snapshot.metadata.charts?.find((chart) => chart.chart_id === marketVolume.id)
+    expect(entry).toEqual({ chart_id: marketVolume.id, state: 'source_gap', note: null })
+
+    // The frozen result keeps the machine-readable diagnostic the manifest
+    // carries, verbatim, so the gap is still auditable from the artifact.
+    expect(withGap.snapshot.results[marketVolume.id].metric_coverage?.measures.RtgPerSum.observed).toBe(10)
+    expect(withGap.snapshot.results[marketVolume.id].metric_coverage?.missing_dimension_facts).toBe(0)
+
+    // The PDF context derives its line from the frozen note, so a null note is
+    // no line at all — with the other Russian context lines untouched.
+    const context = managedPdfSnapshotContext(withGap.snapshot)
+    expect(context).not.toContain('Покрытие')
+    expect(context).toContain('Режим измерений: brand')
+    expect(context).toContain(`Аудитория: ${withGap.snapshot.metadata.labels.audience}`)
   })
 })
 

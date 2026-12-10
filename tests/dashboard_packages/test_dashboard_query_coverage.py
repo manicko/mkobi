@@ -683,6 +683,16 @@ async def test_scatter_budget_bounds_drawable_points_not_the_population(
     assert chart.true_row_count == 2
     assert chart.returned_row_count == 0
     assert chart.profile_scatter is None
+    # The refusal states the limit that refused it and still carries the
+    # coverage diagnostics, like every other family's refusal.
+    assert chart.output_limit == 1
+    coverage = chart.metric_coverage
+    assert coverage is not None
+    # Nothing was emitted, so no fact behind a point was measured; the scoped
+    # population and observation counts stay stated.
+    assert coverage.measured_facts == 0
+    assert coverage.measures["RtgPerSum"].observed == 2
+    assert coverage.observed_facts == 3
 
 
 async def test_legacy_store_scatter_keeps_points_and_centres(covered_env: _Covered):
@@ -1277,3 +1287,115 @@ async def test_legacy_scatter_sums_every_fact_in_one_week_and_group(
     assert coverage.measures["RtgPerSum"].observed == 2
     # One (group, window) bucket is one plotted point, in weeks, not facts.
     assert coverage.ratio_observed_weeks == 1
+
+
+# --- One refusal payload for every family -----------------------------------
+#
+# A refused chart used to lose its coverage evidence in five of the seven limit
+# branches, so the state a reader most needs diagnostics for was the state that
+# carried none. Every family now states the same object, the same effective
+# limit, and no partial payload.
+
+#: Every chart family the packaged resource reaches that has a refusal branch.
+_COVERED_REFUSAL_FAMILIES = ("G01", "G02", "G03", "G04", "G07", "G11")
+
+#: Families whose refusal coverage is built on the refusal path, so nothing was
+#: measured there. G03 is the exception: its comparable-YTD census runs before
+#: the count check and already states the facts the window measured.
+_REFUSAL_EMITTED_NOTHING = frozenset({"G01", "G02", "G04", "G07", "G11"})
+
+
+async def _one_chart(
+    env: _Covered, code: str, *, budget: int
+) -> Any:
+    """Query exactly one chart at one per-chart budget."""
+    env.service.max_rows_per_graph = env.service.max_rows_total = budget
+    request = fx.scoped_request(
+        audience=fx.AUDIENCE,
+        entity_scope=fx.entity_scope(entities=["A", "B"]),
+        profile_year=CURRENT_YEAR,
+        chart_ids=[env.chart(code)],
+    )
+    response = await env.service.query(env.result.dashboard_id, request)
+    return _chart(response, env, code)
+
+
+async def test_output_limit_attaches_metric_coverage_for_every_family(
+    covered_env: _Covered,
+):
+    """Every refusing family states its coverage and the limit that refused it.
+
+    One covered scenario, one budget of one row: each of the six reachable
+    families (annual totals, annual shares, comparable YTD, weekly, profile and
+    the entity scatter) is refused, keeps its exact grouped-row count, and
+    carries the same diagnostics as a complete chart instead of dropping them.
+    """
+    await fx.seed_observed(
+        covered_env.maker,
+        covered_env.result,
+        [fx.observed_row(row) for row in fx.CURRENT_ROWS + fx.PRIOR_ROWS],
+    )
+    for code in _COVERED_REFUSAL_FAMILIES:
+        chart = await _one_chart(covered_env, code, budget=1)
+        assert chart.status == DashboardQueryRowStatus.OUTPUT_LIMIT, code
+        assert chart.returned_row_count == 0, code
+        assert chart.true_row_count > 1, code
+        # No new count and no new limit: the service already computed this budget
+        # to decide the refusal, so the payload states that same value.
+        assert chart.output_limit == 1, code
+        coverage = chart.metric_coverage
+        assert coverage is not None, code
+        assert coverage.measures["RtgPerSum"].observed > 0, code
+        if code in _REFUSAL_EMITTED_NOTHING:
+            # The refusal path emitted no bucket, so it measured no fact.
+            assert coverage.measured_facts == 0, code
+        else:
+            # G03 states the facts its comparable window measured before the
+            # count check; that is pre-existing behaviour, kept unchanged.
+            assert coverage.measured_facts > 0, code
+        assert coverage.applicable_facts + coverage.missing_dimension_facts == (
+            coverage.observed_facts
+        ), code
+
+
+async def test_refusal_states_the_same_coverage_as_the_complete_chart(
+    covered_env: _Covered,
+):
+    """The G07 boundary is truthful on both sides of the row cap.
+
+    The same scope is run twice: once inside the budget, once refused by one row.
+    The grouped-row count is identical, and the refusal's coverage states the same
+    population, applicable facts and per-measure observations as the complete
+    chart — so a reader cannot see different coverage numbers just because the
+    volume crossed the cap.
+    """
+    await fx.seed_observed(
+        covered_env.maker,
+        covered_env.result,
+        [fx.observed_row(row) for row in fx.CURRENT_ROWS],
+    )
+    complete = await _one_chart(covered_env, "G07", budget=2_000)
+    assert complete.status == DashboardQueryRowStatus.COMPLETE
+    refused = await _one_chart(covered_env, "G07", budget=complete.true_row_count - 1)
+    assert refused.status == DashboardQueryRowStatus.OUTPUT_LIMIT
+    assert refused.true_row_count == complete.true_row_count
+    assert refused.output_limit == complete.true_row_count - 1
+
+    served = complete.metric_coverage
+    refused_coverage = refused.metric_coverage
+    assert served is not None
+    assert refused_coverage is not None
+    assert (
+        refused_coverage.observed_facts,
+        refused_coverage.applicable_facts,
+        refused_coverage.missing_dimension_facts,
+        refused_coverage.measures,
+    ) == (
+        served.observed_facts,
+        served.applicable_facts,
+        served.missing_dimension_facts,
+        served.measures,
+    )
+    # The refused reduction emitted nothing, so nothing was measured.
+    assert refused_coverage.measured_facts == 0
+    assert served.measured_facts > 0

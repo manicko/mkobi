@@ -54,7 +54,7 @@ describe('classifyMeasureCoverage — legacy input never claims coverage', () =>
   })
 })
 
-describe('classifyMeasureCoverage — the three covered states', () => {
+describe('classifyMeasureCoverage — the covered states', () => {
   it('marks an all-missing chart unavailable, never zero', () => {
     const unavailable = coverage({
       observed_facts: 0,
@@ -107,11 +107,18 @@ describe('classifyMeasureCoverage — the three covered states', () => {
     expect(state).toEqual({ kind: 'unavailable', observed: 0 })
   })
 
-  it('marks a mixed chart partial against the applicable facts', () => {
-    const described = describeMeasureCoverage(result({
+  it('names a source-blank gap as a silent source_gap, never a warning sentence', () => {
+    const chart = result({
       metric_coverage: coverage({ measures: { RtgPerSum: { observed: 7, available: true } } }),
-    }))
-    expect(described).toEqual({ label: 'Partial coverage', tone: 'partial', text: 'Partial: 7 of 10 facts observed' })
+    })
+    // The result is served: every fact the chart renders is in it, and three
+    // facts' source cells were blank. The gap is source-absent, so it
+    // produces no chip and no sentence — and never a false "Complete:" note.
+    expect(classifyMeasureCoverage(chart)).toEqual({ kind: 'source_gap' })
+    expect(describeMeasureCoverage(chart)).toBeNull()
+    // The machine-readable counts are untouched by the removal of the label.
+    expect(chart.metric_coverage?.measures.RtgPerSum.observed).toBe(7)
+    expect(chart.metric_coverage?.applicable_facts).toBe(10)
   })
 
   it('appends the rated-week count to a complete statement, and nothing when the count is null', () => {
@@ -138,9 +145,11 @@ describe('classifyMeasureCoverage — the three covered states', () => {
 
   it('states a selected chart scope truthfully, where numerator and denominator share one population', () => {
     // A brand selection: the API scopes `observed_facts` to the selected entities
-    // (b0756a93), so the sentence pairs a numerator and denominator from one
+    // (b0756a93), so the sentence paired a numerator and denominator from one
     // population. Two selected entities, three facts between them, two observed.
-    const described = describeMeasureCoverage(result({
+    // Under the global completeness ruling the pair is still truthful, but it is
+    // no longer rendered: the deficit is source-absent, so the chart is silent.
+    const chart = result({
       metric_coverage: coverage({
         observed_facts: 3,
         applicable_facts: 3,
@@ -148,10 +157,14 @@ describe('classifyMeasureCoverage — the three covered states', () => {
         ratio_observed_weeks: 2,
         measures: { RtgPerSum: { observed: 2, available: true } },
       }),
-    }))
-    expect(described?.text).toBe('Partial: 2 of 3 facts observed; 2 rated weeks')
-    // The sentence never names a fact count other than the scoped population.
-    expect(described?.text).not.toContain('4')
+    })
+    expect(classifyMeasureCoverage(chart)).toEqual({ kind: 'source_gap' })
+    expect(describeMeasureCoverage(chart)).toBeNull()
+    // The scoped pair — the source facts, the observation and the rated weeks —
+    // stays exactly as the payload states it.
+    expect(chart.metric_coverage?.observed_facts).toBe(3)
+    expect(chart.metric_coverage?.measures.RtgPerSum.observed).toBe(2)
+    expect(chart.metric_coverage?.ratio_observed_weeks).toBe(2)
   })
   it('marks a fully observed chart complete with no warning tone', () => {
     const described = describeMeasureCoverage(result({ metric_coverage: coverage() }))
@@ -184,24 +197,28 @@ describe('classifyMeasureCoverage — the three covered states', () => {
   })
 
   it('never reports the observed-fact count as the measure observation', () => {
-    // Two measures observed 3 and 4 of 10 applicable facts each: the chart is
-    // partial and the text names the smallest actual observation.
-    const described = describeMeasureCoverage(result({
+    // Two measures observed 3 and 4 of 10 applicable facts each. The chart is
+    // silent, so the smallest actual observation can never be mis-rendered as
+    // the population: nothing is rendered at all, and the payload keeps both
+    // per-measure counts.
+    const chart = result({
       metric_coverage: coverage({
         measures: {
           a: { observed: 3, available: true },
           b: { observed: 4, available: true },
         },
       }),
-    }))
-    expect(described?.tone).toBe('partial')
-    expect(described?.text).toBe('Partial: 3 of 10 facts observed')
+    })
+    expect(classifyMeasureCoverage(chart)).toEqual({ kind: 'source_gap' })
+    expect(describeMeasureCoverage(chart)).toBeNull()
+    expect(chart.metric_coverage?.measures.a.observed).toBe(3)
+    expect(chart.metric_coverage?.measures.b.observed).toBe(4)
   })
 
   it('keeps fact coverage and rated-week coverage as distinct units', () => {
     // Four of ten applicable facts and a finite rated-week count that differs
-    // from both: the statement names both counts with their own units.
-    const described = describeMeasureCoverage(result({
+    // from both: both counts stay in the payload, and neither is rendered.
+    const chart = result({
       metric_coverage: coverage({
         observed_facts: 10,
         applicable_facts: 10,
@@ -209,10 +226,69 @@ describe('classifyMeasureCoverage — the three covered states', () => {
         ratio_observed_weeks: 3,
         measures: { RtgPerSum: { observed: 4, available: true } },
       }),
-    }))
-    expect(described?.text).toBe('Partial: 4 of 10 facts observed; 3 rated weeks')
-    expect(described?.text).toContain('facts')
-    expect(described?.text).toContain('weeks')
+    })
+    expect(classifyMeasureCoverage(chart)).toEqual({ kind: 'source_gap' })
+    expect(describeMeasureCoverage(chart)).toBeNull()
+    expect(chart.metric_coverage?.measures.RtgPerSum.observed).toBe(4)
+    expect(chart.metric_coverage?.ratio_observed_weeks).toBe(3)
+  })
+})
+
+describe('classifyMeasureCoverage — the real source-blank witnesses stay silent', () => {
+  /** One witness object at its captured literal counts, gap implied. */
+  function witness(observedFacts: number, observed: number) {
+    return result({
+      metric_coverage: coverage({
+        observed_facts: observedFacts,
+        applicable_facts: observedFacts,
+        measured_facts: observedFacts,
+        measures: { RtgPerSum: { observed, available: true } },
+      }),
+    })
+  }
+
+  it('keeps G01 `17,050 of 17,196` silent', () => {
+    const g01 = witness(17_196, 17_050)
+    expect(classifyMeasureCoverage(g01)).toEqual({ kind: 'source_gap' })
+    expect(describeMeasureCoverage(g01)).toBeNull()
+  })
+
+  it('keeps G07 `5,506 of 5,652` silent', () => {
+    const g07 = witness(5_652, 5_506)
+    expect(classifyMeasureCoverage(g07)).toEqual({ kind: 'source_gap' })
+    expect(describeMeasureCoverage(g07)).toBeNull()
+  })
+
+  it('keeps the G03 comparable-YTD counter-case `16,778 of 16,856` (gap 78) silent', () => {
+    // G03's gap is 78, not G01's 146, because 68 of the blank facts fall in the
+    // excluded 6–31 December tail. The state is decided by the counts, not by an
+    // equal gap, and both gates are silent: the equality of the 146s was never
+    // what produced the sentence.
+    const g03 = witness(16_856, 16_778)
+    expect(classifyMeasureCoverage(g03)).toEqual({ kind: 'source_gap' })
+    expect(describeMeasureCoverage(g03)).toBeNull()
+    expect(16_856 - 16_778).toBe(78)
+    expect(17_196 - 17_050).toBe(146)
+  })
+
+  it('keeps `missing_dimension_facts` machine-readable on a silent chart', () => {
+    // A system-imposed omission is a different question from a source gap and
+    // has no screen of its own once the warning sentence is gone. It must
+    // survive in the payload the snapshot freezes verbatim, so a reader can
+    // still tell "the source never measured it" from "the dimension cannot
+    // place it".
+    const chart = result({
+      metric_coverage: coverage({
+        observed_facts: 12,
+        applicable_facts: 10,
+        measured_facts: 10,
+        missing_dimension_facts: 2,
+        measures: { RtgPerSum: { observed: 7, available: true } },
+      }),
+    })
+    expect(classifyMeasureCoverage(chart)).toEqual({ kind: 'source_gap' })
+    expect(describeMeasureCoverage(chart)).toBeNull()
+    expect(chart.metric_coverage?.missing_dimension_facts).toBe(2)
   })
 })
 
@@ -224,7 +300,7 @@ describe('measureCoverageNote — the observed zero row stays distinct from unav
     expect(note).toEqual({ label: 'Observed zero', tone: 'observed_zero', text: 'RtgPerSum: 0 observed' })
   })
 
-  it('keeps the observed zero note on a partial chart instead of silently dropping it', () => {
+  it('keeps the observed zero note on a source-gap chart instead of silently dropping it', () => {
     const note = measureCoverageNote(
       result({ metric_coverage: coverage({ measures: { RtgPerSum: { observed: 4, available: true } } }) }),
       { RtgPerSum: { value: 0, reason: null } },

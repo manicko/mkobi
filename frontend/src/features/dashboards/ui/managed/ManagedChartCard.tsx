@@ -12,17 +12,19 @@
  * Two coverage concepts stay separated. The OBSERVED_ONLY line reports the
  * observed eligible date range. The per-measure metric coverage (task 128) is a
  * second affordance derived by {@link describeMeasureCoverage} from the same
- * response data the export projection freezes: a chart whose measure was never
- * observed says so and is never read as zero, a partially observed chart names
- * how many of the facts its dimension renders the value covers, and a visible
- * zero the response recorded as observed is stated as a measured zero. A legacy
- * response without `metric_coverage` carries neither affordance and renders
- * exactly as before.
+ * response data the export projection freezes: a measure no fact ever observed
+ * says so and is never read as zero, a visible zero the response recorded as
+ * observed is stated as a measured zero, and a chart whose remaining facts are
+ * source blanks says nothing at all (the global completeness ruling of
+ * 2026-12-10). A legacy response without `metric_coverage` carries neither
+ * affordance and renders exactly as before.
  *
- * An OUTPUT_LIMIT card shows the TRUE row count and carries no partial
- * data/summary/annotation. Every other gap state (empty, no prior/current data,
- * zero denominator, missing ISO week, no defined AWW) stays visibly distinct
- * through {@link classifyManagedChart}.
+ * An OUTPUT_LIMIT card states the refusal sentence with the exact grouped-row
+ * count and the effective limit from the typed payload, carries no partial
+ * data/summary/annotation, and never shows a coverage statement beside the
+ * refusal. Every other gap state (empty, no prior/current data, zero
+ * denominator, missing ISO week, no defined AWW) stays visibly distinct through
+ * {@link classifyManagedChart}.
  *
  * A marked V2 card with a drawable figure and an accepted capture source also
  * offers the PNG action, which is a thin button over
@@ -52,6 +54,7 @@ import type {
 } from '../../../../shared/types/managedDashboard.types'
 import {
   classifyManagedChart,
+  managedOutputLimitSentence,
   UNAVAILABLE_REASON_TEXT,
   type ManagedChartPresentationState,
 } from '../charts/managedChartConversion'
@@ -195,9 +198,14 @@ export function ManagedChartCard({
   // selected measure the chart actually observed.
   const metricCoverage = classifyMeasureCoverage(result)
   const metricStatement = describeMeasureCoverage(result)
-  const visibleStatement = metricStatement && metricStatement.tone !== 'complete' ? metricStatement : null
-  const zeroStatement = measureCoverageNote(result, measureDisplayValues(result))
   const isOutputLimit = state.kind === 'output_limit'
+  // A refused chart states the refusal and never a coverage statement: the two
+  // used to co-render (`Output limit` beside a coverage chip) because the
+  // statement condition ignored the status.
+  const visibleStatement = !isOutputLimit && metricStatement && metricStatement.tone !== 'complete'
+    ? metricStatement
+    : null
+  const zeroStatement = measureCoverageNote(result, measureDisplayValues(result))
   const scope = result.scope
   const priorScope = scope.prior_reason
     ? `Unavailable: ${UNAVAILABLE_REASON_TEXT[scope.prior_reason]}`
@@ -350,7 +358,7 @@ export function ManagedChartCard({
           data-testid={`managed-chart-card-limit-${chart.id}`}
           sx={{ mb: 1 }}
         >
-          {`Showing no partial data: ${result.true_row_count.toLocaleString('en-US')} rows exceed the display limit.`}
+          {managedOutputLimitSentence(result.true_row_count, result.output_limit)}
         </Typography>
       )}
 

@@ -130,3 +130,80 @@ describe('UnmanagedDashboardView table paging', () => {
     expect(screen.getByText('Showing 250 of 5000')).toBeInTheDocument()
   })
 })
+
+describe('UnmanagedDashboardView — the ordinary truncation boundary (DP-11-B)', () => {
+  /**
+   * One bounded table graph whose server counters are stated independently of
+   * the rows it carries, exactly as the API reports them.
+   */
+  function boundaryGraph(overrides: Partial<TableGraph>): TableGraph {
+    return {
+      graph_id: 'graph-boundary',
+      type: 'table',
+      name: 'Boundary Table',
+      data: [{ category: 'C1', value: 1 }],
+      returned_rows: 1,
+      total_rows: 1,
+      rows_truncated: false,
+      dimensions: ['category', 'value'],
+      ...overrides,
+    }
+  }
+
+  function boundaryFixture(graph: TableGraph): AggregatedFixture {
+    return { graphs: [graph], total_rows: graph.total_rows, truncated: graph.rows_truncated }
+  }
+
+  const rows = (count: number) =>
+    Array.from({ length: count }, (_, index) => ({ category: `C${index + 1}`, value: index + 1 }))
+
+  it('states the exact server pair at the confirmed limit', async () => {
+    // The 10× ordinary shape: a 2,000-row page of a 3,260-row relation. Both
+    // numbers are the server's, never the client array's, and the statement is
+    // the DP-11-B wording.
+    mockAggregatedData = boundaryFixture(
+      boundaryGraph({
+        name: 'Truncated Boundary',
+        data: rows(2000),
+        returned_rows: 2000,
+        total_rows: 3260,
+        rows_truncated: true,
+      }),
+    )
+    const Wrapper = createWrapper()
+    render(
+      <Wrapper>
+        <UnmanagedDashboardView />
+      </Wrapper>,
+    )
+
+    await waitFor(() => expect(screen.getByText('Truncated Boundary')).toBeInTheDocument())
+    expect(screen.getByText('Showing 2000 of 3260')).toBeInTheDocument()
+  })
+
+  it('states nothing when every matching row is on the response', async () => {
+    // Inside capacity the server reports returned == total with
+    // `rows_truncated: false`; paging is still local and the truncation
+    // statement must not appear at all.
+    mockAggregatedData = boundaryFixture(
+      boundaryGraph({
+        name: 'Complete Boundary',
+        data: rows(250),
+        returned_rows: 250,
+        total_rows: 250,
+        rows_truncated: false,
+      }),
+    )
+    const Wrapper = createWrapper()
+    render(
+      <Wrapper>
+        <UnmanagedDashboardView />
+      </Wrapper>,
+    )
+
+    await waitFor(() => expect(screen.getByText('Complete Boundary')).toBeInTheDocument())
+    expect(screen.queryByText(/Showing \d+ of \d+/)).not.toBeInTheDocument()
+    // Paging is unaffected by the absence of a server truncation statement.
+    expect(screen.getByRole('status')).toHaveTextContent('Page 1 of 3')
+  })
+})

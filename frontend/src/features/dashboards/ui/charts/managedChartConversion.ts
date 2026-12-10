@@ -138,7 +138,14 @@ export type ManagedChartPresentationState =
   /* A complete legend cannot be reserved within the technical ceiling (task 160). */
   | { kind: 'legend_overflow_limit' }
   | { kind: 'unavailable'; reason: DashboardQueryValueReason | null }
-  | { kind: 'output_limit'; trueRowCount: number }
+  /**
+   * A refused chart. `trueRowCount` is the exact grouped-row count the payload
+   * reports (the quantity the per-chart cap bounds — not a series count) and
+   * `outputLimit` the effective limit the service computed. Either may be absent
+   * in an older payload; the refusal sentence then omits that number instead of
+   * inventing one.
+   */
+  | { kind: 'output_limit'; trueRowCount: number | null; outputLimit?: number | null }
 
 /** A figure plus the explicit visible state it presents. */
 export interface ManagedChartPresentation {
@@ -315,6 +322,41 @@ function managedLegend(): Partial<Layout>['legend'] {
   }
 }
 
+/** The card's one number formatter: every displayed count is grouped here. */
+function formatCount(value: number): string {
+  return value.toLocaleString('en-US')
+}
+
+/**
+ * The refusal sentence for a chart the output budget refused.
+ *
+ * The count is the exact grouped-row count the payload reports (`true_row_count`)
+ * and the limit the effective `output_limit` the service computed, so neither
+ * number is a frontend literal. When the payload carries no count the sentence
+ * omits it rather than inventing one, and it never falls back to a hardcoded
+ * limit when the payload carries none. It is the only refusal wording in the
+ * managed UI, shared by the card header and the chart body so the two can never
+ * disagree.
+ */
+export function managedOutputLimitSentence(
+  trueRowCount: number | null | undefined,
+  outputLimit: number | null | undefined,
+): string {
+  const limit = typeof outputLimit === 'number' && Number.isFinite(outputLimit) ? outputLimit : null
+  const count = typeof trueRowCount === 'number' && Number.isFinite(trueRowCount) ? trueRowCount : null
+  const tail = 'Narrow the filters and try again.'
+  if (limit !== null && count !== null) {
+    return `This chart requires ${formatCount(count)} data points, exceeding the limit of ${formatCount(limit)}. ${tail}`
+  }
+  if (limit !== null) {
+    return `This chart exceeds the limit of ${formatCount(limit)} data points. ${tail}`
+  }
+  if (count !== null) {
+    return `This chart requires ${formatCount(count)} data points, exceeding the display limit. ${tail}`
+  }
+  return `This chart exceeds the display limit. ${tail}`
+}
+
 /** The state text shown for a chart that carries no renderable marks. */
 export function stateMessage(state: ManagedChartPresentationState): string {
   switch (state.kind) {
@@ -349,7 +391,7 @@ export function stateMessage(state: ManagedChartPresentationState): string {
         ? `Unavailable: ${UNAVAILABLE_REASON_TEXT[state.reason]}`
         : 'Unavailable'
     case 'output_limit':
-      return `Too many rows to display (${state.trueRowCount.toLocaleString('en-US')} rows). Refine the selection.`
+      return managedOutputLimitSentence(state.trueRowCount, state.outputLimit)
   }
 }
 
@@ -368,7 +410,11 @@ function valueReason(value: TypedValue | undefined): DashboardQueryValueReason |
  */
 export function classifyManagedChart(result: ChartResult, v2Chart?: PackageChartDefinition): ManagedChartPresentationState {
   if (result.status === DashboardQueryRowStatus.OUTPUT_LIMIT) {
-    return { kind: 'output_limit', trueRowCount: result.true_row_count }
+    return {
+      kind: 'output_limit',
+      trueRowCount: result.true_row_count ?? null,
+      outputLimit: result.output_limit ?? null,
+    }
   }
   if (result.status === DashboardQueryRowStatus.UNAVAILABLE) {
     return { kind: 'unavailable', reason: result.unavailable_reason }

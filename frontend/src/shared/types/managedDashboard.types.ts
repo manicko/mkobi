@@ -304,6 +304,13 @@ export interface ChartResult {
   true_row_count: number
   returned_row_count: number
   unavailable_reason: DashboardQueryValueReason | null
+  /**
+   * The effective per-chart limit applied when this result was refused
+   * (``min(max_rows_per_graph, remaining_budget)``). It bounds grouped output
+   * rows, not chart series, and is omitted (never a frontend literal) on every
+   * result that was not refused.
+   */
+  output_limit?: number | null
   comparable_ytd?: ComparableYTD
   segment_order?: string[]
   profile_scatter?: ProfileScatter

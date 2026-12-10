@@ -1287,6 +1287,18 @@
               }
             ]
           },
+          "output_limit": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Output Limit"
+          },
           "profile_scatter": {
             "anyOf": [
               {

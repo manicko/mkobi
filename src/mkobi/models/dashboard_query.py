@@ -507,6 +507,12 @@ class ChartResult(_QueryResponseContract):
     true_row_count: int = Field(default=0, ge=0)
     returned_row_count: int = Field(default=0, ge=0)
     unavailable_reason: DashboardQueryValueReason | None = None
+    # The effective per-chart limit applied when this result was refused:
+    # ``min(max_rows_per_graph, remaining_budget)``. It bounds grouped output
+    # rows, not chart series, and the service has already computed it at every
+    # refusal site, so exposing it adds no query and no count. ``None`` on a
+    # result that was not refused; the key is then omitted.
+    output_limit: int | None = Field(default=None, ge=0)
     comparable_ytd: ComparableYTD | None = None
     segment_order: list[str] | None = None
     profile_scatter: ProfileScatter | None = None
@@ -522,6 +528,8 @@ class ChartResult(_QueryResponseContract):
         values: dict[str, object] = handler(self)
         if self.comparable_ytd is None:
             values.pop("comparable_ytd", None)
+        if self.output_limit is None:
+            values.pop("output_limit", None)
         if self.segment_order is None:
             values.pop("segment_order", None)
         if self.profile_scatter is None:

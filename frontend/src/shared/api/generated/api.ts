@@ -1125,6 +1125,8 @@ export interface components {
       /** Groups */
       groups?: components["schemas"]["GroupIdentity"][];
       metric_coverage?: components["schemas"]["MeasureCoverage"] | null;
+      /** Output Limit */
+      output_limit?: number | null;
       profile_scatter?: components["schemas"]["ProfileScatter"] | null;
       /**
        * Returned Row Count

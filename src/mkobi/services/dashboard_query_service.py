@@ -1464,6 +1464,9 @@ class DashboardQueryService:
                     scope,
                     remaining_budget,
                     count_override=count,
+                    metric_coverage=await self._refusal_coverage(
+                        selected_measure, graph_id, dashboard_id, scope, db
+                    ),
                 )
             for index, share in enumerate(shares):
                 await _assembly_checkpoint(index)
@@ -1508,6 +1511,9 @@ class DashboardQueryService:
                     scope,
                     remaining_budget,
                     count_override=count,
+                    metric_coverage=await self._refusal_coverage(
+                        selected_measure, graph_id, dashboard_id, scope, db
+                    ),
                 )
             for index, annual in enumerate(totals):
                 await _assembly_checkpoint(index)
@@ -1570,7 +1576,18 @@ class DashboardQueryService:
         )
         if count > budget:
             return self._finalize(
-                chart, [], [], [], [], [], scope, remaining_budget, count_override=count
+                chart,
+                [],
+                [],
+                [],
+                [],
+                [],
+                scope,
+                remaining_budget,
+                count_override=count,
+                metric_coverage=await self._refusal_coverage(
+                    selected_measure, graph_id, dashboard_id, scope, db
+                ),
             )
         # The baseline matches each displayed current week against the SAME week
         # in the prior ISO year, so the pairs requested are (year - 1, week). The
@@ -1734,7 +1751,23 @@ class DashboardQueryService:
         )
         if count > budget:
             return self._finalize(
-                chart, [], [], [], [], [], scope, remaining_budget, count_override=count
+                chart,
+                [],
+                [],
+                [],
+                [],
+                [],
+                scope,
+                remaining_budget,
+                count_override=count,
+                metric_coverage=await self._profile_refusal_coverage(
+                    selected_measure,
+                    graph_id,
+                    dashboard_id,
+                    scope,
+                    chart,
+                    db,
+                ),
             )
         segment_order = (
             list(dict.fromkeys(item.row[2] for item in segments))
@@ -2133,6 +2166,14 @@ class DashboardQueryService:
                 chart_scope,
                 remaining_budget,
                 count_override=count,
+                metric_coverage=await self._scatter_refusal_coverage(
+                    scope.measure,
+                    graph_id,
+                    dashboard_id,
+                    scope,
+                    tuple(windows),
+                    db,
+                ),
             )
         weekly_budget = 53 * group_count
         current_weekly, current_counts = await self.repo.scatter_weekly(
@@ -2314,6 +2355,121 @@ class DashboardQueryService:
 
     # --- Bounds -------------------------------------------------------------
 
+    async def _observed_census(
+        self,
+        graph_id: UUID,
+        dashboard_id: UUID,
+        scope: RowScope,
+        db: AsyncSession,
+    ) -> tuple[_ScopeCensus, int]:
+        """A chart scope's census plus the selected measure's observations.
+
+        A refused chart has no buckets to sum, so the measure's stored observation
+        count is read beside the population in one bounded aggregate. It is the
+        same statement ``comparable_ytd_census`` and ``scatter_window_census`` run
+        over their own windows, and it runs only on a refusal path: the success
+        path keeps its own reduction-derived numbers.
+        """
+        facts, observed, store_covered = await self.repo.scope_measure_census(
+            graph_id, dashboard_id, scope, db
+        )
+        return (
+            _ScopeCensus(facts=facts, covered_facts=facts, store_covered=store_covered),
+            observed,
+        )
+
+    @staticmethod
+    def _measure_refusal_coverage(
+        measure: str,
+        census: _ScopeCensus,
+        observed: int,
+        *,
+        relevant_facts: int | None = None,
+        missing_dimension_facts: int = 0,
+    ) -> MeasureCoverage | None:
+        """Coverage of a refused chart: its population, its observations, no rows.
+
+        ``measured_facts`` is zero because the refusal emitted no bucket, and the
+        status says the chart was refused, so the object is a diagnostic and never
+        a completeness claim. A legacy store still yields ``None``.
+        """
+        return _measure_coverage(
+            measure,
+            _ChartFacts(
+                (),
+                census,
+                observed_total=observed,
+                scoped_population=census.facts,
+            ),
+            relevant_facts=census.facts if relevant_facts is None else relevant_facts,
+            missing_dimension_facts=missing_dimension_facts,
+            measured_facts=0,
+        )
+
+    async def _refusal_coverage(
+        self,
+        measure: str,
+        graph_id: UUID,
+        dashboard_id: UUID,
+        scope: RowScope,
+        db: AsyncSession,
+    ) -> MeasureCoverage | None:
+        """Coverage for a refused chart that groups by nothing."""
+        census, observed = await self._observed_census(
+            graph_id, dashboard_id, scope, db
+        )
+        return self._measure_refusal_coverage(measure, census, observed)
+
+    async def _profile_refusal_coverage(
+        self,
+        measure: str,
+        graph_id: UUID,
+        dashboard_id: UUID,
+        scope: RowScope,
+        chart: PackageChartDefinition,
+        db: AsyncSession,
+    ) -> MeasureCoverage | None:
+        """Refusal coverage that keeps a profile chart's dimension accounting.
+
+        The success path reports ``applicable = census - missing_dimension``; a
+        refused profile chart reports the same pair from the same two statements,
+        so the boundary is truthful on both sides.
+        """
+        census, observed = await self._observed_census(
+            graph_id, dashboard_id, scope, db
+        )
+        _buckets, missing, applicable = await self._profile_coverage(
+            graph_id, dashboard_id, scope, chart, (), {}, census, db
+        )
+        return self._measure_refusal_coverage(
+            measure,
+            census,
+            observed,
+            relevant_facts=applicable,
+            missing_dimension_facts=missing,
+        )
+
+    async def _scatter_refusal_coverage(
+        self,
+        measure: str,
+        graph_id: UUID,
+        dashboard_id: UUID,
+        scope: RowScope,
+        windows: tuple[tuple[int, date, date], ...],
+        db: AsyncSession,
+    ) -> MeasureCoverage | None:
+        """Refusal coverage over the same current and prior weekly windows."""
+        facts, observed, store_covered = await self.repo.scatter_window_census(
+            graph_id, dashboard_id, scope, windows, db
+        )
+        return self._measure_refusal_coverage(
+            measure,
+            _ScopeCensus(
+                facts=facts, covered_facts=facts, store_covered=store_covered
+            ),
+            observed,
+        )
+
     def _finalize(
         self,
         chart: PackageChartDefinition,
@@ -2337,7 +2493,9 @@ class DashboardQueryService:
 
         ``metric_coverage`` is the per-measure evidence of the reduction that fed
         the chart; it is optional because a legacy store has none and keeps its
-        exact legacy payload.
+        exact legacy payload. Every family attaches one on its refusal path too,
+        so a refused chart never loses its diagnostics, and the applied ``budget``
+        is stated as ``output_limit`` so the refusal message needs no literal.
         """
         true_count = count_override if count_override is not None else len(rows)
         chart_scope = scope_override or (
@@ -2358,8 +2516,9 @@ class DashboardQueryService:
                 0,
             )
         if true_count > budget:
-            # OUTPUT_LIMIT carries its true count and no partial payload; it
-            # consumes no returned-row allocation, so later complete charts fit.
+            # OUTPUT_LIMIT carries its true count, the effective limit that
+            # refused it, and no partial payload; it consumes no returned-row
+            # allocation, so later complete charts fit.
             return (
                 ChartResult(
                     chart_id=chart.id,
@@ -2368,6 +2527,7 @@ class DashboardQueryService:
                     true_row_count=true_count,
                     returned_row_count=0,
                     unavailable_reason=DashboardQueryValueReason.OUTPUT_LIMIT,
+                    output_limit=budget,
                     metric_coverage=metric_coverage,
                 ),
                 0,

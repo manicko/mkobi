@@ -191,7 +191,7 @@ describe('ManagedChartCard', { timeout: SUITE_TIMEOUT_MS }, () => {
     expect(screen.getByText('Reference: 2026-03-20 (Europe/Podgorica)')).toBeVisible()
   })
 
-  it('keeps partial-coverage and observed-zero warnings visible without opening the detail', () => {
+  it('keeps the observed-zero note visible without opening the detail while the gap renders silently', () => {
     renderCard({
       v2: { paletteId: 'D', dimensionMode: 'brand' },
       result: result({
@@ -204,10 +204,11 @@ describe('ManagedChartCard', { timeout: SUITE_TIMEOUT_MS }, () => {
         },
       }),
     })
-    // The detail is collapsed, yet the actionable warnings stay in the card body.
+    // The detail is collapsed, the zero the reader sees is still stated, and the
+    // source-blank gap adds no statement of its own.
     expect(screen.getByRole('button', { name: 'Scope and observed coverage' })).toHaveAttribute('aria-expanded', 'false')
     expect(screen.queryByText(/Query coverage:/)).not.toBeInTheDocument()
-    expect(screen.getByTestId('managed-chart-coverage-c')).toBeVisible()
+    expect(screen.queryByTestId('managed-chart-coverage-c')).not.toBeInTheDocument()
     expect(screen.getByTestId('managed-chart-coverage-zero-c')).toBeVisible()
   })
 
@@ -347,12 +348,13 @@ describe('ManagedChartCard', { timeout: SUITE_TIMEOUT_MS }, () => {
     expect(screen.queryByText(/ISO scope:/)).not.toBeInTheDocument()
   })
 
-  it('shows an OUTPUT_LIMIT card with the true row count and no partial data', () => {
+  it('shows an OUTPUT_LIMIT card with the refusal sentence, the true count and the typed limit', () => {
     renderCard({
       result: result({
         status: 'output_limit',
         true_row_count: 9000,
         returned_row_count: 0,
+        output_limit: 2000,
         unavailable_reason: 'output_limit',
         scatter_summaries: [],
         annotations: [],
@@ -360,10 +362,61 @@ describe('ManagedChartCard', { timeout: SUITE_TIMEOUT_MS }, () => {
     })
     const card = screen.getByTestId('managed-chart-card-c')
     expect(card.getAttribute('data-chart-state')).toBe('output_limit')
-    expect(screen.getByTestId('managed-chart-card-limit-c').textContent).toContain('9,000')
+    // Both numbers come from the typed payload through the card's own
+    // formatter; neither is a literal in the sentence.
+    expect(screen.getByTestId('managed-chart-card-limit-c').textContent).toBe(
+      'This chart requires 9,000 data points, exceeding the limit of 2,000. Narrow the filters and try again.',
+    )
     // No partial payload is drawn.
     expect(plotProps.last?.data).toHaveLength(0)
     expect(screen.getByText('Output limit')).toBeInTheDocument()
+  })
+
+  it('omits the data-point count when the refusal payload carries none', () => {
+    // A refusal without `true_row_count` states the typed limit and never
+    // invents a count for the chart it refused.
+    renderCard({
+      result: result({
+        status: 'output_limit',
+        true_row_count: null as unknown as number,
+        returned_row_count: 0,
+        output_limit: 2000,
+        unavailable_reason: 'output_limit',
+      }),
+    })
+    const message = screen.getByTestId('managed-chart-card-limit-c').textContent
+    expect(message).toBe(
+      'This chart exceeds the limit of 2,000 data points. Narrow the filters and try again.',
+    )
+    expect(message).not.toContain('requires')
+    expect(message).not.toContain('null')
+    expect(message).not.toContain('NaN')
+  })
+
+  it('renders no coverage statement on an OUTPUT_LIMIT card, even when the object would otherwise speak', () => {
+    // The status guard is the only thing that decides this: the object is the
+    // one state whose statement exists (an unobserved measure), and a refused
+    // chart must show the refusal instead of a coverage statement.
+    renderCard({
+      result: result({
+        status: 'output_limit',
+        true_row_count: 2001,
+        returned_row_count: 0,
+        output_limit: 2000,
+        unavailable_reason: 'output_limit',
+        metric_coverage: {
+          strict: true,
+          observed_facts: 0, applicable_facts: 0, measured_facts: 0,
+          missing_dimension_facts: 0, ratio_observed_weeks: null,
+          measures: { RtgPerSum: { observed: 0, available: false } },
+          unavailable_reason: 'no_data',
+        },
+      }),
+    })
+    expect(screen.getByTestId('managed-chart-card-c').getAttribute('data-metric-coverage')).toBe('unavailable')
+    expect(screen.queryByTestId('managed-chart-coverage-c')).not.toBeInTheDocument()
+    expect(screen.queryByText(/No observations/)).not.toBeInTheDocument()
+    expect(screen.getByTestId('managed-chart-card-limit-c').textContent).toContain('2,001')
   })
 
   it('renders an empty card distinctly from an output-limit card', () => {
@@ -536,25 +589,36 @@ describe('ManagedChartCard — metric coverage', { timeout: SUITE_TIMEOUT_MS }, 
     expect(screen.queryByTestId('managed-chart-coverage-zero-c')).not.toBeInTheDocument()
   })
 
-  it('shows the partial coverage share without touching the date-range coverage line', () => {
-    renderCard({ result: drawn(100, partial) })
-    expect(screen.getByTestId('managed-chart-card-c').getAttribute('data-metric-coverage')).toBe('partial')
-    const chip = screen.getByTestId('managed-chart-coverage-c')
-    expect(chip.textContent).toContain('Partial coverage')
-    expect(chip.textContent).toContain('4 of 10 facts observed')
+  it('renders no chip and no sentence for a source-blank gap, keeping the payload counts', () => {
+    const gap = drawn(100, partial)
+    renderCard({ result: gap })
+    expect(screen.getByTestId('managed-chart-card-c').getAttribute('data-metric-coverage')).toBe('source_gap')
+    // The chip and the sentence live under one condition, and neither renders.
+    expect(screen.queryByTestId('managed-chart-coverage-c')).not.toBeInTheDocument()
+    expect(screen.queryByText(/Partial:/)).not.toBeInTheDocument()
+    expect(screen.queryByText('Partial coverage')).not.toBeInTheDocument()
+    // A source-blank gap is not a volume refusal: it states no data-point count
+    // and never the refusal sentence.
+    const card = screen.getByTestId('managed-chart-card-c')
+    expect(card.textContent).not.toContain('data points')
+    expect(card.textContent).not.toContain('Narrow the filters')
+    expect(screen.queryByTestId('managed-chart-card-limit-c')).not.toBeInTheDocument()
+    // The date-range coverage line is a different derivation and is untouched.
     expect(screen.getByText(/Coverage:/).textContent).toContain('OBSERVED_ONLY')
   })
 
-  it('renders exactly the shared formatter text, rated weeks included, so the card and artifact cannot diverge', () => {
-    const scatterShaped = { ...partial, ratio_observed_weeks: 3 } as const
-    const scatterResult = drawn(100, scatterShaped)
-    renderCard({ result: scatterResult })
-    const expected = describeMeasureCoverage(scatterResult)?.text
-    expect(expected).toBe('Partial: 4 of 10 facts observed; 3 rated weeks')
-    // The card renders the formatter's text verbatim, not a re-derived sentence.
+  it('renders exactly the shared formatter text for the one statement a card still shows', () => {
+    // The card and the artifact must not diverge. With the warning sentence
+    // gone, the only coverage statement left is the never-observed one, and the
+    // card renders the formatter's text verbatim rather than re-deriving it.
+    const emptyWindow = result({ metric_coverage: unavailable, status: 'empty' })
+    renderCard({ result: emptyWindow })
+    const expected = describeMeasureCoverage(emptyWindow)?.text
+    expect(expected).toBe('No observations: the measure was not observed, which is not zero')
     const texts = Array.from(screen.getByTestId('managed-chart-coverage-c').querySelectorAll('*'))
       .map((node) => node.textContent)
     expect(texts).toContain(expected)
+    expect(screen.getByTestId('managed-chart-card-c').getAttribute('data-metric-coverage')).toBe('unavailable')
   })
   it('omits a transitional coverage object that lacks applicable_facts, exactly like legacy', () => {
     const transitional = {
@@ -593,7 +657,10 @@ describe('ManagedChartCard — metric coverage', { timeout: SUITE_TIMEOUT_MS }, 
   })
   it('distinguishes a visible observed zero from an unavailable measure on the same chart', () => {
     renderCard({ result: drawnMeasureZero(0) })
-    expect(screen.getByTestId('managed-chart-coverage-c').textContent).toContain('Partial coverage')
+    // A source-blank gap renders no coverage statement, but the zero the reader
+    // sees is still stated as a measured zero.
+    expect(screen.queryByTestId('managed-chart-coverage-c')).not.toBeInTheDocument()
+    expect(screen.getByTestId('managed-chart-card-c').getAttribute('data-metric-coverage')).toBe('source_gap')
     const zero = screen.getByTestId('managed-chart-coverage-zero-c')
     expect(zero.textContent).toBe('Observed zero: RtgPerSum: 0 observed of 10 facts')
 

@@ -191,7 +191,7 @@ in [Configuration](../06-backend/configuration.md#environment-variables).
 | --- | --- | --- |
 | `generation` | `DashboardQueryGeneration` | One complete generation for every result. |
 | `context` | `QueryContext` | Measure vocabulary, controls, business timezone, and reference date. |
-| `charts` | `list[ChartResult]` | Typed rows, comparisons, annotations, V1 scatter endpoints/summaries, V2 `profile_scatter`/`comparable_ytd`, effective scope, and optional `metric_coverage`. |
+| `charts` | `list[ChartResult]` | Typed rows, comparisons, annotations, V1 scatter endpoints/summaries, V2 `profile_scatter`/`comparable_ytd`, effective scope, optional `metric_coverage`, and the refusal's `output_limit`. |
 | `options` | `list[OptionPage]` | Contextual candidates and full selected-value validity. |
 | `coverage` | `CoverageMetadata` | Observed-only date range and gap evidence. |
 | `total_returned_rows` | `int` | Returned rows/points/endpoints across complete charts. |
@@ -211,7 +211,9 @@ omitted from the serialized response when the chart has none (never sent as
 `null`). It states how many **source facts** observed the selected measure. This
 is a different concept from the response-level `coverage` (`CoverageMetadata`),
 which reports only the observed eligible *date range*; both are unchanged in
-meaning and coexist.
+meaning and coexist. A refused (`output_limit`) chart carries it too, on every
+family: the scope population and the measure's observations are stated and
+`measured_facts` is `0` because the refusal emitted no bucket.
 
 ```json
 {"strict":true,"observed_facts":120,"applicable_facts":100,"measured_facts":100,
@@ -248,10 +250,26 @@ disjoint:
   it is never omitted and never rendered as a fallback to legacy.
 
 A measure observed `0` is unavailable, never a zero. The frontend classifies
-these states as complete / partial / unavailable and adds a distinct
+these states as complete / source-gap / unavailable and adds a distinct
 observed-zero tonal state; see [Frontend Pages → Managed coverage](../07-frontend/pages.md#managed-coverage-affordance).
 Counts are measured against `applicable_facts`, so a chart that legitimately
-cannot place some facts is not permanently reported as partial.
+cannot place some facts is measured against what it can show, never against the
+whole scope.
+
+**Completeness rule.** A managed chart result is **complete** when, for the
+applied filter scope, `observed_facts == applicable_facts` — every fact in scope
+is placeable — and `measured_facts == applicable_facts` — the reduction read
+every applicable fact. A chart whose dimension cannot place some facts states
+`observed_facts = applicable_facts + missing_dimension_facts` instead. A measure
+may still be observed fewer times than `applicable_facts` where the deficit is
+**source-absent** — the source cell was blank. That residue is a diagnostic
+(`measures[m].observed`, `missing_dimension_facts`), not a defect and not a
+visible warning: the managed card, the export snapshot and the PDF carry no
+`Partial coverage` chip, sentence or line for it (maintainer ruling of
+2026-12-10). Facts the dimension cannot place stay machine-readable in
+`missing_dimension_facts`. This is independent of the ordinary (unmanaged) row
+contract, which keeps `Showing N of M` under `DP-11-B`; see
+[Frontend Pages → Bounded response presentation](../07-frontend/pages.md#bounded-response-presentation).
 
 **Complete-result bounds and contextual options:**
 
@@ -271,6 +289,24 @@ the exact count is twice the actual distinct display-group union across both YTD
 windows; selected brands absent from both add no endpoints. Successful weekly
 transfer is bounded by 53 times that union size per year, with all transferred
 weeks pooled before AWW and full-population means are calculated.
+
+**The refusal states its own numbers (`ChartResult.output_limit`).** The limit
+bounds **grouped output rows**, not distinct chart series: it is
+`min(data.max_rows_per_graph, remaining_budget)` and the service has already
+computed it to decide the refusal, so the payload states **that** value — no
+extra query, no `DISTINCT` pass, no additional count. A refused result also
+carries its `metric_coverage` on every family, so the diagnostics are never lost
+exactly where the chart was refused. The frontend renders one sentence from
+those two typed values, `This chart requires {true_row_count} data points,
+exceeding the limit of {series_limit}. Narrow the filters and try again.`, and
+shows no coverage statement beside it. The `{series_limit}` token keeps its
+approved name and binds to the payload's effective cap `ChartResult.output_limit`
+(`min(data.max_rows_per_graph, remaining_budget)`), never a hardcoded number,
+while the setting remains `data.max_rows_per_graph`; the cap bounds grouped
+output rows, not distinct chart series. The sentence appears only for a real
+technical limit: a source-blank gap, a missing or explicit-null value and an
+ordinary NULL never produce it. The value is per graph and per response, never a
+frontend constant.
 
 V2 G11 instead counts drawable selected real-entity points; wholly unrated
 entities do not inflate `true_row_count`. Its full-market centres and
