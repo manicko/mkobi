@@ -403,6 +403,10 @@ async def publish_prepared(
                 package_data_state(target.config),
                 admission.context.binding,
             )
+            # The three publication substeps are measured in process because they
+            # must not commit separately; the stage event below reports them once,
+            # after the single atomic commit.
+            overlap_started = time.perf_counter()
             overlap = await detect_append_overlap(
                 target,
                 binding,
@@ -413,6 +417,7 @@ async def publish_prepared(
                     admission.policy, config.managed_batch.chunk_rows
                 ),
             )
+            overlap_ms = round((time.perf_counter() - overlap_started) * 1000.0, 3)
             await renew_publication(claim, db, config)
             # Narrow the gate to the three levels: only a KEY_OVERLAP batch stops
             # for confirmation. A date-only overlap proceeds with its persisted
@@ -450,7 +455,10 @@ async def publish_prepared(
             require_transition(await repo.store_overlap_report(claim, report, db))
             require_transition(await repo.enter_publication(claim, db))
             revision = state.published_revision
+            store_ms: float | None = None
+            options_ms: float | None = None
             if prepared.counts.eligible_rows:
+                store_started = time.perf_counter()
                 await store_prepared(
                     prepared,
                     staging,
@@ -462,7 +470,10 @@ async def publish_prepared(
                         admission.policy, config.managed_batch.chunk_rows
                     ),
                 )
+                store_ms = round((time.perf_counter() - store_started) * 1000.0, 3)
+                options_started = time.perf_counter()
                 await rebuild_options(admission, claim, db, config)
+                options_ms = round((time.perf_counter() - options_started) * 1000.0, 3)
                 revision = (revision or 0) + 1
                 target.config = {
                     **target.config,
@@ -493,6 +504,27 @@ async def publish_prepared(
             now = await db.scalar(select(func.clock_timestamp()))
             require_transition(deadline is not None and now < deadline)
             await db.commit()
+            # Emitted after the one atomic commit, so the event states a
+            # publication that exists rather than one that was rolled back. A
+            # `None` substep duration means "not run" (no eligible rows), never
+            # zero work.
+            logger.info(
+                "managed_batch_stage",
+                extra={
+                    "stage": "publication_committed",
+                    "batch_id": str(claim.batch_id),
+                    "generation": claim.generation,
+                    "attempt": batch.attempts,
+                    "execution_token": str(claim.token),
+                    "revision": revision,
+                    "source_rows": prepared.counts.source_rows,
+                    "eligible_rows": prepared.counts.eligible_rows,
+                    "aggregate_rows": prepared.counts.aggregate_rows,
+                    "overlap_ms": overlap_ms,
+                    "store_ms": store_ms,
+                    "options_ms": options_ms,
+                },
+            )
         except BaseException:
             await db.rollback()
             raise
@@ -626,10 +658,16 @@ async def run_ingestion_batch(
         await db.commit()
         if claim is None:
             return
+        # In-process preparation clock: the stage event reports the attempt's own
+        # preparation duration from here, never from a second database read.
+        preparation_started = time.perf_counter()
         batch = await repo.get(batch_id, db)
         assert batch is not None
         context = FrozenBatchContext.model_validate(batch.context)
         members = await repo.members(batch_id, db)
+        # This attempt's own count, read once with the claim's transaction; the
+        # stage events carry it so a retry is distinguishable from a first run.
+        attempt = batch.attempts
         # The database's own ``now`` is captured with the claim's transaction,
         # so the persisted lifetime can be converted to a monotonic budget
         # without ever comparing it to a Python wall clock.
@@ -666,6 +704,17 @@ async def run_ingestion_batch(
         # below instead of escaping the job as a raw pydantic.ValidationError.
         admission = rebuild_admission(batch, context, members, policy)
 
+        # Preparation totals for the one completion event, accumulated from the
+        # prepared members the callback already carries. Nothing here is read
+        # back from the database.
+        prepared_totals = {
+            "source_rows": 0,
+            "eligible_rows": 0,
+            "aggregate_rows": 0,
+            "expanded_bytes": 0,
+            "intermediate_bytes": 0,
+        }
+
         async def progress(member: PreparedMember | None) -> None:
             async with maker() as db:
                 await install_timeouts(db, config)
@@ -699,11 +748,39 @@ async def run_ingestion_batch(
                             final_member=index >= len(admission.members),
                         )
                     )
+                    counts = member.preparation.counts
+                    prepared_totals["source_rows"] += counts.source_rows
+                    prepared_totals["eligible_rows"] += counts.eligible_rows
+                    prepared_totals["aggregate_rows"] += counts.aggregate_rows
+                    prepared_totals["expanded_bytes"] += (
+                        member.preparation.expanded_bytes
+                    )
+                    prepared_totals["intermediate_bytes"] += (
+                        member.preparation.intermediate_bytes
+                    )
                 if index < len(admission.members):
                     require_transition(
                         await repo.start_member(claim, admission.members[index].id, db)
                     )
                 await db.commit()
+                if member is not None and index >= len(admission.members):
+                    # Emitted after this member's commit, so the event names a
+                    # preparation that is durably recorded for this attempt.
+                    logger.info(
+                        "managed_batch_stage",
+                        extra={
+                            "stage": "preparation_completed",
+                            "batch_id": str(claim.batch_id),
+                            "generation": claim.generation,
+                            "attempt": attempt,
+                            "execution_token": str(claim.token),
+                            "prepared_members": index,
+                            "duration_ms": round(
+                                (time.perf_counter() - preparation_started) * 1000.0, 3
+                            ),
+                            **prepared_totals,
+                        },
+                    )
 
         def bridge(operation: Coroutine[Any, Any, None]) -> None:
             future = asyncio.run_coroutine_threadsafe(operation, loop)
@@ -786,6 +863,19 @@ async def run_ingestion_batch(
             # before the publication transaction (never inside it). It may fail
             # silently; the atomic publication is unchanged by it.
             await mark_finalizing_best_effort(claim, maker)
+            # The stage event states that finalization began whether or not the
+            # marker persisted, so a failed marker still leaves ordered evidence.
+            logger.info(
+                "managed_batch_stage",
+                extra={
+                    "stage": "finalizing_started",
+                    "batch_id": str(claim.batch_id),
+                    "generation": claim.generation,
+                    "attempt": attempt,
+                    "execution_token": str(claim.token),
+                    "prepared_members": len(admission.members),
+                },
+            )
             await publish_prepared(
                 admission,
                 claim,

@@ -3,7 +3,7 @@ title: "Log correlated managed upload and processing events"
 roadmap_milestone: TRR-02
 executor: DeepSeek
 type: implementation
-status: blocked
+status: done
 priority: high
 blocked_by: '350'
 

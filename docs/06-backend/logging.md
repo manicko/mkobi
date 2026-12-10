@@ -158,6 +158,97 @@ The following events are logged:
 | Shutdown          | INFO    | "Database engines disposed"                  |
 | Config loading    | INFO    | "Configuration loaded: env=development"      |
 
+## Managed Batch Stage Events
+
+The managed upload path publishes one structured record per stage boundary on the
+existing sink. There is **no new sink, table, middleware or header**, and the
+records reuse the ordinary `extra` mechanism documented above:
+
+```json
+{
+  "timestamp": "2026-12-10 18:29:02",
+  "level": "INFO",
+  "service": "mkobi",
+  "logger": "mkobi.db.repositories.ingestion_batch_repo",
+  "message": "managed_batch_stage",
+  "module": "ingestion_batch_repo",
+  "function": "_stage_event",
+  "stage": "member_prepared",
+  "batch_id": "0b0f5a5e-...",
+  "generation": 1,
+  "attempt": 1,
+  "execution_token": "6f1c0f6e-...",
+  "ordinal": 0,
+  "source_rows": 1,
+  "eligible_rows": 1,
+  "aggregate_rows": 8,
+  "expanded_bytes": 596,
+  "intermediate_bytes": 82389,
+  "duration_ms": 293.886
+}
+```
+
+The message is always the literal `managed_batch_stage`; the `stage` field is the
+event name, so filtering the stream is one predicate. `extra` values are
+JSON-native (instants become strings, identifiers become UUID text) and `None`
+fields are omitted, so a record stays bounded whatever the batch size.
+
+| `stage` | Emitted by | Fields beside the correlation keys |
+| --- | --- | --- |
+| `member_uploaded` | `IngestionBatchService.upload_member`, after the member write commits | `member_id`, `ordinal`, `compressed_bytes`, `duration_ms` |
+| `queued` | `accept_admission`, `confirm_load`, `revoke_and_redeliver` | — |
+| `claimed` | `claim_execution` | `execution_token`, `queued_wait_ms` |
+| `member_prepared` | `record_prepared_member` | `execution_token`, `ordinal`, `source_rows`, `eligible_rows`, `aggregate_rows`, `expanded_bytes`, `intermediate_bytes`, `duration_ms` |
+| `preparation_completed` | the worker's per-member progress callback, after the last member commits | `execution_token`, `prepared_members`, totals, `duration_ms` |
+| `confirmation_required` | `await_confirmation` | `execution_token`, `revision`, `overlap_level`, `incoming`, `matching`, `identical` |
+| `confirmed` | `confirm_load` | `revision`, `overlap_level`, `incoming`, `matching`, `identical` |
+| `finalizing_started` | the worker, immediately after the best-effort finalization marker | `execution_token`, `prepared_members` |
+| `publication_committed` | the worker, after the one atomic publication commit | `execution_token`, `revision`, row counts, `overlap_ms`, `store_ms`, `options_ms` |
+| `settled` | every terminal writer (`fail`, `cancel`, `expire`, deadline settlement, redelivery refusal) | `execution_token`, `status`, `error_code`, `duration_ms` |
+
+### Correlation
+
+There is **no request id in the API tier** — no middleware mints one and no header
+carries one — so nothing here invents one. The batch identity that already exists is
+the correlation key:
+
+* `batch_id` + `generation` identify one logical run (a Load confirmation or a
+  reconciler redelivery advances `generation`).
+* `attempt` is the claim counter of that run, and `execution_token` identifies the
+  exact execution that owns the transitions. Both are present on every
+  execution-scoped record; `member_uploaded` and `queued` precede the first claim and
+  carry `attempt: 0` with no token.
+
+To read one batch's ordered evidence, filter the stream and sort by timestamp:
+
+```bash
+docker compose logs app rq-worker \
+  | jq -c 'select(.message == "managed_batch_stage")' \
+  | jq -c 'select(.batch_id == "<batch-id>" and .generation == 1)' \
+  | sort
+```
+
+Adding `.attempt == 2` (or `.execution_token == "<token>"`) narrows the same output to
+one execution of a retried batch; a retry reads as the settled attempt followed by
+`queued` under the new generation and a fresh `claimed`. `confirmed` closes the paused
+generation and carries that generation's number; the `queued` immediately after it
+opens the new one. An operator therefore
+retrieves stage starts, completions, durations, outcomes and reasons in order without
+knowing any identifier the batch row does not already publish.
+
+### Volume and cost
+
+A run emits **at most `2 + member count` structural records per attempt**
+(`queued`, `claimed`, one `member_prepared` per member) plus the bounded
+boundary/terminal evidence (`preparation_completed`, `finalizing_started` or
+`confirmation_required`, `publication_committed` or `settled`) — 13 + terminal for an
+11-file batch. It never logs per row, **never from the status path** (a client may
+poll hundreds of times per run) and **never on heartbeat lease renewal**. Durations
+come from `time.perf_counter()` at the seam, or from the instants the same statement
+already wrote; none is reconstructed from a second database read, and no record adds
+a statement or a read (pinned in
+`tests/dashboard_packages/test_batch_stage_events.py`).
+
 ## Log Output
 
 The API process and the RQ worker write their events to **stdout**. The deployed

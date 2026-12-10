@@ -718,6 +718,10 @@ class IngestionBatchService(IIngestionBatchService):
             with staging.namespace_lock() as acquired:
                 if acquired:
                     partial: str | None = None
+                    # Bounded, in-process member write clock: the accepted-member
+                    # stage event reports this attempt's own stream/validate/commit
+                    # duration, never one derived from two database reads.
+                    write_started = time.perf_counter()
                     try:
                         await self._batch(dashboard_id, batch_id, db)
                         require_transition(
@@ -832,6 +836,25 @@ class IngestionBatchService(IIngestionBatchService):
                             )
                         )
                         await db.commit()
+                        # One accepted-member event per successful write. It
+                        # carries only the identity the batch already holds, the
+                        # ordinal, the compressed size and the write duration --
+                        # never a filename, a path or any byte of content.
+                        logger.info(
+                            "managed_batch_stage",
+                            extra={
+                                "stage": "member_uploaded",
+                                "batch_id": str(batch_id),
+                                "generation": batch.generation,
+                                "attempt": batch.attempts,
+                                "member_id": str(member_id),
+                                "ordinal": member.ordinal,
+                                "compressed_bytes": size,
+                                "duration_ms": round(
+                                    (time.perf_counter() - write_started) * 1000.0, 3
+                                ),
+                            },
+                        )
                     except BaseException:
                         # Every failure path removes the in-flight partial, not
                         # only the success path's rename. A cleanup fault never

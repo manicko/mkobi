@@ -1,5 +1,6 @@
 """Commit-free, database-fenced managed batch lifecycle operations."""
 
+import logging
 from datetime import date, datetime, timedelta
 from typing import Any, cast
 from uuid import UUID, uuid4
@@ -28,11 +29,85 @@ from mkobi.models.ingestion_batch import (
     ExecutionClaim,
     RecoveryObservation,
     batch_job_id,
+    member_counts_of,
     overlap_report_digest,
 )
 
+logger = logging.getLogger(__name__)
+
 TERMINAL = (State.COMPLETED, State.FAILED, State.CANCELLED, State.EXPIRED)
 EXECUTING = (State.PREPARING, State.PUBLISHING)
+
+#: The one structured message name every managed-batch stage event uses. The
+#: operators' lookup recipe in ``docs/06-backend/logging.md`` greps this literal,
+#: so the vocabulary is one message name with a bounded ``stage`` field rather
+#: than one message per stage.
+STAGE_EVENT_NAME = "managed_batch_stage"
+
+
+def _elapsed_ms(started: datetime | None, ended: datetime | None) -> float | None:
+    """Milliseconds between two instants this module already holds, or ``None``.
+
+    Both values come from the same returned row -- a compare-and-set writes one
+    of them and reads the other beside it -- so a logged duration is never
+    reconstructed from a second database read.
+    """
+    if started is None or ended is None:
+        return None
+    return round((ended - started).total_seconds() * 1000.0, 3)
+
+
+def _attempt_started(batch: Batch) -> datetime | None:
+    """The earliest attempt instant the row still carries, for ``duration_ms``.
+
+    ``preparation_started_at`` is set by the claim and survives settlement, so a
+    settled attempt measures from its own start; a queue-only or admission-only
+    settlement falls back to the instants that exist instead of inventing zero.
+    """
+    started: datetime | None = (
+        batch.preparation_started_at or batch.queued_at or batch.created_at
+    )
+    return started
+
+
+def _overlap_totals(report: dict[str, Any] | None) -> dict[str, Any]:
+    """The scalar overlap totals of one report; never the per-graph breakdown."""
+    totals = (report or {}).get("aggregate_rows") or {}
+    return {
+        "incoming": totals.get("incoming"),
+        "matching": totals.get("matching"),
+        "identical": totals.get("identical"),
+    }
+
+
+def _stage_event(
+    event: str,
+    batch: Batch,
+    *,
+    token: UUID | None = None,
+    generation: int | None = None,
+    **fields: Any,
+) -> None:
+    """Emit one bounded, correlated stage event for a matched transition.
+
+    Called only after the fenced compare-and-set matched, so every event names a
+    transition this process actually won; the caller still owns commit and
+    rollback, and the event marks the transition rather than the commit. No field
+    carries a filename, a path or a credential: identity is the batch, its
+    generation, the attempt count and -- on execution-scoped events -- the
+    execution token. ``None`` values are dropped so the record stays bounded, and
+    every value is JSON-native because the structured sink serialises ``extra``.
+    """
+    extra: dict[str, Any] = {
+        "stage": event,
+        "batch_id": str(batch.id),
+        "generation": batch.generation if generation is None else generation,
+        "attempt": batch.attempts,
+    }
+    if token is not None:
+        extra["execution_token"] = str(token)
+    extra.update({name: value for name, value in fields.items() if value is not None})
+    logger.info(STAGE_EVENT_NAME, extra=extra)
 
 
 class IngestionBatchRepository(IIngestionBatchRepository):
@@ -211,21 +286,22 @@ class IngestionBatchRepository(IIngestionBatchRepository):
         return identity is not None
 
     async def accept_admission(self, batch_id: UUID, db: AsyncSession) -> bool:
-        return (
-            await self._change(
-                db,
-                and_(
-                    Batch.id == batch_id,
-                    Batch.status == State.ADMITTING,
-                    Batch.admission_deadline > func.clock_timestamp(),
-                    self._live(),
-                    self._ready(MemberState.UPLOADED),
-                ),
-                status=State.QUEUED,
-                queued_at=func.clock_timestamp(),
-            )
-            is not None
+        batch = await self._change(
+            db,
+            and_(
+                Batch.id == batch_id,
+                Batch.status == State.ADMITTING,
+                Batch.admission_deadline > func.clock_timestamp(),
+                self._live(),
+                self._ready(MemberState.UPLOADED),
+            ),
+            status=State.QUEUED,
+            queued_at=func.clock_timestamp(),
         )
+        if batch is None:
+            return False
+        _stage_event("queued", batch)
+        return True
 
     async def claim_execution(
         self,
@@ -260,6 +336,12 @@ class IngestionBatchRepository(IIngestionBatchRepository):
         )
         if batch is None:
             return None
+        _stage_event(
+            "claimed",
+            batch,
+            token=token,
+            queued_wait_ms=_elapsed_ms(batch.queued_at, batch.preparation_started_at),
+        )
         return ExecutionClaim(batch_id=batch_id, generation=generation, token=token)
 
     async def renew_execution(
@@ -331,17 +413,18 @@ class IngestionBatchRepository(IIngestionBatchRepository):
         batch_values: dict[str, Any] = {}
         if final_member:
             batch_values["preparation_completed_at"] = func.clock_timestamp()
-        if (
-            await self._change(
-                db,
-                and_(self._claim(claim), Batch.status == State.PREPARING),
-                **batch_values,
-            )
-            is None
-        ):
+        batch = await self._change(
+            db,
+            and_(self._claim(claim), Batch.status == State.PREPARING),
+            **batch_values,
+        )
+        if batch is None:
             return False
-        return (
-            await db.scalar(
+        # The member write returns its own instants beside the row it updates, so
+        # the per-file duration and the preparation evidence are read from this
+        # one statement instead of a later read.
+        row = (
+            await db.execute(
                 update(Member)
                 .where(
                     Member.batch_id == claim.batch_id,
@@ -358,10 +441,32 @@ class IngestionBatchRepository(IIngestionBatchRepository):
                     counts=preparation.persisted_counts().model_dump(mode="json"),
                     prepared_at=func.clock_timestamp(),
                 )
-                .returning(Member.id)
+                .returning(
+                    Member.ordinal,
+                    Member.preparing_started_at,
+                    Member.prepared_at,
+                    Member.expanded_bytes,
+                    Member.intermediate_bytes,
+                    Member.counts,
+                )
             )
-            is not None
+        ).one_or_none()
+        if row is None:
+            return False
+        counts = member_counts_of(row.counts)
+        _stage_event(
+            "member_prepared",
+            batch,
+            token=claim.token,
+            ordinal=row.ordinal,
+            source_rows=counts.source_rows if counts is not None else None,
+            eligible_rows=counts.eligible_rows if counts is not None else None,
+            aggregate_rows=counts.aggregate_rows if counts is not None else None,
+            expanded_bytes=row.expanded_bytes,
+            intermediate_bytes=row.intermediate_bytes,
+            duration_ms=_elapsed_ms(row.preparing_started_at, row.prepared_at),
         )
+        return True
 
     async def record_member_failure(
         self,
@@ -405,20 +510,32 @@ class IngestionBatchRepository(IIngestionBatchRepository):
     ) -> bool:
         if revision < 0:
             raise ValueError("Warning revision must be nonnegative")
-        return (
-            await self._change(
-                db,
-                and_(self._claim(claim), self._ready(MemberState.PREPARED)),
-                status=State.AWAITING_CONFIRMATION,
-                incoming_dates=[d.isoformat() for d in incoming_dates],
-                warning_revision=revision,
-                overlap_report=overlap_report,
-                confirmation_started_at=func.clock_timestamp(),
-                execution_token=None,
-                lease_deadline=None,
-            )
-            is not None
+        batch = await self._change(
+            db,
+            and_(self._claim(claim), self._ready(MemberState.PREPARED)),
+            status=State.AWAITING_CONFIRMATION,
+            incoming_dates=[d.isoformat() for d in incoming_dates],
+            warning_revision=revision,
+            overlap_report=overlap_report,
+            confirmation_started_at=func.clock_timestamp(),
+            execution_token=None,
+            lease_deadline=None,
         )
+        if batch is None:
+            return False
+        # Only the classification and its scalar totals are published: the
+        # per-graph breakdown and the incoming dates stay in the stored report.
+        # The classification is ``overlap_level`` because ``level`` is the
+        # formatter's own severity field and an ``extra`` key must not replace it.
+        _stage_event(
+            "confirmation_required",
+            batch,
+            token=claim.token,
+            revision=revision,
+            overlap_level=(overlap_report or {}).get("level"),
+            **_overlap_totals(overlap_report),
+        )
+        return True
 
     async def store_overlap_report(
         self,
@@ -529,6 +646,18 @@ class IngestionBatchRepository(IIngestionBatchRepository):
         )
         if batch is None:
             return False
+        # The confirmation closes the paused attempt and opens a fresh queued
+        # unit. Two bounded events state both halves, so a confirmed retry reads
+        # in order: the pause that ended and the queue wait that started.
+        _stage_event(
+            "confirmed",
+            batch,
+            generation=generation,
+            revision=warning_revision,
+            overlap_level=(report or {}).get("level"),
+            **_overlap_totals(report),
+        )
+        _stage_event("queued", batch)
         await self._invalidate_outputs(batch_id, db)
         return True
 
@@ -657,7 +786,17 @@ class IngestionBatchRepository(IIngestionBatchRepository):
         )
         # Clearing the execution token fences all outputs while retaining their
         # locators and member diagnostics for cleanup and historical progress.
-        return batch is not None
+        if batch is None:
+            return False
+        _stage_event(
+            "settled",
+            batch,
+            token=observation.token,
+            status=batch.status.value,
+            error_code=failure.code.value if failure is not None else None,
+            duration_ms=_elapsed_ms(_attempt_started(batch), batch.finished_at),
+        )
+        return True
 
     async def settle_deadline_failure(
         self, observation: RecoveryObservation, failure: BatchFailure, db: AsyncSession
@@ -699,7 +838,17 @@ class IngestionBatchRepository(IIngestionBatchRepository):
             execution_token=None,
             lease_deadline=None,
         )
-        return batch is not None
+        if batch is None:
+            return False
+        _stage_event(
+            "settled",
+            batch,
+            token=observation.token,
+            status=batch.status.value,
+            error_code=failure.code.value,
+            duration_ms=_elapsed_ms(_attempt_started(batch), batch.finished_at),
+        )
+        return True
 
     async def revoke_and_redeliver(
         self,
@@ -726,7 +875,7 @@ class IngestionBatchRepository(IIngestionBatchRepository):
         now = await db.scalar(select(func.clock_timestamp()))
         if batch.expires_at <= now or batch.attempts >= settings.max_attempts:
             status = State.EXPIRED if batch.expires_at <= now else State.FAILED
-            await self._change(
+            settled = await self._change(
                 db,
                 predicate,
                 status=status,
@@ -734,9 +883,19 @@ class IngestionBatchRepository(IIngestionBatchRepository):
                 lease_deadline=None,
                 finished_at=func.clock_timestamp(),
             )
+            if settled is not None:
+                _stage_event(
+                    "settled",
+                    settled,
+                    token=observation.token,
+                    status=settled.status.value,
+                    duration_ms=_elapsed_ms(
+                        _attempt_started(settled), settled.finished_at
+                    ),
+                )
         else:
             generation = observation.generation + 1
-            await self._change(
+            redelivered = await self._change(
                 db,
                 predicate,
                 status=State.QUEUED,
@@ -751,6 +910,8 @@ class IngestionBatchRepository(IIngestionBatchRepository):
                 execution_token=None,
                 lease_deadline=None,
             )
+            if redelivered is not None:
+                _stage_event("queued", redelivered)
         await self._invalidate_outputs(batch.id, db)
         return True
 
