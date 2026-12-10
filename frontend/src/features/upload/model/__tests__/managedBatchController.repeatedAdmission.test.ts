@@ -12,6 +12,7 @@ import type {
   BatchMemberStatus,
   BatchStatus,
   DashboardPackageDataState,
+  OverlapReport,
 } from '../../../../shared/types/ingestionBatch.types'
 import {
   beginAuthenticatedSession,
@@ -106,8 +107,19 @@ function member(
   }
 }
 
-function status(overrides: Partial<BatchStatus> = {}): BatchStatus {
+function overlapFor(batch: BatchStatus): OverlapReport {
   return {
+    level: 'key_overlap',
+    confirmation_required: true,
+    digest: `digest:${batch.id}:${batch.generation}:${batch.warning_revision}`,
+    incoming_dates: batch.incoming_dates,
+    overlapping_dates: batch.incoming_dates,
+    aggregate_rows: { incoming: 1, matching: 1, new: 0, identical: 0, per_graph: [] },
+  }
+}
+
+function status(overrides: Partial<BatchStatus> = {}): BatchStatus {
+  const base: BatchStatus = {
     id: overrides.id ?? BATCH_A,
     dashboard_id: DASHBOARD_ID,
     generation: 1,
@@ -126,6 +138,16 @@ function status(overrides: Partial<BatchStatus> = {}): BatchStatus {
     delivery_uncertain: null,
     ...overrides,
   }
+  // A status stopped at AWAITING_CONFIRMATION carries the typed overlap report
+  // (task 329); synthesize the Level 3 report the Load decision reads.
+  if (
+    base.overlap === undefined &&
+    base.status === IngestionBatchStatus.AWAITING_CONFIRMATION &&
+    base.warning_revision !== null
+  ) {
+    base.overlap = overlapFor(base)
+  }
+  return base
 }
 
 /** The admitted inventory of `batchId` for `inputs`, with `uploaded` accepted. */
