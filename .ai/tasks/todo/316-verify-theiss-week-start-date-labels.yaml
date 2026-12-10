@@ -19,10 +19,12 @@ verification_steps:
   - Capture the 130-week and short fitting fixtures at the approved reference width and a narrow responsive width. Record visible date counts, angle and extent before and after resize.
   - Check actual ISO Mondays for midweek start, new year and ISO week 53 across timezones. Compare ISO keys and plotted bar, hover and prior-year coordinates, plus affected exports.
   - Zoom into an initial sparse range, pan to a second range, reset and resize. Record tick density and supported Plotly event integration. Independently assess the 355 feasibility proof if 356 is withdrawn.
+  - Toggle a legend entry while zoomed into a fitting range. Record whether the visible tick labels and the viewport survive the toggle; if the behaviour cannot be observed in the lane, report it explicitly as unverified with its owner and missing input (research 355 §9).
 pass_criteria:
   - The wide 130-week axis shows at least 65 readable start dates and the short fitting range shows each week, with no clipping, overlaps or narrow page overflow.
   - Date and week alignment remains exact, annual labels remain unchanged, and applicable exported ticks fit the figure.
   - Fitting intermediate ISO week starts appear on zoom and adjust appropriately on reset, without range loops or changes to full-range export output. Report the independently verified limitation if the proposed solution is withdrawn.
+  - The effect of a legend visibility toggle on a zoomed axis is either verified with recorded evidence or reported as unverified with its owner and missing input; it is never omitted silently.
 acceptance_evidence:
   - Attach fixture and revision identity, render bounds and tick counts, example dates, retained key alignment, any export observations and test output.
 out_of_scope:
