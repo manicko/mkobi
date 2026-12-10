@@ -20,10 +20,12 @@ import {
   isLoadEnabled,
   isStopEnabled,
   isTransferred,
+  formatDuration,
   resolveBatchInventory,
   resolveBatchView,
   resolveFinalizationPresentation,
   resolveOverlapReport,
+  resolveStagePresentation,
   UNESTABLISHED_TRANSFER_LABEL,
   type BatchStatusCode,
   type BatchDraftMember,
@@ -1241,7 +1243,9 @@ describe('status coverage guards', () => {
     expect(value.transfer).toMatchObject({ mode: 'authoritative', percent: 75 })
     expect(value.transfer).not.toHaveProperty('mode', 'unestablished')
     expect(value.server.percent).toBe(75)
-    expect(value.progressLabel).toBe('Transfer 75% \u00b7 server 75%')
+    // No local ledger exists, so the recorded ratio is the server channel alone;
+    // it is never relabelled as a transfer percentage.
+    expect(value.progressLabel).toBe('server 75%')
     // The committed evidence and the terminal expired outcome survive.
     expect(value.result?.counts.eligible_rows).toBe(4)
     expect(value.result?.published_revision).toBe(7)
@@ -1273,9 +1277,9 @@ describe('status coverage guards', () => {
     }))
 
     expect(completed.transfer).toMatchObject({ mode: 'authoritative', percent: 100, complete: true })
-    expect(completed.progressLabel).toBe('Transfer 100% \u00b7 server 100%')
+    expect(completed.progressLabel).toBe('server 100%')
     expect(failed.transfer).toMatchObject({ mode: 'authoritative', percent: 0, complete: false })
-    expect(failed.progressLabel).toBe('Transfer 0% \u00b7 server 0%')
+    expect(failed.progressLabel).toBe('server 0%')
   })
 
   it('keeps the recorded progress of a failed batch that stopped below 100', () => {
@@ -1292,7 +1296,7 @@ describe('status coverage guards', () => {
     // A failed batch is authoritative from its own progress, not flattened to 0%.
     expect(value.transfer).toMatchObject({ mode: 'authoritative', percent: 50, complete: false })
     expect(value.server.percent).toBe(50)
-    expect(value.progressLabel).toBe('Transfer 50% \u00b7 server 50%')
+    expect(value.progressLabel).toBe('server 50%')
     // The failure itself is unchanged: a server failure is not a completion.
     expect(value.phase).toBe('failed')
     expect(value.code).toBe('failed')
@@ -1388,9 +1392,14 @@ describe('finalization presentation', () => {
     expect(presentation.notice).not.toContain('99')
     expect(presentation.notice).not.toMatch(/\d+\s*%/)
     expect(presentation.notice).toMatch(/not measured/i)
-    // Only the transfer channel survives; the server percentage is not claimed.
-    expect(presentation.progressLine).toBe('Transfer 99%')
+    // The server percentage is not claimed, and it is not relabelled as a
+    // transfer percentage either: this report carries no local byte ledger, so
+    // no transfer percentage is established. The old `Transfer 99%` line came
+    // from `batch.progress` and must not survive.
+    expect(presentation.progressLine).toBe(UNESTABLISHED_TRANSFER_LABEL)
+    expect(presentation.progressLine).not.toMatch(/Transfer \d+%/)
     expect(presentation.progressLine).not.toContain('server 99%')
+    expect(presentation.progressLine).not.toContain('99')
     expect(Object.isFrozen(presentation)).toBe(true)
   })
 
@@ -1411,7 +1420,30 @@ describe('finalization presentation', () => {
     expect(presentation.serverPercent).toBeNull()
     expect(presentation.notice).toContain('prepared')
     expect(presentation.notice).not.toContain('99')
-    expect(presentation.progressLine).toBe('Transfer 99%')
+    expect(presentation.progressLine).toBe(UNESTABLISHED_TRANSFER_LABEL)
+    expect(presentation.progressLine).not.toMatch(/Transfer \d+%/)
+  })
+
+  it('keeps a genuine local transfer percentage while finalizing, without the server number', () => {
+    const value = shown(view({
+      batch: status({
+        status: IngestionBatchStatus.PREPARING,
+        members: preparedMembers(35),
+        uploaded_members: 35,
+        prepared_members: 35,
+        progress: 99,
+      }),
+      // The lane's own byte ledger: every member's bytes left the client.
+      transfer: { percent: 100 },
+    }))
+
+    const presentation = resolveFinalizationPresentation(value)
+    if (!presentation.finalizing) throw new Error('expected a finalizing presentation')
+
+    expect(presentation.serverPercent).toBeNull()
+    // A measured transfer is allowed to survive; the server ratio is not.
+    expect(presentation.progressLine).toBe('Transfer 100%')
+    expect(presentation.progressLine).not.toContain('99')
   })
 
   it('keeps the authoritative server percentage while one member is still preparing', () => {
@@ -1527,5 +1559,103 @@ describe('finalization presentation', () => {
 
     expect(resolveFinalizationPresentation(empty).finalizing).toBe(false)
     expect(resolveFinalizationPresentation(overPrepared).finalizing).toBe(false)
+  })
+})
+
+/**
+ * The server's authoritative stage vocabulary drives the presentation once it
+ * exists. Every duration is measured: the server's own span instants plus the
+ * local tick since this observation, never an estimate. Without a `stage` the
+ * pre-existing 178 presentation is the fallback.
+ */
+describe('stage presentation', () => {
+  const OBSERVED_AT = Date.UTC(2026, 0, 1)
+  // The producing clock at the observation: 25 s after admission, 5 s into
+  // finalization. `view.at` is the injected clock read for the same observation.
+  const SERVER_TIME = '2026-01-01T00:00:25.000Z'
+
+  function staged(overrides: Partial<BatchStatus> = {}): BatchViewSuccess {
+    return shown(view({
+      batch: status({
+        status: IngestionBatchStatus.PREPARING,
+        server_time: SERVER_TIME,
+        stage: 'finalizing',
+        stage_started_at: '2026-01-01T00:00:20.000Z',
+        stages: [
+          { stage: 'admitting', started_at: '2026-01-01T00:00:00.000Z', ended_at: '2026-01-01T00:00:05.000Z' },
+          { stage: 'queued', started_at: '2026-01-01T00:00:05.000Z', ended_at: '2026-01-01T00:00:10.000Z' },
+          { stage: 'preparing', started_at: '2026-01-01T00:00:10.000Z', ended_at: '2026-01-01T00:00:20.000Z' },
+          { stage: 'finalizing', started_at: '2026-01-01T00:00:20.000Z', ended_at: null },
+        ],
+        created_at: '2026-01-01T00:00:00.000Z',
+        attempts: 1,
+        ...overrides,
+      }),
+    }))
+  }
+
+  it('names the current stage and ticks its elapsed locally from the observation anchor', () => {
+    const value = staged()
+    const atObservation = resolveStagePresentation(value, OBSERVED_AT)
+    const thirtySecondsLater = resolveStagePresentation(value, OBSERVED_AT + 30_000)
+
+    expect(atObservation.hasStage).toBe(true)
+    expect(atObservation.label).toBe('Server: finalizing publication')
+    // 25 s observed - 20 s stage start.
+    expect(atObservation.currentElapsedMs).toBe(5_000)
+    // The local tick adds exactly the time since this observation, with no read.
+    expect(thirtySecondsLater.currentElapsedMs).toBe(35_000)
+    expect(thirtySecondsLater.overallElapsedMs).toBe(55_000)
+  })
+
+  it('freezes completed stage durations from the server instants and leaves the current one open', () => {
+    const presentation = resolveStagePresentation(staged(), OBSERVED_AT + 5_000)
+
+    const byStage = new Map(presentation.completed.map((span) => [span.stage, span]))
+    expect(byStage.get('admitting')?.durationMs).toBe(5_000)
+    expect(byStage.get('admitting')?.complete).toBe(true)
+    expect(byStage.get('queued')?.durationMs).toBe(5_000)
+    expect(byStage.get('preparing')?.durationMs).toBe(10_000)
+    // The open finalizing span is not a completed duration: it is the current
+    // stage, whose elapsed time ticks with the local clock.
+    expect(byStage.has('finalizing')).toBe(false)
+    expect(presentation.currentElapsedMs).toBe(10_000)
+  })
+
+  it('falls back to the exactly pre-existing presentation when the server published no stage', () => {
+    const value = shown(view({ batch: status({ status: IngestionBatchStatus.PREPARING }) }))
+    const presentation = resolveStagePresentation(value, OBSERVED_AT + 60_000)
+
+    expect(presentation).toMatchObject({
+      hasStage: false,
+      label: null,
+      currentElapsedMs: null,
+      overallElapsedMs: null,
+      completed: [],
+    })
+  })
+
+  it('keeps a terminal stage frozen at the finished instant', () => {
+    const value = staged({
+      status: IngestionBatchStatus.AWAITING_CONFIRMATION,
+      stage: 'awaiting_confirmation',
+      stage_started_at: '2026-01-01T00:00:20.000Z',
+      finished_at: null,
+      stages: [
+        { stage: 'preparing', started_at: '2026-01-01T00:00:00.000Z', ended_at: '2026-01-01T00:00:20.000Z' },
+        { stage: 'awaiting_confirmation', started_at: '2026-01-01T00:00:20.000Z', ended_at: null },
+      ],
+    })
+    // The current pause is measured, not invented: confirming is user think-time.
+    // 25 s observed + 90 s local tick - 20 s pause start.
+    expect(resolveStagePresentation(value, OBSERVED_AT + 90_000).currentElapsedMs).toBe(95_000)
+  })
+
+  it('formats a measured duration without inventing precision', () => {
+    expect(formatDuration(0)).toBe('0s')
+    expect(formatDuration(999)).toBe('0s')
+    expect(formatDuration(5_000)).toBe('5s')
+    expect(formatDuration(65_000)).toBe('1m 05s')
+    expect(formatDuration(3_725_000)).toBe('1h 02m')
   })
 })

@@ -96,7 +96,7 @@ function batchView(status: IngestionBatchStatus): BatchViewSuccess {
     completed: false,
     transfer: { mode: 'authoritative', percent: 0, complete: false },
     server: { percent: 0, uploaded: 0, prepared: 0, total: 2 },
-    progressLabel: 'Transfer 0% \u00b7 server 0%',
+    progressLabel: 'server 0%',
     counts: { total: 2, uploaded: 0, prepared: 0, completed: 0, failed: 0 },
     members: [],
     result: null,
@@ -107,6 +107,13 @@ function batchView(status: IngestionBatchStatus): BatchViewSuccess {
     notices: [],
     history: [],
     at: '2026-11-07T00:00:00.000Z',
+    stage: null,
+    stageStartedAt: null,
+    stages: [],
+    createdAt: null,
+    finishedAt: null,
+    attempts: null,
+    serverTime: '2026-11-07T00:00:00.000Z',
   }
 }
 
@@ -786,9 +793,11 @@ describe('observable accessibility surface', { timeout: SUITE_TIMEOUT_MS }, () =
     expect(screen.getByRole('button', { name: /choose files/i })).toBeInTheDocument()
     expect(screen.getByRole('list', { name: /selected files/i })).toBeInTheDocument()
     // The batch's truthful progress region (021) is mounted inside this dialog.
+    // This fixture view carries no local byte ledger, so the server channel is
+    // the only measured bar; a transfer bar is never fabricated from it.
     const region = screen.getByRole('region', { name: /batch progress/i })
-    expect(within(region).getByRole('progressbar', { name: /transfer progress/i })).toBeInTheDocument()
     expect(within(region).getByRole('progressbar', { name: /server progress/i })).toBeInTheDocument()
+    expect(within(region).queryByRole('progressbar', { name: /transfer progress/i })).toBeNull()
   })
 })
 

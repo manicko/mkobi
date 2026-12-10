@@ -291,7 +291,7 @@ replacement, never an append.
 | `model/managedBatchState.ts` | Pure draft and status rules. Member count is validated against the advertised capability ([Effective upload policy](#effective-upload-policy)), never a client constant; basenames 1–255 characters; extensions `.csv` and `.csv.gz`. `byte 100` of a local transfer is **not** completion. |
 | `model/managedBatchPersistence.ts` | Write-intent record in authenticated session storage, plus separate unknown-create and unknown-clear sentinels so a lost response is reconciled, never re-sent. |
 | `model/useManagedBatchController.ts` | `createManagedBatchController` — the single owner of one actor/dashboard/revision lane. Observation with bounded polling and backoff; admission, one create + sequential member uploads + one finalize; single-send Load and Cancel; confirmed clear. |
-| `ui/BatchProgress.tsx` | Progress and recovery region. Renders the model's progress presentation: `view.progressLabel` normally, and the transfer-only finalization line once every member is prepared (`resolveFinalizationPresentation`). Never derives a percentage locally, and renders the aggregate transfer count from the server's own counts (`view.counts.uploaded` / `view.counts.total`), never by counting member rows. |
+| `ui/BatchProgress.tsx` | Progress and recovery region. Renders the model's progress presentation: `view.progressLabel` normally, the transfer-only finalization line once every member is prepared (`resolveFinalizationPresentation`), and — when the producer published a `stage` — the named stage, its locally ticking measured elapsed and the frozen completed-stage durations (`resolveStagePresentation`). A genuine local byte ledger is the only value called `Transfer`; the producer's recorded ratio is the server channel. Renders the aggregate transfer count from the server's own counts (`view.counts.uploaded` / `view.counts.total`), never by counting member rows. |
 | `ui/BatchFileDropzone.tsx` | Managed file selector for the draft. |
 
 Behaviour that is deliberate and must not be "improved":
@@ -306,12 +306,41 @@ Behaviour that is deliberate and must not be "improved":
   shows a notice stating only the observed evidence — all files are prepared, the
   server is still finishing publication, and this step's progress is not measured
   — plus an indeterminate *Server finalization progress* bar carrying no
-  `aria-valuenow`; the progress line keeps the transfer channel alone. The notice
+  `aria-valuenow`; the progress line keeps the transfer channel alone, or states
+  that no transfer percentage is established when this client holds no byte
+  ledger. The notice
   names no import step, claims no committed publication, and states no remaining
   percentage or time. It is a presentation of the already-published view: no extra
   read or write is introduced. A partly prepared batch, an
   `awaiting_confirmation` batch and every terminal outcome keep their own
   authoritative progress and controls.
+- **Measured stages replace the guess without replacing 178.** Once the producer
+  publishes `stage`/`stage_started_at`/`stages` (task 350), the region names the
+  server's current stage — including `finalizing publication`, which the committed
+  status cannot show — and renders the current stage's elapsed time, the total
+  elapsed time, and the frozen durations of completed stages. Every duration is a
+  measurement: the server's own span instants plus the local tick since the
+  observation anchor (`view.server_time` paired with `view.at`, exactly the
+  `admission_deadline` pattern). The clock is a local `setInterval` that re-renders
+  the region only; it sends no request, starts no observation and adds no polling
+  slot. When `stage` is absent (a legacy row, a terminal batch or a stalled lease),
+  `resolveStagePresentation` returns the empty fallback and the region keeps the
+  pre-existing phase chip and the 178 indeterminate finalization unchanged.
+- **The transfer channel is the lane's own ledger.** `Transfer N%` is rendered only
+  from the per-member byte ledger the controller projects into `resolveBatchView`;
+  it is never the producer's recorded `progress`. When the client holds no ledger
+  (for example after a reload) the recorded ratio is shown as the server channel
+  alone, the transfer bar is not rendered, and no percentage is invented. During
+  `finalizing` the server bar is indeterminate and carries no `aria-valuenow`; a
+  measured local transfer may still show its own value, but the server ratio is
+  never relabelled as transfer progress.
+- **178 is superseded narrowly, and only here.** THF-07 supersedes task 178's
+  "no telemetry, no weighted percent, no ETA, no new table" **for the managed
+  upload path only**. 178's indeterminate presentation remains the required
+  fallback whenever `stage` is absent. The retained rules are unchanged: no ETA,
+  no locally invented or weighted percentage, no new table, and the existing
+  bounded polling loop. This document is the operator-facing statement of that
+  supersession; the publication atomicity fence is untouched.
 - **The transferred count is the server's.** The aggregate is rendered from
   `BatchStatus.uploaded_members` (`view.counts.uploaded` of `view.counts.total`),
   not from counting member rows: a member the server received and then failed to
@@ -347,10 +376,12 @@ Behaviour that is deliberate and must not be "improved":
   batch that never published, show that outcome explicitly and keep the recorded
   *"N of M files transferred"* count; the progress line states that no transfer
   percentage is established instead of inventing `0 %`. An expired batch that
-  already committed its publication keeps its publication counts, the producer's
-  own server percentage *and* its recorded transfer percentage (the progress it
-  was expired at, not `0 %`), and is still not labelled "completed". A completed
-  batch is the only terminal state shown at 100 % transfer.
+  already committed its publication keeps its publication counts and the
+  producer's own recorded percentage on the server channel (the progress it was
+  expired at, not `0 %`); a local byte ledger, when this client still holds one,
+  is shown separately as the transfer channel. It is still not labelled
+  "completed". A completed batch is the only terminal state shown at 100 %
+  transfer.
 - **A bounded server error is echoed verbatim.** A failed managed batch shows
   the server's reviewed detail, not a locally invented reason. An expanded-size
   refusal names the effective byte limit — the per-file allowance or the remaining

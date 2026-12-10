@@ -27,14 +27,18 @@
  * this surface and any programmatic caller (Agent-First parity).
  */
 
-import { useCallback, useSyncExternalStore } from 'react'
+import { useCallback, useEffect, useState, useSyncExternalStore } from 'react'
 import { Alert, Box, Button, Chip, List, ListItem, ListItemText, LinearProgress, Stack, Typography } from '@mui/material'
 import { IngestionBatchStatus, IngestionCleanupStatus } from '../../../shared/types/enums'
 import {
+  formatDuration,
   isBatchTerminal,
   resolveFinalizationPresentation,
+  resolveStagePresentation,
   type BatchNotice,
   type BatchNoticeKind,
+  type BatchStageDuration,
+  type BatchStagePresentation,
   type BatchViewSuccess,
 } from '../model/managedBatchState'
 import type { BatchWriteIntentResolution } from '../model/managedBatchPersistence'
@@ -55,6 +59,12 @@ export interface BatchProgressProps {
    * surface. It is read only when the lane reports an unresolved write.
    */
   readWriteIntent?: () => BatchWriteIntentResolution
+  /**
+   * The clock the local elapsed ticker reads. Injectable so a test can advance
+   * it without wall time; production passes `Date.now`. It never triggers a
+   * network read or a server timer.
+   */
+  now?: () => number
 }
 
 /** The server phases whose human label names what the producer is doing. */
@@ -89,28 +99,48 @@ const PAUSED_LABELS: Readonly<Partial<Record<NonNullable<ManagedBatchObservation
  */
 function TransferredMilestone({ view }: { view: BatchViewSuccess }) {
   return (
-    <Typography variant="body2" color="textSecondary" component="p">
-      {`${view.counts.uploaded} of ${view.counts.total} files transferred to the server.`}
-    </Typography>
+    <>
+      <Typography variant="body2" color="textSecondary" component="p">
+        {`${view.counts.uploaded} of ${view.counts.total} files transferred to the server.`}
+      </Typography>
+      {/* The aggregate counts every member that left DECLARED, so it is never
+          paired with an all-clear: a failed member is still counted here. */}
+      <Typography variant="caption" color="textSecondary" component="p">
+        This count includes files the server received even if they later failed.
+      </Typography>
+    </>
   )
+}
+
+/** A member's frozen preparation duration, or `null` when the server omitted it. */
+function memberPreparedDuration(member: BatchViewSuccess['members'][number]): string | null {
+  if (member.preparingStartedAt === null || member.preparedAt === null) return null
+  const started = Date.parse(member.preparingStartedAt)
+  const prepared = Date.parse(member.preparedAt)
+  if (!Number.isFinite(started) || !Number.isFinite(prepared) || prepared < started) return null
+  return formatDuration(prepared - started)
 }
 
 function MemberStatusList({ view }: { view: BatchViewSuccess }) {
   return (
     <List aria-label="Batch members" dense>
-      {view.members.map((member) => (
-        <ListItem key={member.memberId} sx={{ px: 0 }}>
-          <ListItemText
-            primary={`${member.ordinal + 1}. ${member.filename}`}
-            secondary={member.transferred ? `${member.status} (held by the server)` : member.status}
-          />
-          {member.failure !== null && (
-            <Typography variant="body2" color="error">
-              {member.failure.detail}
-            </Typography>
-          )}
-        </ListItem>
-      ))}
+      {view.members.map((member) => {
+        const duration = memberPreparedDuration(member)
+        const state = member.transferred ? `${member.status} (held by the server)` : member.status
+        return (
+          <ListItem key={member.memberId} sx={{ px: 0 }}>
+            <ListItemText
+              primary={`${member.ordinal + 1}. ${member.filename}`}
+              secondary={duration === null ? state : `${state} · prepared in ${duration}`}
+            />
+            {member.failure !== null && (
+              <Typography variant="body2" color="error">
+                {member.failure.detail}
+              </Typography>
+            )}
+          </ListItem>
+        )
+      })}
     </List>
   )
 }
@@ -268,15 +298,79 @@ function CompletedResult({ view }: { view: BatchViewSuccess }) {
   )
 }
 
-/** What a present but non-terminal server view says about the phase. */
-function ActivePhase({ view }: { view: BatchViewSuccess }) {
+/** One completed stage with its frozen measured duration. */
+function CompletedStage({ span }: { span: BatchStageDuration }) {
+  const duration = span.durationMs === null ? 'duration unavailable' : formatDuration(span.durationMs)
+  return (
+    <ListItem sx={{ px: 0, py: 0 }}>
+      <ListItemText primary={span.label} secondary={`completed in ${duration}`} />
+    </ListItem>
+  )
+}
+
+/**
+ * The measured stage timeline: what the server is doing now, how long it has
+ * run, and the frozen durations of the stages it already completed.
+ *
+ * Only rendered when the server published a stage. The elapsed values come from
+ * `resolveStagePresentation` (server instants plus the local tick), so nothing
+ * here is a percentage, an estimate or a remaining time.
+ */
+function StageTimeline({ presentation }: { presentation: BatchStagePresentation }) {
+  if (!presentation.hasStage) return null
+  return (
+    <Box component="section" aria-label="Server stage timing">
+      {presentation.currentElapsedMs !== null && (
+        <Typography variant="body2" component="p">
+          {`Current stage elapsed ${formatDuration(presentation.currentElapsedMs)}`}
+        </Typography>
+      )}
+      {presentation.overallElapsedMs !== null && (
+        <Typography variant="body2" color="textSecondary" component="p">
+          {`Total elapsed ${formatDuration(presentation.overallElapsedMs)}`}
+        </Typography>
+      )}
+      {presentation.completed.length > 0 && (
+        <List aria-label="Completed stages" dense>
+          {presentation.completed.map((span) => (
+            <CompletedStage key={`${span.stage}:${span.startedAt}`} span={span} />
+          ))}
+        </List>
+      )}
+    </Box>
+  )
+}
+
+/**
+ * What a present but non-terminal server view says about the phase.
+ *
+ * When the server published a stage, the chip names that stage, so publication
+ * and overlap-detection work is shown as finalization instead of being misreported
+ * as preparation. Without a stage the pre-existing phase label is the 178
+ * fallback, unchanged.
+ */
+function ActivePhase({
+  view,
+  presentation,
+}: {
+  view: BatchViewSuccess
+  presentation: BatchStagePresentation
+}) {
   if (view.terminal) return null
+  const label = presentation.hasStage
+    ? presentation.label
+    : (PHASE_LABELS[view.status] ?? view.status)
   return (
     <Box>
-      <Chip size="small" label={PHASE_LABELS[view.status] ?? view.status} />
-      {view.status === IngestionBatchStatus.PREPARING && (
+      <Chip size="small" label={label} />
+      {!presentation.hasStage && view.status === IngestionBatchStatus.PREPARING && (
         <Typography variant="body2" component="p">
           Waiting for the server to finish preparing.
+        </Typography>
+      )}
+      {view.attempts !== null && view.attempts > 1 && (
+        <Typography variant="caption" color="textSecondary" component="p">
+          {`Attempt ${String(view.attempts)}`}
         </Typography>
       )}
     </Box>
@@ -408,7 +502,26 @@ function Paused({ snapshot }: { snapshot: ManagedBatchSnapshot }) {
   return <Alert severity="info">{label}</Alert>
 }
 
-export function BatchProgress({ controller, readWriteIntent }: BatchProgressProps) {
+/**
+ * The current reading of the injected clock, refreshed locally once per second
+ * while a measured stage is running.
+ *
+ * The timer only re-renders this region: it reads no server, dispatches no
+ * request and starts no observation. When no stage is being measured the
+ * interval is not created at all.
+ */
+function useElapsedNow(active: boolean, now: () => number): number {
+  const [value, setValue] = useState(() => now())
+  useEffect(() => {
+    setValue(now())
+    if (!active) return undefined
+    const timer = window.setInterval(() => setValue(now()), 1_000)
+    return () => { window.clearInterval(timer) }
+  }, [active, now])
+  return value
+}
+
+export function BatchProgress({ controller, readWriteIntent, now = Date.now }: BatchProgressProps) {
   const subscribe = useCallback(
     (listener: () => void) => controller.subscribe(listener),
     [controller],
@@ -418,10 +531,15 @@ export function BatchProgress({ controller, readWriteIntent }: BatchProgressProp
 
   const view = snapshot.view !== null && snapshot.view.ok === true ? snapshot.view : null
   const intent = snapshot.uncertain && readWriteIntent !== undefined ? readWriteIntent() : null
-
-  const transferPercent = view === null || view.transfer.mode === 'unestablished'
+  // Only a genuine local byte ledger is a transfer measurement; the server's own
+  // recorded ratio is never presented under a `Transfer` bar or label.
+  const transferPercent = view === null || view.transfer.mode !== 'local'
     ? null
     : view.transfer.percent
+  // The elapsed ticker runs only while the server published a measured stage.
+  const stageActive = view !== null && view.stage !== null && !view.terminal
+  const currentNow = useElapsedNow(stageActive, now)
+  const stagePresentation = view === null ? null : resolveStagePresentation(view, currentNow)
   // Only the terminal outcomes that genuinely have no authoritative progress
   // (a cancelled batch, or an expired batch that never published) suppress the
   // server bar. A failed, completed or published-then-expired batch keeps the
@@ -511,7 +629,10 @@ export function BatchProgress({ controller, readWriteIntent }: BatchProgressProp
                   />
                 )}
               <TransferredMilestone view={view} />
-              <ActivePhase view={view} />
+              {stagePresentation !== null && (
+                <ActivePhase view={view} presentation={stagePresentation} />
+              )}
+              {stagePresentation !== null && <StageTimeline presentation={stagePresentation} />}
               <WarningTuple view={view} />
               <CompletedResult view={view} />
               <ServerFailed view={view} />

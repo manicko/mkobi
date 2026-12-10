@@ -216,10 +216,20 @@ function view(overrides: ViewOverrides): BatchViewSuccess {
     completed,
     transfer,
     server: { percent: serverPercent, uploaded: 2, prepared: 0, total: 2 },
-    // Derived from the projection's own constant, so the fixture cannot drift.
+    // Mirrors the model: only a genuine local ledger is called `Transfer`; the
+    // producer's recorded ratio is the server channel alone.
     progressLabel: unestablished
       ? UNESTABLISHED_TRANSFER_LABEL
-      : `Transfer ${String(transferPercent)}% \u00b7 server ${String(serverPercent)}%`,
+      : rest.transfer?.mode === 'local'
+        ? `Transfer ${String(transferPercent)}% \u00b7 server ${String(serverPercent)}%`
+        : `server ${String(serverPercent)}%`,
+    stage: null,
+    stageStartedAt: null,
+    stages: [],
+    createdAt: null,
+    finishedAt: null,
+    attempts: null,
+    serverTime: '2026-11-07T00:00:00.000Z',
     // The counts never contradict the members a case supplies: `total` is the
     // member count and `uploaded` equals it unless the case states the
     // producer's own uploaded count itself (a partial transfer, or a failed
@@ -254,6 +264,8 @@ function memberView(ordinal: number, filename: string): BatchViewSuccess['member
     counts: null,
     failure: null,
     blankNumericCells: null,
+    preparingStartedAt: null,
+    preparedAt: null,
     file: null,
   }
 }
@@ -261,8 +273,9 @@ function memberView(ordinal: number, filename: string): BatchViewSuccess['member
 function renderProgress(
   controller: ManagedBatchController,
   readWriteIntent?: () => BatchWriteIntentResolution,
+  now?: () => number,
 ) {
-  return render(<BatchProgress controller={controller} readWriteIntent={readWriteIntent} />)
+  return render(<BatchProgress controller={controller} readWriteIntent={readWriteIntent} now={now} />)
 }
 
 afterEach(() => {
@@ -401,10 +414,67 @@ describe('finalization after every member is prepared', { timeout: SUITE_TIMEOUT
     expect(within(region).queryByText(/server 99%/)).toBeNull()
     const finalization = within(region).getByLabelText('Server finalization progress')
     expect(finalization).not.toHaveAttribute('aria-valuenow')
-    // The transfer channel keeps its own measured percentage.
-    expect(within(region).getByRole('progressbar', { name: /transfer progress/i }))
-      .toHaveAttribute('aria-valuenow', '99')
+    // No local byte ledger exists here, so there is no transfer measurement to
+    // render: the recorded server ratio is never relabelled as transfer progress.
+    expect(within(region).queryByRole('progressbar', { name: /transfer progress/i })).toBeNull()
+    expect(within(region).queryByText(/Transfer \d+%/)).toBeNull()
     expect(within(region).queryByText(/batch completed/i)).toBeNull()
+  })
+})
+
+// ---------------------------------------------------------------------------
+// Server stage presentation
+// ---------------------------------------------------------------------------
+
+describe('server stage presentation', { timeout: SUITE_TIMEOUT_MS }, () => {
+  it('renders the named stage, measured elapsed and frozen completed durations', () => {
+    const observedClock = Date.UTC(2026, 0, 1)
+    // Thirty seconds after the observation: the elapsed tick is local only.
+    const now = observedClock + 30_000
+    const { controller } = createControllerDouble(snapshot({
+      phase: 'observing',
+      view: view({
+        status: IngestionBatchStatus.PREPARING,
+        at: '2026-01-01T00:00:00.000Z',
+        serverTime: '2026-01-01T00:00:25.000Z',
+        stage: 'finalizing',
+        stageStartedAt: '2026-01-01T00:00:20.000Z',
+        stages: [
+          { stage: 'admitting', started_at: '2026-01-01T00:00:00.000Z', ended_at: '2026-01-01T00:00:05.000Z' },
+          { stage: 'finalizing', started_at: '2026-01-01T00:00:20.000Z', ended_at: null },
+        ],
+        createdAt: '2026-01-01T00:00:00.000Z',
+        attempts: 2,
+        counts: { total: 1, uploaded: 1, prepared: 1, completed: 0, failed: 0 },
+        members: [memberView(0, 'a.csv')],
+      }),
+    }))
+    renderProgress(controller, undefined, () => now)
+
+    const region = screen.getByRole('region', { name: /batch progress/i })
+    // The chip names the true stage: publication work is no longer "preparing".
+    expect(within(region).getByText('Server: finalizing publication')).toBeInTheDocument()
+    expect(within(region).queryByText('Server: preparing')).toBeNull()
+    // 25 s observed + 30 s local tick - 20 s stage start = 35 s.
+    const timing = within(region).getByRole('region', { name: /server stage timing/i })
+    expect(within(timing).getByText('Current stage elapsed 35s')).toBeInTheDocument()
+    expect(within(timing).getByText('Total elapsed 55s')).toBeInTheDocument()
+    expect(within(timing).getByText('completed in 5s')).toBeInTheDocument()
+    expect(within(region).getByText('Attempt 2')).toBeInTheDocument()
+    // The all-prepared finalization still withholds a server percentage.
+    expect(within(region).getByLabelText('Server finalization progress')).toBeInTheDocument()
+  })
+
+  it('keeps the pre-existing phase chip when the server published no stage', () => {
+    const { controller } = createControllerDouble(snapshot({
+      view: view({ status: IngestionBatchStatus.PREPARING }),
+    }))
+    renderProgress(controller)
+
+    const region = screen.getByRole('region', { name: /batch progress/i })
+    expect(within(region).getByText('Server: preparing')).toBeInTheDocument()
+    expect(within(region).getByText(/waiting for the server to finish preparing/i)).toBeInTheDocument()
+    expect(within(region).queryByRole('region', { name: /server stage timing/i })).toBeNull()
   })
 })
 
@@ -627,13 +697,16 @@ describe('distinguishable recovery states', { timeout: SUITE_TIMEOUT_MS }, () =>
     expect(within(counts).getByText(/eligible rows/i).parentElement).toHaveTextContent('100')
     expect(within(region).getByText(/publication revision 7/i)).toBeInTheDocument()
     expect(within(region).getByLabelText(/server progress/i)).toHaveAttribute('aria-valuenow', '100')
-    expect(within(region).getByLabelText(/transfer progress/i)).toHaveAttribute('aria-valuenow', '100')
+    // No local ledger is supplied, so the recorded ratio stays on the server
+    // channel alone and no transfer bar or label is invented for it.
+    expect(within(region).queryByLabelText(/transfer progress/i)).toBeNull()
+    expect(within(region).queryByText(/Transfer \d+%/)).toBeNull()
     // The batch never completed on its own terms: it is not claimed as completed.
     expect(within(region).queryByText(/batch completed/i)).toBeNull()
     expect(within(region).queryByText(/server progress unavailable/i)).toBeNull()
   })
 
-  it('shows the recorded transfer percentage of an expired-then-published batch below 100', async () => {
+  it('keeps the local transfer completion distinct from the recorded server percentage', async () => {
     const { createManagedBatchController } = await import('../model/useManagedBatchController')
     const memory = new Map<string, string>()
     // The backend expires a row that already committed a publication without
@@ -695,10 +768,11 @@ describe('distinguishable recovery states', { timeout: SUITE_TIMEOUT_MS }, () =>
       render(<BatchProgress controller={created} />)
 
       const region = screen.getByRole('region', { name: /batch progress/i })
-      // Both channels report the recorded value: no invented 0% line beside a 75% bar.
-      expect(published.transfer).toMatchObject({ mode: 'authoritative', percent: 75 })
-      expect(within(region).getByText('Transfer 75% \u00b7 server 75%')).toBeInTheDocument()
-      expect(within(region).getByLabelText(/transfer progress/i)).toHaveAttribute('aria-valuenow', '75')
+      // The lane's own byte ledger proves every member's bytes left the client;
+      // the producer's recorded 75% stays on the server channel, not relabelled.
+      expect(published.transfer).toMatchObject({ mode: 'local', percent: 100, complete: false })
+      expect(within(region).getByText('Transfer 100% \u00b7 server 75%')).toBeInTheDocument()
+      expect(within(region).getByLabelText(/transfer progress/i)).toHaveAttribute('aria-valuenow', '100')
       expect(within(region).getByLabelText(/server progress/i)).toHaveAttribute('aria-valuenow', '75')
       // The terminal expired outcome and the committed publication are preserved.
       expect(within(region).getByRole('alert'))
@@ -1373,7 +1447,8 @@ describe('blank numeric cell notice', { timeout: SUITE_TIMEOUT_MS }, () => {
     renderProgress(controller)
 
     const region = screen.getByRole('region', { name: /batch progress/i })
-    expect(within(region).getByText('Transfer 50% \u00b7 server 50%')).toBeInTheDocument()
+    // No local ledger is present, so the recorded ratio is the server channel.
+    expect(within(region).getByText('server 50%')).toBeInTheDocument()
     expect(within(region).getByRole('progressbar', { name: /server progress/i }))
       .toHaveAttribute('aria-valuenow', '50')
     expect(within(region).getByText('Server: preparing')).toBeInTheDocument()
@@ -1459,12 +1534,11 @@ describe('blank numeric cell notice', { timeout: SUITE_TIMEOUT_MS }, () => {
         const rendered = render(<BatchProgress controller={created} />)
         const region = screen.getByRole('region', { name: /batch progress/i })
         const line = resolveFinalizationPresentation(published).progressLine
-        // The diagnosed lane is all-prepared (both here at the recorded 50%
-        // transfer), so its line must be transfer-only; the legacy lane keeps both
-        // measured channels. These expected shapes are stated independently of the
-        // projection's own output, so a regression that re-adds a server percentage
-        // for an all-prepared batch (or drops it from a partly prepared one) fails.
-        expect(line).toMatch(lane.diagnosed ? /^Transfer 50%$/ : /^Transfer 50% · server 50%$/)
+        // The real lane's byte ledger reports the single member's bytes complete,
+        // so the transfer channel reads 100% independently of the recorded server
+        // ratio. The diagnosed lane is all-prepared, so its line is transfer-only;
+        // the legacy lane keeps both measured channels.
+        expect(line).toMatch(lane.diagnosed ? /^Transfer 100%$/ : /^Transfer 100% · server 50%$/)
         if (lane.diagnosed) expect(line).not.toMatch(/server/)
         expect(within(region).getByText(line)).toBeInTheDocument()
         expect(within(region).getByText(/1 of 1 files transferred to the server/i)).toBeInTheDocument()

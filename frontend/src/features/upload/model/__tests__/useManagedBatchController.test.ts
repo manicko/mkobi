@@ -646,4 +646,52 @@ describe('start', () => {
     expect(lane.getSnapshot().batchId).toBe(BATCH_ID)
     lane.dispose()
   })
+
+  it('projects the lane byte ledger into the transfer channel instead of relabelling the server ratio', async () => {
+    const base = createApiPort()
+    // A producer whose recorded ratio (49%) is well below the bytes this lane
+    // actually sent (both members reported 100% locally).
+    const port: ManagedBatchApiPort = {
+      ...base.api,
+      create: (_dashboardId, members) => Promise.resolve(status({
+        members: members.map((entry, ordinal) => member({
+          id: `m-${ordinal}`,
+          ordinal,
+          filename: entry.filename,
+          extension: entry.extension,
+        })),
+      })),
+      uploadMember: (_dashboardId, batchId, memberId, _file, options) => {
+        options.onUploadProgress?.(100)
+        return Promise.resolve(status({
+          id: batchId,
+          status: IngestionBatchStatus.PREPARING,
+          members: [member({ id: memberId, ordinal: 0, status: IngestionMemberStatus.UPLOADED })],
+          uploaded_members: 1,
+          progress: 25,
+        }))
+      },
+      finalize: (_dashboardId, batchId) => Promise.resolve(status({
+        id: batchId,
+        status: IngestionBatchStatus.QUEUED,
+        uploaded_members: 2,
+        prepared_members: 0,
+        progress: 49,
+      })),
+    }
+    const api = { ...base, api: port }
+    const lane = mustOwn(createLane({ api }).controller)
+    lane.setFiles([csv('a.csv'), csv('b.csv')])
+
+    await lane.start(REVISION())
+
+    const view = lane.getSnapshot().view
+    if (view?.ok !== true) throw new Error('expected a published view')
+    // The transfer channel is the client's own byte ledger; the producer's
+    // recorded 49% remains the server channel.
+    expect(view.transfer).toMatchObject({ mode: 'local', percent: 100, complete: false })
+    expect(view.server.percent).toBe(49)
+    expect(view.progressLabel).toBe('Transfer 100% \u00b7 server 49%')
+    lane.dispose()
+  })
 })

@@ -1429,6 +1429,21 @@ export function createManagedBatchController(
     state.inFlight = null
   }
 
+  /**
+   * The lane's own per-member byte ledger, aggregated for the transfer channel.
+   *
+   * This is the only transfer evidence this client owns: each member's last
+   * reported byte percentage, spread over the whole declared inventory so a
+   * member that has not started still contributes zero. It is never derived from
+   * the producer's `progress`; when the ledger is empty (after a reload) the
+   * caller passes nothing and the view keeps the server channel alone.
+   */
+  function transferEvidence(): { percent: number } | undefined {
+    if (state.transfer.length === 0) return undefined
+    const total = state.transfer.reduce((sum, entry) => sum + (entry.percent ?? 0), 0)
+    return { percent: total / state.transfer.length }
+  }
+
   function publishResponse(operationId: number, batch: BatchStatus): ManagedBatchFailure | null {
     if (!isOperationCurrent(operationId)) return null
     if (batch.dashboard_id !== identity.dashboardId) {
@@ -1454,7 +1469,13 @@ export function createManagedBatchController(
     state.overlap = overlap
     // The view's Load affordance is fenced by the same evidence: only a report
     // the server says requires confirmation enables a Load.
-    const view = resolveBatchView({ dashboardId: identity.dashboardId, batch, now: clock, overlap })
+    const view = resolveBatchView({
+      dashboardId: identity.dashboardId,
+      batch,
+      now: clock,
+      overlap,
+      transfer: transferEvidence(),
+    })
     // The producer's deadline is read from this same accepted answer, once.
     anchorAdmissionDeadline(batch)
     state.batchId = batch.id

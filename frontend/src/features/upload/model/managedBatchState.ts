@@ -32,6 +32,8 @@ import type {
   BatchInput,
   BatchMemberStatus,
   BatchPublicationResult,
+  BatchStage,
+  BatchStageSpan,
   BatchStatus,
   BlankNumericCellDiagnostics,
 } from '../../../shared/types/ingestionBatch.types'
@@ -640,14 +642,15 @@ export const UNESTABLISHED_TRANSFER_LABEL = 'No transfer percentage is establish
 /**
  * The transfer channel, kept separate from server progress.
  *
- * `local` is a per-member byte percentage observed by the upload client and is
- * returned first whenever the caller holds byte evidence. It is never a batch
- * percentage and never implies completion. `authoritative` is the producer's own
- * `progress` used when no local byte count exists (for example after a reload),
- * so no percentage is ever invented here. `unestablished` is only the
- * no-evidence terminal case: a cancelled batch, or an expired batch that never
- * committed a publication. Reporting 0% for it would contradict the members the
- * producer actually holds.
+ * `local` is the lane's own per-member byte ledger aggregated for display. It is
+ * returned first whenever the caller holds byte evidence and is never a batch
+ * percentage nor an implication of completion. `authoritative` is the
+ * producer's own recorded `progress`, used only when this client holds no byte
+ * ledger (for example after a reload); it is the SERVER channel and is never
+ * labelled as a transfer measurement. `unestablished` is the no-evidence
+ * terminal case: a cancelled batch, or an expired batch that never committed a
+ * publication. Reporting 0% for it would contradict the members the producer
+ * actually holds.
  */
 export type BatchTransfer =
   | { mode: 'local'; percent: number; complete: boolean }
@@ -688,6 +691,10 @@ export interface BatchMemberView {
    * `null` when the response carries none. Never a failure.
    */
   blankNumericCells: BlankNumericCellDiagnostics | null
+  /** When the producer started preparing this member, on the DB clock. */
+  preparingStartedAt: string | null
+  /** When the producer finished preparing this member, on the DB clock. */
+  preparedAt: string | null
   /** The local file for this slot, when the caller still holds it. */
   file: File | null
 }
@@ -939,10 +946,28 @@ export interface BatchViewSuccess {
   transfer: BatchTransfer
   server: BatchServerProgress
   /**
-   * A single truthful progress line: the local transfer percentage and the
+   * A single truthful progress line: a genuine local transfer percentage and the
    * authoritative server percentage are never merged into one number.
    */
   progressLabel: string
+  /** What the server is doing now, or `null` when it published no stage. */
+  stage: BatchStage | null
+  /** The instant the current stage began, on the producer's DB clock. */
+  stageStartedAt: string | null
+  /** The current attempt's observed stage boundaries, ordered by start. */
+  stages: readonly BatchStageSpan[]
+  /** When the batch row was created, on the producer's DB clock. */
+  createdAt: string | null
+  /** When the batch reached a terminal state, on the producer's DB clock. */
+  finishedAt: string | null
+  /** How many executions preceded the current attempt, when reported. */
+  attempts: number | null
+  /**
+   * The producer's observation instant for this view, ISO-8601. `at` is the
+   * injected clock read for the same observation; together they anchor a
+   * locally ticking elapsed time without a second network read.
+   */
+  serverTime: string
   counts: { total: number; uploaded: number; prepared: number; completed: number; failed: number }
   members: readonly BatchMemberView[]
   result: BatchResultView | null
@@ -1042,12 +1067,15 @@ function transferFor(batch: BatchStatus, local: { percent: number } | undefined)
 /**
  * A single progress line that keeps the two channels visibly distinct.
  *
- * An unestablished transfer has no percentage of its own, so the line says
- * exactly that instead of inventing 0% or contradicting the server channel.
+ * Only a genuine local byte ledger is called `Transfer`. When this client holds
+ * no ledger the producer's recorded ratio is the server channel alone, so the
+ * line never relabels server progress as a transfer measurement. An
+ * unestablished transfer has no percentage of its own and says exactly that.
  */
 function progressLabel(transfer: BatchTransfer, server: BatchServerProgress): string {
   if (transfer.mode === 'unestablished') return UNESTABLISHED_TRANSFER_LABEL
-  return `Transfer ${transfer.percent}% \u00b7 server ${server.percent}%`
+  if (transfer.mode === 'local') return `Transfer ${transfer.percent}% \u00b7 server ${server.percent}%`
+  return `server ${server.percent}%`
 }
 
 /**
@@ -1097,16 +1125,169 @@ export function resolveFinalizationPresentation(view: BatchViewSuccess): BatchFi
       progressLine: view.progressLabel,
     })
   }
-  // Finalization has no measured server percentage; an unestablished transfer
-  // keeps the projection's own wording instead of inventing a number.
-  const transferLine = view.transfer.mode === 'unestablished'
-    ? UNESTABLISHED_TRANSFER_LABEL
-    : `Transfer ${view.transfer.percent}%`
+  // Finalization has no measured server percentage. Only a genuine local byte
+  // ledger survives as the transfer line; without one the projection states that
+  // no transfer percentage is established instead of relabelling the server's
+  // recorded ratio as a transfer measurement.
+  const transferLine = view.transfer.mode === 'local'
+    ? `Transfer ${view.transfer.percent}%`
+    : UNESTABLISHED_TRANSFER_LABEL
   return Object.freeze({
     finalizing: true as const,
     notice: FINALIZATION_NOTICE,
     serverPercent: null,
     progressLine: transferLine,
+  })
+}
+
+// ---------------------------------------------------------------------------
+// Stage presentation
+// ---------------------------------------------------------------------------
+
+/** The human wording of one server stage, never a state machine. */
+const STAGE_LABELS: Readonly<Record<BatchStage, string>> = Object.freeze({
+  admitting: 'admitting the batch',
+  queued: 'queued',
+  preparing: 'preparing files',
+  finalizing: 'finalizing publication',
+  awaiting_confirmation: 'awaiting your confirmation',
+  cleanup: 'cleaning up',
+})
+
+/** One measured stage duration: completed spans are frozen, the current ticks. */
+export interface BatchStageDuration {
+  readonly stage: BatchStage
+  /** The stage's own human wording, without the `Server:` prefix. */
+  readonly label: string
+  readonly startedAt: string
+  readonly endedAt: string | null
+  /** The frozen measured duration; `null` when the instants cannot be parsed. */
+  readonly durationMs: number | null
+  /** Always true: this list carries only spans the server already closed. */
+  readonly complete: boolean
+}
+
+/**
+ * The truthful stage presentation of one published view.
+ *
+ * `hasStage` is the 178 fence: when the server published no stage (a legacy row,
+ * a terminal batch or a stalled lease) every new field is empty and the caller
+ * keeps its pre-existing phase and indeterminate-finalization presentation. When
+ * a stage is present, every duration is a measured quantity: server instants for
+ * the span, plus the local tick since this view's observation anchor. Nothing
+ * here is estimated or extrapolated.
+ */
+export interface BatchStagePresentation {
+  readonly hasStage: boolean
+  /** The chip wording for the current stage, or `null` on the fallback path. */
+  readonly label: string | null
+  /** The current stage's locally ticking measured elapsed, or `null`. */
+  readonly currentElapsedMs: number | null
+  /** Completed stages of this attempt with frozen durations, in server order. */
+  readonly completed: readonly BatchStageDuration[]
+  /** Total measured elapsed since the batch was created, or `null`. */
+  readonly overallElapsedMs: number | null
+}
+
+/**
+ * A measured duration in a short, operator-readable form.
+ *
+ * This is formatting, not measurement: the value is the millisecond quantity the
+ * caller measured, rounded down to the nearest displayed second.
+ */
+export function formatDuration(ms: number): string {
+  if (!Number.isFinite(ms) || ms <= 0) return '0s'
+  const totalSeconds = Math.floor(ms / 1000)
+  const seconds = totalSeconds % 60
+  const minutes = Math.floor(totalSeconds / 60) % 60
+  const hours = Math.floor(totalSeconds / 3600)
+  if (hours > 0) return `${String(hours)}h ${String(minutes).padStart(2, '0')}m`
+  if (minutes > 0) return `${String(minutes)}m ${String(seconds).padStart(2, '0')}s`
+  return `${String(seconds)}s`
+}
+
+function instantMs(value: string | null | undefined): number | null {
+  if (typeof value !== 'string') return null
+  const parsed = Date.parse(value)
+  return Number.isFinite(parsed) ? parsed : null
+}
+
+/**
+ * The server-clock instant this view estimates for the injected clock's `now`.
+ *
+ * The anchor is the pair this view already carries: the producer's
+ * `server_time` and the injected clock read `at` taken for the same observation.
+ * Subtracting the two clocks on the producer's own basis and adding only the
+ * local tick since the observation is exactly the `admission_deadline` pattern:
+ * no host skew, no rebasing on a later read, no extra network work.
+ */
+function measuredServerNow(view: BatchViewSuccess, now: number): number | null {
+  const serverMs = instantMs(view.serverTime)
+  const anchorMs = instantMs(view.at)
+  if (serverMs === null || anchorMs === null || !Number.isFinite(now)) return null
+  return serverMs + Math.max(0, now - anchorMs)
+}
+
+function completedStageSpan(span: BatchStageSpan & { ended_at: string }): BatchStageDuration {
+  const startedMs = instantMs(span.started_at)
+  const endedMs = instantMs(span.ended_at)
+  const durationMs = startedMs !== null && endedMs !== null && endedMs >= startedMs
+    ? endedMs - startedMs
+    : null
+  return Object.freeze({
+    stage: span.stage,
+    label: STAGE_LABELS[span.stage],
+    startedAt: span.started_at,
+    endedAt: span.ended_at,
+    durationMs,
+    complete: true,
+  })
+}
+
+const NO_STAGE_PRESENTATION: BatchStagePresentation = Object.freeze({
+  hasStage: false,
+  label: null,
+  currentElapsedMs: null,
+  completed: Object.freeze([]),
+  overallElapsedMs: null,
+})
+
+/**
+ * Present one view's server stages with locally ticking measured durations.
+ *
+ * PURE. It reads only the view and the caller's injected clock, never the
+ * network, a timer or a host clock. `now` is the current reading of the same
+ * injected clock that produced `view.at`; the elapsed values are the server's
+ * own span instants plus the local tick since this observation. When the server
+ * published no `stage`, the result is the empty 178 fallback and the caller
+ * keeps its existing presentation unchanged.
+ */
+export function resolveStagePresentation(
+  view: BatchViewSuccess,
+  now: number,
+): BatchStagePresentation {
+  if (view.stage === null) return NO_STAGE_PRESENTATION
+  const tick = measuredServerNow(view, now)
+  const openSpan = view.stages.find((span) => span.ended_at == null && span.stage === view.stage)
+  const currentStartedMs = instantMs(view.stageStartedAt ?? openSpan?.started_at ?? null)
+  const currentElapsedMs = currentStartedMs !== null && tick !== null && tick >= currentStartedMs
+    ? tick - currentStartedMs
+    : null
+  const completed = view.stages
+    .filter((span): span is BatchStageSpan & { ended_at: string } => span.ended_at != null)
+    .map((span) => completedStageSpan(span))
+  const overallStartMs = instantMs(view.createdAt ?? view.stages[0]?.started_at ?? null)
+  const finishedMs = instantMs(view.finishedAt)
+  const overallEndMs = finishedMs ?? tick
+  const overallElapsedMs = overallStartMs !== null && overallEndMs !== null && overallEndMs >= overallStartMs
+    ? overallEndMs - overallStartMs
+    : null
+  return Object.freeze({
+    hasStage: true,
+    label: `Server: ${STAGE_LABELS[view.stage]}`,
+    currentElapsedMs,
+    completed: Object.freeze(completed),
+    overallElapsedMs,
   })
 }
 
@@ -1126,6 +1307,8 @@ function memberView(
     counts: entry.counts,
     failure: entry.error,
     blankNumericCells: entry.blank_numeric_cells ?? null,
+    preparingStartedAt: entry.preparing_started_at ?? null,
+    preparedAt: entry.prepared_at ?? null,
     file,
   })
 }
@@ -1247,6 +1430,13 @@ export function resolveBatchView(input: BatchViewInput): BatchViewResult {
     transfer,
     server,
     progressLabel: progressLabel(transfer, server),
+    stage: batch.stage ?? null,
+    stageStartedAt: batch.stage_started_at ?? null,
+    stages: Object.freeze([...(batch.stages ?? [])]),
+    createdAt: batch.created_at ?? null,
+    finishedAt: batch.finished_at ?? null,
+    attempts: batch.attempts ?? null,
+    serverTime: batch.server_time,
     counts,
     members: batch.members.map((entry) =>
       memberView(entry, input.fileForMemberId?.(entry.id) ?? null)),

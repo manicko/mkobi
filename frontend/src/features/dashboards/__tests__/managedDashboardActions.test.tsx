@@ -264,6 +264,8 @@ function completedView(): BatchViewSuccess {
     delivery: { state: 'observed' }, failure: { code: null, detail: null }, failureSource: null,
     notices: [{ kind: 'overlap_notice', severity: 'info', message: 'The incoming dates overlap published data.' }],
     history: [], at: '2026-01-01T00:00:00Z',
+    stage: null, stageStartedAt: null, stages: [], createdAt: '2026-01-01T00:00:00Z',
+    finishedAt: '2026-01-01T00:01:00Z', attempts: 1, serverTime: '2026-01-01T00:01:00Z',
   }
 }
 

@@ -31,6 +31,17 @@ import type { components } from '../api/generated/api'
  */
 type GeneratedBatchStatus = components['schemas']['BatchStatus']
 
+/**
+ * What the managed server is doing now (task 350).
+ *
+ * Observational only: ``status`` stays the authoritative state machine. A stage
+ * expresses the one state the committed status cannot publish — member
+ * preparation is finished and the atomic finalization is running.
+ */
+export type BatchStage = components['schemas']['BatchStage']
+/** One observed stage boundary of the current attempt, on the database clock. */
+export type BatchStageSpan = components['schemas']['BatchStageSpan']
+
 /** The typed APPEND overlap report the producer persists (task 329). */
 export type OverlapReport = components['schemas']['OverlapReport']
 /** One segment graph's contribution to the overlap report. */
@@ -147,6 +158,16 @@ export interface BatchMemberStatus {
    * absent when none were published. Never a failure reason.
    */
   blank_numeric_cells?: BlankNumericCellDiagnostics | null
+  /**
+   * The instant this member entered preparation, on the producer's database
+   * clock. Absent for a legacy row or a member that never reached preparation.
+   */
+  preparing_started_at?: string | null
+  /**
+   * The instant this member finished preparation, on the producer's database
+   * clock. Present only for ``PREPARED``/``COMPLETED`` members.
+   */
+  prepared_at?: string | null
 }
 
 /** The complete batch status returned by every batch operation. */
@@ -205,6 +226,25 @@ export interface BatchStatus {
    * host skew.
    */
   server_time: GeneratedBatchStatus['server_time']
+  /**
+   * The instant the batch row was created, on the producer's database clock.
+   * Absent on a legacy row.
+   */
+  created_at?: GeneratedBatchStatus['created_at']
+  /** The instant the batch reached a terminal state, on the database clock. */
+  finished_at?: GeneratedBatchStatus['finished_at']
+  /**
+   * What the server is doing now. Absent or ``null`` on a legacy row, a
+   * terminal batch or a stalled lease; the presentation then falls back to the
+   * 178 indeterminate rendering.
+   */
+  stage?: GeneratedBatchStatus['stage']
+  /** The instant the current stage began; present exactly when ``stage`` is. */
+  stage_started_at?: GeneratedBatchStatus['stage_started_at']
+  /** The current attempt's observed stage boundaries, ordered by start. */
+  stages?: BatchStageSpan[]
+  /** How many executions preceded the current attempt; ``null`` when unknown. */
+  attempts?: GeneratedBatchStatus['attempts']
 }
 
 /** Data state after ``DELETE /dashboards/{dashboard_id}/data``. */
