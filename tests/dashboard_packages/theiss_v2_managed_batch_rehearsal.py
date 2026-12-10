@@ -23,7 +23,7 @@ producing. ``_deliver`` never raises on a broker failure; it answers
 poll deadline rather than a silent success.
 *The fence is real.* Cancel must leave the published generation intact -- the same
 ``published_revision`` and the same rows per chart -- and Load must consume
-exactly the ``(generation, warning_revision)`` tuple it observed, never a
+exactly the ``(generation, warning_revision, report_digest)`` tuple it observed, never a
 hardcoded one.
 
 The disposable project, its commands and the B06 handoff live in
@@ -280,11 +280,22 @@ class BatchApi:
         batch_id: str,
         generation: int,
         warning_revision: int,
+        report_digest: str,
     ) -> dict[str, Any]:
-        """Accept exactly one observed warning tuple; answers 202."""
+        """Accept one observed warning tuple; answers 202.
+
+        The tuple the server compare-and-sets is
+        ``(generation, warning_revision, report_digest)``: the digest is the
+        overlap report the caller actually observed, so a stale or missing digest
+        is refused rather than silently accepted.
+        """
         response = await self.client.post(
             LOAD_PATH.format(dashboard_id=dashboard_id, batch_id=batch_id),
-            json={"generation": generation, "warning_revision": warning_revision},
+            json={
+                "generation": generation,
+                "warning_revision": warning_revision,
+                "report_digest": report_digest,
+            },
             headers=self._bearer(token),
         )
         return self._require(response, 202, "load")
@@ -1042,12 +1053,17 @@ async def rehearse(
     )
     if second_id == batch_id:
         raise RehearsalRefused("the load movement must submit its own overlap batch")
+    second_overlap = second_warned.get("overlap") or {}
+    second_digest = second_overlap.get("digest")
+    if not second_digest:
+        raise RehearsalRefused("the confirmation status carries no overlap digest")
     loaded_answer = await api.load(
         token,
         dashboard_id,
         second_id,
         int(second_warned["generation"]),
         int(second_warned["warning_revision"]),
+        str(second_digest),
     )
     if int(loaded_answer["generation"]) != int(second_warned["generation"]) + 1:
         raise RehearsalRefused(

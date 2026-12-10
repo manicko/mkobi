@@ -388,7 +388,7 @@ def public_commands(origin: str, dashboard_id: Any) -> dict[str, str]:
             f"curl -sS -X POST {api}"
             f"{LOAD_PATH.format(dashboard_id=dashboard_id, batch_id='$BATCH')} "
             f"-H \"Authorization: Bearer $TOKEN\" -H 'Content-Type: application/json' "
-            f'-d \'{{"generation":$GENERATION,"warning_revision":$WARNING_REVISION}}\''
+            f'-d \'{{"generation":$GENERATION,"warning_revision":$WARNING_REVISION,"report_digest":"$REPORT_DIGEST"}}\''
         ),
         "cancel": (
             f"curl -sS -X POST {api}"

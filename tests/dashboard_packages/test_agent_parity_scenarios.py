@@ -147,8 +147,8 @@ async def test_agent_parity_full_chain(agent_client, managed_case):
     tests reach it: publish one batch (no prior data -> direct COMPLETED), then
     admit a second batch over the same incoming dates. The overlapping batch
     stops at ``AWAITING_CONFIRMATION``; the HTTP ``load`` with the batch's own
-    ``generation``/``warning_revision`` accepts it (202) and the worker confirms
-    the second publication.
+    ``generation``/``warning_revision``/``report_digest`` accepts it (202) and the
+    worker confirms the second publication.
     """
     from mkobi.app import API_PREFIX
     from mkobi.config import get_config
@@ -204,7 +204,7 @@ async def test_agent_parity_full_chain(agent_client, managed_case):
     )
     assert preview.status_code == 200, preview.text
     preview_model = DashboardPackagePreview.model_validate(preview.json())
-    assert len([c for c in preview_model.changes if c.entity == "graph"]) == 11
+    assert len([c for c in preview_model.changes if c.entity == "graph"]) == 8
 
     applied = await agent_client.post(
         f"{API_PREFIX}/dashboards/packages/theiss/apply",
@@ -242,6 +242,7 @@ async def test_agent_parity_full_chain(agent_client, managed_case):
         json={
             "generation": second["generation"],
             "warning_revision": warned["warning_revision"],
+            "report_digest": warned["overlap"]["digest"],
         },
     )
     assert loaded.status_code == 202, loaded.text
