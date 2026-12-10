@@ -5,7 +5,7 @@ executor: DeepSeek
 type: implementation
 status: blocked
 priority: high
-blocked_by: '349'
+blocked_by: '350'
 
 depends_on:
   - "349"
@@ -32,10 +32,6 @@ files:
     targets:
       - type: function
         name: "run_ingestion_batch"
-  - path: src/mkobi/services/ingestion_batch_service.py
-    targets:
-      - type: method
-        name: "IngestionBatchService.upload_member"
   - path: src/mkobi/workers/ingestion_batch_worker.py
     targets:
       - type: function
@@ -44,6 +40,17 @@ files:
     targets:
       - type: function
         name: "prepare_batch"
+
+  # ── Plan 94 amendment (decision D8) ───────────────────────────────────────
+  # The researched seams for `queued`, `claimed`, `member_prepared`,
+  # `confirmation_required`, `publication_committed` and every terminal writer
+  # are repository transitions, so the repository joins the surface; nothing
+  # above is removed or rewritten.
+  - path: src/mkobi/db/repositories/ingestion_batch_repo.py
+    targets:
+      - type: module
+        name: "batch stage event seams"
+
   - path: src/mkobi/core/logging_config.py
     targets:
       - type: class
@@ -62,6 +69,38 @@ acceptance_evidence:
 
 tests_to_run:
   - ".\\Makefile.ps1 test-select tests/dashboard_packages/test_batch_runtime_verification.py tests/dashboard_packages/test_batch_recovery.py"
+  # Plan 94 amendment: the publication success seam is proven in the publication
+  # suite, which the original selection did not name.
+  - ".\\Makefile.ps1 test-select tests/dashboard_packages/test_batch_publication.py"
 
 out_of_scope:
   - "Task 354 owns rotation and cumulative retention."
+
+# ── Plan 94 addendum (attributed; the requirements above are unchanged) ──────
+addendum:
+  plan: .ai/plans/94-managed-upload-stage-observability.md
+  duplicate_entry:
+    - >-
+      The `src/mkobi/services/ingestion_batch_service.py` →
+      `IngestionBatchService.upload_member` entry appeared twice in the file list;
+      the repeated copy is removed so the claimed surface reads once. The
+      requirement it carries is unchanged.
+  correlation:
+    - >-
+      One structured event per seam on the existing sink, correlated by
+      `batch_id:generation` plus `attempt` on every event and `execution_token` on
+      execution-scoped events. Do not invent a request id, header or context var:
+      the API tier has none, and the batch identity is the only stable key that
+      already exists.
+  volume:
+    - >-
+      At most 2 + member count events per attempt (13 for 11 files) plus terminal
+      evidence. Never per row, never from the status path, never on heartbeat
+      renewal. Durations come from `perf_counter()` at the seam, never from two
+      database reads, and the fields must agree with task 350's stage names and
+      instants across a retry.
+  cost:
+    - >-
+      Logging adds no statement and no read: re-run task 350's statement counter
+      in `tests/dashboard_packages/test_batch_stage_timing.py` with logging
+      enabled and report the unchanged count.

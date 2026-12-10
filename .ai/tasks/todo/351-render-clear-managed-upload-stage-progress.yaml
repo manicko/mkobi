@@ -5,7 +5,7 @@ executor: DeepSeek
 type: implementation
 status: blocked
 priority: high
-blocked_by: '349'
+blocked_by: '350'
 
 depends_on:
   - "349"
@@ -41,6 +41,22 @@ files:
       - type: document
         name: "managed batch upload progress"
 
+  # ── Plan 94 amendments (decisions D1, D5, D7) ────────────────────────────
+  # The original list owed the controller, the view model, the component and the
+  # operator guide. The transfer-channel defect is pinned as expected behaviour
+  # by a test, and the new optional contract members live in the shared mirror,
+  # so both files join the surface; nothing above is removed or rewritten.
+  - path: frontend/src/features/upload/model/__tests__/managedBatchState.test.ts
+    targets:
+      - type: function
+        name: "finalization presentation · presents an all-prepared PREPARING report as an indeterminate finalization"
+  - path: frontend/src/shared/types/ingestionBatch.types.ts
+    targets:
+      - type: interface
+        name: "BatchStatus"
+      - type: interface
+        name: "BatchMemberStatus"
+
 acceptance_criteria:
   - "When all files are transferred, transfer reads complete while publication follows the actual current phase. Show elapsed time, current/completed stage timing, measurable file progress and an honest indeterminate presentation for work without a denominator. Expose confirmation, pause, wait, retry and terminal outcomes clearly."
   - "Verify current timing after modal reopen/reload and polling interruptions, with frozen completed durations and correct batch association. Preserve control behavior and accessible progress/status semantics. Local stopwatch updates do not cause extra network work."
@@ -55,3 +71,39 @@ tests_to_run:
 
 out_of_scope:
   - "Task 348 owns post-publication notification lifetime. Task 350 owns server timing."
+
+# ── Plan 94 addendum (attributed; the requirements above are unchanged) ──────
+addendum:
+  plan: .ai/plans/94-managed-upload-stage-observability.md
+  transfer_channel:
+    - >-
+      "Transfer N%" is today a relabel of the server's `progress`, not a transfer
+      measurement: `resolveBatchView` is called without the lane's per-member byte
+      ledger, so the transfer channel falls back to `batch.progress`, while the
+      real ledger is fed by `onUploadProgress` and rendered nowhere. Project that
+      ledger into `resolveBatchView` (preferred) or stop labelling server progress
+      as "Transfer"; a relabel must not survive this task.
+    - >-
+      Keep "N of M transferred" as its own channel, apart from processing, and
+      state that it counts members that left `DECLARED`, including failed ones, so
+      it is never paired with an all-clear.
+  pinned_assertion:
+    - >-
+      Amend the existing assertion instead of adding a case beside it: the
+      `finalization presentation` block of
+      `frontend/src/features/upload/model/__tests__/managedBatchState.test.ts`
+      currently pins the progress line to `Transfer 99%`. Record the amended case
+      failing against the old view model and passing against the new one.
+  supersession:
+    - >-
+      THF-07 supersedes task 178's "no telemetry, no weighted percent, no ETA, no
+      new table" for the managed upload path only. 178's indeterminate
+      presentation is the required fallback whenever `stage` is absent, and the
+      no-ETA, no-weighted-percent, no-new-table and unchanged-polling rules stay.
+      State this in `docs/07-frontend/upload-ui.md`.
+  presentation:
+    - >-
+      Measurement is not estimation: show the server's stage plus locally ticking
+      measured elapsed time and completed stage durations, and stop presenting a
+      percentage during `finalizing`. No percentage, ETA or denominator is derived
+      on the client, and the timer starts no extra network work.

@@ -48,6 +48,65 @@ files:
       - type: module
         name: "batch progress persistence"
 
+  # ── Plan 94 amendments (decisions D1, D2, D9, D10, D11) ──────────────────
+  # The list above owned the wire model, the route, the worker and the
+  # repository. Persisted stage instants also need the ORM classes and a
+  # forward revision, and a published additive contract also needs the
+  # generated artifacts and the documents that describe it, so the entries
+  # below are added; nothing above is removed or rewritten. Two new symbols
+  # live in an already-listed file: `BatchStage` and `BatchStageSpan` in
+  # `src/mkobi/models/ingestion_batch.py`.
+  - path: src/mkobi/db/models/ingestion_batch.py
+    targets:
+      - type: class
+        name: "IngestionBatch"
+      - type: class
+        name: "IngestionBatchMember"
+  - path: alembic/versions/000000000012_add_ingestion_batch_stage_instants.py
+    targets:
+      - type: module
+        name: "forward-only nullable stage instants, down_revision 000000000011"
+  - path: src/mkobi/services/ingestion_batch_service.py
+    targets:
+      - type: method
+        name: "IngestionBatchService.status"
+  - path: tests/dashboard_packages/test_batch_api.py
+    targets:
+      - type: function
+        name: "test_openapi_exposes_the_observation_window_on_batch_status"
+  - path: tests/dashboard_packages/test_batch_stage_timing.py
+    targets:
+      - type: module
+        name: "pre-registered managed upload stage overhead comparison"
+  - path: tests/dashboard_packages/theiss_installed_release_check.py
+    targets:
+      - type: constant
+        name: "PINNED_MIGRATION_HEAD"
+  - path: .ai/context/openapi.json
+    targets:
+      - type: artifact
+        name: "committed OpenAPI document"
+  - path: frontend/src/shared/api/generated/api.ts
+    targets:
+      - type: artifact
+        name: "generated TypeScript contract"
+  - path: .ai/context/api-inventory.json
+    targets:
+      - type: artifact
+        name: "API capability inventory"
+  - path: docs/03-processing/processing-api.md
+    targets:
+      - type: document
+        name: "managed batch stage and timing contract"
+  - path: docs/09-database/migration-index-policy.md
+    targets:
+      - type: document
+        name: "forward-only nullable batch stage instants"
+  - path: docs/09-database/schema-processing.md
+    targets:
+      - type: document
+        name: "managed batch stage instants"
+
 acceptance_criteria:
   - "The typed status reports the current stage, measurable per-file work, authoritative stage start/end or elapsed and useful bounded counters. Its ordering, resume/retry and terminal semantics remain correct across worker restart and old response compatibility. Existing status consumers remain compatible."
   - "Successful, failed, cancelled and confirmation/retry scenarios demonstrate the applicable stage boundaries. Timing collection meets the pre-registered budget, leaves transactions and publication semantics intact and avoids new per-row or tight polling work."
@@ -58,7 +117,59 @@ acceptance_evidence:
 
 tests_to_run:
   - ".\\Makefile.ps1 test-select tests/dashboard_packages/test_batch_api.py tests/dashboard_packages/test_batch_runtime_verification.py tests/dashboard_packages/test_batch_publication.py tests/dashboard_packages/test_batch_recovery.py"
+  # Plan 94 D9/D11: the overhead budget needs its own focused module, and the
+  # pinned migration head is asserted by the release-check module.
+  - ".\\Makefile.ps1 test-select tests/dashboard_packages/test_batch_stage_timing.py"
+  - ".\\Makefile.ps1 test-select tests/dashboard_packages/test_theiss_installed_release_check.py"
   - ".\\Makefile.ps1 config-check --contracts"
+  - ".\\Makefile.ps1 api-inventory -Check"
+  - ".\\Makefile.ps1 migration-check"
 
 out_of_scope:
   - "Task 351 renders progress and timers. Task 352 adds operator logs."
+
+# ── Plan 94 addendum (attributed; the requirements above are unchanged) ──────
+addendum:
+  plan: .ai/plans/94-managed-upload-stage-observability.md
+  supersedes:
+    - >-
+      Task 178's "no telemetry, no weighted percent, no ETA, no new table"
+      decision is superseded for the managed upload path only (THF-07, plan 94
+      D5). 178's indeterminate finalization stays as the fallback whenever
+      `stage` is absent, and its no-ETA, no-weighted-percent, no-new-table and
+      unchanged-polling rules are retained. Record this in
+      `docs/03-processing/processing-api.md`; note that 178's task file is no
+      longer in the tree and is readable only from history
+      (`git show 28ad617c^:.ai/tasks/done/178-*_DONE.yaml`).
+  migration:
+    - >-
+      Stage instants cannot be served from today's schema: `updated_at` is
+      rewritten by every CAS and by the lease heartbeat, and member rows carry
+      no timestamp at all. Six nullable batch instants and two nullable member
+      instants are required, in one forward revision, no backfill, no index.
+    - >-
+      Verified against `alembic/versions/`: the single head is `000000000011`
+      (`000000000004` is deliberately unused), so the new revision is
+      `000000000012` with `down_revision = "000000000011"`. The same change must
+      move `PINNED_MIGRATION_HEAD` in
+      `tests/dashboard_packages/theiss_installed_release_check.py`, which
+      `test_pinned_migration_head_is_the_tracked_head_revision` compares with the
+      tracked head.
+  publication:
+    - >-
+      Exactly one new statement: a fenced best-effort `UPDATE` writing the
+      `finalizing` marker immediately before the publication transaction. The
+      transaction keeps one commit, `enter_publication` does not move earlier,
+      and a failed marker must not fail the batch.
+  budget:
+    - >-
+      `tests/dashboard_packages/test_batch_stage_timing.py` carries 349 §8's
+      gates: statements per execution B − A ≤ 2, committed rows +0, extra status
+      reads 0, status payload ≤ +2 KB for an 11-member batch, status read p95
+      ≤ +10 ms and ≤ +15 % relative, whole-run paired median ≤ max(50 ms, 2 % of
+      A). A missed deterministic gate reopens the design; it is never absorbed.
+  mirror:
+    - >-
+      The new members of `BatchStatus` and `BatchMemberStatus` are entered as
+      optional in `frontend/src/shared/types/ingestionBatch.types.ts` by task
+      351, so existing fixtures keep compiling against an older payload.
