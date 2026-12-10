@@ -9,7 +9,7 @@ import {
   MANAGED_PDF_FIGURE_TYPE, MANAGED_SCREEN_FIGURE_TYPE, type ManagedFigureTypography,
 } from './managedChartFigureType'
 import {
-  CHART_PALETTES, assignEntitySeriesStyles, entitySeriesStyle, resolveManagedChartPalette, segmentSeriesStyle, yearSeriesStyle,
+  CHART_PALETTES, assignEntitySeriesStyles, assignSegmentSeriesStyles, entitySeriesStyle, resolveManagedChartPalette, segmentSeriesStyle, yearSeriesStyle,
   type ManagedV2FigureInput, type SeriesStyle,
 } from './managedChartPalette'
 import {
@@ -1489,13 +1489,19 @@ function profileStack(
   const share = chart.kind === PackageChartKind.SHARE_BAR
   const segments = result.segment_order ?? [...bySegment.keys()].sort((a, b) => field === 'duration_seconds'
     ? Number(a) - Number(b) || a.localeCompare(b) : a.localeCompare(b))
+  // The walk list has exactly one definition: the declared `segment_order`
+  // filtered to segments that draw a row, otherwise the sorted rendered keys.
+  // Catalogue pins are reserved first and absolute (register row `P15`), so an
+  // unlisted label moves instead of a canonical one.
+  const renderedSegments = segments.filter((segment) => bySegment.has(segment))
+  const styles = assignSegmentSeriesStyles(input, field, renderedSegments)
   const traces = segments.flatMap((segment, index) => {
     const rows = bySegment.get(segment)
     if (!rows) return []
     const segmentLabel = segmentLegendName(field, segment)
     return [barTrace({
       name: wrapPlotlyLabel(segmentLabel, DEFAULT_LABEL_WIDTH),
-      style: segmentSeriesStyle(input.paletteId, field, segment), rows,
+      style: styles.get(segment) ?? segmentSeriesStyle(input.paletteId, field, segment), rows,
       category: (key) => rowDimension(key, 'group'), label: (id) => `${entityHoverLabel(groups.get(id), id)} · ${segmentLabel}`,
       horizontal, shareWidth: share, shareLabel: true, legendRank: horizontal ? index : segments.length - index,
     }, type)]
@@ -1558,7 +1564,7 @@ function profileStack(
   // reservation and its raw value is what the ceiling decides on (task 160g).
   const legendNeed = horizontal
     ? horizontalLegendRequirement(
-      segments.filter((segment) => bySegment.has(segment)).map((segment) => segmentLegendName(field, segment)),
+      renderedSegments.map((segment) => segmentLegendName(field, segment)),
       type, usableWidth,
     )
     : null

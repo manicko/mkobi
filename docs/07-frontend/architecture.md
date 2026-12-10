@@ -192,6 +192,62 @@ Agent-First rule requires — see
 [API capability inventory → Client-Side Capabilities](../99-reference/api-capability-inventory.md#client-side-capabilities-no-backend-operation)
 for the callable → test map.
 
+### Chart series colour default
+
+All default series colours for managed V2 charts are assigned in
+`features/dashboards/ui/charts/managedChartPalette.ts`; no builder picks a series
+colour independently. Two catalogue sources feed it: the ten `brand` slots plus
+`palette.others` for entity stacks, and the field-specific lists in
+`segmentColors` for segment stacks. `theissV2PaletteSlots.json` is the only
+semantic slot catalogue: a label listed for a field is pinned to that list's
+index, and every other label is unlisted.
+
+**Catalogue pins are reserved first and are absolute.** A rendered entity keeps
+its hash slot unless an earlier rendered entity that physically touches it holds
+that colour (`P14`). A segment whose label is in the field's slot map keeps
+`colors[slotIndex]` and never moves; no unlisted segment may take a pinned colour
+and no unlisted label ever displaces a canonical one. This matters where a short
+list meets a longer category set: `distribution` has two colours, `prime_status`
+four, `ad_type` has no slot list and `duration_seconds` six.
+
+**The unlisted walk adds only the difference.** After the pins are reserved,
+unlisted segments are walked once in the declared `segment_order` filtered to
+segments with rows (otherwise the sorted rendered keys), taking the first free
+catalogue slot from the slot their own stable hash prefers and avoiding every
+pin and every earlier unlisted fill. Because per-brand presence can omit any
+intermediate segment, the rule is all rendered segments pairwise distinct, not
+merely consecutive in nominal order.
+
+**Overflow is a perceptual derived solid.** On catalogue exhaustion the segment
+takes a deterministic golden-angle `hsl(H 65% 50%)` colour keyed by
+`${field}:${segment}`. The candidate steps until the module-private
+`perceptualDistance76` helper (sRGB→linear→XYZ→Lab D65, CIE76) reports ΔE76 ≥ 10
+against every colour used in that chart: pins, catalogue slots and any earlier
+derived colour. The walk is bounded at 360 attempts and returns its last
+candidate if none clears, which is unreachable for a finite used-colour set. A
+derived colour is palette-independent and outside the approved catalogue; the
+entity `overflowSeriesStyle` keeps `P14`'s exact-string blocking and is
+unchanged. `culori` is not imported.
+
+**Surfaces.** Entity stacks G01/G02/G04 keep the `P14` walk. Segment stacks
+G05–G10 (including horizontal stacks) adopt the segment rule through the single
+`profileStack` call site. Comparable bars G03 stay pinned to their year slots:
+`yearSeriesStyle` slots on `year % 3`, so three consecutive years stay distinct
+while any two years congruent modulo 3 (for example 2023 and 2026) share a slot
+whenever both render, and a four-year comparison is the recorded residual. The
+legacy V1 `buildGroupColorMap` path, the unmanaged `ChartRenderer` colorway and
+G11 (single colour, legend hidden) are out of scope and unchanged. PNG and PDF
+consume the compiled figure, so they inherit every fill unchanged.
+
+**Residuals.** Legend toggles cannot re-open a pure figure assignment: hiding an
+intervening series can leave two now-adjacent series sharing a fill, so this is
+an accepted limitation, not coverage. Under PDF population truncation a
+`segment_order`-bearing `channel` fixture keeps every surviving fill because the
+walk list is declared, while a row-derived order can move a later unlisted
+label's fill when a middle label vanishes (research 346 R2). Entity charts above
+ten rendered identities can still show a duplicate legend swatch for two entities
+that never touch (`P14`).
+
 ### Export (PNG and PDF)
 
 Both formats share **one** versioned snapshot projection,

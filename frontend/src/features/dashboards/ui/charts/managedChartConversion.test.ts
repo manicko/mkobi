@@ -935,6 +935,291 @@ describe('neighbouring entity series colours (P14)', () => {
   })
 })
 
+/**
+ * Segment series fills: every rendered segment of one chart gets a distinct
+ * fill, catalogue pins first (register row `P15`).
+ *
+ * The fixtures are the reported scopes. G07 `distribution` has only two
+ * catalogue colours, G08 `prime_status` has four, `ad_type` has no slot list and
+ * `duration_seconds` has six, so an independently coloured segment collides by
+ * construction. The compiled figure is the public seam, so every case asserts
+ * the exact `marker.color` strings instead of an internal map.
+ */
+describe('segment series fill assignment (P15)', () => {
+  type SegmentBar = {
+    name: string
+    type: string
+    marker: { color: string }
+    x?: unknown[]
+    y?: unknown[]
+    customdata?: string[]
+    legendrank?: number
+  }
+
+  function profileDefinition(field: string, orientation: 'h' | 'v' = 'h'): PackageChartDefinition {
+    return chart({
+      kind: 'share_bar', orientation, period: 'profile_year', denominator: 'display_group',
+      segment_field: field, segment_labels: 'percent',
+    })
+  }
+
+  function renderedResult(groups: readonly GroupIdentity[], segments: readonly string[]): ChartResult {
+    const rows = groups.flatMap((group) => segments.map((segment) => row(
+      { group: group.id, segment },
+      { value: known(1), share: known(1 / segments.length) },
+    )))
+    return result({ groups: [...groups], rows, segment_order: [...segments] })
+  }
+
+  function segmentBars(figure: ReturnType<typeof convertManagedChart>): SegmentBar[] {
+    return figure.data.filter((trace) => trace.type === 'bar') as SegmentBar[]
+  }
+
+  function fillsOf(figure: ReturnType<typeof convertManagedChart>): string[] {
+    return segmentBars(figure).map((trace) => trace.marker.color)
+  }
+
+  function fillsByName(figure: ReturnType<typeof convertManagedChart>): Map<string, string> {
+    return new Map(segmentBars(figure).map((trace) => [trace.name, trace.marker.color]))
+  }
+
+  // A test mirror of the module-private sRGB/HSL -> Lab (D65) and CIE76 helper.
+  // `culori` is never imported and the guard distance is never hardcoded.
+  function linearChannel(channel: number): number {
+    const value = channel / 255
+    return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4
+  }
+
+  function hslToRgb(hue: number, saturation: number, lightness: number): [number, number, number] {
+    const chroma = (1 - Math.abs(2 * lightness - 1)) * saturation
+    const sector = hue / 60
+    const second = chroma * (1 - Math.abs((sector % 2) - 1))
+    let rgb: [number, number, number]
+    if (sector < 1) rgb = [chroma, second, 0]
+    else if (sector < 2) rgb = [second, chroma, 0]
+    else if (sector < 3) rgb = [0, chroma, second]
+    else if (sector < 4) rgb = [0, second, chroma]
+    else if (sector < 5) rgb = [second, 0, chroma]
+    else rgb = [chroma, 0, second]
+    const base = lightness - chroma / 2
+    return [(rgb[0] + base) * 255, (rgb[1] + base) * 255, (rgb[2] + base) * 255]
+  }
+
+  function cssToRgb(color: string): [number, number, number] {
+    const trimmed = color.trim()
+    const hex = /^#([0-9a-f]{6})$/i.exec(trimmed)
+    if (hex) {
+      const value = hex[1]
+      return [0, 2, 4].map((offset) => Number.parseInt(value.slice(offset, offset + 2), 16)) as [number, number, number]
+    }
+    const hsl = /^hsl\(\s*([\d.]+)\s+([\d.]+)%\s+([\d.]+)%\s*\)$/i.exec(trimmed)
+    if (hsl) return hslToRgb(Number(hsl[1]), Number(hsl[2]) / 100, Number(hsl[3]) / 100)
+    throw new Error(`Unsupported colour ${color}`)
+  }
+
+  function labOf(color: string): [number, number, number] {
+    const [red, green, blue] = cssToRgb(color).map(linearChannel) as [number, number, number]
+    const x = 0.4124564 * red + 0.3575761 * green + 0.1804375 * blue
+    const y = 0.2126729 * red + 0.7151522 * green + 0.0721750 * blue
+    const z = 0.0193339 * red + 0.1191920 * green + 0.9503041 * blue
+    const pivot = (6 / 29) ** 3
+    const f = (value: number): number => value > pivot ? Math.cbrt(value) : value / (3 * (6 / 29) ** 2) + 4 / 29
+    const fx = f(x / 0.95047)
+    const fy = f(y)
+    const fz = f(z / 1.08883)
+    return [116 * fy - 16, 500 * (fx - fy), 200 * (fy - fz)]
+  }
+
+  function perceptualDistance76(first: string, second: string): number {
+    const a = labOf(first)
+    const b = labOf(second)
+    return Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2])
+  }
+
+  it('gives every rendered distribution segment a different fill in palettes A-E', () => {
+    const segments = ['Орбитальный', 'Сетевой', 'Unknown']
+    for (const paletteId of CHART_PALETTE_IDS) {
+      const figure = convertManagedChart(profileDefinition('distribution'), renderedResult([BRAND_A], segments), { ...v2, paletteId })
+      const colours = fillsByName(figure)
+      const palette = CHART_PALETTES[paletteId]
+      // Every rendered segment is pairwise distinct ...
+      expect(new Set(colours.values()).size).toBe(segments.length)
+      // ... both catalogue labels keep their pinned slots ...
+      expect(colours.get('Орбитальный')).toBe(palette.years[0])
+      expect(colours.get('Сетевой')).toBe(palette.years[1])
+      // ... and `Unknown`, which hashes onto `Сетевой`'s slot, is the label that moves.
+      expect(colours.get('Unknown')).not.toBe(palette.years[1])
+      for (const trace of segmentBars(figure)) expect(Object.keys(trace.marker)).toEqual(['color'])
+    }
+  })
+
+  it('keeps the semantic slot of a known segment while an unlisted label moves', () => {
+    const primeCanonical = ['Вне блока', 'Вне прайм-тайма', 'Прайм-тайм', 'Unknown']
+    for (const paletteId of CHART_PALETTE_IDS) {
+      const prime = convertManagedChart(profileDefinition('prime_status'), renderedResult([BRAND_A], [...primeCanonical, 'Вне прайм-тайм']), { ...v2, paletteId })
+      const primeColours = fillsByName(prime)
+      for (const label of primeCanonical) {
+        expect(primeColours.get(label)).toBe(segmentSeriesStyle(paletteId, 'prime_status', label).color)
+      }
+      const unlisted = primeColours.get('Вне прайм-тайм')!
+      for (const label of primeCanonical) expect(unlisted).not.toBe(primeColours.get(label))
+
+      const distribution = convertManagedChart(profileDefinition('distribution'), renderedResult([BRAND_A], ['Орбитальный', 'Сетевой']), { ...v2, paletteId })
+      const distributionColours = fillsByName(distribution)
+      expect(distributionColours.get('Орбитальный')).toBe(segmentSeriesStyle(paletteId, 'distribution', 'Орбитальный').color)
+      expect(distributionColours.get('Сетевой')).toBe(segmentSeriesStyle(paletteId, 'distribution', 'Сетевой').color)
+
+      const channel = convertManagedChart(profileDefinition('channel'), renderedResult([BRAND_A], [semanticSlots.channel[0], 'Unlisted channel']), { ...v2, paletteId })
+      expect(fillsByName(channel).get(semanticSlots.channel[0]))
+        .toBe(segmentSeriesStyle(paletteId, 'channel', semanticSlots.channel[0]).color)
+    }
+  })
+
+  it('never lets an unlisted prime label adopt palette.others while Unknown draws', () => {
+    const segments = ['Прайм-тайм', 'Unknown', 'Вне прайм-тайм']
+    for (const paletteId of CHART_PALETTE_IDS) {
+      const colours = fillsByName(convertManagedChart(profileDefinition('prime_status'), renderedResult([BRAND_A], segments), { ...v2, paletteId }))
+      // `Unknown` is the canonical slot-3 pin and keeps the neutral pool grey.
+      expect(colours.get('Unknown')).toBe(CHART_PALETTES[paletteId].others)
+      const unlisted = colours.get('Вне прайм-тайм')!
+      expect(unlisted).not.toBe(CHART_PALETTES[paletteId].others)
+      expect(unlisted).not.toBe(colours.get('Прайм-тайм'))
+      expect(new Set(colours.values()).size).toBe(segments.length)
+    }
+  })
+
+  it('holds for ad_type, which has no slot list', () => {
+    const segments = ['Анонс спонсора', 'Анонс события', 'Ролик', 'Погода: спонсор', 'Спонсорство', 'Спонсор']
+    for (const paletteId of CHART_PALETTE_IDS) {
+      const colours = fillsByName(convertManagedChart(profileDefinition('ad_type'), renderedResult([BRAND_A], segments), { ...v2, paletteId }))
+      expect(new Set(colours.values()).size).toBe(segments.length)
+      // The two labels that both hash onto slot 4 no longer share a fill.
+      expect(colours.get('Анонс события')).not.toBe(colours.get('Ролик'))
+      const palette = CHART_PALETTES[paletteId]
+      const allowed = new Set([palette.years[0], palette.years[2], palette.brand[1], palette.brand[5], palette.brand[2], palette.others])
+      for (const colour of colours.values()) expect(allowed.has(colour)).toBe(true)
+    }
+  })
+
+  it('holds for a duration outside the six-slot list', () => {
+    const segments = ['0', '5', '7']
+    for (const paletteId of CHART_PALETTE_IDS) {
+      const figure = convertManagedChart(profileDefinition('duration_seconds', 'v'), renderedResult([BRAND_A], segments), { ...v2, paletteId })
+      const colours = new Map(segmentBars(figure).map((trace) => [trace.name, trace.marker.color]))
+      expect(new Set(colours.values()).size).toBe(segments.length)
+      // `5` is a slot-map pin; the unlisted `0` and `7` take the remaining slots.
+      expect(colours.get('5 s')).toBe(segmentSeriesStyle(paletteId, 'duration_seconds', '5').color)
+      expect(colours.get('7 s')).not.toBe(colours.get('5 s'))
+      expect(colours.get('0 s')).not.toBe(colours.get('5 s'))
+    }
+  })
+
+  it('holds with sparse presence when a brand omits the middle segment', () => {
+    const segments = ['Орбитальный', 'Сетевой', 'Unknown']
+    for (const paletteId of CHART_PALETTE_IDS) {
+      const sparse = result({
+        groups: [BRAND_A, BRAND_B],
+        rows: [
+          row({ group: BRAND_A.id, segment: 'Орбитальный' }, { value: known(1), share: known(0.5) }),
+          row({ group: BRAND_A.id, segment: 'Unknown' }, { value: known(1), share: known(0.5) }),
+          row({ group: BRAND_B.id, segment: 'Орбитальный' }, { value: known(1), share: known(0.3) }),
+          row({ group: BRAND_B.id, segment: 'Сетевой' }, { value: known(1), share: known(0.3) }),
+          row({ group: BRAND_B.id, segment: 'Unknown' }, { value: known(1), share: known(0.4) }),
+        ],
+        segment_order: segments,
+      })
+      const colours = fillsByName(convertManagedChart(profileDefinition('distribution'), sparse, { ...v2, paletteId }))
+      expect(new Set(colours.values()).size).toBe(segments.length)
+      // Brand A draws `Орбитальный` and `Unknown` consecutively; they differ.
+      expect(colours.get('Орбитальный')).not.toBe(colours.get('Unknown'))
+    }
+  })
+
+  it('overflows deterministically when the catalogue is exhausted and keeps the perceptual guard', () => {
+    const segments = ['Unknown', 'N/A', 'Неизвестно', 'Non-prime-time', 'Вне праймтайма']
+    for (const paletteId of CHART_PALETTE_IDS) {
+      const first = fillsOf(convertManagedChart(profileDefinition('distribution'), renderedResult([BRAND_A], segments), { ...v2, paletteId }))
+      const second = fillsOf(convertManagedChart(profileDefinition('distribution'), renderedResult([BRAND_A], segments), { ...v2, paletteId }))
+      expect(second).toEqual(first)
+      expect(new Set(first).size).toBe(segments.length)
+      const derived = first.filter((colour) => colour.startsWith('hsl('))
+      expect(derived).toHaveLength(3)
+      // Two catalogue slots are used while they last; derivation starts only after.
+      const catalogueFills = first.filter((colour) => !colour.startsWith('hsl('))
+      expect(catalogueFills).toHaveLength(2)
+      for (const colour of catalogueFills) {
+        expect([CHART_PALETTES[paletteId].years[0], CHART_PALETTES[paletteId].years[1]]).toContain(colour)
+      }
+      // Every derived colour clears the CIE76 guard against every other fill,
+      // including the other derived colours.
+      for (const colour of derived) {
+        for (const other of first) {
+          if (colour === other) continue
+          expect(perceptualDistance76(colour, other)).toBeGreaterThanOrEqual(10)
+        }
+      }
+    }
+  })
+
+  it('matches every legend entry to its plotted fill', () => {
+    const segments = ['Прайм-тайм', 'Unknown', 'Вне прайм-тайм']
+    for (const paletteId of CHART_PALETTE_IDS) {
+      const traces = segmentBars(convertManagedChart(profileDefinition('prime_status'), renderedResult([BRAND_A, BRAND_B], segments), { ...v2, paletteId }))
+      for (const trace of traces) expect(Object.keys(trace.marker)).toEqual(['color'])
+      const names = traces.map((trace) => trace.name)
+      expect(new Set(names).size).toBe(names.length)
+      // One trace per segment: the legend fill set equals the plotted fill set.
+      expect(new Set(traces.map((trace) => trace.marker.color)).size).toBe(traces.length)
+    }
+  })
+
+  it('keeps trace identity, order, legendrank, values and customdata unchanged', () => {
+    const segments = ['Прайм-тайм', 'Unknown', 'Вне прайм-тайма']
+    const figure = convertManagedChart(
+      profileDefinition('prime_status', 'v'),
+      result({
+        groups: [BRAND_A],
+        rows: [
+          row({ group: BRAND_A.id, segment: 'Прайм-тайм' }, { value: known(1), share: known(0.2) }),
+          row({ group: BRAND_A.id, segment: 'Unknown' }, { value: known(1), share: known(0.3) }),
+          row({ group: BRAND_A.id, segment: 'Вне прайм-тайма' }, { value: known(1), share: known(0.5) }),
+        ],
+        segment_order: segments,
+      }),
+      v2,
+    )
+    expect(figure.data).toMatchObject([
+      { type: 'bar', name: 'Прайм-тайм', legendrank: 3, x: [BRAND_A.id], y: [20], customdata: ['A · Прайм-тайм<br>Value 1<br>Share 0.2'] },
+      { type: 'bar', name: 'Unknown', legendrank: 2, x: [BRAND_A.id], y: [30], customdata: ['A · Unknown<br>Value 1<br>Share 0.3'] },
+      { type: 'bar', name: 'Вне прайм-тайма', legendrank: 1, x: [BRAND_A.id], y: [50], customdata: ['A · Вне прайм-тайма<br>Value 1<br>Share 0.5'] },
+    ])
+  })
+
+  it('agrees between screen and PDF typography on every marker colour', () => {
+    const segments = ['Прайм-тайм', 'Unknown', 'Вне прайм-тайм']
+    for (const paletteId of CHART_PALETTE_IDS) {
+      const fixture = renderedResult([BRAND_A, BRAND_B], segments)
+      const input = { ...v2, paletteId }
+      const screen = convertManagedChartPresentation(profileDefinition('prime_status'), fixture, input).figure
+      const pdf = convertManagedChartPresentation(profileDefinition('prime_status'), fixture, input, MANAGED_PDF_FIGURE_TYPE).figure
+      expect(fillsOf(pdf)).toEqual(fillsOf(screen))
+      expect(segmentBars(pdf).map((trace) => trace.name)).toEqual(segmentBars(screen).map((trace) => trace.name))
+    }
+  })
+
+  it('keeps the entity series pins unchanged', () => {
+    const fixture = result({
+      groups: [BRAND_A, BRAND_OTHERS, POOLED],
+      rows: [BRAND_A, BRAND_OTHERS, POOLED].map((group, index) => row({ year: 2024, group: group.id }, { value: known(index + 1) })),
+    })
+    const traces = segmentBars(convertManagedChart(chart(), fixture, v2))
+    expect(traces.map((trace) => trace.name)).toEqual(['A', 'OTHERS', 'Others'])
+    expect(traces[0].marker.color).toBe(entitySeriesStyle(v2, BRAND_A).color)
+    expect(traces[1].marker.color).not.toBe(CHART_PALETTES.D.others)
+    expect(traces[2].marker.color).toBe(CHART_PALETTES.D.others)
+  })
+})
+
 describe('marked sparse chart figures', () => {
   it('renders only the supplied annual observations for a large sparse group catalogue', () => {
     const groups = Array.from({ length: 800 }, (_, index): GroupIdentity => ({

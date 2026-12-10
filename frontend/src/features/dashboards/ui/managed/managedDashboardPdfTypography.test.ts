@@ -24,7 +24,7 @@ import type {
   DashboardPackageDefinition,
   PackageChartDefinition,
 } from '../../../../shared/types/api.types'
-import type { ChartResult } from '../../../../shared/types/managedDashboard.types'
+import type { ChartResult, GroupIdentity } from '../../../../shared/types/managedDashboard.types'
 import type { ManagedExportSnapshotV1 } from '../../model/managedDashboardExport'
 import { MANAGED_EXPORT_SNAPSHOT_VERSION, type ManagedExportPosition } from '../../model/managedDashboardExportSnapshot'
 import {
@@ -294,5 +294,65 @@ describe('managed V2 typography — the PDF profile through the same builder', (
     if (plan.ok) return
     expect(plan.reason).toBe('chart_label_floor')
     expect(plan.chartCodes.length).toBeGreaterThan(0)
+  })
+})
+
+// ---------------------------------------------------------------------------
+// Segment marker colours: screen/PDF parity and the truncated population
+// ---------------------------------------------------------------------------
+
+describe('managed V2 segment marker colours — screen, PDF and the truncated population', () => {
+  const SEGMENTS = ['ПЕРВЫЙ', 'РОССИЯ 1', 'РОССИЯ 24', 'НТВ', 'ТНТ', 'СТС']
+
+  function groupsOf(count: number): GroupIdentity[] {
+    return Array.from({ length: count }, (_, index) => ({
+      kind: 'brand', id: `brand:${index}`, value: `B${index}`, label: `Бренд ${index}`,
+    }))
+  }
+
+  function channelChart(): PackageChartDefinition {
+    return {
+      ...chartAt(9),
+      id: 'channel', code: 'G10', title: TITLES[9],
+      kind: 'share_bar', orientation: 'v', period: 'profile_year', denominator: 'display_group',
+      segment_field: 'channel', segment_labels: 'percent',
+    }
+  }
+
+  function channelResult(groups: readonly GroupIdentity[]): ChartResult {
+    return {
+      ...resultOf('channel'),
+      groups: [...groups],
+      rows: groups.flatMap((group) => SEGMENTS.map((segment) => ({
+        key: { group: group.id, segment },
+        values: { value: { value: 1, reason: null }, share: { value: 1 / SEGMENTS.length, reason: null } },
+      }))),
+      segment_order: [...SEGMENTS],
+      true_row_count: groups.length * SEGMENTS.length,
+      returned_row_count: groups.length * SEGMENTS.length,
+    }
+  }
+
+  function fills(figure: ReturnType<typeof convertManagedV2Figure>): string[] {
+    return figure.data.filter((trace) => trace.type === 'bar')
+      .map((trace) => (trace as { marker?: { color?: string } }).marker?.color ?? '')
+  }
+
+  it('draws the same segment marker colours at screen and PDF typography', () => {
+    const fixture = channelResult(groupsOf(6))
+    const screen = convertManagedV2Figure(channelChart(), fixture, snapshotOf().figureInput)
+    const pdf = convertManagedV2Figure(channelChart(), fixture, snapshotOf().figureInput, MANAGED_PDF_FIGURE_TYPE)
+    expect(fills(pdf)).toEqual(fills(screen))
+    expect(fills(screen)).toHaveLength(SEGMENTS.length)
+    expect(new Set(fills(screen)).size).toBe(SEGMENTS.length)
+  })
+
+  it('keeps every surviving channel fill when the PDF population is truncated in canonical order', () => {
+    const full = channelResult(groupsOf(6))
+    const truncated = channelResult(groupsOf(6).slice(0, 3))
+    const fullFills = fills(convertManagedV2Figure(channelChart(), full, snapshotOf().figureInput, MANAGED_PDF_FIGURE_TYPE))
+    const truncatedFills = fills(convertManagedV2Figure(channelChart(), truncated, snapshotOf().figureInput, MANAGED_PDF_FIGURE_TYPE))
+    // The walk list is the declared `segment_order`, so dropping groups cannot move a channel fill.
+    expect(truncatedFills).toEqual(fullFills)
   })
 })

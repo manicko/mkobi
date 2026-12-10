@@ -200,6 +200,26 @@ function overflowSeriesStyle(key: string, blocked: ReadonlySet<string>): SeriesS
   return { color: `hsl(${hue.toFixed(3)} 65% 50%)`, pattern: '', symbol: 'circle' }
 }
 
+/**
+ * The first unblocked catalogue colour walked from `preferredSlot`, or `null`.
+ *
+ * This is the shared core of both walks: an entity keeps its hash slot unless an
+ * earlier touching neighbour holds it, and an unlisted segment takes the next
+ * catalogue slot while one is free. The caller owns what happens on exhaustion.
+ */
+function resolveCatalogueStyle(
+  colors: readonly string[],
+  preferredSlot: number,
+  variant: number,
+  blocked: ReadonlySet<string>,
+): SeriesStyle | null {
+  for (let offset = 0; offset < colors.length; offset += 1) {
+    const slot = (preferredSlot + offset) % colors.length
+    if (!blocked.has(colors[slot])) return seriesStyle(colors, slot, variant)
+  }
+  return null
+}
+
 /** The colour an entity draws: its hash slot unless an earlier touching neighbour holds it. */
 function resolvedEntitySeriesStyle(
   input: ManagedV2FigureInput,
@@ -216,12 +236,8 @@ function resolvedEntitySeriesStyle(
     const style = assigned.get(id)
     if (style) blocked.add(style.color)
   }
-  const baseSlot = hash % palette.brand.length
-  for (let offset = 0; offset < palette.brand.length; offset += 1) {
-    const slot = (baseSlot + offset) % palette.brand.length
-    if (!blocked.has(palette.brand[slot])) return seriesStyle(palette.brand, slot, variant)
-  }
-  return overflowSeriesStyle(key, blocked)
+  const catalogue = resolveCatalogueStyle(palette.brand, hash % palette.brand.length, variant, blocked)
+  return catalogue ?? overflowSeriesStyle(key, blocked)
 }
 
 /**
@@ -300,4 +316,136 @@ export function segmentSeriesStyle(paletteId: ChartPaletteId, field: string, seg
   if (known >= 0) return seriesStyle(colors, known, 0)
   const hash = stableHash(`${field}:${segment}`)
   return seriesStyle(colors, hash, 1 + Math.floor(hash / colors.length))
+}
+
+/** The CIE76 distance a derived segment colour must clear against every used colour. */
+const SEGMENT_OVERFLOW_MIN_DISTANCE = 10
+
+/** An sRGB channel in the 0-255 range as a linear-light value. */
+function linearChannel(channel: number): number {
+  const value = channel / 255
+  return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4
+}
+
+/** An `hsl(H S% L%)` colour as sRGB channels in the 0-255 range. */
+function hslToRgb(hue: number, saturation: number, lightness: number): readonly [number, number, number] {
+  const chroma = (1 - Math.abs(2 * lightness - 1)) * saturation
+  const sector = hue / 60
+  const second = chroma * (1 - Math.abs((sector % 2) - 1))
+  let rgb: [number, number, number]
+  if (sector < 1) rgb = [chroma, second, 0]
+  else if (sector < 2) rgb = [second, chroma, 0]
+  else if (sector < 3) rgb = [0, chroma, second]
+  else if (sector < 4) rgb = [0, second, chroma]
+  else if (sector < 5) rgb = [second, 0, chroma]
+  else rgb = [chroma, 0, second]
+  const base = lightness - chroma / 2
+  return [(rgb[0] + base) * 255, (rgb[1] + base) * 255, (rgb[2] + base) * 255]
+}
+
+/** The sRGB channels of the two CSS colours this module emits: hex and `hsl()`. */
+function cssToRgb(color: string): readonly [number, number, number] {
+  const trimmed = color.trim()
+  const hex = /^#([0-9a-f]{6})$/i.exec(trimmed)
+  if (hex) {
+    const value = hex[1]
+    return [0, 2, 4].map((offset) => Number.parseInt(value.slice(offset, offset + 2), 16)) as [number, number, number]
+  }
+  const hsl = /^hsl\(\s*([\d.]+)\s+([\d.]+)%\s+([\d.]+)%\s*\)$/i.exec(trimmed)
+  if (hsl) return hslToRgb(Number(hsl[1]), Number(hsl[2]) / 100, Number(hsl[3]) / 100)
+  throw new Error(`Unsupported colour: ${color}`)
+}
+
+/** CIE L*a*b* (D65) coordinates of a CSS hex or `hsl()` colour. */
+function labCoordinates(color: string): readonly [number, number, number] {
+  const [red, green, blue] = cssToRgb(color).map(linearChannel)
+  const x = 0.4124564 * red + 0.3575761 * green + 0.1804375 * blue
+  const y = 0.2126729 * red + 0.7151522 * green + 0.0721750 * blue
+  const z = 0.0193339 * red + 0.1191920 * green + 0.9503041 * blue
+  const pivot = (6 / 29) ** 3
+  const f = (value: number): number => value > pivot ? Math.cbrt(value) : value / (3 * (6 / 29) ** 2) + 4 / 29
+  const fx = f(x / 0.95047)
+  const fy = f(y)
+  const fz = f(z / 1.08883)
+  return [116 * fy - 16, 500 * (fx - fy), 200 * (fy - fz)]
+}
+
+/** The CIE76 distance between two CSS colours this module emits. */
+function perceptualDistance76(first: string, second: string): number {
+  const a = labCoordinates(first)
+  const b = labCoordinates(second)
+  return Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2])
+}
+
+/**
+ * A derived solid for a segment once its catalogue colours are all held.
+ *
+ * The hue starts from the segment's own stable hash and steps by the golden
+ * angle until the candidate clears every colour already used in the chart by
+ * CIE76 >= 10, so a derived hue is outside the approved catalogue and never
+ * indistinguishable from a catalogue or an earlier derived fill. The walk is
+ * bounded like {@link overflowSeriesStyle}; a finite used-colour set cannot hold
+ * all 360 candidates, so the final return is unreachable in practice.
+ */
+function segmentOverflowSeriesStyle(key: string, used: ReadonlySet<string>): SeriesStyle {
+  let hue = (stableHash(key) % 3600) / 10
+  let color = `hsl(${hue.toFixed(3)} 65% 50%)`
+  for (let attempt = 0; attempt < 360; attempt += 1) {
+    color = `hsl(${hue.toFixed(3)} 65% 50%)`
+    let clears = true
+    for (const other of used) {
+      if (perceptualDistance76(color, other) < SEGMENT_OVERFLOW_MIN_DISTANCE) {
+        clears = false
+        break
+      }
+    }
+    if (clears) return { color, pattern: '', symbol: 'circle' }
+    hue = (hue + OVERFLOW_HUE_STEP) % 360
+  }
+  return { color, pattern: '', symbol: 'circle' }
+}
+
+/**
+ * Assign every rendered segment of one chart a distinct fill (register row `P15`).
+ *
+ * Catalogue and slot-map labels are reserved FIRST and are absolute: each keeps
+ * the colour `segmentSeriesStyle` returns for a known label (`colors[slotIndex]`),
+ * so a canonical label never moves and no unlisted label can take a pinned
+ * colour. The unlisted labels are then walked once in the rendered order, taking
+ * the first free catalogue slot from the slot their own hash prefers. Only when
+ * every catalogue colour is held does the caller fall through to the perceptual
+ * overflow, which steps a keyed golden-angle `hsl()` until it clears CIE76 >= 10
+ * against every colour already used in the chart (pins, catalogue slots and any
+ * earlier derived colour). The result is a pure function of the palette, the
+ * field and the ordered rendered segments; it reads no viewport, typography,
+ * clock, locale or storage, and it changes no value or trace identity.
+ */
+export function assignSegmentSeriesStyles(
+  input: ManagedV2FigureInput,
+  field: string,
+  segments: readonly string[],
+): Map<string, SeriesStyle> {
+  const palette = CHART_PALETTES[resolveManagedChartPalette(input.paletteId)]
+  const colors = segmentColors(palette, field)
+  const slotList = Object.hasOwn(sourceSlots, field) ? sourceSlots[field] : undefined
+  const duration = field === 'duration_seconds'
+  const knownSlot = (segment: string): number => slotList?.indexOf(duration ? String(Number(segment)) : segment) ?? -1
+  const styles = new Map<string, SeriesStyle>()
+  const used = new Set<string>()
+  for (const segment of segments) {
+    const slot = knownSlot(segment)
+    if (slot < 0) continue
+    const style = seriesStyle(colors, slot, 0)
+    styles.set(segment, style)
+    used.add(style.color)
+  }
+  for (const segment of segments) {
+    if (knownSlot(segment) >= 0) continue
+    const hash = stableHash(`${field}:${segment}`)
+    const catalogue = resolveCatalogueStyle(colors, hash % colors.length, 1 + Math.floor(hash / colors.length), used)
+    const style = catalogue ?? segmentOverflowSeriesStyle(`${field}:${segment}`, used)
+    styles.set(segment, style)
+    used.add(style.color)
+  }
+  return styles
 }
