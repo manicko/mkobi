@@ -278,11 +278,15 @@ async def detect_append_overlap(
     excluded because a base key collides on genuinely new segment facts. A key
     match is a risk signal, never proof of duplication.
 
-    The publication decision is deliberately unchanged in this task: a batch with
-    any overlapping date keeps today's confirmation requirement, whatever level
-    it is, because publication still replaces an exact key. Counts are aggregate
-    rows (one fact can appear in several segment graphs), and ``identical`` is
-    exact ``metrics`` equality including coverage.
+    The gate is the reader's: Level 1 (``none``) publishes silently; Level 2
+    (``date_overlap``, no segment-graph key match) publishes with an informational
+    notice and no decision; Level 3 (``key_overlap``) stops for confirmation. The
+    report's ``confirmation_required`` is a raw date-overlap default that
+    ``publish_prepared`` narrows to Level 3. The managed publication merges the
+    stored additive primitives, so a Level 2 top-up adds the new facts instead of
+    replacing an exact key. Counts are aggregate rows (one fact can appear in
+    several segment graphs), and ``identical`` is exact ``metrics`` equality
+    including coverage.
     """
     definition = binding.snapshot
     graph_ids = binding.runtime_ids.graphs
@@ -359,7 +363,7 @@ async def detect_append_overlap(
         level = "date_overlap"
     report: dict[str, Any] = {
         "level": level,
-        # Today's gate: every overlapping date still pauses for confirmation.
+        # Raw date-overlap default; ``publish_prepared`` narrows the gate to Level 3.
         "confirmation_required": bool(overlapping),
         "incoming_dates": sorted(item.isoformat() for item in prepared.incoming_dates),
         "overlapping_dates": sorted(item.isoformat() for item in overlapping),
