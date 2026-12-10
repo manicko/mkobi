@@ -1362,6 +1362,9 @@ class DashboardQueryService:
             relevant_facts=facts,
             measured_facts=facts,
         )
+        # Coverage states the census, never the outcome: an ``output_limit``
+        # chart is never complete though ``measured_facts == applicable_facts``,
+        # so guard on ``status`` before stating or exporting completeness.
         if count > budget:
             return self._finalize(
                 chart,
@@ -1987,6 +1990,9 @@ class DashboardQueryService:
                 graph_id, dashboard_id, scope, budget, db
             )
         census = await _census(self.repo, graph_id, dashboard_id, scope, db)
+        # Coverage states the census, never the outcome: an ``output_limit``
+        # chart is never complete though ``measured_facts == applicable_facts``,
+        # so guard on ``status`` before stating or exporting completeness.
         if count > budget:
             return self._finalize(
                 chart,
