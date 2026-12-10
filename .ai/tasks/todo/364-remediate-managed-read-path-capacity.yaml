@@ -230,3 +230,99 @@ out_of_scope:
   - "The APPEND integrity and mergeable-state investigation (task 338, rulings `TRR-R4`/`TRR-R5`) stays separate; no write contract, merge semantics or duplicate-handling rule is changed here."
   - "Raising `data.managed_query_timeout_seconds` or its teardown grace, moving `data.max_rows_per_graph` / `data.max_rows_total` / `data.max_graphs_per_dashboard`, reducing result completeness, truncating silently, sampling, or narrowing the supported query scope."
   - "Client figure/Plotly render timing and browser evidence, which belong to the verification of the dashboards, not to the server-side read budget."
+
+# ─────────────────────────────────────────────────────────────────────────────
+# EVIDENCE CORRECTION — attributed amendment, 2026-12-10.
+#
+# Everything above this block is the task as originally authored and is preserved verbatim: the
+# description, `extra_context`, `changes`, both acceptance axes, `acceptance_evidence`,
+# `tests_to_run`, `out_of_scope`, `depends_on` and `files` are not touched. This block records one
+# thing only: 342's report was corrected after independent validation, and the capacity narrative in
+# `extra_context` above still carries the attribution that was withdrawn. It removes no criterion,
+# selects no optimization and moves no dependency.
+# ─────────────────────────────────────────────────────────────────────────────
+evidence_correction:
+
+  attribution: >-
+    Independent validation of `.ai/research/342-complete-chart-results-and-capacity.md`
+    (`.ai/tmp/validation-342.md`) found the capacity causality asserted rather than measured
+    (V-3, V-4) and re-derived it; the report was revised in response (V-9, V-11). §4.4 of the
+    revised report is the amended statement of the dominant term. This is an evidence correction by
+    attribution: it supersedes the causal reading quoted in `extra_context` and in the baseline of
+    acceptance criterion 3, and it supersedes none of the criteria themselves.
+
+  withdrawn_attribution:
+    claim: >-
+      "~800 k rows removed by filter per chart" — one graph-wide index scan charged to every chart
+      — together with its corollary that the census family was minor ("3–14 s, not dominant") and
+      could be dismissed in favour of indexing first.
+    status: >-
+      Withdrawn. The "~800 k rows" figure is one chart's plan (the `channel` graph) generalised to
+      all eleven: four charts finish in 2.2–7.6 s at 10x on the same tables, which a uniform
+      11.9 s-per-chart scan cannot produce (§4.4). The census dismissal is withdrawn with it,
+      because it was the arithmetic of a term nobody had measured.
+    consequence: >-
+      Do not re-derive the dominant term from that attribution, and do not start from the index.
+      The starting premise of this task is the measured attribution below, re-confirmed by this
+      task's own harness on the pinned environment.
+
+  corrected_attribution_at_10x:
+    scope: >-
+      Wide workload (`W 50+`, no category, all 11 charts) — the scope that actually fails, not the
+      witness scope the 10x single-chart probes used.
+    census_family: >-
+      Eleven `scope_census` executions + six `group_missing_dimension_facts` + one
+      `observed_range` cost 63.8 s — 213 % of the 30 s budget — before any reduction runs. The
+      eleventh census execution is the annual census's two extra passes, because three chart
+      families share that graph. At 1x the same family is 1.59 s, a first-order share of a
+      3.47–4.24 s read.
+    channel_graph: >-
+      The two `channel`-graph scans alone are ~45.3 s: 20.5 s census + 24.8 s missing-dimension.
+      Their plans use `idx_aggregated_data_dashboard_id` and discard ~1,958,000 rows
+      (`Rows Removed by Filter: 1957950`) instead of the composite
+      `(dashboard, graph, audience)` index, so one graph's census degenerates into a
+      dashboard-wide scan.
+    annual_graph_contrast: >-
+      The same term is cheap elsewhere: the annual graph's census is 228 ms and its reduction
+      789 ms on the audience index. Uniformity of the scans is therefore disproven, not assumed:
+      the cost is per-graph planner behaviour, not a charge every chart pays.
+    reductions: >-
+      Per-chart reductions total 105.7 s across the eleven charts — 3.5x the budget — with
+      `position-mix` 26.8 s and `channel-mix` 30.3 s individually at or past the wall. The failure
+      is aggregate and graph-shaped, not one pathological chart.
+
+  ordering_consequence: >-
+    Hypotheses, in the order the measurement points at — not prescribed solutions and not a
+    decision: (1) the census plan and the census count first, because the largest single term is
+    the dashboard-wide scan repeated per census execution, and the count `_count_and_fetch` already
+    performs reads the same rows; (2) then sort memory, `work_mem` 4 MiB against intermediate
+    relations of ~24,460 rows, with external merges of 46,760 kB at 10x for the annual graph alone;
+    (3) then response assembly, which the skip-set indicates is not the driver at 2,000-row pages.
+    The description's condition stands unchanged: composite indexes, census reduction and memory
+    tuning are candidates selected from measurement, not predetermined solutions. This ordering
+    records where the correction pushed the evidence; it does not decide what is applied.
+
+  fixture_caveat: >-
+    Restated, because it bounds both of this task's axes. The constant-cardinality fixture measures
+    a *time* failure: it multiplies stored rows and facts while holding series count and period
+    count fixed, so it can price aggregation and census cost but cannot reproduce real growth. Real
+    10x growth from the same source arrives as more dates, brands and channels — more series — and
+    would reach `max_rows_per_graph` (2,000) as a truthful `output_limit` refusal, which no index,
+    census or `work_mem` change fixes; only a cap change would. That is why the scale axis and the
+    cardinality axis stay separate, and both remain required exactly as the existing acceptance
+    criteria state.
+
+  provenance:
+    corrected_source: >-
+      `.ai/research/342-complete-chart-results-and-capacity.md` §4.4 ("the dominant term,
+      measured"), with §4.6 for what the fixture can and cannot prove.
+    validation: >-
+      `.ai/tmp/validation-342.md` V-3 (bottleneck contradicted by the probe set), V-4 (census
+      arithmetic adverse; five missing-dimension passes counted where `charts.json` has six), V-9
+      (constant-cardinality fixture; real growth refuses rather than times out), V-11 (no artifact
+      for the plans, census timings or ordinary timings).
+    superseded: >-
+      The whole-read figures in `extra_context` come from the campaign the validator quoted and
+      predate the correction; §4.3 of the revised report reports its own rows. They remain a scale
+      anchor only, and the attribution above replaces them as the premise. This task still produces
+      its own EXPLAIN plans, per-stage timings and artifacts instead of inheriting 342's.
