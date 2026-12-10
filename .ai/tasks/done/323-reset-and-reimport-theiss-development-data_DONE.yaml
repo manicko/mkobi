@@ -1,0 +1,112 @@
+id: '323'
+title: Reset and re-import the Theiss development data under the amended definition
+executor: DeepSeek V4.1 Flash
+verification_owner: Codex
+type: implementation
+status: blocked
+validate_gate: pending
+priority: high
+depends_on: ['322', '335']
+blocked_by: []
+blockers:
+  - id: development_stack_and_archive_inputs
+    owner: Repository maintainer (development environment)
+    state: open
+    reason: >-
+      A running development stack, a disposable Theiss dashboard and the
+      `data_old` archive set must be available, and
+      `MANAGED_BATCH__MAX_AGGREGATE_ROWS` must be widened for the import (the
+      250,000 default refuses the inventory). None of these can be produced by the
+      executor, and no acceptance criterion here is satisfiable without them.
+  - id: pre_change_development_snapshot
+    owner: Repository maintainer (development environment)
+    state: open
+    reason: >-
+      A dump or image of the pre-change development state must exist before the reset,
+      because the rollback rule is a re-import with the prior definition, not an
+      `alembic downgrade`.
+source_reference: .ai/tmp/theiss-row-reduction/direction.md
+source_section: 'Findings table — TRR-4; owner ruling 3; operational consequence'
+source_findings: [TRR-4]
+description: >-
+  Applying the amended definition changes the data contract fingerprint, so the
+  dashboard's reads and its uploads are both refused until the data is reset:
+  admission refuses an upload while the package reports `REUPLOAD_REQUIRED`
+  ("Clear incompatible dashboard data before uploading"), and a package query returns
+  `DASHBOARD_PACKAGE_DATA_INCOMPATIBLE`. The recovery is Reset data and a fresh
+  import, not a migration. Development dashboards are disposable; no legacy backfill,
+  no data-migration revision and no republish of old rows is built. Recreate the
+  THEISS test dashboards from the archives.
+  This task is **blocked on its inputs** (see `blockers`): it is not dispatchable until
+  the development stack, the archives, the widened `managed_batch.max_aggregate_rows`
+  and a pre-change dump or image exist. It runs after task 335 applied the amended
+  definition on the same dashboard, which is what makes reads and uploads refuse. This
+  task edits no test module: the selections it runs are existing files, so it does not
+  serialize against the tasks that extend them. Its only shared file is
+  `docs/03-processing/processing-api.md`, which task 334 edits after it. This work is
+  outside the current roadmap milestones.
+files:
+  - path: docs/03-processing/processing-api.md
+    targets:
+      - type: section
+        name: Clear incompatible dashboard data before uploading
+changes:
+  - >-
+    Document the definition-change recovery as one operator procedure: acknowledge
+    the definition, observe that package queries fail with
+    `DASHBOARD_PACKAGE_DATA_INCOMPATIBLE` and that uploads are refused with "Clear
+    incompatible dashboard data before uploading", Reset data (deletes every aggregate
+    row for the dashboard, sets the data status EMPTY and bumps the reset epoch), then
+    import the archives again. State that no backfill, data-migration revision or
+    republish exists for this path, and that a correction afterwards is RESET + LOAD.
+  - >-
+    Perform it on the development environment against the archives used for the
+    reduction measurement, and record the widened
+    `managed_batch.max_aggregate_rows` value actually used (the 250,000 default
+    refuses the full inventory; the default itself is not changed).
+  - >-
+    Recreate the disposable THEISS test dashboards from the archives and record their
+    identifiers and the archive set used.
+acceptance_criteria:
+  - >-
+    Before the Reset: a package query returns `DASHBOARD_PACKAGE_DATA_INCOMPATIBLE`
+    and an upload is refused with "Clear incompatible dashboard data before
+    uploading". Both responses are captured verbatim.
+  - >-
+    After the Reset: the dashboard has zero aggregate rows and its package data status
+    is EMPTY. The executed SQL and the status payload are captured.
+  - >-
+    The re-import completes with the recorded widened
+    `MANAGED_BATCH__MAX_AGGREGATE_ROWS`: every batch is COMPLETED, the package data
+    status is COMPATIBLE, and the 11 charts return rows whose totals equal the parity
+    harness totals for the same scope and archive set.
+  - >-
+    Row totals after the re-import are recorded per graph and match the reduced model
+    for the archive count used.
+  - >-
+    The commit adds no Alembic revision, no data-migration script and no backfill;
+    `git show --stat` lists the operator document and nothing else.
+  - >-
+    The pre-change development state needed for rollback is preserved out of band (a
+    database dump or an image) and its location is recorded, not committed.
+acceptance_evidence:
+  - >-
+    Criteria 1–2: the captured query refusal, the captured upload refusal with its
+    message, the zero-row query and the EMPTY status payload.
+  - >-
+    Criterion 3–4: the batch status list, the COMPATIBLE package status, the chart
+    totals beside the harness totals, and the per-graph row counts.
+  - >-
+    Criterion 5–6: `git show --stat` for the task commit and the recorded dump or image
+    location.
+out_of_scope:
+  - >-
+    The definition change itself — task 322 — and the fixture and fingerprint updates —
+    task 324. The APPEND merge semantics — task 327 — which changes nothing about this
+    reset path.
+  - >-
+    Any legacy migration, backfill, republish or data-migration Alembic revision, and
+    any change to the `max_aggregate_rows` default.
+tests_to_run:
+  - '.\Makefile.ps1 test-select tests/dashboard_packages/test_batch_api.py tests/dashboard_packages/test_package_managed_guards.py -q'
+  - '.\Makefile.ps1 migration-check'

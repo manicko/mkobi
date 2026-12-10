@@ -194,6 +194,38 @@ through the package alias map when one is bound; graph dimensions are never alia
 When that effective grouping is empty the chart is skipped, and the unconditional guard
 above still fails the run for any chart that produces no rows.
 
+### Clear incompatible dashboard data before uploading
+
+A managed package `apply` that moves the **data-contract fingerprint** (for example the grain
+change that dropped `source_channel`) invalidates the dashboard's retained rows. Until the data
+is reset, both reads and uploads are refused:
+
+- a managed package query (`POST /api/v1/dashboards/{dashboard_id}/package-query`) returns
+  `409 application/problem+json` with `code: DASHBOARD_PACKAGE_DATA_INCOMPATIBLE` and
+  `detail: "Dashboard data requires reupload"`;
+- a managed-batch admission (`POST /api/v1/dashboards/{dashboard_id}/ingestion-batches`) returns
+  the same `DASHBOARD_PACKAGE_DATA_INCOMPATIBLE` code with
+  `detail: "Clear incompatible dashboard data before uploading"`.
+
+The recovery is **Reset + re-import**, never a migration:
+
+1. Acknowledge the definition change and apply the package. The apply sets the package data status
+   to `REUPLOAD_REQUIRED` and advances `reset_epoch` by one.
+2. Reset the data with `DELETE /api/v1/dashboards/{dashboard_id}/data`. Reset deletes **every**
+   aggregate row for the dashboard, sets the package data status to `EMPTY`, and bumps
+   `reset_epoch`; it writes no aggregate rows and runs under the same per-dashboard publication
+   lock, so a concurrent publication serialises behind it.
+3. Import the archives again through a fresh managed batch. Because the dashboard starts empty,
+   the first import is a normal (additive) publication and the package data status returns to
+   `COMPATIBLE`.
+
+There is **no backfill, data-migration revision or republish** for this path: the archives are the
+single source of truth, and a re-import reproduces exactly what a fresh load would. The import needs
+its aggregate-row ceiling widened (`MANAGED_BATCH__MAX_AGGREGATE_ROWS`; the default stays
+`250000`, and each operator records the value actually used). Do not confuse Reset + re-import with
+the load-confirmation action: **RESET + LOAD** here means Reset data, then a fresh import, and it is
+the only replacement path after a correction.
+
 ### Aggregation Architecture
 
 The `AggregationService` (`src/mkobi/services/aggregation_service.py`) performs per-chart Polars GROUP BY aggregation. Key characteristics:
