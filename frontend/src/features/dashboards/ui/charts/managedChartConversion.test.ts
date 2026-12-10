@@ -1190,6 +1190,29 @@ describe('segment series fill assignment (P15)', () => {
     }
   })
 
+  it('keeps 60 unlisted channel segments exactly distinct with the perceptual guard', () => {
+    // The plan's "near 60" scale case: the same shape, 17 catalogue fills and 43 derived.
+    const segments = Array.from({ length: 60 }, (_, index) => `brand:${index}`)
+    const fills = (): string[] => [...assignSegmentSeriesStyles(v2, 'channel', segments).values()].map((style) => style.color)
+    const first = fills()
+    const second = fills()
+    const palette = CHART_PALETTES[v2.paletteId]
+    expect(first).toHaveLength(segments.length)
+    expect(second).toEqual(first)
+    expect(new Set(first).size).toBe(segments.length)
+    const catalogue = first.filter((color) => !color.startsWith('hsl('))
+    const derived = first.filter((color) => color.startsWith('hsl('))
+    expect(catalogue).toHaveLength(palette.channels.length)
+    expect(new Set(catalogue)).toEqual(new Set(palette.channels))
+    expect(derived).toHaveLength(segments.length - palette.channels.length)
+    for (const colour of derived) {
+      for (const other of first) {
+        if (colour === other) continue
+        expect(perceptualDistance76(colour, other)).toBeGreaterThanOrEqual(10)
+      }
+    }
+  })
+
   it('matches every legend entry to its plotted fill', () => {
     const segments = ['Прайм-тайм', 'Unknown', 'Вне прайм-тайм']
     for (const paletteId of CHART_PALETTE_IDS) {

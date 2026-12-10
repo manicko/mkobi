@@ -507,7 +507,8 @@ function segmentOverflowSeriesStyle(
       hue = (hue + OVERFLOW_HUE_STEP) % 360
     }
   }
-  // Defensive: reachable only if one chart holds more than 6.48 million distinct fills.
+  // Defensive: reachable only if one chart holds more than 64 800 distinct fills
+  // (18 levels x 3 600 widening hue steps).
   return { color: bestColor, pattern: '', symbol: 'circle' }
 }
 

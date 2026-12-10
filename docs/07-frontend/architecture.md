@@ -236,12 +236,13 @@ candidate that clears the module-private `perceptualDistance76` helper
 (sRGB→linear→XYZ→Lab D65, CIE76) at ΔE76 ≥ 10 against every colour used in that
 chart: pins, catalogue slots and any earlier derived colour. Exact distinctness is
 unconditional at every cardinality: catalogue colours are only required to differ
-exactly, and a population that cannot be perceptually separated — for example the
-209-segment `channel-mix` export stress fixture against its 17-colour catalogue —
-takes the deterministic maximum-separation exactly-distinct colour, which is the
-recorded best-effort residual rather than a perceptual guarantee, while the ΔE76
-≥ 10 guarantee holds for every derived colour whenever a clear candidate exists.
-If even the maximum-separation colour is perceptually identical to a used colour,
+exactly, and the ΔE76 ≥ 10 guarantee holds for every derived colour whenever a
+clear candidate exists. The shipped 209-segment `channel-mix` export stress
+fixture against its 17-colour catalogue is such a case: the bounded search clears
+the guard for all 192 derived fills (measured min ΔE76 10.55). Only a population
+beyond the 432-candidate space's separable capacity takes the deterministic
+maximum-separation exactly-distinct colour, which is the recorded best-effort
+residual rather than a perceptual guarantee. If even the maximum-separation colour is perceptually identical to a used colour,
 the walk widens deterministically across the eighteen levels to the first unused
 colour, so exact distinctness never depends on the guard. A derived colour is
 palette-independent and outside the approved catalogue; the entity
