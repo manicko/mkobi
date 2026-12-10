@@ -243,7 +243,7 @@ everywhere.
 | `measured_facts` | `int` | Source facts behind what the chart emitted, in the same source-fact unit; `measured_facts <= applicable_facts`. For the entity-dimension scatter it is the source-fact population behind the plotted points (`0` when nothing is emitted), never the drawable point count. |
 | `missing_dimension_facts` | `int` | Facts the dimension cannot place (for example, a fact without a duration). |
 | `ratio_observed_weeks` | `int \| null` | Only where a calculation reports two week counts: observed weeks that also carried the selected measure. |
-| `measures` | `map[str, {observed, available}]` | Per measure, the source facts that carried a numeric value. `available` is true exactly when `observed > 0`. |
+| `measures` | `map[str, {observed, available}]` | Per measure, the source facts that carried a numeric value. On a duration-family chart (G05 `duration-mix`, whose graph dimension includes `duration_seconds`) `observed` states the **joint pair count** — the source facts that observed *both* members of the raw/standard pair on the chart's own dimension key — not a per-measure marginal, so it is legitimately smaller than the individual marginal observations in the same scope. `available` is true exactly when `observed > 0`. |
 | `unavailable_reason` | `DashboardQueryValueReason \| null` | `no_data` when no fact observed the selected measure. |
 
 The unit is the **source fact**, the same unit the worker stores in the row's

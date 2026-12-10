@@ -4793,7 +4793,7 @@
       },
       "MeasureCoverageValue": {
         "additionalProperties": false,
-        "description": "How many source facts behind one chart observed one measure.\n\nThe unit is the **source fact**, exactly the unit task 124 stores in\n``__mkobi_coverage``: one physical aggregate ``eligible_facts`` counts once\nand one ``measures[m].observed`` counts once. Two facts that land on the same\nchart key therefore count twice, never once.\n\n``observed`` is the number of source facts in the chart that carried a\nnumeric value for the measure; it is always a part of ``observed_facts``.\n``available`` is true exactly when ``observed`` is positive, so a value that\nwas unavailable is never reported as a zero.",
+        "description": "How many source facts behind one chart observed one measure.\n\nThe unit is the **source fact**, exactly the unit task 124 stores in\n``__mkobi_coverage``: one physical aggregate ``eligible_facts`` counts once\nand one ``measures[m].observed`` counts once. Two facts that land on the same\nchart key therefore count twice, never once.\n\n``observed`` counts the source facts that contributed to this measure; it is\nalways a part of ``observed_facts``. On a duration-family chart the\ncontribution is a **joint pair observation** of the raw/standard pair on the\ngraph's own dimension key (which includes ``duration_seconds`` for G05\n``duration-mix``), so ``observed`` is the joint pair count and is legitimately\nbelow the marginal count for the selected measure. ``available`` is true\nexactly when ``observed`` is positive, so a value that was unavailable is\nnever reported as a zero.",
         "properties": {
           "available": {
             "title": "Available",

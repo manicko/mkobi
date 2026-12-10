@@ -391,10 +391,14 @@ class MeasureCoverageValue(QueryContract):
     and one ``measures[m].observed`` counts once. Two facts that land on the same
     chart key therefore count twice, never once.
 
-    ``observed`` is the number of source facts in the chart that carried a
-    numeric value for the measure; it is always a part of ``observed_facts``.
-    ``available`` is true exactly when ``observed`` is positive, so a value that
-    was unavailable is never reported as a zero.
+    ``observed`` counts the source facts that contributed to this measure; it is
+    always a part of ``observed_facts``. On a duration-family chart the
+    contribution is a **joint pair observation** of the raw/standard pair on the
+    graph's own dimension key (which includes ``duration_seconds`` for G05
+    ``duration-mix``), so ``observed`` is the joint pair count and is legitimately
+    below the marginal count for the selected measure. ``available`` is true
+    exactly when ``observed`` is positive, so a value that was unavailable is
+    never reported as a zero.
     """
 
     observed: int = Field(ge=0)

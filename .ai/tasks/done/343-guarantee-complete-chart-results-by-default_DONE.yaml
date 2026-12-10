@@ -487,3 +487,62 @@ feat_react_owner_decision_union:
   added_out_of_scope:
     - "Managed APPEND duplicate/correction integrity — separate research task 364."
     - "Ingestion or aggregation changes made only to remove coverage indicators."
+# FEAT/REACT CRITERIA ADDENDUM — attributed amendment, 2026-12-10.
+#
+# Everything above is preserved verbatim. This block records that the task is now being implemented
+# and evidenced against the main-branch (`feat/react`) criteria set, which replaces the three G1
+# addenda as the governing criteria. It withdraws nothing: the G1 addenda remain as history and as
+# additional rulings.
+# ─────────────────────────────────────────────────────────────────────────────
+feat_react_criteria_addendum:
+
+  attribution: >-
+    Implementation continuation attributed to the `feat/react` specifications
+    (`.ai/tmp/main-specs/343.yaml`, extracted at `d4ea8b2f`) and the delta audit
+    (`.ai/tmp/delta-342-343.md`). This block is the record amendment, not an implementer's
+    reinterpretation of the criteria.
+
+  governing_criteria: >-
+    Main-branch AC4–AC8 replace the three `G1/2026-12-10` addenda as the governing acceptance
+    criteria. The original AC1–AC3 stay as written; the G1 addenda are retained verbatim as
+    additional history and rulings.
+
+  criteria_status:
+    AC4: >-
+      Met without editing `managedDashboardPdfPlan.ts`. `ManagedExportSnapshotV1.results` retains
+      `metric_coverage`; `metadata.charts` keeps each chart's `state` and freezes `note: null` for a
+      source-blank gap; the PDF context prints no `Покрытие` line because the note is null. The named
+      gate is now carried by `managedDashboardPdfPlan.test.ts` — a `source_gap` entry with a null note
+      produces no line while the other Russian context lines survive — and the existing legacy
+      stored-`partial` print gate is unchanged.
+    AC5: >-
+      Met by the `MeasureCoverageValue` docstring together with the API guide. The docstring now states
+      the general rule and the duration-family case in one breath: `observed` counts the facts that
+      contributed to the measure, and on a duration-family chart the contribution is a joint pair
+      observation of the raw/standard pair on the graph's own dimension key (including
+      `duration_seconds` for G05 `duration-mix`), so it is the joint pair count and is legitimately below
+      the marginal count for the selected measure. `docs/02-dashboards/dashboards-managed-query-api.md`
+      states the same for the published table, a source comment beside the G05 bucket reduction keeps the
+      calculation readable, and the payload test `test_duration_coverage_reports_the_joint_pair_count`
+      pins the joint count strictly below the marginals. The regenerated OpenAPI and TypeScript contract
+      description changed accordingly (description text only, no schema addition).
+      NULL-versus-observed-zero, the joint-pair ratio and the `No observations` state are unchanged.
+    AC6: >-
+      Already met: the default read returns every matching fact independently of source nulls, and the
+      only volume exception is the typed `output_limit` refusal.
+    AC7: >-
+      Already met: `DP-11-B` and the ordinary `Showing N of M` statement are unchanged.
+    AC8: >-
+      Already met: the `src/mkobi` diff in range adds no ingestion or aggregation change made solely to
+      remove coverage indicators.
+
+  ac3_capacity_reading: >-
+    AC3's ≥10× clause is answered by the recorded measured refusal and by the capacity delegation to
+    task 365, not by a passing envelope. The full-dashboard 10× read refuses at 30.1 s in 3/3 runs and
+    the highest observed success is 3×. This record does not claim the envelope was met.
+
+  generated_artifacts: >-
+    The OpenAPI document and the generated TypeScript client are regenerated from the accepted docstring
+    with the repository's own commands, and `config-check --contracts` reports clean. The only artifact
+    diff is the `MeasureCoverageValue` description string; no schema, field or shape changed.
+

@@ -342,6 +342,37 @@ async def test_jointly_observed_pair_drives_the_average(covered_env: _Covered):
     assert averages["brand:B"].reason is None
 
 
+async def test_duration_coverage_reports_the_joint_pair_count(covered_env: _Covered):
+    """On G05, ``measures[m].observed`` is the joint count, not a marginal.
+
+    A holds two facts on the graph's own key. The first observed only the raw
+    family member and the second observed both, so the stored marginal
+    observation count for ``RtgPerSum`` is two while only the second fact
+    observed the raw/standard pair jointly. The chart must therefore state a
+    joint ``observed`` of one — strictly below the marginal of two. A change
+    that silently reported the marginal instead would make the two equal, which
+    is the regression this pins.
+    """
+    rows = [
+        fx.observed_row(fx.CURRENT_ROWS[0], covered=("RtgPerSum",)),
+        fx.observed_row(fx.CURRENT_ROWS[1]),
+    ]
+    response = await _query(
+        covered_env,
+        rows=rows,
+        profile_year=CURRENT_YEAR,
+        chart_ids=[covered_env.chart("G05")],
+    )
+    coverage = _chart(response, covered_env, "G05").metric_coverage
+    assert coverage is not None
+    joint = coverage.measures["RtgPerSum"].observed
+    marginals = 2  # both facts carried RtgPerSum, but only one carried the pair
+    assert joint == 1
+    assert joint < marginals
+    assert joint < coverage.observed_facts
+    assert coverage.observed_facts == 2
+
+
 async def test_zero_denominator_average_stays_unavailable(covered_env: _Covered):
     """The unchanged zero-denominator rule survives a fully observed zero raw sum."""
     source = fx.with_ratings(fx.CURRENT_ROWS[2], (0.0, 0.0, 0.0, 0.0))

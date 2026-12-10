@@ -603,4 +603,26 @@ describe('managedPdfSnapshotContext — metric coverage on the printed page', ()
     expect(context).not.toContain('Покрытие')
     expect(context).toContain('Режим измерений: brand')
   })
+
+  it('adds no coverage line for a source-gap chart frozen with a null note', () => {
+    const frozen = snapshot()
+    const gapChart = frozen.metadata.labels.charts[0]
+    // The capture pipeline freezes `state: 'source_gap'` with a null note for a
+    // source-blank gap; the PDF derives its line from that note, so the chart
+    // remains a machine-readable diagnostic in `results` and prints no line.
+    const sourceGap: ManagedExportSnapshotV1 = {
+      ...frozen,
+      metadata: {
+        ...frozen.metadata,
+        charts: [{ chart_id: gapChart.chart_id, state: 'source_gap', note: null }],
+      },
+    }
+    const context = managedPdfSnapshotContext(sourceGap)
+    expect(context).not.toContain('Покрытие')
+    expect(context).not.toContain(gapChart.title)
+    // The other Russian context lines survive unchanged.
+    expect(context).toContain('Режим измерений: brand')
+    expect(context).toContain(`Аудитория: ${frozen.metadata.labels.audience}`)
+    expect(context).toContain(`Период: ${frozen.metadata.date_from} — ${frozen.metadata.date_to}`)
+  })
 })

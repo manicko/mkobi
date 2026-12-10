@@ -334,6 +334,13 @@ def _observed_value(total: ObservedMeasure) -> TypedValue:
 
 def _family_bucket(ratio: FamilyRatio) -> ObservedBucket:
     """One duration profile group: its source facts and the pair's joint count."""
+    # G05 semantics: the bucket's observation is the stored family pair's joint
+    # count, so the chart's ``measures[m].observed`` states the facts that
+    # observed *both* raw/standard members on the graph's own dimension key
+    # (which includes ``duration_seconds`` for G05 ``duration-mix``). It is never
+    # a per-measure marginal: a fact that observed only one member is a marginal
+    # observation but not a joint one, so ``observed`` may be legitimately below
+    # the marginal count for the selected measure.
     return ObservedBucket(
         facts=ratio.facts,
         available=ratio.raw.observed is not None,
