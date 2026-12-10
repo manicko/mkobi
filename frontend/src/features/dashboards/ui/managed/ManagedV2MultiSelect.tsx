@@ -108,6 +108,11 @@ function resolvedSelectionLabel(
  * checked and individually deselectable, using the label retained for it. The
  * value, the request field and the option page contract are unchanged: this is a
  * display-only union of the page and the draft selection.
+ *
+ * The union must not reorder the list the reader is working in: a value the page
+ * omits re-enters at the relative position it had in `previousOrder` (the order
+ * the panel last rendered), so checking a middle row never moves it to the end.
+ * A value the previous order never named is appended, exactly as before.
  */
 function selectionPanelOptions(
   options: readonly OptionValue[],
@@ -115,13 +120,37 @@ function selectionPanelOptions(
   labelByValue: ReadonlyMap<string, string>,
   rowOptionValue: (value: string) => boolean,
   retained: Readonly<Record<string, string>>,
+  previousOrder: readonly string[],
 ): OptionValue[] {
   const rendered = [...options]
   const present = new Set(options.map((option) => option.value))
+  const previousIndex = new Map(previousOrder.map((value, index) => [value, index] as const))
   for (const value of values) {
     if (present.has(value)) continue
     present.add(value)
-    rendered.push({ value, label: resolvedSelectionLabel(value, labelByValue, rowOptionValue(value), retained) })
+    const option = { value, label: resolvedSelectionLabel(value, labelByValue, rowOptionValue(value), retained) }
+    const index = previousIndex.get(value)
+    if (index === undefined) {
+      rendered.push(option)
+      continue
+    }
+    // After the last rendered value that preceded it, else before the first one
+    // that followed it, else at the end.
+    let after = -1
+    for (let position = 0; position < rendered.length; position += 1) {
+      const candidate = previousIndex.get(rendered[position].value)
+      if (candidate !== undefined && candidate < index) after = position
+    }
+    if (after >= 0) {
+      rendered.splice(after + 1, 0, option)
+      continue
+    }
+    const before = rendered.findIndex((candidate) => {
+      const candidateIndex = previousIndex.get(candidate.value)
+      return candidateIndex !== undefined && candidateIndex > index
+    })
+    if (before >= 0) rendered.splice(before, 0, option)
+    else rendered.push(option)
   }
   return rendered
 }
@@ -221,8 +250,9 @@ function managedMultiselectSummary(
  *
  * The backend omits a control's own selected values from its page, so the open
  * surface renders {@link selectionPanelOptions}: the page unioned with the draft
- * selection's retained labels. A selected value therefore stays listed, checked
- * and individually deselectable instead of disappearing from its own panel.
+ * selection's retained labels, each re-merged value at the row position it had
+ * before. A selected value therefore stays listed, checked and individually
+ * deselectable instead of disappearing from its own panel or jumping to the end.
  *
  * The ancillary rows carry `role="presentation"` so the menu's close-on-focus-out
  * validation never treats them as selectable options.
@@ -279,13 +309,29 @@ export function ManagedV2MultiSelect({
   )
   // The page omits the control's own selected values, so the open panel re-merges
   // them: a selected value stays listed, checked and individually deselectable.
+  // The previous render's row order places a re-merged value back where it was;
+  // a genuinely new search starts a fresh order instead of inheriting positions
+  // from the previous term's results.
+  const searchValue = search?.value ?? ''
+  const [renderedOrder, setRenderedOrder] = useState<{ search: string; order: readonly string[] }>(
+    () => ({ search: searchValue, order: [] }),
+  )
   const renderedOptions = selectionPanelOptions(
     options,
     values,
     new Map(options.map((option) => [option.value, option.label] as const)),
     provenRowValue,
     retained,
+    renderedOrder.search === searchValue ? renderedOrder.order : [],
   )
+  /* eslint-disable react-hooks/set-state-in-effect -- the rendered row order is the next merge's reference */
+  useEffect(() => {
+    const order = renderedOptions.map((option) => option.value)
+    setRenderedOrder((previous) => previous.search === searchValue &&
+      previous.order.length === order.length && previous.order.every((value, index) => value === order[index])
+      ? previous : { search: searchValue, order })
+  }, [searchValue, renderedOptions])
+  /* eslint-enable react-hooks/set-state-in-effect */
   const triggerRef = useRef<HTMLDivElement>(null)
   const listRef = useRef<HTMLUListElement>(null)
   const focusedOptionRef = useRef<Element | null>(null)

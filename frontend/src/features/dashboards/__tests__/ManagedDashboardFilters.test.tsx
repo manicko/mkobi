@@ -1308,6 +1308,63 @@ describe('ManagedDashboardFilters V2 accepted selected labels (task 156 7dd97ca0
     expect(onChange).toHaveBeenLastCalledWith('category', [])
   })
 
+  it('keeps a toggled mid-list row at its index when the next page omits it', async () => {
+    // A row multiselect page renders its own declared order. A check changes the
+    // option context, and the replacement page omits the value the API now
+    // excludes from the control's own selection. The merged selected row must
+    // re-enter at the index the reader checked it, not move to the end.
+    const user = userEvent.setup()
+    const onChange = vi.fn()
+    const pageOrder = [
+      { value: 'alpha', label: 'Alpha' },
+      { value: 'charlie', label: 'Charlie' },
+      { value: 'echo', label: 'Echo' },
+      { value: 'bravo', label: 'Bravo' },
+      { value: 'delta', label: 'Delta' },
+    ]
+    const fullPage: OptionPage = {
+      control_id: 'category', total_count: pageOrder.length, offset: 0, limit: 100,
+      values: pageOrder, validity: { control_id: 'category', valid: ['charlie'], invalid: [] },
+    }
+    const { rerender } = render(v2Controls({
+      selections: { category: ['charlie'] }, pages: { category: fullPage }, onChange,
+    }))
+    await user.click(screen.getByRole('combobox', { name: 'Category' }))
+    // The surface's own clear row and divider also carry role="option"; only the
+    // data rows mount a checkbox.
+    const rowNames = () => within(screen.getByRole('listbox', { name: 'Category' }))
+      .queryAllByRole('option')
+      .filter((option) => within(option).queryByRole('checkbox') !== null)
+      .map((option) => option.textContent)
+    expect(rowNames()).toEqual(['Alpha', 'Charlie', 'Echo', 'Bravo', 'Delta'])
+
+    // The replacement page drops the checked value; its retained label keeps the
+    // row listed, checked and in the same position between its neighbours.
+    rerender(v2Controls({
+      selections: { category: ['charlie'] },
+      pages: { category: { ...fullPage, values: pageOrder.filter((option) => option.value !== 'charlie') } },
+      labels: { category: { charlie: 'Charlie' } },
+      onChange,
+    }))
+    expect(rowNames()).toEqual(['Alpha', 'Charlie', 'Echo', 'Bravo', 'Delta'])
+    const charlie = within(screen.getByRole('listbox', { name: 'Category' }))
+      .getByRole('option', { name: 'Charlie' })
+    expect(charlie).toHaveAttribute('aria-selected', 'true')
+    expect(within(charlie).getByRole('checkbox')).toBeChecked()
+
+    // A later page that restores the value keeps the same order as well.
+    rerender(v2Controls({
+      selections: { category: ['charlie'] }, pages: { category: fullPage },
+      labels: { category: { charlie: 'Charlie' } }, onChange,
+    }))
+    expect(rowNames()).toEqual(['Alpha', 'Charlie', 'Echo', 'Bravo', 'Delta'])
+
+    // Unchecking removes exactly that value.
+    await user.click(within(screen.getByRole('listbox', { name: 'Category' }))
+      .getByRole('option', { name: 'Charlie' }))
+    expect(onChange).toHaveBeenLastCalledWith('category', [])
+  })
+
   it('keeps a distinct row multiselect label over the value itself across a page replacement', () => {
     // A row value's API label can differ from the value. After the page is
     // replaced the accepted label must win over the value's own text, so a

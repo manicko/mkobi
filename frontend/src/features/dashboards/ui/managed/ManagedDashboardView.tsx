@@ -736,6 +736,30 @@ function v2Terminal(error: unknown, failure: ManagedQueryFailure): boolean {
 }
 
 /**
+ * The option results a draft-context change keeps on screen.
+ *
+ * A check or uncheck changes the draft option context, which drops the cached
+ * pages. A searched page whose term the reader still sees is not cleared by that
+ * alone: the same-term reissue replaces it when it answers, so the open list is
+ * neither blanked nor rebuilt in the meantime. Only the accepted snapshot for the
+ * current context governs eligibility; this page is display-only and never a
+ * validity authority. A failed result keeps no page to hold.
+ */
+function retainedSearchResults(
+  results: Readonly<Record<string, V2OptionResult>>,
+  searchText: Readonly<Record<string, string>>,
+): Record<string, V2OptionResult> {
+  const retained: Record<string, V2OptionResult> = {}
+  for (const [controlId, result] of Object.entries(results)) {
+    const term = searchText[controlId] ?? ''
+    if (term && result.page && result.failedOffset === undefined && result.search === term) {
+      retained[controlId] = result
+    }
+  }
+  return retained
+}
+
+/**
  * One accepted scope result with the exact request, response and generation it
  * belongs to (plan 81 M10).
  *
@@ -942,13 +966,6 @@ function ManagedV2DashboardView({
   const [optionSnapshot, setOptionSnapshot] = useState<{ key: string; pages: Record<string, OptionPage> } | null>(null)
   /** Whether the last settled restore rejected the saved audience value. */
   const [audienceRejected, setAudienceRejected] = useState(false)
-  const [optionCache, setOptionCache] = useState<{ context: string; results: Record<string, V2OptionResult> }>(
-    () => ({ context: optionStoreId, results: {} }),
-  )
-  if (optionCache.context !== optionStoreId) {
-    setOptionCache({ context: optionStoreId, results: {} })
-  }
-  const optionResults = optionCache.results
   /**
    * The reader's active search text per control.
    *
@@ -960,14 +977,24 @@ function ManagedV2DashboardView({
   const [optionSearchText, setOptionSearchText] = useState<Record<string, string>>({})
   const optionSearchTextRef = useRef(optionSearchText)
   optionSearchTextRef.current = optionSearchText
+  const [optionCache, setOptionCache] = useState<{ context: string; results: Record<string, V2OptionResult> }>(
+    () => ({ context: optionStoreId, results: {} }),
+  )
+  if (optionCache.context !== optionStoreId) {
+    // A same-term reissue replaces the searched page; until it answers that page
+    // stays displayed instead of blanking an otherwise usable list.
+    setOptionCache({ context: optionStoreId, results: retainedSearchResults(optionCache.results, optionSearchText) })
+  }
+  const optionResults = optionCache.results
   /**
    * The option context a checkbox edit replaced, while its retained search terms
    * still need to be re-issued.
    *
-   * A check or uncheck changes the draft option context and clears the searched
-   * panel's pages, so the panel must not present the unfiltered replacement page
-   * as if it matched the visible text. The value is the context *before* the edit
-   * and is the trigger for the pass below; another draft edit never starts one.
+   * A check or uncheck changes the draft option context; the page already shown
+   * for a retained term stays visible until its reissue answers, so the panel
+   * must not present an unfiltered replacement page as if it matched the visible
+   * text. The value is the context *before* the edit and is the trigger for the
+   * pass below; another draft edit never starts one.
    */
   const [reissueFor, setReissueFor] = useState<string | null>(null)
 
@@ -1276,7 +1303,14 @@ function ManagedV2DashboardView({
     const pending: V2OptionOperation = { controlId, context, search, offset, key, controller: new AbortController() }
     operation.current = pending
     setActiveOperation(pending)
-    const prior = offset > 0 ? pages[controlId] : undefined
+    // A next page continues the page already displayed. A refresh of the very
+    // term on screen — the reissue a draft edit issues — also keeps that page
+    // until its response arrives, so the panel is not blanked while it is in
+    // flight. A genuinely new term has no displayed page of its own and replaces
+    // the list exactly as before.
+    const displayed = overlays[controlId]
+    const prior = offset > 0 ? pages[controlId]
+      : displayed?.search === search ? displayed.page : undefined
     const updateResult = (result: V2OptionResult) => setOptionCache((previous) => ({ ...previous,
       results: { ...previous.results, [controlId]: result } }))
     updateResult({ context, search, page: prior })

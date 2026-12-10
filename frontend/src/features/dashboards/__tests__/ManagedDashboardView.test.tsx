@@ -3367,6 +3367,75 @@ describe('ManagedDashboardView option panel stays open with deselectable selecti
     expect(chartCalls().at(-1)![1].entity_scope?.category_ids).toEqual(['Unverified'])
   })
 
+  it('keeps a toggled mid-list row and the whole searched list in place while its refresh is pending', async () => {
+    const dashboard = makeV2Dashboard()
+    const held = hold<{ data: DashboardPackageQueryResponse }>()
+    const isReissue = (request: DashboardPackageQueryRequest) =>
+      request.options?.some((option) => option.control_id === 'entities' && option.search === 'Competitor') === true &&
+      (request.entity_scope?.entity_ids ?? []).includes('Competitor 5')
+    let holdReissue = false
+    post.mockImplementation((_url, request) => {
+      if (holdReissue && isReissue(request)) {
+        holdReissue = false
+        return held.promise
+      }
+      return Promise.resolve({ data: exclusiveResponse(dashboard, request) })
+    })
+    const user = userEvent.setup()
+    renderView(dashboard)
+    await screen.findByText(MANAGED_AUDIENCE_REQUIRED_MESSAGE)
+    await expectOptionStoreSettled()
+    await choose('Audience', 'Adults 18+')
+    await applyFilters()
+    await screen.findByTestId('managed-chart-card-annual')
+    await screen.findByTestId('managed-chart-card-channels')
+    await expectOptionStoreSettled()
+    const settledChartCalls = chartCalls().length
+
+    // A server search narrows an open list; the value checked below sits in the
+    // middle of it, so a move to the end would be visible.
+    await user.click(screen.getByRole('combobox', { name: 'Entities' }))
+    const surface = await screen.findByRole('listbox', { name: 'Entities' })
+    await user.type(within(surface).getByRole('textbox', { name: 'Entities search' }), 'Competitor')
+    await waitFor(() => expect(post.mock.calls.some(([, request]) =>
+      request.options?.some((option) => option.control_id === 'entities' && option.search === 'Competitor'))).toBe(true))
+    const order = () => within(screen.getByRole('listbox', { name: 'Entities' }))
+      .queryAllByRole('option')
+      .filter((option) => within(option).queryByRole('checkbox') !== null)
+      .map((option) => option.textContent ?? '')
+    await waitFor(() => expect(order()).toHaveLength(100))
+    const rendered = order()
+    expect(rendered.indexOf('Competitor 5')).toBe(5)
+
+    // The check changes the option context and reissues the same term. While that
+    // replacement is held, the list the reader already sees must not be cleared
+    // or rebuilt, and the search text and menu stay.
+    holdReissue = true
+    await user.click(within(surface).getByRole('option', { name: 'Competitor 5' }))
+    await waitFor(() => expect(post.mock.calls.some(([, request]) => isReissue(request))).toBe(true))
+    const pending = screen.getByRole('listbox', { name: 'Entities' })
+    expect(within(pending).getByRole('textbox', { name: 'Entities search' })).toHaveValue('Competitor')
+    expect(order()).toEqual(rendered)
+    expect(within(pending).getByRole('option', { name: 'Competitor 5' })).toHaveAttribute('aria-selected', 'true')
+
+    // The replacement page omits the checked value (the API excludes a control's
+    // own selection); the row re-enters at exactly its index and the surviving
+    // rows keep their relative order.
+    const [heldRequest] = post.mock.calls.filter(([, request]) => isReissue(request)).map(([, request]) => request)
+    await act(async () => {
+      held.resolve({ data: exclusiveResponse(dashboard, heldRequest) })
+      await held.promise
+    })
+    await waitFor(() => expect(within(screen.getByRole('listbox', { name: 'Entities' }))
+      .getByRole('option', { name: 'Competitor 5' })).toHaveAttribute('aria-selected', 'true'))
+    const settled = order()
+    expect(settled).toEqual(rendered)
+    expect(settled.indexOf('Competitor 5')).toBe(5)
+
+    // Draft toggles never dispatch a chart read.
+    expect(chartCalls().length).toBe(settledChartCalls)
+  })
+
   it('keeps the typed search text when a check changes the option context', async () => {
     const dashboard = makeV2Dashboard()
     const staleSearch = hold<{ data: DashboardPackageQueryResponse }>()
