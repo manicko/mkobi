@@ -96,10 +96,14 @@ SEEDED_CHILD_COUNTS = {
 #: (3 graphs, 150 rows, 4 owned filters, 1 owned layout, populated sibling). One
 #: statement per runtime id plus two deletes plus the fixed auth/lock/cleanup
 #: statements. A hidden ``synchronize_session='fetch'`` SELECT or a re-introduced
-#: eager load pushes the count past this value. Measured at 25 after the globals
-#: delete became a Core statement; the previous value was 31, which included the
-#: flush-time ``Filter.dashboards`` cascade load for each owned filter.
-STATEMENT_CEILING = 25
+#: eager load pushes the count past this value. Re-measured at 24 on the shipped
+#: tree: 4 filter selects, 4 shared-filter reads, 3 filter deletes, 1 layout read,
+#: 2 deletes and 9 fixed auth/lock statements. No statement in the delete path
+#: reads a runtime graph id, so the 4-to-1 collapse does not move this count; the
+#: previous 25 was a stale measurement (the delete path and this fixture are
+#: byte-identical from the batch base). The earlier value was 31, which included
+#: the flush-time ``Filter.dashboards`` cascade load for each owned filter.
+STATEMENT_CEILING = 24
 
 #: Tables that hold only the retained aggregate volume or a delete cascade's
 #: materialised children. No statement after the advisory lock may read one.

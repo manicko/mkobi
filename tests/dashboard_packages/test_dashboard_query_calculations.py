@@ -1255,7 +1255,7 @@ async def test_many_retained_rows_reduce_completely_before_small_bounded_fetch(
 
     maker, _, service, result = managed_query_env
     graph_id = result.binding.runtime_ids.graphs[
-        fx.chart_id_for(result.binding.snapshot, code)
+        fx.stored_graph_key_for(result.binding.snapshot, code)
     ]
     async with maker() as db:
         await fx.insert_bases(

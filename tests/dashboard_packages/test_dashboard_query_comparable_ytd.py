@@ -82,7 +82,7 @@ async def test_ytd_uses_full_eligible_cutoff_and_compares_observed_leap_windows(
     scope_env: _QueryEnv,
 ):
     g03 = scope_env.chart("G03")
-    g03_graph = scope_env.result.binding.runtime_ids.graphs[g03]
+    g03_graph = scope_env.graph("G03")
     with fx.capture_query_reads(scope_env.maker) as reads:
         response = await scope_env.client.post(
             scope_env.url, json=_request(scope_env, "G03")

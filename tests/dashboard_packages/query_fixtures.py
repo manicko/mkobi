@@ -307,6 +307,15 @@ def chart_id_for(definition: Any, code: str) -> str:
     return str(next(chart.id for chart in definition.charts if chart.code == code))
 
 
+def stored_graph_key_for(definition: Any, code: str) -> str:
+    """Resolve the stored-graph key a chart's code shares (G01-G04 collapse)."""
+    return str(
+        next(
+            chart.stored_graph_key for chart in definition.charts if chart.code == code
+        )
+    )
+
+
 def entity_scope(
     *, mode: str = "brand", entities: Iterable[str] = ()
 ) -> dict[str, Any]:

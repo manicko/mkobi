@@ -1883,7 +1883,7 @@ class TestDashboardMetadataReads:
         connection = (await async_db_session.connection()).sync_connection
         with _StatementCounter(connection) as counter:
             detail = await service.get_dashboard(
-                dashboard_id, test_user["id"], async_db_session, user_role="user"
+                dashboard_id, test_user["id"], async_db_session, user_role="viewer"
             )
         assert detail is not None
         assert detail.layout is not None
@@ -1898,7 +1898,7 @@ class TestDashboardMetadataReads:
 
         with pytest.raises(AppException):
             await service.get_dashboard(
-                dashboard_id, uuid4(), async_db_session, user_role="user"
+                dashboard_id, uuid4(), async_db_session, user_role="viewer"
             )
 
     async def test_detail_read_issues_one_dashboard_scoped_binding_select(
@@ -1947,7 +1947,7 @@ class TestDashboardMetadataReads:
         connection = (await async_db_session.connection()).sync_connection
         with _StatementCounter(connection) as counter:
             detail = await service.get_dashboard(
-                dashboard_id, test_user["id"], async_db_session, user_role="user"
+                dashboard_id, test_user["id"], async_db_session, user_role="viewer"
             )
 
         assert detail is not None
@@ -2038,7 +2038,7 @@ class TestDashboardMetadataReads:
         connection = (await async_db_session.connection()).sync_connection
         with _StatementCounter(connection) as counter:
             detail = await service.get_dashboard(
-                dashboard_id, test_user["id"], async_db_session, user_role="user"
+                dashboard_id, test_user["id"], async_db_session, user_role="viewer"
             )
 
         assert detail is not None
@@ -2113,7 +2113,7 @@ class TestDashboardMetadataReads:
         connection = (await async_db_session.connection()).sync_connection
         with _StatementCounter(connection) as counter:
             listed = await service.get_user_dashboards(
-                test_user["id"], async_db_session, user_role="user"
+                test_user["id"], async_db_session, user_role="viewer"
             )
         self._assert_metadata_only(counter)
         summary = next(item for item in listed if str(item.id) == str(dashboard_id))
@@ -2167,7 +2167,7 @@ class TestDashboardMetadataReads:
         try:
             assert await DashboardRepository().get(dashboard_id, async_db_session)
             await service.get_user_dashboards(
-                test_user["id"], async_db_session, user_role="user"
+                test_user["id"], async_db_session, user_role="viewer"
             )
             await DashboardRepository().get_all(async_db_session, limit=5)
             assert await DashboardRepository().get_by_name(
@@ -2661,7 +2661,7 @@ class TestGraphCreationMetadataReads:
                     await db.commit()
 
             assert applied.changed
-            assert len(applied.binding.runtime_ids.graphs) == 11
+            assert len(applied.binding.runtime_ids.graphs) == 8
             statements = [_normalize(statement) for statement in seam["statements"]]
             assert statements, "the reconcile did not reach the create seam"
             assert len(statements) == 1, statements
@@ -2997,7 +2997,7 @@ class TestDashboardUpdateMetadataReads:
 
             assert applied.changed
             assert applied.binding.definition_revision == 2
-            assert len(applied.binding.runtime_ids.graphs) == 11
+            assert len(applied.binding.runtime_ids.graphs) == 8
 
             statements = [_normalize(statement) for statement in seam["statements"]]
             assert statements, "the apply did not reach the update seam"
@@ -3031,7 +3031,7 @@ class TestDashboardUpdateMetadataReads:
                     .select_from(AggregatedData)
                     .where(AggregatedData.dashboard_id == dashboard_id)
                 )
-            assert retained_after == retained_before == 40
+            assert retained_after == retained_before == (len(graph_ids) - 1) * 4
         finally:
             service.dashboard_repo.update = original_update  # type: ignore[method-assign]
             if dashboard_id is not None:

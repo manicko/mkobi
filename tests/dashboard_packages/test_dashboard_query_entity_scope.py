@@ -216,6 +216,11 @@ class _QueryEnv:
     def chart(self, code: str) -> str:
         return fx.chart_id_for(self.result.binding.snapshot, code)
 
+    def graph(self, code: str):
+        """The runtime graph id a chart code resolves to (via its stored key)."""
+        key = fx.stored_graph_key_for(self.result.binding.snapshot, code)
+        return self.result.binding.runtime_ids.graphs[key]
+
 
 @pytest.fixture
 def scope_rows() -> tuple[fx.SourceRow, ...]:
@@ -380,9 +385,7 @@ async def test_market_rank_uses_one_canonical_graph_for_every_chart_subset(
             categories=("C1", "C2"), entities=("Zero", "Other", "OTHERS", "Missing")
         ),
     }
-    canonical_graph = scope_env.result.binding.runtime_ids.graphs[
-        scope_env.chart("G01")
-    ]
+    canonical_graph = scope_env.graph("G01")
     expected_order = ["brand:OTHERS", "brand:Other", "brand:Zero", "others"]
     combined: dict[str, Any] = {}
     generation: dict[str, Any] = {}
@@ -499,12 +502,16 @@ async def test_ungrouped_scope_counts_rank_and_buckets_before_bounded_transfer(
 async def test_complete_chart_refuses_a_named_group_missing_from_canonical_rank(
     scope_env: _QueryEnv,
 ):
-    share_id = scope_env.chart("G02")
+    # G01-G04 now share one stored graph, so a base chart can no longer hold a
+    # group absent from the canonical rank. A segment chart (G05) keeps its own
+    # stored graph while the rank is read from the base volume graph, so an extra
+    # group under G05 alone reproduces the invariant the guard defends.
+    share_id = scope_env.chart("G05")
     async with scope_env.maker() as db:
         await fx.insert_bases(
             db,
             scope_env.result.dashboard_id,
-            {share_id: scope_env.result.binding.runtime_ids.graphs[share_id]},
+            {share_id: scope_env.graph("G05")},
             (replace(_rows()[0], brand="Share only"),),
         )
         await db.commit()

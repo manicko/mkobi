@@ -283,7 +283,7 @@ async def test_preview_reports_the_packaged_fingerprints_without_acknowledgement
     assert preview.data_contract_fingerprint == data_hash == PACKAGED_DATA_FINGERPRINT
     assert preview.fingerprint != V1_DEFINITION_FINGERPRINT
     assert preview.requires_acknowledgement is False
-    assert len([change for change in preview.changes if change.entity == "graph"]) == 11
+    assert len([change for change in preview.changes if change.entity == "graph"]) == 8
 
 
 async def test_apply_activates_the_packaged_resource_without_data_invalidation(
@@ -305,7 +305,7 @@ async def test_apply_activates_the_packaged_resource_without_data_invalidation(
     assert binding.version == "2.0.0"
     assert binding.definition_revision == 1
     assert activated.data_state.reset_epoch == 0
-    assert len(binding.runtime_ids.graphs) == 11
+    assert len(binding.runtime_ids.graphs) == 8
     assert [row.heading for row in binding.snapshot.layout.sections if row.heading] == [
         "01 · Рынок и динамика",
         "02 · Структура размещения",

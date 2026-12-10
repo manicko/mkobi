@@ -301,7 +301,12 @@ def disposable_context(
         data_contract_fingerprint=data,
         definition_revision=1,
         runtime_ids=DashboardPackageRuntimeIds(
-            graphs={chart.id: uuid4() for chart in definition.charts}
+            graphs={
+                key: uuid4()
+                for key in dict.fromkeys(
+                    chart.stored_graph_key for chart in definition.charts
+                )
+            }
         ),
     )
     admission = BatchAdmission(
@@ -495,12 +500,12 @@ def _graph_evidence(
 ) -> tuple[GraphEvidence, ...]:
     return tuple(
         GraphEvidence(
-            code=chart_id,
+            code=graph_key,
             parts=len(graph.parts),
             rows=sum(part.rows for part in graph.parts),
             bytes=sum(part.bytes for part in graph.parts),
         )
-        for chart_id, graph in zip(definition_order, prepared.graphs, strict=True)
+        for graph_key, graph in zip(definition_order, prepared.graphs, strict=True)
     )
 
 
@@ -555,7 +560,9 @@ def prepare_capacity(
     if expected is not None and len(expected) != len(inventory):
         raise CapacityError("the approved expectation names a different member count")
     definition = load_dashboard_package(dashboard)
-    definition_order = tuple(chart.id for chart in definition.charts)
+    definition_order = tuple(
+        dict.fromkeys(chart.stored_graph_key for chart in definition.charts)
+    )
 
     started_wall = time.perf_counter()
     started_cpu = time.process_time()

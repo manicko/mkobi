@@ -697,6 +697,7 @@ class Rehearsal:
     dashboard_id: UUID
     before: Identity
     after_publish: Retained
+    collapsed_rows: int
     v1_source: str
     published: PublishedRound
     upgrade: Transition
@@ -853,6 +854,24 @@ async def retained_state(maker: Any, dashboard_id: UUID) -> Retained:
         retained_fingerprint=_digest(owned_rows),
         access=tuple((str(item.user_id), str(item.permission)) for item in access),
     )
+
+
+async def _rows_for_graphs(
+    maker: Any, dashboard_id: UUID, graph_ids: list[UUID]
+) -> int:
+    """Count the retained aggregate rows owned by the given runtime graphs."""
+    if not graph_ids:
+        return 0
+    async with maker() as db:
+        rows = (
+            await db.execute(
+                select(AggregatedData.id).where(
+                    AggregatedData.dashboard_id == dashboard_id,
+                    AggregatedData.graph_id.in_(graph_ids),
+                )
+            )
+        ).all()
+    return len(rows)
 
 
 # --- Cleanup ----------------------------------------------------------------
@@ -1085,6 +1104,53 @@ MOVABLE_IDENTITIES = ("definition_revision", "fingerprint", "layout_headings")
 #: processor version 2 describes blank numeric cells differently from version 1.
 MOVED_DATA_IDENTITIES = ("data_contract_fingerprint", "reset_epoch")
 
+#: The deliberate 4-to-1 BAR collapse (task 325): the three redundant base graphs
+#: exist in the frozen V1 eleven-graph layout and are absent from the collapsed V2
+#: layout. The upgrade removes them and the reverse adds them back; every surviving
+#: graph keeps its exact runtime id.
+COLLAPSED_BASE_GRAPHS: tuple[str, ...] = (
+    "annual-brand-share",
+    "brand-year-comparison",
+    "weekly-brand-comparison",
+)
+
+
+def collapse_changes(
+    before: Mapping[str, str], after: Mapping[str, str]
+) -> tuple[list[str], list[str]]:
+    """Return the ``(removed, added)`` graph keys of a v1 <-> v2 switch."""
+    return (
+        sorted(set(before) - set(after)),
+        sorted(set(after) - set(before)),
+    )
+
+
+def _require_collapse_only(
+    step: str,
+    before: Mapping[str, str],
+    after: Mapping[str, str],
+) -> None:
+    """Allow exactly the 4-to-1 collapse; every surviving graph id is preserved.
+
+    The upgrade removes the three redundant base graphs and adds none; the reverse
+    adds them back and removes none. Any other add or remove, and any change to a
+    surviving graph's runtime id, is still an identity the switch must preserve.
+    """
+    removed, added = collapse_changes(before, after)
+    collapsed = sorted(COLLAPSED_BASE_GRAPHS)
+    forward = removed == collapsed and not added
+    reverse = added == collapsed and not removed
+    if not (forward or reverse):
+        raise RehearsalRefused(
+            f"{step} moved chart runtime identities beyond the deliberate 4->1 "
+            f"collapse: removed={removed} added={added}"
+        )
+    for key in set(before) & set(after):
+        if before[key] != after[key]:
+            raise RehearsalRefused(
+                f"{step} changed the surviving graph runtime id for {key!r}"
+            )
+
 
 def _require_definition_switch(step: str, transition: Transition) -> None:
     """A versioned switch moves the definition and the retained-data contract only.
@@ -1093,9 +1159,13 @@ def _require_definition_switch(step: str, transition: Transition) -> None:
     *must* require an acknowledgement and *must* move ``data_contract_fingerprint``
     and ``reset_epoch``; anything else that moved is an identity that has to
     survive. Chart and layout runtime ids are compared by exact value on the same
-    dashboard, because retained aggregates hang off them. Filters are presentation
-    controls, so a definition may replace them (V1's display-group brand and
-    advertiser rows give way to V2's entity scope, and return on the reverse).
+    dashboard, because retained aggregates hang off them. A versioned switch may
+    collapse the four redundant BAR base graphs onto one (the deliberate 4-to-1
+    collapse): the upgrade removes those three keys and the reverse adds them back,
+    while every surviving graph id and the layout id stay exact. Filters are
+    presentation controls, so a definition may replace them (V1's display-group
+    brand and advertiser rows give way to V2's entity scope, and return on the
+    reverse).
     """
     if not transition.preview["requires_acknowledgement"]:
         raise RehearsalRefused(
@@ -1111,6 +1181,8 @@ def _require_definition_switch(step: str, transition: Transition) -> None:
         for item in moved
         if not item.startswith(allowed)
         and not item.startswith("runtime_identities.filters:")
+        # The deliberate 4-to-1 base-graph collapse is validated separately below.
+        and not item.startswith("runtime_identities.graphs:")
     ]
     if offending:
         raise RehearsalRefused(
@@ -1127,11 +1199,11 @@ def _require_definition_switch(step: str, transition: Transition) -> None:
             f"{step} did not advance the data epoch exactly once: "
             f"{transition.before.reset_epoch} -> {transition.after.reset_epoch}"
         )
-    if (
-        transition.before.runtime_identities["graphs"]
-        != (transition.after.runtime_identities["graphs"])
-    ):
-        raise RehearsalRefused(f"{step} moved chart runtime identities")
+    _require_collapse_only(
+        step,
+        transition.before.runtime_identities["graphs"],
+        transition.after.runtime_identities["graphs"],
+    )
     if (
         transition.before.runtime_identities["layouts"]
         != (transition.after.runtime_identities["layouts"])
@@ -1251,12 +1323,30 @@ def _require_generation_conflict(step: str, stale: StaleRequest) -> None:
 
 
 def _require_census_agrees(
-    step: str, before: PublishedRound, after: PublishedRound
+    step: str,
+    before: PublishedRound,
+    after: PublishedRound,
+    *,
+    collapsed_rows: int,
 ) -> None:
-    """A re-import of the same source republishes the same chart census."""
-    if before.counts != after.counts:
+    """A re-import republishes the same chart census; only the collapse drops rows.
+
+    The 4-to-1 collapse removes the three redundant base graphs, so the aggregate
+    row total falls by exactly those copies. Every other count (source, eligible,
+    excluded) and every chart value is unchanged.
+    """
+    before_counts = dict(before.counts)
+    after_counts = dict(after.counts)
+    before_aggregate = before_counts.pop("aggregate_rows", 0)
+    after_aggregate = after_counts.pop("aggregate_rows", 0)
+    if before_counts != after_counts:
         raise RehearsalRefused(
             f"the {step} census changed: {before.counts} -> {after.counts}"
+        )
+    if before_aggregate - after_aggregate != collapsed_rows:
+        raise RehearsalRefused(
+            f"the {step} aggregate-row total did not fall by exactly the collapsed "
+            f"copies: {before_aggregate} -> {after_aggregate}, collapsed={collapsed_rows}"
         )
 
 
@@ -1409,6 +1499,15 @@ async def rehearse(
         )
     if await identity(maker, dashboard_id) != pre_apply:
         raise RehearsalRefused("the refused upgrade still moved the stored identity")
+    # The 4-to-1 collapse is delete-only: the apply removes the three redundant
+    # base graphs, so their rows cascade. Capture their pre-apply count to prove
+    # exactly those copies were removed and the canonical/segment rows survived.
+    collapsed_graph_ids = [
+        UUID(str(pre_apply.runtime_identities["graphs"][key]))
+        for key in COLLAPSED_BASE_GRAPHS
+        if key in pre_apply.runtime_identities["graphs"]
+    ]
+    collapsed_rows = await _rows_for_graphs(maker, dashboard_id, collapsed_graph_ids)
     upgrade_apply = await api.apply(
         token,
         dashboard_id,
@@ -1416,6 +1515,14 @@ async def rehearse(
     )
     upgrade_after = await identity(maker, dashboard_id)
     upgrade_retained = await retained_state(maker, dashboard_id)
+    if upgrade_retained.retained_rows + collapsed_rows != after_publish.retained_rows:
+        raise RehearsalRefused(
+            "the upgrade did not remove exactly the three collapsed graph copies: "
+            f"after_publish={after_publish.retained_rows} collapsed={collapsed_rows} "
+            f"after_upgrade={upgrade_retained.retained_rows}"
+        )
+    if await _rows_for_graphs(maker, dashboard_id, collapsed_graph_ids) != 0:
+        raise RehearsalRefused("the collapsed graph rows survived the upgrade")
     upgrade = Transition(
         dashboard_id=str(dashboard_id),
         preview=_preview_rows(upgrade_preview),
@@ -1518,7 +1625,7 @@ async def rehearse(
         prepared_fence,
         "failed",
         published_revision_after_publish=published.published_revision,
-        retained=after_publish,
+        retained=upgrade_retained,
     )
     notify(Phase.FENCED, f"prepared={prepared_fence.status}")
 
@@ -1547,7 +1654,9 @@ async def rehearse(
         budgets=budgets,
         deliver=deliver,
     )
-    _require_census_agrees("re-import", published, republication)
+    _require_census_agrees(
+        "re-import", published, republication, collapsed_rows=collapsed_rows
+    )
     v2_retained = await retained_state(maker, dashboard_id)
     if v2_retained.retained_rows == 0:
         raise RehearsalRefused("the re-import published no retained rows")
@@ -1583,7 +1692,21 @@ async def rehearse(
         republication=republication,
         retained_rows=v2_retained.retained_rows,
         retained_fingerprint=v2_retained.retained_fingerprint,
-        census_agrees=published.counts == republication.counts,
+        census_agrees=(
+            {
+                key: value
+                for key, value in published.counts.items()
+                if key != "aggregate_rows"
+            }
+            == {
+                key: value
+                for key, value in republication.counts.items()
+                if key != "aggregate_rows"
+            }
+            and published.counts.get("aggregate_rows", 0)
+            - republication.counts.get("aggregate_rows", 0)
+            == collapsed_rows
+        ),
     )
     notify(
         Phase.REIMPORTED,
@@ -1758,6 +1881,7 @@ async def rehearse(
         dashboard_id=dashboard_id,
         before=before,
         after_publish=after_publish,
+        collapsed_rows=collapsed_rows,
         v1_source=str(v1_resource),
         published=published,
         upgrade=upgrade,
@@ -1792,9 +1916,11 @@ LIVE_REVERSE_REQUIREMENT = (
 #: Identities that must survive a version *reverse* on the same dashboard. The
 #: retained-data contract and the data epoch are deliberately absent: processor
 #: version 2 makes a v1 <-> v2 switch move both, so they are recorded as changed.
+#: ``runtime_identities.graphs`` is also absent: the reverse restores the three
+#: collapsed base graphs, so the map changes by exactly that 4-to-1 collapse while
+#: every surviving id is preserved (see :func:`collapse_changes`).
 REVERSE_PRESERVED = (
     "dashboard_id",
-    "runtime_identities.graphs",
     "runtime_identities.layouts",
 )
 
@@ -1804,7 +1930,9 @@ def reverse_identity_delta(rehearsal: Rehearsal) -> list[dict[str, Any]]:
 
     The comparison is *on one dashboard*: both sides are the same binding before
     and after the reverse, so a preserved identity is compared by exact value --
-    including the chart and layout runtime ids -- never by key set.
+    including the layout runtime id. The chart runtime-id map changes by exactly
+    the deliberate 4-to-1 collapse on the reverse (the three base graphs return);
+    every surviving chart id is preserved, which the evidence records separately.
     """
     before, after = rehearsal.downgrade.before, rehearsal.downgrade.after
     values: dict[str, tuple[Any, Any]] = {

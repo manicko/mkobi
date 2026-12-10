@@ -104,8 +104,8 @@ def test_two_members_sharing_one_key_distinguish_part_merged_and_cumulative(
 ) -> None:
     """Exact-key members: member parts, merged graphs and the cumulative charge.
 
-    The two members carry the *same* canonical row, so every chart's merged graph
-    holds a single group row while the per-member parts hold one each. The
+    The two members carry the *same* canonical row, so every stored graph's merged
+    template holds a single group row while the per-member parts hold one each. The
     cumulative production charge must cover both members' parts **and** the final
     merge, so it is strictly greater than the sum of the member parts.
     """
@@ -124,19 +124,20 @@ def test_two_members_sharing_one_key_distinguish_part_merged_and_cumulative(
     assert report.error_code is None
     assert report.counts.member_count == 2
 
-    # Two members, each producing one part per chart; eleven charts.
-    assert [member.aggregate_rows for member in report.members] == [11, 11]
-    # Every merged graph reduced the shared key to exactly one row.
+    # Two members, each producing one part per stored graph; eight stored graphs
+    # after the G01-G04 collapse.
+    assert [member.aggregate_rows for member in report.members] == [8, 8]
+    # Every merged stored graph reduced the shared key to exactly one row.
     assert all(graph.rows == 1 for graph in report.graphs)
-    assert len(report.graphs) == 11
-    assert report.counts.aggregate_rows == 11
+    assert len(report.graphs) == 8
+    assert report.counts.aggregate_rows == 8
 
     member_part_bytes = sum(member.intermediate_bytes for member in report.members)
     assert member_part_bytes > 0
     # The cumulative charge includes the merge, so it strictly exceeds the parts.
     assert report.counts.intermediate_bytes > member_part_bytes
-    # 11 charts x 2 member parts, plus 11 merged graphs of one row each.
-    assert report.counts.intermediate_rows == 11 * 2 + 11 * 1
+    # 8 stored graphs x 2 member parts, plus 8 merged graphs of one row each.
+    assert report.counts.intermediate_rows == 8 * 2 + 8 * 1
     assert report.counts.source_rows == report.counts.eligible_rows == 2
 
     # The reported numbers are sanitized: no host path and no row content.

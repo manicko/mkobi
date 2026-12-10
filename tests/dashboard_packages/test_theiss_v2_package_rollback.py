@@ -263,8 +263,9 @@ async def test_v1_to_v2_switch_is_data_invalidating_and_preserves_runtime_identi
     This replaces the task-088 "compatible, moves the definition only" assertion.
     Under version 2 the upgrade *must* require an acknowledgement, move the
     data-contract fingerprint, bump the data epoch and set ``reupload_required``.
-    What still must survive is the runtime identity of every chart and the layout,
-    because retained aggregates hang off them.
+    What still must survive is the runtime identity of every surviving chart and
+    the layout, because retained aggregates hang off them; the deliberate 4-to-1
+    collapse removes exactly the three redundant base graphs.
     """
     before = rehearsal.before
     upgrade = rehearsal.upgrade
@@ -289,18 +290,21 @@ async def test_v1_to_v2_switch_is_data_invalidating_and_preserves_runtime_identi
     # ``before`` is the pre-publish identity, so the publication is the upgrade's
     # baseline, not a thing the apply changed.
     assert before.published_revision is None
-    # Chart and layout runtime identities are the retained-data identity: they must
-    # not move. Both sides are read on the *same* dashboard, so this is an exact
-    # value comparison -- every runtime id, not only the key set.
-    assert (
-        after.runtime_identities["graphs"]
-        == upgrade.before.runtime_identities["graphs"]
+    # The deliberate 4->1 collapse removes the three redundant base graphs; every
+    # surviving chart identity is preserved by exact value on the same dashboard,
+    # and the layout identity does not move.
+    removed, added = rollback.collapse_changes(
+        upgrade.before.runtime_identities["graphs"],
+        after.runtime_identities["graphs"],
     )
+    assert removed == sorted(rollback.COLLAPSED_BASE_GRAPHS) and added == []
+    for key, value in after.runtime_identities["graphs"].items():
+        assert upgrade.before.runtime_identities["graphs"][key] == value
+    assert len(after.runtime_identities["graphs"]) == 8
     assert (
         after.runtime_identities["layouts"]
         == (upgrade.before.runtime_identities["layouts"])
     )
-    assert len(after.runtime_identities["graphs"]) == 11
     # The retained controls keep their runtime id; the definition that adds
     # display-group rows grants those *new* ids and never reuses the removed ones.
     for key in after.runtime_identities["filters"]:
@@ -309,9 +313,13 @@ async def test_v1_to_v2_switch_is_data_invalidating_and_preserves_runtime_identi
             == upgrade.before.runtime_identities["filters"][key]
         )
     assert after.layout_headings == rollback.PACKAGED_LAYOUT_HEADINGS
-    # The apply itself does not rewrite rows: the pre-reset census is untouched.
-    assert upgrade.retained_rows == rehearsal.after_publish.retained_rows
-    assert upgrade.retained_fingerprint == rehearsal.after_publish.retained_fingerprint
+    # The apply is delete-only for the 4->1 collapse: it removes exactly the three
+    # redundant base graphs' copies and leaves the canonical/segment rows intact.
+    assert rehearsal.collapsed_rows > 0
+    assert upgrade.retained_rows + rehearsal.collapsed_rows == (
+        rehearsal.after_publish.retained_rows
+    )
+    assert upgrade.retained_rows > 0
 
 
 async def test_the_unacknowledged_upgrade_is_refused_before_any_write(
@@ -352,7 +360,12 @@ async def test_the_invalidated_data_is_refused_then_reset_and_reimported(
     assert reset.status_after_clear == "empty"
     # The re-import published a complete census that agrees with the first round.
     assert reset.census_agrees is True
-    assert reset.republication.counts == rehearsal.published.counts
+    republished = dict(reset.republication.counts)
+    published = dict(rehearsal.published.counts)
+    assert republished.pop("aggregate_rows") == (
+        published.pop("aggregate_rows") - rehearsal.collapsed_rows
+    )
+    assert republished == published
     assert reset.retained_rows > 0
     assert reset.republication.published_revision is not None
 
@@ -422,8 +435,15 @@ async def test_v2_to_v1_rollback_is_data_invalidating_and_restores_the_presentat
     assert after.data_contract_fingerprint != before.data_contract_fingerprint
     assert after.reset_epoch == before.reset_epoch + 1
     assert downgrade.data_state["status"] == "reupload_required"
-    # Preserved: the exact chart and layout runtime ids.
-    assert after.runtime_identities["graphs"] == before.runtime_identities["graphs"]
+    # The reverse restores the three collapsed base graphs; the survivors keep
+    # their exact runtime ids and the layout identity is preserved.
+    removed, added = rollback.collapse_changes(
+        before.runtime_identities["graphs"],
+        after.runtime_identities["graphs"],
+    )
+    assert removed == [] and added == sorted(rollback.COLLAPSED_BASE_GRAPHS)
+    for key, value in before.runtime_identities["graphs"].items():
+        assert after.runtime_identities["graphs"][key] == value
     assert after.runtime_identities["layouts"] == before.runtime_identities["layouts"]
     assert len(after.runtime_identities["graphs"]) == 11
 
@@ -539,8 +559,9 @@ async def test_a_batch_prepared_under_the_old_binding_cannot_publish(
 
     The batch is prepared *before* the upgrade at the revision the server then
     served. The worker re-reads the binding under the dashboard lock, sees it
-    moved, and fails the batch; the published revision and the retained rows are
-    unchanged afterwards, and the durable row agrees with the reported status.
+    moved, and fails the batch; the published revision is unchanged and the
+    retained rows equal the post-collapse state (the apply already removed the
+    three redundant base graphs, and the refused batch writes nothing).
     """
     fence = rehearsal.prepared_fence
     assert fence.prepared_revision == rehearsal.before.definition_revision
@@ -551,10 +572,8 @@ async def test_a_batch_prepared_under_the_old_binding_cannot_publish(
     # the typed ``DASHBOARD_PACKAGE_DATA_INCOMPATIBLE`` code in its detail text.
     assert "DASHBOARD_PACKAGE_DATA_INCOMPATIBLE" in fence.error
     assert fence.published_revision_after == 1
-    assert (
-        fence.retained_fingerprint_after == rehearsal.after_publish.retained_fingerprint
-    )
-    assert fence.retained_rows_after == rehearsal.after_publish.retained_rows
+    assert fence.retained_fingerprint_after == rehearsal.upgrade.retained_fingerprint
+    assert fence.retained_rows_after == rehearsal.upgrade.retained_rows
 
     async with rehearsal_db() as db:
         batch = await db.get(IngestionBatch, UUID(fence.batch_id))
@@ -566,7 +585,7 @@ async def test_a_batch_prepared_under_the_old_binding_cannot_publish(
             .select_from(AggregatedData)
             .where(AggregatedData.dashboard_id == rehearsal.dashboard_id)
         )
-    assert int(retained or 0) == rehearsal.after_publish.retained_rows
+    assert int(retained or 0) == rehearsal.upgrade.retained_rows
 
 
 async def test_a_batch_prepared_under_the_v2_binding_cannot_publish_after_the_reverse(
@@ -668,14 +687,19 @@ async def test_the_evidence_is_sanitized_and_names_the_owned_project(
     assert deltas["data_contract_fingerprint"]["preserved"] is False
     assert deltas["reset_epoch"]["changed"] is True
     assert deltas["reset_epoch"]["preserved"] is False
-    # What must survive is the dashboard and the exact chart/layout identities.
-    for preserved in (
-        "dashboard_id",
-        "runtime_identities.graphs",
-        "runtime_identities.layouts",
-    ):
+    # What must survive is the dashboard and the layout identity. The chart map
+    # changes by exactly the deliberate 4->1 collapse on the reverse (the three
+    # base graphs return), and every surviving id is preserved.
+    for preserved in ("dashboard_id", "runtime_identities.layouts"):
         assert deltas[preserved]["preserved"] is True
         assert deltas[preserved]["changed"] is False
+    graphs_delta = deltas["runtime_identities.graphs"]
+    assert graphs_delta["changed"] is True
+    assert graphs_delta["preserved"] is False
+    removed, added = rollback.collapse_changes(
+        graphs_delta["before"], graphs_delta["after"]
+    )
+    assert removed == [] and added == sorted(rollback.COLLAPSED_BASE_GRAPHS)
     assert document["fences"]["stale_generation_after_upgrade"]["status"] == 409
     assert document["fences"]["stale_generation_after_rollback"]["status"] == 409
     assert (
