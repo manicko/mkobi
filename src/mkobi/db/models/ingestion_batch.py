@@ -87,6 +87,26 @@ class IngestionBatch(Base):
     cleanup_token: Mapped[UUID | None] = mapped_column(PG_UUID(as_uuid=True))
     cleanup_deadline: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     cleanup_error: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
+    # Observational stage instants (plan 94 D2): nullable, forward-only and
+    # written inside the CAS statements that already run. ``updated_at`` cannot
+    # serve this purpose because every CAS and the lease heartbeat overwrite it.
+    queued_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    preparation_started_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True)
+    )
+    preparation_completed_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True)
+    )
+    finalizing_started_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True)
+    )
+    confirmation_started_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True)
+    )
+    cleanup_started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    cleanup_finished_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True)
+    )
 
     __table_args__ = (
         CheckConstraint("expected_members >= 1", name="ck_ingestion_members_count"),
@@ -148,6 +168,13 @@ class IngestionBatchMember(Base):
     retired_references: Mapped[list[str]] = mapped_column(JSONB, nullable=False)
     counts: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
     error: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
+    # Per-file stage instants (plan 94 D2): when this member entered PREPARING and
+    # when it became PREPARED, both on the database clock. The member table
+    # carried no timestamp at all before this revision.
+    preparing_started_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True)
+    )
+    prepared_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
     __table_args__ = (
         UniqueConstraint("batch_id", "ordinal", name="uq_ingestion_member_order"),

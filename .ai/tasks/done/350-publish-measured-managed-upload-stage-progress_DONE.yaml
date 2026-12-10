@@ -3,7 +3,7 @@ title: "Publish measured stage progress and durations"
 roadmap_milestone: TRR-02
 executor: DeepSeek
 type: implementation
-status: blocked
+status: done
 priority: high
 blocked_by: '349'
 

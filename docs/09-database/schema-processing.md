@@ -165,6 +165,34 @@ DDL, the forward-only revisions and the downgrade behaviour are owned by
 the operator surface is
 [Upload UI → Overlap warning and Load](../07-frontend/upload-ui.md#overlap-warning-and-load-three-levels).
 
+### Managed batch stage instants
+
+The managed upload's observational stage timing is stored as nullable
+`timestamptz` columns on the batch and member rows, written by the
+compare-and-set statement that already performs each transition (plus one fenced
+best-effort `finalizing` marker). `updated_at` cannot serve this role: every CAS
+and the 20-second lease heartbeat overwrite it.
+
+| Table | Column | Meaning |
+| --- | --- | --- |
+| `ingestion_batches` | `queued_at` | Entered `queued` (finalize, Load or redelivery). |
+| `ingestion_batches` | `preparation_started_at` | The worker claimed the attempt (`preparing`). |
+| `ingestion_batches` | `preparation_completed_at` | The last member was recorded prepared. |
+| `ingestion_batches` | `finalizing_started_at` | The one new marker, written just before the atomic publication transaction. |
+| `ingestion_batches` | `confirmation_started_at` | Entered `awaiting_confirmation`; survives a retry so the pause stays measurable. |
+| `ingestion_batches` | `cleanup_started_at` / `cleanup_finished_at` | Claimed and settled owned-artifact cleanup. |
+| `ingestion_batch_members` | `preparing_started_at` | The member entered `preparing`. |
+| `ingestion_batch_members` | `prepared_at` | The member became `prepared`. |
+
+Every column is nullable and backfilled by nothing, so an older batch or member
+reads with no instants and the status projection falls back to `status`. A retry
+resets `preparation_completed_at`, `finalizing_started_at`, the queue instant and
+the member instants; `confirmation_started_at` is retained. The status contract
+that publishes these instants is
+[Processing API → Managed batch stage and timing](../03-processing/processing-api.md#managed-batch-stage-and-timing);
+the DDL and downgrade are owned by
+[Migration Index Policy → Forward-only nullable batch stage instants](./migration-index-policy.md#12-forward-only-nullable-batch-stage-instants-000000000012).
+
 ### Dimension identity
 
 Row identity on `aggregated_data` is the unique index `uq_aggregated_data_dashboard_graph_dims` over `(dashboard_id, graph_id, dims::text)`, so the canonical form of each dimension value must be **injective** — two logically distinct categories must never share one stored row.

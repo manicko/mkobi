@@ -1206,6 +1206,26 @@ def test_openapi_exposes_the_observation_window_on_batch_status():
     assert "admission_deadline" not in status_schema.get("required", [])
     assert "server_time" in status_schema["properties"]
     assert "server_time" in status_schema.get("required", [])
+    # Plan 94 D1: the additive stage/timing contract is published but every new
+    # member is optional, so a legacy payload (and an older client) stays valid.
+    required = status_schema.get("required", [])
+    for optional in (
+        "created_at",
+        "finished_at",
+        "stage",
+        "stage_started_at",
+        "stages",
+        "attempts",
+    ):
+        assert optional in status_schema["properties"]
+        assert optional not in required
+    member_schema = schema["components"]["schemas"]["BatchMemberStatus"]
+    member_required = member_schema.get("required", [])
+    for optional in ("preparing_started_at", "prepared_at"):
+        assert optional in member_schema["properties"]
+        assert optional not in member_required
+    stage_schema = schema["components"]["schemas"]["BatchStageSpan"]
+    assert {"stage", "started_at", "ended_at"} <= set(stage_schema["properties"])
 
 
 async def _stored_policy(maker, batch_id):

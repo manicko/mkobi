@@ -576,6 +576,37 @@ def _preflight_intermediate_capacity(config: Settings, required_bytes: int) -> N
         ) from busy
 
 
+async def mark_finalizing_best_effort(
+    claim: ExecutionClaim,
+    maker: async_sessionmaker[AsyncSession],
+) -> None:
+    """Record the finalizing stage marker; observability never fails the batch.
+
+    One fenced ``UPDATE`` in its own committed transaction, immediately before
+    the publication transaction, so a status reader can see ``finalizing`` while
+    the atomic publication runs. Any failure is a missing span (logged here), not
+    a batch failure and never a change to the publication outcome.
+
+    The helper is deliberately one statement: it does not call
+    ``install_timeouts`` (whose two ``set_config`` calls would widen the measured
+    overhead) because the marker is a single primary-key-fenced ``UPDATE`` under
+    no contended row lock -- the last preparation write already committed, so the
+    only wait it can face is behind another transaction that must itself have
+    committed. That keeps the stage contract to exactly one new statement, as
+    plan 94 D3 requires.
+    """
+    try:
+        async with maker() as db:
+            await IngestionBatchRepository().mark_finalizing(claim, db)
+            await db.commit()
+    except Exception:
+        logger.warning(
+            "Managed finalizing marker failed: batch_id=%s",
+            claim.batch_id,
+            exc_info=True,
+        )
+
+
 async def run_ingestion_batch(
     batch_id: UUID,
     generation: int,
@@ -649,15 +680,24 @@ async def run_ingestion_batch(
                 )
                 index = 0
                 if member is not None:
-                    require_transition(
-                        await repo.record_prepared_member(
-                            claim, member.member_id, member.preparation, db
-                        )
-                    )
+                    # Preparation is strictly sequential in ordinal order, so the
+                    # member being recorded here is the last one exactly when its
+                    # position is the final admission slot. That is the instant
+                    # preparation is complete; it rides the batch CAS this call
+                    # already performs instead of adding a statement.
                     index = next(
                         i + 1
                         for i, m in enumerate(admission.members)
                         if m.id == member.member_id
+                    )
+                    require_transition(
+                        await repo.record_prepared_member(
+                            claim,
+                            member.member_id,
+                            member.preparation,
+                            db,
+                            final_member=index >= len(admission.members),
+                        )
                     )
                 if index < len(admission.members):
                     require_transition(
@@ -742,6 +782,10 @@ async def run_ingestion_batch(
         async with (scope := asyncio.timeout(max(0.0, deadline - time.monotonic()))):
             writer = asyncio.create_task(asyncio.to_thread(prepare_owned))
             prepared = await drain_thread(writer, cancelled)
+            # Observational marker in its own committed transaction, immediately
+            # before the publication transaction (never inside it). It may fail
+            # silently; the atomic publication is unchanged by it.
+            await mark_finalizing_best_effort(claim, maker)
             await publish_prepared(
                 admission,
                 claim,

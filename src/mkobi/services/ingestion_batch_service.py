@@ -5,7 +5,7 @@ import logging
 import math
 import time
 from collections.abc import AsyncIterable
-from datetime import date
+from datetime import date, datetime
 from typing import BinaryIO, cast
 from uuid import UUID, uuid4
 
@@ -48,7 +48,9 @@ from mkobi.models.enums import (
 )
 from mkobi.models.ingestion_batch import (
     MANAGED_BATCH_EXTENSIONS,
+    MAX_BATCH_STAGE_SPANS,
     OBSERVATION_SETTLEMENT_ALLOWANCE_SECONDS,
+    TERMINAL_BATCH_STATES,
     AcceptedExecutionPolicy,
     AcceptedExecutionPolicyError,
     BatchAdmission,
@@ -60,6 +62,8 @@ from mkobi.models.ingestion_batch import (
     BatchMemberDeclaration,
     BatchMemberStatus,
     BatchPublicationResult,
+    BatchStage,
+    BatchStageSpan,
     BatchStatus,
     FrozenBatchContext,
     RecoveryObservation,
@@ -217,6 +221,84 @@ async def _write_admitted_member_block(
         raise staging_capacity.storage_unavailable_error(
             "the staging volume is out of space"
         ) from error
+
+
+def _lease_is_live(batch: IngestionBatch, now: datetime) -> bool:
+    """A stage is publishable only while the lease that owns it is live."""
+    return batch.lease_deadline is not None and batch.lease_deadline > now
+
+
+def _current_stage(
+    batch: IngestionBatch, now: datetime
+) -> tuple[BatchStage | None, datetime | None]:
+    """Resolve the observational stage and its start, or ``(None, None)``.
+
+    ``status`` stays authoritative; the stage names what the server is doing and
+    fills the one gap the state machine cannot commit -- members prepared while
+    the atomic finalization runs, still reported as ``preparing``. A terminal
+    batch, a dead lease or a row without the needed instant yields no stage and
+    the projection falls back to ``status``.
+    """
+    if batch.status in TERMINAL_BATCH_STATES:
+        return None, None
+    if batch.status == State.ADMITTING:
+        return BatchStage.ADMITTING, batch.created_at
+    if batch.status == State.QUEUED:
+        return (BatchStage.QUEUED, batch.queued_at) if batch.queued_at else (None, None)
+    if batch.status == State.PREPARING:
+        if not _lease_is_live(batch, now):
+            return None, None
+        if batch.finalizing_started_at is not None:
+            return BatchStage.FINALIZING, batch.finalizing_started_at
+        if batch.preparation_started_at is not None:
+            return BatchStage.PREPARING, batch.preparation_started_at
+        return None, None
+    if batch.status == State.PUBLISHING:
+        if not _lease_is_live(batch, now) or batch.finalizing_started_at is None:
+            return None, None
+        return BatchStage.FINALIZING, batch.finalizing_started_at
+    if batch.status == State.AWAITING_CONFIRMATION:
+        if batch.confirmation_started_at is None:
+            return None, None
+        return BatchStage.AWAITING_CONFIRMATION, batch.confirmation_started_at
+    return None, None
+
+
+def _stage_spans(batch: IngestionBatch) -> tuple[BatchStageSpan, ...]:
+    """Build the current attempt's ordered span chain from the persisted instants.
+
+    Every stage whose start instant is known becomes one span, ordered by its
+    start; each span ends where the next one begins, and the last ends at
+    ``finished_at`` for a terminal batch or stays open for the current stage. The
+    chain is bounded by :data:`MAX_BATCH_STAGE_SPANS` and carries at most one open
+    span, so the payload stays small on the hottest status path.
+    """
+    candidates: list[tuple[BatchStage, datetime]] = [
+        (BatchStage.ADMITTING, batch.created_at)
+    ]
+    if batch.queued_at is not None:
+        candidates.append((BatchStage.QUEUED, batch.queued_at))
+    if batch.preparation_started_at is not None:
+        candidates.append((BatchStage.PREPARING, batch.preparation_started_at))
+    if batch.confirmation_started_at is not None:
+        candidates.append(
+            (BatchStage.AWAITING_CONFIRMATION, batch.confirmation_started_at)
+        )
+    if batch.finalizing_started_at is not None:
+        candidates.append((BatchStage.FINALIZING, batch.finalizing_started_at))
+    # Stable sort keeps the canonical stage order on equal instants.
+    ordered = sorted(candidates, key=lambda item: item[1])
+    spans: list[BatchStageSpan] = []
+    for position, (stage, started_at) in enumerate(ordered):
+        ended_at = (
+            ordered[position + 1][1]
+            if position + 1 < len(ordered)
+            else batch.finished_at
+        )
+        spans.append(
+            BatchStageSpan(stage=stage, started_at=started_at, ended_at=ended_at)
+        )
+    return tuple(spans[:MAX_BATCH_STAGE_SPANS])
 
 
 class IngestionBatchService(IIngestionBatchService):
@@ -415,6 +497,21 @@ class IngestionBatchService(IIngestionBatchService):
         prepared = sum(
             m.status in (MemberState.PREPARED, MemberState.COMPLETED) for m in members
         )
+        # The stage projection is additive and observational: a terminal batch,
+        # a dead lease or a legacy row publishes no stage and falls back to
+        # ``status``. A closed span chain is kept for a terminal batch (its last
+        # span ends at ``finished_at``); an unknown or stalled stage publishes an
+        # empty chain rather than an open span with no measured end.
+        stage, stage_started_at = _current_stage(batch, now)
+        stages = (
+            _stage_spans(batch)
+            if stage is not None
+            or (
+                batch.status in TERMINAL_BATCH_STATES
+                and batch.finished_at is not None
+            )
+            else ()
+        )
         payload = BatchStatus(
             id=batch.id,
             dashboard_id=dashboard_id,
@@ -437,6 +534,8 @@ class IngestionBatchService(IIngestionBatchService):
                     counts=member_counts_of(m.counts),
                     error=BatchFailure.model_validate(m.error) if m.error else None,
                     blank_numeric_cells=blank_diagnostics_of(m.counts),
+                    preparing_started_at=m.preparing_started_at,
+                    prepared_at=m.prepared_at,
                 )
                 for m in members
             ),
@@ -463,6 +562,12 @@ class IngestionBatchService(IIngestionBatchService):
                 policy.execution_duration_seconds
                 + OBSERVATION_SETTLEMENT_ALLOWANCE_SECONDS
             ),
+            created_at=batch.created_at,
+            finished_at=batch.finished_at,
+            stage=stage,
+            stage_started_at=stage_started_at,
+            stages=stages,
+            attempts=batch.attempts,
         )
         await db.commit()
         return payload

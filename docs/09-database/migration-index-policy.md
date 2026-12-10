@@ -710,6 +710,36 @@ and no row was written, then `.\Makefile.ps1 migration-check`.
 
 ---
 
+## 12. Forward-only nullable batch stage instants (`000000000012`)
+
+Revision **`000000000012`** adds the managed-batch stage observability storage.
+It follows the same narrow forward-only pattern as section 11: nullable columns,
+no server default, no backfill and no index.
+
+- **`ingestion_batches`** gains seven nullable `timestamptz` instants:
+  `queued_at`, `preparation_started_at`, `preparation_completed_at`,
+  `finalizing_started_at`, `confirmation_started_at`, `cleanup_started_at` and
+  `cleanup_finished_at`.
+- **`ingestion_batch_members`** gains two nullable `timestamptz` instants:
+  `preparing_started_at` and `prepared_at`.
+
+Each instant is written by the compare-and-set statement that already performs
+the transition, except the single fenced best-effort `finalizing` marker, which is
+the one new statement before the publication transaction. `updated_at` cannot
+serve this role: every CAS and the 20-second lease heartbeat overwrite it.
+
+A historical batch or member keeps `NULL` in every new column and is read through
+the model's optional fields, so an older row is valid and the projection falls
+back to `status`. `upgrade` only adds the columns; `downgrade` drops them, which
+is lossless because every instant is observational and derivable from the batch
+lifecycle. The columns ride existing rows and publish no new table.
+
+Rehearsal follows section 2: apply forward from `000000000011` to
+`000000000012` on a disposable database, confirm the nine nullable columns exist
+and no row was written, then `.\Makefile.ps1 migration-check`.
+
+---
+
 ## Cross-References
 
 - [Database Indexes](./indexes.md) — index inventory

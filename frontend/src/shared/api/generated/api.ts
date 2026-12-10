@@ -840,6 +840,10 @@ export interface components {
       id: string;
       /** Ordinal */
       ordinal: number;
+      /** Prepared At */
+      prepared_at?: string | null;
+      /** Preparing Started At */
+      preparing_started_at?: string | null;
       status: components["schemas"]["IngestionMemberStatus"];
     };
     /** BatchPublicationResult */
@@ -852,6 +856,37 @@ export interface components {
       incoming_dates?: string[];
       /** Published Revision */
       published_revision?: number | null;
+    };
+    /**
+     * BatchStage
+     * @description What the managed server is doing now. Observational only, never a fence.
+     *
+     * ``status`` stays the authoritative state machine. A stage answers "what is
+     * the server doing right now" and is deliberately allowed to express the one
+     * state the state machine cannot commit: member preparation has finished and
+     * the atomic finalization is running (``FINALIZING``), which the committed
+     * status still reports as ``preparing``.
+     * @enum {string}
+     */
+    BatchStage: "admitting" | "queued" | "preparing" | "finalizing" | "awaiting_confirmation" | "cleanup";
+    /**
+     * BatchStageSpan
+     * @description One observed stage boundary of the current attempt, on the DB clock.
+     *
+     * ``ended_at`` is ``None`` for the stage the server is in now; a completed or
+     * superseded span states the instant the next stage began (or ``finished_at``
+     * for the last span of a terminal batch). A missing span means "unknown",
+     * never "zero".
+     */
+    BatchStageSpan: {
+      /** Ended At */
+      ended_at?: string | null;
+      stage: components["schemas"]["BatchStage"];
+      /**
+       * Started At
+       * Format: date-time
+       */
+      started_at: string;
     };
     /**
      * BatchStatus
@@ -871,8 +906,12 @@ export interface components {
     BatchStatus: {
       /** Admission Deadline */
       admission_deadline?: string | null;
+      /** Attempts */
+      attempts?: number | null;
       cleanup_error?: components["schemas"]["BatchFailure"] | null;
       cleanup_status: components["schemas"]["IngestionCleanupStatus"];
+      /** Created At */
+      created_at?: string | null;
       /**
        * Dashboard Id
        * Format: uuid
@@ -881,6 +920,8 @@ export interface components {
       /** Delivery Uncertain */
       delivery_uncertain?: boolean | null;
       error?: components["schemas"]["BatchFailure"] | null;
+      /** Finished At */
+      finished_at?: string | null;
       /** Generation */
       generation: number;
       /**
@@ -908,6 +949,14 @@ export interface components {
        * Format: date-time
        */
       server_time: string;
+      stage?: components["schemas"]["BatchStage"] | null;
+      /** Stage Started At */
+      stage_started_at?: string | null;
+      /**
+       * Stages
+       * @default []
+       */
+      stages?: components["schemas"]["BatchStageSpan"][];
       status: components["schemas"]["IngestionBatchStatus"];
       /** Uploaded Members */
       uploaded_members: number;

@@ -341,6 +341,45 @@ is a permanent block. The merge rules themselves are stated under
 [Stage Details](#stage-details); the decision surface is
 [Upload UI → Overlap warning and Load](../07-frontend/upload-ui.md#overlap-warning-and-load-three-levels).
 
+### Managed batch stage and timing
+
+`BatchStatus` publishes an **additive, optional** observational stage contract on
+the managed status surfaces (create, member upload, finalize, cancel, Load and
+`GET`). It is server-owned and measurement-only:
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `stage` | `BatchStage \| null` | What the server is doing now: `admitting`, `queued`, `preparing`, `finalizing`, `awaiting_confirmation` or `cleanup`. `null` when the batch is terminal, the owning execution lease is dead, or an older row has no instants; the surface falls back to `status`. |
+| `stage_started_at` | `datetime \| null` | When the current stage began; present exactly when `stage` is present. |
+| `stages` | `BatchStageSpan[]` | The current attempt's ordered spans (`stage`, `started_at`, `ended_at`), at most 8 with at most one open. A retry starts a new chain; `attempts` states how many runs preceded it. |
+| `created_at` / `finished_at` | `datetime \| null` | The admission start and the terminal settlement instant, on the database clock. |
+| `attempts` | `int \| null` | How many execution attempts the batch has recorded. |
+| `BatchMemberStatus.preparing_started_at` / `prepared_at` | `datetime \| null` | When a file entered preparation and when it was prepared. |
+
+**This narrows one earlier decision and keeps the rest.** Task 178 (accepted
+2026-11-28) decided *no new telemetry table, no status polling loop, no weighted
+percent or ETA*, and introduced the truthful indeterminate finalization view.
+THF-07 supersedes the "no telemetry" part **for the managed upload path only**:
+stages and durations are now measured from database-clock instants (seven nullable
+batch columns plus two member columns), because the indeterminate view alone
+cannot say what the server is doing. 178's decisions that still hold are retained:
+there is **no new table** (only columns and the single best-effort marker), still
+**no weighted percent and no ETA** (`progress` stays a member-milestone ratio),
+the polling loop is unchanged (no SSE, no new endpoint, no extra reads), and the
+indeterminate presentation stays the **fallback** whenever `stage` is absent (old
+server, legacy row, dead lease). 178's task file is no longer in the tree; it is
+readable from history at `git show 28ad617c^:.ai/tasks/done/178-*_DONE.yaml`.
+
+`progress` is unchanged: a count-based milestone ratio over member states, kept
+for compatibility and never presented as time. The one state the state machine
+cannot commit — members prepared while the atomic finalization runs — is what
+`stage = finalizing` fills: the fenced marker is written just before the single
+publication transaction, never inside it, and the publication remains one atomic
+commit. The persistence and migration are owned by
+[Schema Processing → Managed batch stage instants](../09-database/schema-processing.md#managed-batch-stage-instants);
+the budget that bounds its cost is measured in
+`tests/dashboard_packages/test_batch_stage_timing.py`.
+
 ---
 
 ## Background Processing

@@ -222,6 +222,7 @@ class IngestionBatchRepository(IIngestionBatchRepository):
                     self._ready(MemberState.UPLOADED),
                 ),
                 status=State.QUEUED,
+                queued_at=func.clock_timestamp(),
             )
             is not None
         )
@@ -248,6 +249,9 @@ class IngestionBatchRepository(IIngestionBatchRepository):
             status=State.PREPARING,
             attempts=Batch.attempts + 1,
             execution_token=token,
+            preparation_started_at=func.clock_timestamp(),
+            preparation_completed_at=None,
+            finalizing_started_at=None,
             lease_deadline=func.least(
                 Batch.expires_at,
                 func.clock_timestamp()
@@ -296,6 +300,7 @@ class IngestionBatchRepository(IIngestionBatchRepository):
                 .values(
                     status=MemberState.PREPARING,
                     preparation_generation=claim.generation,
+                    preparing_started_at=func.clock_timestamp(),
                 )
                 .returning(Member.id)
             )
@@ -308,6 +313,8 @@ class IngestionBatchRepository(IIngestionBatchRepository):
         member_id: UUID,
         preparation: BatchPreparation,
         db: AsyncSession,
+        *,
+        final_member: bool = False,
     ) -> bool:
         prefix = f"generations/{claim.generation}/{claim.token}/"
         if any(
@@ -318,9 +325,17 @@ class IngestionBatchRepository(IIngestionBatchRepository):
             for ref in preparation.references
         ):
             raise ValueError("Prepared artifacts must belong to the current execution")
+        # The batch CAS already runs on every member; when this is the last of the
+        # attempt it also records the preparation-completed instant, so the stage
+        # timing rides an existing statement rather than adding one.
+        batch_values: dict[str, Any] = {}
+        if final_member:
+            batch_values["preparation_completed_at"] = func.clock_timestamp()
         if (
             await self._change(
-                db, and_(self._claim(claim), Batch.status == State.PREPARING)
+                db,
+                and_(self._claim(claim), Batch.status == State.PREPARING),
+                **batch_values,
             )
             is None
         ):
@@ -341,6 +356,7 @@ class IngestionBatchRepository(IIngestionBatchRepository):
                     expanded_bytes=preparation.expanded_bytes,
                     intermediate_bytes=preparation.intermediate_bytes,
                     counts=preparation.persisted_counts().model_dump(mode="json"),
+                    prepared_at=func.clock_timestamp(),
                 )
                 .returning(Member.id)
             )
@@ -397,6 +413,7 @@ class IngestionBatchRepository(IIngestionBatchRepository):
                 incoming_dates=[d.isoformat() for d in incoming_dates],
                 warning_revision=revision,
                 overlap_report=overlap_report,
+                confirmation_started_at=func.clock_timestamp(),
                 execution_token=None,
                 lease_deadline=None,
             )
@@ -444,6 +461,8 @@ class IngestionBatchRepository(IIngestionBatchRepository):
                 intermediate_bytes=None,
                 counts=None,
                 error=None,
+                preparing_started_at=None,
+                prepared_at=None,
             )
         )
 
@@ -499,6 +518,12 @@ class IngestionBatchRepository(IIngestionBatchRepository):
             confirmed_report_digest=report_digest,
             generation=generation + 1,
             job_id=batch_job_id(batch_id, generation + 1),
+            # A new attempt starts a fresh stage chain: queue is reset and the
+            # previous attempt's preparation/finalization instants are cleared.
+            # ``confirmation_started_at`` survives so the pause stays measurable.
+            queued_at=func.clock_timestamp(),
+            preparation_completed_at=None,
+            finalizing_started_at=None,
             execution_token=None,
             lease_deadline=None,
         )
@@ -517,6 +542,32 @@ class IngestionBatchRepository(IIngestionBatchRepository):
                     self._ready(MemberState.PREPARED),
                 ),
                 status=State.PUBLISHING,
+            )
+            is not None
+        )
+
+    async def mark_finalizing(self, claim: ExecutionClaim, db: AsyncSession) -> bool:
+        """Best-effort finalization marker: members prepared, atomic publish next.
+
+        This is the one new statement the stage contract adds. It runs in its own
+        fenced transaction *before* the publication transaction, so an independent
+        status reader can observe ``finalizing`` during the otherwise invisible
+        overlap/store/options/revision work. It stays under the same claim fence
+        as every other execution write (id, generation, token, live lease, live
+        dashboard) and never moves ``enter_publication`` or touches the CAS
+        predicates that gate publication. A caller treats ``False`` or a raised
+        error as a missing span, never as a zero, and never fails the batch.
+        """
+        return (
+            await self._change(
+                db,
+                and_(
+                    self._claim(claim),
+                    Batch.status == State.PREPARING,
+                    self._ready(MemberState.PREPARED),
+                    Batch.finalizing_started_at.is_(None),
+                ),
+                finalizing_started_at=func.clock_timestamp(),
             )
             is not None
         )
@@ -691,6 +742,12 @@ class IngestionBatchRepository(IIngestionBatchRepository):
                 status=State.QUEUED,
                 generation=generation,
                 job_id=batch_job_id(batch.id, generation),
+                # A redelivered attempt starts a fresh stage chain: reset the
+                # queue instant and clear the superseded attempt's preparation and
+                # finalization instants. Confirmation history is preserved.
+                queued_at=func.clock_timestamp(),
+                preparation_completed_at=None,
+                finalizing_started_at=None,
                 execution_token=None,
                 lease_deadline=None,
             )
@@ -791,6 +848,7 @@ class IngestionBatchRepository(IIngestionBatchRepository):
             cleanup_token=token,
             cleanup_deadline=func.clock_timestamp() + timedelta(seconds=lease_seconds),
             cleanup_error=None,
+            cleanup_started_at=func.clock_timestamp(),
         )
         return (
             CleanupClaim(batch_id=batch_id, token=token) if batch is not None else None
@@ -834,6 +892,7 @@ class IngestionBatchRepository(IIngestionBatchRepository):
                 cleanup_token=None,
                 cleanup_deadline=None,
                 cleanup_error=failure.model_dump(mode="json") if failure else None,
+                cleanup_finished_at=func.clock_timestamp(),
             )
             is not None
         )

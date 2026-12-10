@@ -4,6 +4,7 @@ import hashlib
 import json
 from collections.abc import Mapping
 from datetime import date, datetime
+from enum import StrEnum
 from typing import Any, Literal, Protocol
 from uuid import UUID
 
@@ -912,6 +913,54 @@ def build_overlap_report(
     return built
 
 
+class BatchStage(StrEnum):
+    """What the managed server is doing now. Observational only, never a fence.
+
+    ``status`` stays the authoritative state machine. A stage answers "what is
+    the server doing right now" and is deliberately allowed to express the one
+    state the state machine cannot commit: member preparation has finished and
+    the atomic finalization is running (``FINALIZING``), which the committed
+    status still reports as ``preparing``.
+    """
+
+    ADMITTING = "admitting"
+    QUEUED = "queued"
+    PREPARING = "preparing"
+    FINALIZING = "finalizing"
+    AWAITING_CONFIRMATION = "awaiting_confirmation"
+    CLEANUP = "cleanup"
+
+
+#: A batch's stage span chain is bounded: at most these many ordered spans, with
+#: at most one still open. One attempt has at most five spans (the six stages
+#: minus the post-terminal ``cleanup``); the headroom keeps a legacy or extended
+#: chain readable without a new bound.
+MAX_BATCH_STAGE_SPANS = 8
+
+#: Statuses after which no execution stage is current. A terminal batch falls
+#: back to its ``status``; the projection then reports no ``stage``.
+TERMINAL_BATCH_STATES: tuple["IngestionBatchStatus", ...] = (
+    IngestionBatchStatus.COMPLETED,
+    IngestionBatchStatus.FAILED,
+    IngestionBatchStatus.CANCELLED,
+    IngestionBatchStatus.EXPIRED,
+)
+
+
+class BatchStageSpan(BatchContract):
+    """One observed stage boundary of the current attempt, on the DB clock.
+
+    ``ended_at`` is ``None`` for the stage the server is in now; a completed or
+    superseded span states the instant the next stage began (or ``finished_at``
+    for the last span of a terminal batch). A missing span means "unknown",
+    never "zero".
+    """
+
+    stage: BatchStage
+    started_at: datetime
+    ended_at: datetime | None = None
+
+
 class BatchMemberStatus(BatchContract):
     id: UUID
     ordinal: int
@@ -923,6 +972,23 @@ class BatchMemberStatus(BatchContract):
     # Published preparation evidence; ``None`` when the member carries none, and
     # never a failure reason of its own.
     blank_numeric_cells: BlankNumericCellDiagnostics | None = None
+    #: When this member entered ``PREPARING``; ``None`` for a member that has not
+    #: started preparation (``declared``/``uploaded``) or a legacy row.
+    preparing_started_at: datetime | None = None
+    #: When this member became ``PREPARED``; ``None`` unless the member is
+    #: ``PREPARED``/``COMPLETED``.
+    prepared_at: datetime | None = None
+
+    @model_validator(mode="after")
+    def prepared_instant_matches_status(self) -> "BatchMemberStatus":
+        if self.prepared_at is not None and self.status not in (
+            IngestionMemberStatus.PREPARED,
+            IngestionMemberStatus.COMPLETED,
+        ):
+            raise ValueError(
+                "A prepared instant requires a prepared or completed member"
+            )
+        return self
 
 
 class BatchStatus(BatchContract):
@@ -973,6 +1039,45 @@ class BatchStatus(BatchContract):
     #: A hint for the client only -- it starts no server timer and is not a
     #: completion promise. Optional so an older or partial projection stays valid.
     observation_window_seconds: int | None = Field(default=None, gt=0)
+    #: When the admission was created (database clock). Optional so a legacy
+    #: projection without it still validates.
+    created_at: datetime | None = None
+    #: When a terminal settlement recorded the batch outcome (database clock).
+    finished_at: datetime | None = None
+    #: The current observational stage, or ``None`` when the batch is terminal,
+    #: the owning execution lease is dead, or the row predates stage instants.
+    stage: BatchStage | None = None
+    #: Present exactly when :attr:`stage` is present: the instant that stage began.
+    stage_started_at: datetime | None = None
+    #: The current attempt's ordered stage spans (at most one open), newest last.
+    stages: tuple[BatchStageSpan, ...] = ()
+    #: How many execution attempts the batch has recorded. ``None`` for a legacy
+    #: projection; states that earlier runs preceded the current span chain.
+    attempts: int | None = None
+
+    @model_validator(mode="after")
+    def stage_is_coherent(self) -> "BatchStatus":
+        """The stage projection is additive and self-consistent, or absent."""
+        if self.stage is None and self.stage_started_at is not None:
+            raise ValueError("A stage start requires a stage")
+        if self.stage is not None and self.stage_started_at is None:
+            raise ValueError("A stage requires a stage start")
+        if self.status in TERMINAL_BATCH_STATES and self.stage is not None:
+            raise ValueError("A terminal batch has no current stage")
+        if len(self.stages) > MAX_BATCH_STAGE_SPANS:
+            raise ValueError("A batch carries too many stage spans")
+        starts = [span.started_at for span in self.stages]
+        if starts != sorted(starts):
+            raise ValueError("Stage spans must be ordered by their start instant")
+        open_spans = [span for span in self.stages if span.ended_at is None]
+        if len(open_spans) > 1:
+            raise ValueError("At most one stage span may be open")
+        if open_spans:
+            if self.stage is None:
+                raise ValueError("An open stage span requires a current stage")
+            if open_spans[0].stage != self.stage:
+                raise ValueError("The open stage span must match the current stage")
+        return self
 
 
 class BatchCapabilities(BatchContract):

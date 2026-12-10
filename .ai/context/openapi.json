@@ -532,6 +532,30 @@
             "title": "Ordinal",
             "type": "integer"
           },
+          "prepared_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Prepared At"
+          },
+          "preparing_started_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Preparing Started At"
+          },
           "status": {
             "$ref": "#/components/schemas/IngestionMemberStatus"
           }
@@ -580,6 +604,51 @@
         "title": "BatchPublicationResult",
         "type": "object"
       },
+      "BatchStage": {
+        "description": "What the managed server is doing now. Observational only, never a fence.\n\n``status`` stays the authoritative state machine. A stage answers \"what is\nthe server doing right now\" and is deliberately allowed to express the one\nstate the state machine cannot commit: member preparation has finished and\nthe atomic finalization is running (``FINALIZING``), which the committed\nstatus still reports as ``preparing``.",
+        "enum": [
+          "admitting",
+          "queued",
+          "preparing",
+          "finalizing",
+          "awaiting_confirmation",
+          "cleanup"
+        ],
+        "title": "BatchStage",
+        "type": "string"
+      },
+      "BatchStageSpan": {
+        "additionalProperties": false,
+        "description": "One observed stage boundary of the current attempt, on the DB clock.\n\n``ended_at`` is ``None`` for the stage the server is in now; a completed or\nsuperseded span states the instant the next stage began (or ``finished_at``\nfor the last span of a terminal batch). A missing span means \"unknown\",\nnever \"zero\".",
+        "properties": {
+          "ended_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ended At"
+          },
+          "stage": {
+            "$ref": "#/components/schemas/BatchStage"
+          },
+          "started_at": {
+            "format": "date-time",
+            "title": "Started At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "stage",
+          "started_at"
+        ],
+        "title": "BatchStageSpan",
+        "type": "object"
+      },
       "BatchStatus": {
         "additionalProperties": false,
         "description": "Public progress of one managed batch with its database-clock timing.\n\n``admission_deadline`` is the absolute instant the admission window closes,\npersisted when the batch was admitted. ``server_time`` is the database\ninstant, read with ``clock_timestamp()`` in the same status transaction, at\nwhich that persisted deadline was observed. Both therefore share the\nPostgreSQL clock basis; neither comes from the API process clock.\n\nA client derives its remaining admission window from the pair\n(``admission_deadline - server_time``), accounting for its own transport\nlatency, and never rebases that window onto its local clock: the persisted\ndeadline is the authority for every later read.",
@@ -596,6 +665,17 @@
             ],
             "title": "Admission Deadline"
           },
+          "attempts": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Attempts"
+          },
           "cleanup_error": {
             "anyOf": [
               {
@@ -608,6 +688,18 @@
           },
           "cleanup_status": {
             "$ref": "#/components/schemas/IngestionCleanupStatus"
+          },
+          "created_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
           },
           "dashboard_id": {
             "format": "uuid",
@@ -634,6 +726,18 @@
                 "type": "null"
               }
             ]
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
           },
           "generation": {
             "title": "Generation",
@@ -706,6 +810,36 @@
             "format": "date-time",
             "title": "Server Time",
             "type": "string"
+          },
+          "stage": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BatchStage"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "stage_started_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stage Started At"
+          },
+          "stages": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/BatchStageSpan"
+            },
+            "title": "Stages",
+            "type": "array"
           },
           "status": {
             "$ref": "#/components/schemas/IngestionBatchStatus"
