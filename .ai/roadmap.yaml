@@ -100,3 +100,17 @@ milestones:
       - Idempotency, atomicity, freshness and reset/overwrite are proved by tests rather than asserted in prose
       - test-all, check, migration-check, config-check --offline/--contracts, api-inventory -Check and the frontend build are clean at the pinned revision
       - The APPEND path is verified end to end: every level loads, duplication never permanently blocks, Append anyway completes an additive load, and the appended totals equal a single full load
+
+  - id: TRR-02
+    track: trr
+    title: Theiss dashboard follow-ups
+    status: in-progress
+    owner: tech-lead
+    plan: .ai/plans/92-theiss-dashboard-followups-acceptance.md
+    review_by: 2026-12-24
+    accepts_when:
+      - The Theiss read and filter path is verified on a populated fixture: request counts per interaction, multi-select controls, saved and empty audience states, and a matched timing campaign, with every blocked scenario reported rather than assumed
+      - Neighboring chart series are distinguishable on the rendered and exported surfaces, with deterministic styles for identical ordered data
+      - A profile-year switch applies immediately inside the last applied main filter scope, leaves unrelated draft edits on Apply, and V2 G11 follows the selected profile_year intersected with the applied date interval
+      - The weekly axis labels the start date of each week at the accepted density and geometry, with exact ISO alignment across the long and the short range
+      - The verified aggregate path changes no chart value at the documented tolerance and its measured cost is recorded, or the gate reports that it does not

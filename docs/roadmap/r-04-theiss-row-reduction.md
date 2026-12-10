@@ -21,7 +21,9 @@ related:
 
 The TRR track carries the reduction of the Theiss dashboard's stored aggregate grain and the
 additive APPEND contract for managed dashboards: the rulings that made each change, the milestone
-that proves them, and the pointers to the documents that own the behaviour.
+that proves them, and the pointers to the documents that own the behaviour. `TRR-02` carries the
+dashboard follow-ups the reduction did not cover: the independent verification of the presentation,
+read-scope and aggregate-parity fixes reported against the Theiss dashboard.
 
 The rulings are the rows `TRR-R1` to `TRR-R6` of [the decision register](../00-overview/decision-register.md).
 The measurements, the rejected alternatives and the consequences are [ADR-008](../90-adr/adr-008-theiss-row-reduction-grain-and-collapse.md);
@@ -91,3 +93,45 @@ The status above mirrors `.ai/roadmap.yaml`, which wins on any disagreement. Reg
 acceptance: acceptance needs the consolidated validation report, the row in
 [the 2026 archive](archive/2026.md) and the purge of the batch's artefacts, and remains the
 maintainer's gate.
+
+## TRR-02
+
+| ID | Milestone | Status | Owner | Accepts when | Evidence | Reviewed |
+| --- | --- | --- | --- | --- | --- | --- |
+| TRR-02 | Theiss dashboard follow-ups | in-progress | tech-lead | 5 conditions, listed below | [Plan 92 - exit criteria](../../.ai/plans/92-theiss-dashboard-followups-acceptance.md#5-exit-criteria) | 2026-12-24 |
+
+**Accepts when** all of the following hold:
+
+- The Theiss read and filter path is verified on a populated fixture: request counts per interaction,
+  multi-select controls, saved and empty audience states, and a matched timing campaign, with every blocked
+  scenario reported rather than assumed.
+- Neighboring chart series are distinguishable on the rendered and exported surfaces, with deterministic
+  styles for identical ordered data.
+- A profile-year switch applies immediately inside the last applied main filter scope, leaves unrelated draft
+  edits on Apply, and V2 G11 follows the selected `profile_year` intersected with the applied date interval.
+- The weekly axis labels the start date of each week at the accepted density and geometry, with exact ISO
+  alignment across the long and the short range.
+- The verified aggregate path changes no chart value at the documented tolerance and its measured cost is
+  recorded, or the gate reports that it does not.
+
+### Plan
+
+[Plan 92 - Theiss dashboard follow-ups: acceptance batch](../../.ai/plans/92-theiss-dashboard-followups-acceptance.md)
+carries the five gates, their delivered prerequisites, the shared-stack serialization constraint and the exit
+criteria this milestone is accepted against. The gates are tasks `216`, `309`, `314`, `315` and `316`; the task
+queue is the only record of their state, joined through `roadmap_milestone`.
+
+### Scope
+
+The gates verify work that already shipped and change no source file: a failing gate returns its owner task to
+rework (`216 → 215`, `309 → 308`, `314 → 302`, `315 → 306`, `316 → 310`) rather than patching it. The
+stored-grain reduction, the collapsed graphs and the managed additive APPEND belong to `TRR-01`; the generic
+mergeable state proposed by
+[ADR-007](../90-adr/adr-007-mergeable-generic-aggregate-states.md) is a `TRR-01` follow-up, not part of this
+milestone.
+
+### Status
+
+The status above mirrors `.ai/roadmap.yaml`, which wins on any disagreement. Registration is not acceptance:
+acceptance needs one consolidated validation report proving each condition at a pinned revision, the row in
+[the 2026 archive](archive/2026.md) and the purge of the batch's artefacts, and remains the maintainer's gate.

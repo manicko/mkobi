@@ -1,0 +1,80 @@
+id: '339'
+title: Decide whether the aggregated_data dims GIN index is needed — keep, drop, or research
+roadmap_milestone: TRR-01
+executor: Codex
+verification_owner: Codex
+type: implementation
+status: pending
+validate_gate: pending
+priority: medium
+depends_on: []
+source_reference: .ai/tmp/theiss-row-reduction/direction.md
+source_section: 'Conflict adjudications 5; findings table — TRR-13; research-A C5'
+source_findings: [TRR-13]
+description: >-
+  `aggregated_data` carries `idx_aggregated_data_dims_gin` (GIN on `dims`). The chart read
+  path uses only `dims->>'x'` predicates and does not use it; the one known `?` consumer is
+  the readiness presence probe (`AggregatedDataRepository.dimension_presence`). The byte
+  saving is an extrapolation (~49 MB at 1.52M rows, ≈229 MB at full scale) and the
+  presence-probe latency without the index has never been measured. This task measures the
+  real need and produces a decision — keep (close the advisory), drop (author a migration
+  task for DeepSeek), or research further (author the deeper investigation) — with evidence.
+  It runs after the delivered row reduction (tasks 322/325 are complete) so the size is
+  measured on the reduced table. This work is outside the current roadmap milestones.
+files:
+  - path: .ai/tmp/theiss-row-reduction/gin-index-decision.md
+  - path: docs/00-overview/decision-register.md
+    targets:
+      - type: section
+        name: current rulings table
+  - path: .ai/tasks/todo/
+    targets:
+      - type: file
+        name: follow-up tasks (only if drop or deeper research is chosen)
+changes:
+  - >-
+    Enumerate every consumer of `idx_aggregated_data_dims_gin`: confirm the chart/reduction
+    paths do not use it (`dims->>` only), identify the presence probe and any other `?`,
+    `@>` or GIN-eligible predicate across `src/`, and record each with file:line.
+  - >-
+    Measure on the current reduced DEV table (the 323/336 dashboard) and on the test
+    fixture: the index's real size (pg_total_relation_size / pg_indexes_size), and the
+    presence-probe latency and plan with and without the index (`EXPLAIN (ANALYZE,
+    BUFFERS)` for `dimension_presence`). If dropping the index is impractical to test live,
+    measure on a disposable copy.
+  - >-
+    Decide and record: KEEP (state why, cite the probe plan/latency, close TRR-13 in the
+    decision register as resolved-keep); DROP (author a DeepSeek migration task to drop the
+    index with a rollback and a probe-latency acceptance); or RESEARCH FURTHER (author the
+    deeper investigation tasks, naming the open question and the measurement that would
+    settle it). Do not drop the index in this task.
+  - >-
+    Record the decision as the owner-facing register row (the decision itself is the
+    owner's authority; this task presents the measured recommendation and the chosen
+    disposition).
+acceptance_criteria:
+  - >-
+    Every consumer of the GIN index is enumerated with file:line; the chart-path
+    non-usage and the presence-probe usage are both verified, not assumed.
+  - >-
+    The index size and the presence-probe latency/plan with and without the index are
+    measured and recorded against the named table/fixture (no extrapolation presented as
+    measurement).
+  - >-
+    A single decision (keep / drop / research) is recorded with evidence; KEEP closes
+    TRR-13 as resolved-keep, DROP authors a DeepSeek drop-migration task (rollback +
+    probe-latency acceptance), RESEARCH authors the deeper tasks with the named open
+    question. No index is dropped and no production code is changed by this task.
+  - >-
+    The decision-register row and the decision document are consistent.
+acceptance_evidence:
+  - 'Criterion 1: the consumer table (symbol, file:line, predicate) and the two verified usages.'
+  - 'Criterion 2: the measured sizes and the matching EXPLAIN (ANALYZE, BUFFERS) plans/latencies with and without the index.'
+  - 'Criterion 3: the decision statement and, for drop/research, the authored follow-up task paths and ids.'
+  - 'Criterion 4: the register row quoted beside the decision document.'
+out_of_scope:
+  - >-
+    Dropping or recreating the index — a follow-up DeepSeek task if a drop is chosen. Any
+    change to the chart read path or the 308 date index. Re-opening the row-reduction
+    decision (already delivered).
+tests_to_run: []

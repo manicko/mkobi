@@ -1,5 +1,6 @@
 id: '315'
 title: Verify immediate Theiss year selection and accepted snapshots
+roadmap_milestone: TRR-02
 executor: Codex
 verification_owner: Codex
 type: verification

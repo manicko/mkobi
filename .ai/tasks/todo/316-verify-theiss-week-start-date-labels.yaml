@@ -1,5 +1,6 @@
 id: '316'
 title: Verify Theiss weekly label density and geometry
+roadmap_milestone: TRR-02
 executor: Codex
 verification_owner: Codex
 type: verification

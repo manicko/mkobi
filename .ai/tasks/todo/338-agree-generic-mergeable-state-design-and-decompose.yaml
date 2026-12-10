@@ -1,0 +1,103 @@
+id: '338'
+title: Agree the generic mergeable-state design with the owner and decompose the generic additive-APPEND implementation
+roadmap_milestone: TRR-01
+executor: Codex
+verification_owner: Codex
+type: implementation
+status: pending
+validate_gate: pending
+priority: high
+depends_on: ['321']
+source_reference: docs/90-adr/adr-007-mergeable-generic-aggregate-states.md
+source_section: 'Status, Decision, per-function table, rollout and refusal behaviour, Ruling request'
+source_findings: [TRR-5B, TRR-5A]
+description: >-
+  ADR-007 proposes a per-function mergeable aggregate state so generic dashboards can gain
+  a mathematically correct additive APPEND, but it is Proposed and ships no code. The
+  shipped merge stays managed-only (TRR-R5); a product-wide merge is blocked until the
+  owner rules and a separate implementation lands. This task is that bridge: Codex agrees
+  the design with the Product Owner, turns the agreed design into a concrete
+  implementation design, and authors the implementation tasks for DeepSeek. It changes no
+  production code and no stored data. This work is outside the current roadmap
+  milestones.
+files:
+  - path: docs/90-adr/adr-007-mergeable-generic-aggregate-states.md
+    targets:
+      - type: section
+        name: Status
+      - type: section
+        name: Decision
+  - path: docs/00-overview/decision-register.md
+    targets:
+      - type: section
+        name: current rulings table
+  - path: .ai/tasks/todo/
+    targets:
+      - type: file
+        name: new DeepSeek implementation tasks authored from the agreed design
+changes:
+  - >-
+    Agree with the Product Owner the ADR-007 decision and the rollout: a per-function
+    mergeable state; sum/count additive; min/max mergeable by function; mean via sum+count;
+    var/std via count+sum+sum_of_squares (or the Welford m2 triple) with a pinned ddof;
+    median and unordered first/last refused in favour of RESET + LOAD; in-place adoption
+    for sum/count/min/max, re-upload for mean/var/std, refusal for median/first/last. If the
+    owner prefers a different option from ADR-007's rejected list, record that and adjust
+    the design instead.
+  - >-
+    Record the ruling as the owner's decision-register row (companion to/ superseding
+    TRR-R5), and update ADR-007 Status from Proposed to Accepted (or Revised) with the
+    agreed decision. This task must not ship production code.
+  - >-
+    Write the concrete implementation design against the named seams: the reserved
+    `__mkobi_state` object keyed by the finished `f"{metric}_{agg}"` key; the per-function
+    state shape and merge expression; how the write contract selects the generic merge (and
+    never a global sum); the refusal vocabulary and the existing problem+json surface; the
+    migration/re-upload path; the read-projection invariance
+    (`finished == apply(function, state)`); and the tests plus a measured publication-cost
+    fixture. Seams: `AggregationService.aggregate_for_dashboard` / `AGG_FUNC_MAP`,
+    `measure_keys.build_measure_key` / `resolve_metric_agg`,
+    `StorageManager._bulk_upsert` / `_write_set_based`, `ProcessingConfig.metric_agg`.
+  - >-
+    Author the DeepSeek implementation tasks under `.ai/tasks/todo/` per the task template
+    and the plan-tasks decomposition rules: one independently acceptable acceptance each,
+    symbol targets (no line numbers), explicit dependencies, acceptance evidence,
+    out-of-scope and tests_to_run; split by seam/risk (state production, merge/refusal at
+    the write path, read invariance, migration/re-upload, tests/measurement). Do not
+    implement them.
+acceptance_criteria:
+  - >-
+    The Product Owner's decision on ADR-007 is recorded (a decision-register row, or an
+    explicit documented refusal/deferral with the chosen alternative), and ADR-007's
+    Status/Decision reflect it. No production code or stored data changed.
+  - >-
+    A concrete implementation design covers the state shape, per-function merge rules,
+    write-contract selection, refusal behaviour, migration/rollout and read invariance,
+    against the named seams.
+  - >-
+    DeepSeek implementation tasks exist in `.ai/tasks/todo/` with ids, dependencies,
+    acceptance criteria, acceptance evidence, out-of-scope and tests_to_run; each has one
+    acceptance; the set covers the design with no duplicate, and the task graph is acyclic.
+  - >-
+    The managed-only scope is preserved: nothing here enables a product-wide additive
+    merge before the DeepSeek tasks land.
+acceptance_evidence:
+  - >-
+    Criterion 1: the decision-register row (or the documented PO decision) and the updated
+    ADR-007 Status/Decision sections.
+  - >-
+    Criterion 2: the implementation-design section (state shape, merge rules, refusal,
+    migration, read invariance) quoted.
+  - >-
+    Criterion 3: the new task file paths, ids and dependency graph, and the duplicate-test
+    result.
+  - >-
+    Criterion 4: a statement/search confirming no production path changed and generic
+    APPEND still replaces.
+out_of_scope:
+  - >-
+    Implementing the generic merge, the state production or any write-path change — the
+    DeepSeek tasks authored here own that. Any product-wide additive merge now; any change
+    to the managed contract. The Theiss row-reduction and collapse work (already
+    delivered).
+tests_to_run: []

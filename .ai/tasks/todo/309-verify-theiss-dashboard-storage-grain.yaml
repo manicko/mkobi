@@ -1,5 +1,6 @@
 id: '309'
 title: Verify Theiss aggregate optimization parity and performance
+roadmap_milestone: TRR-02
 executor: Codex
 verification_owner: Codex
 type: verification

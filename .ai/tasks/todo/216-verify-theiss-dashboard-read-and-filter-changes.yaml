@@ -1,5 +1,6 @@
 id: '216'
 title: Verify Theiss filter behavior and compare dashboard read timings
+roadmap_milestone: TRR-02
 executor: Codex
 verification_owner: Codex
 type: verification
