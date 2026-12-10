@@ -550,3 +550,30 @@ Inside identical `(date, category, audience)` cells the two arms are **indisting
 
 `docker compose -p mkobi-083-batch down -v --remove-orphans` at `2026-12-10T18:09:22Z`: **no remaining containers, volumes or networks** of the project (verified by `docker ps -a`, `docker volume ls`, `docker network ls` filters) **[M]**. `C:` free space after teardown **59.6 GB** (handover value 64.0 GB; the 4.4 GB delta is not attributable to this campaign — its own volumes are gone and the slices total 8 MB) **[M]**. The foreign `mkobi-test-quick-star-` stack was never touched. **The shared-stack slot is RELEASED.** Note for the next holder: the slot is already being reused by another actor (§19.11), so a new grant has to be re-issued explicitly, not assumed from this release.
 
+## Erratum (2026-12-10)
+
+**1. "publication 34–52 % of wall" is an error, not a different-but-valid definition.** The clause appears only in the body of commit `b18bec34` — this report never carried it — in the sentence:
+
+> "Ingest improves 1.36x end to end (median pair ratio; upload 2.27x, prepare 1.71x, publish 1.30x) with publication 34-52 % of wall, because publication is not row-proportional at this size."
+
+Recomputed from the committed artifacts (`.ai/tmp/357/phase-b/campaign.jsonl`; no trial re-run; warm **date** pairs, 12 arms, cold P1 excluded) under every denominator §17/§18 used:
+
+| Denominator | per-arm range | median of per-pair shares | ratio of medians |
+| --- | --- | --- | --- |
+| batch wall (`created_at`→`finished_at`) | **35.0–72.1 %** | 52.5 % | 54.0 % |
+| two-stage job total (`prepare + publish`) | **35.7–72.7 %** | 53.9 % | 55.6 % |
+| full client cycle (`upload + queue + job + query`) | **34.2–69.5 %** | 50.9 % | 52.3 % |
+
+By arm, on batch wall: old **35.0–54.4 %** (median 51.7 %), new **45.8–72.1 %** (median 52.7 %). The `cell` control pairs give 44.9–62.2 % (median 55.4 %) on the same denominator.
+
+The committed endpoints are reproducible in exactly one way: the **old arm on the full client cycle spans 34.2–52.1 %**. That is half the campaign under the widest of the three denominators, it is not "of wall", and it hides the new arm whose batch-wall share reaches 72 %. The clause is therefore **wrong as stated**.
+
+**Corrected clause** (replaces "with publication 34-52 % of wall"): *"with publication **35–72 % of batch wall** across the twelve warm date arms (median of per-pair shares 52 %; old 35–54 %, new 46–72 %), because publication is not row-proportional at this size."*
+
+**2. Adjacent range correction.** §14 states that publication and preparation "together account for 97–99 %" of batch wall. The measured range is **95.8–99.1 %** (median 97.7 %); the honest phrasing is **96–99 %**. No conclusion changes.
+
+**3. The other two headline claims survive as written.** The two stages are still the whole of batch wall (96–99 %) and publication is still larger than preparation in **9 of 12** warm arms (and within 10 % in 1 more).
+
+Evidence: `.ai/tmp/357/phase-b/publication_share.py` → `publication_share.json` (shares, denominators and both median statistics per pair and per arm). Superseded value carried by commit `b18bec34`; this erratum is the durable correction.
+
+
