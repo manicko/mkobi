@@ -939,14 +939,16 @@ async def test_http_load_serializes_current_warning_generation(api_case):
     client, base, case = api_case
     await publication.run(case, await publication.admit(case, [[source_row()]]))
     warning = await publication.run(
-        case, await publication.admit(case, [[source_row(targetAudience="Other")]])
+        case, await publication.admit(case, [[source_row(RtgPerSum="150")]])
     )
     path = base + "/ingestion-batches/" + str(warning.id)
+    digest = warning.overlap.digest if warning.overlap else None
     refused = await client.post(
         path + "/load",
         json={
             "generation": warning.generation + 1,
             "warning_revision": warning.warning_revision,
+            "report_digest": digest,
         },
     )
     assert (
@@ -958,6 +960,7 @@ async def test_http_load_serializes_current_warning_generation(api_case):
         json={
             "generation": warning.generation,
             "warning_revision": warning.warning_revision,
+            "report_digest": digest,
         },
     )
     assert accepted.status_code == 202, accepted.text
@@ -966,6 +969,41 @@ async def test_http_load_serializes_current_warning_generation(api_case):
         accepted.json()["status"] == "queued"
         and accepted.json()["prepared_members"] == 0
     )
+
+
+async def test_http_load_stale_digest_returns_current_report(api_case):
+    """A stale digest is a re-read, not a dead end: the current report is returned."""
+    client, base, case = api_case
+    await publication.run(case, await publication.admit(case, [[source_row()]]))
+    warning = await publication.run(
+        case, await publication.admit(case, [[source_row(RtgPerSum="150")]])
+    )
+    path = base + "/ingestion-batches/" + str(warning.id)
+    stale = await client.post(
+        path + "/load",
+        json={
+            "generation": warning.generation,
+            "warning_revision": warning.warning_revision,
+            "report_digest": "stale-digest",
+        },
+    )
+    assert stale.status_code == 400, stale.text
+    assert stale.headers["content-type"] == "application/problem+json"
+    problem = stale.json()
+    assert problem["code"] == ErrorCode.INVALID_TRANSITION
+    current = problem["details"]["current_report"]
+    assert current["level"] == "key_overlap"
+    assert current["confirmation_required"] is True
+    # The batch stayed loadable: re-confirming against the returned report works.
+    accepted = await client.post(
+        path + "/load",
+        json={
+            "generation": warning.generation,
+            "warning_revision": warning.warning_revision,
+            "report_digest": current["digest"],
+        },
+    )
+    assert accepted.status_code == 202, accepted.text
 
 
 async def test_cancelled_admission_rolls_back_owned_transaction_and_lock(
@@ -2045,9 +2083,7 @@ async def test_refused_load_keeps_generation_warning_and_prepared_references(
     await publication.run(case, await publication.admit(case, [[source_row()]]))
     warning = await publication.run(
         case,
-        await publication.admit(
-            case, [[source_row(targetAudience="Another", tvCompanyName="Another")]]
-        ),
+        await publication.admit(case, [[source_row(RtgPerSum="150")]]),
     )
     assert warning.status == State.AWAITING_CONFIRMATION
 
@@ -2055,6 +2091,7 @@ async def test_refused_load_keeps_generation_warning_and_prepared_references(
     tuple_body = {
         "generation": warning.generation,
         "warning_revision": warning.warning_revision,
+        "report_digest": warning.overlap.digest if warning.overlap else None,
     }
     refused = await client.post(
         base + f"/ingestion-batches/{warning.id}/load", json=tuple_body

@@ -58,6 +58,19 @@ class UploadMode(StrEnum):
     APPEND = "append"
 
 
+class OverlapLevel(StrEnum):
+    """How an APPEND batch's incoming keys relate to already-published data.
+
+    ``NONE`` publishes silently. ``DATE_OVERLAP`` only shares dates and proceeds
+    with an informational notice. ``KEY_OVERLAP`` shares aggregate keys and stops
+    for an explicit ``Append anyway`` (an additive load).
+    """
+
+    NONE = "none"
+    DATE_OVERLAP = "date_overlap"
+    KEY_OVERLAP = "key_overlap"
+
+
 class AggregateMergePolicy(StrEnum):
     """How an APPEND write combines an incoming row with a stored one.
 

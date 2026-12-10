@@ -12,7 +12,7 @@ import {
   getAuthenticatedSessionAuthority,
 } from '../../../../shared/auth/tokenStore'
 import { resolveBatchWriteIntent, type BatchWriteIntentStorage } from '../managedBatchPersistence'
-import type { ManagedBatchUploadPolicy } from '../managedBatchState'
+import { resolveOverlapReport, type ManagedBatchUploadPolicy } from '../managedBatchState'
 import {
   activeManagedBatchLaneCount,
   createManagedBatchController,
@@ -121,6 +121,30 @@ function admitted(uploaded = 0, overrides: Partial<BatchStatus> = {}): BatchStat
   })
 }
 
+/** The typed overlap report the producer persists for one level. */
+function overlapReport(
+  level: 'none' | 'date_overlap' | 'key_overlap',
+  confirmationRequired: boolean,
+  dates: readonly string[] = [...INCOMING],
+): NonNullable<BatchStatus['overlap']> {
+  const matching = confirmationRequired ? 2 : 0
+  return {
+    level,
+    confirmation_required: confirmationRequired,
+    digest: `digest-${level}-${confirmationRequired ? 'confirm' : 'notice'}-${dates.join('_')}`,
+    incoming_dates: [...dates],
+    overlapping_dates: [...dates],
+    aggregate_rows: {
+      incoming: 2,
+      matching,
+      new: 2 - matching,
+      identical: 0,
+      per_graph: [],
+    },
+    excluded_chart_ids: [],
+  }
+}
+
 /** The publication stop the producer reports when data overlaps. */
 function awaiting(
   generation: number,
@@ -136,6 +160,9 @@ function awaiting(
     progress: 100,
     warning_revision: warningRevision,
     incoming_dates: warningRevision === null ? [] : [...dates],
+    overlap: warningRevision === null
+      ? null
+      : overlapReport('key_overlap', true, dates),
     cleanup_status: IngestionCleanupStatus.PENDING,
   })
 }
@@ -169,6 +196,7 @@ interface RecordedCall {
   batchId?: string
   generation?: number
   warningRevision?: number
+  reportDigest?: string | null
   memberId?: string
 }
 
@@ -260,6 +288,7 @@ function createApiPort() {
         batchId,
         generation: request.generation,
         warningRevision: request.warning_revision,
+        reportDigest: request.report_digest,
       })
       const entry = gate<BatchStatus>(options.signal)
       loads.push(entry)
@@ -412,30 +441,80 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-describe('overlap proceeds without a Load', () => {
-  it('publishes a batch whose server overlap evidence matches what was sent, with no Load', async () => {
+describe('overlap levels and the Load decision', () => {
+  it('requires a Load for a Level 3 warning even when the client sent every reported date', async () => {
     const { lane, api } = createLane()
     await reachWarning(lane, api, { generation: 1, warningRevision: 4 }, [...SENT_DATES])
 
     const snapshot = lane.getSnapshot()
     expect(snapshot.view).toMatchObject({ ok: true, status: IngestionBatchStatus.AWAITING_CONFIRMATION })
-    // The server reports the overlapping dates this batch supplied: there is
-    // nothing left to confirm, so Load is not owed.
+    // The server report is the authority: a Level 3 key overlap owes a Load even
+    // when this client's own inventory explains every reported date.
     expect(snapshot.overlap).toMatchObject({
-      evidence: 'server',
-      detected: true,
-      loadOwed: false,
+      level: 'key_overlap',
+      confirmationRequired: true,
+      loadOwed: true,
       incomingDates: [...SENT_DATES],
-      sentInventoryCoversOverlap: true,
       warning: { generation: 1, warningRevision: 4 },
     })
     if (snapshot.view?.ok !== true) throw new Error('expected a published view')
+    expect(snapshot.view.loadEnabled).toBe(true)
+    expect(snapshot.view.load).toEqual({ generation: 1, warning_revision: 4 })
+    expect(OPS(api).filter((op) => op === 'load')).toHaveLength(0)
+
+    const command = lane.loadObservedWarning(REVISION())
+    await flush()
+    expect(api.calls.filter((call) => call.op === 'load')).toEqual([{
+      op: 'load',
+      batchId: BATCH_ID,
+      generation: 1,
+      warningRevision: 4,
+      reportDigest: snapshot.overlap?.digest,
+    }])
+    api.loads[0].resolve(admitted(1, { status: IngestionBatchStatus.QUEUED, generation: 2 }))
+    await expect(command).resolves.toMatchObject({ ok: true, batchId: BATCH_ID })
+  })
+
+  it('dismisses the Level 3 warning locally without a request and keeps the batch loadable', async () => {
+    const { lane, api } = createLane()
+    await reachWarning(lane, api, { generation: 3, warningRevision: 7 })
+    expect(lane.getSnapshot().overlap).toMatchObject({
+      level: 'key_overlap',
+      confirmationRequired: true,
+      loadOwed: true,
+    })
+    const before = [...api.calls]
+
+    lane.dismissOverlapWarning(REVISION())
+    await flush()
+
+    // No request left the client, and the batch is still awaiting confirmation.
+    expect(api.calls).toEqual(before)
+    const snapshot = lane.getSnapshot()
+    expect(snapshot.overlap).toMatchObject({ dismissed: true, loadOwed: false })
+    if (snapshot.view?.ok !== true) throw new Error('expected a published view')
+    expect(snapshot.view.status).toBe(IngestionBatchStatus.AWAITING_CONFIRMATION)
     expect(snapshot.view.loadEnabled).toBe(false)
-    expect(snapshot.view.load).toBeNull()
+    // A dismissed warning is not confirmed: Load refuses without sending.
+    await expect(lane.loadObservedWarning(REVISION())).resolves.toEqual({
+      ok: false,
+      reason: 'no_confirmation_owed',
+    })
     expect(OPS(api).filter((op) => op === 'load')).toHaveLength(0)
-    await expect(lane.loadObservedWarning(REVISION())).resolves.toEqual({ ok: false, reason: 'no_confirmation_owed' })
-    expect(OPS(api).filter((op) => op === 'load')).toHaveLength(0)
-    expect(storedIntent()).toMatchObject({ kind: 'absent' })
+
+    // A reload is a fresh lane with no dismissed digests: the SAME server report
+    // still owes the confirmation, so a later Append anyway can complete it.
+    expect(resolveOverlapReport({ batch: awaiting(3, 7) })).toMatchObject({
+      dismissed: false,
+      loadOwed: true,
+      confirmationRequired: true,
+    })
+    // A server report with different content is a new digest and is not hidden.
+    const reread = lane.refreshStatus(REVISION())
+    await flush()
+    api.reads[1].resolve(awaiting(4, 8, ['2026-02-01']))
+    await reread
+    expect(lane.getSnapshot().overlap).toMatchObject({ dismissed: false, loadOwed: true })
   })
 
   it('treats a definite refusal of an ad-hoc Load as no confirmation owed, never a resend', async () => {
@@ -464,11 +543,11 @@ describe('warning tuple fencing', () => {
   it('sends exactly the observed Load tuple once for a current warning', async () => {
     const { lane, api } = createLane()
     await reachWarning(lane, api, { generation: 3, warningRevision: 7 })
-    expect(lane.getSnapshot().overlap).toMatchObject({ loadOwed: true, evidence: 'server' })
+    expect(lane.getSnapshot().overlap).toMatchObject({ loadOwed: true, level: 'key_overlap' })
 
     const command = lane.loadObservedWarning(REVISION())
     await flush()
-    expect(api.calls.filter((call) => call.op === 'load')).toEqual([
+    expect(api.calls.filter((call) => call.op === 'load')).toMatchObject([
       { op: 'load', batchId: BATCH_ID, generation: 3, warningRevision: 7 },
     ])
     api.loads[0].resolve(admitted(1, { status: IngestionBatchStatus.QUEUED, generation: 4 }))
@@ -523,7 +602,7 @@ describe('warning tuple fencing', () => {
     // The fresh tuple is the only one that can be confirmed.
     const forced = lane.loadObservedWarning(REVISION())
     await flush()
-    expect(api.calls.filter((call) => call.op === 'load')).toEqual([
+    expect(api.calls.filter((call) => call.op === 'load')).toMatchObject([
       { op: 'load', batchId: BATCH_ID, generation: 5, warningRevision: 8 },
     ])
     api.loads[0].resolve(admitted(1, { status: IngestionBatchStatus.QUEUED, generation: 6 }))
@@ -540,6 +619,7 @@ describe('warning tuple fencing', () => {
       status: IngestionBatchStatus.COMPLETED,
       warning_revision: null,
       incoming_dates: [...INCOMING],
+      overlap: overlapReport('key_overlap', true, [...INCOMING]),
       result: OVERLAP,
       cleanup_status: IngestionCleanupStatus.COMPLETED,
       members: [member({ id: 'm-0', ordinal: 0, status: IngestionMemberStatus.COMPLETED })],
@@ -590,7 +670,7 @@ describe('warning tuple fencing', () => {
     await settleTurn()
     api.reads[3].resolve(admitted(1, { status: IngestionBatchStatus.QUEUED, generation: 10 }))
     await settleTurn()
-    expect(api.calls.filter((call) => call.op === 'load')).toEqual([
+    expect(api.calls.filter((call) => call.op === 'load')).toMatchObject([
       { op: 'load', batchId: BATCH_ID, generation: 3, warningRevision: 7 },
       { op: 'load', batchId: BATCH_ID, generation: 9, warningRevision: 7 },
     ])

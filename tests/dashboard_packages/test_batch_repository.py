@@ -37,6 +37,7 @@ from mkobi.models.ingestion_batch import (
     FrozenBatchContext,
     RecoveryObservation,
     execution_policy_snapshot,
+    overlap_report_digest,
 )
 from tests.dashboard_packages import test_package_lifecycle as lifecycle
 
@@ -391,12 +392,32 @@ async def test_warning_confirmation_invalidates_old_outputs_preserves_originals(
 ):
     claim = await prepared(batch_case)
     maker, repo, admission, _ = batch_case
+    report = {
+        "level": "key_overlap",
+        "confirmation_required": True,
+        "incoming_dates": ["2026-01-01"],
+        "overlapping_dates": ["2026-01-01"],
+        "aggregate_rows": {
+            "incoming": 1,
+            "matching": 1,
+            "new": 0,
+            "identical": 0,
+            "per_graph": [],
+        },
+        "excluded_chart_ids": [],
+    }
+    digest = overlap_report_digest(report)
     async with maker() as db:
-        assert await repo.await_confirmation(claim, (date(2026, 1, 1),), 4, db)
+        assert await repo.await_confirmation(
+            claim, (date(2026, 1, 1),), 4, db, overlap_report=report
+        )
         await db.commit()
     async with maker() as db:
-        assert not await repo.confirm_load(admission.id, 1, 3, db)
-        assert await repo.confirm_load(admission.id, 1, 4, db)
+        # A wrong revision, a missing digest and a stale digest all confirm nothing.
+        assert not await repo.confirm_load(admission.id, 1, 3, digest, db)
+        assert not await repo.confirm_load(admission.id, 1, 4, None, db)
+        assert not await repo.confirm_load(admission.id, 1, 4, "stale", db)
+        assert await repo.confirm_load(admission.id, 1, 4, digest, db)
         assert not await repo.start_member(claim, admission.members[0].id, db)
         members = await repo.members(admission.id, db)
         assert all(

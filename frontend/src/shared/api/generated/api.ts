@@ -598,6 +598,25 @@ export interface components {
       user_id: string;
     };
     /**
+     * AggregateOverlapRows
+     * @description Aggregate-row totals across the segment graphs and their per-graph rows.
+     */
+    AggregateOverlapRows: {
+      /** Identical */
+      identical: number;
+      /** Incoming */
+      incoming: number;
+      /** Matching */
+      matching: number;
+      /** New */
+      new: number;
+      /**
+       * Per Graph
+       * @default []
+       */
+      per_graph?: components["schemas"]["GraphOverlap"][];
+    };
+    /**
      * AggregatedDataResponse
      * @description Model for aggregated data response.
      *
@@ -801,6 +820,8 @@ export interface components {
     BatchLoadRequest: {
       /** Generation */
       generation: number;
+      /** Report Digest */
+      report_digest?: string | null;
       /** Warning Revision */
       warning_revision: number;
     };
@@ -876,6 +897,7 @@ export interface components {
       members: components["schemas"]["BatchMemberStatus"][];
       /** Observation Window Seconds */
       observation_window_seconds?: number | null;
+      overlap?: components["schemas"]["OverlapReport"] | null;
       /** Prepared Members */
       prepared_members: number;
       /** Progress */
@@ -2533,6 +2555,29 @@ export interface components {
       type: components["schemas"]["GraphType"];
     };
     /**
+     * GraphOverlap
+     * @description One segment graph's contribution to an APPEND overlap report.
+     */
+    GraphOverlap: {
+      /** Chart Id */
+      chart_id: string;
+      /** Dimensions */
+      dimensions: string[];
+      /**
+       * Graph Id
+       * Format: uuid
+       */
+      graph_id: string;
+      /** Identical */
+      identical: number;
+      /** Incoming */
+      incoming: number;
+      /** Matching */
+      matching: number;
+      /** New */
+      new: number;
+    };
+    /**
      * GraphRead
      * @description Model for reading chart data.
      * @example {
@@ -2950,6 +2995,48 @@ export interface components {
      */
     OrientationEnum: "v" | "h";
     /**
+     * OverlapLevel
+     * @description How an APPEND batch's incoming keys relate to already-published data.
+     *
+     * ``NONE`` publishes silently. ``DATE_OVERLAP`` only shares dates and proceeds
+     * with an informational notice. ``KEY_OVERLAP`` shares aggregate keys and stops
+     * for an explicit ``Append anyway`` (an additive load).
+     * @enum {string}
+     */
+    OverlapLevel: "none" | "date_overlap" | "key_overlap";
+    /**
+     * OverlapReport
+     * @description The typed APPEND overlap report the publication transaction persists.
+     *
+     * ``confirmation_required`` is true only for ``KEY_OVERLAP``: the batch waits
+     * for an explicit ``Append anyway``. ``digest`` identifies the exact report a
+     * confirmation answers, so a stale or missing digest is refused with the
+     * current report rather than confirming a decision the user did not see.
+     */
+    OverlapReport: {
+      aggregate_rows: components["schemas"]["AggregateOverlapRows"];
+      /** Confirmation Required */
+      confirmation_required: boolean;
+      /** Digest */
+      digest: string;
+      /**
+       * Excluded Chart Ids
+       * @default []
+       */
+      excluded_chart_ids?: string[];
+      /**
+       * Incoming Dates
+       * @default []
+       */
+      incoming_dates?: string[];
+      level: components["schemas"]["OverlapLevel"];
+      /**
+       * Overlapping Dates
+       * @default []
+       */
+      overlapping_dates?: string[];
+    };
+    /**
      * PackageBindingKind
      * @description Distinguish row predicates from query and display state.
      * @enum {string}
@@ -3001,6 +3088,8 @@ export interface components {
        * @default false
        */
       show_totals?: boolean;
+      /** Stored Graph */
+      stored_graph?: string | null;
       /** Title */
       title: string;
     };

@@ -1,0 +1,224 @@
+id: '329'
+title: Expose the three-level APPEND overlap report and the confirmation digest
+executor: DeepSeek V4.1 Flash
+verification_owner: Codex
+type: implementation
+status: pending
+validate_gate: pending
+priority: high
+depends_on: ['327', '328']
+source_reference: .ai/tmp/theiss-row-reduction/append-additive-merge.md
+source_section: '§5 API, batch state and UI contract; direction findings table — TRR-5D'
+source_findings: [TRR-5D]
+description: >-
+  The detected overlap is currently an untyped date list and the client can suppress
+  the Load prompt on its own inventory. The server report becomes authoritative. The
+  ruled contract is that **duplication never hard-blocks a load**: it produces a warning
+  and an explicit `Append anyway` that proceeds with the additive merge. There is no
+  permanent refusal path anywhere in the APPEND flow, and no batch is left unable to
+  load because its keys matched.
+  Level 1 publishes with no warning. Level 2 publishes with an informational notice and
+  **no** confirmation — the load proceeds. Level 3 stops in `AWAITING_CONFIRMATION` with
+  the warning and the counts, and its `Append anyway` action completes the load
+  additively. Its `Cancel` is a **local dismissal**, not a server transition: it hides the
+  warning in the client, sends no request, leaves the batch `AWAITING_CONFIRMATION` and
+  therefore loadable, so a later `Append anyway` still confirms it and a reload shows the
+  pending confirmation again because the server still requires it. The server `cancel`
+  operation (terminal `CANCELLED`, used to stop a transfer) is unchanged and stays out of
+  scope here; no matched-key batch is ever moved to it by the warning. A missing or stale
+  confirmation digest is answered with the refreshed report (`application/problem+json`
+  with `details.current_report`) so the user re-confirms against the current state — it is
+  a re-read, not a dead end. The report is typed, persisted and identified by the digest
+  the confirmation request carries.
+  This task is the **only** place that narrows the publication gate, and it does so
+  after the additive merge of task 327 exists: task 328 keeps every overlapping batch
+  under confirmation, so Level 2 can never auto-proceed while publication still
+  replaces an exact key. This task owns the OpenAPI and generated-client
+  regeneration because it changes the wire shape; task 334 verifies the regenerated
+  artefacts and documents them, and does not regenerate. This work is outside the
+  current roadmap milestones.
+files:
+  - path: src/mkobi/models/ingestion_batch.py
+    targets:
+      - type: class
+        name: BatchStatus
+      - type: class
+        name: BatchLoadRequest
+      - type: class
+        name: new OverlapReport and GraphOverlap models
+  - path: src/mkobi/db/models/ingestion_batch.py
+    targets:
+      - type: class
+        name: IngestionBatch
+  - path: alembic/versions
+  - path: src/mkobi/db/repositories/ingestion_batch_repo.py
+    targets:
+      - type: method
+        name: IngestionBatchRepository.await_confirmation
+      - type: method
+        name: IngestionBatchRepository.confirm_load
+  - path: src/mkobi/services/ingestion_batch_service.py
+    targets:
+      - type: method
+        name: IngestionBatchService.load
+  - path: src/mkobi/workers/ingestion_batch_worker.py
+    targets:
+      - type: function
+        name: publish_prepared
+  - path: src/mkobi/api/routes/ingestion_batches.py
+    targets:
+      - type: function
+        name: batch_status
+      - type: function
+        name: load_batch
+  - path: frontend/src/features/upload/model/managedBatchState.ts
+    targets:
+      - type: function
+        name: resolveOverlapReport
+  - path: frontend/src/features/upload/model/useManagedBatchController.ts
+    targets:
+      - type: variable
+        name: sentInventoryCovers
+      - type: function
+        name: loadObservedWarning
+      - type: variable
+        name: loadOwed
+      - type: function
+        name: dismissOverlapWarning
+      - type: function
+        name: cancel
+  - path: frontend/src/features/dashboards/ui/managed/ManagedDashboardActions.tsx
+    targets:
+      - type: function
+        name: ManagedDashboardActions
+  - path: frontend/src/features/dashboards/ui/managed/ClearDashboardDataDialog.tsx
+  - path: frontend/src/features/upload/model/__tests__/managedBatchOverlapAndStop.test.ts
+  - path: frontend/src/features/upload/model/__tests__/useManagedBatchController.test.ts
+  - path: .ai/context/openapi.json
+  - path: frontend/src/shared/api/generated/api.ts
+changes:
+  - >-
+    Type the reported structure on `BatchStatus`: level (`none`, `date_overlap`,
+    `key_overlap`), incoming and overlapping dates, incoming, matching, new and
+    identical aggregate rows, the per-segment-graph rows with their chart ids and
+    dimensions, `confirmation_required` and a digest, read from the report task 328
+    persists.
+  - >-
+    Add the nullable `confirmed_report_digest` column in one Alembic revision —
+    nullable, forward-only, no backfill — and extend `confirm_load`'s compare-and-set to
+    `(generation, warning_revision, report_digest)`. A missing or stale digest returns a
+    problem+json 400 with the existing `INVALID_TRANSITION` code and
+    `details.current_report`, and no state change. No new endpoint is added: `Append
+    anyway` calls the existing load operation.
+  - >-
+    Narrow the publication decision in `publish_prepared` to the three levels: Level 1
+    proceeds, Level 2 proceeds with the informational notice, Level 3 stops in
+    `AWAITING_CONFIRMATION` **and is loadable** — its `Append anyway` proceeds with the
+    additive merge. Add no refusal path: no status, error code or guard may leave a
+    matched-key batch permanently unable to load. This is the only change in the batch
+    that lets an overlapping batch proceed without confirmation, and it is gated by task
+    327 having shipped the additive merge.
+  - >-
+    Frontend: `resolveOverlapReport` consumes the server report instead of inferring a
+    warning from dates and client inventory; `sentInventoryCovers` no longer suppresses
+    Load; `loadOwed` follows `confirmation_required`; the load call sends
+    `(generation, warning_revision, report_digest)`. Level 2 renders as an informational
+    notice, Level 3 as a warning with the counts and the sentence directing corrections
+    to Reset + Load.
+  - >-
+    Wire the Level 3 `Cancel` to a new local `dismissOverlapWarning` in the controller and
+    state: it hides the warning for this session and issues no request. Do not route it
+    through the existing `cancel` command, which stops a transfer and moves the batch to
+    terminal `CANCELLED`; that command keeps its current meaning and states. The
+    dismissal is keyed by the report digest and is not persisted, so a reload shows the
+    pending confirmation again while the server still reports
+    `confirmation_required`.
+  - >-
+    Regenerate `.ai/context/openapi.json` in the container lane and the TypeScript
+    module from it, because this task changes the wire shape; neither generated artefact
+    is hand-edited.
+acceptance_criteria:
+  - >-
+    Level 1 loads with no warning and no confirmation.
+  - >-
+    Level 2 loads with an informational notice and **no** confirmation; the batch reaches
+    `COMPLETED` without a user decision.
+  - >-
+    Level 3 warns with the counts and per-graph rows, stops in `AWAITING_CONFIRMATION`,
+    and its `Append anyway` **completes the load** additively: the batch reaches
+    `COMPLETED` and the stored values increase by the incoming primitives.
+  - >-
+    Duplication never permanently blocks: no state, error code or guard refuses a
+    matched-key batch, and a test shows the Level 3 batch completing after one
+    confirmation rather than being rejected.
+  - >-
+    `Cancel` is a local dismissal: it hides the warning, issues no request, leaves the
+    batch `AWAITING_CONFIRMATION` and loadable, and a later `Append anyway` still
+    completes it. The server `cancel` command keeps its terminal `CANCELLED` meaning and
+    is never reached from the warning.
+  - >-
+    A reload after a dismissal shows the pending confirmation again, because the server
+    still reports `confirmation_required` for the same digest.
+  - >-
+    The Level 2 auto-proceed cannot exist without the additive merge: a test asserts
+    that on the pre-327 publication path the same batch would still be held, and the
+    task note records that 327 landed first.
+  - >-
+    The Level 2 notice is reproduced from the persisted report, so a status reload shows
+    it again; whether it survives completion is recorded as an explicit choice in the
+    task note rather than left implicit.
+  - >-
+    `Append anyway` sends `(generation, warning_revision, report_digest)`; a missing,
+    stale or mismatched digest returns the refreshed report as a problem+json 400 with
+    `details.current_report` and leaves the batch loadable — the client re-confirms
+    against the new report instead of hitting a dead end.
+  - >-
+    The frontend requires Load for Level 3 even when the client's own inventory covers
+    the reported dates, and does not require it for Level 2. Both cases are pinned by
+    frontend tests, and the Level 3 action is labelled `Append anyway`.
+  - >-
+    The warning path returns a normal status document, not an error; only the stale-digest
+    case is a refusal, and it carries the refreshed report.
+  - >-
+    The refusal follows the existing RFC 9457 surface: `application/problem+json`, a
+    standard status and the existing transition code with `details.current_report`. No
+    new error vocabulary is invented where the existing code carries the case.
+  - >-
+    OpenAPI and the generated TypeScript module are regenerated from the backend, and
+    `npm --prefix frontend run check` plus `.\Makefile.ps1 config-check --offline` are
+    clean.
+acceptance_evidence:
+  - >-
+    Criteria 1–5: the captured status and request sequence for each level — the Level 1
+    load, the Level 2 load with its notice and no confirmation, the Level 3 warning, the
+    completed load after `Append anyway` with its stored-value delta, the
+    permanent-refusal search, the dismissal capture showing no request left the client and
+    the batch still `AWAITING_CONFIRMATION`, and the later successful append.
+  - >-
+    Criterion 6: the post-dismissal reload showing the pending confirmation again.
+  - >-
+    Criterion 7: the pre-327 held-batch assertion recorded beside the 327 landing note.
+  - >-
+    Criterion 8: the reload evidence and the recorded retention decision.
+  - >-
+    Criterion 9: the stale-digest response with its problem+json body and the report it
+    returns, followed by the successful re-confirmation.
+  - >-
+    Criteria 10–13: the frontend test output naming the Level 2 no-Load case, the Level 3
+    `Append anyway` case and the local-dismissal case; then the generation output,
+    `npm --prefix frontend run check` and `config-check --offline`.
+out_of_scope:
+  - >-
+    The detection query and its plan gate — task 328. The additive merge rules — task
+    327. Freshness re-confirmation and the two-writer concurrency proof — task 331.
+  - >-
+    The operator, schema, enum and frontend architecture documents for the same
+    contract — task 334, which verifies the regenerated artefacts rather than producing
+    them. Any new endpoint, any new error code beyond the recorded decision, and any
+    client-side duplicate detection.
+tests_to_run:
+  - '.\Makefile.ps1 test-select tests/dashboard_packages/test_batch_api.py tests/dashboard_packages/test_batch_publication.py tests/dashboard_packages/test_batch_repository.py -q'
+  - '.\Makefile.ps1 fe-test-fast managedBatchOverlapAndStop.test.ts useManagedBatchController.test.ts managedBatchState.test.ts'
+  - 'npm --prefix frontend run check'
+  - '.\Makefile.ps1 config-check --offline'
+  - 'npm --prefix frontend run build'

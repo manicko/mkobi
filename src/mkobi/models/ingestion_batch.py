@@ -1,5 +1,7 @@
 """Closed public and internal contracts for durable managed ingestion."""
 
+import hashlib
+import json
 from collections.abc import Mapping
 from datetime import date, datetime
 from typing import Any, Literal, Protocol
@@ -18,6 +20,7 @@ from mkobi.models.enums import (
     IngestionCleanupStatus,
     IngestionDeliveryStatus,
     IngestionMemberStatus,
+    OverlapLevel,
 )
 
 # The reserved metric key carrying observation counts beside the measures. Its
@@ -838,6 +841,75 @@ class BatchCreateRequest(BatchContract):
 class BatchLoadRequest(BatchContract):
     generation: int = Field(ge=1)
     warning_revision: int = Field(ge=0)
+    #: The digest of the overlap report the user confirmed. Required to load a
+    #: ``KEY_OVERLAP`` batch; a missing or stale digest is refused with the
+    #: current report so the user re-confirms against the current state.
+    report_digest: str | None = None
+
+
+class GraphOverlap(BatchContract):
+    """One segment graph's contribution to an APPEND overlap report."""
+
+    graph_id: UUID
+    chart_id: str
+    dimensions: tuple[str, ...]
+    incoming: int = Field(ge=0)
+    matching: int = Field(ge=0)
+    new: int = Field(ge=0)
+    identical: int = Field(ge=0)
+
+
+class AggregateOverlapRows(BatchContract):
+    """Aggregate-row totals across the segment graphs and their per-graph rows."""
+
+    incoming: int = Field(ge=0)
+    matching: int = Field(ge=0)
+    new: int = Field(ge=0)
+    identical: int = Field(ge=0)
+    per_graph: tuple[GraphOverlap, ...] = ()
+
+
+class OverlapReport(BatchContract):
+    """The typed APPEND overlap report the publication transaction persists.
+
+    ``confirmation_required`` is true only for ``KEY_OVERLAP``: the batch waits
+    for an explicit ``Append anyway``. ``digest`` identifies the exact report a
+    confirmation answers, so a stale or missing digest is refused with the
+    current report rather than confirming a decision the user did not see.
+    """
+
+    level: OverlapLevel
+    incoming_dates: tuple[date, ...] = ()
+    overlapping_dates: tuple[date, ...] = ()
+    aggregate_rows: AggregateOverlapRows
+    excluded_chart_ids: tuple[str, ...] = ()
+    confirmation_required: bool
+    digest: str
+
+
+def overlap_report_digest(report: Mapping[str, Any]) -> str:
+    """A stable digest of one persisted overlap report.
+
+    The digest is a pure function of the report the server stored, excluding any
+    ``digest`` member, so a client can echo the digest it read and the server can
+    recompute the same value without a stored copy.
+    """
+    payload = {key: value for key, value in report.items() if key != "digest"}
+    encoded = json.dumps(payload, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
+
+
+def build_overlap_report(
+    report: Mapping[str, Any] | None,
+) -> OverlapReport | None:
+    """Parse one persisted overlap report and attach its computed digest."""
+    if not report:
+        return None
+    built: OverlapReport = OverlapReport.model_validate({
+        **dict(report),
+        "digest": overlap_report_digest(report),
+    })
+    return built
 
 
 class BatchMemberStatus(BatchContract):
@@ -878,6 +950,11 @@ class BatchStatus(BatchContract):
     progress: int = Field(ge=0, le=100)
     warning_revision: int | None = None
     incoming_dates: tuple[date, ...] = ()
+    #: The typed APPEND overlap report the publication transaction persisted, or
+    #: ``None`` for a batch that never ran detection. ``confirmation_required``
+    #: tells the client whether a Load is still owed; the digest is what a Load
+    #: must echo back.
+    overlap: OverlapReport | None = None
     cleanup_status: "IngestionCleanupStatus"
     cleanup_error: BatchFailure | None = None
     error: BatchFailure | None = None

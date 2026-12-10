@@ -23,6 +23,7 @@ import {
   resolveBatchInventory,
   resolveBatchView,
   resolveFinalizationPresentation,
+  resolveOverlapReport,
   UNESTABLISHED_TRANSFER_LABEL,
   type BatchStatusCode,
   type BatchDraftMember,
@@ -120,6 +121,119 @@ function shown(result: BatchViewResult): BatchViewSuccess {
   if (!result.ok) throw new Error(`expected a projected view, got ${result.reason}`)
   return result
 }
+
+/** One typed overlap report for a level, as the producer persists it. */
+function overlap(
+  level: 'none' | 'date_overlap' | 'key_overlap',
+  confirmationRequired: boolean,
+): NonNullable<BatchStatus['overlap']> {
+  return {
+    level,
+    confirmation_required: confirmationRequired,
+    digest: `digest-${level}-${confirmationRequired ? 'confirm' : 'notice'}`,
+    incoming_dates: ['2026-01-05'],
+    overlapping_dates: ['2026-01-05'],
+    aggregate_rows: {
+      incoming: 1,
+      matching: confirmationRequired ? 1 : 0,
+      new: confirmationRequired ? 0 : 1,
+      identical: 0,
+      per_graph: [],
+    },
+    excluded_chart_ids: [],
+  }
+}
+
+function awaitingStatus(
+  report: NonNullable<BatchStatus['overlap']>,
+  overrides: Partial<BatchStatus> = {},
+): BatchStatus {
+  return status({
+    status: IngestionBatchStatus.AWAITING_CONFIRMATION,
+    warning_revision: 7,
+    incoming_dates: ['2026-01-05'],
+    overlap: report,
+    ...overrides,
+  })
+}
+
+describe('overlap report projection', () => {
+  it('Level 1 (none) owes no confirmation and shows no notice', () => {
+    const batch = status({
+      status: IngestionBatchStatus.COMPLETED,
+      overlap: overlap('none', false),
+    })
+    const report = resolveOverlapReport({ batch })
+    expect(report).toMatchObject({
+      level: 'none',
+      detected: false,
+      confirmationRequired: false,
+      loadOwed: false,
+    })
+    expect(shown(view({ batch, overlap: report })).notices.some((entry) => entry.kind.startsWith('overlap'))).toBe(false)
+  })
+
+  it('Level 2 (date_overlap) is an informational notice and never requires a Load', () => {
+    const batch = status({
+      status: IngestionBatchStatus.COMPLETED,
+      overlap: overlap('date_overlap', false),
+    })
+    const report = resolveOverlapReport({ batch })
+    expect(report).toMatchObject({
+      level: 'date_overlap',
+      detected: true,
+      confirmationRequired: false,
+      loadOwed: false,
+    })
+    const projected = shown(view({ batch, overlap: report }))
+    expect(projected.notices).toContainEqual(expect.objectContaining({ kind: 'overlap_notice', severity: 'info' }))
+    expect(projected.loadEnabled).toBe(false)
+  })
+
+  it('Level 3 (key_overlap) requires a Load and warns with the counts', () => {
+    const report = overlap('key_overlap', true)
+    const batch = awaitingStatus(report)
+    const projected = resolveOverlapReport({ batch })
+    expect(projected).toMatchObject({
+      level: 'key_overlap',
+      detected: true,
+      confirmationRequired: true,
+      loadOwed: true,
+      warning: { generation: 1, warningRevision: 7 },
+      digest: report.digest,
+    })
+    const viewResult = shown(view({ batch, overlap: projected }))
+    expect(viewResult.notices).toContainEqual(expect.objectContaining({ kind: 'overlap_warning', severity: 'warning' }))
+    expect(viewResult.loadEnabled).toBe(true)
+  })
+
+  it('a local dismissal hides the warning but a reload re-reads the pending confirmation', () => {
+    const batch = awaitingStatus(overlap('key_overlap', true))
+    const current = resolveOverlapReport({ batch })
+    if (current === null) throw new Error('expected a report')
+    const dismissed = resolveOverlapReport({
+      batch,
+      dismissedDigests: new Set([current.digest]),
+    })
+    expect(dismissed).toMatchObject({ dismissed: true, loadOwed: false, confirmationRequired: true })
+    // A reload is a fresh lane with no dismissed digests: the same report re-owes.
+    expect(resolveOverlapReport({ batch })).toMatchObject({ dismissed: false, loadOwed: true })
+  })
+
+  it('a completed Level 3 batch no longer owes a confirmation', () => {
+    const batch = status({
+      status: IngestionBatchStatus.COMPLETED,
+      warning_revision: 7,
+      overlap: overlap('key_overlap', true),
+    })
+    expect(resolveOverlapReport({ batch })).toMatchObject({
+      level: 'key_overlap',
+      confirmationRequired: false,
+      loadOwed: false,
+      warning: null,
+    })
+  })
+})
 
 /** The advertised policy every draft case validates against. */
 function policy(overrides: Partial<ManagedBatchUploadPolicy> = {}): ManagedBatchUploadPolicy {

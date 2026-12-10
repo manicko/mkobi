@@ -64,6 +64,7 @@ from mkobi.models.ingestion_batch import (
     FrozenBatchContext,
     RecoveryObservation,
     blank_diagnostics_of,
+    build_overlap_report,
     effective_execution_policy_snapshot,
     execution_policy_of,
     managed_upload_attempt_allowance,
@@ -441,6 +442,7 @@ class IngestionBatchService(IIngestionBatchService):
             ),
             incoming_dates=tuple(date.fromisoformat(d) for d in batch.incoming_dates),
             warning_revision=batch.warning_revision,
+            overlap=build_overlap_report(batch.overlap_report),
             cleanup_status=batch.cleanup_status,
             cleanup_error=BatchFailure.model_validate(batch.cleanup_error)
             if batch.cleanup_error
@@ -839,11 +841,24 @@ class IngestionBatchService(IIngestionBatchService):
             # before it preserves the exact (generation, warning_revision) tuple
             # the client retries with and keeps prepared references intact.
             async with admit_intake():
-                require_transition(
-                    await self.repo.confirm_load(
-                        batch_id, request.generation, request.warning_revision, db
-                    )
+                confirmed = await self.repo.confirm_load(
+                    batch_id,
+                    request.generation,
+                    request.warning_revision,
+                    request.report_digest,
+                    db,
                 )
+                if not confirmed:
+                    # A missing or stale digest is a re-read, not a dead end: the
+                    # current report is returned so the user re-confirms against it.
+                    report = build_overlap_report(batch.overlap_report)
+                    raise AppException(
+                        ErrorCode.INVALID_TRANSITION,
+                        detail="Batch state changed or its deadline elapsed",
+                        details={"current_report": report.model_dump(mode="json")}
+                        if report is not None
+                        else None,
+                    )
                 await db.commit()
                 return await self._deliver(dashboard_id, batch_id, db)
         except BaseException:

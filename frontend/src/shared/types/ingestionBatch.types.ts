@@ -31,6 +31,15 @@ import type { components } from '../api/generated/api'
  */
 type GeneratedBatchStatus = components['schemas']['BatchStatus']
 
+/** The typed APPEND overlap report the producer persists (task 329). */
+export type OverlapReport = components['schemas']['OverlapReport']
+/** One segment graph's contribution to the overlap report. */
+export type GraphOverlap = components['schemas']['GraphOverlap']
+/** Aggregate-row totals and their per-segment-graph rows. */
+export type AggregateOverlapRows = components['schemas']['AggregateOverlapRows']
+/** The three APPEND overlap levels. */
+export type OverlapLevel = components['schemas']['OverlapLevel']
+
 /**
  * Row accounting for one member, one batch or one publication.
  *
@@ -72,6 +81,12 @@ export interface BatchCreateRequest {
 export interface BatchLoadRequest {
   generation: number
   warning_revision: number
+  /**
+   * The digest of the overlap report the user confirmed (task 329). Required to
+   * load a ``key_overlap`` batch; a missing or stale digest is answered with the
+   * current report so the user re-confirms against it.
+   */
+  report_digest?: string | null
 }
 
 /** Publication result of a completed batch. */
@@ -148,6 +163,13 @@ export interface BatchStatus {
   /** A warning awaiting confirmation at ``load``; ``null`` when none is owed. */
   warning_revision: number | null
   incoming_dates: string[]
+  /**
+   * The typed APPEND overlap report the producer persisted (task 329). ``null``
+   * or absent for a batch that never ran detection. ``confirmation_required``
+   * tells the client whether a Load is still owed; ``digest`` is what a Load
+   * must echo back.
+   */
+  overlap?: OverlapReport | null
   cleanup_status: IngestionCleanupStatus
   cleanup_error: BatchFailure | null
   error: BatchFailure | null

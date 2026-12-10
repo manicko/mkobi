@@ -28,6 +28,7 @@ from mkobi.models.ingestion_batch import (
     ExecutionClaim,
     RecoveryObservation,
     batch_job_id,
+    overlap_report_digest,
 )
 
 TERMINAL = (State.COMPLETED, State.FAILED, State.CANCELLED, State.EXPIRED)
@@ -447,8 +448,43 @@ class IngestionBatchRepository(IIngestionBatchRepository):
         )
 
     async def confirm_load(
-        self, batch_id: UUID, generation: int, warning_revision: int, db: AsyncSession
+        self,
+        batch_id: UUID,
+        generation: int,
+        warning_revision: int,
+        report_digest: str | None,
+        db: AsyncSession,
     ) -> bool:
+        """Confirm a paused batch against the exact overlap report the user saw.
+
+        The caller holds the dashboard lock, so the persisted report cannot
+        change between the digest comparison and the compare-and-set. A missing
+        or stale digest confirms nothing and returns ``False``; the service then
+        answers with the current report so the user re-confirms against it.
+        """
+        if report_digest is None:
+            return False
+        current = (
+            await db.execute(
+                select(
+                    Batch.overlap_report,
+                    Batch.status,
+                    Batch.generation,
+                    Batch.warning_revision,
+                ).where(Batch.id == batch_id)
+            )
+        ).one_or_none()
+        if current is None:
+            return False
+        report, status, current_generation, current_warning = current
+        if (
+            status != State.AWAITING_CONFIRMATION
+            or current_generation != generation
+            or current_warning != warning_revision
+            or report is None
+            or overlap_report_digest(report) != report_digest
+        ):
+            return False
         batch = await self._change(
             db,
             and_(
@@ -460,6 +496,7 @@ class IngestionBatchRepository(IIngestionBatchRepository):
             ),
             status=State.QUEUED,
             confirmed_revision=warning_revision,
+            confirmed_report_digest=report_digest,
             generation=generation + 1,
             job_id=batch_job_id(batch_id, generation + 1),
             execution_token=None,

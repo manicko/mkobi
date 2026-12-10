@@ -87,7 +87,7 @@ export {
   type BatchDraftRefusalReason,
   type BatchDraftResult,
   type BatchInventoryResult,
-  type BatchOverlapEvidence,
+  type BatchOverlapLevel,
   type BatchOverlapView,
   type BatchPhase,
   type BatchStatusCode,

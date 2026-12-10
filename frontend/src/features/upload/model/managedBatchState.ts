@@ -502,85 +502,128 @@ export function isLoadEnabled(batch: BatchStatus, generation = batch.generation)
 // Overlap
 // ---------------------------------------------------------------------------
 
-/**
- * Where the overlap evidence came from.
- *
- * `server` is an `AWAITING_CONFIRMATION` stop: the producer found the
- * categorical overlap itself and publishes the non-reference date evidence
- * behind it. `local` is only a published `incoming_dates` list on a batch that
- * was NOT stopped; it is truthful display information but it authorizes
- * nothing, because the producer is still doing the work.
- */
-export type BatchOverlapEvidence = 'server' | 'local' | 'none'
+/** The three APPEND overlap levels, mirrored from the generated contract. */
+export type BatchOverlapLevel = 'none' | 'date_overlap' | 'key_overlap'
 
-/** What the batch's overlap evidence means for the sent inventory. */
+/** One segment graph's contribution to the overlap report. */
+export interface GraphOverlapView {
+  readonly graphId: string
+  readonly chartId: string
+  readonly dimensions: readonly string[]
+  readonly incoming: number
+  readonly matching: number
+  readonly new: number
+  readonly identical: number
+}
+
+/** The aggregate-row totals of the overlap report. */
+export interface AggregateOverlapRowsView {
+  readonly incoming: number
+  readonly matching: number
+  readonly new: number
+  readonly identical: number
+  readonly perGraph: readonly GraphOverlapView[]
+}
+
+/** The server's APPEND overlap report, resolved for the Load decision. */
 export interface BatchOverlapView {
-  readonly evidence: BatchOverlapEvidence
-  /** The server reported an overlap for this batch. */
+  readonly level: BatchOverlapLevel
+  /** The report says the batch shares dates and/or keys with published data. */
   readonly detected: boolean
-  /** The producer's warning tuple, exactly as it returned it; `null` when none. */
-  readonly warning: { readonly generation: number; readonly warningRevision: number } | null
-  /**
-   * Whether a Load is still owed. True only for a current warning whose
-   * evidence is NOT already fully explained by what this client sent.
-   */
+  /** The producer requires an explicit confirmation before publishing. */
+  readonly confirmationRequired: boolean
+  /** A Load is still owed: confirmation is required and not locally dismissed. */
   readonly loadOwed: boolean
-  /** The dates the server reports, as received. */
+  /** The producer's warning tuple, exactly as returned; `null` when none. */
+  readonly warning: { readonly generation: number; readonly warningRevision: number } | null
+  /** The digest the Load must echo back. */
+  readonly digest: string
   readonly incomingDates: readonly string[]
-  /** Whether this client's own inventory explains every reported date. */
-  readonly sentInventoryCoversOverlap: boolean
+  readonly overlappingDates: readonly string[]
+  readonly aggregateRows: AggregateOverlapRowsView
   /** The tuple a Load may send, or `null` when none is owed. */
-  readonly tuple: { readonly generation: number; readonly warningRevision: number } | null
+  readonly tuple: {
+    readonly generation: number
+    readonly warningRevision: number
+    readonly reportDigest: string
+  } | null
+  /** The user dismissed this exact report locally; no request was sent. */
+  readonly dismissed: boolean
   /** The lane's own Load attempt is unresolved: no second Load may be sent. */
   readonly uncertain: boolean
 }
 
-/** The server-reported evidence one status carries, before any comparison. */
+/** The server report one status carries, before the local dismissal is applied. */
 export interface BatchOverlapInput {
   /** The status the producer returned, or `null` when none is published. */
   batch: BatchStatus | null
-  /**
-   * Whether the inventory that was sent alone explains every reported date.
-   *
-   * The caller that owns the member ledger computes this; `null` means the
-   * evidence cannot explain the report, so a published warning stays owed.
-   */
-  sentInventoryCoversOverlap?: boolean | null
+  /** Digests the user dismissed locally in this session; never persisted. */
+  dismissedDigests?: ReadonlySet<string>
   /** The lane's own Load attempt is unresolved. */
   uncertain?: boolean
 }
 
 /**
- * Build the overlap evidence of one reported status.
+ * Build the overlap view of one reported status.
  *
- * This is the comparison point named by 018: the SERVER's report is the input
- * and the inventory that was sent is the filter, never the other way round.
- * Nothing is parsed, no taxonomy is assumed, and a report without dates carries
- * no evidence at all.
+ * The SERVER report is the authority: the level, counts, dates, digest and
+ * `confirmation_required` all come from `batch.overlap`. The only client input
+ * is the set of digests the user dismissed locally, which can hide a warning
+ * for this session but can never make the server owe less. A confirmation is
+ * owed only while the batch is stopped in `AWAITING_CONFIRMATION`.
  */
 export function resolveOverlapReport(input: BatchOverlapInput): BatchOverlapView | null {
   const { batch } = input
   if (batch === null) return null
   // A server refusal says nothing about overlap, whatever dates it echoes.
   if (decodeBatchStatusCode(batch.status).code !== 'ok') return null
-  if (batch.incoming_dates.length === 0) return null
-  const claimed = batch.warning_revision
-  // The producer stops in exactly this state while it waits for a Load; any
-  // other status means the warning was already answered or never existed.
-  const warning = batch.status === IngestionBatchStatus.AWAITING_CONFIRMATION && claimed !== null
-    ? Object.freeze({ generation: batch.generation, warningRevision: claimed })
+  const report = batch.overlap ?? null
+  if (report === null) return null
+  const level: BatchOverlapLevel = report.level
+  const awaiting = batch.status === IngestionBatchStatus.AWAITING_CONFIRMATION
+  const confirmationRequired = awaiting &&
+    report.confirmation_required === true &&
+    level === 'key_overlap'
+  const digest = report.digest
+  const dismissed = input.dismissedDigests?.has(digest) === true
+  const loadOwed = confirmationRequired && !dismissed
+  const warning = confirmationRequired && batch.warning_revision !== null
+    ? Object.freeze({ generation: batch.generation, warningRevision: batch.warning_revision })
     : null
-  const covers = input.sentInventoryCoversOverlap === true
-  const owed = warning !== null && !covers
+  const rows = report.aggregate_rows
   return Object.freeze({
-    evidence: warning !== null ? 'server' as const : 'local' as const,
-    detected: true,
+    level,
+    detected: level !== 'none',
+    confirmationRequired,
+    loadOwed,
     warning,
-    loadOwed: owed,
-    incomingDates: Object.freeze([...batch.incoming_dates]),
-    sentInventoryCoversOverlap: covers,
-    tuple: owed ? warning : null,
-    uncertain: input.uncertain === true && owed,
+    digest,
+    incomingDates: Object.freeze([...(report.incoming_dates ?? [])]),
+    overlappingDates: Object.freeze([...(report.overlapping_dates ?? [])]),
+    aggregateRows: Object.freeze({
+      incoming: rows.incoming,
+      matching: rows.matching,
+      new: rows.new,
+      identical: rows.identical,
+      perGraph: Object.freeze((rows.per_graph ?? []).map((graph) => Object.freeze({
+        graphId: graph.graph_id,
+        chartId: graph.chart_id,
+        dimensions: Object.freeze([...graph.dimensions]),
+        incoming: graph.incoming,
+        matching: graph.matching,
+        new: graph.new,
+        identical: graph.identical,
+      }))),
+    }),
+    tuple: loadOwed && warning !== null
+      ? Object.freeze({
+        generation: warning.generation,
+        warningRevision: warning.warningRevision,
+        reportDigest: digest,
+      })
+      : null,
+    dismissed,
+    uncertain: input.uncertain === true && loadOwed,
   })
 }
 
@@ -673,7 +716,8 @@ export interface BatchDeliveryView {
 /** A truthful, non-actionable observation about the batch. */
 export type BatchNoticeKind =
   | 'zero_eligible'
-  | 'overlap'
+  | 'overlap_notice'
+  | 'overlap_warning'
   | 'cleanup_failed'
   | 'delivery_unverified'
   | 'blank_cells'
@@ -726,7 +770,8 @@ export interface BatchNotice {
 
 const NOTICE_TEXT: Readonly<Record<BatchNoticeKind, [BatchNoticeSeverity, string]>> = Object.freeze({
   zero_eligible: ['warning', 'No source rows were eligible, so the dashboard data was left unchanged.'],
-  overlap: ['info', 'The incoming dates overlap data that is already published.'],
+  overlap_notice: ['info', 'The incoming dates overlap data that is already published; the values will be added.'],
+  overlap_warning: ['warning', 'Some incoming rows match data that is already published; Append anyway adds the values. Use Reset + Load for replacement.'],
   cleanup_failed: ['warning', 'Temporary batch files could not be removed yet; cleanup retries automatically.'],
   delivery_unverified: ['warning', 'The background job could not be verified yet.'],
   blank_cells: ['warning', 'The file has blank cells in numeric fields; the import continued.'],
@@ -1142,8 +1187,14 @@ export function resolveBatchView(input: BatchViewInput): BatchViewResult {
   }
 
   const notices: BatchNotice[] = []
-  if (batch.status === IngestionBatchStatus.AWAITING_CONFIRMATION && batch.incoming_dates.length > 0) {
-    notices.push(notice('overlap'))
+  if (input.overlap !== undefined && input.overlap !== null) {
+    if (input.overlap.level === 'date_overlap') {
+      // Level 2: an informational notice; the batch proceeds without a decision.
+      notices.push(notice('overlap_notice'))
+    } else if (input.overlap.confirmationRequired && !input.overlap.dismissed) {
+      // Level 3: a warning until the user appends anyway or dismisses it locally.
+      notices.push(notice('overlap_warning'))
+    }
   }
   if (batch.result !== null && batch.result.counts.eligible_rows === 0) {
     notices.push(notice('zero_eligible'))

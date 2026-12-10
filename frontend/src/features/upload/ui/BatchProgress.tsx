@@ -447,10 +447,21 @@ export function BatchProgress({ controller, readWriteIntent }: BatchProgressProp
     !snapshot.revoked &&
     !snapshot.uncertain
   const canLoad = view !== null && view.loadEnabled && !snapshot.uncertain && !snapshot.revoked
+  // A Level 3 warning is a pending confirmation: its Cancel is a local dismissal
+  // (no request), not the server transfer-stop Cancel.
+  const overlapWarning = snapshot.overlap !== null &&
+    snapshot.overlap.confirmationRequired &&
+    !snapshot.overlap.dismissed
 
   const rev = snapshot.sessionRevision
   const refresh = useCallback(() => { void controller.refreshStatus(rev) }, [controller, rev])
-  const cancel = useCallback(() => { void controller.cancel(rev) }, [controller, rev])
+  const cancel = useCallback(() => {
+    if (overlapWarning) {
+      controller.dismissOverlapWarning(rev)
+      return
+    }
+    void controller.cancel(rev)
+  }, [controller, rev, overlapWarning])
   const load = useCallback(() => { void controller.loadObservedWarning(rev) }, [controller, rev])
 
   return (
@@ -520,7 +531,11 @@ export function BatchProgress({ controller, readWriteIntent }: BatchProgressProp
         {(canRefresh || canCancel || canLoad) && (
           <Stack direction="row" spacing={1}>
             {canRefresh && <Button variant="outlined" onClick={refresh}>Refresh status</Button>}
-            {canLoad && <Button variant="contained" color="warning" onClick={load}>Load</Button>}
+            {canLoad && (
+              <Button variant="contained" color="warning" onClick={load}>
+                {overlapWarning ? 'Append anyway' : 'Load'}
+              </Button>
+            )}
             {canCancel && <Button variant="contained" color="error" onClick={cancel}>Cancel</Button>}
           </Stack>
         )}

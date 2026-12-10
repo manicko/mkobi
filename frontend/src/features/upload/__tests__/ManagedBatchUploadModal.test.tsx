@@ -199,6 +199,7 @@ function createControllerDouble(initial: ManagedBatchSnapshot) {
     uncertainReadsRemaining: () => { calls.push('uncertainReadsRemaining'); return 0 },
     loadObservedWarning: spies.loadObservedWarning,
     cancel: spies.cancel,
+    dismissOverlapWarning: () => { calls.push('dismissOverlapWarning') },
     clearData: asyncCommand('clearData'),
     // -- controller surface the dialog actually uses -------------------------
     statusKey: () => null,
@@ -472,7 +473,7 @@ describe('warning only from observed AWAITING_CONFIRMATION', { timeout: SUITE_TI
       view: {
         ...batchView(IngestionBatchStatus.AWAITING_CONFIRMATION),
         notices: [{
-          kind: 'overlap',
+          kind: 'overlap_notice',
           severity: 'info',
           message: 'The incoming dates overlap data that is already published.',
         }],

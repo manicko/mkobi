@@ -300,7 +300,9 @@ async def test_second_overlapping_managed_batch_adds_on_confirmation(managed_cas
             activated.dashboard_id,
             incoming.id,
             BatchLoadRequest(
-                generation=warned.generation, warning_revision=warned.warning_revision
+                generation=warned.generation,
+                warning_revision=warned.warning_revision,
+                report_digest=warned.overlap.digest if warned.overlap else None,
             ),
             db,
         )
@@ -371,7 +373,9 @@ async def test_additive_merge_cost_beside_a_replace_control(managed_case, monkey
             activated.dashboard_id,
             incoming.id,
             BatchLoadRequest(
-                generation=warned.generation, warning_revision=warned.warning_revision
+                generation=warned.generation,
+                warning_revision=warned.warning_revision,
+                report_digest=warned.overlap.digest if warned.overlap else None,
             ),
             db,
         )
@@ -466,7 +470,9 @@ async def test_overlap_load_reprepares_upserts_once_and_preserves_absent_keys(
             activated.dashboard_id,
             incoming.id,
             BatchLoadRequest(
-                generation=warned.generation, warning_revision=warned.warning_revision
+                generation=warned.generation,
+                warning_revision=warned.warning_revision,
+                report_digest=warned.overlap.digest if warned.overlap else None,
             ),
             db,
         )
@@ -481,11 +487,14 @@ async def test_overlap_load_reprepares_upserts_once_and_preserves_absent_keys(
     assert (await status_of(managed_case, first.id)).result == first.result
 
 
-# --- APPEND overlap detection (behaviour-neutral in this task) ---------------
+# --- APPEND overlap detection and the three-level gate (task 329) ------------
 #
-# The detector classifies the overlap and persists the report, but the gate is
-# unchanged: every overlapping date still pauses for confirmation. Narrowing the
-# gate to Level 3 is task 329 and may not land before the additive merge (327).
+# The detector classifies the overlap and persists the report. The publication
+# gate is narrowed to the levels: Level 1 publishes silently, Level 2 publishes
+# with a persisted notice and no confirmation, and Level 3 stops in
+# AWAITING_CONFIRMATION and is loaded additively after `Append anyway`. No level
+# refuses a batch, and Level 2 can auto-proceed only because task 327's additive
+# merge is in place.
 
 
 async def overlap_report_of(case, batch_id):
@@ -538,22 +547,22 @@ async def test_level_one_publishes_silently_and_persists_a_none_report(managed_c
     assert rows and state.published_revision == 1
 
 
-async def test_level_two_base_collision_still_requires_confirmation(managed_case):
-    """Date overlap without a segment-key match is a Level 2 top-up, still gated.
+async def test_level_two_base_collision_proceeds_with_a_notice(managed_case):
+    """Date overlap without a segment-key match is a Level 2 notice, not a stop.
 
     The incoming row shares the stored base-graph key but every segment value
-    differs, so no segment graph matches. Publication still replaces an exact
-    key, so the batch must not publish without confirmation.
+    differs, so no segment graph matches. The batch proceeds without a decision
+    and persists the report as an informational notice.
     """
     first = await run(managed_case, await admit(managed_case, [[source_row()]]))
     assert first.status == State.COMPLETED
     before = await snapshot(managed_case)
     batch = await admit(managed_case, [[_base_collision_row()]])
     result = await run(managed_case, batch)
-    assert result.status == State.AWAITING_CONFIRMATION
+    assert result.status == State.COMPLETED
     report = await overlap_report_of(managed_case, batch.id)
     assert report["level"] == "date_overlap"
-    assert report["confirmation_required"] is True
+    assert report["confirmation_required"] is False
     assert report["overlapping_dates"] == ["2024-01-03"]
     totals = report["aggregate_rows"]
     assert totals["matching"] == 0
@@ -563,9 +572,9 @@ async def test_level_two_base_collision_still_requires_confirmation(managed_case
     assert all(
         row["matching"] == 0 and row["new"] == row["incoming"] for row in graph_rows
     )
-    # Behaviour is unchanged: the Level 2 batch published nothing.
+    # It published: the base collision added to the existing row (additive merge).
     after = await snapshot(managed_case)
-    assert after == before
+    assert after != before
 
 
 async def test_level_three_segment_match_is_reported_and_still_gated(managed_case):
@@ -977,10 +986,7 @@ async def test_changed_revision_repeats_only_period_warning_and_cancel_preserves
     await run(managed_case, await admit(managed_case, [[source_row()]]))
     warning = await run(
         managed_case,
-        await admit(
-            managed_case,
-            [[source_row(targetAudience="Another", tvCompanyName="Another")]],
-        ),
+        await admit(managed_case, [[source_row(RtgPerSum="150")]]),
     )
     assert warning.status == State.AWAITING_CONFIRMATION
     async with maker() as db:
@@ -988,7 +994,9 @@ async def test_changed_revision_repeats_only_period_warning_and_cancel_preserves
             activated.dashboard_id,
             warning.id,
             BatchLoadRequest(
-                generation=warning.generation, warning_revision=warning.warning_revision
+                generation=warning.generation,
+                warning_revision=warning.warning_revision,
+                report_digest=warning.overlap.digest if warning.overlap else None,
             ),
             db,
         )
@@ -2337,14 +2345,11 @@ def _incoming_records(
 async def _publication_seconds(managed_case: Any) -> float:
     """Time one real publication carrying the same 12,000 segment-graph keys.
 
-    The batch carries 2,000 facts on distinct dates, so every one of the six
-    segment graphs publishes 2,000 keys. Its dates overlap the stored fixture, so
-    the first run pauses for confirmation; after Load the confirmed rerun runs the
-    overlap check again and publishes, which is the wall-clock the gate compares
-    against (preparation, publication, options and completion).
+    The batch carries 2,000 facts on distinct dates whose dates overlap the
+    stored fixture but whose segment keys do not, so it is a Level 2 date-only
+    overlap that publishes without a decision (preparation, publication, options
+    and completion).
     """
-    from mkobi.models.ingestion_batch import BatchLoadRequest
-
     maker, service, activated, _ = managed_case
     start = date(2020, 1, 1)
     facts = [
@@ -2355,20 +2360,8 @@ async def _publication_seconds(managed_case: Any) -> float:
         for index in range(OVERLAP_INCOMING_ROWS_PER_GRAPH)
     ]
     batch = await admit(managed_case, [facts])
-    warned = await run(managed_case, batch)
-    assert warned.status == State.AWAITING_CONFIRMATION
-    async with maker() as db:
-        queued = await service.load(
-            activated.dashboard_id,
-            batch.id,
-            BatchLoadRequest(
-                generation=warned.generation,
-                warning_revision=warned.warning_revision,
-            ),
-            db,
-        )
     started = time.perf_counter()
-    completed = await run(managed_case, queued)
+    completed = await run(managed_case, batch)
     elapsed = time.perf_counter() - started
     assert completed.status == State.COMPLETED, completed.error
     return elapsed

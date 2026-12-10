@@ -73,6 +73,7 @@ class IngestionBatch(Base):
     warning_revision: Mapped[int | None] = mapped_column(BigInteger)
     confirmed_revision: Mapped[int | None] = mapped_column(BigInteger)
     overlap_report: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
+    confirmed_report_digest: Mapped[str | None] = mapped_column(String(64))
     result: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
     error: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
     cleanup_status: Mapped[IngestionCleanupStatus] = mapped_column(

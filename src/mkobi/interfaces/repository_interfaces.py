@@ -109,7 +109,12 @@ class IIngestionBatchRepository(Protocol):
         db: AsyncSession,
     ) -> bool: ...
     async def confirm_load(
-        self, batch_id: UUID, generation: int, warning_revision: int, db: AsyncSession
+        self,
+        batch_id: UUID,
+        generation: int,
+        warning_revision: int,
+        report_digest: str | None,
+        db: AsyncSession,
     ) -> bool: ...
     async def enter_publication(
         self, claim: "ExecutionClaim", db: AsyncSession

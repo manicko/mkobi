@@ -65,6 +65,48 @@
         "title": "AccessGrantResponse",
         "type": "object"
       },
+      "AggregateOverlapRows": {
+        "additionalProperties": false,
+        "description": "Aggregate-row totals across the segment graphs and their per-graph rows.",
+        "properties": {
+          "identical": {
+            "minimum": 0.0,
+            "title": "Identical",
+            "type": "integer"
+          },
+          "incoming": {
+            "minimum": 0.0,
+            "title": "Incoming",
+            "type": "integer"
+          },
+          "matching": {
+            "minimum": 0.0,
+            "title": "Matching",
+            "type": "integer"
+          },
+          "new": {
+            "minimum": 0.0,
+            "title": "New",
+            "type": "integer"
+          },
+          "per_graph": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/GraphOverlap"
+            },
+            "title": "Per Graph",
+            "type": "array"
+          }
+        },
+        "required": [
+          "incoming",
+          "matching",
+          "new",
+          "identical"
+        ],
+        "title": "AggregateOverlapRows",
+        "type": "object"
+      },
       "AggregatedDataResponse": {
         "description": "Model for aggregated data response.\n\nWrapper for graph data with configuration.\n\n``total_rows`` is the dashboard-wide **true, untruncated** row count, on\nboth the dashboard response and the single-graph response; the per-graph\ncount is carried separately on each ``GraphDataResponse.total_rows``. The\nresponse is marked ``truncated`` when any graph was bounded by the\nper-graph cap or the rows collectively exhausted the dashboard-wide budget;\na graph whose rows were not returned at all still appears, carrying its\ncounts and an empty ``data`` list.",
         "example": {
@@ -417,6 +459,17 @@
             "title": "Generation",
             "type": "integer"
           },
+          "report_digest": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Report Digest"
+          },
           "warning_revision": {
             "minimum": 0.0,
             "title": "Warning Revision",
@@ -618,6 +671,16 @@
               }
             ],
             "title": "Observation Window Seconds"
+          },
+          "overlap": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/OverlapReport"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "prepared_members": {
             "title": "Prepared Members",
@@ -4023,6 +4086,59 @@
         "title": "GraphDataResponse",
         "type": "object"
       },
+      "GraphOverlap": {
+        "additionalProperties": false,
+        "description": "One segment graph's contribution to an APPEND overlap report.",
+        "properties": {
+          "chart_id": {
+            "title": "Chart Id",
+            "type": "string"
+          },
+          "dimensions": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Dimensions",
+            "type": "array"
+          },
+          "graph_id": {
+            "format": "uuid",
+            "title": "Graph Id",
+            "type": "string"
+          },
+          "identical": {
+            "minimum": 0.0,
+            "title": "Identical",
+            "type": "integer"
+          },
+          "incoming": {
+            "minimum": 0.0,
+            "title": "Incoming",
+            "type": "integer"
+          },
+          "matching": {
+            "minimum": 0.0,
+            "title": "Matching",
+            "type": "integer"
+          },
+          "new": {
+            "minimum": 0.0,
+            "title": "New",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "graph_id",
+          "chart_id",
+          "dimensions",
+          "incoming",
+          "matching",
+          "new",
+          "identical"
+        ],
+        "title": "GraphOverlap",
+        "type": "object"
+      },
       "GraphRead": {
         "description": "Model for reading chart data.",
         "example": {
@@ -4733,6 +4849,70 @@
         "title": "OrientationEnum",
         "type": "string"
       },
+      "OverlapLevel": {
+        "description": "How an APPEND batch's incoming keys relate to already-published data.\n\n``NONE`` publishes silently. ``DATE_OVERLAP`` only shares dates and proceeds\nwith an informational notice. ``KEY_OVERLAP`` shares aggregate keys and stops\nfor an explicit ``Append anyway`` (an additive load).",
+        "enum": [
+          "none",
+          "date_overlap",
+          "key_overlap"
+        ],
+        "title": "OverlapLevel",
+        "type": "string"
+      },
+      "OverlapReport": {
+        "additionalProperties": false,
+        "description": "The typed APPEND overlap report the publication transaction persists.\n\n``confirmation_required`` is true only for ``KEY_OVERLAP``: the batch waits\nfor an explicit ``Append anyway``. ``digest`` identifies the exact report a\nconfirmation answers, so a stale or missing digest is refused with the\ncurrent report rather than confirming a decision the user did not see.",
+        "properties": {
+          "aggregate_rows": {
+            "$ref": "#/components/schemas/AggregateOverlapRows"
+          },
+          "confirmation_required": {
+            "title": "Confirmation Required",
+            "type": "boolean"
+          },
+          "digest": {
+            "title": "Digest",
+            "type": "string"
+          },
+          "excluded_chart_ids": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Excluded Chart Ids",
+            "type": "array"
+          },
+          "incoming_dates": {
+            "default": [],
+            "items": {
+              "format": "date",
+              "type": "string"
+            },
+            "title": "Incoming Dates",
+            "type": "array"
+          },
+          "level": {
+            "$ref": "#/components/schemas/OverlapLevel"
+          },
+          "overlapping_dates": {
+            "default": [],
+            "items": {
+              "format": "date",
+              "type": "string"
+            },
+            "title": "Overlapping Dates",
+            "type": "array"
+          }
+        },
+        "required": [
+          "level",
+          "aggregate_rows",
+          "confirmation_required",
+          "digest"
+        ],
+        "title": "OverlapReport",
+        "type": "object"
+      },
       "PackageBindingKind": {
         "description": "Distinguish row predicates from query and display state.",
         "enum": [
@@ -4836,6 +5016,18 @@
             "default": false,
             "title": "Show Totals",
             "type": "boolean"
+          },
+          "stored_graph": {
+            "anyOf": [
+              {
+                "pattern": "^[A-Za-z][A-Za-z0-9_-]*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stored Graph"
           },
           "title": {
             "minLength": 1,

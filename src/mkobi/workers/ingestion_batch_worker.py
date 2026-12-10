@@ -409,7 +409,13 @@ async def publish_prepared(
                 ),
             )
             await renew_publication(claim, db, config)
-            if overlap.overlapping_dates and batch.confirmed_revision != (
+            # Narrow the gate to the three levels: only a KEY_OVERLAP batch stops
+            # for confirmation. A date-only overlap proceeds with its persisted
+            # notice; a key overlap stays loadable and its `Append anyway` runs
+            # the additive merge of task 327. No level refuses the batch.
+            confirmation_required = overlap.report["level"] == "key_overlap"
+            report = {**overlap.report, "confirmation_required": confirmation_required}
+            if confirmation_required and batch.confirmed_revision != (
                 state.published_revision or 0
             ):
                 require_transition(
@@ -418,14 +424,12 @@ async def publish_prepared(
                         overlap.overlapping_dates,
                         state.published_revision or 0,
                         db,
-                        overlap_report=overlap.report,
+                        overlap_report=report,
                     )
                 )
                 await db.commit()
                 return
-            require_transition(
-                await repo.store_overlap_report(claim, overlap.report, db)
-            )
+            require_transition(await repo.store_overlap_report(claim, report, db))
             require_transition(await repo.enter_publication(claim, db))
             revision = state.published_revision
             if prepared.counts.eligible_rows:

@@ -93,6 +93,7 @@ function createControllerDouble(snapshot: ManagedBatchSnapshot) {
     refreshStatus: record('refreshStatus'),
     cancel: record('cancel'),
     loadObservedWarning: record('loadObservedWarning'),
+    dismissOverlapWarning: vi.fn<(sessionRevision: number) => void>(),
   }
 
   const controller: ManagedBatchController = {
@@ -105,6 +106,7 @@ function createControllerDouble(snapshot: ManagedBatchSnapshot) {
     uncertainReadsRemaining: () => 0,
     loadObservedWarning: spies.loadObservedWarning,
     cancel: spies.cancel,
+    dismissOverlapWarning: spies.dismissOverlapWarning,
     clearData: () => Promise.resolve({ ok: true, draft: [] }),
     statusKey: () => null,
     applyCapability: () => undefined,
@@ -826,7 +828,7 @@ describe('distinguishable recovery states', { timeout: SUITE_TIMEOUT_MS }, () =>
       loadEnabled: true,
       load: { generation: 4, warning_revision: 9 },
       notices: [{
-        kind: 'overlap',
+        kind: 'overlap_notice',
         severity: 'info',
         message: 'The incoming dates overlap data that is already published.',
       }],
@@ -842,6 +844,40 @@ describe('distinguishable recovery states', { timeout: SUITE_TIMEOUT_MS }, () =>
 
     expect(spies.loadObservedWarning).toHaveBeenCalledTimes(1)
     expect(spies.loadObservedWarning).toHaveBeenCalledWith(3)
+  })
+
+  it('labels the Level 3 action Append anyway and dismisses it locally on Cancel', async () => {
+    const user = userEvent.setup()
+    const warning = view({
+      status: IngestionBatchStatus.AWAITING_CONFIRMATION,
+      phase: 'awaiting_confirmation',
+      loadEnabled: true,
+      load: { generation: 4, warning_revision: 9 },
+      notices: [{ kind: 'overlap_warning', severity: 'warning', message: 'Append anyway adds the values.' }],
+    })
+    const overlap = {
+      level: 'key_overlap' as const,
+      detected: true,
+      confirmationRequired: true,
+      loadOwed: true,
+      warning: { generation: 4, warningRevision: 9 },
+      digest: 'digest-level3',
+      incomingDates: ['2026-01-05'],
+      overlappingDates: ['2026-01-05'],
+      aggregateRows: { incoming: 1, matching: 1, new: 0, identical: 0, perGraph: [] },
+      tuple: { generation: 4, warningRevision: 9, reportDigest: 'digest-level3' },
+      dismissed: false,
+      uncertain: false,
+    }
+    const { controller, spies } = createControllerDouble(snapshot({ view: warning, overlap }))
+    renderProgress(controller)
+
+    const region = screen.getByRole('region', { name: /batch progress/i })
+    await user.click(within(region).getByRole('button', { name: /append anyway/i }))
+    expect(spies.loadObservedWarning).toHaveBeenCalledTimes(1)
+    await user.click(within(region).getByRole('button', { name: /^cancel$/i }))
+    expect(spies.dismissOverlapWarning).toHaveBeenCalledTimes(1)
+    expect(spies.cancel).not.toHaveBeenCalled()
   })
 })
 
