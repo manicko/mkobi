@@ -53,6 +53,7 @@ package_env = publication.package_env
 admit = publication.admit
 run = publication.run
 status_of = publication.status_of
+snapshot = publication.snapshot
 
 
 async def candidate(case, batch_id):
@@ -729,6 +730,44 @@ async def test_rolled_back_publication_redelivers_and_merges_exactly_once(
                 )
             )
             await db.commit()
+
+
+async def test_reset_between_confirmation_and_rerun_is_refused_by_frozen_epoch(
+    managed_case,
+):
+    """A reset after confirmation invalidates the batch's frozen data epoch."""
+    from mkobi.models.ingestion_batch import BatchLoadRequest
+
+    maker, service, activated, _ = managed_case
+    first = await run(
+        managed_case, await admit(managed_case, [[source_row(RtgPerSum="100")]])
+    )
+    assert first.status == State.COMPLETED
+    incoming = await admit(managed_case, [[source_row(RtgPerSum="50")]])
+    warned = await run(managed_case, incoming)
+    assert warned.status == State.AWAITING_CONFIRMATION and warned.overlap is not None
+    async with maker() as db:
+        queued = await service.load(
+            activated.dashboard_id,
+            incoming.id,
+            BatchLoadRequest(
+                generation=warned.generation,
+                warning_revision=warned.warning_revision,
+                report_digest=warned.overlap.digest,
+            ),
+            db,
+        )
+    # A reset bumps the frozen epoch before the confirmed re-run.
+    async with maker() as db:
+        cleared = await service.clear(activated.dashboard_id, db)
+    assert cleared.data_state.reset_epoch == 1
+    result = await run(managed_case, queued)
+    assert result.status == State.FAILED
+    assert result.error is not None
+    assert result.error.code == ErrorCode.INVALID_TRANSITION
+    # The reset cleared the data; the refused batch added nothing back.
+    rows, state, _ = await snapshot(managed_case)
+    assert not rows and state.reset_epoch == 1
 
 
 # --- Admitted timing: delivery and execution (task 221) ----------------------

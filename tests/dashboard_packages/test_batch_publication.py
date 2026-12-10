@@ -8,7 +8,7 @@ from typing import Any
 from uuid import uuid4
 
 import pytest
-from sqlalchemy import bindparam, column, delete, func, insert, select, text
+from sqlalchemy import bindparam, column, delete, func, insert, select, text, update
 from sqlalchemy.dialects.postgresql import JSONB, UUID as PG_UUID
 
 from mkobi.config import get_config
@@ -814,7 +814,7 @@ async def test_segment_overlap_counts_per_graph_and_missing_coverage(managed_cas
 
 
 @pytest.mark.parametrize(
-    "failure", ["member", "aggregate", "options", "completion", "lease"]
+    "failure", ["member", "merge", "aggregate", "options", "completion", "lease"]
 )
 async def test_any_late_failure_rolls_back_all_publication_state(
     managed_case, monkeypatch, failure
@@ -840,6 +840,8 @@ async def test_any_late_failure_rolls_back_all_publication_state(
         nonlocal calls
         calls += 1
         result = await original(store, *args, **kwargs)
+        if failure == "merge" and calls == 1:
+            raise RuntimeError("injected merge failure")
         if failure == "aggregate" and calls == 2:
             raise RuntimeError("injected aggregate failure")
         if failure == "lease":
@@ -869,7 +871,203 @@ async def test_any_late_failure_rolls_back_all_publication_state(
         and result.result is None
         and result.progress < 100
     )
+    after = await snapshot(managed_case)
+    # Every aggregate value and the revision are rolled back, not just the status.
+    assert after[0] == before[0]
+    assert after[1].published_revision == before[1].published_revision
+    assert after[1].reset_epoch == before[1].reset_epoch
+    assert after == before
+
+
+async def test_moved_revision_forces_reconfirmation_without_adding_values(managed_case):
+    """A publication between confirmation and re-run re-pauses; nothing is added."""
+    from mkobi.models.ingestion_batch import BatchLoadRequest
+
+    maker, service, activated, _ = managed_case
+    first = await run(
+        managed_case, await admit(managed_case, [[source_row(RtgPerSum="100")]])
+    )
+    assert first.status == State.COMPLETED
+    incoming = await admit(managed_case, [[source_row(RtgPerSum="50")]])
+    warned = await run(managed_case, incoming)
+    assert warned.status == State.AWAITING_CONFIRMATION
+    assert warned.overlap is not None
+    async with maker() as db:
+        queued = await service.load(
+            activated.dashboard_id,
+            incoming.id,
+            BatchLoadRequest(
+                generation=warned.generation,
+                warning_revision=warned.warning_revision,
+                report_digest=warned.overlap.digest,
+            ),
+            db,
+        )
+    # A concurrent publication moves the revision before the confirmed re-run.
+    third = await run(
+        managed_case,
+        await admit(
+            managed_case, [[source_row(researchDate="2025-01-01", RtgPerSum="7")]]
+        ),
+    )
+    assert third.status == State.COMPLETED
+    settled = await snapshot(managed_case)
+
+    # The confirmed re-run sees the moved revision and re-pauses instead of adding.
+    rerun = await run(managed_case, queued)
+    assert rerun.status == State.AWAITING_CONFIRMATION
+    assert rerun.warning_revision == 2
+    assert rerun.overlap is not None
+    # No values were added on the superseded confirmation.
+    assert await snapshot(managed_case) == settled
+
+    # Re-confirming against the new report completes the batch additively.
+    async with maker() as db:
+        reloaded = await service.load(
+            activated.dashboard_id,
+            incoming.id,
+            BatchLoadRequest(
+                generation=rerun.generation,
+                warning_revision=rerun.warning_revision,
+                report_digest=rerun.overlap.digest,
+            ),
+            db,
+        )
+    completed = await run(managed_case, reloaded)
+    assert completed.status == State.COMPLETED
+    base = activated.binding.runtime_ids.graphs["annual-brand-volume"]
+    async with maker() as db:
+        base_rows = (
+            await db.execute(
+                select(AggregatedData.dims, AggregatedData.metrics).where(
+                    AggregatedData.dashboard_id == activated.dashboard_id,
+                    AggregatedData.graph_id == base,
+                )
+            )
+        ).all()
+    values = {row.dims["date"]: row.metrics["RtgPerSum"] for row in base_rows}
+    # The 2024 key added 50 exactly once; the 2025 key kept its own value.
+    assert values == {"2024-01-03": 150.0, "2025-01-01": 7.0}
+
+
+async def test_stale_confirmed_digest_reconfirms_without_publishing(managed_case):
+    """A digest that no longer matches the recomputed report re-pauses the batch."""
+    from mkobi.models.ingestion_batch import BatchLoadRequest
+
+    maker, service, activated, _ = managed_case
+    await run(managed_case, await admit(managed_case, [[source_row(RtgPerSum="100")]]))
+    incoming = await admit(managed_case, [[source_row(RtgPerSum="50")]])
+    warned = await run(managed_case, incoming)
+    assert warned.status == State.AWAITING_CONFIRMATION and warned.overlap is not None
+    before = await snapshot(managed_case)
+    async with maker() as db:
+        queued = await service.load(
+            activated.dashboard_id,
+            incoming.id,
+            BatchLoadRequest(
+                generation=warned.generation,
+                warning_revision=warned.warning_revision,
+                report_digest=warned.overlap.digest,
+            ),
+            db,
+        )
+    # The stored confirmed digest no longer matches what the server recomputes,
+    # even though the published revision did not move.
+    async with maker() as db:
+        await db.execute(
+            update(IngestionBatch)
+            .where(IngestionBatch.id == incoming.id)
+            .values(confirmed_report_digest="stale-digest")
+        )
+        await db.commit()
+    rerun = await run(managed_case, queued)
+    assert rerun.status == State.AWAITING_CONFIRMATION
+    assert rerun.warning_revision == warned.warning_revision
     assert await snapshot(managed_case) == before
+
+
+async def _advisory_lock_rows(maker, dashboard_id):
+    from mkobi.db.advisory_lock import dashboard_rebuild_lock_key
+
+    key = dashboard_rebuild_lock_key(dashboard_id)
+    async with maker() as db:
+        return await db.scalar(
+            text(
+                "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' "
+                "AND classid::bigint = :hi AND objid::bigint = :lo"
+            ),
+            {"hi": (key & ((1 << 64) - 1)) >> 32, "lo": key & ((1 << 32) - 1)},
+        )
+
+
+async def test_publication_lock_is_not_held_during_preparation_or_confirmation_wait(
+    managed_case, monkeypatch
+):
+    """The rebuild lock is taken only inside the publication transaction."""
+    import asyncio
+    import threading
+
+    from mkobi.workers import ingestion_batch_worker as worker
+
+    maker, _, activated, config = managed_case
+    first = await run(
+        managed_case, await admit(managed_case, [[source_row(RtgPerSum="100")]])
+    )
+    assert first.status == State.COMPLETED
+    batch = await admit(managed_case, [[source_row(RtgPerSum="50")]])
+    entered, release = threading.Event(), threading.Event()
+    original = worker.prepare_batch
+
+    def paused(*args, **kwargs):
+        entered.set()
+        release.wait(10)
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(worker, "prepare_batch", paused)
+    task = asyncio.create_task(
+        worker.run_ingestion_batch(
+            batch.id, batch.generation, maker=maker, config=config
+        )
+    )
+    try:
+        assert await asyncio.to_thread(entered.wait, 5)
+        # During preparation the dashboard rebuild lock is not held.
+        assert await _advisory_lock_rows(maker, activated.dashboard_id) == 0
+        release.set()
+        await task
+    finally:
+        release.set()
+    paused_status = await status_of(managed_case, batch.id)
+    assert paused_status.status == State.AWAITING_CONFIRMATION
+    # While the batch waits for confirmation, the lock is not held either.
+    assert await _advisory_lock_rows(maker, activated.dashboard_id) == 0
+
+
+async def test_publication_lock_hold_and_wall_clock_recorded(managed_case, monkeypatch):
+    """Record the lock-held publication duration beside the wall-clock."""
+    from mkobi.workers import ingestion_batch_worker as worker
+
+    maker, _, _, _ = managed_case
+    publish_seconds: list[float] = []
+    original_publish = worker.publish_prepared
+
+    async def timed_publish(*args, **kwargs):
+        started = time.perf_counter()
+        try:
+            return await original_publish(*args, **kwargs)
+        finally:
+            publish_seconds.append(time.perf_counter() - started)
+
+    monkeypatch.setattr(worker, "publish_prepared", timed_publish)
+    started = time.perf_counter()
+    result = await run(
+        managed_case, await admit(managed_case, [[source_row(RtgPerSum="100")]])
+    )
+    wall_clock = time.perf_counter() - started
+    assert result.status == State.COMPLETED
+    assert publish_seconds, "the publication transaction must have run"
+    # The lock is held for the publication transaction, a subset of the job.
+    assert 0 < publish_seconds[0] <= wall_clock + 1.0
 
 
 async def test_zero_eligible_preserves_data_and_immutable_history_after_clear(

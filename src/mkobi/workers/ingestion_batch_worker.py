@@ -53,6 +53,7 @@ from mkobi.models.ingestion_batch import (
     PreparedBatch,
     PreparedMember,
     effective_chunk_rows,
+    overlap_report_digest,
 )
 from mkobi.services.ingestion_batch_service import (
     IngestionBatchService,
@@ -415,14 +416,27 @@ async def publish_prepared(
             # the additive merge of task 327. No level refuses the batch.
             confirmation_required = overlap.report["level"] == "key_overlap"
             report = {**overlap.report, "confirmation_required": confirmation_required}
-            if confirmation_required and batch.confirmed_revision != (
-                state.published_revision or 0
-            ):
+            current_revision = state.published_revision or 0
+            # Revalidate the confirmation against the state under the lock. A
+            # publication that moved the revision, or a report whose content
+            # changed, since the user confirmed makes that confirmation stale:
+            # the batch returns to AWAITING_CONFIRMATION carrying the new report
+            # and revision instead of publishing on a superseded decision.
+            stale_confirmation = batch.confirmed_revision is not None and (
+                batch.confirmed_revision != current_revision
+                or (
+                    batch.confirmed_report_digest is not None
+                    and batch.confirmed_report_digest != overlap_report_digest(report)
+                )
+            )
+            if (
+                confirmation_required and batch.confirmed_revision != current_revision
+            ) or stale_confirmation:
                 require_transition(
                     await repo.await_confirmation(
                         claim,
                         overlap.overlapping_dates,
-                        state.published_revision or 0,
+                        current_revision,
                         db,
                         overlap_report=report,
                     )

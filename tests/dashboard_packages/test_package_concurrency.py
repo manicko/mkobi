@@ -13,15 +13,26 @@ from mkobi.db.models.user import User
 from mkobi.db.repositories.access_repo import AccessRepository
 from mkobi.db.repositories.dashboard_repo import DashboardRepository
 from mkobi.models.dashboard_package import DashboardPackageApplyRequest
-from mkobi.models.enums import DashboardPermission, UserRole
+from mkobi.models.enums import (
+    DashboardPermission,
+    IngestionBatchStatus as State,
+    UserRole,
+)
 from mkobi.services.dashboard_package_service import DashboardPackageService
 from mkobi.services.dashboard_service import DashboardService
 from mkobi.services.managed_dashboard_guard import ManagedDashboardGuard
 from mkobi.utils.exceptions import AppException
-from tests.dashboard_packages import test_package_lifecycle as lifecycle
+from tests.dashboard_packages import (
+    test_batch_publication as publication,
+    test_package_lifecycle as lifecycle,
+)
 
 activate = lifecycle.activate
 package_env = lifecycle.package_env
+managed_case = publication.managed_case
+admit = publication.admit
+status_of = publication.status_of
+snapshot = publication.snapshot
 
 
 async def wait_for_lock_waiter(maker, dashboard_id):
@@ -146,3 +157,40 @@ async def test_unmanaged_editor_permission_is_preserved(package_env):
             update_data={"description": "Allowed"},
         )
         assert updated.description == "Allowed"
+
+
+async def test_two_workers_publish_one_consistent_result(managed_case):
+    """Two concurrent publications for one dashboard serialise on the rebuild lock.
+
+    Neither publication loses its update or adds the other's rows twice: the
+    second waits for the first (bounded), then reads the first's committed state
+    and adds only its own disjoint keys.
+    """
+    from mkobi.workers.ingestion_batch_worker import run_ingestion_batch
+
+    maker, _, activated, config = managed_case
+    config.managed_batch = config.managed_batch.model_copy(
+        update={"db_lock_timeout_seconds": 30}
+    )
+    first = await admit(
+        managed_case,
+        [[publication.source_row(researchDate="2024-01-03", RtgPerSum="100")]],
+    )
+    second = await admit(
+        managed_case,
+        [[publication.source_row(researchDate="2025-01-01", RtgPerSum="7")]],
+    )
+    await asyncio.gather(
+        run_ingestion_batch(first.id, first.generation, maker=maker, config=config),
+        run_ingestion_batch(second.id, second.generation, maker=maker, config=config),
+    )
+    assert (await status_of(managed_case, first.id)).status == State.COMPLETED
+    assert (await status_of(managed_case, second.id)).status == State.COMPLETED
+    rows, state, _ = await snapshot(managed_case)
+    # Both publications landed exactly once: two revisions, no lost update.
+    assert state.published_revision == 2
+    base = activated.binding.runtime_ids.graphs["annual-brand-volume"]
+    base_rows = [row for row in rows if row.graph_id == base]
+    assert len(base_rows) == 2
+    assert {row.dims["date"] for row in base_rows} == {"2024-01-03", "2025-01-01"}
+    assert {row.metrics["RtgPerSum"] for row in base_rows} == {100.0, 7.0}
