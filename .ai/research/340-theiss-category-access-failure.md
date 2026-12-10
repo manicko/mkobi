@@ -1,6 +1,6 @@
 # Research 340 — Trace the Theiss category access failure
 
-**Task:** `.ai/tasks/todo/340-trace-theiss-category-access-failure.yaml` (`type: research`, milestone `TRR-02`)
+**Task:** `.ai/tasks/done/340-trace-theiss-category-access-failure_DONE.yaml` (`type: research`, milestone `TRR-02`; moved from `todo/` by this task, byte-identically)
 **Governing plan:** `.ai/plans/93-theiss-dashboard-rework-and-ingestion-observability.md` — finding `THF-01`
 **Reported symptom (plan 93:11):** selecting `СРЕДСТВА ОТ БОЛИ В МЫШЦАХ И СУСТАВАХ` raises *"You do not have access to this dashboard"* and removes the entire report. Other categories work.
 **Pinned revision:** `6116c7574aeaaaf4352ffc7acdca4ec912cffb74` (`worktree/mkobi-glowing-wolf-d9775abd`), working tree clean at start and end.
@@ -22,7 +22,7 @@ AC1 asks for pinned app/SPA/package/publication revisions, the same authorized p
 | Failing dashboard revision | the report references a dashboard on `feat/react` (`93:27`); this worktree has no pinned copy of it | no reproducible dashboard id/inputs |
 | Theiss data on disk | `C:\py_dev\mkobi\data\tmp_uploads\theiss\data` (11 shards) exists but is only usable with the stack | no measured run |
 
-Consequently this report is a **code-level classification with independent verification**: every claim below is either a `file:line` in this revision or a reproducible jsdom observation (§7.3). The one measured precedent is research 214's live run at `db45dfec` (§6.1). AC1's capture is therefore **unfulfilled and recorded as such**; §7.1 is the exact capture list that would complete it, and §8 states what remains unconfirmed without it.
+Consequently this report is a **code-level classification with independent verification**: every claim below is either a `file:line` in this revision or a reproducible jsdom observation (§7.3). The one measured precedent is research 214's live run at `db45dfec` (§5.1). AC1's capture is therefore **unfulfilled and recorded as such**; §7.1 is the exact capture list that would complete it, and §8 states what remains unconfirmed without it.
 
 ---
 
@@ -112,12 +112,12 @@ Route: `src/mkobi/api/routes/dashboard_queries.py:28-72` (`POST /dashboards/{das
 
 | Status | Only source(s) in this revision | Category-scoped? |
 |---|---|---|
-| **401** | the auth dependency `src/mkobi/api/deps.py:534,549,567,579,588,608,644,652` (`INVALID_TOKEN`, `TOKEN_REVOKED`, `AUTHENTICATION_FAILED`) — mapped at `src/mkobi/utils/exceptions.py:44-46` | **No.** `dashboard_query_service.py` raises no auth code (grep of all 26 `raise AppException` sites: only `SERVICE_UNAVAILABLE` 534/545, `DASHBOARD_NOT_FOUND` 675, `GRAPH_NOT_FOUND` 770/1003/1026, `VALIDATION_ERROR` ×13, `INTERNAL_ERROR` 1254/1961/2389, `DASHBOARD_PACKAGE_GENERATION_CONFLICT` 1094) |
+| **401** | the auth dependency `src/mkobi/api/deps.py:534,549,567,579,588,608,644,652` (`INVALID_TOKEN`, `TOKEN_REVOKED`, `AUTHENTICATION_FAILED`) — mapped at `src/mkobi/utils/exceptions.py:44-46` | **No.** `dashboard_query_service.py` raises no auth code: its 25 `raise AppException` sites use only `SERVICE_UNAVAILABLE` ×2 (534, 545), `DASHBOARD_NOT_FOUND` ×1 (675), `GRAPH_NOT_FOUND` ×3 (770, 1003, 1026), `VALIDATION_ERROR` ×15, `INTERNAL_ERROR` ×3 (1254, 1961, 2389) and `DASHBOARD_PACKAGE_GENERATION_CONFLICT` ×1 (1094) |
 | **403** | `dashboard_query_service.py:663-666` → `ManagedDashboardGuard.authorize(..., VIEW, required=True)` (`managed_dashboard_guard.py:153-200`): no actor (`:162-168`), missing/inactive/forced-password-change actor (`:176-180`), no `DashboardAccess` row ≥ VIEW (`:183-200`); mapped at `utils/exceptions.py:48` | **No.** All three refusals are per **dashboard**, never per category |
 | **404** | `DASHBOARD_NOT_FOUND` (`:673-676`), `GRAPH_NOT_FOUND` (`:770,1003,1026`) | No |
-| **409** | `DASHBOARD_PACKAGE_GENERATION_CONFLICT` (`:1094`), `DASHBOARD_PACKAGE_DATA_INCOMPATIBLE` | No |
-| **422** | `VALIDATION_ERROR`: unknown measure (`:708`), measure not on every chart (`:727`), unknown graph/chart (`:830,835,890,942,970,995,1040,1722`), unknown option control (`:2470`), unsupported V2 chart (`:995`), etc. | No (selection shape only) |
-| **500** | `INTERNAL_ERROR` "Market rank is missing a displayed entity" (`:2384-2391`), plus `:1254`, `:1961` | Possibly cost-correlated, never authorization |
+| **409** | `DASHBOARD_PACKAGE_GENERATION_CONFLICT` (`dashboard_query_service.py:1093-1105`) and `DASHBOARD_PACKAGE_DATA_INCOMPATIBLE` (`managed_dashboard_guard.py:66-92`, raised at `:92` and called from `dashboard_query_service.py:683`) | No |
+| **422** | `VALIDATION_ERROR`, all fixed details: activated package required (`:680`), unknown measure (`:708`), measure not bound to every chart (`:727`), legacy entity fields / package without `entity_scope` (`:830,835`), search unsupported for a control (`:852`), `entity_scope` unsupported for a chart (`:890`), no retained market rank source (`:908`), structure year range (`:942`), unknown chart reference (`:970`), runtime graph mapping/identity inconsistent (`:995,1040`), no duration family (`:1220`), profile chart without a segment field (`:1722`), unknown option control (`:2470`) | No — every one is a declaration or selection mismatch; none reads an ACL |
+| **500** | `INTERNAL_ERROR` "Profile scatter requires a structure scope" (`:1254`), "… requires an entity scope" (`:1961`), "Market rank is missing a displayed entity" (`:2384-2391`) | Possibly cost-correlated, never authorization |
 | **503** | query deadline (`:532-536`) and DB statement timeout (`:537-547`) → `SERVICE_UNAVAILABLE` | Possibly cost-correlated |
 
 The only category-sensitive backend code is context shaping, not authorization:
@@ -155,7 +155,7 @@ Ranks 1 and 2 are indistinguishable in the UI; only the HTTP status, the RFC 945
 
 > The managed POST sets `skipAuthRefresh: true` … At 18:47 the 15-minute access token expired **between** the market and structure request of one pair: market 200, structure **401**, and the UI replaced the dashboard with `You do not have access to this dashboard.` (sections 0, cards 0). A reload recovered it … So a mid-read token expiry is a **terminal, misleading access-denied state until reload**.
 
-Claim 17 is the same observation in tabular form (`:158`, `:500`), and the report's recommendation 5 says *"do not treat an expired token as 'no access' on managed reads"* (`:418`). The token lifetime is `access_token_expire_minutes` default **15** (`src/mkobi/config.py:685-691`; 214 cites `config.py:397`, an older line for the same field).
+Claim 17 in the claim ledger (*"Expired token mid-pair renders 'You do not have access' until reload"*, status `[M]` = measured, `:480-500`) is the same observation, and the read baseline records the same 401 in its request table (`:158`). The report's recommendation 5 says *"do not treat an expired token as 'no access' on managed reads"* (`:418`). The token lifetime is `access_token_expire_minutes` default **15** (`src/mkobi/config.py:685-691`; 214 cites `config.py:397`, an older line for the same field).
 
 This is the *measured* half of candidate 1: an expired token between two reads of one pair produced exactly the reported screen, recovered only by reload.
 
@@ -186,7 +186,7 @@ The signed audit `.ai/tmp/audit-trr02-batch.md` is authoritative context; every 
 | 9 | No test pins the 401 branch (`ManagedDashboardView.test.tsx` has no `401` literal) | ✅ | confirmed by grep |
 | 10 | Ranked candidates and required capture list | ✅ | **addition:** the option-store read (`chart_ids: []`) is dispatched by the category draft edit itself and shares the identical boundary, so the failing POST may be an options read, not a chart read |
 
-The audit's §4.1 caveat ("do not attribute to `!owned`/`!authority` unless the capture shows the view still holding a dashboard") is preserved verbatim in §1 and §4.
+The audit's §4.1 caveat ("do not attribute to `!owned`/`!authority` unless the capture shows the view still holding a dashboard") is honoured in §1 and carried into the ranked table in §4.
 
 ---
 
@@ -228,8 +228,8 @@ This recipe proves the **host** half (classification + fence + surface). It cann
 
 I ran exactly that recipe as a throwaway test, kept out of git (`.ai/tmp/*` is ignored at `.gitignore:273`):
 
-- files: `.ai/tmp/340-structure-401.scratch.test.tsx`, `.ai/tmp/vitest.scratch.config.ts` (a config outside the frontend tree that reuses `frontend/vite.config.ts`'s root, `src/test/setup.ts` and jsdom environment);
-- command: `npm --prefix frontend exec -- vitest run --config .ai/tmp/vitest.scratch.config.ts 340-structure-401`
+- files: `.ai/tmp/340-structure-401.scratch.test.tsx`, `.ai/tmp/vitest.scratch.config.ts` (a config outside the frontend tree that reuses `frontend/vite.config.ts`'s root, `src/test/setup.ts` and jsdom environment), plus a temporary `.ai/tmp/node_modules` junction to `frontend/node_modules` so the out-of-tree test resolves packages — the junction was removed after the run;
+- command (absolute config path required; `npm --prefix` does not change the child cwd): `npm --prefix frontend exec -- vitest run --config "C:\py_dev\mkobi\.worktrees\glowing-wolf\.ai\tmp\vitest.scratch.config.ts" 340-structure-401`
 - result: **2 passed / 2**, `Duration 5.51s`, vitest `v4.1.7`.
 
 Observed, on this revision:
@@ -283,7 +283,8 @@ git rev-parse HEAD; git status --porcelain; git branch --show-current          #
        (4 files: the three named suites + UnmanagedDashboardView.test.tsx, which the
         substring filter "ManagedDashboardView.test.tsx" also matches — harmless, it passed)
 npm --prefix frontend exec -- vitest list   # confirmed the 4-file match set
-npm --prefix frontend exec -- vitest run --config .ai/tmp/vitest.scratch.config.ts 340-structure-401
+cmd /c mklink /J .ai\tmp\node_modules frontend\node_modules        # temporary, removed after the run
+npm --prefix frontend exec -- vitest run --config "C:\py_dev\mkobi\.worktrees\glowing-wolf\.ai\tmp\vitest.scratch.config.ts" 340-structure-401
     -> Test Files 1 passed (1) | Tests 2 passed (2) | Duration 5.51s   (uncommitted scratch, §7.3)
 grep: MANAGED_ACCESS_DENIED_MESSAGE, MANAGED_QUERY_FAILED_MESSAGE, skipAuthRefresh, 401,
       AUTHENTICATION_FAILED|INVALID_TOKEN|TOKEN_REVOKED, PERMISSION_DENIED, authorize(
