@@ -1015,6 +1015,15 @@ DEFAULT_MULTIPART_SPOOL_CAPACITY_BYTES: Final[int] = 256 * BYTES_PER_MIB
 # number is gated on plans 06 (artifact ceiling) and 11 (measured amplification).
 DEFAULT_DATA_VOLUME_RESERVE_BYTES: Final[int] = 4 * 1024**3
 
+# Aggregate retained-byte budget over the shared staging volume (``app_data`` in
+# the shipped topology). It bounds the artefact bytes the application itself
+# writes (``batches/`` and the legacy ``*.csv*`` residence) plus the reserved
+# file-log family, and is enforced at upload admission by
+# ``utils/staging_capacity.py``. The 50 GiB default is the ruled DP-10-7 /
+# DP-11-H figure; ``0`` disables the budget and is allowed only in a
+# non-guarded tier, exactly like ``data_volume_reserve_bytes``.
+DEFAULT_DATA_VOLUME_BUDGET_BYTES: Final[int] = 50 * 1024**3
+
 
 def _normalized_spool_path(value: str) -> str:
     """Return an absolute, normalized form of a spool or temp directory path.
@@ -1181,6 +1190,42 @@ class UploadSettings(BaseModel):
                 "otherwise -- plan 06 requires a positive lower reserve in a "
                 "deployed tier, and 0 is allowed only in a non-guarded tier "
                 "such as ENV=test"
+            ),
+        }),
+    )
+    # Aggregate retained-byte budget over the shared staging volume. This is the
+    # additive counterpart to ``data_volume_reserve_bytes``: the reserve bounds
+    # remaining free space, this bounds the bytes the application itself retains
+    # (artefacts plus the reserved file-log family). It is enforced inside the
+    # existing cross-process volume lock by ``utils/staging_capacity.py``. ``0``
+    # disables the budget and is accepted only in a non-guarded tier; production
+    # and staging refuse it at startup, exactly as they refuse a zero reserve.
+    # The derived ``Settings.per_batch_ceiling_bytes`` must fit, or a single
+    # managed batch would deadlock against its own protection.
+    data_volume_budget_bytes: int = Field(
+        default=DEFAULT_DATA_VOLUME_BUDGET_BYTES,
+        ge=0,
+        alias="data_volume_budget_bytes",
+        json_schema_extra=setting_field_metadata({
+            "unit": "bytes",
+            "dependencies": (
+                "upload.temp_dir",
+                "Settings.per_batch_ceiling_bytes",
+            ),
+            "consumers": (
+                "utils/staging_capacity.py",
+                "services/file_cleanup.py",
+                "services/ingestion_batch_reconciliation.py",
+                "api/routes/upload.py",
+                "services/ingestion_batch_service.py",
+                "workers/ingestion_batch_worker.py",
+            ),
+            "valid_range": (
+                ">= 0 in a non-guarded tier; > 0 in the guarded tiers "
+                "(production and staging) and, when positive, >= "
+                "Settings.per_batch_ceiling_bytes "
+                "(536870912 + 3 x 134217728 = 939524096 bytes at the defaults); "
+                "0 disables the budget"
             ),
         }),
     )
@@ -1958,6 +2003,32 @@ class LoggingSettings(BaseModel):
             "consumers": ("core/logging_config.py",),
         }),
     )
+    # Rotation shape of the optional file log. These are the two literals that
+    # used to be hardcoded in ``build_logging_config`` (10 MiB per file, five
+    # backups). The file handler is read once when the process configures
+    # logging, so a change needs a process restart; Compose does not project
+    # either key, so ``restart`` stays PROCESS rather than SERVICE.
+    file_max_bytes: int = Field(
+        default=10 * 1024 * 1024,
+        ge=1024 * 1024,
+        json_schema_extra=setting_field_metadata({
+            "unit": "bytes",
+            "restart": SettingRestart.PROCESS,
+            "valid_range": ">= 1048576",
+            "consumers": ("core/logging_config.py",),
+        }),
+    )
+    file_backup_count: int = Field(
+        default=5,
+        ge=1,
+        le=50,
+        json_schema_extra=setting_field_metadata({
+            "unit": "files",
+            "restart": SettingRestart.PROCESS,
+            "valid_range": "1..50",
+            "consumers": ("core/logging_config.py",),
+        }),
+    )
 
     model_config = {
         **setting_group_metadata({
@@ -1965,10 +2036,23 @@ class LoggingSettings(BaseModel):
             "consumers": (
                 "app.py",
                 "core/logging_config.py",
+                "queue_exporter.py",
                 "rq_worker_wrapper.py",
             ),
         }),
     }
+
+    @property
+    def file_retention_bytes(self) -> int:
+        """Upper bound of one file-log family: active file plus backups.
+
+        A ``RotatingFileHandler`` keeps ``backup_count`` rolled files beside the
+        active one, so the family ceiling is ``file_max_bytes *
+        (file_backup_count + 1)``. It is reserved as ``L`` in the budget and is
+        never measured into the artefact counter, so a rotation mid-admission
+        cannot change a decision. It is defined for exactly one writer per path.
+        """
+        return self.file_max_bytes * (self.file_backup_count + 1)
 
 
 class ChartsSettings(BaseModel):
@@ -2108,6 +2192,33 @@ DERIVED_SETTINGS: Final[tuple[DerivedSettingMetadata, ...]] = (
         "classification": SettingClassification.SECRET,
         "visibility": SettingVisibility.SECRET,
         "source_property": "TEST_ADMIN_DATABASE_URL",
+    },
+    {
+        "concept": "Settings.per_batch_ceiling_bytes",
+        "formula": (
+            "managed_batch.max_total_compressed_bytes "
+            "+ managed_batch.max_attempts * managed_batch.max_intermediate_bytes"
+        ),
+        "unit": "bytes",
+        "classification": SettingClassification.DERIVED,
+        "visibility": SettingVisibility.OPERATOR,
+        "source_property": "per_batch_ceiling_bytes",
+    },
+    {
+        "concept": "Settings.budget_enabled",
+        "formula": "upload.data_volume_budget_bytes > 0",
+        "unit": "boolean",
+        "classification": SettingClassification.DERIVED,
+        "visibility": SettingVisibility.OPERATOR,
+        "source_property": "budget_enabled",
+    },
+    {
+        "concept": "Settings.logging.file_retention_bytes",
+        "formula": "logging.file_max_bytes * (logging.file_backup_count + 1)",
+        "unit": "bytes",
+        "classification": SettingClassification.DERIVED,
+        "visibility": SettingVisibility.OPERATOR,
+        "source_property": "file_retention_bytes",
     },
 )
 
@@ -2497,26 +2608,63 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def validate_guarded_data_volume_reserve(self) -> "Settings":
-        """Refuse a zero upload reserve in a guarded tier.
+        """Refuse a zero upload reserve or budget in a guarded tier.
 
         Plan 06 requires a positive lower reserve before the staging writers
-        admit work. The field keeps ``ge=0`` because ``0`` is the documented
-        escape for the non-guarded hermetic tier (``ENV=test``); a guarded
-        deployment that exported an explicit zero would otherwise start with
-        the capacity guard switched off and look validated. The refusal names
-        the variable, the plan-06 rule and the escape, and the resolved tier,
-        so a staging operator is not told the rule is production-only.
+        admit work, and the aggregate budget is the additive guard beside it.
+        Both fields keep ``ge=0`` because ``0`` is the documented escape for the
+        non-guarded hermetic tier (``ENV=test``); a guarded deployment that
+        exported an explicit zero would otherwise start with a capacity guard
+        switched off and look validated. Each refusal names its variable, the
+        deployed-tier rule and the escape, and the resolved tier, so a staging
+        operator is not told the rule is production-only.
         """
-        if (
-            self.requires_production_guards
-            and self.upload.data_volume_reserve_bytes <= 0
-        ):
+        if self.requires_production_guards:
+            if self.upload.data_volume_reserve_bytes <= 0:
+                raise ValueError(
+                    "UPLOAD__DATA_VOLUME_RESERVE_BYTES must be greater than 0 in "
+                    f"{self.environment.value}: plan 06 requires a positive lower "
+                    "reserve in a deployed tier. A zero reserve is allowed only in "
+                    "a non-guarded tier (for example ENV=test, the hermetic harness "
+                    "escape)."
+                )
+            if self.upload.data_volume_budget_bytes <= 0:
+                raise ValueError(
+                    "UPLOAD__DATA_VOLUME_BUDGET_BYTES must be greater than 0 in "
+                    f"{self.environment.value}: a deployed tier requires the "
+                    "aggregate artefact-and-log budget, and zero is allowed only "
+                    "in a non-guarded tier (for example ENV=test, the hermetic "
+                    "harness escape)."
+                )
+        return self
+
+    @model_validator(mode="after")
+    def validate_upload_budget_covers_one_batch(self) -> "Settings":
+        """Refuse a budget that cannot fit one managed batch.
+
+        A positive budget below ``per_batch_ceiling_bytes`` would refuse every
+        managed batch's preparation reservation before it could ever fit, so the
+        bound would deadlock against the workload it is meant to protect. The
+        refusal names the three configured inputs and the derived ceiling so the
+        operator can correct the budget or the per-batch limits. A zero budget is
+        disabled and returns before the arithmetic; the guarded-tier rule for
+        zero is owned by ``validate_guarded_data_volume_reserve``.
+        """
+        budget = self.upload.data_volume_budget_bytes
+        if budget == 0:
+            return self
+        ceiling = self.per_batch_ceiling_bytes
+        if budget < ceiling:
             raise ValueError(
-                "UPLOAD__DATA_VOLUME_RESERVE_BYTES must be greater than 0 in "
-                f"{self.environment.value}: plan 06 requires a positive lower "
-                "reserve in a deployed tier. A zero reserve is allowed only in "
-                "a non-guarded tier (for example ENV=test, the hermetic harness "
-                "escape)."
+                "UPLOAD__DATA_VOLUME_BUDGET_BYTES must be at least "
+                f"{ceiling} bytes or 0 to disable the budget: a single "
+                "managed batch can retain "
+                f"{self.managed_batch.max_total_compressed_bytes} bytes of "
+                "originals plus "
+                f"{self.managed_batch.max_attempts} attempts x "
+                f"{self.managed_batch.max_intermediate_bytes} bytes of "
+                "intermediate generations, but the configured budget is "
+                f"{budget} bytes"
             )
         return self
 
@@ -2828,6 +2976,32 @@ class Settings(BaseSettings):
     def log_file(self) -> str | None:
         """Alias for logging file."""
         return self.logging.log_file
+
+    @property
+    def per_batch_ceiling_bytes(self) -> int:
+        """Worst-case retained bytes of one managed batch, over every attempt.
+
+        Generation directories accumulate across attempts (nothing deletes one
+        when an execution is superseded), so the ceiling adds the original
+        bytes to ``max_attempts`` full intermediate footprints. It lives on
+        ``Settings`` because the formula reads the sibling ``managed_batch``
+        group, which ``UploadSettings`` cannot see.
+        """
+        return (
+            self.managed_batch.max_total_compressed_bytes
+            + self.managed_batch.max_attempts
+            * self.managed_batch.max_intermediate_bytes
+        )
+
+    @property
+    def budget_enabled(self) -> bool:
+        """Whether the aggregate retained-byte budget is enforced."""
+        return self.upload.data_volume_budget_bytes > 0
+
+    @property
+    def file_retention_bytes(self) -> int:
+        """Projection of the file-log family ceiling for the derived register."""
+        return self.logging.file_retention_bytes
 
 
 # Cached configuration instance

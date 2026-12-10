@@ -3,8 +3,9 @@
 import asyncio
 import logging
 import math
+import threading
 import time
-from collections.abc import AsyncIterable
+from collections.abc import AsyncIterable, Awaitable, Callable
 from datetime import date, datetime
 from typing import BinaryIO, cast
 from uuid import UUID, uuid4
@@ -155,6 +156,47 @@ async def install_timeouts(db: AsyncSession, config: Settings) -> None:
 # reads while keeping the worst-case overshoot far below a sane reserve.
 _MEMBER_CAPACITY_BLOCK_SIZE = 1024 * 1024
 
+# Last successful ``PREPARING`` row count. When the count query faults the
+# reservation falls back to the greater of this value and zero: a stale-high
+# ``R`` can only refuse early, never admit. It is never used as an admitting
+# cache for the counter, which remains the shared file under the volume lock.
+_LAST_PREPARING_ROWS = 0
+_LAST_PREPARING_GUARD = threading.Lock()
+
+
+def _configured_budget_bytes(config: Settings | None) -> int:
+    """Return the aggregate budget for a caller that may not carry settings."""
+    if config is None:
+        return 0
+    return int(getattr(config.upload, "data_volume_budget_bytes", 0) or 0)
+
+
+async def preparing_batch_count(db: AsyncSession) -> int:
+    """Return ``R``: the committed ``PREPARING`` rows, stale-high on fault.
+
+    One index-only count served by ``ix_ingestion_recovery``. A database fault
+    records a probe failure and returns the last successful count (at least
+    zero), so the additive guard degrades to a conservative reservation instead
+    of silently admitting with ``R = 0``.
+    """
+    global _LAST_PREPARING_ROWS
+    try:
+        rows = await IngestionBatchRepository().count_preparing(db)
+    except Exception:
+        staging_capacity.record_budget_probe_failure()
+        with _LAST_PREPARING_GUARD:
+            rows = max(_LAST_PREPARING_ROWS, 0)
+        logger.error(
+            "Could not count PREPARING batches; reserving the stale-high value "
+            "of %d rows",
+            rows,
+            exc_info=True,
+        )
+        return rows
+    with _LAST_PREPARING_GUARD:
+        _LAST_PREPARING_ROWS = rows
+    return rows
+
 
 def _member_upload_required_bytes(declared_size: int | None, budget_bytes: int) -> int:
     """Return the byte count the managed member preflight must reserve.
@@ -169,18 +211,45 @@ def _member_upload_required_bytes(declared_size: int | None, budget_bytes: int) 
 
 
 async def _preflight_member_capacity(
-    staging_root: str, required_bytes: int, reserve_bytes: int
+    staging_root: str,
+    required_bytes: int,
+    reserve_bytes: int,
+    *,
+    config: Settings | None = None,
+    count_rows: Callable[[], Awaitable[int]] | None = None,
 ) -> None:
     """Refuse a managed member the volume cannot hold before its partial exists.
 
     The caller already holds the per-batch namespace mutex, so the volume lock
-    nests inside it (strict batch -> volume order). A refusal therefore leaves
-    nothing to clean up.
+    nests inside it (strict batch -> volume order). The aggregate budget is
+    evaluated in the same critical section: ``R`` is awaited inside the lock and
+    the decision reads the shared counter. A refusal therefore leaves nothing to
+    clean up.
     """
+    budget_bytes = _configured_budget_bytes(config)
     try:
         async with staging_capacity.async_volume_lock(staging_root):
+            rows = await count_rows() if (budget_bytes > 0 and count_rows) else 0
             await staging_capacity.async_require_capacity(
-                staging_root, required_bytes, reserve_bytes
+                staging_root,
+                required_bytes,
+                reserve_bytes,
+                budget_bytes=budget_bytes,
+                reservation_bytes=(
+                    staging_capacity.preparing_reservation(rows, config)
+                    if budget_bytes > 0 and config is not None
+                    else 0
+                ),
+                log_bytes=(
+                    staging_capacity.reserved_log_bytes(config, staging_root)
+                    if budget_bytes > 0 and config is not None
+                    else 0
+                ),
+                reclaim=(
+                    (lambda: staging_capacity.reclaim_eligible_bytes(staging_root, config))
+                    if budget_bytes > 0 and config is not None
+                    else None
+                ),
             )
     except staging_capacity.VolumeLockTimeout as busy:
         logger.warning("Staging volume busy; refusing the managed member upload")
@@ -194,19 +263,46 @@ async def _write_admitted_member_block(
     staging_root: str,
     block: bytes,
     reserve_bytes: int,
+    *,
+    config: Settings | None = None,
+    count_rows: Callable[[], Awaitable[int]] | None = None,
 ) -> None:
-    """Admit, write and flush one bounded member block under the volume lock.
+    """Admit, charge, write and flush one bounded member block under the lock.
 
     The per-batch namespace mutex is already held, so this acquisition is the
     inner batch -> volume step. The lock never spans a client read: only the
-    capacity decision, this block's write and the flush that pushes it to the
-    kernel. The flush is what lets the next admission observe these bytes.
+    capacity decision, the per-block charge, this block's write and the flush
+    that pushes it to the kernel. The charge happens **before** the write, so a
+    kill between them leaves only an over-count; the next complete walk corrects
+    it. The flush is what lets the next admission observe these bytes.
     """
+    budget_bytes = _configured_budget_bytes(config)
     try:
         async with staging_capacity.async_volume_lock(staging_root):
+            rows = await count_rows() if (budget_bytes > 0 and count_rows) else 0
             await staging_capacity.async_require_capacity(
-                staging_root, len(block), reserve_bytes
+                staging_root,
+                len(block),
+                reserve_bytes,
+                budget_bytes=budget_bytes,
+                reservation_bytes=(
+                    staging_capacity.preparing_reservation(rows, config)
+                    if budget_bytes > 0 and config is not None
+                    else 0
+                ),
+                log_bytes=(
+                    staging_capacity.reserved_log_bytes(config, staging_root)
+                    if budget_bytes > 0 and config is not None
+                    else 0
+                ),
+                reclaim=(
+                    (lambda: staging_capacity.reclaim_eligible_bytes(staging_root, config))
+                    if budget_bytes > 0 and config is not None
+                    else None
+                ),
             )
+            if budget_bytes > 0:
+                staging_capacity.charge_staged(staging_root, len(block))
             output.write(block)
             output.flush()
     except staging_capacity.VolumeLockTimeout as busy:
@@ -745,7 +841,11 @@ class IngestionBatchService(IIngestionBatchService):
                         # batch -> volume acquisition. A refusal here leaves no
                         # partial behind.
                         await _preflight_member_capacity(
-                            staging_root, required, reserve_bytes
+                            staging_root,
+                            required,
+                            reserve_bytes,
+                            config=self.config,
+                            count_rows=lambda: preparing_batch_count(db),
                         )
                         partial = reference + ".partial"
                         path = staging.create_parent(partial)
@@ -778,6 +878,8 @@ class IngestionBatchService(IIngestionBatchService):
                                             staging_root,
                                             bytes(block),
                                             reserve_bytes,
+                                            config=self.config,
+                                            count_rows=lambda: preparing_batch_count(db),
                                         )
                                         block.clear()
                                 if block:
@@ -786,6 +888,8 @@ class IngestionBatchService(IIngestionBatchService):
                                         staging_root,
                                         bytes(block),
                                         reserve_bytes,
+                                        config=self.config,
+                                        count_rows=lambda: preparing_batch_count(db),
                                     )
                                     block.clear()
                         # ``validate_file`` now raises typed ``AppException``

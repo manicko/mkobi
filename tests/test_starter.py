@@ -1325,6 +1325,75 @@ class TestStartupCleanupOldLogs:
         await starter.cleanup_old_logs()
 
 
+class TestChunkedProcessingLogPurge:
+    """D6: the startup purge is chunked and capped per run."""
+
+    @pytest.mark.asyncio
+    async def test_purge_stops_at_the_per_run_cap(self):
+        from sqlalchemy.dialects import postgresql
+
+        from tests.conftest import TEST_ASYNC_DB_URL
+
+        class _ChunkResult:
+            def __init__(self, rowcount: int) -> None:
+                self.rowcount = rowcount
+
+        class _ChunkConnection:
+            def __init__(self, recorder: list[int]) -> None:
+                self.dialect = postgresql.dialect()
+                self._recorder = recorder
+
+            async def execute(self, statement, params=None):
+                rendered = str(statement.compile(dialect=self.dialect))
+                assert "DELETE FROM processing_logs" in rendered
+                chunk = params["chunk"]
+                self._recorder.append(chunk)
+                return _ChunkResult(chunk)
+
+            async def commit(self) -> None:
+                return None
+
+        class _ChunkEngine:
+            def __init__(self, recorder: list[int]) -> None:
+                self._recorder = recorder
+
+            def connect(self):
+                recorder = self._recorder
+
+                class _Context:
+                    async def __aenter__(self):
+                        return _ChunkConnection(recorder)
+
+                    async def __aexit__(self, *exc_info):
+                        return False
+
+                return _Context()
+
+            async def dispose(self) -> None:
+                return None
+
+        recorder: list[int] = []
+        starter = DatabaseStarter(
+            DatabaseStarterConfig(
+                main_database_url=TEST_ASYNC_DB_URL,
+                logs_retention_days=90,
+            )
+        )
+        starter._main_engine = _ChunkEngine(recorder)
+
+        await starter.cleanup_old_logs()
+
+        assert all(
+            chunk <= starter_module.PROCESSING_LOG_PURGE_CHUNK_SIZE
+            for chunk in recorder
+        )
+        assert sum(recorder) == starter_module.PROCESSING_LOG_PURGE_MAX_ROWS_PER_RUN
+        assert len(recorder) == (
+            starter_module.PROCESSING_LOG_PURGE_MAX_ROWS_PER_RUN
+            // starter_module.PROCESSING_LOG_PURGE_CHUNK_SIZE
+        )
+
+
 class _LifecycleResult:
     """Statement result exposing a rowcount only when a statement produced one.
 

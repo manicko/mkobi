@@ -212,6 +212,8 @@ def start_rq_worker(redis_url: str | None = None) -> None:
         log_level=config.log_level,
         log_file=config.log_file,
         json_logging=config.logging.json_logging,
+        file_max_bytes=config.logging.file_max_bytes,
+        file_backup_count=config.logging.file_backup_count,
     )
 
     if redis_url is None:

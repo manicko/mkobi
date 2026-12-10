@@ -25,6 +25,14 @@ services:
   # is exactly what must not be restated.
 
   db:
+    # Bound container stdout/stderr at 10 MiB x 3 files = 30 MiB per service.
+    # Hardcoded deployment constant: the daemon default is host-owned (and
+    # unbounded with the stock json-file driver), so the repository bounds it.
+    logging:
+      driver: local
+      options:
+        max-size: "10m"
+        max-file: "3"
     # Pinned by digest (resolved from the registry on 2026-10-05 with
     # ``docker buildx imagetools inspect postgres:18-bookworm --format '{{.Manifest.Digest}}'``).
     # The tag is retained for human readability; the digest is the build input.
@@ -86,6 +94,12 @@ services:
   # For improved security, consider creating a dedicated migration role
   # with DDL privileges only (not superuser) in production environments.
   migrate:
+    # Container stdout bound; 10 MiB x 3 files = 30 MiB.
+    logging:
+      driver: local
+      options:
+        max-size: "10m"
+        max-file: "3"
     # Locally-built artefact. The repository is the local image store, not a
     # registry: nothing is pushed anywhere, so a rollback selects a previously
     # built tag from the local daemon. ``:latest`` is deliberately not used —
@@ -157,6 +171,12 @@ services:
       - ALL
 
   app:
+    # Container stdout bound; 10 MiB x 3 files = 30 MiB.
+    logging:
+      driver: local
+      options:
+        max-size: "10m"
+        max-file: "3"
     # Locally-built artefact consumed locally, never pushed to a registry. See
     # the migrate service for the rollback rationale on a real tag.
     image: mkobi/app:${IMAGE_TAG:-local}
@@ -274,6 +294,10 @@ services:
       # documented B07 approved minimum_free_bytes_before_live_run; the final
       # production number is gated on plans 06 (artifact ceiling) and 11.
       UPLOAD__DATA_VOLUME_RESERVE_BYTES: "${UPLOAD__DATA_VOLUME_RESERVE_BYTES:-4294967296}"
+      # Aggregate retained-byte budget shared with rq-worker. Both deciders must
+      # compare against one value, so the same key and default are forwarded to
+      # both services. Default 53687091200 (50 GiB, the ruled DP-10-7 figure).
+      UPLOAD__DATA_VOLUME_BUDGET_BYTES: "${UPLOAD__DATA_VOLUME_BUDGET_BYTES:-53687091200}"
       # Cutover instant for automatic settlement of abandoned legacy uploads.
       # The reconciler that reads it runs inside the app process, so only this
       # service needs it -- rq-worker never sweeps. The empty default means
@@ -380,6 +404,12 @@ services:
   # deployment, so it keeps the current 7.4 line; the development override
   # selects Redis 8.2 on its own volume.
   redis:
+    # Container stdout bound; 10 MiB x 3 files = 30 MiB.
+    logging:
+      driver: local
+      options:
+        max-size: "10m"
+        max-file: "3"
     # Pinned by digest (resolved from the registry on 2026-10-05 with
     # ``docker buildx imagetools inspect redis:7.4-alpine --format '{{.Manifest.Digest}}'``).
     image: redis:7.4-alpine@sha256:858f009f9709ce576febc734aa78b8f6d624b82571f9ddb6bda4377c833b3499
@@ -414,6 +444,12 @@ services:
 
   # RQ worker for background task processing (file uploads, data aggregation)
   rq-worker:
+    # Container stdout bound; 10 MiB x 3 files = 30 MiB.
+    logging:
+      driver: local
+      options:
+        max-size: "10m"
+        max-file: "3"
     # Locally-built artefact consumed locally, never pushed to a registry. See
     # the migrate service for the rollback rationale on a real tag.
     image: mkobi/rq-worker:${IMAGE_TAG:-local}
@@ -468,6 +504,10 @@ services:
       # production defaults docker/.env.production declares.
       RATE_LIMITER_FAIL_CLOSED: ${RATE_LIMITER_FAIL_CLOSED:-true}
       UPLOAD__MAX_FILE_SIZE_MB: ${UPLOAD__MAX_FILE_SIZE_MB:-100}
+      # Aggregate retained-byte budget, identical to the app service. The worker
+      # is a decider too: it charges each preparation attempt and reserves the
+      # remaining attempt cap against this same number.
+      UPLOAD__DATA_VOLUME_BUDGET_BYTES: "${UPLOAD__DATA_VOLUME_BUDGET_BYTES:-53687091200}"
       # Read by data/loaders/loader.py when the worker materialises a CSV.
       UPLOAD__LAZY_THRESHOLD_MB: "${UPLOAD__LAZY_THRESHOLD_MB:-10.0}"
       LOGGING__JSON_LOGGING: ${LOGGING__JSON_LOGGING:-true}
@@ -583,6 +623,12 @@ services:
   # from inside the Compose network. Alerting is operator-gated - this service
   # collects; it does not ship a rule, a receiver or a dashboard.
   queue-metrics:
+    # Container stdout bound; 10 MiB x 3 files = 30 MiB.
+    logging:
+      driver: local
+      options:
+        max-size: "10m"
+        max-file: "3"
     image: mkobi/app:${IMAGE_TAG:-local}
     command: ["/app/.venv/bin/python", "-m", "mkobi.queue_exporter"]
     depends_on:
@@ -668,6 +714,12 @@ services:
   # rollback selects a real artefact (mkobi/nginx:<tag>) that packages both the
   # server and the bundle.
   nginx:
+    # Container stdout bound; 10 MiB x 3 files = 30 MiB.
+    logging:
+      driver: local
+      options:
+        max-size: "10m"
+        max-file: "3"
     image: mkobi/nginx:${IMAGE_TAG:-local}
     build:
       context: ..

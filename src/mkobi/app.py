@@ -66,6 +66,8 @@ setup_logging(
     log_level=config.log_level,
     log_file=config.log_file,
     json_logging=config.logging.json_logging,
+    file_max_bytes=config.logging.file_max_bytes,
+    file_backup_count=config.logging.file_backup_count,
 )
 
 logger = logging.getLogger(__name__)
@@ -173,6 +175,27 @@ async def lifespan(app: FastAPI) -> Any:
     try:
         logger.info("Initializing application...")
         await starter.startup()
+
+        # Rewrite the shared artefact-byte counter from the filesystem before the
+        # first admission can run. The walk runs in a worker thread, outside the
+        # volume lock, and its failure is isolated: a busy lock or an I/O fault
+        # records a probe failure and leaves the additive guard degraded to the
+        # free-space reserve, never aborting startup.
+        try:
+            await asyncio.to_thread(
+                staging_capacity.ensure_staged_baseline,
+                config.upload.temp_dir,
+                config,
+                entry_budget=staging_capacity.walk_entry_budget(config),
+                seconds_budget=staging_capacity.WALK_SECONDS_BUDGET,
+            )
+        except (staging_capacity.VolumeLockTimeout, OSError):
+            staging_capacity.record_budget_probe_failure()
+            logger.error(
+                "Staged-byte baseline walk failed at startup; continuing on the "
+                "free-space reserve",
+                exc_info=True,
+            )
         logger.info("Application initialized successfully")
 
         # Constructed once per process and published on application state so the
@@ -634,6 +657,14 @@ def create_app() -> FastAPI:
             "last_required_bytes": capacity_view.last_required_bytes,
             "effective_reserve_bytes": capacity_view.effective_reserve_bytes,
             "refusal_count": capacity_view.refusal_count,
+            # Aggregate-budget observation (DP-10-7-v2): the shared artefact
+            # counter, the configured budget, the reservation held for in-flight
+            # preparation plus the file-log family, and the two budget counters.
+            "staged_bytes": capacity_view.staged_bytes,
+            "budget_bytes": capacity_view.budget_bytes,
+            "budget_reserved_bytes": capacity_view.budget_reserved_bytes,
+            "budget_refusal_count": capacity_view.budget_refusal_count,
+            "budget_probe_failures": capacity_view.budget_probe_failures,
         }
         status_snapshot = getattr(request.app.state, "reconciler_status", None)
         if status_snapshot is None:

@@ -280,22 +280,42 @@ so an offline `alembic upgrade --sql` run keeps stdout consumable as rendered SQ
 An optional rotating file handler can be configured for the API process and the
 RQ worker:
 
-- **Max file size:** 10 MB per file
-- **Backup count:** 5 rotated files
+- **Max file size:** `LOGGING__FILE_MAX_BYTES` (`logging.file_max_bytes`),
+  default `10 485 760` (10 MiB), minimum 1 MiB
+- **Backup count:** `LOGGING__FILE_BACKUP_COUNT` (`logging.file_backup_count`),
+  default `5`, range 1..50
 - **Encoding:** UTF-8
+
+The two rotation values are passed as keyword arguments to `build_logging_config` and
+`setup_logging` by **all three** process call sites — `app.py`,
+`rq_worker_wrapper.py` and `queue_exporter.py` — so a configured value reaches the
+live handler in every process that configures logging, not only the API. The derived
+family ceiling is `file_max_bytes * (file_backup_count + 1)` = **62 914 560 B
+(60 MiB)** at the defaults. That figure is *reserved* as `L` in the aggregate storage
+budget and is never measured into the artefact counter, so a rotation mid-admission
+cannot change a storage decision.
+
+`L` is defined for **one writer per path**. A deployment that enables
+`LOGGING__LOG_FILE` on two processes writing the same file exceeds the family ceiling
+by up to one family and interleaves rotations; the single-writer rule is therefore a
+deployment precondition, not a supported shape.
 
 File output is enabled by setting the `log_file` configuration property
 (`LOGGING__LOG_FILE`). It is **not set by any compose service by default**: the
 docker services previously set it for `app` and `rq-worker`, which made four
 processes (app, rq-worker, migrate and the dev worker) each open one
-`RotatingFileHandler` against the same file. The rotation ceiling was therefore
-`4 writers x 6 files x 10 MB ~= 240 MB`, not the `~150 MB` a single writer would
-give. With the per-process default removed the ceiling is **zero** by default —
-one process owns the file only when an operator sets the key explicitly in
-`.env`. The setting itself is unchanged; it is simply no longer set for everyone.
-The deployed migration CLI never installs a file handler: `setup_migrator_logging`
-passes `log_file=None`, so its events stay on stderr even when `.env` sets
-`LOGGING__LOG_FILE` for the app and worker.
+`RotatingFileHandler` against the same file. With the per-process default removed the
+file ceiling is **zero** by default — one process owns the file only when an operator
+sets the key explicitly in `.env`. The deployed migration CLI never installs a file
+handler: `setup_migrator_logging` passes `log_file=None`, so its events stay on stderr
+even when `.env` sets `LOGGING__LOG_FILE` for the app and worker.
+
+Container stdout is the other sink. The base compose file declares
+`logging: {driver: local, max-size: 10m, max-file: 3}` on `db`, `migrate`, `app`,
+`rq-worker`, `queue-metrics` and `nginx`, and the dev override adds it to `frontend`,
+so each service's daemon-owned log store is bounded at 30 MiB. It is a hardcoded
+deployment constant (the daemon default is host-owned and unbounded with the stock
+`json-file` driver), not a new ENV key.
 
 ## Credential Path Redaction
 

@@ -224,6 +224,44 @@ async def test_platformdirs_user_cache_dir_is_never_called(
     assert not recorded.is_relative_to(cache_base)
 
 
+async def test_budget_refusal_leaves_no_partial_in_the_residence(
+    authenticated_client: AsyncClient,
+    upload_dashboard: Dashboard,
+    configured_container_root: Path,
+    monkeypatch,
+) -> None:
+    """The legacy block path keeps its no-partial guarantee under the budget."""
+    from types import SimpleNamespace
+
+    from mkobi.api.routes import upload as upload_route
+    from mkobi.config import get_config
+    from mkobi.utils import staging_capacity
+
+    base = get_config()
+    settings = base.model_copy(
+        update={
+            "upload": base.upload.model_copy(
+                update={"data_volume_budget_bytes": 1}
+            )
+        }
+    )
+    monkeypatch.setattr(upload_route, "get_config", lambda: settings)
+    monkeypatch.setattr(
+        staging_capacity.shutil,
+        "disk_usage",
+        lambda _path: SimpleNamespace(
+            total=64 * 1024 * 1024, used=0, free=64 * 1024 * 1024
+        ),
+    )
+
+    status_code, _queue = await _submit_legacy_upload(
+        authenticated_client, upload_dashboard
+    )
+
+    assert status_code == status.HTTP_503_SERVICE_UNAVAILABLE
+    assert list(configured_container_root.rglob("*.csv*")) == []
+
+
 async def test_residence_leaves_the_platformdirs_cache_base_untouched(
     authenticated_client: AsyncClient,
     upload_dashboard: Dashboard,

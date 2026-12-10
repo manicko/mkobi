@@ -37,6 +37,7 @@ from mkobi.models.enums import (
 from mkobi.models.graph import GraphRead
 from mkobi.models.measure_keys import build_measure_key, resolve_metric_agg
 from mkobi.services.file_cleanup import CleanupResult, cleanup_stale_temp_files
+from mkobi.utils import staging_capacity
 from mkobi.utils.exceptions import AppException
 
 # Both helpers moved into ``workers/csv_preparation`` and are re-exported by
@@ -1962,7 +1963,7 @@ async def _publish_reconciler_heartbeat(
         logger.warning("Could not publish reconciler heartbeat: %s", e)
 
 
-async def _sweep_stale_temp_files_off_loop() -> CleanupResult:
+async def _sweep_stale_temp_files_off_loop(config: Settings) -> CleanupResult:
     """Run the synchronous stale-file sweep on a worker thread, exactly once.
 
     ``cleanup_stale_temp_files`` walks both shipped bases on the local
@@ -1973,6 +1974,11 @@ async def _sweep_stale_temp_files_off_loop() -> CleanupResult:
     ``asyncio.to_thread`` and awaited once, so the tick still observes this
     sweep's result before it reports success.
 
+    When the aggregate budget is enabled the sweep is ordered oldest-first and
+    stops at the low watermark, and the bytes it actually unlinked are
+    decremented from the shared counter under the volume lock. A tick that frees
+    bytes therefore publishes the post-deletion value in the same tick.
+
     Cancellation does not abandon the sweep: a worker thread cannot be
     interrupted, so this waits for the thread to finish before the cancellation
     is re-raised. The caller releases the reconciler lease only after this task
@@ -1980,11 +1986,28 @@ async def _sweep_stale_temp_files_off_loop() -> CleanupResult:
     exits. Lease renewal semantics remain with plan 03 TXN-205.
 
     Returns:
-        CleanupResult: The sweep's own deleted/already_gone/failed counts.
+        CleanupResult: The sweep's own deleted/already_gone/failed counts and
+            the bytes it reclaimed.
     """
-    sweep = asyncio.create_task(asyncio.to_thread(cleanup_stale_temp_files))
+    budget_bytes = int(getattr(config.upload, "data_volume_budget_bytes", 0) or 0)
+    staged = (
+        staging_capacity.read_staged_bytes(config.upload.temp_dir)
+        if budget_bytes > 0
+        else None
+    )
+    sweep = asyncio.create_task(
+        asyncio.to_thread(
+            cleanup_stale_temp_files,
+            None,
+            **(
+                {"budget_bytes": budget_bytes, "staged": staged}
+                if budget_bytes > 0
+                else {}
+            ),
+        )
+    )
     try:
-        return await asyncio.shield(sweep)
+        result = await asyncio.shield(sweep)
     except asyncio.CancelledError:
         # The shield keeps the thread's task alive after the outer cancellation.
         # Wait for it here so shutdown cannot release the lease mid-sweep; a
@@ -1995,6 +2018,35 @@ async def _sweep_stale_temp_files_off_loop() -> CleanupResult:
         except Exception:
             logger.exception("Stale temp file sweep failed during shutdown")
         raise
+    if budget_bytes > 0 and result.reclaimed_bytes > 0:
+        await asyncio.to_thread(
+            _apply_sweep_decrement, config.upload.temp_dir, result.reclaimed_bytes
+        )
+    return result
+
+
+def _rewrite_staged_counter(config: Settings) -> None:
+    """Rewrite the shared counter from the filesystem after cleanup."""
+    staging_capacity.ensure_staged_baseline(
+        config.upload.temp_dir,
+        config,
+        entry_budget=staging_capacity.walk_entry_budget(config),
+        seconds_budget=staging_capacity.WALK_SECONDS_BUDGET,
+    )
+
+
+def _apply_sweep_decrement(staging_root: str, reclaimed: int) -> None:
+    """Decrement the shared counter by the bytes the legacy sweep unlinked."""
+    try:
+        with staging_capacity.volume_lock(staging_root):
+            staging_capacity.decrement_staged(staging_root, reclaimed)
+    except (staging_capacity.VolumeLockTimeout, OSError):
+        staging_capacity.record_budget_probe_failure()
+        logger.error(
+            "Could not decrement the staged-byte counter after the legacy sweep; "
+            "the next complete walk will correct it",
+            exc_info=True,
+        )
 
 
 async def start_stale_processing_cleanup_task(
@@ -2072,6 +2124,7 @@ async def start_stale_processing_cleanup_task(
         interval_seconds,
         timeout_minutes,
     )
+    config = get_config()
     from mkobi.services.ingestion_batch_reconciliation import IngestionBatchReconciler
 
     managed_reconciler = IngestionBatchReconciler()
@@ -2283,7 +2336,7 @@ async def start_stale_processing_cleanup_task(
                 # removal error carried in its own field, never summed into the sweep.
                 _require_ownership(lease)
                 try:
-                    files = await _sweep_stale_temp_files_off_loop()
+                    files = await _sweep_stale_temp_files_off_loop(config)
                 except asyncio.CancelledError:
                     raise
                 except Exception as e:
@@ -2343,6 +2396,27 @@ async def start_stale_processing_cleanup_task(
                         observed_at=tick_at,
                         count=recovered + cleaned,
                     )
+
+                # 6. Counter rewrite, last: a tick that freed bytes must publish
+                # the post-deletion value in the same tick. The walk runs outside
+                # the volume lock and an incomplete walk leaves the counter
+                # unchanged (a probe failure), never a refusal loop.
+                if int(
+                    getattr(config.upload, "data_volume_budget_bytes", 0) or 0
+                ) > 0:
+                    try:
+                        await asyncio.to_thread(
+                            _rewrite_staged_counter, config
+                        )
+                    except asyncio.CancelledError:
+                        raise
+                    except Exception as e:
+                        staging_capacity.record_budget_probe_failure()
+                        logger.exception(
+                            "Staged-byte counter rewrite failed; the counter stays "
+                            "at its prior value: %s",
+                            e,
+                        )
 
                 if tick_complete:
                     if status is not None:

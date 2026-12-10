@@ -219,6 +219,11 @@ def _apply_test_environment() -> None:
     # disk headroom. The dedicated preflight tests set a reserve and patch
     # ``shutil.disk_usage`` instead.
     os.environ["UPLOAD__DATA_VOLUME_RESERVE_BYTES"] = "0"
+    # Disable the aggregate retained-byte budget for the same reason: the
+    # hermetic tier must not measure a host staging root or depend on a 50 GiB
+    # default. The dedicated budget tests set a positive value on their own
+    # settings copy. ENV=test is a non-guarded tier, so zero is accepted.
+    os.environ["UPLOAD__DATA_VOLUME_BUDGET_BYTES"] = "0"
 
 
 # Set required environment variables before ANY mkobi module imports.

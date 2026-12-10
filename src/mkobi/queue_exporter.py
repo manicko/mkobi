@@ -451,6 +451,8 @@ def main() -> None:
         log_level=config.log_level,
         log_file=config.log_file,
         json_logging=config.logging.json_logging,
+        file_max_bytes=config.logging.file_max_bytes,
+        file_backup_count=config.logging.file_backup_count,
     )
     try:
         asyncio.run(serve(args.host, args.port))

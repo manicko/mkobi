@@ -113,6 +113,13 @@ services:
   # Frontend development server with Vite hot reload
   # Uses dedicated build to avoid SIGBUS errors from Windows volume mounts
   frontend:
+    # Dev-only service: bound its stdout at 10 MiB x 3 files = 30 MiB like the
+    # base services; the dev server is chatty and has no other log retention.
+    logging:
+      driver: local
+      options:
+        max-size: "10m"
+        max-file: "3"
     build:
       context: ..
       dockerfile: docker/Dockerfile.frontend.dev

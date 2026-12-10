@@ -62,17 +62,20 @@ from __future__ import annotations
 
 import asyncio
 import errno
+import fnmatch
 import importlib
 import logging
+import math
 import os
 import shutil
 import sys
 import threading
 import time
-from collections.abc import AsyncIterator, Iterator
+from collections.abc import AsyncIterator, Callable, Iterator
 from contextlib import asynccontextmanager, contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
+from typing import Any
 
 from mkobi.models.enums import ErrorCode
 from mkobi.utils.exceptions import AppException
@@ -82,6 +85,28 @@ logger = logging.getLogger(__name__)
 # Name of the permanent volume lock file. It must never match the ``*.csv*``
 # glob used by the stale-file sweep, so a cleanup pass cannot unlink it.
 VOLUME_LOCK_FILE_NAME = ".staging_volume.lock"
+
+# The shared, lock-protected byte counter that holds the artefact bytes already
+# written into the staging root. It is bookkeeping, not an artefact: it never
+# matches the ``*.csv*`` sweep glob and the accounting walk skips it explicitly.
+STAGED_COUNTER_FILE_NAME = ".staged_bytes"
+
+# The accounting walk is the correcting authority, not a per-request operation.
+# Its entry budget is derived from the configured limits (see
+# ``walk_entry_budget``) because a B07 batch can hold ~10^5 parquet parts and the
+# old 200-entry cleanup bound would never complete on the supported tree. These
+# two constants are the parts of that derivation the configuration cannot
+# express: a floor for an empty budget (so a fresh deployment still measures) and
+# the wall-clock ceiling that stops one walk from stalling its caller. Both are
+# internal, documented bounds, not operator controls.
+WALK_ENTRY_FLOOR: int = 10_000
+WALK_SECONDS_BUDGET: int = 60
+
+# The smallest part the walk assumes a preparation can emit. ``max_intermediate``
+# is divided by this to count one attempt's parts: 16 KiB is well below the
+# chunk a parquet part carries, so the derived entry budget over-counts rather
+# than under-counts.
+WALK_MIN_PART_BYTES: int = 16 * 1024
 
 # Default bounded wait for a contended volume lock. A caller that still cannot
 # acquire the lock within this window treats the volume as busy rather than
@@ -199,16 +224,36 @@ class CapacityObservation:
             ``None``.
         refusal_count: Capacity refusals this process has raised since it
             started. Cumulative; a successful admission never resets it.
+        staged_bytes: The shared counter's artefact-byte value at the most
+            recent budget decision, or ``None`` before the first measurement.
+        budget_bytes: The configured aggregate budget the last decision used;
+            ``0`` means the budget is disabled.
+        budget_reserved_bytes: The reservation the last decision held for
+            in-flight preparation and the file-log family (``R * C_attempt + L``).
+        budget_refusal_count: Budget refusals this process has raised. Kept
+            apart from ``refusal_count`` so the free-space and aggregate guards
+            are observable separately.
+        budget_probe_failures: Counter, row-count or measurement failures this
+            process has observed. A probe failure degrades the additive guard to
+            the free-space reserve rather than refusing forever.
     """
 
     observed_free_bytes: int | None = None
     last_required_bytes: int | None = None
     effective_reserve_bytes: int | None = None
     refusal_count: int = 0
+    staged_bytes: int | None = None
+    budget_bytes: int = 0
+    budget_reserved_bytes: int = 0
+    budget_refusal_count: int = 0
+    budget_probe_failures: int = 0
 
 
 # The process-wide observation record. Replaced as a whole under the guard, so a
 # reader sees one complete observation and never a half-updated mixture of two.
+# The two wholesale constructors this record used to have were replaced by one
+# ``_replace_observation`` so every field, including both refusal counters,
+# survives every update.
 _OBSERVATION_GUARD = threading.Lock()
 _observation = CapacityObservation()
 
@@ -218,38 +263,74 @@ def capacity_observation() -> CapacityObservation:
 
     Returns:
         CapacityObservation: The latest observed byte accounting and the
-            cumulative refusal count.
+            cumulative refusal counts.
     """
     with _OBSERVATION_GUARD:
         return _observation
 
 
-def _record_capacity_observation(snapshot: CapacitySnapshot) -> None:
-    """Publish one probe's byte accounting, leaving the refusal count untouched."""
+def _replace_observation(**changes: Any) -> None:
+    """Replace named fields of the shared observation under the guard."""
     global _observation
     with _OBSERVATION_GUARD:
-        _observation = CapacityObservation(
-            observed_free_bytes=snapshot.available_bytes,
-            last_required_bytes=snapshot.required_bytes,
-            effective_reserve_bytes=snapshot.reserve_bytes,
-            refusal_count=_observation.refusal_count,
+        _observation = replace(_observation, **changes)
+
+
+def _bump(field_name: str, amount: int = 1) -> None:
+    """Increment one monotone counter under the guard, preserving every field."""
+    global _observation
+    with _OBSERVATION_GUARD:
+        _observation = replace(
+            _observation,
+            **{field_name: getattr(_observation, field_name) + amount},
         )
+
+
+def _record_capacity_observation(snapshot: CapacitySnapshot) -> None:
+    """Publish one probe's byte accounting, leaving the counters untouched."""
+    _replace_observation(
+        observed_free_bytes=snapshot.available_bytes,
+        last_required_bytes=snapshot.required_bytes,
+        effective_reserve_bytes=snapshot.reserve_bytes,
+    )
 
 
 def _record_capacity_refusal() -> None:
-    """Count one capacity refusal; the byte fields keep the last observation."""
-    global _observation
-    with _OBSERVATION_GUARD:
-        _observation = CapacityObservation(
-            observed_free_bytes=_observation.observed_free_bytes,
-            last_required_bytes=_observation.last_required_bytes,
-            effective_reserve_bytes=_observation.effective_reserve_bytes,
-            refusal_count=_observation.refusal_count + 1,
-        )
+    """Count one free-space refusal; every other field is preserved."""
+    _bump("refusal_count")
+
+
+def _record_budget_refusal() -> None:
+    """Count one aggregate-budget refusal; the free-space counter is untouched."""
+    _bump("budget_refusal_count")
+
+
+def record_budget_probe_failure() -> None:
+    """Count one failed counter, row-count or measurement probe."""
+    _bump("budget_probe_failures")
+
+
+def record_budget_measurement(artefact_bytes: int) -> None:
+    """Publish a measured artefact-byte total without moving any refusal count."""
+    _replace_observation(staged_bytes=max(0, artefact_bytes))
+
+
+def record_decision(
+    artefact_bytes: int, budget_bytes: int, budget_reserved_bytes: int
+) -> None:
+    """Publish one budget decision's measured, configured and reserved bytes."""
+    _replace_observation(
+        staged_bytes=max(0, artefact_bytes),
+        budget_bytes=max(0, budget_bytes),
+        budget_reserved_bytes=max(0, budget_reserved_bytes),
+    )
 
 
 def storage_unavailable_error(
-    reason: str, *, retry_after_seconds: int = RETRY_AFTER_SECONDS
+    reason: str,
+    *,
+    retry_after_seconds: int = RETRY_AFTER_SECONDS,
+    budget: bool = False,
 ) -> AppException:
     """Build the retryable capacity refusal every staging writer raises.
 
@@ -262,18 +343,24 @@ def storage_unavailable_error(
     The refusal is counted here because this is the one place every capacity
     refusal is built: it covers the preflight probe, a filesystem-reported
     exhaustion and a busy volume lock alike, and therefore keeps the published
-    ``refusal_count`` honest without instrumenting each call site.
+    counter honest without instrumenting each call site. The aggregate-budget
+    refusal passes ``budget=True`` so it advances ``budget_refusal_count`` only;
+    a budget refusal must never look like a free-space refusal.
 
     Args:
         reason: A path-free, content-free sentence fragment naming why the write
             cannot be admitted (a byte-count accounting or a filesystem verdict).
         retry_after_seconds: Finite interval published in ``Retry-After``.
+        budget: Whether this refusal was raised by the aggregate budget.
 
     Returns:
         AppException: ``UPLOAD_STORAGE_UNAVAILABLE`` (HTTP 503) carrying a
             ``Retry-After`` header.
     """
-    _record_capacity_refusal()
+    if budget:
+        _record_budget_refusal()
+    else:
+        _record_capacity_refusal()
     return AppException(
         code=ErrorCode.UPLOAD_STORAGE_UNAVAILABLE,
         detail=(
@@ -300,31 +387,59 @@ def require_capacity(
     reserve_bytes: int = 0,
     *,
     retry_after_seconds: int = RETRY_AFTER_SECONDS,
+    budget_bytes: int = 0,
+    staged_bytes: int | None = None,
+    reservation_bytes: int = 0,
+    log_bytes: int = 0,
+    reclaim: Callable[[], int] | None = None,
 ) -> CapacitySnapshot:
-    """Refuse the write when the volume cannot hold it above the reserve.
+    """Refuse the write when the volume or the aggregate budget cannot hold it.
 
-    The caller is expected to already hold :func:`volume_lock` around this check
-    and the following bounded write so the decision is not stale by the time the
-    bytes are written. This function itself performs no locking: it observes the
-    volume and raises.
+    Two independent guards are evaluated here:
+
+    * the free-space reserve (unchanged): ``available - reserve >= required``;
+    * the aggregate budget (when ``budget_bytes > 0``):
+      ``staged + reservation + log + required <= budget``, where ``staged`` is
+      the shared artefact-byte counter, ``reservation`` is ``R * C_attempt`` for
+      the committed ``PREPARING`` rows and ``log`` is ``L``, the reserved
+      file-log family. The counter and reservation never bound the primary
+      guard: a stale value may only refuse early, never admit.
+
+    The caller is expected to already hold :func:`volume_lock` around this check,
+    the charge and the following bounded write so the decision is not stale by
+    the time the bytes are written. This function itself performs no locking: it
+    observes the volume and the counter and raises. ``reclaim`` is an optional
+    one-shot, already-bounded eligible sweep; when a shortfall is found it runs,
+    decrements the counter by the bytes it actually unlinked, and the decision is
+    re-evaluated once before refusing.
 
     Args:
         path: A path on the target staging volume.
         required_bytes: Bytes the pending write needs; must be non-negative.
         reserve_bytes: Free bytes that must remain after the write; non-negative.
         retry_after_seconds: Finite interval published in ``Retry-After``.
+        budget_bytes: The configured aggregate budget; ``0`` disables it.
+        staged_bytes: The shared counter's value. ``None`` reads it from
+            ``path`` when the budget is enabled.
+        reservation_bytes: Bytes held for in-flight preparation (``R * C_attempt``).
+        log_bytes: Bytes reserved for the file-log family (``L``).
+        reclaim: Optional bounded eligible-reclamation callback.
 
     Returns:
         CapacitySnapshot: The observed free/required/reserve accounting; only
-            returned when the write fits.
+            returned when both guards admit the write.
 
     Raises:
         ValueError: If a byte count is not a non-negative integer.
         AppException: With ``UPLOAD_STORAGE_UNAVAILABLE`` (HTTP 503 and a
-            ``Retry-After`` header) when the write does not fit above the reserve.
+            ``Retry-After`` header) when either guard refuses the write. A budget
+            refusal advances ``budget_refusal_count`` only.
     """
     _validate_byte_count("required_bytes", required_bytes)
     _validate_byte_count("reserve_bytes", reserve_bytes)
+    _validate_byte_count("budget_bytes", budget_bytes)
+    _validate_byte_count("reservation_bytes", reservation_bytes)
+    _validate_byte_count("log_bytes", log_bytes)
     snapshot = CapacitySnapshot(
         available_bytes=available_bytes(path),
         required_bytes=required_bytes,
@@ -348,13 +463,430 @@ def require_capacity(
             f"{snapshot.reserve_bytes} byte reserve",
             retry_after_seconds=retry_after_seconds,
         )
+    if budget_bytes > 0:
+        staged = (
+            read_staged_bytes(path) if staged_bytes is None else max(0, staged_bytes)
+        )
+        record_decision(staged, budget_bytes, reservation_bytes + log_bytes)
+        if not _fits_budget(
+            staged, reservation_bytes, log_bytes, required_bytes, budget_bytes
+        ):
+            if reclaim is not None:
+                reclaimed = reclaim()
+                if reclaimed > 0:
+                    decrement_staged(path, reclaimed)
+                    staged = read_staged_bytes(path)
+                    record_decision(staged, budget_bytes, reservation_bytes + log_bytes)
+            if not _fits_budget(
+                staged, reservation_bytes, log_bytes, required_bytes, budget_bytes
+            ):
+                logger.warning(
+                    "Staging budget exhausted: staged=%d reservation=%d log=%d "
+                    "required=%d budget=%d",
+                    staged,
+                    reservation_bytes,
+                    log_bytes,
+                    required_bytes,
+                    budget_bytes,
+                )
+                raise storage_unavailable_error(
+                    f"{staged} staged bytes plus {reservation_bytes} reserved for "
+                    f"in-flight preparation plus {log_bytes} reserved for the file "
+                    f"log plus {required_bytes} required exceeds the "
+                    f"{budget_bytes} byte aggregate budget",
+                    retry_after_seconds=retry_after_seconds,
+                    budget=True,
+                )
     return snapshot
+
+
+def _fits_budget(
+    staged: int,
+    reservation: int,
+    log: int,
+    required: int,
+    budget: int,
+) -> bool:
+    """Whether ``staged + reservation + log + required`` fits ``budget``."""
+    return staged + reservation + log + required <= budget
 
 
 def _validate_byte_count(name: str, value: int) -> None:
     """Refuse a negative or non-integer byte count before it reaches the math."""
     if not isinstance(value, int) or isinstance(value, bool) or value < 0:
         raise ValueError(f"{name} must be a non-negative integer, got {value!r}")
+
+
+# --- Shared artefact-byte counter -------------------------------------------
+#
+# The counter is a single tiny file in the staging root, read and rewritten only
+# while the caller holds :func:`volume_lock`. It holds artefact bytes only:
+# ``batches/**`` and the legacy ``*.csv*`` residence. The file-log family is
+# reserved as ``L`` and never measured into it, so a rotation cannot move a
+# decision. It is bookkeeping, never an artefact: the walk below skips it and no
+# sweep may classify it as removable (its name does not match ``*.csv*``).
+
+
+@dataclass(frozen=True)
+class StagedUsage:
+    """Measured bytes of the accounting walk.
+
+    Attributes:
+        artefact_bytes: Bytes under ``batches/**`` plus legacy ``*.csv*`` files.
+        log_bytes: Bytes of the file-log family, measured only when the resolved
+            log path is inside the root.
+        total_bytes: ``artefact_bytes + log_bytes``; reporting only, never the
+            counter value.
+    """
+
+    artefact_bytes: int
+    log_bytes: int
+    total_bytes: int
+
+
+def staged_counter_path(root: str | Path) -> Path:
+    """Return the shared counter path inside ``root``."""
+    return Path(root) / STAGED_COUNTER_FILE_NAME
+
+
+def read_staged_bytes(root: str | Path) -> int:
+    """Read the shared artefact-byte counter, treating a bad value as ``0``.
+
+    A missing, torn or unparsable counter is never a failure: the caller may
+    re-measure with :func:`ensure_staged_baseline`. A symlink is refused rather
+    than followed.
+    """
+    counter = staged_counter_path(root)
+    try:
+        if counter.is_symlink():
+            return 0
+        descriptor = os.open(
+            counter, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+        )
+        try:
+            raw = os.read(descriptor, 64)
+        finally:
+            os.close(descriptor)
+    except OSError:
+        return 0
+    try:
+        value = int(raw.decode("ascii", "ignore").strip())
+    except ValueError:
+        return 0
+    return value if value >= 0 else 0
+
+
+def _write_staged_bytes(root: str | Path, value: int) -> None:
+    """Atomically replace the counter with ``value`` (caller holds the lock)."""
+    root_path = Path(root)
+    root_path.mkdir(parents=True, exist_ok=True)
+    target = staged_counter_path(root_path)
+    temp = root_path / f"{STAGED_COUNTER_FILE_NAME}.{os.getpid()}.tmp"
+    payload = str(max(0, value)).encode("ascii")
+    descriptor = os.open(
+        temp,
+        os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0),
+        0o600,
+    )
+    try:
+        os.write(descriptor, payload)
+    finally:
+        os.close(descriptor)
+    os.replace(temp, target)
+
+
+def charge_staged(root: str | Path, amount: int) -> int:
+    """Add ``amount`` artefact bytes to the counter and return the new value."""
+    _validate_byte_count("amount", amount)
+    new_value = read_staged_bytes(root) + amount
+    _write_staged_bytes(root, new_value)
+    return new_value
+
+
+def decrement_staged(root: str | Path, amount: int) -> int:
+    """Remove ``amount`` artefact bytes, clamped at zero; return the new value."""
+    _validate_byte_count("amount", amount)
+    new_value = max(0, read_staged_bytes(root) - amount)
+    _write_staged_bytes(root, new_value)
+    return new_value
+
+
+def rewrite_staged_bytes(root: str | Path, value: int) -> int:
+    """Replace the counter with an absolute measured value; return it."""
+    _validate_byte_count("value", value)
+    _write_staged_bytes(root, value)
+    return value
+
+
+def _measured_log_bytes(root: str | Path, log_file: str | None) -> int:
+    """Measure the file-log family only when it resolves inside ``root``.
+
+    The family is the active file plus the numbered rotated siblings a
+    ``RotatingFileHandler`` keeps beside it. It is reporting only; the counter
+    never includes it.
+    """
+    if not log_file:
+        return 0
+    try:
+        log_path = Path(log_file).resolve()
+        root_path = Path(root).resolve()
+    except OSError:
+        return 0
+    if not log_path.is_relative_to(root_path):
+        return 0
+    parent, name = log_path.parent, log_path.name
+    total = 0
+    try:
+        with os.scandir(parent) as entries:
+            for entry in entries:
+                if entry.is_symlink() or not entry.is_file(follow_symlinks=False):
+                    continue
+                suffix = entry.name[len(name) + 1 :] if entry.name.startswith(name + ".") else None
+                if entry.name != name and not (suffix and suffix.isdigit()):
+                    continue
+                try:
+                    total += entry.stat(follow_symlinks=False).st_size
+                except OSError:
+                    continue
+    except FileNotFoundError:
+        return 0
+    except OSError:
+        return 0
+    return total
+
+
+def _measure_artefact_bytes(
+    root: str | Path, entry_budget: int, seconds_budget: float
+) -> int | None:
+    """Walk the enforced roots, or return ``None`` when the budget is exceeded.
+
+    The walk is complete-or-nothing: an entry/second budget overrun, an
+    ``OSError`` or a vanished directory abandons it so the caller can leave the
+    counter unchanged. It never follows a symlink and never enters
+    ``batch_locks/`` (which is not under ``batches/``).
+    """
+    root_path = Path(root)
+    deadline = time.monotonic() + max(0.0, seconds_budget)
+    visited = 0
+    total = 0
+
+    def over_budget() -> bool:
+        return visited > entry_budget or time.monotonic() >= deadline
+
+    stack = [root_path / "batches"]
+    while stack:
+        directory = stack.pop()
+        try:
+            with os.scandir(directory) as entries:
+                for entry in entries:
+                    visited += 1
+                    if over_budget():
+                        return None
+                    if entry.is_symlink():
+                        continue
+                    try:
+                        if entry.is_dir(follow_symlinks=False):
+                            stack.append(Path(entry.path))
+                        elif entry.is_file(follow_symlinks=False):
+                            total += entry.stat(follow_symlinks=False).st_size
+                    except OSError:
+                        continue
+        except FileNotFoundError:
+            continue
+        except OSError:
+            return None
+
+    def count_csv_directory(directory: Path) -> bool:
+        nonlocal visited, total
+        try:
+            with os.scandir(directory) as entries:
+                for entry in entries:
+                    visited += 1
+                    if over_budget():
+                        return False
+                    if entry.is_symlink():
+                        continue
+                    try:
+                        if entry.is_file(follow_symlinks=False) and fnmatch.fnmatch(
+                            entry.name, "*.csv*"
+                        ):
+                            total += entry.stat(follow_symlinks=False).st_size
+                    except OSError:
+                        continue
+            return True
+        except FileNotFoundError:
+            return True
+        except OSError:
+            return False
+
+    if not count_csv_directory(root_path):
+        return None
+    user_directories: list[Path] = []
+    try:
+        with os.scandir(root_path / "users") as entries:
+            for entry in entries:
+                visited += 1
+                if over_budget():
+                    return None
+                if entry.is_symlink():
+                    continue
+                try:
+                    if entry.is_dir(follow_symlinks=False):
+                        user_directories.append(Path(entry.path))
+                except OSError:
+                    continue
+    except FileNotFoundError:
+        user_directories = []
+    except OSError:
+        return None
+    for directory in user_directories:
+        if not count_csv_directory(directory):
+            return None
+    return total
+
+
+def staged_usage(
+    root: str | Path,
+    *,
+    log_file: str | None = None,
+    entry_budget: int = WALK_ENTRY_FLOOR,
+    seconds_budget: float = WALK_SECONDS_BUDGET,
+) -> StagedUsage | None:
+    """Measure the enforced roots, or ``None`` when the walk cannot complete."""
+    artefact_bytes = _measure_artefact_bytes(root, entry_budget, seconds_budget)
+    if artefact_bytes is None:
+        return None
+    log_bytes = _measured_log_bytes(root, log_file)
+    return StagedUsage(artefact_bytes, log_bytes, artefact_bytes + log_bytes)
+
+
+def walk_entry_budget(config: Any) -> int:
+    """Derive the accounting walk's entry budget from the configured limits.
+
+    The budget covers the documented B07 planning tree (several admissible
+    batches of ~10^5 parts each plus members and 511 legacy files) with margin,
+    so a limit change re-derives it instead of leaving the walk undersized.
+    """
+    budget = int(getattr(config.upload, "data_volume_budget_bytes", 0) or 0)
+    log = reserved_log_bytes(config, config.upload.temp_dir)
+    usable = max(0, budget - log)
+    ceiling = max(1, int(config.per_batch_ceiling_bytes))
+    admissible = max(1, usable // ceiling)
+    parts = math.ceil(
+        int(config.managed_batch.max_intermediate_bytes) / WALK_MIN_PART_BYTES
+    )
+    per_batch = int(config.managed_batch.max_members) + int(
+        config.managed_batch.max_attempts
+    ) * parts
+    legacy = (
+        math.ceil(usable / (int(config.upload.max_file_size_mb) * 1024 * 1024))
+        if usable
+        else 0
+    )
+    return WALK_ENTRY_FLOOR + admissible * per_batch + legacy
+
+
+def preparing_reservation(rows: int, config: Any) -> int:
+    """Reserve ``rows * C_attempt`` bytes for committed ``PREPARING`` batches."""
+    attempt_cap = int(config.managed_batch.max_attempts) * int(
+        config.managed_batch.max_intermediate_bytes
+    )
+    return max(0, int(rows)) * attempt_cap
+
+
+def reserved_log_bytes(config: Any, root: str | Path) -> int:
+    """Return ``L``: the file-log family only when it resolves inside ``root``."""
+    log_file = getattr(getattr(config, "logging", None), "log_file", None)
+    if not log_file:
+        return 0
+    try:
+        log_path = Path(log_file).resolve()
+        root_path = Path(root).resolve()
+    except OSError:
+        return 0
+    if not log_path.is_relative_to(root_path):
+        return 0
+    return int(config.logging.file_retention_bytes)
+
+
+def publish_walk(root: str | Path, usage: StagedUsage, observed_before: int) -> int:
+    """Publish a completed walk under a short lock and return the new counter.
+
+    When no charge interleaved since ``observed_before`` the measured truth is
+    written exactly (downward allowed, so deletions and over-charges converge).
+    Otherwise the published value is ``max(walked, current)`` so a concurrent
+    charge can never be lowered away.
+    """
+    with volume_lock(root):
+        current = read_staged_bytes(root)
+        value = (
+            usage.artefact_bytes
+            if current == observed_before
+            else max(usage.artefact_bytes, current)
+        )
+        rewrite_staged_bytes(root, value)
+        return value
+
+
+def ensure_staged_baseline(
+    root: str | Path,
+    config: Any,
+    *,
+    entry_budget: int | None = None,
+    seconds_budget: float = WALK_SECONDS_BUDGET,
+) -> int | None:
+    """Rewrite the counter from the filesystem, or leave it unchanged.
+
+    A disabled budget reads nothing. A walk that cannot complete records a probe
+    failure, logs, and returns ``None`` without changing the counter, so the
+    additive guard degrades to the free-space reserve rather than refusing
+    forever.
+    """
+    budget = int(getattr(config.upload, "data_volume_budget_bytes", 0) or 0)
+    if budget <= 0:
+        return read_staged_bytes(root)
+    if entry_budget is None:
+        entry_budget = walk_entry_budget(config)
+    observed_before = read_staged_bytes(root)
+    usage = staged_usage(
+        root,
+        log_file=getattr(getattr(config, "logging", None), "log_file", None),
+        entry_budget=entry_budget,
+        seconds_budget=seconds_budget,
+    )
+    if usage is None:
+        record_budget_probe_failure()
+        logger.error(
+            "Staged-byte accounting walk did not complete within its entry or "
+            "second budget; leaving the counter unchanged and continuing on the "
+            "free-space reserve"
+        )
+        return None
+    published = publish_walk(root, usage, observed_before)
+    record_decision(published, budget, reserved_log_bytes(config, root))
+    return published
+
+
+def reclaim_eligible_bytes(root: str | Path, config: Any) -> int:
+    """Run one bounded eligible legacy sweep and report the bytes it unlinked.
+
+    The caller already holds the volume lock on the admission path, so the sweep
+    itself is lock-free and the caller applies the decrement. It never enters
+    ``batches/`` and never shortens the age threshold.
+    """
+    from mkobi.services.file_cleanup import cleanup_stale_temp_files
+
+    budget = int(getattr(config.upload, "data_volume_budget_bytes", 0) or 0)
+    if budget <= 0:
+        return 0
+    threshold = getattr(config, "stale_file_threshold_hours", None)
+    result = cleanup_stale_temp_files(
+        threshold,
+        budget_bytes=budget,
+        staged=read_staged_bytes(root),
+        root=root,
+    )
+    return result.reclaimed_bytes
 
 
 def configured_reserve_bytes() -> int:
@@ -547,14 +1079,24 @@ async def async_require_capacity(
     reserve_bytes: int = 0,
     *,
     retry_after_seconds: int = RETRY_AFTER_SECONDS,
+    budget_bytes: int = 0,
+    staged_bytes: int | None = None,
+    reservation_bytes: int = 0,
+    log_bytes: int = 0,
+    reclaim: Callable[[], int] | None = None,
 ) -> CapacitySnapshot:
-    """Async counterpart of :func:`require_capacity`; the disk probe is offloaded."""
+    """Async counterpart of :func:`require_capacity`; the probe is offloaded."""
     return await asyncio.to_thread(
         require_capacity,
         path,
         required_bytes,
         reserve_bytes,
         retry_after_seconds=retry_after_seconds,
+        budget_bytes=budget_bytes,
+        staged_bytes=staged_bytes,
+        reservation_bytes=reservation_bytes,
+        log_bytes=log_bytes,
+        reclaim=reclaim,
     )
 
 
@@ -564,16 +1106,36 @@ __all__ = [
     "DEFAULT_LOCK_POLL_SECONDS",
     "DEFAULT_LOCK_TIMEOUT_SECONDS",
     "RETRY_AFTER_SECONDS",
+    "STAGED_COUNTER_FILE_NAME",
+    "StagedUsage",
     "VOLUME_LOCK_FILE_NAME",
     "VolumeLockTimeout",
+    "WALK_ENTRY_FLOOR",
+    "WALK_MIN_PART_BYTES",
+    "WALK_SECONDS_BUDGET",
     "async_require_capacity",
     "async_volume_lock",
     "available_bytes",
     "capacity_observation",
+    "charge_staged",
     "configured_reserve_bytes",
+    "decrement_staged",
+    "ensure_staged_baseline",
     "is_storage_exhausted",
     "lock_file_path",
+    "preparing_reservation",
+    "publish_walk",
+    "read_staged_bytes",
+    "reclaim_eligible_bytes",
+    "record_budget_measurement",
+    "record_budget_probe_failure",
+    "record_decision",
     "require_capacity",
+    "reserved_log_bytes",
+    "rewrite_staged_bytes",
+    "staged_counter_path",
+    "staged_usage",
     "storage_unavailable_error",
     "volume_lock",
+    "walk_entry_budget",
 ]

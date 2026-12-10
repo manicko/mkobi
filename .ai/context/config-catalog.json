@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "generated_at": "2026-12-09T18:05:28Z",
+  "generated_at": "2026-12-10T22:09:49Z",
   "generator": ".ai/tools/generate_config_catalog.py",
   "source": "src/mkobi/config.py",
   "compose_files": [
@@ -145,6 +145,7 @@
       "consumers": [
         "app.py",
         "core/logging_config.py",
+        "queue_exporter.py",
         "rq_worker_wrapper.py"
       ],
       "dependencies": []
@@ -1694,6 +1695,71 @@
           "docker/docker-compose.test.yml",
           "docker/docker-compose.yml"
         ]
+      }
+    },
+    {
+      "concept": "logging.file_backup_count",
+      "env": "LOGGING__FILE_BACKUP_COUNT",
+      "classification": "operational",
+      "type": "integer",
+      "unit": "files",
+      "default": 5,
+      "default_kind": "literal",
+      "default_expression": "",
+      "constraints": {
+        "ge": 1,
+        "le": 50
+      },
+      "valid_range": "1..50",
+      "visibility": "operator",
+      "owner": "mkobi.config.LoggingSettings",
+      "source": "src/mkobi/config.py#LoggingSettings.file_backup_count",
+      "restart": "process",
+      "sources": [
+        "environment",
+        ".env",
+        "constructor",
+        "code_default"
+      ],
+      "dependencies": [],
+      "consumers": [
+        "core/logging_config.py"
+      ],
+      "compose": {
+        "services": [],
+        "files": []
+      }
+    },
+    {
+      "concept": "logging.file_max_bytes",
+      "env": "LOGGING__FILE_MAX_BYTES",
+      "classification": "operational",
+      "type": "integer",
+      "unit": "bytes",
+      "default": 10485760,
+      "default_kind": "literal",
+      "default_expression": "",
+      "constraints": {
+        "ge": 1048576
+      },
+      "valid_range": ">= 1048576",
+      "visibility": "operator",
+      "owner": "mkobi.config.LoggingSettings",
+      "source": "src/mkobi/config.py#LoggingSettings.file_max_bytes",
+      "restart": "process",
+      "sources": [
+        "environment",
+        ".env",
+        "constructor",
+        "code_default"
+      ],
+      "dependencies": [],
+      "consumers": [
+        "core/logging_config.py"
+      ],
+      "compose": {
+        "services": [],
+        "files": []
       }
     },
     {
@@ -3268,6 +3334,51 @@
       }
     },
     {
+      "concept": "upload.data_volume_budget_bytes",
+      "env": "UPLOAD__DATA_VOLUME_BUDGET_BYTES",
+      "classification": "operational",
+      "type": "integer",
+      "unit": "bytes",
+      "default": 53687091200,
+      "default_kind": "literal",
+      "default_expression": "",
+      "constraints": {
+        "ge": 0
+      },
+      "valid_range": ">= 0 in a non-guarded tier; > 0 in the guarded tiers (production and staging) and, when positive, >= Settings.per_batch_ceiling_bytes (536870912 + 3 x 134217728 = 939524096 bytes at the defaults); 0 disables the budget",
+      "visibility": "operator",
+      "owner": "mkobi.config.UploadSettings",
+      "source": "src/mkobi/config.py#UploadSettings.data_volume_budget_bytes",
+      "restart": "service",
+      "sources": [
+        "environment",
+        ".env",
+        "constructor",
+        "code_default"
+      ],
+      "dependencies": [
+        "upload.temp_dir",
+        "Settings.per_batch_ceiling_bytes"
+      ],
+      "consumers": [
+        "utils/staging_capacity.py",
+        "services/file_cleanup.py",
+        "services/ingestion_batch_reconciliation.py",
+        "api/routes/upload.py",
+        "services/ingestion_batch_service.py",
+        "workers/ingestion_batch_worker.py"
+      ],
+      "compose": {
+        "services": [
+          "app",
+          "rq-worker"
+        ],
+        "files": [
+          "docker/docker-compose.yml"
+        ]
+      }
+    },
+    {
       "concept": "upload.data_volume_reserve_bytes",
       "env": "UPLOAD__DATA_VOLUME_RESERVE_BYTES",
       "classification": "operational",
@@ -3606,12 +3717,36 @@
       "source_property": "allowed_file_types"
     },
     {
+      "concept": "Settings.budget_enabled",
+      "formula": "upload.data_volume_budget_bytes > 0",
+      "unit": "boolean",
+      "classification": "derived",
+      "visibility": "operator",
+      "source_property": "budget_enabled"
+    },
+    {
+      "concept": "Settings.logging.file_retention_bytes",
+      "formula": "logging.file_max_bytes * (logging.file_backup_count + 1)",
+      "unit": "bytes",
+      "classification": "derived",
+      "visibility": "operator",
+      "source_property": "file_retention_bytes"
+    },
+    {
       "concept": "Settings.max_file_size",
       "formula": "upload.max_file_size_mb * 1024 * 1024",
       "unit": "bytes",
       "classification": "derived",
       "visibility": "operator",
       "source_property": "max_file_size"
+    },
+    {
+      "concept": "Settings.per_batch_ceiling_bytes",
+      "formula": "managed_batch.max_total_compressed_bytes + managed_batch.max_attempts * managed_batch.max_intermediate_bytes",
+      "unit": "bytes",
+      "classification": "derived",
+      "visibility": "operator",
+      "source_property": "per_batch_ceiling_bytes"
     }
   ],
   "exclusions": [

@@ -306,6 +306,58 @@ class TestInstalledLoggingConfiguration:
         )
 
 
+class TestConfiguredRotation:
+    """D5: the two rotation settings reach the live handler and bound the family."""
+
+    def test_build_logging_config_uses_the_configured_rotation(self) -> None:
+        logging_config = build_logging_config(
+            log_level="INFO",
+            log_file="tmp/logs/access.log",
+            json_logging=False,
+            file_max_bytes=123_456,
+            file_backup_count=2,
+        )
+
+        assert logging_config["handlers"]["file"]["maxBytes"] == 123_456
+        assert logging_config["handlers"]["file"]["backupCount"] == 2
+
+    def test_setup_logging_reaches_the_live_handler_and_rolls(
+        self, tmp_path: Path
+    ) -> None:
+        import logging.handlers
+
+        log_file = tmp_path / "application.log"
+        try:
+            setup_logging(
+                log_level="INFO",
+                log_file=str(log_file),
+                json_logging=False,
+                file_max_bytes=200,
+                file_backup_count=1,
+            )
+            handler = next(
+                candidate
+                for candidate in logging.getLogger("mkobi").handlers
+                if isinstance(candidate, logging.handlers.RotatingFileHandler)
+            )
+            assert handler.maxBytes == 200
+            assert handler.backupCount == 1
+
+            logger = logging.getLogger("mkobi.rotation")
+            for _ in range(60):
+                logger.info("x" * 50)
+            handler.flush()
+        finally:
+            _restore_application_logging()
+
+        family = [path for path in tmp_path.iterdir() if path.is_file()]
+        total = sum(path.stat().st_size for path in family)
+        # One writer, maxBytes * (backupCount + 1) plus at most one in-flight
+        # record that triggered the rollover.
+        assert total <= 200 * 2 + 200
+        assert (tmp_path / "application.log.1").exists()
+
+
 def _first_stream_handler(logger: logging.Logger) -> logging.StreamHandler:
     """Return the first stream handler attached to ``logger``."""
     for handler in logger.handlers:

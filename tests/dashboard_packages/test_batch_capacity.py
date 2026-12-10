@@ -73,7 +73,11 @@ def _patch_free_from_tree(
             candidate.stat().st_size
             for candidate in root.rglob("*")
             if candidate.is_file()
-            and candidate.name != staging_capacity.VOLUME_LOCK_FILE_NAME
+            and candidate.name
+            not in (
+                staging_capacity.VOLUME_LOCK_FILE_NAME,
+                staging_capacity.STAGED_COUNTER_FILE_NAME,
+            )
         )
         return SimpleNamespace(total=total, used=written, free=max(0, total - written))
 
@@ -400,3 +404,243 @@ class TestConcurrentManagedWriters:
 
         for batch_id, _ in (first, second):
             assert _member_partials(root, batch_id) == []
+
+
+def _budget_settings(root: Path, *, budget: int, attempt_cap: int = 128):
+    """A minimal settings shape for the budget-aware block writer."""
+    return SimpleNamespace(
+        upload=SimpleNamespace(
+            data_volume_budget_bytes=budget,
+            data_volume_reserve_bytes=0,
+            temp_dir=str(root),
+            max_file_size_mb=100,
+        ),
+        managed_batch=SimpleNamespace(
+            max_attempts=3,
+            max_intermediate_bytes=attempt_cap,
+            max_members=64,
+        ),
+        logging=SimpleNamespace(log_file=None, file_retention_bytes=0),
+        per_batch_ceiling_bytes=512,
+    )
+
+
+async def _zero_rows() -> int:
+    return 0
+
+
+class TestBudgetRefusal:
+    """ART-354: the aggregate budget refuses with the one retryable problem."""
+
+    async def test_member_above_the_budget_leaves_no_partial_row_or_member(
+        self,
+        api_case,  # noqa: F811 - imported fixture
+        monkeypatch: pytest.MonkeyPatch,  # noqa: F811 - imported fixture
+    ) -> None:
+        client, base, case = api_case
+        _, _, _, config = case
+        config.upload.data_volume_budget_bytes = 1
+        _patch_free_bytes(monkeypatch, 64 * MIB)
+        before = staging_capacity.capacity_observation()
+
+        created = await _create_one(client, base)
+        batch = base + "/ingestion-batches/" + created["id"]
+        member = batch + "/members/" + created["members"][0]["id"]
+
+        refused = await client.put(
+            member,
+            files={"file": ("small.csv", input_bytes([source_row()]), "text/csv")},
+        )
+
+        assert refused.status_code == 503, refused.text
+        assert refused.json()["code"] == ErrorCode.UPLOAD_STORAGE_UNAVAILABLE
+        assert int(refused.headers["retry-after"]) >= 1
+        assert (await client.get(batch)).json()["uploaded_members"] == 0
+        assert _member_partials(config.upload.temp_dir, UUID(created["id"])) == []
+        after = staging_capacity.capacity_observation()
+        assert after.budget_refusal_count == before.budget_refusal_count + 1
+        assert after.refusal_count == before.refusal_count
+
+    async def test_block_refusal_has_already_charged_the_block(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The charge is on disk before the write, so a kill only over-counts."""
+        _patch_free_bytes(monkeypatch, 64 * MIB)
+        config = _budget_settings(tmp_path, budget=10 * MIB)
+
+        class _FailingHandle:
+            def write(self, _block: bytes) -> None:
+                raise OSError(errno.ENOSPC, "No space left on device")
+
+            def flush(self) -> None:  # pragma: no cover - never reached
+                raise AssertionError("flush must not run after a failed write")
+
+        with pytest.raises(AppException) as raised:
+            await service_module._write_admitted_member_block(
+                _FailingHandle(),
+                str(tmp_path),
+                b"x" * 8,
+                0,
+                config=config,
+                count_rows=_zero_rows,
+            )
+
+        assert raised.value.code is ErrorCode.UPLOAD_STORAGE_UNAVAILABLE
+        assert staging_capacity.read_staged_bytes(tmp_path) == 8
+
+
+class TestConcurrentBudgetedWriters:
+    """The invariant holds for two managed writers against one aggregate budget."""
+
+    async def test_concurrent_members_respect_the_aggregate_budget(
+        self,
+        managed_case,  # noqa: F811 - imported fixture
+        monkeypatch: pytest.MonkeyPatch,  # noqa: F811 - imported fixture
+    ) -> None:
+        maker, service, activated, config = managed_case
+        root = Path(config.upload.temp_dir)
+
+        payload = input_bytes([source_row() for _ in range(120)])
+        config.upload.data_volume_reserve_bytes = 0
+        config.upload.data_volume_budget_bytes = len(payload) + 1
+        _patch_free_bytes(monkeypatch, 1024 * MIB)
+        before = staging_capacity.capacity_observation()
+
+        async def _create() -> tuple[UUID, UUID]:
+            async with maker() as db:
+                status = await service.create(
+                    activated.dashboard_id, _one_member_request(), db
+                )
+            return status.id, status.members[0].id
+
+        first, second = await asyncio.gather(_create(), _create())
+
+        async def _upload(batch_id: UUID, member_id: UUID):
+            async def chunks():
+                for offset in range(0, len(payload), 8192):
+                    yield payload[offset : offset + 8192]
+
+            async with maker() as db:
+                return await service.upload_member(
+                    activated.dashboard_id,
+                    batch_id,
+                    member_id,
+                    chunks(),
+                    "text/csv",
+                    db,
+                    declared_size=len(payload),
+                )
+
+        results = await asyncio.gather(
+            _upload(*first), _upload(*second), return_exceptions=True
+        )
+        accepted = [r for r in results if not isinstance(r, BaseException)]
+        refused = [r for r in results if isinstance(r, BaseException)]
+        assert len(accepted) == 1 and len(refused) == 1, results
+        assert isinstance(refused[0], AppException)
+        assert refused[0].code is ErrorCode.UPLOAD_STORAGE_UNAVAILABLE
+
+        counter = staging_capacity.read_staged_bytes(root)
+        # R is zero while both rows are still ADMITTING; L is zero (no file log).
+        assert counter + 0 + 0 <= config.upload.data_volume_budget_bytes
+        after = staging_capacity.capacity_observation()
+        assert after.budget_refusal_count == before.budget_refusal_count + 1
+        for batch_id, _ in (first, second):
+            assert _member_partials(root, batch_id) == []
+
+
+class TestWorkerAttemptCharge:
+    """R2: every preparation attempt is charged its cap before settlement."""
+
+    async def test_a_successful_attempt_charges_one_cap(
+        self, managed_case  # noqa: F811 - imported fixture
+    ) -> None:
+        _, _, _, config = managed_case
+        config.upload.data_volume_budget_bytes = 10 * 1024**3
+        config.managed_batch.max_intermediate_bytes = 1024 * 1024
+        root = Path(config.upload.temp_dir)
+
+        batch = await publication.admit(managed_case, [[source_row()]])
+        before = staging_capacity.read_staged_bytes(root)
+        result = await publication.run(managed_case, batch)
+        after = staging_capacity.read_staged_bytes(root)
+
+        assert result.status == State.COMPLETED
+        assert after - before == 1024 * 1024
+
+    async def test_a_failed_attempt_is_charged_too(
+        self, managed_case, monkeypatch: pytest.MonkeyPatch  # noqa: F811
+    ) -> None:
+        _, _, _, config = managed_case
+        config.upload.data_volume_budget_bytes = 10 * 1024**3
+        config.managed_batch.max_intermediate_bytes = 1024 * 1024
+        root = Path(config.upload.temp_dir)
+        batch = await publication.admit(managed_case, [[source_row()]])
+
+        def _fail(*_args, **_kwargs):
+            raise RuntimeError("synthetic preparation failure")
+
+        monkeypatch.setattr(
+            "mkobi.workers.ingestion_batch_worker.prepare_batch", _fail
+        )
+        before = staging_capacity.read_staged_bytes(root)
+        result = await publication.run(managed_case, batch)
+        after = staging_capacity.read_staged_bytes(root)
+
+        assert result.status == State.FAILED
+        assert after - before == 1024 * 1024
+
+    async def test_three_attempt_charges_accumulate(
+        self, managed_case  # noqa: F811 - imported fixture
+    ) -> None:
+        """Each attempt contributes its own cap; generations accumulate."""
+        from mkobi.workers import ingestion_batch_worker as worker_module
+
+        _, _, _, config = managed_case
+        config.upload.data_volume_budget_bytes = 10 * 1024**3
+        config.managed_batch.max_intermediate_bytes = 1024 * 1024
+        root = Path(config.upload.temp_dir)
+        before = staging_capacity.read_staged_bytes(root)
+
+        for _ in range(3):
+            await worker_module._charge_attempt(config, 1024 * 1024)
+
+        assert (
+            staging_capacity.read_staged_bytes(root) - before == 3 * 1024 * 1024
+        )
+
+    async def test_an_uncharged_attempt_converges_at_the_next_walk(
+        self, managed_case, monkeypatch: pytest.MonkeyPatch  # noqa: F811
+    ) -> None:
+        """A killed attempt is bounded by C_attempt and closed by the walk."""
+        from mkobi.workers import ingestion_batch_worker as worker_module
+
+        _, _, _, config = managed_case
+        config.upload.data_volume_budget_bytes = 10 * 1024**3
+        config.managed_batch.max_intermediate_bytes = 1024 * 1024
+        root = Path(config.upload.temp_dir)
+
+        async def _skip(_config, _amount):
+            return None
+
+        monkeypatch.setattr(worker_module, "_charge_attempt", _skip)
+        batch = await publication.admit(managed_case, [[source_row()]])
+        result = await publication.run(managed_case, batch)
+        assert result.status == State.COMPLETED
+
+        usage = staging_capacity.staged_usage(
+            root, entry_budget=100_000, seconds_budget=10
+        )
+        assert usage is not None
+        transient = config.managed_batch.max_attempts * (
+            config.managed_batch.max_intermediate_bytes
+        )
+        assert (
+            usage.artefact_bytes
+            <= config.upload.data_volume_budget_bytes + transient
+        )
+
+        published = staging_capacity.ensure_staged_baseline(
+            root, config, entry_budget=100_000, seconds_budget=10
+        )
+        assert published == usage.artefact_bytes

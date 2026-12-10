@@ -407,10 +407,14 @@ Stating these is part of the contract; they are the accepted limits, not oversig
 
 ## Configuration
 
-`cleanup_stale_temp_files(max_age_hours=None)` reads the configured threshold when
-called with no argument. `0` deletes every file regardless of age; a negative value is
-refused, logged, and returns an all-zero `CleanupResult` without deleting anything. A
-missing upload directory is likewise an all-zero result, not an error.
+`cleanup_stale_temp_files(max_age_hours=None, *, budget_bytes=0, staged=None, root=None)`
+reads the configured threshold when called with no argument. `0` deletes every file
+regardless of age; a negative value is refused, logged, and returns an all-zero
+`CleanupResult` without deleting anything. A missing upload directory is likewise an
+all-zero result, not an error. The keyword-only `budget_bytes` and `staged` select the
+oldest-first pressure sweep described below; `root` pins the bases to an explicit
+staging root for the admission-path reclamation. `max_age_hours` stays positional so the
+existing call sites are unchanged.
 
 ```python
 result = cleanup_stale_temp_files()
@@ -418,73 +422,140 @@ if result.deleted > 0:
     logger.info("Cleaned up %d stale temp files", result.deleted)
 ```
 
-The function returns a `CleanupResult`; it does not return a bare count.
+The function returns a `CleanupResult` (files deleted, already gone, failed, and the
+bytes it actually unlinked); it does not return a bare count. Every sanctioned deleter
+reports the bytes it removed so the shared counter can be decremented by exactly that
+total.
 
 The `app_data` volume persists across container restarts, so stale files accumulate
 until one of these mechanisms reaches them.
 
-### Retention is age-bounded; admission is reserve-bounded
+## The Aggregate Budget (DP-10-7-v2)
 
-Reclamation is bounded **by age only** — `STALE_FILE_THRESHOLD_HOURS` decides when a
-file is removed, and nothing in the application caps how much the directory may retain
-in total. There is **no chosen cumulative ceiling** on the artefact area, and none is
-documented here because none exists.
+The 50 GiB `app_data` figure is now **enforced**, not declared. One aggregate budget
+bounds the retained bytes the application itself writes to the shared staging volume:
 
-Bounding that total was **deferred, not dropped**: it is owned by **plan 10** under
-**C06-04** (volume layout, disk budget, backup story and alerting), whose budget is the
-hard input a cumulative ceiling would need. A number written before that budget exists
-would be a guess presented as a bound. The two halves have separate owners: the admission
-refusal below is **plan 06**'s (`ART-204`), while the cumulative ceiling and the volume
-sizing remain **plan 10**'s (`C06-04`).
+```
+counter + R * C_attempt + L + required <= B
+```
 
-Admission, by contrast, **is** bounded today — see the next section. It is worth
-stating the two apart so neither is read as the other: *what may be added* holds a
-free-space reserve and refuses below it; *what is already retained* is reclaimed on a
-clock, with no separate size cap.
+| Symbol | Meaning | Source |
+| --- | --- | --- |
+| `B` | `upload.data_volume_budget_bytes` (`UPLOAD__DATA_VOLUME_BUDGET_BYTES`), default `53 687 091 200` (50 GiB); `0` disables it and is accepted only outside a guarded tier | setting |
+| `counter` | artefact bytes already written (managed `batches/**` plus the legacy `*.csv*` residence) | shared `<root>/.staged_bytes`, read and written under `volume_lock` |
+| `R` | committed `PREPARING` batch rows | one indexed `count(*)`, awaited inside the volume lock |
+| `C_attempt` | `max_attempts * max_intermediate_bytes` (the reservation for one batch's preparation) | derived |
+| `L` | `logging.file_retention_bytes` only when the file log resolves inside the root, else `0` | derived |
+| `required` | bytes this write needs | call site |
 
-### Upload admission holds a free-space reserve
+The decision is made inside the existing cross-process `volume_lock` at the three
+existing preflight sites: the legacy upload block writer, the managed member block
+writer, and the worker's preparation preflight. The free-space reserve is evaluated in
+the same critical section and is unchanged.
 
-Admission is bounded even though reclamation is not. When `UPLOAD__DATA_VOLUME_RESERVE_BYTES`
-(`upload.data_volume_reserve_bytes`) is positive, every staging writer refuses work the
-volume cannot hold while leaving that reserve free. A guarded tier (production or
-staging) refuses `0` at startup, so enforcement cannot be switched off there; the
-non-guarded tiers, including the hermetic `ENV=test` harness, still accept `0` and
-reproduce the previous per-file-only behaviour. A positive value is the operations
-reserve, and the number itself comes from the deployment budget (plan 10's volume
-budget, `C06-04`) rather than from this document.
+### Charge order and the per-attempt charge
 
-- the legacy upload route checks the declared part length before the staging
-  partial is created, and a part that carries no length is checked against the
-  per-file ceiling instead;
-- a managed member reserves `min(member limit, remaining batch total)` -- or its
-  declared part size when the route could observe one -- before its partial
-  exists, and re-admits every bounded block under the same lock;
-- the cross-process volume lock is taken for the capacity decision and the
-  bounded write only, and a managed member always takes it *inside* its per-batch
-  mutex (strict batch -> volume order), so two concurrent writers on the volume
-  cannot both consume the reserve;
-- a managed worker reserves the bounded intermediate footprint before preparing,
-  so an exhausted volume fails the batch with the same retryable code instead of
-  disturbing the previously published generation;
-- the refusal is the retryable `503` `UPLOAD_STORAGE_UNAVAILABLE` problem with a
-  finite `Retry-After`, and it leaves no retained partial, no accepted row and no
-  accepted member. A retry after space is freed needs no manual repair.
-  Classification is by the storage condition, not by the errno text: a busy volume
-  lock and a filesystem-reported `ENOSPC` map to the same capacity problem, so a
-  temporary storage condition is never reported as a generic `500`.
+- **Block charges precede the write.** A legacy or managed member block charges
+  `len(block)` inside the same lock acquisition that authorises it, *before*
+  `handle.write` / `output.write`. A kill between charge and write leaves only an
+  over-count, which refuses early and is corrected by the next complete walk; a failed
+  write removes its partial and leaves the same over-count.
+- **Each preparation attempt is charged its cap.** A generation directory is not
+  removed when an attempt is superseded, so bytes accumulate across attempts. The
+  worker charges `max_intermediate_bytes` once per attempt, on the success *and* the
+  failure path, after preparation returns or raises and before settlement removes the
+  row from `PREPARING`.
+- **The file-log family is reserved, never measured.** `L` is held for it so a rotation
+  mid-admission cannot change a decision. `staged_bytes` on health is artefact bytes
+  only; an operator adds `budget_reserved_bytes` to read the whole.
 
-The last decision is visible: `/health/detailed` publishes the observed free
-bytes, required bytes, effective reserve and cumulative refusal count under the
-existing `stale_processing_reconciler` component (see [Health API → The capacity
-observation](../05-health/health-api.md#the-capacity-observation)). A refusal
-therefore leaves a readable trace — a rising refusal count beside the byte
-accounting — instead of only a log line.
+### Residual and the published relations
 
-The per-file byte limit, the per-member and per-batch managed limits, the upload
-rate limit and the format checks are unchanged: the reserve is additive to them,
-and with the setting at `0` only those quotas and the raw available space bound
-a write. This bounds *what admission may add*; the directory's cumulative size is
-still unmanaged, which is why plan 10 remains the owner of a retention ceiling.
+On the fully charged normal path `total_retained <= B`. A batch whose attempt charge
+did not land before settlement leaves a transient covered by the reservation and
+bounded as `total_retained <= B + W * C_attempt`, with `W <= 1` in the shipped
+single-worker topology (a deployment with `n` workers has `W <= n`); the next complete
+walk closes it. The free-space reserve absorbs the transient in the meantime.
+
+- Concurrent max-size managed batches inside the budget: `floor((B - L) / per_batch_ceiling)`
+  — `57` at the defaults and `7` under the B07 limits.
+- Retained legacy files: `511` at steady state, **minus the watermark**. A pressure pass
+  may free up to 5 GiB of legacy files in one pass (ten percent of 50 GiB), so the
+  runbook must not promise 511 resident files under sustained pressure.
+- Volume sizing is `B + reserve + spool` ≈ `50 GiB + 4 GiB + 202 MiB`. The 50 GiB is the
+  *retained* term; the volume must be sized above the sum.
+
+### The correcting walk
+
+The shared counter is the state; there is no admitting cache. It is measured by a
+bounded `os.scandir` walk that runs **outside** the volume lock: at startup, on every
+reconciler tick, and when the counter is missing or corrupt. Publish rule: if the walk
+completed and the counter under the lock still equals the value read before the walk,
+the measured truth is written exactly (downward allowed, so deletions converge);
+otherwise `max(walked, current)` is written so a concurrent charge is never lowered
+away. An incomplete walk (entry or second budget, `OSError`, lock timeout) changes
+nothing, records a `budget_probe_failure`, and degrades the additive guard to the
+free-space reserve — never a refusal loop and never an aborted startup.
+
+The walk's entry budget is derived from the configured limits (`max_attempts`,
+`max_intermediate_bytes`, members and the legacy file size), not from the 200-entry
+cleanup bound, because a B07 batch can hold ~10^5 parquet parts. It is roughly 1.4 M
+entries at the defaults and 2.8 M under B07, with a 60 s wall-clock ceiling. A limit
+change re-derives it.
+
+### Deletion correction and the pressure sweep
+
+Every sanctioned deleter decrements the counter by the bytes it actually unlinked,
+clamped at zero, under the volume lock: `BatchStaging.cleanup_pass` reports the removed
+bytes and the reconciler applies the decrement on the managed path; the legacy sweep
+reports `reclaimed_bytes` and the tick applies the same decrement. A decrement cannot
+under-count: the counter is an upper bound, and every deleted byte was already charged
+or measured.
+
+When the volume is over budget, the legacy sweep orders eligible files by `st_mtime`
+ascending across both bases and stops at `B * (1 - 0.10)`. It is one bounded pass per
+refusal or tick (the existing `cleanup_entries_per_pass` and `cleanup_pass_seconds`), it
+never enters `batches/`, and it never shortens `STALE_FILE_THRESHOLD_HOURS`. Managed
+namespaces are still reclaimed only through `cleanup_candidates -> claim_cleanup ->
+namespace_lock -> cleanup_pass -> _finish`; the budget adds no deletion authority.
+
+### Refusal path and accepted costs
+
+A shortfall runs one bounded eligible-reclamation pass, re-reads the counter once, and
+still refuses with the same retryable `503` `UPLOAD_STORAGE_UNAVAILABLE` problem and
+finite `Retry-After`. The refusal leaves no partial, no accepted row and no accepted
+member; a retry after space is freed needs no manual repair. A budget refusal advances
+`budget_refusal_count` only, never the free-space `refusal_count`.
+
+Accepted costs: one `count(*)` over the indexed status column per admission decision,
+inside the cross-process lock; one 32-byte atomic counter rewrite per charged block; and,
+only on the refusal path, one bounded walk and one reclamation pass. There is no new
+process, table, lock, sink or sweeper.
+
+### External sinks outside the budget
+
+The budget covers only the application's own writes under `<UPLOAD__TEMP_DIR>`
+(`app_data`). Outside it, each store has its own bound or owner:
+
+| Sink | Bound / owner |
+| --- | --- |
+| Parser spool | 256 MiB tmpfs at `/run/mkobi-upload-spool`, declared capacity 256 MiB; covered by the reserve, not the budget |
+| Worker `/tmp`, `queue-metrics` `/tmp` | 128 MiB / 16 MiB tmpfs; no application artefacts |
+| `processing_logs` (90 days), `ingestion_batches` | `postgres_data`; rows, not files; purge is restart-applied |
+| `redis_data` | broker; RQ TTLs |
+| Container stdout/stderr | Docker daemon; bounded by the compose `logging:` block (10 MiB x 3) |
+| nginx tmpfs (`/tmp`, `/var/cache/nginx`, `/var/run`) | kernel/cgroup; documented as an external bound, **not resized here** (no evidence-based size) |
+| `batch_locks/`, `.staging_volume.lock` | design-bounded lock metadata; never reclaimed by storage pressure |
+
+The per-file byte limit, the per-member and per-batch managed limits, the upload rate
+limit and the format checks are unchanged: the budget and reserve are additive to them.
+`0` on either guard disables only that guard and is accepted only outside a guarded
+tier.
+
+The last decision is visible: `/health/detailed` publishes the artefact counter, the
+configured budget, the reservation, and the two budget counters beside the reserve
+observation under the existing `stale_processing_reconciler` component (see [Health API
+→ The capacity observation](../05-health/health-api.md#the-capacity-observation)).
 
 ## Retired Helpers
 
@@ -496,11 +567,12 @@ the startup log-retention sweep that arrived later as a drive-by paste and was n
 wired.
 
 This page **never named either helper**, so no claim here needed retracting. The live
-retention sweep is `DatabaseStarter.cleanup_old_logs`, called from startup; it is the
-copy with the `<= 0` retention guard and the deliberate engine separation. When
-`finished_at` is null (e.g. a job interrupted mid-run), it falls back to `started_at`
-for the age comparison so a row without a finished timestamp is still receded by the
-`STALE_FILE_THRESHOLD_HOURS` horizon.
+retention sweep is `DatabaseStarter.cleanup_old_logs`: it is **restart-applied** (called
+once from startup, not on the reconciler tick), it keeps the `<= 0` retention guard and
+the dedicated engine, and its `DELETE` is now chunked and capped per run so one long
+statement cannot hold a lock on a large table. When `finished_at` is null (e.g. a job
+interrupted mid-run), it falls back to `started_at` for the age comparison against the
+`LOGS_RETENTION_DAYS` window.
 
 Three further selectors were removed outside this module and are documented above under
 [The `*.csv*` glob is an age sweep, not a selector](#the-csv-glob-is-an-age-sweep-not-a-selector):

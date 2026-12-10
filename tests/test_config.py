@@ -216,6 +216,17 @@ class TestSettingsBase:
                 "PORT",
             ))
         }
+        # The hermetic harness disables the aggregate budget for every suite
+        # (tests/conftest.py sets it to 0). This module constructs guarded-tier
+        # settings that must satisfy the deployed-tier rule, so a test that does
+        # not explicitly pin the budget gets the 50 GiB default; a case that
+        # exercises the disabled/zero path sets it explicitly.
+        os.environ.setdefault(
+            "UPLOAD__DATA_VOLUME_BUDGET_BYTES",
+            str(53_687_091_200),
+        )
+        if os.environ["UPLOAD__DATA_VOLUME_BUDGET_BYTES"] == "0":
+            os.environ["UPLOAD__DATA_VOLUME_BUDGET_BYTES"] = str(53_687_091_200)
         yield
         # Clean up test variables
         for key in list(os.environ.keys()):
@@ -376,6 +387,36 @@ class TestSettingsFromYaml(TestSettingsBase):
 class TestSettingsDockerSecrets(TestSettingsBase):
     """Tests for Docker secrets support."""
 
+    @staticmethod
+    def _collect_config_warnings() -> tuple[list[str], Callable[[], None]]:
+        """Attach a collector to ``mkobi.config`` for a session-safe capture.
+
+        Once any earlier module has imported ``mkobi.app``, its ``dictConfig``
+        installs ``propagate=False`` on the ``mkobi`` parents, so ``caplog``
+        (a root handler) no longer sees these records in a full-suite run.
+        Collecting on the emitting logger keeps the assertions exact.
+        """
+        config_logger = logging.getLogger("mkobi.config")
+        captured: list[str] = []
+
+        class _Collector(logging.Handler):
+            def emit(self, record: logging.LogRecord) -> None:
+                captured.append(record.getMessage())
+
+        collector = _Collector(level=logging.WARNING)
+        original_level = config_logger.level
+        was_disabled = config_logger.disabled
+        config_logger.addHandler(collector)
+        config_logger.setLevel(logging.WARNING)
+        config_logger.disabled = False
+
+        def restore() -> None:
+            config_logger.removeHandler(collector)
+            config_logger.setLevel(original_level)
+            config_logger.disabled = was_disabled
+
+        return captured, restore
+
     def test_derived_secret_field_env_names(self):
         """The *_FILE allow-list is exactly the five secret-bearing fields.
 
@@ -504,7 +545,7 @@ class TestSettingsDockerSecrets(TestSettingsBase):
         assert settings.jwt.secret_key == "secret-from-file-32-characters-long"
 
     def test_configured_secret_file_missing_is_reported(
-        self, tmp_path, monkeypatch, caplog
+        self, tmp_path, monkeypatch
     ):
         """A configured *_FILE naming a missing file warns by variable and condition.
 
@@ -525,14 +566,11 @@ class TestSettingsDockerSecrets(TestSettingsBase):
 
         from mkobi.config import SecretsFileSource
 
-        with caplog.at_level(logging.WARNING, logger="mkobi.config"):
+        messages, restore = self._collect_config_warnings()
+        try:
             assert SecretsFileSource(Settings)() == {}
-
-        messages = [
-            record.getMessage()
-            for record in caplog.records
-            if record.name == "mkobi.config"
-        ]
+        finally:
+            restore()
         assert any(
             "DATABASE__PASSWORD_FILE" in message and "missing" in message.lower()
             for message in messages
@@ -542,7 +580,7 @@ class TestSettingsDockerSecrets(TestSettingsBase):
         assert "not-mounted" not in joined
 
     def test_env_value_wins_over_missing_secret_file(
-        self, tmp_path, monkeypatch, caplog
+        self, tmp_path, monkeypatch
     ):
         """CFG-204: a missing *_FILE must not shadow a higher-priority env value.
 
@@ -558,16 +596,13 @@ class TestSettingsDockerSecrets(TestSettingsBase):
         monkeypatch.setenv("DATABASE__PASSWORD", env_password)
         monkeypatch.setenv("DATABASE__PASSWORD_FILE", str(missing_file))
 
-        with caplog.at_level(logging.WARNING, logger="mkobi.config"):
+        messages, restore = self._collect_config_warnings()
+        try:
             settings = Settings()
-
+        finally:
+            restore()
         assert settings.database.password == env_password
 
-        messages = [
-            record.getMessage()
-            for record in caplog.records
-            if record.name == "mkobi.config"
-        ]
         assert any(
             "DATABASE__PASSWORD_FILE" in message and "missing" in message.lower()
             for message in messages
@@ -578,7 +613,7 @@ class TestSettingsDockerSecrets(TestSettingsBase):
         assert env_password not in joined
 
     def test_configured_secret_file_directory_is_unreadable(
-        self, tmp_path, monkeypatch, caplog
+        self, tmp_path, monkeypatch
     ):
         """A configured *_FILE that is a directory is treated as unreadable.
 
@@ -599,14 +634,11 @@ class TestSettingsDockerSecrets(TestSettingsBase):
 
         from mkobi.config import SecretsFileSource
 
-        with caplog.at_level(logging.WARNING, logger="mkobi.config"):
+        messages, restore = self._collect_config_warnings()
+        try:
             assert SecretsFileSource(Settings)() == {}
-
-        messages = [
-            record.getMessage()
-            for record in caplog.records
-            if record.name == "mkobi.config"
-        ]
+        finally:
+            restore()
         assert any(
             "DATABASE__PASSWORD_FILE" in message and "unreadable" in message.lower()
             for message in messages
@@ -614,7 +646,7 @@ class TestSettingsDockerSecrets(TestSettingsBase):
         assert str(directory) not in "\n".join(messages)
 
     def test_configured_secret_file_read_error_is_unreadable(
-        self, tmp_path, monkeypatch, caplog
+        self, tmp_path, monkeypatch
     ):
         """A read failure warns by variable and condition, never contents or path.
 
@@ -634,14 +666,11 @@ class TestSettingsDockerSecrets(TestSettingsBase):
 
         from mkobi.config import SecretsFileSource
 
-        with caplog.at_level(logging.WARNING, logger="mkobi.config"):
+        messages, restore = self._collect_config_warnings()
+        try:
             assert SecretsFileSource(Settings)() == {}
-
-        messages = [
-            record.getMessage()
-            for record in caplog.records
-            if record.name == "mkobi.config"
-        ]
+        finally:
+            restore()
         assert any(
             "DATABASE__PASSWORD_FILE" in message and "unreadable" in message.lower()
             for message in messages
@@ -5390,7 +5419,7 @@ class TestConfigurationCatalogArtifacts:
         password = config_module.DatabaseSettings.model_fields["password"]
         assert password.json_schema_extra[metadata_key]["classification"] == "secret"
 
-        assert len(config_module.DERIVED_SETTINGS) == 5
+        assert len(config_module.DERIVED_SETTINGS) == 8
         assert all(entry["formula"] for entry in config_module.DERIVED_SETTINGS)
 
     def test_charts_group_is_reserved_and_unused(self) -> None:
@@ -6276,3 +6305,124 @@ class TestQueueMetricsExporterService:
     def test_healthcheck_targets_listener_liveness_only(self) -> None:
         rendered = str(self._service().get("healthcheck", {}))
         assert "/healthz" in rendered
+
+
+class TestUploadBudgetAndRotationSettings(TestSettingsBase):
+    """D1/D5: the combined budget setting, derived ceilings and rotation knobs.
+
+    The budget is one operator setting and two derived values; the per-batch
+    ceiling must read the sibling ``managed_batch`` group, so the derived values
+    are ``Settings`` properties, not ``UploadSettings`` fields. Rotation exposes
+    the two literals that used to be hardcoded in ``build_logging_config`` and
+    derives the family ceiling from them.
+    """
+
+    _GUARDED_ENVIRONMENT = {
+        "DATABASE__PASSWORD": "StrongDbP@ssw0rd123!",
+        "DATABASE__ADMIN_PASSWORD": "StrongAdminP@ss123!",
+        "JWT__SECRET_KEY": "strong-jwt-secret-key-32-characters-long!",
+        "ADMIN_USERNAME": "prodadmin@example.com",
+        "ADMIN_PASSWORD": "StrongP@ss1",
+        "CORS_ORIGINS": '["https://service.example.com"]',
+        "UPLOAD__DATA_VOLUME_RESERVE_BYTES": "4294967296",
+    }
+
+    def test_budget_defaults_and_derived_ceiling(self, monkeypatch):
+        """The 50 GiB default and the additive per-batch ceiling are recorded."""
+        monkeypatch.setenv("ENV", "test")
+        monkeypatch.delenv("UPLOAD__DATA_VOLUME_BUDGET_BYTES", raising=False)
+        for name in (
+            "MANAGED_BATCH__MAX_TOTAL_COMPRESSED_BYTES",
+            "MANAGED_BATCH__MAX_INTERMEDIATE_BYTES",
+            "MANAGED_BATCH__MAX_ATTEMPTS",
+        ):
+            monkeypatch.delenv(name, raising=False)
+
+        settings = Settings(_env_file=None)
+
+        assert settings.upload.data_volume_budget_bytes == 53_687_091_200
+        assert settings.per_batch_ceiling_bytes == 939_524_096
+        assert settings.budget_enabled is True
+        assert settings.logging.file_max_bytes == 10_485_760
+        assert settings.logging.file_backup_count == 5
+        assert settings.logging.file_retention_bytes == 62_914_560
+
+    def test_b07_projection_of_the_ceiling(self, monkeypatch):
+        """The ceiling is derived, so the B07 limits project without a literal."""
+        monkeypatch.setenv("ENV", "test")
+        monkeypatch.setenv("MANAGED_BATCH__MAX_TOTAL_COMPRESSED_BYTES", "402653184")
+        monkeypatch.setenv("MANAGED_BATCH__MAX_INTERMEDIATE_BYTES", "2147483648")
+        monkeypatch.setenv("MANAGED_BATCH__MAX_ATTEMPTS", "3")
+
+        settings = Settings(_env_file=None)
+
+        assert settings.per_batch_ceiling_bytes == 6_845_104_128
+
+    def test_budget_below_one_batch_is_refused_naming_the_inputs(self, monkeypatch):
+        """A budget that cannot fit one batch would deadlock its protection."""
+        from pydantic import ValidationError
+
+        monkeypatch.setenv("ENV", "test")
+        monkeypatch.setenv("UPLOAD__DATA_VOLUME_BUDGET_BYTES", "939524095")
+
+        with pytest.raises(ValidationError) as raised:
+            Settings(_env_file=None)
+
+        message = _validation_msg(raised)
+        assert "UPLOAD__DATA_VOLUME_BUDGET_BYTES" in message
+        assert "939524095" in message
+        assert "536870912" in message
+        assert "134217728" in message
+        assert "3 attempts" in message
+        assert "intermediate generations" in message
+
+    def test_zero_budget_is_accepted_only_outside_a_guarded_tier(self, monkeypatch):
+        """``0`` disables the budget, exactly like the reserve escape."""
+        monkeypatch.setenv("ENV", "test")
+        monkeypatch.setenv("UPLOAD__DATA_VOLUME_BUDGET_BYTES", "0")
+
+        settings = Settings(_env_file=None)
+
+        assert settings.upload.data_volume_budget_bytes == 0
+        assert settings.budget_enabled is False
+
+    @pytest.mark.parametrize("tier", ["production", "staging"])
+    def test_zero_budget_is_refused_in_a_guarded_tier(self, monkeypatch, tier):
+        """A deployed tier must not start with the aggregate guard switched off."""
+        from pydantic import ValidationError
+
+        monkeypatch.setenv("ENV", tier)
+        for name, value in self._GUARDED_ENVIRONMENT.items():
+            monkeypatch.setenv(name, value)
+        monkeypatch.setenv("UPLOAD__DATA_VOLUME_BUDGET_BYTES", "0")
+
+        with pytest.raises(ValidationError) as raised:
+            Settings(_env_file=None)
+
+        message = _validation_msg(raised)
+        assert "UPLOAD__DATA_VOLUME_BUDGET_BYTES" in message
+        assert "greater than 0" in message
+        assert tier in message
+
+    def test_derived_properties_are_registered_with_settings_sources(self):
+        """Every new derived value names a real ``Settings`` property."""
+        concepts = {entry["concept"]: entry for entry in config_module.DERIVED_SETTINGS}
+
+        for concept in (
+            "Settings.per_batch_ceiling_bytes",
+            "Settings.budget_enabled",
+            "Settings.logging.file_retention_bytes",
+        ):
+            assert concept in concepts
+            assert isinstance(
+                getattr(Settings, concepts[concept]["source_property"]), property
+            )
+
+    @pytest.mark.parametrize("service_name", ["app", "rq-worker"])
+    def test_budget_key_reaches_both_deciders_with_one_default(self, service_name):
+        """R14: both the API and the worker compare against one budget default."""
+        environment = _service("base", service_name).get("environment") or {}
+
+        assert environment["UPLOAD__DATA_VOLUME_BUDGET_BYTES"] == (
+            "${UPLOAD__DATA_VOLUME_BUDGET_BYTES:-53687091200}"
+        )

@@ -126,6 +126,8 @@ from this document.
 | `jwt.algorithm` | `JWT__ALGORITHM` | operational | string | algorithm | `HS256` | — | operator | service | app, migrate, queue-metrics, rq-worker, test-app, test-migr… |
 | `jwt.refresh_token_expire_minutes` | `JWT__REFRESH_TOKEN_EXPIRE_MINUTES` | operational | integer | minutes | `10080` | — | operator | process | — |
 | `jwt.secret_key` | `JWT__SECRET_KEY` | secret | string (optional) | secret | [redacted] | — | secret | service | app, migrate, queue-metrics, rq-worker, test-app, test-migr… |
+| `logging.file_backup_count` | `LOGGING__FILE_BACKUP_COUNT` | operational | integer | files | `5` | 1..50 | operator | process | — |
+| `logging.file_max_bytes` | `LOGGING__FILE_MAX_BYTES` | operational | integer | bytes | `10485760` | >= 1048576 | operator | process | — |
 | `logging.json_logging` | `LOGGING__JSON_LOGGING` | operational | boolean | boolean | `true` | — | operator | service | app, migrate, queue-metrics, rq-worker |
 | `logging.level` | `LOGGING__LEVEL` | operational | string | level | `INFO` | — | operator | service | app, migrate, queue-metrics, rq-worker, test-app |
 | `logging.log_file` | `LOGGING__LOG_FILE` | operational | string (optional) | path | `null` | — | operator | service | app |
@@ -168,6 +170,7 @@ from this document.
 | `stale_processing_timeout_minutes` | `STALE_PROCESSING_TIMEOUT_MINUTES` | operational | integer | minutes | `30` | — | operator | process | — |
 | `temp_password_ttl_seconds` | `TEMP_PASSWORD_TTL_SECONDS` | operational | integer | seconds | `86400` | 60..unbounded; the lower bound is enforced by validate_temp_password_ttl | operator | process | — |
 | `upload.allowed_extensions` | `UPLOAD__ALLOWED_EXTENSIONS` | operational | array<enum> | extension | `["csv.gz", "csv"]` | — | public | service | app |
+| `upload.data_volume_budget_bytes` | `UPLOAD__DATA_VOLUME_BUDGET_BYTES` | operational | integer | bytes | `53687091200` | >= 0 in a non-guarded tier; > 0 in the guarded tiers (production and staging) and, when positive, >= Settings.per_batch_ceiling_b… | operator | service | app, rq-worker |
 | `upload.data_volume_reserve_bytes` | `UPLOAD__DATA_VOLUME_RESERVE_BYTES` | operational | integer | bytes | `4294967296` | > 0 in the guarded tiers (production and staging); >= 0 otherwise -- plan 06 requires a positive lower reserve in a deployed tier… | operator | service | app |
 | `upload.lazy_threshold_mb` | `UPLOAD__LAZY_THRESHOLD_MB` | operational | number | MiB | `10.0` | — | operator | service | rq-worker |
 | `upload.legacy_delivery_cohort_started_at` | `UPLOAD__LEGACY_DELIVERY_COHORT_STARTED_AT` | operational | datetime (optional) | timestamp | `null` | ISO-8601 timestamp with an explicit timezone offset (for example 2026-12-01T00:00:00Z); unset or empty disables automatic settlem… | operator | service | app |
@@ -225,6 +228,8 @@ relation so a reader does not have to find it.
 | `jwt.algorithm` | — | `core/security.py` |
 | `jwt.refresh_token_expire_minutes` | — | `core/security.py` |
 | `jwt.secret_key` | — | `core/security.py` |
+| `logging.file_backup_count` | — | `core/logging_config.py` |
+| `logging.file_max_bytes` | — | `core/logging_config.py` |
 | `logging.json_logging` | — | `core/logging_config.py` |
 | `logging.level` | — | `core/logging_config.py` |
 | `logging.log_file` | — | `core/logging_config.py` |
@@ -267,6 +272,7 @@ relation so a reader does not have to find it.
 | `stale_processing_timeout_minutes` | — | `app.py`, `workers/data_worker.py` |
 | `temp_password_ttl_seconds` | — | `api/deps.py` |
 | `upload.allowed_extensions` | `Settings.allowed_file_types` | `services/file_processing.py`, `utils/file_utils.py` |
+| `upload.data_volume_budget_bytes` | `upload.temp_dir`, `Settings.per_batch_ceiling_bytes` | `utils/staging_capacity.py`, `services/file_cleanup.py`, `services/ingestion_batch_reconciliation.py`, `api/routes/uplo… |
 | `upload.data_volume_reserve_bytes` | `upload.temp_dir` | `utils/staging_capacity.py`, `api/routes/upload.py`, `services/ingestion_batch_service.py` |
 | `upload.lazy_threshold_mb` | — | `data/loaders/loader.py` |
 | `upload.legacy_delivery_cohort_started_at` | — | `workers/data_worker.py` |
@@ -291,7 +297,10 @@ the inputs, not the result. A secret-bearing derivation carries its formula only
 | `Settings.TEST_ADMIN_DATABASE_URL` | `postgresql+asyncpg://database.admin_user:database.admin_password@database.host:database.port/postgres` | dsn | secret | secret |
 | `Settings.TEST_DATABASE_URL` | `postgresql+asyncpg://database.user:database.password@database.host:database.port/database.test_dbname` | dsn | secret | secret |
 | `Settings.allowed_file_types` | `[extension.value for extension in upload.allowed_extensions]` | extension | derived | public |
+| `Settings.budget_enabled` | `upload.data_volume_budget_bytes > 0` | boolean | derived | operator |
+| `Settings.logging.file_retention_bytes` | `logging.file_max_bytes * (logging.file_backup_count + 1)` | bytes | derived | operator |
 | `Settings.max_file_size` | `upload.max_file_size_mb * 1024 * 1024` | bytes | derived | operator |
+| `Settings.per_batch_ceiling_bytes` | `managed_batch.max_total_compressed_bytes + managed_batch.max_attempts * managed_batch.max_intermediate_bytes` | bytes | derived | operator |
 <!-- END GENERATED: configuration-derived -->
 
 ## Excluded Concepts

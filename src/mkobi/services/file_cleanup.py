@@ -6,11 +6,20 @@ directory.
 
 from dataclasses import dataclass
 from pathlib import Path
+from uuid import UUID
 
 from mkobi.config import get_config
 from mkobi.core.logging_config import get_logger
 
 logger = get_logger(__name__)
+
+# Hysteresis for a pressure sweep: once usage is over the budget, reclaim only
+# until ``usage <= budget * (1 - EVICTION_LOW_WATERMARK_FRACTION)``. Ten percent
+# stops consecutive ticks from thrashing at the boundary. At the 50 GiB default a
+# single pressure tick may therefore free up to 5 GiB of already-eligible legacy
+# files, so the retained-legacy relation is "511 at steady state, minus the
+# watermark", never a promise of 511 resident files under sustained pressure.
+EVICTION_LOW_WATERMARK_FRACTION: float = 0.10
 
 
 @dataclass(frozen=True)
@@ -33,6 +42,10 @@ class CleanupResult:
         failed: Candidates whose removal raised an ``OSError`` other than
             ``FileNotFoundError``. A non-zero value is a real removal failure
             and is logged at ERROR with a traceback.
+        reclaimed_bytes: Bytes this sweep actually unlinked, summed only over
+            the files whose ``unlink`` succeeded. The caller decrements the
+            shared artefact counter by exactly this total, so a deletion can
+            never leave a permanently high counter.
 
     The total across concurrent sweepers is a contract:
     ``sum(deleted) == number of files physically removed`` and
@@ -42,9 +55,24 @@ class CleanupResult:
     deleted: int = 0
     already_gone: int = 0
     failed: int = 0
+    reclaimed_bytes: int = 0
 
 
-def cleanup_stale_temp_files(max_age_hours: int | None = None) -> CleanupResult:
+def _validated_residence(name: str) -> bool:
+    """Whether a directory under ``users/`` is a UUID residence this sweep owns."""
+    try:
+        return str(UUID(name)) == name
+    except ValueError:
+        return False
+
+
+def cleanup_stale_temp_files(
+    max_age_hours: int | None = None,
+    *,
+    budget_bytes: int = 0,
+    staged: int | None = None,
+    root: str | Path | None = None,
+) -> CleanupResult:
     """Delete stale temporary files older than the specified threshold.
 
     This runs on the lease-guarded periodic reconciler loop (see
@@ -76,14 +104,24 @@ def cleanup_stale_temp_files(max_age_hours: int | None = None) -> CleanupResult:
             If None, uses the configured threshold (default 24 hours).
             If 0, deletes all files regardless of age (immediate cleanup).
             Negative values are invalid and return an all-zero result.
+        budget_bytes: The aggregate artefact budget. With a positive value and a
+            ``staged`` figure at or above it, the sweep switches to oldest-first
+            order across both bases and stops at the low watermark. ``0`` keeps
+            the age sweep's original unordered behaviour.
+        staged: The shared counter's value at the start of a pressure sweep.
+            ``None`` (with a positive budget) is treated as already at the
+            budget.
+        root: Optional explicit staging root. The admission-path reclamation
+            passes the root it is guarding; the periodic tick omits it and the
+            configured root is used. The sweep never creates it.
 
     Returns:
-        CleanupResult: Counts of files deleted, already gone (lost a race), and
-            failed (a real removal error).
+        CleanupResult: Counts of files deleted, already gone (lost a race),
+            failed (a real removal error) and the bytes actually unlinked.
     """
     from time import time
 
-    from mkobi.utils.file_utils import USERS_SEGMENT, resolve_user_temp_dir
+    from mkobi.utils.file_utils import USERS_SEGMENT
 
     config = get_config()
     threshold_hours = (
@@ -101,57 +139,125 @@ def cleanup_stale_temp_files(max_age_hours: int | None = None) -> CleanupResult:
     cutoff_seconds = 0 if threshold_hours == 0 else threshold_hours * 3600
     current_time = time()
 
-    deleted_count = 0
-    already_gone_count = 0
-    failed_count = 0
+    staging_root = Path(root) if root is not None else Path(config.upload.temp_dir)
+    legacy_dir = Path(config.upload_temp_dir) if root is None else staging_root
+    users_root = staging_root / USERS_SEGMENT
 
-    def _accumulate(result: CleanupResult) -> None:
-        nonlocal deleted_count, already_gone_count, failed_count
-        deleted_count += result.deleted
-        already_gone_count += result.already_gone
-        failed_count += result.failed
-
-    # Flat compatibility sweep. The configured staging root may not exist on a
-    # fresh deployment, and the ``*.csv*`` glob is a single level: it cannot
-    # descend into the owned ``users`` segment that lives inside this root.
-    legacy_dir = Path(config.upload_temp_dir)
+    # Enumerate the two owned bases exactly as the age sweep always has: the flat
+    # compatibility base and every UUID-named residence under ``users``. The
+    # ``*.csv*`` glob is a single level, so the flat base never descends into the
+    # owned ``users`` segment.
+    bases: list[Path] = []
     if legacy_dir.exists():
-        _accumulate(_sweep_directory(legacy_dir, cutoff_seconds, current_time))
+        bases.append(legacy_dir)
     else:
         logger.info("Upload temp directory does not exist: %s", legacy_dir)
-
-    # Per-user residence sweep. The writers create ``users/<uuid>`` under the
-    # configured staging root; the sweep enumerates that segment through the
-    # non-creating resolver so it never creates the segment itself. Each user
-    # directory is swept independently with the same rule, and the user
-    # directories themselves are never removed -- only their stale files are.
-    users_root = Path(config.upload.temp_dir) / USERS_SEGMENT
     if users_root.exists():
         for candidate in users_root.iterdir():
-            if not candidate.is_dir():
-                continue
-            try:
-                user_dir = resolve_user_temp_dir(candidate.name)
-            except ValueError:
+            if not candidate.is_dir() or not _validated_residence(candidate.name):
                 # A directory not named by a UUID is not a residence this sweep
                 # owns; leave it alone rather than guess at its contents.
                 logger.debug(
                     "Skipping non-residence directory under users: %s", candidate
                 )
                 continue
-            _accumulate(_sweep_directory(user_dir, cutoff_seconds, current_time))
+            bases.append(candidate)
     else:
         logger.info("Per-user upload base directory does not exist: %s", users_root)
 
-    if deleted_count > 0:
-        logger.info("Cleaned up %d stale temp files", deleted_count)
-    if failed_count > 0:
-        logger.error("Stale temp file sweep finished with %d failure(s)", failed_count)
+    if budget_bytes > 0 and (staged is None or staged >= budget_bytes):
+        result = _budget_ordered_sweep(
+            bases,
+            cutoff_seconds,
+            current_time,
+            budget_bytes=budget_bytes,
+            staged=budget_bytes if staged is None else staged,
+        )
+    else:
+        deleted_count = 0
+        already_gone_count = 0
+        failed_count = 0
+        reclaimed_bytes = 0
+        for base in bases:
+            partial = _sweep_directory(base, cutoff_seconds, current_time)
+            deleted_count += partial.deleted
+            already_gone_count += partial.already_gone
+            failed_count += partial.failed
+            reclaimed_bytes += partial.reclaimed_bytes
+        result = CleanupResult(
+            deleted=deleted_count,
+            already_gone=already_gone_count,
+            failed=failed_count,
+            reclaimed_bytes=reclaimed_bytes,
+        )
+
+    if result.deleted > 0:
+        logger.info("Cleaned up %d stale temp files", result.deleted)
+    if result.failed > 0:
+        logger.error(
+            "Stale temp file sweep finished with %d failure(s)", result.failed
+        )
+    return result
+
+
+def _budget_ordered_sweep(
+    bases: list[Path],
+    cutoff_seconds: float,
+    current_time: float,
+    *,
+    budget_bytes: int,
+    staged: int,
+) -> CleanupResult:
+    """Reclaim already-eligible legacy files oldest-first until the watermark.
+
+    Only files past the age threshold are candidates; the threshold is never
+    shortened. The pass stops at ``budget * (1 - EVICTION_LOW_WATERMARK_FRACTION)``
+    so consecutive ticks do not thrash. ``batches/`` is never a base, so no
+    managed namespace, lock file or counter is reachable from here.
+    """
+    low_watermark = budget_bytes * (1.0 - EVICTION_LOW_WATERMARK_FRACTION)
+    candidates: list[tuple[float, int, Path]] = []
+    already_gone = 0
+    for base in bases:
+        for file_path in base.glob("*.csv*"):
+            if not file_path.is_file():
+                continue
+            try:
+                info = file_path.stat()
+            except FileNotFoundError:
+                already_gone += 1
+                continue
+            if current_time - info.st_mtime > cutoff_seconds:
+                candidates.append((info.st_mtime, info.st_size, file_path))
+
+    candidates.sort(key=lambda candidate: candidate[0])
+    deleted = 0
+    failed = 0
+    reclaimed = 0
+    remaining = staged
+    for _mtime, size, file_path in candidates:
+        if remaining <= low_watermark:
+            break
+        try:
+            file_path.unlink()
+        except FileNotFoundError:
+            already_gone += 1
+            continue
+        except OSError as error:
+            failed += 1
+            logger.error(
+                "Error removing stale temp file %s: %s", file_path, error, exc_info=True
+            )
+            continue
+        deleted += 1
+        reclaimed += size
+        remaining -= size
 
     return CleanupResult(
-        deleted=deleted_count,
-        already_gone=already_gone_count,
-        failed=failed_count,
+        deleted=deleted,
+        already_gone=already_gone,
+        failed=failed,
+        reclaimed_bytes=reclaimed,
     )
 
 
@@ -175,6 +281,7 @@ def _sweep_directory(
     deleted = 0
     already_gone = 0
     failed = 0
+    reclaimed_bytes = 0
 
     for file_path in directory.glob("*.csv*"):
         if not file_path.is_file():
@@ -184,7 +291,8 @@ def _sweep_directory(
             logger.debug("Skipping non-file sweep candidate: %s", file_path)
             continue
         try:
-            file_age_seconds = current_time - file_path.stat().st_mtime
+            info = file_path.stat()
+            file_age_seconds = current_time - info.st_mtime
             if file_age_seconds > cutoff_seconds:
                 file_path.unlink()
                 logger.info(
@@ -193,6 +301,7 @@ def _sweep_directory(
                     file_age_seconds / 3600,
                 )
                 deleted += 1
+                reclaimed_bytes += info.st_size
         except FileNotFoundError:
             # The file vanished between the glob and here: another reclaimer won
             # the race. This is the ordinary concurrent-sweep outcome, not an
@@ -211,4 +320,9 @@ def _sweep_directory(
                 "Error removing stale temp file %s: %s", file_path, e, exc_info=True
             )
 
-    return CleanupResult(deleted=deleted, already_gone=already_gone, failed=failed)
+    return CleanupResult(
+        deleted=deleted,
+        already_gone=already_gone,
+        failed=failed,
+        reclaimed_bytes=reclaimed_bytes,
+    )

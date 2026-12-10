@@ -227,6 +227,7 @@ are in the [Configuration Reference](../99-reference/configuration-reference.md)
 | `REDIS__HOST` | `redis.host` | `localhost` | host | service | app, queue-metrics, rq-worker, test-app, test-migrate |
 | `REDIS__PORT` | `redis.port` | `6379` | port | service | app, queue-metrics, rq-worker, test-app, test-migrate |
 | `UPLOAD__ALLOWED_EXTENSIONS` | `upload.allowed_extensions` | `["csv.gz", "csv"]` | extension | service | app |
+| `UPLOAD__DATA_VOLUME_BUDGET_BYTES` | `upload.data_volume_budget_bytes` | `53687091200` | bytes | service | app, rq-worker |
 | `UPLOAD__DATA_VOLUME_RESERVE_BYTES` | `upload.data_volume_reserve_bytes` | `4294967296` | bytes | service | app |
 | `UPLOAD__LAZY_THRESHOLD_MB` | `upload.lazy_threshold_mb` | `10.0` | MiB | service | rq-worker |
 | `UPLOAD__LEGACY_DELIVERY_COHORT_STARTED_AT` | `upload.legacy_delivery_cohort_started_at` | `null` | timestamp | service | app |

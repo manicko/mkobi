@@ -45,6 +45,14 @@ from mkobi.utils.validators import canonical_email
 
 logger = logging.getLogger(__name__)
 
+# The 90-day processing-log purge runs once from startup, not on the reconciler
+# tick (D6). It is chunked so one long DELETE cannot hold a lock on a large
+# table, and capped per run so a first start against a very large backlog stays
+# bounded; the remainder is removed by a later restart. Both are internal,
+# documented bounds, not operator controls, and neither adds a new setting.
+PROCESSING_LOG_PURGE_CHUNK_SIZE: int = 1_000
+PROCESSING_LOG_PURGE_MAX_ROWS_PER_RUN: int = 10_000
+
 # Timeout constants for DB operations
 DB_CONNECT_TIMEOUT = 10.0
 DB_HEALTH_CHECK_TIMEOUT = 5.0
@@ -846,30 +854,49 @@ class DatabaseStarter:
         row whose ``finished_at`` was never set is aged out by its
         ``started_at`` instead; a row with both timestamps NULL has no age
         anchor and is deliberately left untouched.
+
+        The ``DELETE`` is chunked and capped per run: ``processing_logs`` lives
+        on ``postgres_data``, outside the file budget, and this remains a
+        restart-applied purge (D6), never a new tick schedule. The loop stops
+        when a chunk returns fewer rows than requested or the per-run cap is
+        reached; a remaining backlog is removed by a later restart.
         """
         if self._config.logs_retention_days <= 0:
             return
 
         cutoff_date = datetime.now() - timedelta(days=self._config.logs_retention_days)
+        deleted_total = 0
 
         async with cast(AsyncEngine, self._main_engine).connect() as conn:
-            result = await conn.execute(
-                text(
-                    "DELETE FROM processing_logs "
-                    "WHERE status IN (:completed_status, :failed_status) "
-                    "AND (finished_at < :cutoff "
-                    "     OR (finished_at IS NULL AND started_at < :cutoff))"
-                ),
-                {
-                    "cutoff": cutoff_date,
-                    "completed_status": ProcessingStatus.COMPLETED.value,
-                    "failed_status": ProcessingStatus.FAILED.value,
-                },
-            )
-            await conn.commit()
+            while deleted_total < PROCESSING_LOG_PURGE_MAX_ROWS_PER_RUN:
+                remaining_allowance = (
+                    PROCESSING_LOG_PURGE_MAX_ROWS_PER_RUN - deleted_total
+                )
+                chunk = min(PROCESSING_LOG_PURGE_CHUNK_SIZE, remaining_allowance)
+                result = await conn.execute(
+                    text(
+                        "DELETE FROM processing_logs WHERE id IN ("
+                        "SELECT id FROM processing_logs "
+                        "WHERE status IN (:completed_status, :failed_status) "
+                        "AND (finished_at < :cutoff "
+                        "     OR (finished_at IS NULL AND started_at < :cutoff)) "
+                        "LIMIT :chunk)"
+                    ),
+                    {
+                        "cutoff": cutoff_date,
+                        "completed_status": ProcessingStatus.COMPLETED.value,
+                        "failed_status": ProcessingStatus.FAILED.value,
+                        "chunk": chunk,
+                    },
+                )
+                await conn.commit()
+                removed = int(result.rowcount or 0)
+                deleted_total += removed
+                if removed < chunk:
+                    break
 
-            if result.rowcount > 0:
-                logger.info("Cleaned up %d old processing logs", result.rowcount)
+        if deleted_total > 0:
+            logger.info("Cleaned up %d old processing logs", deleted_total)
 
     async def shutdown(self) -> None:
         """Dispose database engines on application shutdown."""

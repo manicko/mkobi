@@ -136,38 +136,85 @@ def _preflight_required_bytes(file: UploadFile, max_file_size: int) -> int:
     return max_file_size
 
 
+def _configured_budget_bytes(config) -> int:
+    """Return the aggregate budget, tolerating a minimal test double."""
+    if config is None:
+        return 0
+    return int(getattr(config.upload, "data_volume_budget_bytes", 0) or 0)
+
+
+async def _budget_arguments(staging_root: Path, config, count_rows):
+    """Return the budget keyword arguments for one admission decision."""
+    budget_bytes = _configured_budget_bytes(config)
+    if budget_bytes <= 0 or config is None:
+        return {
+            "budget_bytes": 0,
+            "reservation_bytes": 0,
+            "log_bytes": 0,
+            "reclaim": None,
+        }
+    rows = await count_rows() if count_rows is not None else 0
+    return {
+        "budget_bytes": budget_bytes,
+        "reservation_bytes": staging_capacity.preparing_reservation(rows, config),
+        "log_bytes": staging_capacity.reserved_log_bytes(config, str(staging_root)),
+        "reclaim": lambda: staging_capacity.reclaim_eligible_bytes(
+            str(staging_root), config
+        ),
+    }
+
+
 async def _preflight_staging_capacity(
-    staging_root: Path, required_bytes: int, reserve_bytes: int
+    staging_root: Path,
+    required_bytes: int,
+    reserve_bytes: int,
+    *,
+    config=None,
+    count_rows=None,
 ) -> None:
     """Refuse an upload the staging volume cannot hold before a partial exists.
 
     Runs before the staging partial is opened, so a refusal leaves nothing to
     clean up. The check is deliberately not lock-protected: it is an early,
     best-effort answer, while every write below is re-admitted under the volume
-    lock, which is what actually protects the reserve.
+    lock, which is what actually protects the reserve and the budget. It may
+    refuse early but never admits.
 
     Args:
         staging_root: The configured staging root the upload will land on.
         required_bytes: Bytes the upload needs above the reserve.
         reserve_bytes: Free bytes that must remain after the upload.
+        config: Optional settings; without them the aggregate budget is disabled.
+        count_rows: Optional async ``PREPARING`` counter for the reservation.
 
     Raises:
         AppException: ``UPLOAD_STORAGE_UNAVAILABLE`` with ``Retry-After`` when
-            the volume cannot hold ``required_bytes`` above the reserve.
+            the volume or the aggregate budget cannot hold ``required_bytes``.
     """
     await staging_capacity.async_require_capacity(
-        staging_root, required_bytes, reserve_bytes
+        staging_root,
+        required_bytes,
+        reserve_bytes,
+        **(await _budget_arguments(staging_root, config, count_rows)),
     )
 
 
 async def _write_admitted_block(
-    handle: _AsyncWritable, staging_root: Path, block: bytes, reserve_bytes: int
+    handle: _AsyncWritable,
+    staging_root: Path,
+    block: bytes,
+    reserve_bytes: int,
+    *,
+    config=None,
+    count_rows=None,
 ) -> None:
-    """Admit, write and flush one bounded block under the cross-process lock.
+    """Admit, charge, write and flush one bounded block under the volume lock.
 
-    The lock covers only the capacity decision, the write of this block and the
-    flush that pushes userspace buffers to the kernel, so no other volume writer
-    can interleave an admission between this check and this write. It is never
+    The lock covers only the capacity decision, the per-block charge, the write
+    of this block and the flush that pushes userspace buffers to the kernel, so
+    no other volume writer can interleave an admission between this check and
+    this write. The charge happens **before** the write, so a kill between them
+    leaves only an over-count that the next complete walk corrects. It is never
     held across ``UploadFile.read``: a slow client would otherwise block every
     writer on the volume. The flush is what lets the next check observe the bytes
     this block consumed.
@@ -177,17 +224,25 @@ async def _write_admitted_block(
         staging_root: The configured staging root that carries the volume lock.
         block: The bounded byte block admitted by this interval.
         reserve_bytes: Free bytes that must remain after the block.
+        config: Optional settings; without them the aggregate budget is disabled.
+        count_rows: Optional async ``PREPARING`` counter for the reservation.
 
     Raises:
         AppException: ``UPLOAD_STORAGE_UNAVAILABLE`` with ``Retry-After`` when
-            the volume cannot hold the block above the reserve, the volume lock
-            stays busy past the bound, or the write reports a full filesystem.
+            the volume or the budget cannot hold the block, the volume lock stays
+            busy past the bound, or the write reports a full filesystem.
     """
+    budget_bytes = _configured_budget_bytes(config)
     try:
         async with staging_capacity.async_volume_lock(staging_root):
             await staging_capacity.async_require_capacity(
-                staging_root, len(block), reserve_bytes
+                staging_root,
+                len(block),
+                reserve_bytes,
+                **(await _budget_arguments(staging_root, config, count_rows)),
             )
+            if budget_bytes > 0:
+                staging_capacity.charge_staged(str(staging_root), len(block))
             await handle.write(block)
             await handle.flush()
     except staging_capacity.VolumeLockTimeout as busy:
@@ -301,10 +356,14 @@ async def upload_file_endpoint(
         try:
             # Refuse a declared size the volume cannot hold before the partial
             # exists, so a refusal has nothing to clean up.
+            from mkobi.services.ingestion_batch_service import preparing_batch_count
+
             await _preflight_staging_capacity(
                 staging_root,
                 _preflight_required_bytes(file, config.max_file_size),
                 reserve_bytes,
+                config=config,
+                count_rows=lambda: preparing_batch_count(db),
             )
 
             # Stream in bounded blocks: the client read stays at CHUNK_SIZE, and
@@ -334,12 +393,22 @@ async def upload_file_endpoint(
                     block.extend(chunk)
                     if len(block) >= CAPACITY_BLOCK_SIZE:
                         await _write_admitted_block(
-                            f, staging_root, bytes(block), reserve_bytes
+                            f,
+                            staging_root,
+                            bytes(block),
+                            reserve_bytes,
+                            config=config,
+                            count_rows=lambda: preparing_batch_count(db),
                         )
                         block.clear()
                 if block:
                     await _write_admitted_block(
-                        f, staging_root, bytes(block), reserve_bytes
+                        f,
+                        staging_root,
+                        bytes(block),
+                        reserve_bytes,
+                        config=config,
+                        count_rows=lambda: preparing_batch_count(db),
                     )
                     block.clear()
 

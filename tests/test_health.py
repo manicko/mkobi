@@ -412,8 +412,15 @@ class TestDetailedHealthCapacityObservation:
             "last_required_bytes",
             "effective_reserve_bytes",
             "refusal_count",
+            "staged_bytes",
+            "budget_bytes",
+            "budget_reserved_bytes",
+            "budget_refusal_count",
+            "budget_probe_failures",
         }
         assert isinstance(capacity_component["refusal_count"], int)
+        assert isinstance(capacity_component["budget_refusal_count"], int)
+        assert isinstance(capacity_component["budget_probe_failures"], int)
 
     async def test_capacity_is_published_before_the_reconciler_starts(
         self, async_client: AsyncClient, auth_headers: dict[str, str]
@@ -446,7 +453,15 @@ class TestDetailedHealthCapacityObservation:
             "disk_usage",
             lambda _path: SimpleNamespace(total=4242, used=0, free=4242),
         )
-        staging_capacity.require_capacity(tmp_path, 111, 222)
+        staging_capacity.require_capacity(
+            tmp_path,
+            111,
+            222,
+            budget_bytes=1000,
+            staged_bytes=333,
+            reservation_bytes=44,
+            log_bytes=55,
+        )
         expected = staging_capacity.capacity_observation()
 
         response = await async_client.get(_DETAILED_HEALTH_URL, headers=auth_headers)
@@ -457,6 +472,11 @@ class TestDetailedHealthCapacityObservation:
             "last_required_bytes": 111,
             "effective_reserve_bytes": 222,
             "refusal_count": expected.refusal_count,
+            "staged_bytes": 333,
+            "budget_bytes": 1000,
+            "budget_reserved_bytes": 99,
+            "budget_refusal_count": expected.budget_refusal_count,
+            "budget_probe_failures": expected.budget_probe_failures,
         }
 
     async def test_a_capacity_refusal_increments_the_published_count(
@@ -492,6 +512,42 @@ class TestDetailedHealthCapacityObservation:
         assert capacity_component["observed_free_bytes"] == 256
         assert capacity_component["last_required_bytes"] == 1000
         assert capacity_component["effective_reserve_bytes"] == 0
+
+    async def test_a_budget_refusal_moves_only_the_budget_counter(
+        self,
+        async_client: AsyncClient,
+        auth_headers: dict[str, str],
+        tmp_path,
+        monkeypatch,
+    ) -> None:
+        """The aggregate refusal is counted apart from the free-space refusal."""
+        from types import SimpleNamespace
+
+        import pytest
+
+        from mkobi.utils import staging_capacity
+        from mkobi.utils.exceptions import AppException
+
+        before = staging_capacity.capacity_observation()
+        monkeypatch.setattr(
+            staging_capacity.shutil,
+            "disk_usage",
+            lambda _path: SimpleNamespace(total=10_000, used=0, free=10_000),
+        )
+        with pytest.raises(AppException):
+            staging_capacity.require_capacity(
+                tmp_path, 1, 0, budget_bytes=100, staged_bytes=1000
+            )
+
+        response = await async_client.get(_DETAILED_HEALTH_URL, headers=auth_headers)
+        assert response.status_code == 200
+        component = response.json()["components"]["stale_processing_reconciler"][
+            "capacity"
+        ]
+        assert component["budget_refusal_count"] == before.budget_refusal_count + 1
+        assert component["refusal_count"] == before.refusal_count
+        assert component["staged_bytes"] == 1000
+        assert component["budget_bytes"] == 100
 
 
 class TestDetailedHealthRedisComponent:

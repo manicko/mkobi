@@ -60,6 +60,7 @@ from mkobi.services.ingestion_batch_service import (
     admitted_execution_policy,
     install_timeouts,
     observation,
+    preparing_batch_count,
     require_transition,
 )
 from mkobi.services.managed_dashboard_guard import (
@@ -584,28 +585,74 @@ def rebuild_admission(
         raise corrupt from exc
 
 
-def _preflight_intermediate_capacity(config: Settings, required_bytes: int) -> None:
+def _preflight_intermediate_capacity(
+    config: Settings, required_bytes: int, reservation_bytes: int = 0
+) -> None:
     """Refuse preparation the staging volume cannot hold above the reserve.
 
     Runs from the preparation thread while the caller already holds the per-batch
     namespace mutex, so the volume lock is the inner lock (strict batch ->
-    volume order). A refusal maps to the same retryable capacity problem every
-    staging writer raises; ``run_ingestion_batch`` then settles it as a
-    ``BatchFailure`` with that code and never touches the previously published
-    generation.
+    volume order). The aggregate budget is evaluated in the same critical
+    section against the shared counter and the ``R * C_attempt`` reservation the
+    async caller already computed. A refusal maps to the same retryable capacity
+    problem every staging writer raises; ``run_ingestion_batch`` then settles it
+    as a ``BatchFailure`` with that code and never touches the previously
+    published generation.
     """
     staging_root = config.upload.temp_dir
     reserve_bytes = config.upload.data_volume_reserve_bytes
+    budget_bytes = int(getattr(config.upload, "data_volume_budget_bytes", 0) or 0)
     try:
         with staging_capacity.volume_lock(staging_root):
             staging_capacity.require_capacity(
-                staging_root, required_bytes, reserve_bytes
+                staging_root,
+                required_bytes,
+                reserve_bytes,
+                budget_bytes=budget_bytes,
+                reservation_bytes=reservation_bytes if budget_bytes > 0 else 0,
+                log_bytes=(
+                    staging_capacity.reserved_log_bytes(config, staging_root)
+                    if budget_bytes > 0
+                    else 0
+                ),
+                reclaim=(
+                    (lambda: staging_capacity.reclaim_eligible_bytes(staging_root, config))
+                    if budget_bytes > 0
+                    else None
+                ),
             )
     except staging_capacity.VolumeLockTimeout as busy:
         logger.warning("Staging volume busy; refusing managed preparation")
         raise staging_capacity.storage_unavailable_error(
             "the staging volume is busy with other writers"
         ) from busy
+
+
+async def _charge_attempt(config: Settings, amount: int) -> None:
+    """Charge one preparation attempt's cap before the row leaves ``PREPARING``.
+
+    A generation directory is not removed when an attempt is superseded, so the
+    bytes of every attempt accumulate until terminal cleanup. Charging the
+    configured cap once per attempt (on the success and the failure path) is
+    conservative: it can never under-count, and a fault is recorded as a probe
+    failure that the next complete walk corrects. The charge must land before
+    settlement removes the row from ``PREPARING``.
+    """
+    if int(getattr(config.upload, "data_volume_budget_bytes", 0) or 0) <= 0:
+        return
+    staging_root = config.upload.temp_dir
+    try:
+        async with staging_capacity.async_volume_lock(staging_root):
+            await asyncio.to_thread(
+                staging_capacity.charge_staged, staging_root, amount
+            )
+    except (staging_capacity.VolumeLockTimeout, OSError):
+        staging_capacity.record_budget_probe_failure()
+        logger.error(
+            "Could not charge the preparation attempt against the aggregate "
+            "budget; the next complete walk will correct the counter",
+            exc_info=True,
+        )
 
 
 async def mark_finalizing_best_effort(
@@ -673,6 +720,11 @@ async def run_ingestion_batch(
         # without ever comparing it to a Python wall clock.
         now_db = await db.scalar(select(func.clock_timestamp()))
         await db.commit()
+        # ``R`` is read after this claim's commit, so the batch is already
+        # counted. It is passed into the preparation preflight as the durable
+        # reservation; a later claim counts itself when it evaluates its own
+        # preflight, so two deciders cannot both believe there is room.
+        preparing_rows = await preparing_batch_count(db)
     loop = asyncio.get_running_loop()
     cancelled, heartbeat_stop = threading.Event(), asyncio.Event()
     heartbeat = asyncio.create_task(
@@ -688,6 +740,13 @@ async def run_ingestion_batch(
         # snapshot is refused, both inside this try so the outcome settles through
         # the owned failure path below instead of escaping the job.
         policy = admitted_execution_policy(batch, config)
+        # The durable reservation for every batch that may still be preparing,
+        # including this one. It is computed once here (the count already ran in
+        # the claim transaction) and passed into the preparation preflight, which
+        # evaluates the invariant inside the sync volume lock.
+        reservation_bytes = staging_capacity.preparing_reservation(
+            preparing_rows, config
+        )
         # One effective deadline: the admitted execution budget placed on the
         # monotonic clock and clamped to the remaining persisted lifetime by the
         # shared helper. It bounds both the settlement discrimination and the
@@ -817,7 +876,9 @@ async def run_ingestion_batch(
                         # reserve; the namespace mutex is already held, so the
                         # volume lock nests inside it (batch -> volume).
                         _preflight_intermediate_capacity(
-                            config, policy.max_intermediate_bytes
+                            config,
+                            policy.max_intermediate_bytes,
+                            reservation_bytes=reservation_bytes,
                         )
                         try:
                             return prepare_batch(
@@ -858,7 +919,14 @@ async def run_ingestion_batch(
         # actually expired is a managed deadline.
         async with (scope := asyncio.timeout(max(0.0, deadline - time.monotonic()))):
             writer = asyncio.create_task(asyncio.to_thread(prepare_owned))
-            prepared = await drain_thread(writer, cancelled)
+            try:
+                prepared = await drain_thread(writer, cancelled)
+            finally:
+                # Charge this attempt's cap on both the success and the failure
+                # path, before settlement can remove the row from ``PREPARING``.
+                # The charge is conservative: a failed attempt may have written
+                # less, and the next complete walk lowers the counter exactly.
+                await _charge_attempt(config, policy.max_intermediate_bytes)
             # Observational marker in its own committed transaction, immediately
             # before the publication transaction (never inside it). It may fail
             # silently; the atomic publication is unchanged by it.

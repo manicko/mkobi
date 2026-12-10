@@ -121,7 +121,12 @@ Returns the overall application status along with per-component health informati
         "observed_free_bytes": 42949672960,
         "last_required_bytes": 1048576,
         "effective_reserve_bytes": 536870912,
-        "refusal_count": 0
+        "refusal_count": 0,
+        "staged_bytes": 1073741824,
+        "budget_bytes": 53687091200,
+        "budget_reserved_bytes": 402653184,
+        "budget_refusal_count": 0,
+        "budget_probe_failures": 0
       }
     },
     "reconciler_heartbeat": {
@@ -260,9 +265,14 @@ The lease is a load-and-observability optimisation, never a correctness gate: on
 | `observed_free_bytes` | Free bytes on the staging volume that the last admission decision observed, or `null` before the first decision in this process |
 | `last_required_bytes` | Bytes that decision reserved (the declared size, the per-file ceiling or the managed bound), or `null` |
 | `effective_reserve_bytes` | The `UPLOAD__DATA_VOLUME_RESERVE_BYTES` reserve that decision applied, or `null`. `0` means enforcement is disabled and only the raw free space bounded the write |
-| `refusal_count` | Capacity refusals this process has raised, cumulative. A refusal is the retryable `503` `UPLOAD_STORAGE_UNAVAILABLE` problem and never resets |
+| `refusal_count` | Free-space capacity refusals this process has raised, cumulative. A refusal is the retryable `503` `UPLOAD_STORAGE_UNAVAILABLE` problem and never resets |
+| `staged_bytes` | The shared artefact-byte counter's value at the last budget decision, or `null` before the first measurement. It is **artefact bytes only**; the file-log family is reserved, not counted |
+| `budget_bytes` | The configured `UPLOAD__DATA_VOLUME_BUDGET_BYTES`; `0` means the aggregate budget is disabled |
+| `budget_reserved_bytes` | `R * C_attempt + L` at the last decision — the reservation for committed `PREPARING` batches plus the file-log family. An operator adds it to `staged_bytes` to read the whole |
+| `budget_refusal_count` | Aggregate-budget refusals this process has raised, cumulative and kept apart from `refusal_count` |
+| `budget_probe_failures` | Counter, row-count or measurement failures. A probe failure degrades the additive guard to the free-space reserve; it is not a refusal |
 
-A growing `refusal_count` beside a shrinking `observed_free_bytes` is capacity pressure: the volume cannot hold the requested bytes above the reserve. A refusal with ample `observed_free_bytes` and a healthy volume instead points at a busy volume lock or a filesystem-reported exhaustion (`ENOSPC`); those share the refusal count but do not overwrite the byte accounting, which still describes the last probe. These fields are **not** the delivery counters (`settled_count`, `terminal_count`, `busy_count`, `unsafe_count`) or the lock-retirement counters above: those count settlement and retirement events, while `capacity` describes one admission decision. The reserve itself, its `503` + `Retry-After` contract and each writer's guarantee that a refusal leaves no partial are documented in [Temp File Cleanup → Upload admission holds a free-space reserve](../03-processing/file-cleanup.md#upload-admission-holds-a-free-space-reserve).
+A growing `refusal_count` beside a shrinking `observed_free_bytes` is free-space pressure: the volume cannot hold the requested bytes above the reserve. A refusal with ample `observed_free_bytes` and a healthy volume instead points at a busy volume lock or a filesystem-reported exhaustion (`ENOSPC`); those share the refusal count but do not overwrite the byte accounting, which still describes the last probe. A growing `budget_refusal_count` with `staged_bytes + budget_reserved_bytes` near `budget_bytes` is aggregate pressure: the artefact-and-log budget cannot hold the new block plus the in-flight preparation reservation. These fields are **not** the delivery counters (`settled_count`, `terminal_count`, `busy_count`, `unsafe_count`) or the lock-retirement counters above: those count settlement and retirement events, while `capacity` describes one admission decision. The record is the **API process's** view of the shared counter: the tick rewrite runs in the API process, so a worker-only pressure period becomes visible at the next rewrite. The guards themselves, their `503` + `Retry-After` contract and each writer's guarantee that a refusal leaves no partial are documented in [Temp File Cleanup → The Aggregate Budget](../03-processing/file-cleanup.md#the-aggregate-budget-dp-10-7-v2).
 
 **Example** (a replica that holds the lease and has completed one tick):
 
@@ -292,7 +302,12 @@ A growing `refusal_count` beside a shrinking `observed_free_bytes` is capacity p
         "observed_free_bytes": 42949672960,
         "last_required_bytes": 1048576,
         "effective_reserve_bytes": 536870912,
-        "refusal_count": 0
+        "refusal_count": 0,
+        "staged_bytes": 1073741824,
+        "budget_bytes": 53687091200,
+        "budget_reserved_bytes": 402653184,
+        "budget_refusal_count": 0,
+        "budget_probe_failures": 0
       }
     }
   }

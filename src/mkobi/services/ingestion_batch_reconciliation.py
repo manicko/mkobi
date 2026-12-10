@@ -36,6 +36,7 @@ from mkobi.services.ingestion_batch_service import (
     install_timeouts,
     observation,
 )
+from mkobi.utils import staging_capacity
 from mkobi.utils.batch_staging import (
     LOCK_SUFFIX,
     BatchStaging,
@@ -154,11 +155,36 @@ class IngestionBatchReconciler:
         if won:
             await self._deliver(observed.batch_id, maker)
 
+    def _apply_removed_bytes(self, removed: int) -> None:
+        """Decrement the shared counter by the bytes a cleanup actually unlinked.
+
+        The counter is an upper bound on artefact bytes, so a decrement can never
+        under-count. It is applied under the volume lock; a busy lock or an I/O
+        fault is a probe failure that the next complete walk corrects.
+        """
+        if removed <= 0:
+            return
+        if int(getattr(self.config.upload, "data_volume_budget_bytes", 0) or 0) <= 0:
+            return
+        staging_root = self.config.upload.temp_dir
+        try:
+            with staging_capacity.volume_lock(staging_root):
+                staging_capacity.decrement_staged(staging_root, removed)
+        except (staging_capacity.VolumeLockTimeout, OSError):
+            staging_capacity.record_budget_probe_failure()
+            logger.error(
+                "Could not decrement the staged-byte counter after cleanup; the "
+                "next complete walk will correct it",
+                exc_info=True,
+            )
+
     async def _finish(
         self,
         claim: CleanupClaim,
         maker: async_sessionmaker[AsyncSession],
         detail: str | None = None,
+        *,
+        removed_bytes: int = 0,
     ) -> bool:
         async with maker() as db:
             await install_timeouts(db, self.config)
@@ -170,7 +196,9 @@ class IngestionBatchReconciler:
                 else None,
             )
             await db.commit()
-            return result
+        if removed_bytes > 0:
+            await asyncio.to_thread(self._apply_removed_bytes, removed_bytes)
+        return result
 
     async def _lock_proof(
         self,
@@ -393,6 +421,7 @@ class IngestionBatchReconciler:
                     None
                     if complete
                     else "Bounded cleanup pass is incomplete; cleanup will retry",
+                    removed_bytes=staging.last_removed_bytes,
                 )
             # ``_finish`` committed the durable outcome and the execution
             # namespace lock is released here. Retiring the per-batch mutex
@@ -411,7 +440,10 @@ class IngestionBatchReconciler:
                 "Managed batch cleanup failed: batch_id=%s", candidate.id, exc_info=True
             )
             await self._finish(
-                claim, maker, "Batch artifacts could not be removed; cleanup will retry"
+                claim,
+                maker,
+                "Batch artifacts could not be removed; cleanup will retry",
+                removed_bytes=staging.last_removed_bytes,
             )
             return False
 

@@ -709,7 +709,7 @@ class TestPlacementUnderTheReconcilerLease:
             orphans.append(len(orphans))
             return 0
 
-        def file_sweep(max_age_hours=None):
+        def file_sweep(max_age_hours=None, **_kwargs):
             file_sweeps.append(len(file_sweeps))
             return CleanupResult()
 
@@ -1890,7 +1890,63 @@ class TestNoArtefactSelectorGlobRemains:
             f"expected the age sweep to be the sole csv glob site, got {remainder}"
         )
         (only_patterns,) = remainder.values()
-        assert only_patterns == ["*.csv*"], (
+        # The ordered pressure sweep reuses the same bare pattern over the same
+        # bases, so the assertion is over the distinct pattern, not one call.
+        assert set(only_patterns) == {"*.csv*"}, (
             "the surviving csv glob must be the age sweep's bare pattern, got "
             f"{only_patterns}"
         )
+
+
+class TestBudgetOrderedSweep:
+    """A pressure sweep reclaims already-eligible files oldest-first, bounded."""
+
+    def _stale(self, directory: Path, name: str, size: int, age_seconds: float) -> Path:
+        path = directory / name
+        path.write_bytes(b"x" * size)
+        stamped = time.time() - age_seconds
+        os.utime(path, (stamped, stamped))
+        return path
+
+    def test_oldest_first_stops_at_the_low_watermark(
+        self, setup_temp_dir_fixture
+    ) -> None:
+        temp_dir = Path(setup_temp_dir_fixture)
+        files = [
+            self._stale(temp_dir, f"f{index}.csv", 100, 25 * 3600 - index)
+            for index in range(10)
+        ]
+
+        # staged == budget, so one 100-byte file brings usage to B * 0.9.
+        result = cleanup_stale_temp_files(budget_bytes=1000, staged=1000)
+
+        assert result.deleted == 1
+        assert result.reclaimed_bytes == 100
+        assert not files[0].exists()
+        assert all(path.exists() for path in files[1:])
+
+    def test_a_young_file_is_never_reclaimed_under_pressure(
+        self, setup_temp_dir_fixture
+    ) -> None:
+        temp_dir = Path(setup_temp_dir_fixture)
+        old = self._stale(temp_dir, "old.csv", 600, 25 * 3600)
+        young = self._stale(temp_dir, "young.csv", 600, 60)
+
+        result = cleanup_stale_temp_files(budget_bytes=1000, staged=1000)
+
+        assert result.deleted == 1
+        assert not old.exists()
+        assert young.exists()
+
+    def test_reclaimed_bytes_matches_the_unlinked_set(
+        self, setup_temp_dir_fixture
+    ) -> None:
+        temp_dir = Path(setup_temp_dir_fixture)
+        self._stale(temp_dir, "a.csv", 10, 25 * 3600)
+        self._stale(temp_dir, "b.csv", 20, 26 * 3600)
+        self._stale(temp_dir, "c.csv", 30, 27 * 3600)
+
+        result = cleanup_stale_temp_files()
+
+        assert result.deleted == 3
+        assert result.reclaimed_bytes == 60

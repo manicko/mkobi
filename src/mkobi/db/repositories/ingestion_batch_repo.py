@@ -133,6 +133,20 @@ class IngestionBatchRepository(IIngestionBatchRepository):
             )
         )
 
+    async def count_preparing(self, db: AsyncSession) -> int:
+        """Count committed ``PREPARING`` batches (``ix_ingestion_recovery``).
+
+        This is the durable ``R`` term of the aggregate-budget invariant: every
+        row that may still be writing preparation bytes, including the one that
+        just claimed. One index-only count per admission decision is the accepted
+        cost of keeping the reservation inside the same critical section as the
+        counter.
+        """
+        total = await db.scalar(
+            select(func.count()).select_from(Batch).where(Batch.status == State.PREPARING)
+        )
+        return int(total or 0)
+
     async def create_admission(
         self,
         admission: BatchAdmission,

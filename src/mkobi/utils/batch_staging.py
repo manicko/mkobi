@@ -139,6 +139,10 @@ class BatchStaging:
 
     def __init__(self, temp_dir: str | Path, batch_id: UUID) -> None:
         self.batch_id = batch_id
+        # Bytes the most recent ``cleanup_pass`` actually unlinked. The
+        # reconciler applies the matching counter decrement after finishing the
+        # cleanup claim; a deletion may never leave a permanently high counter.
+        self.last_removed_bytes = 0
         self.temp_root = Path(temp_dir).resolve()
         self.base = self.temp_root / "batches"
         self.root = self.base / str(batch_id)
@@ -366,6 +370,7 @@ class BatchStaging:
         """Delete a bounded pass of the fixed namespace shape; refuse unsafe entries."""
         if max_entries <= 0 or max_seconds <= 0:
             raise ValueError("Cleanup bounds must be positive")
+        self.last_removed_bytes = 0
         self.resolve("originals/probe")
         deadline, visited = time.monotonic() + max_seconds, 0
 
@@ -421,7 +426,12 @@ class BatchStaging:
                             check_live()
                         if time.monotonic() >= deadline:
                             return False
+                        try:
+                            size = entry.stat(follow_symlinks=False).st_size
+                        except FileNotFoundError:
+                            size = 0
                         self.resolve(reference).unlink(missing_ok=True)
+                        self.last_removed_bytes += size
                         visited += 1
             if visited >= max_entries or time.monotonic() >= deadline:
                 return False
@@ -438,3 +448,51 @@ class BatchStaging:
             return True
 
         return visit(self.root, 0)
+
+    def usage_bytes(self, entry_budget: int, seconds_budget: float) -> int | None:
+        """Measure this batch's namespace bytes without deleting anything.
+
+        The walk applies the same ``resolve`` identity guard ``cleanup_pass``
+        uses (so a symlink or an escaped reference is refused) and is bounded by
+        the same entry/second budget. It returns ``None`` when the budget is
+        exceeded, so a caller can treat an incomplete measurement as
+        no-information rather than as a zero footprint.
+        """
+        if entry_budget <= 0 or seconds_budget <= 0:
+            raise ValueError("Usage bounds must be positive")
+        total = 0
+        visited = 0
+        deadline = time.monotonic() + seconds_budget
+
+        def visit(directory: Path) -> bool:
+            nonlocal total, visited
+            if not directory.exists():
+                return True
+            with os.scandir(directory) as entries:
+                for entry in entries:
+                    visited += 1
+                    if visited > entry_budget or time.monotonic() >= deadline:
+                        return False
+                    path = Path(entry.path)
+                    reference = path.relative_to(self.root).as_posix()
+                    if entry.is_symlink():
+                        raise AppException(
+                            ErrorCode.VALIDATION_ERROR,
+                            detail="Unsafe batch usage entry",
+                        )
+                    self.resolve(reference)
+                    if entry.is_dir(follow_symlinks=False):
+                        if not visit(path):
+                            return False
+                    elif entry.is_file(follow_symlinks=False):
+                        try:
+                            total += entry.stat(follow_symlinks=False).st_size
+                        except FileNotFoundError:
+                            continue
+            return True
+
+        try:
+            complete = visit(self.root)
+        except FileNotFoundError:
+            return 0
+        return total if complete else None

@@ -39,6 +39,13 @@ _TEMP_PASSWORD_PATH_SEGMENT: Final[re.Pattern[str]] = re.compile(
 STDOUT_STREAM: Final = "ext://sys.stdout"
 STDERR_STREAM: Final = "ext://sys.stderr"
 
+# The rotation shape a process uses when no configured value is supplied. These
+# are the literals that used to be hardcoded in the file handler; the settings
+# (``LOGGING__FILE_MAX_BYTES`` / ``LOGGING__FILE_BACKUP_COUNT``) default to the
+# same numbers, so an operator who sets nothing keeps today's behaviour.
+DEFAULT_FILE_MAX_BYTES: Final = 10 * 1024 * 1024
+DEFAULT_FILE_BACKUP_COUNT: Final = 5
+
 # Service label the API process and the RQ worker write to every JSON event.
 DEFAULT_SERVICE_NAME: Final = "mkobi"
 
@@ -223,6 +230,8 @@ def build_logging_config(
     *,
     stream: str = STDOUT_STREAM,
     service: str = DEFAULT_SERVICE_NAME,
+    file_max_bytes: int = DEFAULT_FILE_MAX_BYTES,
+    file_backup_count: int = DEFAULT_FILE_BACKUP_COUNT,
 ) -> dict[str, Any]:
     """Build the ``dictConfig`` mapping installed by :func:`setup_logging`.
 
@@ -237,6 +246,11 @@ def build_logging_config(
         stream: Console handler stream. Defaults to stdout, where the API
             process and the RQ worker have always written their events.
         service: Service label written to every JSON event.
+        file_max_bytes: Rotate the active file at this size. Defaults to the
+            previous hardcoded 10 MiB; a configured value reaches the live
+            handler through :func:`setup_logging`.
+        file_backup_count: Number of rolled files kept beside the active one.
+            Defaults to the previous hardcoded 5.
 
     Returns:
         A ``logging.config.dictConfig`` mapping.
@@ -279,8 +293,8 @@ def build_logging_config(
         handlers["file"] = {
             "class": "logging.handlers.RotatingFileHandler",
             "filename": str(log_path),
-            "maxBytes": 10 * 1024 * 1024,  # 10MB
-            "backupCount": 5,
+            "maxBytes": file_max_bytes,
+            "backupCount": file_backup_count,
             "formatter": formatter_name,
             "level": log_level,
             "encoding": "utf-8",
@@ -365,6 +379,8 @@ def setup_logging(
     *,
     stream: str = STDOUT_STREAM,
     service: str = DEFAULT_SERVICE_NAME,
+    file_max_bytes: int = DEFAULT_FILE_MAX_BYTES,
+    file_backup_count: int = DEFAULT_FILE_BACKUP_COUNT,
 ) -> None:
     """Configure application logging.
 
@@ -380,6 +396,8 @@ def setup_logging(
         stream: Console handler stream. Defaults to stdout, where the API
             process and the RQ worker have always written their events.
         service: Service label written to every JSON event.
+        file_max_bytes: Rotate the active file at this size.
+        file_backup_count: Number of rolled files kept beside the active one.
     """
     if log_file:
         Path(log_file).parent.mkdir(parents=True, exist_ok=True)
@@ -390,6 +408,8 @@ def setup_logging(
             json_logging=json_logging,
             stream=stream,
             service=service,
+            file_max_bytes=file_max_bytes,
+            file_backup_count=file_backup_count,
         )
     )
 
