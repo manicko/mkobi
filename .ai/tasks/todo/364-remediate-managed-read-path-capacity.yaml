@@ -1,0 +1,232 @@
+id: '364'
+title: "Remediate managed read-path capacity for the full-dashboard 10x read"
+roadmap_milestone: TRR-02
+executor: DeepSeek
+type: implementation
+status: pending
+priority: high
+
+# Ordered after 342 (the baseline and the fixture design, both under correction) and after 343 (which edits
+# the same two backend modules). Running 364 in parallel with 343 would put two writers inside
+# `dashboard_query_service.py`'s per-family reductions and `dashboard_query_repo.py`'s count/scan path; it
+# also needs 343's final refusal payload (uniform `metric_coverage` on every `output_limit` branch and the
+# published effective limit) before it re-plans the scans that produce those refusals.
+depends_on:
+  - "342"
+  - "343"
+
+source_reference: .ai/research/342-complete-chart-results-and-capacity.md
+source_section: "§4.3 capacity (under correction per `.ai/tmp/validation-342.md` V-3/V-4/V-9/V-10); §5.2 volume exception; audit F-11"
+source_findings: ["OI-3", "F-11", "V-3", "V-4", "V-9"]
+
+description: >-
+  A full-dashboard managed read at 10x the representative real baseline must complete inside the existing
+  30 s budget with complete and correct results, and repeatable benchmark evidence must prove it — and a
+  cardinality-growth scenario that crosses the per-chart series cap must refuse truthfully with exact
+  counters. Those are two separate claims on two independent axes and neither substitutes for the other.
+  The entire managed read path is in scope for investigation: `channel-mix` and every other chart family,
+  the repeated census calculations, redundant scans, query execution plans, indexing, memory usage, and
+  application-level processing. Composite indexes, census reduction and `work_mem` adjustments are
+  candidate optimizations, not predetermined solutions; every change is selected from measured evidence
+  only, and the dominant term is re-derived from measured EXPLAIN plans and per-stage timings before
+  anything is optimized. The existing 1 vCPU / PostgreSQL default configuration is the acceptance
+  baseline; additional resources or configuration changes may be benchmarked separately but must not
+  silently redefine the acceptance environment. Raising the timeout, reducing result completeness,
+  silently truncating data and narrowing the supported query scope are forbidden substitutes. This
+  capacity investigation stays separate from the APPEND integrity investigation.
+
+extra_context: |
+  Starting point. Every capacity number below is **measured by 342, under correction**: the independent
+  validation (`.ai/tmp/validation-342.md`, verdict `sound-with-conditions`) rejects the report's causal
+  reading of them (V-3, V-4, V-9), so they are a scale anchor, not an established diagnosis.
+
+  Times as reported by 342 (provisional):
+  - full dashboard, 1x: 3.313 / 5.042 / 6.283 s, 877,285 B, 3,303 rows, all charts complete;
+  - full dashboard, 3x: 15.61 / 22.16 / 24.59 s, 880,494 B, all charts complete — 82 % of the budget with
+    a 1.9x run-to-run spread at 1x, so the upper bound is not a supported envelope;
+  - full dashboard, 10x: `503` at 30.159 / 30.200 / 30.177 s, in 3/3 runs, on both workloads;
+  - witness scope, 1x/3x/10x: 1.44/1.54/1.74 s, 5.46/5.83/7.22 s, `503` at 30.16 s;
+  - single-chart 10x probes on the same tables: G01 1.556 s, G07 4.661 s, G11 6.303 s,
+    G10 `channel-mix` 30.135 s (503).
+  Nothing between 3x and 10x was measured; treat "the ~3x envelope" as an interpolation.
+
+  Why the diagnosis is not established, and what must replace it (V-3, V-4, V-11):
+  - "~800 k rows removed per chart" is contradicted by 342's own probe set: four charts on the same
+    tables finish in 1.556–6.303 s, which eleven charts cannot do if each pays an 11.9 s scan; and the
+    quoted 1x statement alone takes 2.161 s against a whole 11-chart 1x read of 3.31–6.28 s. Do not
+    repeat that figure as fact. The honest starting statement is: *one chart's plan shows a graph-wide
+    index scan plus an external merge; whether the other ten are dominated by the same scan is
+    unmeasured.* Only `channel-mix` fails, and it is the one chart with the extra ranked-sort path
+    (`_profile_chart` with `rank_segments` when a structure scope exists) — a hypothesis to confirm, not
+    a finding.
+  - The census arithmetic is adverse, not dismissible: the wide census is reported at 1.28 s, so
+    11 × 1.28 s ≈ 14.1 s ≈ 47 % of the 30 s budget on exactly the wide scope that fails; and the report
+    mixes scopes, because the 10x probes are witness-scope while the failure that matters is the wide
+    all-charts read. The report also counts five missing-dimension passes where `charts.json` has six
+    profile charts with `segment_field` (G05 duration, G06 ad type, G07 distribution, G08 prime status,
+    G09 position, G10 channel).
+  - The census plan line reports 2.9 M candidate rows for a per-graph census at 10x while one graph holds
+    ≈846 k rows. That must be resolved before an index is designed or a census is "optimized".
+  - None of the EXPLAIN text, census timings, container memory figures, cache ratio or ordinary-branch
+    timings exist as an artifact in `.ai/tmp/342/`. This task produces its own artifacts.
+
+  The 10x fixture 342 used, and why it cannot carry the acceptance on its own (V-9). The fixture is `k`
+  replicas of every baseline row (baseline 677,349 stored rows / 886,198 facts over 8 graphs), each replica
+  the same row with `dims.advertiser` suffixed `" #k"`, built by a two-statement SQL copy: 3x = k∈{1,2}
+  (2,032,047 rows / 21.3M facts), 10x = k∈{0..9} (6,773,490 rows / 70,895,840 facts / 11 GB). Because
+  every chart groups on brand/year/profile segments and never on advertiser, this multiplies stored rows
+  and facts while holding **output cardinality constant by construction** (3,303 and 644 rows at every
+  scale). Consequences: it legitimately stresses aggregation and census cost, and it legitimately preserves
+  the completeness arithmetic (146 blanks → 1,460); it cannot show a cost that comes from more series, and
+  it simultaneously over-prices the intermediate sort relative to a realistic 10x dataset with more groups,
+  and under-prices the product's binding risk (series cardinality against `max_rows_per_graph`). A green
+  10x tick on this fixture alone is explicitly not acceptable evidence.
+  Re-derive the scale program from the measurement: declare, per axis, what each multiplier does and does
+  not reproduce (row/fact volume, display cardinality, series count, period count, advertiser vocabulary,
+  source mix, cache state, task 339's `dims` GIN index).
+
+  Acceptance environment as pinned by 342: app and db each `cpus=1.0`, `memory=1 GiB`; PostgreSQL
+  `shared_buffers` 128 MiB, `work_mem` 4 MiB, `maintenance_work_mem` 64 MiB, `effective_cache_size`
+  4 GiB, `max_parallel_workers_per_gather` 2, `random_page_cost` 4, `jit off`; read-path settings at
+  their shipped defaults (`max_rows_per_graph` 2000, `max_rows_total` 20000,
+  `max_graphs_per_dashboard` 50, `managed_query_timeout_seconds` 30, teardown grace 3.0).
+
+  Indexes that already exist on `aggregated_data`, so they are not "discovered" as a fix:
+  `idx_aggregated_data_graph_id`, `idx_aggregated_data_dashboard_id`,
+  `idx_aggregated_data_dashboard_graph` (dashboard_id, graph_id),
+  `idx_aggregated_data_dashboard_graph_audience` (dashboard_id, graph_id, (dims->>'audience')),
+  `idx_aggregated_data_dashboard_graph_date` (dashboard_id, graph_id, (dims->>'date')),
+  `idx_aggregated_data_dims_gin` (GIN on `dims`), and the unique
+  `uq_aggregated_data_dashboard_graph_dims` (dashboard_id, graph_id, dims::text). No index covers the
+  `(dashboard, graph, audience, category)` predicate pair. A new index is also a write-path cost and a
+  migration under `docs/09-database/migration-index-policy.md`, including the out-of-band build path for a
+  populated table — and its benefit is unmeasured, so it is a candidate, never the premise.
+
+  Completeness contract this task must hold while accelerating (342 §1.1 as corrected by validation V-1).
+  A managed chart result is complete when `observed_facts == applicable_facts` (every fact in scope is
+  placeable by the chart's own dimension) and `measured_facts == applicable_facts`; `measures[m].observed`
+  may be below `applicable_facts` where the deficit is *source-absent* by definition (a blank source cell
+  is not loss). The 342 draft's "sum of `measures[m].observed` equals `applicable_facts`" is wrong — it
+  fails the very witness it certifies as complete (17,050 of 17,196). Facts the dimension cannot place are
+  reported as `missing_dimension_facts` and are not loss either.
+
+files:
+  - path: src/mkobi/services/dashboard_query_service.py
+    targets:
+      - type: class
+        name: "DashboardQueryService"
+      - type: function
+        name: "_census"
+      - type: function
+        name: "_finalize"
+      - type: function
+        name: "_annual_chart"
+      - type: function
+        name: "_weekly_chart"
+      - type: function
+        name: "_profile_chart"
+      - type: function
+        name: "_profile_scatter_chart"
+      - type: function
+        name: "_scatter_chart"
+      - type: function
+        name: "_comparable_ytd_chart"
+  - path: src/mkobi/db/repositories/dashboard_query_repo.py
+    targets:
+      - type: module
+        name: "managed chart reduction, count-then-fetch and coverage census projections"
+      - type: function
+        name: "_count_and_fetch"
+      - type: function
+        name: "scope_census"
+      - type: function
+        name: "profile_segments"
+  - path: src/mkobi/db/models/aggregated_data.py
+    targets:
+      - type: class
+        name: "AggregatedData"
+      - type: attribute
+        name: "__table_args__"
+  - path: alembic/versions/
+    targets:
+      - type: module
+        name: "new index revision, only when a measured index change is selected"
+  - path: docs/09-database/indexes.md
+    targets:
+      - type: section
+        name: "aggregated_data index inventory and access paths"
+  - path: docs/02-dashboards/dashboards-managed-query-api.md
+    targets:
+      - type: document
+        name: "measured managed read envelope, supported scale and the cardinality boundary"
+  - path: .ai/research/364-managed-read-path-capacity.md
+    targets:
+      - type: document
+        name: "measurement report, two-axis results, selected changes and per-change effect"
+
+changes:
+  - >-
+    Build the measurement harness and the two-axis workload on the pinned environment, re-deriving the
+    scale program from the measured baseline rather than copying 342's replica scheme. Declare, per
+    multiplier, what it reproduces and what it does not. The scale axis multiplies stored rows and facts
+    while preserving the dashboard's real series and period distribution. The cardinality axis grows
+    distinct series and periods until a chart crosses `max_rows_per_graph`, at 1x, 3x and 10x source
+    volume, so the refusal boundary is exercised on realistic growth rather than on a separate synthetic
+    dashboard at 1x.
+  - >-
+    Re-derive the dominant term before optimizing anything. Per chart family, capture the executed
+    statement(s), `EXPLAIN (ANALYZE, BUFFERS)` at each scale, rows examined versus kept, sort/hash
+    strategy and spill, the number of executions of each relation (count-then-fetch), every census
+    statement and its measured cost, and the application-side assembly time. Resolve the two open
+    contradictions first: whether the scans are uniform across families at all, and why a per-graph census
+    reports 2.9 M candidate rows. `channel-mix` is one row of that table, not the scope — its extra
+    ranked-sort path is a hypothesis to confirm.
+  - >-
+    Enumerate candidate optimizations from that attribution — composite or expression indexing for the
+    scope predicate, eliminating the second execution of a reduced relation, merging or pruning census
+    statements, statement-local or server memory tuning, and application-level processing — and rank them
+    by measured effect and by write-path and operational cost. Record the expected effect, and the budget
+    line it is meant to recover, before applying anything. Census reduction may well come first; do not
+    assume the index does.
+  - >-
+    Apply the selected changes one at a time and measure each: same scope, same scale, same cache protocol,
+    before and after, with the observed difference and the plan change that explains it. Reject a candidate
+    whose measured effect does not survive repetition rather than keeping it because it is plausible.
+  - >-
+    Re-run the scale axis until the full-dashboard 10x read completes inside the budget with complete
+    results, and report the run set (count, median, spread, refusal count) rather than a single best run.
+    Run the cardinality axis to the refusal boundary and confirm the truthful `output_limit` with exact
+    counters. Report every item that was not accelerated with its measured evidence and its residual share
+    of the budget.
+  - >-
+    Update the documented managed read envelope and the index inventory only for what the measurements
+    changed; the guide must not advertise a supported scale the benchmark did not demonstrate, and it must
+    state that real cardinality growth is refused by the chart cap rather than completed.
+
+acceptance_criteria:
+  - "Scale axis: at 10x the representative real baseline on the source-volume axis — stored rows and facts multiplied with the dashboard's real series and period distribution preserved — a full-dashboard managed read (one request, every declared chart) completes inside the existing 30 s budget with complete and correct results: every chart `complete`, no `output_limit`, `observed_facts == applicable_facts`, `measured_facts == applicable_facts`, `measures[m].observed` never below `applicable_facts` except for source-absent facts, and no fact or row lost relative to the same scope at 1x. Evidence is a repeated run set with its variance, not a single run."
+  - "Cardinality axis: a cardinality-growth scenario that crosses the per-chart series cap refuses truthfully — `status: output_limit`, `true_row_count` equal to the exact series or row count, `returned_row_count` 0, `unavailable_reason: output_limit`, the uniform `metric_coverage` present, no partial payload and no silent truncation — at 1x, 3x and 10x source volume. A refusal caused by real series growth is the correct product outcome, not a capacity failure to be indexed away or capped up. A green 10x result on a constant-cardinality fixture is not acceptable evidence for either axis, and neither axis substitutes for the other."
+  - "The dominant term is re-derived from measurement before any optimization: per-chart-family `EXPLAIN (ANALYZE, BUFFERS)` at 1x/3x/10x, rows examined versus kept, executions of each relation, every census statement with its measured cost, and application-side assembly time. The report states plainly that 342's '~800 k rows removed per chart' is not established, and the two open contradictions (uniformity of the scans, and the 2.9 M-row census candidate count) are resolved or reported as unresolved."
+  - "Every applied optimization is selected from measured evidence and carries its own before/after measurement at the same scope and scale, with the plan change that explains the difference. No change is kept that the measurement did not justify, and rejected candidates are reported as rejected with the measurement that rejected them. Composite indexing, census reduction and `work_mem` tuning are candidates, not premises."
+  - "Acceptance is measured on the existing environment: 1 vCPU and 1 GiB for app and db, PostgreSQL defaults, and the shipped read-path settings (`max_rows_per_graph` 2000, `max_rows_total` 20000, `managed_query_timeout_seconds` 30). Any additional-resource or configuration experiment is benchmarked and reported separately as non-acceptance evidence, and never redefines the acceptance baseline."
+  - "No forbidden substitute is used: the timeout is not raised, result completeness is not reduced, data is not silently truncated, and the supported query scope is not narrowed. Whatever is not accelerated is reported with its evidence and its residual effect rather than assumed to be acceptable."
+
+acceptance_evidence:
+  - "Criterion 1 (scale axis): the full-dashboard 10x run set (payloads, statuses, per-chart `metric_coverage` counters, durations, median and spread), the workload definition proving the series and period distribution is the dashboard's real one, and the matching 1x run for the same scope with the completeness comparison between them."
+  - "Criterion 2 (cardinality axis): the growth scenario and its payload at each scale — exact `true_row_count`, `returned_row_count`, `unavailable_reason`, coverage presence, and the UI-visible refusal — plus a statement that no chart completed with dropped series."
+  - "Criterion 3: the per-chart-family attribution table with saved `EXPLAIN (ANALYZE, BUFFERS)` output at each scale, per-relation execution counts, per-census timings and the resolution (or reported non-resolution) of the scan-uniformity and 2.9 M-row contradictions."
+  - "Criterion 4: one before/after record per applied change with its measured effect and plan change, plus the rejected-candidate list with the measurement that rejected it."
+  - "Criterion 5: the environment manifest of the acceptance runs and, separately, the manifest and result of any additional-resource or configuration experiment, labelled non-acceptance."
+  - "Criterion 6: the residual list — every component still consuming budget at 10x, with its measured share — and the report at `.ai/research/364-managed-read-path-capacity.md`."
+
+tests_to_run:
+  - ".\\Makefile.ps1 test-select tests/dashboard_packages/test_dashboard_query_coverage.py tests/test_aggregate_row_caps.py tests/dashboard_packages/test_batch_null_aggregates.py"
+  - ".\\Makefile.ps1 migration-check"
+
+out_of_scope:
+  - "Task 343 owns the visible label removal, the uniform refusal wording and the chart-card/export/PDF surfaces; this task does not change what a chart shows beyond the truthful refusal the cap already produces."
+  - "Treating a truthful `output_limit` refusal caused by real series growth as a capacity failure to be fixed by indexing, by `work_mem`, or by moving `data.max_rows_per_graph`; and treating a constant-cardinality fixture as proof of the 10x requirement."
+  - "Tasks 357 and 360 own the old/new ingestion benchmark; this task measures the read path only and reports any write-path effect of a chosen index as a note, never as a second campaign."
+  - "The APPEND integrity and mergeable-state investigation (task 338, rulings `TRR-R4`/`TRR-R5`) stays separate; no write contract, merge semantics or duplicate-handling rule is changed here."
+  - "Raising `data.managed_query_timeout_seconds` or its teardown grace, moving `data.max_rows_per_graph` / `data.max_rows_total` / `data.max_graphs_per_dashboard`, reducing result completeness, truncating silently, sampling, or narrowing the supported query scope."
+  - "Client figure/Plotly render timing and browser evidence, which belong to the verification of the dashboards, not to the server-side read budget."

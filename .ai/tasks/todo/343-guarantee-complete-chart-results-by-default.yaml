@@ -24,6 +24,29 @@ files:
     targets:
       - type: class
         name: "DashboardQueryService"
+      # G1/2026-12-10: every `output_limit` branch must carry the coverage object (F-3).
+      - type: function
+        name: "_finalize"
+      - type: function
+        name: "_comparable_ytd_chart"
+      - type: function
+        name: "_annual_chart"
+      - type: function
+        name: "_weekly_chart"
+      - type: function
+        name: "_profile_chart"
+      - type: function
+        name: "_profile_scatter_chart"
+      - type: function
+        name: "_scatter_chart"
+  # G1/2026-12-10: the refusal sentence needs the effective limit in the typed payload; neither
+  # `ChartResult` nor `DashboardPackageQueryResponse` carries one today (F-3, OI-1 wording).
+  - path: src/mkobi/models/dashboard_query.py
+    targets:
+      - type: class
+        name: "ChartResult"
+      - type: class
+        name: "DashboardPackageQueryResponse"
   - path: src/mkobi/db/repositories/dashboard_query_repo.py
     targets:
       - type: module
@@ -32,12 +55,6 @@ files:
     targets:
       - type: function
         name: "get_aggregated_data_endpoint"
-  - path: src/mkobi/models/dashboard_query.py
-    targets:
-      - type: class
-        name: "MeasureCoverageValue"
-      - type: class
-        name: "ChartResult"
   - path: frontend/src/features/dashboards/ui/UnmanagedDashboardView.tsx
     targets:
       - type: component
@@ -50,6 +67,10 @@ files:
     targets:
       - type: function
         name: "describeMeasureCoverage"
+      # G1/2026-12-10: the card, the frozen snapshot `state` and the PDF line all read the classifier,
+      # so the label leaves at the derivation rather than at each surface.
+      - type: function
+        name: "classifyMeasureCoverage"
   - path: frontend/src/features/dashboards/ui/managed/ManagedChartCard.tsx
     targets:
       - type: component
@@ -58,18 +79,18 @@ files:
     targets:
       - type: module
         name: "exported coverage notes and snapshot take decisions"
-      - type: class
-        name: "ManagedExportSnapshotV1"
-      - type: class
-        name: "ManagedExportChartCoverage"
-  - path: frontend/src/features/dashboards/model/managedDashboardPdfPlan.ts
-    targets:
       - type: function
-        name: "managedPdfSnapshotContext"
-  - path: docs/00-overview/decision-register.md
+        name: "chartCoverage"
+  # G1/2026-12-10: `managedDashboardPdfPlan.ts` is deliberately NOT a target. The printed
+  # `Покрытие <title>:` line is derived from the frozen snapshot `note`, so a snapshot that carries no note
+  # for a source-null gap produces no line without editing that module. Do not edit it.
+  # G1/2026-12-10: hand-mirrored wire contract; the new limit field must land here with the model.
+  - path: frontend/src/shared/types/managedDashboard.types.ts
     targets:
-      - type: document
-        name: "DP-11-B and the completeness ruling row"
+      - type: interface
+        name: "ChartResult"
+      - type: interface
+        name: "DashboardPackageQueryResponse"
   - path: docs/02-dashboards/dashboards-managed-query-api.md
     targets:
       - type: document
@@ -83,11 +104,9 @@ acceptance_criteria:
   - "Managed V2, V1 and ordinary chart paths where applicable use an explicit common completeness rule. Match a source-derived oracle for representative dashboard and chart families, including G01 and G07. Preserve valid zeros, truthful absent measurements, exact authorized filters and each chart's intended grouping. Default series/presentation rules may preserve equivalent displayed aggregates only if totals and contributor accounting stay complete."
   - "The dashboard UI and applicable visible export notes omit the generic Partial coverage label. System-imposed omissions have an explicit bounded outcome using the existing typed limit/refusal semantics where suitable. At and beyond the supported limit, verify the chosen paging, aggregation or refusal behavior and the stated impact on totals and usability. Preserve compatible diagnostics and defined API error behavior."
   - "Run the reproducible representative real and at-least-10× stress scenarios against the chosen workload, with truthful results and measured query/render performance inside the pre-registered envelope. Verify a known measured boundary on both sides, and document the global rule, benchmark shape, compatibility, measured limit and behavior in the dashboard API and frontend guidance."
-  - "Managed V1 and V2 charts, PNG/PDF exports and the PDF context line produced by `managedPdfSnapshotContext` omit the user-facing Partial coverage indicator, while the raw source `metric_coverage` stays available in `ChartResult.metric_coverage` (API) and in `ManagedExportSnapshotV1.results` (client export snapshot). The embedded artifact metadata `metadata.charts` keeps each chart's `state` and sets `note` to null, with no snapshot-schema addition."
-  - "No calculation semantics change: NULL versus observed-zero, joint-pair semantics for duration-family charts (where measures[m].observed states the joint pair count) and the No observations state are preserved; document the G05 meaning of `observed` in docs/02-dashboards/dashboards-managed-query-api.md and the MeasureCoverageValue docstring."
-  - "Result completeness is decoupled from source coverage: the default read returns every available matching fact independently of source nulls, and any presentation or volume exception uses the existing typed limit/refusal semantics."
-  - "DP-11-B stays in force for ordinary dashboards: the per-graph row cap with the untruncated total and the 'showing N of M' statement is unchanged."
-  - "No ingestion or aggregation change is made solely to eliminate coverage indicators."
+  - "G1/2026-12-10 — result completeness is independent of source coverage and is never claimed for a refused, truncated or capacity-limited result. Removing the label changes no chart value, and the missing-vs-explicit-zero distinction and the `No observations` state survive it."
+  - "G1/2026-12-10 — a refused managed chart states the approved sentence only when a real technical limit is exceeded, taking both the series count and the effective limit from the typed payload; it never represents missing source values, incomplete measure coverage or an ordinary NULL."
+  - "G1/2026-12-10 — the over-limit outcome and the completeness contract are verified at 1x, 3x and 10x; the full-dashboard 10x capacity acceptance belongs to task 364 and is not claimed here. This task records the measured refusal and the measured envelope instead."
 
 acceptance_evidence:
   - "Criteria 1-3: Pinned source/API/figure/export examples, exact completeness and no-silent-loss test output, measured baseline/10×/over-limit matrix, and public contract diff. Reference the maintainer's global completeness ruling in docs/00-overview/decision-register.md before acceptance."
@@ -99,11 +118,282 @@ acceptance_evidence:
 
 tests_to_run:
   - ".\\Makefile.ps1 test-select tests/dashboard_packages/test_batch_null_aggregates.py tests/dashboard_packages/test_dashboard_query_coverage.py tests/test_aggregate_row_caps.py"
-  - ".\\Makefile.ps1 fe-test-fast managedMetricCoverage.test.ts ManagedChartCard.test.tsx UnmanagedDashboardView.test.tsx managedExportCoverage.test.ts managedDashboardPdfPlan.test.ts"
+  - ".\\Makefile.ps1 fe-test-fast managedMetricCoverage.test.ts ManagedChartCard.test.tsx UnmanagedDashboardView.test.tsx managedExportCoverage.test.ts managedDashboardPdfPlan.test.ts managedDashboardExportSnapshot.test.ts managedDashboardExport.boundedPopulation.test.ts"
   - ".\\Makefile.ps1 config-check --contracts"
   - "npm --prefix frontend run build"
 
 out_of_scope:
   - "No measure imputation, unexplained result truncation, chart-specific workaround, or separate old/new ingestion speed benchmark."
-  - "Managed APPEND duplicate/correction integrity — separate research task 364."
-  - "Ingestion or aggregation changes made only to remove coverage indicators."
+  - "G1/2026-12-10 — the full-dashboard 10x read capacity (indexing, scan reduction, census reduction, memory tuning, application processing) belongs to task 364; no capacity, index, query-plan or PostgreSQL tuning change is made here."
+  - "G1/2026-12-10 — no zero imputation, no fabricated observations and no denominator adjustment to make a chart look complete; the missing-vs-explicit-zero distinction and the `No observations` state are preserved."
+  - "G1/2026-12-10 — the 2 000 per-chart limit is not re-decided here and no existing limit, cap or query behaviour moves; only the refusal wording and the surfaces that display it. No ingestion, storage, aggregation or Plotly change is made solely to remove the label."
+  - "G1/2026-12-10 — centralized source data-quality reporting is out of scope; source coverage stays where it is, as machine-readable diagnostics on each result."
+
+# ─────────────────────────────────────────────────────────────────────────────
+# G1 ADDENDUM — attributed amendment, 2026-12-10.
+#
+# Everything above this block is the task as originally authored: its criteria, evidence, tests and
+# out-of-scope are preserved verbatim. This block records what the Tech Lead's `G1` disposition
+# (`go-with-changes`) and the maintainer's rulings of 2026-12-10 change, add or narrow. It adds
+# criteria, files and gates; it withdraws nothing.
+# ─────────────────────────────────────────────────────────────────────────────
+g1_addendum:
+
+  attribution: >-
+    Tech Lead `G1` disposition `go-with-changes` on the verdict of
+    `.ai/research/342-complete-chart-results-and-capacity.md`, with the maintainer's product ruling of
+    2026-12-10. Every item below is a G1 change to this task, not an implementer's interpretation.
+
+  capacity_scope_narrowed_not_withdrawn:
+    decision: >-
+      This task implements and verifies the completeness contract and the over-limit behaviour at 1x,
+      3x and 10x, but the full-dashboard 10x capacity acceptance belongs to task `364`
+      (`.ai/tasks/todo/364-remediate-managed-read-path-capacity.yaml`).
+    constraint: >-
+      This task must not claim the full-dashboard 10x requirement as met. It records the measured
+      refusal and the measured envelope and hands both to `364`. The original AC3 stays as written; its
+      ≥10× clause is answered here by the recorded measured refusal and the documented envelope — the
+      refusal is the recorded outcome, not a pass — and its "inside the pre-registered envelope"
+      performance clause is proven by `364`.
+    measured_state_to_record: >-
+      Measured by 342, under correction (validation V-1/V-3/V-4/V-9): the full-dashboard read is
+      3.31–6.28 s at 1x, 15.61–24.59 s at 3x (82 % of the budget, 1.9x spread at 1x), and `503` at
+      30.15–30.20 s in 3/3 runs at 10x; single charts complete at 10x in 1.556–6.303 s except
+      `channel-mix` at 30.135 s. Do not repeat the report's causal claims as fact: "~800 k rows removed
+      per chart" is contradicted by those per-chart results and by a 2.161 s 1x statement against a
+      3.31–6.28 s eleven-chart read; there are six missing-dimension passes, not five; and 11 censuses at
+      the reported 1.28 s each is ≈14.1 s ≈ 47 % of the budget on the failing wide scope, not "not
+      dominant". The completeness definition also needs the V-1 correction below.
+
+  uniform_refusal_payload:
+    finding: F-3 (audit `.ai/tmp/audit-342-343-357.md`) and V-10 (validation `.ai/tmp/validation-342.md`).
+    requirement: >-
+      Attach `metric_coverage` on every `output_limit` branch, and suppress the coverage statement in
+      the UI whenever `status === 'output_limit'`. This sits inside AC2's existing "system-imposed
+      omissions have an explicit bounded outcome", so AC2 is not rewritten.
+    verified_branches: >-
+      Verified in this tree; enumerate the branches rather than trusting a count. Two of the seven limit
+      branches pass `metric_coverage` today — `_comparable_ytd_chart` (census taken before the count
+      check) and `_profile_scatter_chart`. Five omit it: `_annual_chart` shares, `_annual_chart` totals,
+      `_weekly_chart`, `_profile_chart`, `_scatter_chart`. The earlier count of six is wrong and is
+      corrected here; the requirement ("every branch") is unchanged.
+    refusal_census_cost: >-
+      Three of the five need a census computed on the refusal path, because their coverage is derived
+      from the reduced buckets the refusal discards: `_annual_chart` shares, `_annual_chart` totals and
+      `_weekly_chart`. `_profile_chart` and `_scatter_chart` also derive coverage after their limit check
+      and must be verified individually. Record, per branch, whether an existing statement is reused or a
+      new one is added, and its measured cost — up to 1.28 s on the wide scope at 10x on a read that is
+      already over budget. This change is budgeted, not free, and the ordering it forces belongs to `364`.
+    ui_requirement: >-
+      The card renders the chip and the sentence under one condition
+      (`visibleStatement = metricStatement && metricStatement.tone !== 'complete'`), with no status
+      guard, which is why `Output limit` and `Partial coverage` co-render. Guard on `status`, and note
+      that once the label contract below lands no chart reaches `partial` at all — so the guard must be
+      proven by a test that distinguishes the two implementations (`data-metric-coverage` on an
+      `OUTPUT_LIMIT` card plus the absence of the sentence), not one that passes vacuously. The
+      `No observations` state and the observed-zero note are not suppressed.
+
+  label_removal_per_surface_contract:
+    finding: V-2 and V-7 (validation `.ai/tmp/validation-342.md`).
+    rule: >-
+      The removal is one named state, produced by `classifyMeasureCoverage` and reflected by
+      `describeMeasureCoverage`, that yields nothing on all four display surfaces. It is not "drop the
+      label" and it is not "force the tone to complete": the first leaves the sentence on screen, the
+      second writes `Complete: 17050 of 17196 …` into a versioned artifact while the numbers contradict
+      it.
+    surfaces:
+      - "Card chip: absent for a source-null gap."
+      - "Card sentence: absent. Dropping `label` alone is insufficient — the card renders the chip and the sentence under one condition, and the sentence is the maintainer's actual complaint."
+      - "Frozen export snapshot note (`metadata.charts[].note`): no warning sentence for a source-null gap; legacy artifacts that already carry one remain readable."
+      - "PDF context line: absent for such a chart, because it is derived from the frozen note. `managedDashboardPdfPlan.ts` is therefore not a target and must not be edited for this."
+      - "API payload: `metric_coverage` counts preserved unchanged as machine-readable diagnostics."
+    verified_coupling: >-
+      `managedDashboardExportSnapshot.chartCoverage` freezes `state = classifyMeasureCoverage(...)` and
+      `note = describeMeasureCoverage(...)?.text`; `reducedCoverageLines` prints
+      `Покрытие <title>: <note>` whenever `note !== null && state !== 'complete'`. A null note therefore
+      removes the PDF line with no PDF edit, and the legacy stored-`partial` print gate stays intact.
+    must_not_change: >-
+      No change to any chart value; the `No observations` state, the observed-zero note and the
+      date-range `Coverage:` line stay exactly as they are; no zero imputation, no fabricated observation
+      and no denominator adjustment. Keep the `partial` member of `MeasureCoverageState` readable for
+      legacy v2 artifacts even if the classifier stops producing it.
+
+  preserved_dimension_diagnostic:
+    finding: V-7 gap 5; validation warning "removing the source-null warning also removes the dimension-loss warning".
+    requirement: >-
+      `missing_dimension_facts` is a system-imposed omission, not a source gap, and its only visible
+      trace today is the clause appended to the statement this change removes. Pin where it survives —
+      the API payload and the snapshot's raw `results[].metric_coverage` at minimum — with a test. If it
+      is to stay visible on the card, that is a decision for the owner and is recorded as such rather
+      than dropped silently.
+
+  completeness_definition_correction:
+    finding: V-1 (blocking).
+    rule: >-
+      Implement the corrected definition, not 342 §1.1's wording: a managed chart result is complete
+      when `observed_facts == applicable_facts` and `measured_facts == applicable_facts`, with
+      `measures[m].observed` allowed below `applicable_facts` where the deficit is source-absent. The
+      draft sentence ("the sum of `measures[m].observed` over the chart's buckets equals
+      `applicable_facts`") fails the very witness it certifies as complete (17,050 of 17,196) and must
+      not be implemented.
+
+  witness_oracles:
+    G03_comparable_ytd: >-
+      Seed the comparable-YTD oracle from the real G03 payload already captured in 342's evidence
+      (`witness-g01-g07.json`): `observed_facts` 16856, `measures.RtgPerSum.observed` 16778, gap 78, with
+      comparable windows `2024-01-01…2024-12-05`, `2025-…`, `2026-…`. 68 of G01's 146 blanks fall in the
+      excluded 6–31 December tail, so G03's gap is 78 rather than 146. That is the real, free
+      counter-case to "the equal 146 is the same set" and needs no synthetic construction.
+    G01_G07: >-
+      Keep the pinned G01 `17196/17050` and G07 `5652/5506` with `missing_dimension_facts = 0`, and state
+      that both numbers are provisional until 342's correction lands.
+
+  test_plan_corrections:
+    - "Do not invert `managedDashboardPdfPlan.test.ts:596`. That test builds a stored snapshot with `state: 'partial'` and `note: 'Partial coverage'` and is the legacy-artifact print gate; inverting it deletes backward compatibility, which this task preserves. Assert instead, in a capture → snapshot → context test, that a source-null chart produces no `Покрытие` line, and keep the legacy case as it is."
+    - "Assert the card renders neither the chip nor the sentence for a source-null gap, and resolve the self-contradiction at `ManagedChartCard.test.tsx:596`, inside the 575-603 observed-zero block, which asserts the chip contains `Partial coverage`: under the new contract that assertion changes, so the block cannot be kept unchanged."
+    - "Add the assertions the gate will otherwise fail on or the change will silently escape: `ManagedChartCard.test.tsx:541` (`data-metric-coverage === 'partial'`), `managedExportCoverage.test.ts:196` and `:229-234` (projected `state: 'partial'`)."
+    - "Add an assertion that `missing_dimension_facts > 0` survives machine-readably for a source-null chart."
+    - "Keep `managedExportCoverage.test.ts:275-295` unchanged: a legacy artifact whose frozen note is `Partial coverage` must stay readable."
+    - "Keep `UnmanagedDashboardView.test.tsx` unchanged as the retained `DP-11-B` gate (`Showing N of M`)."
+    - "The ordinary branch has no pre-registered latency envelope (V-13), so AC3's performance clause is satisfiable for it only as correctness plus recorded latency. Do not invent an ordinary envelope here; record the measured ordinary latency and judge that branch on row completeness and counter accuracy."
+
+  refusal_sentence_requires_typed_limit:
+    wording_verbatim: >-
+      "This chart requires {actual_series_count} series, exceeding the limit of {series_limit}. Narrow
+      the filters and try again."
+    constraints:
+      - "Keep the existing `Output limit` chip."
+      - "Take the counts and the limit from the typed payload; never hardcode the limit in the frontend, and never put the numeric limit in prose — it is `data.max_rows_per_graph`, and a cap move is a policy event."
+      - "Format the limit with the same number formatter the card already uses, not a literal with a non-breaking space."
+      - "Show the exact series count only when it is known, and never fabricate one."
+      - "Distinguish a refused result from a partially displayed result."
+      - "Use consistent terminology across managed V1 and V2."
+      - "Preserve the existing Russian PDF prefix (`Покрытие …`) and the other Russian PDF context lines; the sentence itself is English, matching the managed UI's existing vocabulary, and introduces no new localization infrastructure."
+      - "Change no existing limit or query behaviour as part of the wording."
+    verified_state: >-
+      Verified in this tree: neither `ChartResult` nor `DashboardPackageQueryResponse` carries the
+      effective limit. `ChartResult` carries `true_row_count` and `returned_row_count` only, and
+      `DashboardPackageQueryResponse` carries `total_returned_rows` and `output_limit_reached`. The
+      frontend mirror `managedDashboard.types.ts` mirrors exactly those fields. So the sentence's
+      `{series_limit}` has no source today and a new typed field is required.
+    consequence: >-
+      `src/mkobi/models/dashboard_query.py` (`ChartResult`, `DashboardPackageQueryResponse`) and
+      `frontend/src/shared/types/managedDashboard.types.ts` are added to `files`. The two generated
+      artifacts move with the model and are regenerated, never hand-edited:
+      `.ai/context/openapi.json` (`export_openapi.py` in the pinned `test-app` image) and
+      `frontend/src/shared/api/generated/api.ts` (`npm --prefix frontend run generate`).
+      `config-check --contracts` is the gate that proves the OpenAPI→TypeScript agreement; it checks the
+      OpenAPI artifact against the live app and the generated module against the artifact, while
+      `managedDashboard.types.ts` stays a hand-mirrored closed contract that must be kept in step and is
+      typechecked by `npm --prefix frontend run build`.
+    count_semantics: >-
+      `{actual_series_count}` must be an exact count taken from the payload. `true_row_count` is exact
+      but counts display rows (period × group), which equals the series count only for single-bucket
+      charts; the sentence must not present a row count as a series count. If the payload cannot supply
+      the exact series count, that is a decision for the owner, not a number to invent.
+
+  sentence_scope_boundary:
+    owner_rule: >-
+      The refusal sentence appears only when a real technical limit is exceeded. It must never represent
+      missing source values, incomplete measure coverage or an ordinary NULL. The 2 000 limit is not
+      being re-decided here; only the message wording is.
+
+  owner_product_decision_2026_12_10:
+    decision: >-
+      Remove the badge and its observed/applicable message from managed V1/V2 charts, exports and PDF.
+    preserved:
+      - "Source coverage metadata, calculation semantics and internal diagnostics."
+      - "No zero imputation, no fabricated observations, no denominator adjustment."
+      - "The missing-vs-explicit-zero distinction and the `No observations` state."
+      - "`DP-11-B` and `Showing N to M` on the ordinary path."
+      - "Chart values: unchanged by the UI change."
+    rules:
+      - "Treat result completeness independently of source coverage, and never present truncation or a capacity limit as complete."
+      - "Make no ingestion, storage, aggregation or Plotly change solely to remove the label."
+      - "Use the verified G01/G07 Theiss examples as regression fixtures."
+      - "Centralized source data-quality reporting is out of scope."
+    carried_into: "the appended `acceptance_criteria` and `out_of_scope` items marked G1/2026-12-10 above."
+
+  gates:
+    export_tests_added: >-
+      `managedDashboardExportSnapshot.test.ts` (whole-document refusal when any declared chart is
+      `OUTPUT_LIMIT`) and `managedDashboardExport.boundedPopulation.test.ts` (dense 209-brand export
+      boundary) are added to the `fe-test-fast` selection (F-6). They are the tests that fail first on a
+      snapshot capture, refusal or label change and neither was in the original gate.
+    dp_11_b_gate_retained: >-
+      `UnmanagedDashboardView.test.tsx` stays in the gate unchanged; it is the retained `DP-11-B`
+      evidence (`Showing 250 of 5000`).
+    contracts_gate: >-
+      `config-check --contracts` now also covers the response-model change; `npm --prefix frontend run
+      build` typechecks the hand-mirrored types.
+
+  unresolved_register_row:
+    finding: V-8 (validation), audit F-1.
+    state: >-
+      The managed above-limit ruling row is still absent from `docs/00-overview/decision-register.md`
+      (`TRR-R1`..`TRR-R6` and `DP-11-B` exist; no `TRR-R7` and no completeness row). The wording above is
+      the approved text, but the register row is what the original `acceptance_evidence` requires, so this
+      task is not acceptable until the row is written or the evidence line is amended by the owner.
+    required_register_content: >-
+      When the row is written it must narrow `DP-11-B` (and `DP-13-C`) by name rather than claiming not to
+      affect them: both are active and neither is scoped to the ordinary path in its own text, and this
+      register's convention is explicit supersession. It must name the relationship explicitly, derive the
+      cap from `data.max_rows_per_graph` instead of hardcoding a numeric limit in prose, and state what
+      happens to the `missing_dimension_facts` clause, which is a system-imposed omission the owner was not
+      asked about.
+
+# ─────────────────────────────────────────────────────────────────────────────
+# feat/react owner-decision union — carried during the rebase onto feat/react@d4ea8b2f
+# (2026-12-10). The owner-approved product decisions of 2026-12-10 that the parallel feat/react
+# branch authored into this same task are preserved verbatim below. Everything above (files,
+# acceptance_criteria, acceptance_evidence, out_of_scope, g1_addendum) is our branch's record,
+# unchanged and authoritative; nothing here is duplicated into the live lists. The description
+# paragraph those decisions introduced is kept live in `description` above. All hashes remain
+# resolvable via tag `pre-rebase/342-343-364`.
+# ─────────────────────────────────────────────────────────────────────────────
+feat_react_owner_decision_union:
+  source: "feat/react@d4ea8b2f:.ai/tasks/todo/343-guarantee-complete-chart-results-by-default.yaml"
+  attribution: >-
+    Owner-approved product decisions of 2026-12-10 authored on feat/react and merged into this task
+    record at rebase time. Where an item restates a criterion already captured above it is not copied
+    into the live lists; it is retained here so the owner decision survives and stays traceable.
+  added_files:
+    - path: src/mkobi/models/dashboard_query.py
+      targets:
+        - type: class
+          name: "MeasureCoverageValue"
+        - type: class
+          name: "ChartResult"
+    - path: frontend/src/features/dashboards/model/managedDashboardExportSnapshot.ts
+      targets:
+        - type: class
+          name: "ManagedExportSnapshotV1"
+        - type: class
+          name: "ManagedExportChartCoverage"
+    - path: frontend/src/features/dashboards/model/managedDashboardPdfPlan.ts
+      targets:
+        - type: function
+          name: "managedPdfSnapshotContext"
+      superseded_by_g1_ruling: >-
+        Retained only as the feat/react seed. The G1 ruling above records that this module is deliberately
+        NOT edited: the printed PDF line is derived from the frozen snapshot note, so a snapshot carrying no
+        note removes the line without a PDF edit. The module is therefore not in the live `files` list.
+    - path: docs/00-overview/decision-register.md
+      targets:
+        - type: document
+          name: "DP-11-B and the completeness ruling row"
+  added_acceptance_criteria:
+    - "Managed V1 and V2 charts, PNG/PDF exports and the PDF context line produced by `managedPdfSnapshotContext` omit the user-facing Partial coverage indicator, while the raw source `metric_coverage` stays available in `ChartResult.metric_coverage` (API) and in `ManagedExportSnapshotV1.results` (client export snapshot). The embedded artifact metadata `metadata.charts` keeps each chart's `state` and sets `note` to null, with no snapshot-schema addition."
+    - "No calculation semantics change: NULL versus observed-zero, joint-pair semantics for duration-family charts (where measures[m].observed states the joint pair count) and the No observations state are preserved; document the G05 meaning of `observed` in docs/02-dashboards/dashboards-managed-query-api.md and the MeasureCoverageValue docstring."
+    - "Result completeness is decoupled from source coverage: the default read returns every available matching fact independently of source nulls, and any presentation or volume exception uses the existing typed limit/refusal semantics."
+    - "DP-11-B stays in force for ordinary dashboards: the per-graph row cap with the untruncated total and the 'showing N of M' statement is unchanged."
+    - "No ingestion or aggregation change is made solely to eliminate coverage indicators."
+  added_acceptance_evidence:
+    - "Criterion 4: the pinned chart-card and export-snapshot surfaces — `ManagedChartCard` output for a partial chart, the `ManagedExportSnapshotV1.results` payload, and the `managedPdfSnapshotContext` context line from the `managedDashboardPdfPlan.test.ts` run — showing the indicator absent, `metric_coverage` present, and `metadata.charts` carrying `state` with `note` null."
+    - "Criterion 5: the preserved-semantics evidence — a NULL versus observed-zero case, a duration-family joint-pair case with its `measures[m].observed` count, and a No observations case — plus the documentation diff in docs/02-dashboards/dashboards-managed-query-api.md and the `MeasureCoverageValue` docstring stating the G05 meaning of `observed`."
+    - "Criterion 6: the completeness evidence — the default read returning every matching fact independently of source nulls, and the typed limit or refusal outcome when a presentation or volume exception applies."
+    - "Criterion 7: the DP-11-B evidence — the per-graph row-cap test showing the untruncated total and the 'showing N of M' statement unchanged."
+    - "Criterion 8: `git diff --stat` over `src/mkobi` showing no ingestion or aggregation change made solely to eliminate coverage indicators."
+  added_out_of_scope:
+    - "Managed APPEND duplicate/correction integrity — separate research task 364."
+    - "Ingestion or aggregation changes made only to remove coverage indicators."

@@ -11,9 +11,13 @@ priority: high
 depends_on:
   - "342"
   - "343"
+  # G1/2026-12-10: the full-dashboard 10x capacity verdict cannot be produced before the capacity work
+  # lands, so verification of the capacity claim is gated on task 364.
+  - "364"
 verifies:
   - "342"
   - "343"
+  - "364"
 
 source_reference: .ai/plans/93-theiss-dashboard-rework-and-ingestion-observability.md
 source_section: THF-02
@@ -36,7 +40,7 @@ acceptance_evidence:
 
 tests_to_run:
   - ".\\Makefile.ps1 test-select tests/dashboard_packages/test_batch_null_aggregates.py tests/dashboard_packages/test_dashboard_query_coverage.py tests/test_aggregate_row_caps.py"
-  - ".\\Makefile.ps1 fe-test-fast managedMetricCoverage.test.ts ManagedChartCard.test.tsx UnmanagedDashboardView.test.tsx managedExportCoverage.test.ts managedDashboardPdfPlan.test.ts"
+  - ".\\Makefile.ps1 fe-test-fast managedMetricCoverage.test.ts ManagedChartCard.test.tsx UnmanagedDashboardView.test.tsx managedExportCoverage.test.ts managedDashboardPdfPlan.test.ts managedDashboardExportSnapshot.test.ts managedDashboardExport.boundedPopulation.test.ts"
   - ".\\Makefile.ps1 config-check --contracts"
   - "npm --prefix frontend run build"
 
@@ -45,3 +49,112 @@ out_of_scope:
 
 failure_action: >-
   Return task 343 or the capacity and design evidence in 342 with the independently reproduced failure and observable scope.
+
+# ─────────────────────────────────────────────────────────────────────────────
+# G1 ADDENDUM — attributed amendment, 2026-12-10.
+#
+# The steps, pass criteria, evidence and failure action above are the task as originally authored and are
+# preserved verbatim. This block records what the Tech Lead's `G1` disposition (`go-with-changes`) and the
+# maintainer's rulings of 2026-12-10 require of this verification. It adds verdict structure, an edge and a
+# gate; it removes no criterion.
+# ─────────────────────────────────────────────────────────────────────────────
+g1_addendum:
+
+  attribution: >-
+    Tech Lead `G1` disposition `go-with-changes` on `.ai/research/342-complete-chart-results-and-capacity.md`,
+    with the maintainer's product ruling of 2026-12-10.
+
+  dependency_and_scope:
+    graph_change: >-
+      `364` (`.ai/tasks/todo/364-remediate-managed-read-path-capacity.yaml`) is added to `depends_on` and
+      `verifies`: the full-dashboard 10x capacity claim is verified here, and it cannot be verified before
+      the capacity work lands. The original `342`/`343` edges are unchanged.
+    why: >-
+      Without the edge this gate could pass on a batch whose 10x requirement is still unmet, which is the
+      exact outcome the owner ruled out.
+
+  verdict_structure:
+    rule: >-
+      Report one verdict per branch (managed V1/V2 fact-level completeness; ordinary row-level
+      completeness) and per chart type (annual, comparable-YTD, weekly, profile, profile scatter,
+      weekly scatter, `channel-mix`), each with its own evidence. Do not fold several chart types into
+      one verdict word.
+    no_substitution_rule: >-
+      A single-chart success, a successful chart family, or an ordinary-branch success must never be
+      presented as evidence that the full managed dashboard passes. Each is evidence for its own row
+      only; the full-dashboard 10x verdict is produced from a full-dashboard 10x run and from nothing
+      else.
+    full_dashboard_10x_verdict: >-
+      Until task `364` lands its measured full-dashboard 10x evidence, this verdict is `BLOCKED`, names
+      `364`, and states what is missing. It is never `PASS` by inference, never "partially passed", and
+      never derived from the 1x/3x runs, from per-chart probes or from the ordinary branch.
+
+  capacity_challenge:
+    cardinality_axis: >-
+      Independently challenge the 10x fixture's cardinality axis. 342's fixture multiplied stored rows and
+      facts while holding display cardinality constant by construction (V-9), so a green 10x result from it
+      proves aggregation and census cost and nothing about real growth. Require the two axes to be reported
+      separately: scale (stored rows and facts) inside the 30 s budget with complete and correct results,
+      and cardinality (distinct series and periods) reaching a truthful `output_limit` with exact counters.
+      A refusal caused by real series growth is the correct product outcome, not a capacity failure; a
+      constant-cardinality green tick is not evidence for either axis.
+    re_derive_dominant_cost: >-
+      Re-derive the failing branch's dominant cost instead of accepting the capacity claim. 342's numbers
+      are provisional and its causality is rejected (V-3, V-4): "~800 k rows removed per chart" is
+      contradicted by four charts finishing in 1.556–6.303 s on the same tables and by a 2.161 s 1x
+      statement against a 3.31–6.28 s eleven-chart read; the census arithmetic is adverse (11 × 1.28 s ≈
+      14.1 s ≈ 47 % of the budget on the failing wide scope) and the report counts five missing-dimension
+      passes where `charts.json` has six. Demand saved `EXPLAIN (ANALYZE, BUFFERS)` output and per-stage
+      timings at 1x/3x/10x for at least two contrasting charts, and confirm that "the dominant term" is a
+      measurement.
+    limit_families: >-
+      Five of the seven `output_limit` branches omit `metric_coverage` today (`_annual_chart` shares,
+      `_annual_chart` totals, `_weekly_chart`, `_profile_chart`, `_scatter_chart`) and three of those need
+      a census on the refusal path (`_annual_chart` shares, `_annual_chart` totals, `_weekly_chart`). Check
+      every limit family, not a sample, and verify each refusal's payload and its cost.
+
+  label_and_refusal_checks:
+    label: >-
+      Verify removal at the derivation as well as at the surface: no warning statement or chip for a
+      source-null gap on the card, no warning sentence in the frozen export snapshot note, and no
+      `Покрытие …` line in the PDF context, while the numeric diagnostics survive in the API payload and
+      in the snapshot's raw `results[].metric_coverage`, and the `No observations` state and the
+      date-range `Coverage:` line remain.
+    refusal: >-
+      Verify the uniform payload on every `output_limit` branch and the status guard that suppresses the
+      coverage statement, then verify the approved sentence verbatim
+      ("This chart requires {actual_series_count} series, exceeding the limit of {series_limit}. Narrow
+      the filters and try again.") with both numbers read from the typed payload, the `Output limit` chip
+      retained, the exact count shown only when known, and a refused result visibly distinct from a
+      partially displayed one. The sentence must never stand for missing source values, incomplete
+      coverage or an ordinary NULL.
+
+  gates:
+    export_tests_added: >-
+      `managedDashboardExportSnapshot.test.ts` and `managedDashboardExport.boundedPopulation.test.ts` are
+      in this task's `tests_to_run` (F-6).
+    dp_11_b_gate_retained: >-
+      `UnmanagedDashboardView.test.tsx` remains the retained `DP-11-B` evidence and is not removed by
+      this amendment.
+
+  oracle_corrections:
+    completeness_definition: >-
+      Do not verify 342's draft definition ("the sum of `measures[m].observed` equals `applicable_facts`");
+      it fails the witness it certifies complete (17,050 of 17,196, V-1). Completeness is
+      `observed_facts == applicable_facts` and `measured_facts == applicable_facts`, with
+      `measures[m].observed` below the denominator only for source-absent facts, and
+      `missing_dimension_facts` reported separately.
+    G03_counter_case: >-
+      Recompute G03 `brand-year-comparison` as well as G01/G07. The captured real payload carries
+      `16856/16778` with gap 78 and comparable windows ending `2024-12-05`, because 68 of the 146 blanks
+      fall in the excluded December tail. That is the real counter-case to "the equal 146 is the same
+      set" and must reconcile, not be re-derived synthetically.
+    pdf_line: >-
+      Assert that a source-null chart produces no `Покрытие` line in a capture → snapshot → context path,
+      and keep `managedDashboardPdfPlan.test.ts`'s stored-`partial` legacy print gate intact rather than
+      inverted (V-7).
+
+  unresolved_owner_input: >-
+    The managed above-limit ruling row is still absent from `docs/00-overview/decision-register.md`. The
+    approved wording is recorded in the task files, but the original pass criteria cite the ruling, so a
+    `PASS` that rests on it is reported as blocked on that row rather than accepted.
