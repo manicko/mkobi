@@ -1070,6 +1070,146 @@ async def test_publication_lock_hold_and_wall_clock_recorded(managed_case, monke
     assert 0 < publish_seconds[0] <= wall_clock + 1.0
 
 
+def _aggregate_map(rows):
+    """Aggregate rows keyed by ``(graph_id, dims)`` so ordering never matters."""
+    return {
+        (row.graph_id, json.dumps(row.dims, sort_keys=True)): json.dumps(
+            row.metrics, sort_keys=True
+        )
+        for row in rows
+    }
+
+
+async def test_reset_then_import_replaces_exactly_like_a_fresh_load(managed_case):
+    """Reset deletes every row; a following import equals one fresh load."""
+    maker, service, activated, _ = managed_case
+    loaded = await run(
+        managed_case, await admit(managed_case, [[source_row(RtgPerSum="100")]])
+    )
+    assert loaded.status == State.COMPLETED
+    fresh_rows, _, fresh_values = await snapshot(managed_case)
+    assert fresh_rows
+
+    async with maker() as db:
+        cleared = await service.clear(activated.dashboard_id, db)
+    assert cleared.data_state.status == "empty"
+    assert cleared.data_state.reset_epoch == 1
+    empty_rows, empty_state, empty_values = await snapshot(managed_case)
+    assert not empty_rows and not empty_values
+    assert empty_state.status == "empty" and empty_state.reset_epoch == 1
+
+    reimported = await run(
+        managed_case, await admit(managed_case, [[source_row(RtgPerSum="100")]])
+    )
+    assert reimported.status == State.COMPLETED
+    rows, state, values = await snapshot(managed_case)
+    # Exactly the fresh-load rows and values, on the new epoch.
+    assert _aggregate_map(rows) == _aggregate_map(fresh_rows)
+    assert values == fresh_values
+    assert state.reset_epoch == 1
+
+
+async def test_append_after_reset_and_load_adds_not_replaces(managed_case):
+    """After RESET + LOAD, a later APPEND with the same key adds."""
+    from mkobi.models.ingestion_batch import BatchLoadRequest
+
+    maker, service, activated, _ = managed_case
+    async with maker() as db:
+        await service.clear(activated.dashboard_id, db)
+    loaded = await run(
+        managed_case, await admit(managed_case, [[source_row(RtgPerSum="100")]])
+    )
+    assert loaded.status == State.COMPLETED
+
+    warned = await run(
+        managed_case, await admit(managed_case, [[source_row(RtgPerSum="50")]])
+    )
+    assert warned.status == State.AWAITING_CONFIRMATION
+    assert warned.overlap is not None
+    async with maker() as db:
+        queued = await service.load(
+            activated.dashboard_id,
+            warned.id,
+            BatchLoadRequest(
+                generation=warned.generation,
+                warning_revision=warned.warning_revision,
+                report_digest=warned.overlap.digest,
+            ),
+            db,
+        )
+    completed = await run(managed_case, queued)
+    assert completed.status == State.COMPLETED
+    base = activated.binding.runtime_ids.graphs["annual-brand-volume"]
+    async with maker() as db:
+        value = await db.scalar(
+            select(AggregatedData.metrics["RtgPerSum"].astext).where(
+                AggregatedData.dashboard_id == activated.dashboard_id,
+                AggregatedData.graph_id == base,
+            )
+        )
+    # 100 (from the load) + 50 (the append), not a replacement 50.
+    assert float(value) == 150.0
+
+
+async def test_reset_races_in_flight_publication_and_leaves_no_merged_row(
+    managed_case, monkeypatch
+):
+    """A reset waits for an in-flight publication, then deletes its merged row."""
+    import asyncio
+    import threading
+
+    from mkobi.workers import ingestion_batch_worker as worker
+    from tests.dashboard_packages.test_package_concurrency import wait_for_lock_waiter
+
+    maker, service, activated, config = managed_case
+    first = await run(
+        managed_case, await admit(managed_case, [[source_row(RtgPerSum="100")]])
+    )
+    assert first.status == State.COMPLETED
+    batch = await admit(
+        managed_case, [[source_row(researchDate="2025-01-01", RtgPerSum="7")]]
+    )
+    entered, release = threading.Event(), threading.Event()
+    original = worker.store_prepared
+
+    async def paused(*args, **kwargs):
+        entered.set()
+        await asyncio.to_thread(release.wait, 10)
+        return await original(*args, **kwargs)
+
+    monkeypatch.setattr(worker, "store_prepared", paused)
+    publication = asyncio.create_task(
+        worker.run_ingestion_batch(
+            batch.id, batch.generation, maker=maker, config=config
+        )
+    )
+
+    async def do_reset():
+        async with maker() as db:
+            return await service.clear(activated.dashboard_id, db)
+
+    reset_task = None
+    try:
+        assert await asyncio.to_thread(entered.wait, 5)
+        # The publication holds the lock; the reset must wait behind it.
+        reset_task = asyncio.create_task(do_reset())
+        await wait_for_lock_waiter(maker, activated.dashboard_id)
+        assert not reset_task.done()
+        release.set()
+        await publication
+        cleared = await reset_task
+    finally:
+        release.set()
+        if reset_task is not None and not reset_task.done():
+            reset_task.cancel()
+            await asyncio.gather(reset_task, return_exceptions=True)
+    assert cleared.data_state.status == "empty"
+    assert cleared.data_state.reset_epoch == 1
+    rows, state, _ = await snapshot(managed_case)
+    # The publication's merged row does not survive the reset.
+    assert not rows and state.status == "empty" and state.reset_epoch == 1
+
+
 async def test_zero_eligible_preserves_data_and_immutable_history_after_clear(
     managed_case,
 ):

@@ -24,7 +24,7 @@ from mkobi.db.models.aggregated_data import AggregatedData
 from mkobi.db.repositories.aggregated_data_repo import AggregatedDataRepository
 from mkobi.db.repositories.dashboard_repo import DashboardRepository
 from mkobi.db.repositories.graph_repo import GraphRepository
-from mkobi.models.enums import ErrorCode, GraphType
+from mkobi.models.enums import AggregateMergePolicy, ErrorCode, GraphType
 from mkobi.models.ingestion_batch import (
     COVERAGE_KEY,
     AggregateCoverage,
@@ -498,6 +498,80 @@ async def test_save_aggregates_empty_without_clear_old_keeps_rows(
         select(AggregatedData).where(AggregatedData.dashboard_id == dashboard.id)
     )
     assert len(result.scalars().all()) == 1
+
+
+@pytest.mark.asyncio
+async def test_overwrite_inserts_and_never_merges_a_same_key_row(
+    manager: StorageManager, async_db_session: AsyncSession
+):
+    """clear_old=True is exact replacement; a same-key row keeps no old value."""
+    dashboard = await DashboardRepository().create(
+        db=async_db_session,
+        name=f"overwrite_{uuid4().hex[:12]}",
+        description="OVERWRITE replacement",
+    )
+    await async_db_session.commit()
+    graph = await GraphRepository().create(
+        db=async_db_session,
+        dashboard_id=dashboard.id,
+        name=f"overwrite_graph_{uuid4().hex[:8]}",
+        type=GraphType.TABLE,
+        config={},
+        dimensions=["region"],
+        metrics=["revenue_sum"],
+    )
+    await async_db_session.commit()
+    # A pre-existing row under the key the overwrite will write.
+    await manager.save_aggregates(
+        dashboard_id=dashboard.id,
+        aggregates=[
+            {
+                "graph_id": graph.id,
+                "dims": {"region": "A"},
+                "metrics": {"revenue_sum": 100},
+            }
+        ],
+        clear_old=False,
+    )
+    # OVERWRITE the dashboard: delete-all, then insert this same-key row.
+    await manager.save_aggregates(
+        dashboard_id=dashboard.id,
+        aggregates=[
+            {
+                "graph_id": graph.id,
+                "dims": {"region": "A"},
+                "metrics": {"revenue_sum": 5},
+            }
+        ],
+        clear_old=True,
+    )
+    rows = (
+        (
+            await async_db_session.execute(
+                select(AggregatedData).where(
+                    AggregatedData.dashboard_id == dashboard.id
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    assert len(rows) == 1
+    assert rows[0].metrics == {"revenue_sum": 5}  # replaced, not 105
+    # The additive policy is unreachable through the overwrite path.
+    with pytest.raises(ValueError, match="OVERWRITE"):
+        await manager.save_aggregates(
+            dashboard_id=dashboard.id,
+            aggregates=[
+                {
+                    "graph_id": graph.id,
+                    "dims": {"region": "A"},
+                    "metrics": {"revenue_sum": 7},
+                }
+            ],
+            clear_old=True,
+            merge=AggregateMergePolicy.ADDITIVE,
+        )
 
 
 @pytest.mark.asyncio

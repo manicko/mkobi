@@ -443,6 +443,9 @@ class StorageManager:
         )
 
         if clear_old:
+            # OVERWRITE is an exact replacement: delete the dashboard's rows and
+            # insert these, never merge. ``_bulk_insert`` pins ``REPLACE``, and
+            # the guard above already refused any additive policy on this path.
             deleted = await self.delete_by_dashboard(dashboard_id)
 
             logger.info(
@@ -753,6 +756,11 @@ class StorageManager:
     ) -> int:
         """Perform the OVERWRITE write as one set-based statement per chunk.
 
+        An OVERWRITE is an exact replacement: the dashboard's rows are deleted
+        first and these rows are inserted, never merged. The merge policy is
+        therefore pinned to ``REPLACE`` here, so no caller can route an additive
+        merge through ``clear_old=True``.
+
         Each statement is an ``INSERT ... SELECT`` over
         ``jsonb_to_recordset(<document bind>)``, so a chunk of N rows costs a
         fixed two bind parameters -- one dashboard UUID and one JSON document --
@@ -766,6 +774,7 @@ class StorageManager:
             aggregates=aggregates,
             table_model=table_model,
             on_conflict=False,
+            merge=AggregateMergePolicy.REPLACE,
         )
 
     async def _bulk_upsert(

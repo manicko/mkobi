@@ -878,6 +878,18 @@ class IngestionBatchService(IIngestionBatchService):
         return await self.status(dashboard_id, batch_id, db)
 
     async def clear(self, dashboard_id: UUID, db: AsyncSession) -> BatchClearResult:
+        """Reset data: delete every aggregate row and bump the epoch, exactly.
+
+        This is the replacement path, not an additive one: it deletes all of the
+        dashboard's aggregate rows and filter vocabulary, sets the data status
+        ``EMPTY`` and bumps ``reset_epoch``/``published_revision``. It writes no
+        aggregate rows itself, so a later import starts from an empty dashboard
+        and produces exactly what a fresh load would; a pre-reset batch is
+        refused by its frozen epoch. The reset takes the same per-dashboard
+        advisory lock as a publication, so a reset and an in-flight publication
+        serialise. (RESET + LOAD means Reset data then a fresh import, never the
+        load-confirmation action.)
+        """
         try:
             await install_timeouts(db, self.config)
             target = await self.guard.lock_dashboard(

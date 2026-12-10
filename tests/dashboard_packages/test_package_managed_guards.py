@@ -264,3 +264,43 @@ async def test_deletion_preserves_shared_and_unrelated_globals(package_env):
         await observer.delete(await observer.get(Filter, unrelated_ids[0]))
         await observer.delete(await observer.get(Layout, unrelated_ids[1]))
         await observer.commit()
+
+
+async def test_reset_clears_every_aggregate_row_and_bumps_the_epoch(package_env):
+    """Reset is delete-all + EMPTY + epoch bump, taken under the managed lock."""
+    from sqlalchemy import func, select
+
+    from mkobi.services.ingestion_batch_service import IngestionBatchService
+    from mkobi.services.managed_dashboard_guard import (
+        ManagedDashboardGuard,
+        package_data_state,
+    )
+
+    maker, actor, _ = package_env
+    result = await activate(package_env)
+    graph_id = next(iter(result.binding.runtime_ids.graphs.values()))
+    async with maker() as db:
+        db.add(
+            AggregatedData(
+                dashboard_id=result.dashboard_id,
+                graph_id=graph_id,
+                dims={"date": "2026-01-01"},
+                metrics={"RtgPerSum": 1},
+            )
+        )
+        await db.commit()
+    service = IngestionBatchService(ManagedDashboardGuard(actor_user_id=actor))
+    async with maker() as db:
+        cleared = await service.clear(result.dashboard_id, db)
+    assert cleared.data_state.status == "empty"
+    assert cleared.data_state.reset_epoch == 1
+    async with maker() as observer:
+        remaining = await observer.scalar(
+            select(func.count())
+            .select_from(AggregatedData)
+            .where(AggregatedData.dashboard_id == result.dashboard_id)
+        )
+        dashboard = await observer.get(Dashboard, result.dashboard_id)
+    assert remaining == 0
+    state = package_data_state(dashboard.config)
+    assert state.status == "empty" and state.reset_epoch == 1
