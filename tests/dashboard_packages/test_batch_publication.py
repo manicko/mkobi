@@ -375,6 +375,140 @@ async def test_append_anyway_adds_to_the_matched_key(managed_case):
     assert state.published_revision == 2
 
 
+async def test_publication_gate_runs_once_and_skips_the_probe_on_empty_graphs(
+    managed_case, monkeypatch
+):
+    """The emptiness gate runs once per publication, not once per flush.
+
+    Every mapped graph receives three rows while ``chunk_rows`` and the flush
+    ceiling are both forced to two, so each graph is written in more than one
+    flush of a single publication. The gate must still be evaluated exactly once
+    (it is a statement about the transaction start, threaded down from
+    ``publish_prepared``), and because every graph was empty at start no
+    stored-row probe may run at all.
+    """
+    from mkobi.data.storage import manager as manager_module
+    from mkobi.workers import ingestion_batch_worker as worker
+
+    _, _, _, config = managed_case
+    config.managed_batch = config.managed_batch.model_copy(update={"chunk_rows": 2})
+    monkeypatch.setattr(worker, "PUBLICATION_ROWS_PER_WRITE", 2)
+
+    gate_calls: list[frozenset] = []
+    original_gate = worker.graphs_empty_at_start
+
+    async def gate(db, dashboard_id, graph_ids):
+        result = await original_gate(db, dashboard_id, graph_ids)
+        gate_calls.append(result)
+        return result
+
+    monkeypatch.setattr(worker, "graphs_empty_at_start", gate)
+
+    probe_calls: list[list] = []
+    original_probe = manager_module.StorageManager._existing_metrics_by_key
+
+    async def probe(self, dashboard_id, aggregates):
+        probe_calls.append([item["graph_id"] for item in aggregates])
+        return await original_probe(self, dashboard_id, aggregates)
+
+    monkeypatch.setattr(
+        manager_module.StorageManager, "_existing_metrics_by_key", probe
+    )
+
+    calls = _record_saves(worker, monkeypatch)
+    result = await run(managed_case, await admit(managed_case, [_dated_rows(3)]))
+
+    assert result.status == State.COMPLETED
+    written = _rows_per_graph(calls)
+    # More than one flush per graph really happened, with every graph's rows
+    # written exactly once.
+    assert set(written.values()) == {3}
+    assert max(rows for rows, _graph in calls) <= 2
+    assert len(calls) > len(written)
+    # The gate evaluated once for the one publication and proved the whole batch
+    # graph set empty at start.
+    assert len(gate_calls) == 1
+    assert set(gate_calls[0]) == set(written)
+    # A fresh import never probes the store.
+    assert probe_calls == []
+
+
+async def test_populated_graph_still_probes_and_merges_through_the_gate(
+    managed_case, monkeypatch
+):
+    """The negative control: a populated graph answers "not empty" and still merges.
+
+    If the gate ever skipped a graph that held stored rows, its probe would not
+    run and its additive contribution would be written as the incoming value
+    instead of the sum. The gate's answer, the probe count and the merged totals
+    are all asserted so the skip cannot pass by disabling merging.
+    """
+    from mkobi.data.storage import manager as manager_module
+    from mkobi.models.ingestion_batch import BatchLoadRequest
+    from mkobi.workers import ingestion_batch_worker as worker
+
+    maker, service, activated, _ = managed_case
+    base = activated.binding.runtime_ids.graphs["annual-brand-volume"]
+    first = await run(
+        managed_case, await admit(managed_case, [[source_row(RtgPerSum="100")]])
+    )
+    assert first.status == State.COMPLETED
+
+    gate_calls: list[frozenset] = []
+    original_gate = worker.graphs_empty_at_start
+
+    async def gate(db, dashboard_id, graph_ids):
+        result = await original_gate(db, dashboard_id, graph_ids)
+        gate_calls.append(result)
+        return result
+
+    monkeypatch.setattr(worker, "graphs_empty_at_start", gate)
+
+    probe_calls: list[list] = []
+    original_probe = manager_module.StorageManager._existing_metrics_by_key
+
+    async def probe(self, dashboard_id, aggregates):
+        probe_calls.append([item["graph_id"] for item in aggregates])
+        return await original_probe(self, dashboard_id, aggregates)
+
+    monkeypatch.setattr(
+        manager_module.StorageManager, "_existing_metrics_by_key", probe
+    )
+
+    incoming = await admit(managed_case, [[source_row(RtgPerSum="50")]])
+    warned = await run(managed_case, incoming)
+    assert warned.status == State.AWAITING_CONFIRMATION
+    async with maker() as db:
+        queued = await service.load(
+            activated.dashboard_id,
+            incoming.id,
+            BatchLoadRequest(
+                generation=warned.generation,
+                warning_revision=warned.warning_revision,
+                report_digest=warned.overlap.digest if warned.overlap else None,
+            ),
+            db,
+        )
+    completed = await run(managed_case, queued)
+    assert completed.status == State.COMPLETED
+
+    # One publication, one gate evaluation, and the populated graph is not in
+    # the set it answers "empty" -- so its probe cannot be skipped.
+    assert len(gate_calls) == 1
+    assert base not in gate_calls[0]
+    assert any(base in ids for ids in probe_calls)
+    async with maker() as db:
+        metrics = await db.scalar(
+            select(AggregatedData.metrics).where(
+                AggregatedData.dashboard_id == activated.dashboard_id,
+                AggregatedData.graph_id == base,
+            )
+        )
+    # 100 + 50, not the replacement 50, with both facts counted.
+    assert metrics["RtgPerSum"] == 150.0
+    assert metrics[COVERAGE_KEY]["measures"]["RtgPerSum"]["observed"] == 2
+
+
 async def test_additive_merge_cost_beside_a_replace_control(managed_case, monkeypatch):
     """Record merge, publication and lock-held seconds beside a replace control.
 

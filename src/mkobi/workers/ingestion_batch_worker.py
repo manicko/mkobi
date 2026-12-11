@@ -4,7 +4,7 @@ import asyncio
 import logging
 import threading
 import time
-from collections.abc import Coroutine, Iterator
+from collections.abc import Coroutine, Iterator, Set as AbstractSet
 from concurrent.futures import TimeoutError as FutureTimeout
 from dataclasses import dataclass
 from datetime import date
@@ -379,6 +379,56 @@ async def detect_append_overlap(
     return AppendOverlap(overlapping_dates=tuple(sorted(overlapping)), report=report)
 
 
+async def graphs_empty_at_start(
+    db: AsyncSession,
+    dashboard_id: UUID,
+    graph_ids: AbstractSet[UUID],
+) -> frozenset[UUID]:
+    """Return the batch graph ids that held zero stored rows at publication start.
+
+    Evaluated exactly once per publication, inside the transaction that already
+    holds the per-dashboard rebuild advisory lock (``managed_target(lock=True)``
+    in ``publish_prepared`` -> :func:`dashboard_rebuild_lock_key`). The gate is a
+    statement about the transactional present -- "zero rows when this publication
+    began" -- so no concurrent writer can insert a row for this dashboard between
+    this check and the flushes: the legacy rebuilder takes the same advisory key
+    for its whole transaction.
+
+    A graph with any stored row is *not* returned, so its additive probe still
+    runs and its contributions still merge; the skip is gated on the publication's
+    emptiness proof, never on a graph that merely looks empty later. One statement
+    covers the whole batch graph set, so the cost is one query per publication
+    rather than one per 8,000-row flush.
+
+    A writer that touched ``aggregated_data`` without taking that lock would
+    invalidate the argument and make the skip unsafe; the managed publisher and
+    the legacy rebuilder are the only writers, and both take the key.
+
+    Args:
+        db: The publication's transaction-scoped session.
+        dashboard_id: The dashboard being published.
+        graph_ids: The batch's whole graph set.
+
+    Returns:
+        The subset of ``graph_ids`` with no stored row for this dashboard.
+    """
+    if not graph_ids:
+        return frozenset()
+    populated = set(
+        (
+            await db.scalars(
+                select(AggregatedData.graph_id)
+                .where(
+                    AggregatedData.dashboard_id == dashboard_id,
+                    AggregatedData.graph_id.in_(graph_ids),
+                )
+                .distinct()
+            )
+        ).all()
+    )
+    return frozenset(graph_id for graph_id in graph_ids if graph_id not in populated)
+
+
 async def publish_prepared(
     admission: BatchAdmission,
     claim: ExecutionClaim,
@@ -465,6 +515,13 @@ async def publish_prepared(
             options_ms: float | None = None
             if prepared.counts.eligible_rows:
                 store_started = time.perf_counter()
+                # Proven once per publication, inside the advisory-locked
+                # transaction, for the batch's whole graph set -- not once per
+                # flush. Charged to ``store_ms`` so the before/after accounts for
+                # this one gate query beside the probes it removes.
+                graphs_empty = await graphs_empty_at_start(
+                    db, target.id, {graph.graph_id for graph in prepared.graphs}
+                )
                 await store_prepared(
                     prepared,
                     staging,
@@ -475,6 +532,7 @@ async def publish_prepared(
                     effective_chunk_rows(
                         admission.policy, config.managed_batch.chunk_rows
                     ),
+                    graphs_empty_at_start=graphs_empty,
                 )
                 store_ms = round((time.perf_counter() - store_started) * 1000.0, 3)
                 options_started = time.perf_counter()
@@ -1061,12 +1119,21 @@ async def store_prepared(
     db: AsyncSession,
     config: Settings,
     chunk_rows: int,
+    *,
+    graphs_empty_at_start: AbstractSet[UUID] = frozenset(),
 ) -> None:
     """Persist the prepared graph chunks in bounded, single-graph writes.
 
     ``chunk_rows`` is the live reader chunk size already capped by the batch's
     admitted aggregate row budget, so publication reads at most the admitted
     budget per chunk whatever the deployment currently configures.
+
+    ``graphs_empty_at_start`` is the publication's per-graph emptiness proof,
+    computed once by ``publish_prepared`` inside the advisory-locked transaction
+    and threaded unchanged to every flush: a graph in it skips the additive
+    stored-row probe, which is a provable no-op for a graph that held zero rows at
+    the transaction start. It is never recomputed here, so it is one evaluation
+    per publication, not one per flush. The default empty set probes every graph.
 
     Consecutive chunks of one graph fill one buffer up to
     :data:`PUBLICATION_ROWS_PER_WRITE`. A chunk is fed into the buffer's
@@ -1102,6 +1169,7 @@ async def store_prepared(
             buffered,
             clear_old=False,
             merge=AggregateMergePolicy.ADDITIVE,
+            graphs_empty_at_start=graphs_empty_at_start,
         )
 
     async def admit(graph_id: UUID, records: list[dict[str, Any]]) -> None:

@@ -669,6 +669,117 @@ async def test_managed_publication_adds_while_legacy_upload_replaces(
 
 
 @pytest.mark.asyncio
+async def test_additive_write_skips_the_probe_only_for_an_empty_at_start_graph(
+    manager: StorageManager, async_db_session: AsyncSession, monkeypatch
+):
+    """The probe skip is gated on the publication's proof, never on live emptiness.
+
+    ``graphs_empty_at_start`` is the managed publication's per-graph fact, not a
+    "look empty now" check, so the manager must honour it exactly: a graph in the
+    set keeps its incoming document without a probe, and a graph absent from it --
+    one that holds a stored row -- still probes and still merges additively. This
+    is the storage-layer half of the negative control that stops the gate from
+    silently disabling merging.
+    """
+    dashboard = await DashboardRepository().create(
+        db=async_db_session,
+        name=f"probe_skip_{uuid4().hex[:12]}",
+        description="gate skips only an empty-at-start graph",
+    )
+    graph = await GraphRepository().create(
+        db=async_db_session,
+        dashboard_id=dashboard.id,
+        name=f"probe_skip_graph_{uuid4().hex[:8]}",
+        type=GraphType.TABLE,
+        config={},
+        dimensions=["region"],
+        metrics=list(MEASURES),
+    )
+    control_graph = await GraphRepository().create(
+        db=async_db_session,
+        dashboard_id=dashboard.id,
+        name=f"probe_control_graph_{uuid4().hex[:8]}",
+        type=GraphType.TABLE,
+        config={},
+        dimensions=["region"],
+        metrics=list(MEASURES),
+    )
+    await async_db_session.commit()
+
+    probes: list[list] = []
+    original = StorageManager._existing_metrics_by_key
+
+    async def spy(self, dashboard_id, aggregates):
+        probes.append([item["graph_id"] for item in aggregates])
+        return await original(self, dashboard_id, aggregates)
+
+    monkeypatch.setattr(StorageManager, "_existing_metrics_by_key", spy)
+
+    first = _managed_metrics(
+        {"RtgPerSum": 5.0, "StandRtgPerSum": 5.0},
+        observed={"RtgPerSum": 1, "StandRtgPerSum": 1},
+        eligible=1,
+    )
+    # Proven empty at publication start: the probe is skipped and the incoming
+    # row is stored exactly as incoming.
+    await manager.save_aggregates(
+        dashboard_id=dashboard.id,
+        aggregates=[{"graph_id": graph.id, "dims": {"region": "A"}, "metrics": first}],
+        clear_old=False,
+        merge=AggregateMergePolicy.ADDITIVE,
+        graphs_empty_at_start={graph.id},
+    )
+    assert probes == []
+    stored = await async_db_session.scalar(
+        select(AggregatedData).where(
+            AggregatedData.dashboard_id == dashboard.id,
+            AggregatedData.graph_id == graph.id,
+        )
+    )
+    assert stored is not None
+    assert stored.metrics["RtgPerSum"] == 5.0
+
+    # Equivalence proof: the same incoming document written to another fresh
+    # graph *with* the probe enabled stores a byte-identical document, so the
+    # skip is exactly the "probe finds nothing" case, not a different write.
+    await manager.save_aggregates(
+        dashboard_id=dashboard.id,
+        aggregates=[
+            {"graph_id": control_graph.id, "dims": {"region": "A"}, "metrics": first}
+        ],
+        clear_old=False,
+        merge=AggregateMergePolicy.ADDITIVE,
+    )
+    control = await async_db_session.scalar(
+        select(AggregatedData).where(
+            AggregatedData.dashboard_id == dashboard.id,
+            AggregatedData.graph_id == control_graph.id,
+        )
+    )
+    assert control is not None
+    assert control.metrics == stored.metrics
+    assert probes == [[control_graph.id]]
+
+    # The graph is not in the set now because it holds a row: the probe runs and
+    # the contribution adds to the stored value instead of replacing it.
+    second = _managed_metrics(
+        {"RtgPerSum": 7.0, "StandRtgPerSum": 7.0},
+        observed={"RtgPerSum": 2, "StandRtgPerSum": 2},
+        eligible=2,
+    )
+    await manager.save_aggregates(
+        dashboard_id=dashboard.id,
+        aggregates=[{"graph_id": graph.id, "dims": {"region": "A"}, "metrics": second}],
+        clear_old=False,
+        merge=AggregateMergePolicy.ADDITIVE,
+    )
+    assert probes == [[control_graph.id], [graph.id]]
+    await async_db_session.refresh(stored)
+    assert stored.metrics["RtgPerSum"] == 12.0
+    assert stored.metrics[COVERAGE_KEY]["measures"]["RtgPerSum"]["observed"] == 3
+
+
+@pytest.mark.asyncio
 async def test_clear_graph_data_compat_deprecated(async_db_session: AsyncSession):
     """Test clear_graph_data_compat emits deprecation warning."""
     graph_id = uuid4()

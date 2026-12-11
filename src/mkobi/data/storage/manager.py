@@ -44,7 +44,7 @@ from __future__ import annotations
 import json
 import logging
 import warnings
-from collections.abc import Mapping
+from collections.abc import Mapping, Set as AbstractSet
 from typing import TYPE_CHECKING, Any, cast
 from uuid import UUID
 
@@ -370,6 +370,7 @@ class StorageManager:
         clear_old: bool = False,
         *,
         merge: AggregateMergePolicy = AggregateMergePolicy.REPLACE,
+        graphs_empty_at_start: AbstractSet[UUID] = frozenset(),
     ) -> int:
         """Save aggregated data.
 
@@ -389,11 +390,23 @@ class StorageManager:
         :func:`mkobi.models.ingestion_batch.merge_additive_metrics`). An
         OVERWRITE (``clear_old=True``) always replaces and cannot be additive.
 
+        ``graphs_empty_at_start`` carries the managed publication's per-graph
+        proof that a graph held no stored rows when the publishing transaction
+        began. It is computed once per publication inside the advisory-locked
+        transaction (``publish_prepared``), never here: this manager is
+        constructed per flush, so a check at this layer would be falsified by the
+        graph's own first flush. For a graph in this set the additive stored-row
+        probe is skipped because it is a provable no-op. The default empty set
+        means "no proof" and probes every graph exactly as before, so every
+        generic and legacy caller is unchanged. It has no effect on ``REPLACE``.
+
         Args:
             dashboard_id: Dashboard ID.
             aggregates: Aggregated data.
             clear_old: Delete old data.
             merge: How a conflicting row's ``metrics`` combine on the upsert path.
+            graphs_empty_at_start: Graphs the publication proved held no stored
+                rows at its start, so their additive probe is skipped.
 
         Returns:
             int: Number of aggregate rows stored by this call, one row per
@@ -473,6 +486,7 @@ class StorageManager:
             aggregates=aggregates,
             table_model=AggregatedData,
             merge=merge,
+            graphs_empty_at_start=graphs_empty_at_start,
         )
 
         logger.info(
@@ -784,6 +798,7 @@ class StorageManager:
         table_model: Any,
         *,
         merge: AggregateMergePolicy = AggregateMergePolicy.REPLACE,
+        graphs_empty_at_start: AbstractSet[UUID] = frozenset(),
     ) -> int:
         """Perform the APPEND write as one set-based upsert statement per chunk.
 
@@ -795,6 +810,8 @@ class StorageManager:
         ``merge`` is forwarded to :meth:`_write_set_based`. The default
         ``REPLACE`` is today's behaviour and is never changed here silently;
         ``ADDITIVE`` is chosen explicitly by the managed publication path.
+        ``graphs_empty_at_start`` is forwarded unchanged and only matters on the
+        ``ADDITIVE`` path.
         """
         return await self._write_set_based(
             dashboard_id=dashboard_id,
@@ -802,6 +819,7 @@ class StorageManager:
             table_model=table_model,
             on_conflict=True,
             merge=merge,
+            graphs_empty_at_start=graphs_empty_at_start,
         )
 
     async def _write_set_based(
@@ -812,6 +830,7 @@ class StorageManager:
         *,
         on_conflict: bool,
         merge: AggregateMergePolicy = AggregateMergePolicy.REPLACE,
+        graphs_empty_at_start: AbstractSet[UUID] = frozenset(),
     ) -> int:
         """Write rows in set-based chunks, optionally as an UPSERT.
 
@@ -834,6 +853,11 @@ class StorageManager:
         conflict target, canonical ``dims`` and chunked statement shape are
         unchanged. An additive merge is valid only on the UPSERT path.
 
+        ``graphs_empty_at_start`` is the publication's per-graph proof that a
+        graph held no stored rows when the publishing transaction began; for a
+        graph in it the stored-row probe is skipped. See
+        :meth:`_merge_additive_chunk` for the safety argument.
+
         Args:
             dashboard_id: Dashboard owning every row in ``aggregates``.
             aggregates: Validated aggregate dicts (``graph_id``, ``dims``,
@@ -842,6 +866,8 @@ class StorageManager:
             on_conflict: When True, append the UPSERT clause; when False, the
                 plain insert used by the OVERWRITE path.
             merge: How a conflicting row's ``metrics`` combine.
+            graphs_empty_at_start: Graphs whose stored-row additive probe is a
+                proven no-op for this publication.
 
         Returns:
             The number of rows written (one per input aggregate).
@@ -853,7 +879,9 @@ class StorageManager:
         for start in range(0, len(aggregates), self.ROWS_PER_STATEMENT):
             chunk = aggregates[start : start + self.ROWS_PER_STATEMENT]
             if merge is AggregateMergePolicy.ADDITIVE:
-                chunk = await self._merge_additive_chunk(dashboard_id, chunk)
+                chunk = await self._merge_additive_chunk(
+                    dashboard_id, chunk, graphs_empty_at_start=graphs_empty_at_start
+                )
 
             # One bounded document per chunk. Graph ids are UUID strings and
             # dims are canonicalised here, so the value PostgreSQL indexes is
@@ -929,6 +957,8 @@ class StorageManager:
         self,
         dashboard_id: UUID,
         chunk: list[dict[str, Any]],
+        *,
+        graphs_empty_at_start: AbstractSet[UUID] = frozenset(),
     ) -> list[dict[str, Any]]:
         """Combine one chunk's incoming rows with their stored rows, once per key.
 
@@ -937,10 +967,35 @@ class StorageManager:
         merged with its stored row when one exists. A brand-new key keeps its
         incoming document unchanged. Duplicate keys inside the chunk are not
         reduced here -- they still reach the UPSERT and are refused there.
+
+        Per-row ``validate_additive_metrics`` runs on every row regardless of the
+        probe: it is store-independent and is the only write-time enforcement of
+        the value-versus-count invariant for the *incoming* documents, so it is
+        never skipped alongside the probe.
+
+        A graph in ``graphs_empty_at_start`` skips the stored-row probe: the
+        managed publication proved, once inside the transaction that already holds
+        the per-dashboard rebuild advisory lock (``publish_prepared`` ->
+        ``managed_target(lock=True)`` -> ``dashboard_rebuild_lock_key``), that the
+        graph held zero rows. The legacy rebuilder takes the same advisory key for
+        its whole transaction, so no concurrent writer can insert a row for this
+        dashboard between that check and these flushes. Within one publication the
+        merged keys are globally unique per ``(graph_id, dims)`` key, so a graph
+        that was empty at start receives only new keys, for which combining an
+        absent stored value is exactly the incoming value. Any writer that does
+        not take the same lock would invalidate that argument -- that is the
+        invariant this skip depends on, not the graph happening to be empty now.
         """
         for aggregate in chunk:
             validate_additive_metrics(aggregate["metrics"])
-        existing = await self._existing_metrics_by_key(dashboard_id, chunk)
+        probe = [
+            aggregate
+            for aggregate in chunk
+            if aggregate["graph_id"] not in graphs_empty_at_start
+        ]
+        existing = (
+            await self._existing_metrics_by_key(dashboard_id, probe) if probe else {}
+        )
         merged: list[dict[str, Any]] = []
         for aggregate in chunk:
             stored = existing.get(self._aggregate_key(aggregate))
