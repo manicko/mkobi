@@ -243,25 +243,81 @@ def test_merge_key_still_parses(
     }
 
 
-def test_merge_override_is_refused_as_a_duplicate(
+def test_merge_override_keeps_the_explicit_key(
     planning_state: types.ModuleType,
     tmp_path: Path,
 ) -> None:
-    """A merge includes; overriding a merged key repeats it, and that is refused."""
+    """An explicit key overrides a merged one and wins, with no finding.
+
+    YAML merge semantics: ``<<: *anchor`` contributes pairs, and a key the
+    mapping states itself overrides the contributed one instead of repeating it.
+    """
     path = _write(
         tmp_path,
         "override.yaml",
+        """
+        base: &base
+          a: 1
+          b: 2
+        child:
+          <<: *base
+          b: 3
+        """,
+    )
+    documents = planning_state.load_documents(path)
+    assert documents[0]["child"] == {"a": 1, "b": 3}
+
+    # The same construct inside a record file produces no finding at all.
+    root = tmp_path / "merge-repo"
+    _write(
+        root,
+        REGISTRY_PATH,
+        """
+        version: 1
+        milestones:
+          - &row
+            id: PWF-01
+            track: pwf
+            title: Outcome-driven planning workflow
+            status: in-progress
+            owner: tech-lead
+          - <<: *row
+            id: PWF-02
+            title: A second milestone
+        """,
+    )
+    _write(root, OBJECTIVES_PATH, _dump({"version": 1, "objectives": [_objective()]}))
+    _write(root, TASK_PATH, _dump(_task()))
+    corpus = planning_state.load_corpus(root)
+    assert corpus.findings == ()
+    assert [row.id for row in corpus.registry.milestones] == ["PWF-01", "PWF-02"]
+    merged = corpus.registry.milestones[1]
+    assert merged.track == "pwf"
+    assert merged.title == "A second milestone"
+
+
+def test_literal_repeat_beside_a_merge_is_still_refused(
+    planning_state: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """Skipping the merge indicator must not mask a real repeat beside it."""
+    path = _write(
+        tmp_path,
+        "override-duplicate.yaml",
         """
         base: &base
           track: pwf
         milestone:
           <<: *base
           track: trr
+          track: dai
         """,
     )
     with pytest.raises(planning_state.RecordSchemaError) as excinfo:
         planning_state.load_documents(path)
+    assert excinfo.value.check == planning_state.CHECK_DUPLICATE_KEY
     assert "duplicate key 'track'" in str(excinfo.value)
+    assert "line 5" in str(excinfo.value)
 
 
 def test_multi_document_record_file_is_refused_with_the_count(

@@ -16,14 +16,14 @@ What the loader refuses that ``yaml.safe_load`` accepts
 last duplicate key and no model ever sees the collision. Three layers close
 that, and none of them is sufficient alone:
 
-1. :class:`StrictLoader` calls ``flatten_mapping`` first (a naive override
-   refuses every ``<<`` merge key) and then refuses a repeated key with a
-   ``yaml.constructor.ConstructorError`` naming the key, its line and its mark.
-   A merge is therefore an *include*: an explicit key that repeats a merged key
-   is refused as a duplicate rather than silently overriding it. That is
-   stricter than PyYAML and is the deliberate choice of this contract - it also
-   closes the case of a duplicate inside an anchored mapping that is only ever
-   merged, which the merged node would otherwise hide.
+1. :class:`StrictLoader` scans a mapping's own keys - before
+   ``flatten_mapping`` merges an anchored mapping in - and refuses a key the
+   mapping itself repeats with a ``yaml.constructor.ConstructorError`` naming
+   the key, its line and its mark. Merge semantics are preserved rather than
+   overridden: the merge indicator ``<<`` is not a key, a mapping may carry more
+   than one, and an explicit key that overrides a merged key is legal YAML whose
+   explicit value wins. A duplicate inside an anchored mapping is still refused
+   when that anchor's own mapping is constructed.
 2. The Pydantic v2 records below validate with ``extra="forbid"``,
    ``strict=True`` and ``frozen=True``, dispatched from
    :data:`SCHEMA_VERSIONS` on the record's ``version``.
@@ -197,6 +197,9 @@ _CRITERION_ID = re.compile(r"^[A-Za-z][A-Za-z0-9_.-]*$")
 _REFERENCE_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:-]*$")
 _YAML_FENCE = re.compile(r"^```ya?ml[ \t]*$")
 _FENCE = re.compile(r"^```")
+#: PyYAML's tag for a merge indicator (``<<``), which contributes the pairs of
+#: an anchored mapping and is not a key of the mapping that carries it.
+_MERGE_TAG = "tag:yaml.org,2002:merge"
 
 _ID_QUOTE_MESSAGE = (
     "must be a quoted string: write it as '1234' (quote it), because YAML reads "
@@ -250,13 +253,18 @@ def warn(check: str, detail: str) -> Finding:
 
 
 class StrictLoader(yaml.SafeLoader):
-    """A ``SafeLoader`` that refuses a repeated mapping key.
+    """A ``SafeLoader`` that refuses a key a mapping itself repeats.
 
-    ``flatten_mapping`` runs first because the unmerged node still carries the
-    ``<<`` entry and every pair the merge contributes would be invisible;
-    refusing after the merge has been applied is what makes an override of a
-    merged key a duplicate instead of a silent win. ``SafeLoader`` already
-    refuses an unknown tag, so no constructor for an arbitrary object is added.
+    The duplicate scan runs on the pairs the author wrote, *before*
+    ``flatten_mapping`` merges an anchored mapping in, so YAML merge semantics
+    survive: an explicit key that overrides a key contributed by ``<<: *anchor``
+    is legal, the explicit value wins, and the merge indicator itself is not a
+    key (a mapping may carry more than one). A repeat among the mapping's own
+    literal keys is still refused with the key and the line of its first
+    definition. A duplicate inside an anchored mapping is caught when that
+    anchor's own mapping is constructed, which is the case for every anchor a
+    document defines as a value. ``SafeLoader`` already refuses an unknown tag,
+    so no constructor for an arbitrary object is added.
     """
 
     def construct_mapping(  # type: ignore[override]
@@ -264,10 +272,12 @@ class StrictLoader(yaml.SafeLoader):
         node: MappingNode,
         deep: bool = False,
     ) -> dict[Any, Any]:
-        """Construct one mapping, refusing a key that appears twice."""
-        self.flatten_mapping(node)
+        """Construct one mapping, refusing a key the mapping itself repeats."""
         seen: dict[Any, Any] = {}
         for key_node, _value_node in node.value:
+            if key_node.tag == _MERGE_TAG:
+                # A merge indicator contributes pairs; it is not a key.
+                continue
             key = self.construct_object(key_node, deep=deep)
             if not isinstance(key, Hashable):
                 # A complex key cannot be compared here; PyYAML reports it.
@@ -281,6 +291,7 @@ class StrictLoader(yaml.SafeLoader):
                     key_node.start_mark,
                 )
             seen[key] = key_node
+        self.flatten_mapping(node)
         return super().construct_mapping(node, deep=deep)
 
 
