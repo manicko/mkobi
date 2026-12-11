@@ -467,3 +467,14 @@ out_of_scope:
   - >-
     The documentation and record drifts owned by task 371 (F5a, F5b, F2, F6, F7a) and the
     lifecycle refusal/ambiguity matrix owned by task 271.
+
+provenance_note: >-
+  Authored by the Planner on 2026-12-11 under the maintainer's D2 approval, after
+  `a5094139` (the planning commit that registered tasks 367-371) had already been
+  committed. This task was never committed to `.ai/tasks/todo/`: the implementing
+  commit `9a9fd14f` adds the `done/` file as a new path with no `todo/` deletion, so
+  there is no planning-time blob of this task in Git. The file's bytes were unchanged
+  between authoring and the move to `done/` - the pre-handoff SHA-256 is
+  `8bd4e24e94094804d519c2147f4b4494393c3e18f73b5011ef7d2541b57f848f`
+  (`8bd4e24e...f848f`) - so the task text recorded here is the authored text, not a
+  post-implementation rewrite.

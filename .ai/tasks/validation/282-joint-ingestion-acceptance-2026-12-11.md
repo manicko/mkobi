@@ -43,7 +43,7 @@ containers actually ran; the runtime row is the authoritative one for the non-ro
 | Parser spool | `UPLOAD__SPOOL_PARSER_SLOTS=2`, `UPLOAD__SPOOL_CAPACITY_BYTES=268435456`, `TMPDIR`/`UPLOAD__SPOOL_DIR=/run/mkobi-upload-spool` as a 256 MiB tmpfs (`size=268435456,uid=100,gid=101,mode=0700`) | render (`docker-compose.yml:245,252,256,164`) |
 | Staging reserve — live | `MKOBI_ACCEPTANCE_STAGING_RESERVE_BYTES=4294967296` (4 GiB), forwarded as `UPLOAD__DATA_VOLUME_RESERVE_BYTES` to **both** `app` and `rq-worker` | render, run log |
 | Staging reserve — constrained | `33554432` (32 MiB, positive and strictly below the bound), forwarded to both services | run log |
-| Bounded staging volume | external named volume `mkobi-cosmic-eagle-97a59c66-acceptance-staging`, `tmpfs`, `size=134217728` (128 MiB), `uid=100,gid=101,mode=0700`, label `com.mkobi.acceptance.worktree=mkobi-acceptance-cosmic-eagle-97a59c66`; mounted at `/app/data/tmp_uploads` in `app`, `rq-worker` and the runner | provisioning transcript |
+| Bounded staging volume | external named volume `mkobi-cosmic-eagle-97a59c66-acceptance-staging`, `tmpfs`, `size=134217728` (128 MiB), `uid=100,gid=101,mode=0700`, label `com.mkobi.acceptance.worktree=mkobi-acceptance-cosmic-eagle-97a59c66`; in the **constrained** configuration it is mounted at `/app/data/tmp_uploads` in `app`, `rq-worker` and the runner, while the **live** configuration mounts `acceptance_live_staging` at the same bucket instead | provisioning transcript |
 | Live staging | `mkobi-acceptance-..._acceptance_live_staging` host-backed volume at the same bucket; filesystem total `1081101176832 B`, free `885456998400 B` at the module's first read | module log |
 | Platformdirs | No platformdirs patch reaches the deployed shape: `app`/`rq-worker` receive only the compose-declared environment, and the residence module's third test makes `platformdirs.user_cache_dir` raise for the upload path and still passes | run log, module source |
 
@@ -231,9 +231,11 @@ flag or a substituted double.
 | Refused managed dashboard: logs / members / aggregates | `0 / 1 / 0` (the batch row is the declared member, nothing was published) |
 | Parser `in_use` after the refusals | `0` |
 
-No stranded row, no retained partial and no split lock identity appeared in any scenario: the lock is
-the single `.staging_volume.lock` accounting file at the bucket root, written by the one shared
-filesystem both services mount (same device, same total).
+No stranded row and no retained partial appeared in any scenario. Exactly one lock file was present
+at the bucket root — the single `.staging_volume.lock` accounting file, written by the one shared
+filesystem both services mount (same device, same total). No split lock identity appeared; that
+absence is derived from this single observed file rather than asserted by a dedicated check, because
+the module's partial scan deliberately excludes the accounting files (the lock among them).
 
 ### 4.7 Recovery
 
@@ -408,3 +410,22 @@ known_observations:
       defect outside the 367-372 batch (the test cannot distinguish "the sweep never started" from
       "cancellation was never delivered"). Gate 282's criteria are unaffected.
 ```
+
+---
+
+## 12. record_notes:
+
+What a reader cannot reconstruct from Git alone about how this batch's task files reached `done/`:
+
+- **Four tasks moved byte-identical** to `done/` — 369, 371, 368, 282. Their `todo/` and `done/`
+  blobs are the same object, so the recorded text is the planned text.
+- **Two tasks moved with dated, attributed amendments included in the move commit** — 367 (the
+  allocation decision: dynamic loopback host ports, seed-derived edge subnet, Git-bundled OpenSSL,
+  build inputs, memory-quiet window) and 370 (task 369's `go-with-changes` adjustments A1-A7). Each
+  amendment is recorded inside the file and is visible in the diff from `a5094139`; the move commit
+  carries the amended bytes, not the planned bytes.
+- **372 was added at delivery**, not planned: it was never committed to `todo/`, and `9a9fd14f`
+  introduces the `done/` file as a new path. See its `provenance_note`.
+
+This corrects the earlier over-broad statement that all six moved unchanged: four moved
+byte-identical, two moved with their dated amendments, and 372 was authored at delivery.
