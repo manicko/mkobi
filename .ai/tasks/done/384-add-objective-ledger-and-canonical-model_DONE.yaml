@@ -176,7 +176,7 @@ acceptance_evidence:
 
 tests_to_run:
   - "uv run --no-sync pytest tests/test_planning_state.py -q --no-cov"
-  - "uv run --no-sync ruff check .ai/tools/planning_state.py"
+  - "uv run --no-sync ruff check .ai/tools/planning_state.py tests/test_planning_state.py"
   - "uv run --no-sync python .ai/tools/roadmap.py check"
 
 out_of_scope:
