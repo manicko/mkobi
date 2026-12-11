@@ -20,12 +20,17 @@ repository; task state is read from ``.ai/tasks/{todo,done}`` by the
     ``Milestone | Status | Owner | Open tasks | Next action`` for the
     milestones that are ``in-progress``, ``blocked`` or ``planned``, in that
     order. The milestone cell is a link built from the milestone's ``track``
-    through the registry's ``tracks:`` mapping, and ``Next action`` is the
-    ``blocked_by`` text for a blocked milestone and the lowest-numbered open
-    task's title otherwise. Output is deterministic and carries no timestamp,
-    so a second run is a no-op. Markers absent means refuse to write: the
-    generator never guesses where its region belongs and never touches the rest
-    of the document.
+    through the registry's ``tracks:`` mapping.
+
+    ``Next action`` is the shared readiness continuation of
+    :mod:`planning_graph`: the first ready task in the deterministic order, or -
+    when nothing is ready - the owning blocker, the pending decision or the
+    acceptance gate. A current milestone therefore never renders an empty cell
+    while it holds work, and check 6 compares exactly what this command writes,
+    so the check and the render cannot disagree. Output is deterministic and
+    carries no timestamp, so a second run is a no-op. Markers absent means
+    refuse to write: the generator never guesses where its region belongs and
+    never touches the rest of the document.
 
 Check vocabulary
 ----------------
@@ -57,6 +62,24 @@ WARN (printed, exit stays ``0``)
     2. A file in ``.ai/tasks/done/`` does not carry ``status: done``.
     3. A file in ``.ai/tmp/`` is older than 14 days and its name is not
        referenced by any tracked file.
+    4. ``dependency``: a prerequisite is dangling, self-referential, cyclic,
+       ambiguous between legacy forms, cancelled or superseded without a
+       successor, or a retired id without an archive receipt. The finding names
+       the task, the offending reference, the reason and the owner.
+    5. ``priority``: a task declares a priority outside the closed table
+       ``critical|major|high|medium|normal``.
+    6. ``continuity``: an active objective has no resolvable continuation, a
+       planned stage whose trigger is met is still a placeholder, or a
+       continuation or deferral is overdue.
+    7. ``milestone-continuation``: a current milestone has no next action that
+       is a task, a blocker, a decision or an acceptance gate.
+
+    Classes 4-7 come from :mod:`planning_graph`, the one readiness and
+    integrity implementation this module consumes. Under the milestone's
+    temporary compatibility policy each enters as ``WARN`` with an enumerable
+    finding set and a named promotion owner (``395`` promotes the ones it
+    clears); none is hidden, and none reddens the build for a defect the
+    milestone has already scheduled.
 
 Interpretation notes (deliberate, because the contract is silent):
 
@@ -118,6 +141,8 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import unquote
 
+import planning_graph
+import planning_state
 import yaml
 
 logger = logging.getLogger(__name__)
@@ -522,8 +547,23 @@ def task_directories(root: Path) -> list[Path]:
     )
 
 
-def load_tasks(root: Path) -> list[TaskFile]:
-    """Return every task file in every task directory under ``.ai/tasks/``."""
+def load_tasks(
+    root: Path,
+    records: Sequence[planning_state.TaskRecord] | None = None,
+) -> list[TaskFile]:
+    """Return every task file in every task directory under ``.ai/tasks/``.
+
+    The values are converged on the canonical record model in
+    :mod:`planning_state` when a record loads, so a status, title, id or
+    milestone is read once by the shared loader rather than parsed a second
+    time. Membership and the numeric prefix stay this module's own surface: a
+    file the schema refuses is still read line by line and still participates in
+    check 4 and check 5, because a broken record must not disappear from the
+    queue it sits in.
+    """
+    if records is None:
+        records = planning_state.load_tasks(root, [])
+    known = {record.source_path: record for record in records}
     tasks: list[TaskFile] = []
     for directory in task_directories(root):
         for path in sorted(
@@ -531,18 +571,30 @@ def load_tasks(root: Path) -> list[TaskFile]:
             for candidate in directory.iterdir()
             if candidate.is_file() and candidate.suffix in TASK_SUFFIXES
         ):
-            fields = read_task_fields(path)
+            relative = path.relative_to(root).as_posix()
             prefix, number = task_prefix(path.name)
+            record = known.get(relative)
+            if record is not None:
+                identifier = record.id
+                title = record.title
+                status = record.status
+                milestone = record.roadmap_milestone or ""
+            else:
+                fields = read_task_fields(path)
+                identifier = fields.get("id", "")
+                title = fields.get("title", "")
+                status = fields.get("status", "")
+                milestone = fields.get("roadmap_milestone", "")
             tasks.append(
                 TaskFile(
-                    path=path.relative_to(root).as_posix(),
+                    path=relative,
                     queue=directory.name,
                     prefix=prefix,
                     number=number,
-                    identifier=fields.get("id", ""),
-                    title=fields.get("title", ""),
-                    status=fields.get("status", ""),
-                    milestone=fields.get("roadmap_milestone", ""),
+                    identifier=identifier,
+                    title=title,
+                    status=status,
+                    milestone=milestone,
                 )
             )
     return tasks
@@ -602,35 +654,29 @@ def open_tasks_by_milestone(tasks: Iterable[TaskFile]) -> dict[str, list[TaskFil
     return grouped
 
 
-def _ordering_key(task: TaskFile) -> tuple[bool, int, str]:
-    """Sort missing prefixes last, then by number, then by path."""
-    return (task.number is None, task.number or 0, task.path)
+def next_action(graph: planning_graph.TaskGraph, milestone_id: str) -> str:
+    """Return the milestone's next action from the shared readiness engine.
 
-
-def next_action(open_tasks: Sequence[TaskFile]) -> str:
-    """Return the lowest-numbered open task's title, or ``-``."""
-    ordered = sorted(open_tasks, key=_ordering_key)
-    if not ordered:
-        return EMPTY_CELL
-    head = ordered[0]
-    if head.title:
-        return f"{head.label} - {head.title}"
-    return head.label
-
-
-def milestone_next_action(milestone: Milestone, open_tasks: Sequence[TaskFile]) -> str:
-    """Return what the milestone waits for next.
-
-    A blocked row exists to show the blocker, so it carries ``blocked_by``; an
-    open task id there would hide exactly the thing the row is for. Every other
-    row carries the lowest-numbered open task's title.
+    This is a delegation, not a second rule: the ordering, the readiness answer
+    and the no-ready fallback all live in :mod:`planning_graph`, so the check,
+    the render and dispatch selection cannot disagree.
     """
-    if milestone.status == "blocked":
-        return milestone.blocked_by or EMPTY_CELL
-    return next_action(open_tasks)
+    return planning_graph.milestone_continuation(graph, milestone_id).text
 
 
-def render_region(registry: Registry, tasks: Iterable[TaskFile]) -> list[str]:
+def milestone_next_action(
+    milestone: Milestone,
+    graph: planning_graph.TaskGraph,
+) -> str:
+    """Return what the milestone waits for next."""
+    return next_action(graph, milestone.identifier)
+
+
+def render_region(
+    registry: Registry,
+    tasks: Iterable[TaskFile],
+    graph: planning_graph.TaskGraph,
+) -> list[str]:
     """Return the Now block lines, markers included, in deterministic order."""
     grouped = open_tasks_by_milestone(tasks)
     lines = [
@@ -651,7 +697,7 @@ def render_region(registry: Registry, tasks: Iterable[TaskFile]) -> list[str]:
                     milestone.status,
                     milestone.owner,
                     str(len(claimed)),
-                    milestone_next_action(milestone, claimed),
+                    milestone_next_action(milestone, graph),
                 ))
             )
     lines.append(END_MARKER)
@@ -914,6 +960,7 @@ def _check_now_block(
     root: Path,
     registry: Registry,
     tasks: Iterable[TaskFile],
+    graph: planning_graph.TaskGraph,
     findings: list[Finding],
 ) -> None:
     """Check 6: the Now block is present and matches what ``render`` produces."""
@@ -940,7 +987,7 @@ def _check_now_block(
             )
         )
         return
-    expected = render_region(registry, tasks)
+    expected = render_region(registry, tasks, graph)
     actual = [line.rstrip() for line in lines[region.start : region.stop]]
     if actual == expected:
         return
@@ -963,6 +1010,19 @@ def _check_now_block(
             f"expected {wanted_line!r}",
         )
     )
+
+
+def _check_planning_graph(
+    graph: planning_graph.TaskGraph,
+    findings: list[Finding],
+) -> None:
+    """Report the shared integrity and continuity classes, staged as ``WARN``.
+
+    Nothing is filtered: the graph's enumerable finding set is published, and
+    the class's promotion owner flips it in the commit that removes it.
+    """
+    for integrity in planning_graph.integrity_findings(graph):
+        findings.append(integrity.to_finding())
 
 
 def _check_document_links(
@@ -1178,16 +1238,25 @@ def _check_tmp_retention(root: Path, findings: list[Finding]) -> None:
 
 
 def run_checks(root: Path) -> list[Finding]:
-    """Return every finding for ``root`` in check order."""
+    """Return every finding for ``root`` in check order.
+
+    The corpus is loaded once and shared by the Now block and the graph. The
+    record-schema findings the loader collects belong to classes this lane does
+    not yet publish, so they are read and left alone rather than reprinted under
+    a roadmap check name.
+    """
     findings: list[Finding] = []
     registry = _check_registry(root, findings)
-    tasks = load_tasks(root)
+    corpus = planning_state.load_corpus(root)
+    graph = planning_graph.build_graph(corpus)
+    tasks = load_tasks(root, corpus.tasks)
     _check_statuses(registry.milestones, findings)
     _check_milestone_consistency(root, registry.milestones, findings)
     _check_tracks(root, registry, findings)
     _check_task_milestones(tasks, registry, findings)
     _check_task_prefixes(tasks, findings)
-    _check_now_block(root, registry, tasks, findings)
+    _check_now_block(root, registry, tasks, graph, findings)
+    _check_planning_graph(graph, findings)
     _check_links(root, findings)
     _check_skill_links(root, findings)
     _check_orphans(root, findings)
@@ -1240,7 +1309,12 @@ def command_render(root: Path) -> int:
             END_MARKER,
         )
         return EXIT_FAIL
-    rendered = render_region(registry, load_tasks(root))
+    corpus = planning_state.load_corpus(root)
+    rendered = render_region(
+        registry,
+        load_tasks(root, corpus.tasks),
+        planning_graph.build_graph(corpus),
+    )
     if [line.rstrip() for line in lines[region.start : region.stop]] == rendered:
         sys.stdout.write("roadmap render: Now block already current\n")
         return EXIT_OK

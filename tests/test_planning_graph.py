@@ -1,0 +1,1299 @@
+"""Contract tests for the shared readiness and integrity engine.
+
+The module under test is ``.ai/tools/planning_graph.py``. ``.ai/tools`` is put on
+``sys.path`` so the sibling imports resolve, and each module is registered in
+``sys.modules`` before ``exec_module`` - a dataclass resolves its module by name,
+the requirement ``tests/test_planning_state.py`` records. Every fixture is a
+miniature repository under ``tmp_path``: a registry, an objective ledger, a task
+queue and an archive of receipts. No application module is imported, so the
+suite runs on a host without ``libmagic``.
+
+The negative cases are the deliverable. A readiness rule that has only seen
+valid input is unproven, so the fixtures reproduce every invalid edge the engine
+must refuse - dangling, self, cyclic, ambiguous legacy, cancelled and superseded
+prerequisites, a retired id with and without a receipt - plus a stranded
+objective beside a healthy sibling, a stale placeholder, an overdue deferral, a
+research task that releases nothing until its verdict is recorded, and the live
+corpus rows the task names by id.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import importlib.util
+import sys
+import textwrap
+import types
+from datetime import date
+from pathlib import Path
+from typing import Any
+
+import pytest
+import yaml
+
+_REPO_ROOT = Path(__file__).resolve().parents[1]
+_TOOLS = _REPO_ROOT / ".ai" / "tools"
+TOOL_PATH = _TOOLS / "planning_graph.py"
+STATE_PATH = _TOOLS / "planning_state.py"
+ROADMAP_PATH = _TOOLS / "roadmap.py"
+
+REGISTRY_PATH = ".ai/roadmap.yaml"
+OBJECTIVES_PATH = ".ai/objectives.yaml"
+ROADMAP_DOC = "docs/ROADMAP.md"
+TRACK_DOC = "docs/roadmap/r-pwf.md"
+ARCHIVE_PATH = "docs/roadmap/archive/2026.md"
+
+
+def _load(name: str, path: Path) -> types.ModuleType:
+    """Load one tracked module, registering it before ``exec_module``."""
+    if name in sys.modules:
+        return sys.modules[name]
+    if str(_TOOLS) not in sys.path:
+        sys.path.insert(0, str(_TOOLS))
+    spec = importlib.util.spec_from_file_location(name, path)
+    if spec is None or spec.loader is None:
+        raise RuntimeError(f"cannot load {path}")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+@pytest.fixture(scope="module")
+def planning_state() -> types.ModuleType:
+    """Return the canonical planning model."""
+    return _load("planning_state", STATE_PATH)
+
+
+@pytest.fixture(scope="module")
+def planning_graph(planning_state: types.ModuleType) -> types.ModuleType:
+    """Return the graph module under test, loaded over the canonical model."""
+    return _load("planning_graph", TOOL_PATH)
+
+
+@pytest.fixture(scope="module")
+def roadmap(
+    planning_state: types.ModuleType,
+    planning_graph: types.ModuleType,
+) -> types.ModuleType:
+    """Return the roadmap CLI module, sharing the two loaded modules."""
+    return _load("roadmap", ROADMAP_PATH)
+
+
+# ---------------------------------------------------------------------------
+# Fixtures
+# ---------------------------------------------------------------------------
+
+
+def _write(root: Path, relative: str, text: str) -> Path:
+    """Write ``text`` at ``relative`` under ``root`` and return the path."""
+    path = root / relative
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(textwrap.dedent(text).lstrip("\n"), encoding="utf-8")
+    return path
+
+
+def _dump(document: Any) -> str:
+    """Return one YAML document as text, preserving the author's key order."""
+    return yaml.safe_dump(document, sort_keys=False)
+
+
+def _milestone(**overrides: Any) -> dict[str, Any]:
+    """Return one registry milestone row."""
+    record: dict[str, Any] = {
+        "id": "M1",
+        "track": "pwf",
+        "title": "Milestone one",
+        "status": "in-progress",
+        "owner": "tech-lead",
+        "review_by": date(2027, 1, 15),
+        "accepts_when": ["One claim the milestone is accepted against"],
+    }
+    record.update(overrides)
+    return record
+
+
+def _objective(**overrides: Any) -> dict[str, Any]:
+    """Return one objective in the canonical shape."""
+    record: dict[str, Any] = {
+        "id": "OBJ-001",
+        "statement": "One durable objective.",
+        "owner": "tech-lead",
+        "milestone": "M1",
+        "kind": "product",
+        "scope": "The planning tooling.",
+        "state": "active",
+        "criteria": [
+            {
+                "id": "C1",
+                "statement": "One criterion.",
+                "mandatory": True,
+                "requires_discovery": False,
+            }
+        ],
+        "sources": [],
+        "amendments": [],
+    }
+    record.update(overrides)
+    return record
+
+
+def _task(identifier: str, **overrides: Any) -> dict[str, Any]:
+    """Return one task record in the live shape."""
+    record: dict[str, Any] = {
+        "id": identifier,
+        "title": f"Task {identifier}",
+        "type": "implementation",
+        "status": "pending",
+        "priority": "high",
+        "roadmap_milestone": "M1",
+    }
+    record.update(overrides)
+    return record
+
+
+def _repository(
+    tmp_path: Path,
+    *,
+    milestones: list[dict[str, Any]] | None = None,
+    objectives: list[dict[str, Any]] | None = None,
+    tasks: list[tuple[str, dict[str, Any]]] | None = None,
+    receipts: str | None = None,
+    roadmap_doc: bool = False,
+) -> Path:
+    """Build a miniature repository and return its root."""
+    root = tmp_path / "repo"
+    _write(
+        root,
+        REGISTRY_PATH,
+        _dump({
+            "version": 1,
+            "updated": date(2026, 12, 11),
+            "tracks": {"pwf": TRACK_DOC},
+            "milestones": milestones if milestones is not None else [_milestone()],
+        }),
+    )
+    _write(
+        root,
+        OBJECTIVES_PATH,
+        _dump({
+            "version": 1,
+            "objectives": objectives if objectives is not None else [],
+        }),
+    )
+    for queue, record in tasks or [("todo", _task("001"))]:
+        name = f"{record['id']}-task.yaml"
+        _write(root, f".ai/tasks/{queue}/{name}", _dump(record))
+    if receipts is not None:
+        _write(root, ARCHIVE_PATH, receipts)
+    if roadmap_doc:
+        _write(root, TRACK_DOC, "# M1\n\nMilestone one.\n")
+        _write(
+            root,
+            ROADMAP_DOC,
+            """# Roadmap
+
+See [the track](roadmap/r-pwf.md).
+
+## Now
+
+<!-- BEGIN:now -->
+<!-- END:now -->
+""",
+        )
+    return root
+
+
+def _graph(planning_state: types.ModuleType, planning_graph: types.ModuleType, root: Path) -> Any:
+    """Return the built graph of one fixture repository."""
+    return planning_graph.build_graph(planning_state.load_corpus(root))
+
+
+def _details(
+    planning_graph: types.ModuleType,
+    graph: Any,
+    check: str,
+) -> list[Any]:
+    """Return the findings of one class."""
+    return [
+        finding
+        for finding in planning_graph.integrity_findings(graph)
+        if finding.check == check
+    ]
+
+
+def _receipt(
+    identifier: str,
+    outcome: str,
+    *,
+    milestone: str = "M2",
+    replaced_by: str | None = None,
+) -> str:
+    """Return one archive file holding a single receipt."""
+    replaced = f"    replaced_by: '{replaced_by}'\n" if replaced_by else ""
+    return f"""```yaml
+milestone: {milestone}
+satisfied_at: b3eff308
+tasks:
+  - id: '{identifier}'
+    outcome: {outcome}
+{replaced}```"""
+
+
+# ---------------------------------------------------------------------------
+# Reference normalisation
+# ---------------------------------------------------------------------------
+
+
+def test_normalise_reference_collapses_every_legacy_form(
+    planning_graph: types.ModuleType,
+) -> None:
+    """Bare, quoted, padded, prefixed and stem forms name one identity."""
+    forms = [
+        "28",
+        "028",
+        "'028'",
+        '"028"',
+        "TASK_028",
+        "TASK-28",
+        "task 28",
+        "028-apply-approved-import-bounds_DONE.yaml",
+        "028-apply-approved-import-bounds_DONE",
+    ]
+    assert {planning_graph.normalise_reference(form) for form in forms} == {"28"}
+    for form in forms:
+        once = planning_graph.normalise_reference(form)
+        assert planning_graph.normalise_reference(once) == once
+
+
+def test_non_numeric_references_stay_verbatim(
+    planning_graph: types.ModuleType,
+) -> None:
+    """An id that is not a task number is neither guessed nor rewritten."""
+    assert planning_graph.normalise_reference("OBJ-001") == "OBJ-001"
+    assert planning_graph.normalise_reference("39d548f7") == "39d548f7"
+    assert not planning_graph.is_task_reference("39d548f7")
+
+
+def test_padded_cli_is_not_mistaken_for_a_task_reference(
+    planning_graph: types.ModuleType,
+) -> None:
+    """A ``verifies`` entry that is evidence, not an id, is not a prerequisite."""
+    assert not planning_graph.is_task_reference("a note about evidence")
+    assert planning_graph.is_task_reference("TASK_28")
+    assert planning_graph.is_task_reference("028-stem.yaml")
+
+
+# ---------------------------------------------------------------------------
+# Readiness from prerequisites and terminal outcomes
+# ---------------------------------------------------------------------------
+
+
+def test_delivered_prerequisite_makes_the_dependent_ready(
+    planning_state: types.ModuleType,
+    planning_graph: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """A prerequisite in ``done/`` is a proof every dependent may rely on."""
+    root = _repository(
+        tmp_path,
+        tasks=[
+            ("done", _task("010", status="done")),
+            ("todo", _task("011", depends_on=["010"])),
+        ],
+    )
+    graph = _graph(planning_state, planning_graph, root)
+    assert planning_graph.readiness(graph, "010").state == "completed"
+    assert planning_graph.readiness(graph, "011").is_ready
+
+
+def test_dangling_prerequisite_blocks_and_names_the_reference(
+    planning_state: types.ModuleType,
+    planning_graph: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """A reference in neither queue and in no receipt is a named defect."""
+    root = _repository(
+        tmp_path,
+        tasks=[("todo", _task("001", depends_on=["999"]))],
+    )
+    graph = _graph(planning_state, planning_graph, root)
+    answer = planning_graph.readiness(graph, "001")
+    assert answer.state == "blocked"
+    assert "'999'" in answer.reasons[0]
+    findings = _details(planning_graph, graph, "dependency")
+    assert len(findings) == 1
+    assert findings[0].subject == "001"
+    assert findings[0].reference == "999"
+    assert findings[0].owner == "395"
+    assert "999" in findings[0].detail
+
+
+def test_self_reference_is_refused(
+    planning_state: types.ModuleType,
+    planning_graph: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """A task that depends on itself never becomes ready."""
+    root = _repository(tmp_path, tasks=[("todo", _task("006", depends_on=["006"]))])
+    graph = _graph(planning_state, planning_graph, root)
+    answer = planning_graph.readiness(graph, "006")
+    assert answer.state == "blocked"
+    assert "depends on itself" in answer.reasons[0]
+    findings = _details(planning_graph, graph, "dependency")
+    assert findings[0].reference == "006"
+    assert "depends on itself" in findings[0].detail
+
+
+def test_cycle_is_reported_with_its_path(
+    planning_state: types.ModuleType,
+    planning_graph: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """Two tasks that require each other are blocked and the cycle is named."""
+    root = _repository(
+        tmp_path,
+        tasks=[
+            ("todo", _task("002", depends_on=["003"])),
+            ("todo", _task("003", depends_on=["002"])),
+        ],
+    )
+    graph = _graph(planning_state, planning_graph, root)
+    assert planning_graph.readiness(graph, "002").state == "blocked"
+    assert planning_graph.readiness(graph, "003").state == "blocked"
+    findings = _details(planning_graph, graph, "dependency")
+    assert len(findings) == 1
+    assert "002 -> 003 -> 002" in findings[0].detail
+
+
+def test_ambiguous_legacy_reference_is_refused(
+    planning_state: types.ModuleType,
+    planning_graph: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """A derived form a number claims twice is refused, never guessed."""
+    root = _repository(
+        tmp_path,
+        tasks=[
+            ("todo", _task("028")),
+            ("done", _task("28", status="done")),
+            ("todo", _task("001", depends_on=["TASK_28"])),
+        ],
+    )
+    graph = _graph(planning_state, planning_graph, root)
+    answer = planning_graph.readiness(graph, "001")
+    assert answer.state == "blocked"
+    assert "ambiguous" in answer.reasons[0]
+    findings = _details(planning_graph, graph, "dependency")
+    assert findings[0].reference == "TASK_28"
+    assert "'028'" in findings[0].detail and "'28'" in findings[0].detail
+
+
+def test_cancelled_prerequisite_never_satisfies(
+    planning_state: types.ModuleType,
+    planning_graph: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """Even in ``done/``, a cancelled task releases nothing."""
+    root = _repository(
+        tmp_path,
+        tasks=[
+            ("done", _task("010", status="cancelled")),
+            ("todo", _task("011", depends_on=["010"])),
+        ],
+    )
+    graph = _graph(planning_state, planning_graph, root)
+    answer = planning_graph.readiness(graph, "011")
+    assert answer.state == "blocked"
+    assert "cancelled" in answer.reasons[0]
+    findings = _details(planning_graph, graph, "dependency")
+    assert findings[0].reference == "010"
+    assert "cancelled" in findings[0].detail
+
+
+def test_superseded_prerequisite_follows_its_receipt_successor(
+    planning_state: types.ModuleType,
+    planning_graph: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """A superseded id resolves through ``replaced_by`` to a delivered task."""
+    root = _repository(
+        tmp_path,
+        tasks=[("todo", _task("020", depends_on=["010"]))],
+        receipts=_receipt("010", "superseded", replaced_by="021"),
+    )
+    graph = _graph(planning_state, planning_graph, root)
+    # The successor 021 does not exist yet, so the edge is refused.
+    assert planning_graph.readiness(graph, "020").state == "blocked"
+    _write(
+        root,
+        ".ai/tasks/done/021-task.yaml",
+        _dump(_task("021", status="done")),
+    )
+    graph = _graph(planning_state, planning_graph, root)
+    assert planning_graph.readiness(graph, "020").is_ready
+
+
+def test_superseded_without_a_resolvable_successor_blocks(
+    planning_state: types.ModuleType,
+    planning_graph: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """A supersession that names no successor is an explicit refusal."""
+    root = _repository(
+        tmp_path,
+        tasks=[("todo", _task("020", depends_on=["010"]))],
+        receipts=_receipt("010", "superseded", replaced_by="099"),
+    )
+    graph = _graph(planning_state, planning_graph, root)
+    answer = planning_graph.readiness(graph, "020")
+    assert answer.state == "blocked"
+    assert "successor" in answer.reasons[0]
+
+
+def test_retired_prerequisite_is_resolved_by_a_done_receipt(
+    planning_state: types.ModuleType,
+    planning_graph: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """A retired id is satisfied only by a durable receipt that proves it."""
+    without = _repository(
+        tmp_path / "without",
+        tasks=[("todo", _task("030", depends_on=["040"]))],
+    )
+    graph = _graph(planning_state, planning_graph, without)
+    assert planning_graph.readiness(graph, "030").state == "blocked"
+
+    with_receipt = _repository(
+        tmp_path / "with",
+        tasks=[("todo", _task("030", depends_on=["040"]))],
+        receipts=_receipt("040", "done"),
+    )
+    graph = _graph(planning_state, planning_graph, with_receipt)
+    assert planning_graph.readiness(graph, "030").is_ready
+
+
+def test_cancelled_receipt_never_satisfies(
+    planning_state: types.ModuleType,
+    planning_graph: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """A receipt with ``outcome: cancelled`` retires the id and proves nothing."""
+    root = _repository(
+        tmp_path,
+        tasks=[("todo", _task("030", depends_on=["040"]))],
+        receipts=_receipt("040", "cancelled"),
+    )
+    graph = _graph(planning_state, planning_graph, root)
+    answer = planning_graph.readiness(graph, "030")
+    assert answer.state == "blocked"
+    assert "cancelled" in answer.reasons[0]
+
+
+def test_cross_milestone_edge_resolves_and_is_derived(
+    planning_state: types.ModuleType,
+    planning_graph: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """A prerequisite in another milestone resolves and stays visible."""
+    root = _repository(
+        tmp_path,
+        milestones=[_milestone(), _milestone(id="M2", title="Milestone two")],
+        tasks=[
+            ("done", _task("005", status="done", roadmap_milestone="M2")),
+            ("todo", _task("001", depends_on=["005"], roadmap_milestone="M1")),
+        ],
+    )
+    graph = _graph(planning_state, planning_graph, root)
+    assert planning_graph.readiness(graph, "001").is_ready
+    edges = graph.prerequisites["001"]
+    assert edges[0].target == "005"
+    assert graph.tasks["005"].roadmap_milestone == "M2"
+
+
+def test_independent_work_continues_beside_an_invalid_edge(
+    planning_state: types.ModuleType,
+    planning_graph: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """One broken edge never hides the work that can proceed."""
+    root = _repository(
+        tmp_path,
+        tasks=[
+            ("todo", _task("001", depends_on=["999"])),
+            ("todo", _task("002")),
+        ],
+    )
+    graph = _graph(planning_state, planning_graph, root)
+    assert [record.id for record in planning_graph.ready_tasks(graph)] == ["002"]
+
+
+def test_milestone_eligibility_gates_a_task(
+    planning_state: types.ModuleType,
+    planning_graph: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """A blocked, closed or unknown milestone takes no new work."""
+    blocked = _repository(
+        tmp_path / "blocked",
+        milestones=[_milestone(status="blocked", blocked_by="Maintainer input")],
+        tasks=[("todo", _task("001", roadmap_milestone="M1"))],
+    )
+    graph = _graph(planning_state, planning_graph, blocked)
+    assert planning_graph.readiness(graph, "001").state == "blocked"
+    assert "blocked" in planning_graph.readiness(graph, "001").reasons[0]
+
+    closed = _repository(
+        tmp_path / "closed",
+        milestones=[_milestone(status="accepted")],
+        tasks=[("todo", _task("001", roadmap_milestone="M1"))],
+    )
+    graph = _graph(planning_state, planning_graph, closed)
+    assert planning_graph.readiness(graph, "001").state == "blocked"
+    assert "takes no new work" in planning_graph.readiness(graph, "001").reasons[0]
+
+    unknown = _repository(
+        tmp_path / "unknown",
+        tasks=[("todo", _task("001", roadmap_milestone="M9"))],
+    )
+    graph = _graph(planning_state, planning_graph, unknown)
+    assert "not in the registry" in planning_graph.readiness(graph, "001").reasons[0]
+
+
+def test_implemented_task_still_queued_awaits_acceptance(
+    planning_state: types.ModuleType,
+    planning_graph: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """A terminal status in ``todo/`` is an unmade closure, not readable work."""
+    root = _repository(tmp_path, tasks=[("todo", _task("001", status="done"))])
+    graph = _graph(planning_state, planning_graph, root)
+    assert planning_graph.readiness(graph, "001").state == "awaiting_acceptance"
+
+
+def test_a_declared_blocker_with_no_cause_is_not_ready(
+    planning_state: types.ModuleType,
+    planning_graph: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """A ``blocked`` status with no recorded cause still blocks dispatch."""
+    root = _repository(tmp_path, tasks=[("todo", _task("007", status="blocked"))])
+    graph = _graph(planning_state, planning_graph, root)
+    answer = planning_graph.readiness(graph, "007")
+    assert answer.state == "blocked"
+    assert "declared blocked" in answer.reasons[0]
+
+
+def test_every_answer_is_in_the_closed_vocabulary(
+    planning_state: types.ModuleType,
+    planning_graph: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """No fixture can produce a state outside :data:`READINESS_STATES`."""
+    root = _repository(tmp_path, tasks=[("todo", _task("001"))])
+    graph = _graph(planning_state, planning_graph, root)
+    answer = planning_graph.readiness(graph, "001")
+    assert answer.state in planning_graph.READINESS_STATES
+
+
+# ---------------------------------------------------------------------------
+# Priority policy and ordering
+# ---------------------------------------------------------------------------
+
+
+def test_priority_matrix_orders_by_weight(
+    planning_state: types.ModuleType,
+    planning_graph: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """Every table row produces its expected position, absent included."""
+    root = _repository(
+        tmp_path,
+        tasks=[
+            ("todo", _task("006", priority="critical")),
+            ("todo", _task("005", priority="major")),
+            ("todo", _task("004", priority="high")),
+            ("todo", _task("003", priority="medium")),
+            ("todo", _task("002", priority="normal")),
+            ("todo", _task("009", priority=None)),
+        ],
+    )
+    graph = _graph(planning_state, planning_graph, root)
+    order = [record.id for record in planning_graph.ready_tasks(graph)]
+    # The absent value takes the named default, the weight of ``normal``, and is
+    # then ordered after the declared ``normal`` task by number.
+    assert order == ["006", "005", "004", "003", "002", "009"]
+    assert planning_graph.priority_weight(None) == planning_graph.PRIORITY_WEIGHTS[
+        planning_graph.DEFAULT_PRIORITY
+    ]
+
+
+def test_unknown_priority_defaults_and_is_reported(
+    planning_state: types.ModuleType,
+    planning_graph: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """A value outside the table is named rather than silently weighted."""
+    root = _repository(tmp_path, tasks=[("todo", _task("001", priority="urgent"))])
+    graph = _graph(planning_state, planning_graph, root)
+    findings = _details(planning_graph, graph, "priority")
+    assert len(findings) == 1
+    assert "'urgent'" in findings[0].detail
+    assert planning_graph.priority_weight("urgent") == 1
+
+
+def test_a15_order_is_priority_then_dependency_then_number(
+    planning_state: types.ModuleType,
+    planning_graph: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """A15: readiness and policy choose, never the numeric prefix."""
+    root = _repository(
+        tmp_path,
+        tasks=[
+            ("todo", _task("401", depends_on=["402"], priority="normal")),
+            ("todo", _task("402", priority="normal")),
+            ("todo", _task("403", depends_on=["401"], priority="high")),
+            ("todo", _task("404", priority="high")),
+            (
+                "todo",
+                _task(
+                    "405",
+                    blocked_by=["the maintainer decides the rollout shape"],
+                ),
+            ),
+        ],
+    )
+    graph = _graph(planning_state, planning_graph, root)
+    ready = [record.id for record in planning_graph.ready_tasks(graph)]
+    # 404 outranks 402: the high weight is applied before the number.
+    assert ready == ["404", "402"]
+    # The external gate is a named blocker, not a silently satisfied dependency.
+    gate = planning_graph.readiness(graph, "405")
+    assert gate.state == "blocked"
+    assert "the maintainer decides the rollout shape" in gate.reasons[0]
+    # Completing 402 releases 401; the order is recomputed from scratch.
+    _write(
+        root,
+        ".ai/tasks/done/402-task.yaml",
+        _dump(_task("402", status="done", priority="normal")),
+    )
+    (root / ".ai/tasks/todo/402-task.yaml").unlink()
+    graph = _graph(planning_state, planning_graph, root)
+    ready = [record.id for record in planning_graph.ready_tasks(graph)]
+    assert ready == ["404", "401"]
+
+
+def test_external_gate_is_rendered_with_its_owner(
+    planning_state: types.ModuleType,
+    planning_graph: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """A15: a non-task prerequisite renders as a named blocker with an owner."""
+    root = _repository(
+        tmp_path,
+        tasks=[
+            (
+                "todo",
+                _task("405", blocked_by=["a maintainer ruling on the rollout"]),
+            )
+        ],
+    )
+    graph = _graph(planning_state, planning_graph, root)
+    continuation = planning_graph.milestone_continuation(graph, "M1")
+    assert continuation.kind == "blocker"
+    assert "405 blocked - a maintainer ruling on the rollout" == continuation.text
+    assert continuation.owner == "tech-lead"
+
+
+# ---------------------------------------------------------------------------
+# Objective continuity
+# ---------------------------------------------------------------------------
+
+
+def _continuity(planning_graph: types.ModuleType, graph: Any) -> list[Any]:
+    """Return the objective-continuity findings."""
+    return _details(planning_graph, graph, "continuity")
+
+
+def test_a04_stranded_objective_is_named_beside_a_healthy_sibling(
+    planning_state: types.ModuleType,
+    planning_graph: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """A04: the failure names the stranded objective, not the healthy one."""
+    root = _repository(
+        tmp_path,
+        objectives=[
+            _objective(),
+            _objective(id="OBJ-002", statement="A second objective."),
+        ],
+        tasks=[
+            ("todo", _task("001", objective="OBJ-001")),
+            ("todo", _task("002", objective="OBJ-002", depends_on=["999"])),
+        ],
+    )
+    graph = _graph(planning_state, planning_graph, root)
+    findings = _continuity(planning_graph, graph)
+    assert [finding.subject for finding in findings] == ["OBJ-002"]
+    assert "no continuation" in findings[0].detail
+    assert planning_graph.objective_continuation(
+        graph, graph.objectives[0]
+    ).kind == "task"
+
+
+def test_a05_planned_stage_with_an_unmet_trigger_is_a_continuation(
+    planning_state: types.ModuleType,
+    planning_graph: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """A05: a planned stage with a trigger and owner continues the objective."""
+    root = _repository(
+        tmp_path,
+        objectives=[
+            _objective(
+                continuation={
+                    "kind": "planned_stage",
+                    "title": "Adopt the outcome model",
+                    "owner": "tech-lead",
+                    "trigger": "the owner publishes the decision",
+                }
+            )
+        ],
+        tasks=[("todo", _task("001", objective="OBJ-001", depends_on=["999"]))],
+    )
+    graph = _graph(planning_state, planning_graph, root)
+    continuation = planning_graph.objective_continuation(
+        graph, graph.objectives[0]
+    )
+    assert continuation.kind == "planned_stage"
+    assert "trigger: the owner publishes the decision" in continuation.text
+    assert _continuity(planning_graph, graph) == []
+
+
+def test_a05_stale_placeholder_is_not_a_permanent_success(
+    planning_state: types.ModuleType,
+    planning_graph: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """A05: a placeholder whose trigger has passed is reported as stale."""
+    root = _repository(
+        tmp_path,
+        objectives=[
+            _objective(
+                continuation={
+                    "kind": "planned_stage",
+                    "title": "Adopt the outcome model",
+                    "owner": "tech-lead",
+                    "trigger": "2020-01-01",
+                }
+            )
+        ],
+    )
+    graph = _graph(planning_state, planning_graph, root)
+    findings = _continuity(planning_graph, graph)
+    assert len(findings) == 1
+    assert "stale placeholder" in findings[0].detail
+    assert "tech-lead" in findings[0].detail
+
+
+def test_a05_trigger_met_by_a_delivered_task(
+    planning_state: types.ModuleType,
+    planning_graph: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """A05: a trigger naming a delivered task is met, an open one is not."""
+    root = _repository(
+        tmp_path,
+        tasks=[
+            ("done", _task("003", status="done")),
+            ("todo", _task("004")),
+        ],
+    )
+    graph = _graph(planning_state, planning_graph, root)
+    assert planning_graph.trigger_met(graph, "003") is True
+    assert planning_graph.trigger_met(graph, "004") is False
+    assert planning_graph.trigger_met(graph, "2099-01-01") is False
+    assert planning_graph.trigger_met(graph, "not observable here") is False
+
+
+def test_a05_overdue_continuation_is_actionable(
+    planning_state: types.ModuleType,
+    planning_graph: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """A05: a continuation past its due date is an actionable finding."""
+    root = _repository(
+        tmp_path,
+        objectives=[
+            _objective(
+                continuation={
+                    "kind": "pending_decision",
+                    "title": "Choose the aggregate concept",
+                    "owner": "tech-lead",
+                    "decision_request": "The owner rules on ADR-007",
+                    "due": date(2020, 1, 1),
+                }
+            )
+        ],
+        tasks=[("todo", _task("001", objective="OBJ-001", depends_on=["999"]))],
+    )
+    graph = _graph(planning_state, planning_graph, root)
+    findings = _continuity(planning_graph, graph)
+    assert any("overdue" in finding.detail for finding in findings)
+    assert any("2" in finding.subject or "OBJ-001" in finding.subject for finding in findings)
+
+
+def test_overdue_deferral_is_reported(
+    planning_state: types.ModuleType,
+    planning_graph: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """A deferred objective past its review date is not silently retained."""
+    root = _repository(
+        tmp_path,
+        objectives=[
+            _objective(
+                state="deferred",
+                disposition={
+                    "decided_by": "maintainer",
+                    "decided_at": date(2026, 1, 1),
+                    "rationale": "Awaiting the owner ruling.",
+                    "reentry_when": "ADR-007 is accepted",
+                    "review_by": date(2026, 2, 1),
+                },
+            )
+        ],
+    )
+    graph = _graph(planning_state, planning_graph, root)
+    findings = _continuity(planning_graph, graph)
+    assert len(findings) == 1
+    assert "deferred" in findings[0].detail
+    assert "2026-02-01" in findings[0].detail
+
+
+def test_a09_go_verdict_releases_the_dependent_through_readiness(
+    planning_state: types.ModuleType,
+    planning_graph: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """A09: the dependent is blocked until the verdict is recorded, then ready."""
+    root = _repository(
+        tmp_path,
+        tasks=[
+            ("done", _task("010", type="research", status="done")),
+            ("todo", _task("011", depends_on=["010"])),
+        ],
+    )
+    graph = _graph(planning_state, planning_graph, root)
+    before = planning_graph.readiness(graph, "011")
+    assert before.state == "blocked"
+    assert "research_verdict" in before.reasons[0]
+    assert planning_graph.readiness(graph, "010").state == "awaiting_decision"
+
+    # The status does not change; the recorded verdict and its dispositions
+    # release the dependent through the readiness answer.
+    _write(
+        root,
+        ".ai/tasks/done/010-task.yaml",
+        _dump(
+            _task(
+                "010",
+                type="research",
+                status="done",
+                research_verdict="go",
+                residual_items=[
+                    {"id": "R1", "disposition": "implemented by 011"},
+                ],
+            )
+        ),
+    )
+    graph = _graph(planning_state, planning_graph, root)
+    assert planning_graph.readiness(graph, "010").state == "completed"
+    assert planning_graph.readiness(graph, "011").is_ready
+
+
+def test_a09_no_go_verdict_releases_nothing(
+    planning_state: types.ModuleType,
+    planning_graph: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """A09: a refusing verdict keeps the dependent blocked with the reason."""
+    root = _repository(
+        tmp_path,
+        tasks=[
+            (
+                "done",
+                _task(
+                    "010",
+                    type="research",
+                    status="done",
+                    research_verdict="no-go",
+                ),
+            ),
+            ("todo", _task("011", depends_on=["010"])),
+        ],
+    )
+    graph = _graph(planning_state, planning_graph, root)
+    answer = planning_graph.readiness(graph, "011")
+    assert answer.state == "blocked"
+    assert "no-go" in answer.reasons[0]
+
+
+# ---------------------------------------------------------------------------
+# Milestone continuation
+# ---------------------------------------------------------------------------
+
+
+def test_milestone_with_a_named_blocker_never_renders_a_dash(
+    planning_state: types.ModuleType,
+    planning_graph: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """The live PA-ING-06 shape: one blocked task carries its external blocker."""
+    root = _repository(
+        tmp_path,
+        tasks=[
+            (
+                "todo",
+                _task(
+                    "282",
+                    status="blocked",
+                    depends_on=["271"],
+                    verifies=["271"],
+                    blocked_by=["a live constrained-volume stack"],
+                ),
+            ),
+            ("done", _task("271", status="done", type="verification")),
+        ],
+    )
+    graph = _graph(planning_state, planning_graph, root)
+    continuation = planning_graph.milestone_continuation(graph, "M1")
+    assert continuation.text == "282 blocked - a live constrained-volume stack"
+    assert continuation.text != "-"
+
+
+def test_no_ready_task_renders_the_named_next_action(
+    planning_state: types.ModuleType,
+    planning_graph: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """TRR-02's shape: the invalid task is skipped and a ready one is chosen."""
+    root = _repository(
+        tmp_path,
+        tasks=[
+            ("todo", _task("216", depends_on=["214", "215"], status="in-progress")),
+            ("todo", _task("309", depends_on=["308"], type="verification")),
+            ("done", _task("308", status="done")),
+        ],
+    )
+    graph = _graph(planning_state, planning_graph, root)
+    assert planning_graph.readiness(graph, "216").state == "blocked"
+    continuation = planning_graph.milestone_continuation(graph, "M1")
+    assert continuation.kind == "task"
+    assert continuation.task_ids == ("309",)
+    assert continuation.text.startswith("309 - ")
+
+
+def test_zero_open_in_progress_milestone_renders_the_acceptance_gate(
+    planning_state: types.ModuleType,
+    planning_graph: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """A delivered milestone with no open task renders acceptance, not ``-``."""
+    root = _repository(
+        tmp_path,
+        tasks=[("done", _task("001", status="done"))],
+    )
+    graph = _graph(planning_state, planning_graph, root)
+    continuation = planning_graph.milestone_continuation(graph, "M1")
+    assert continuation.kind == "acceptance_gate"
+    assert "Acceptance gate" in continuation.text
+    findings = _details(planning_graph, graph, "milestone-continuation")
+    assert [finding.subject for finding in findings] == ["M1"]
+
+
+def test_pending_only_milestone_names_the_work_it_waits_on(
+    planning_state: types.ModuleType,
+    planning_graph: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """Open work that is only waiting is reported as such, never as ``-``."""
+    root = _repository(
+        tmp_path,
+        milestones=[_milestone(), _milestone(id="M2", title="Milestone two")],
+        tasks=[
+            ("todo", _task("001", roadmap_milestone="M2")),
+            ("todo", _task("002", depends_on=["001"], roadmap_milestone="M1")),
+        ],
+    )
+    graph = _graph(planning_state, planning_graph, root)
+    continuation = planning_graph.milestone_continuation(graph, "M1")
+    assert continuation.kind == "pending_work"
+    assert continuation.text == "002 waits on 001"
+    findings = _details(planning_graph, graph, "milestone-continuation")
+    assert [finding.subject for finding in findings] == ["M1"]
+
+
+def test_blocked_milestone_renders_its_own_blocker(
+    planning_state: types.ModuleType,
+    planning_graph: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """A blocked milestone carries its ``blocked_by``, not a task id."""
+    root = _repository(
+        tmp_path,
+        milestones=[_milestone(status="blocked", blocked_by="Maintainer input")],
+        tasks=[("todo", _task("001", roadmap_milestone="M1"))],
+    )
+    graph = _graph(planning_state, planning_graph, root)
+    continuation = planning_graph.milestone_continuation(graph, "M1")
+    assert continuation.kind == "blocker"
+    assert continuation.text == "Maintainer input"
+
+
+# ---------------------------------------------------------------------------
+# One implementation behind every consumer
+# ---------------------------------------------------------------------------
+
+
+def _consumer_fixture(
+    planning_state: types.ModuleType,
+    planning_graph: types.ModuleType,
+    roadmap: types.ModuleType,
+    tmp_path: Path,
+) -> tuple[Path, Any, Any, list[Any]]:
+    """Return a rendered repository with its registry, graph and tasks."""
+    root = _repository(
+        tmp_path,
+        objectives=[_objective()],
+        tasks=[
+            ("todo", _task("001", objective="OBJ-001")),
+            ("todo", _task("002", depends_on=["001"])),
+        ],
+        roadmap_doc=True,
+    )
+    assert roadmap.command_render(root) == 0
+    registry = roadmap.load_registry(root)
+    corpus = planning_state.load_corpus(root)
+    graph = planning_graph.build_graph(corpus)
+    return root, registry, graph, roadmap.load_tasks(root, corpus.tasks)
+
+
+def test_next_action_is_the_shared_ordering_implementation(
+    planning_state: types.ModuleType,
+    planning_graph: types.ModuleType,
+    roadmap: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """The duplicate ordering function is gone and every consumer delegates."""
+    assert not hasattr(roadmap, "_ordering_key")
+    root, registry, graph, tasks = _consumer_fixture(
+        planning_state, planning_graph, roadmap, tmp_path
+    )
+    milestone = registry.milestones[0]
+    expected = planning_graph.milestone_continuation(graph, milestone.identifier)
+    assert roadmap.milestone_next_action(milestone, graph) == expected.text
+    assert roadmap.next_action(graph, milestone.identifier) == expected.text
+    block = roadmap.render_region(registry, tasks, graph)
+    row = next(line for line in block if milestone.identifier in line)
+    assert expected.text in row
+
+
+def test_check_and_render_agree_on_the_same_fixture(
+    planning_state: types.ModuleType,
+    planning_graph: types.ModuleType,
+    roadmap: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """The rendered Now row is exactly what the check compares."""
+    root, registry, graph, tasks = _consumer_fixture(
+        planning_state, planning_graph, roadmap, tmp_path
+    )
+    rendered = roadmap.render_region(registry, tasks, graph)
+    findings = roadmap.run_checks(root)
+    assert [finding for finding in findings if finding.check == "now-block"] == []
+    lines, _newline, _trailing = roadmap.read_document(root / ROADMAP_DOC)
+    region = roadmap.marker_region(lines)
+    assert lines[region.start : region.stop] == rendered
+
+
+def test_check_publishes_the_graph_findings_unchanged(
+    planning_state: types.ModuleType,
+    planning_graph: types.ModuleType,
+    roadmap: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """The check prints the engine's enumerable classes with their detail."""
+    root = _repository(
+        tmp_path,
+        tasks=[
+            ("todo", _task("001", depends_on=["999"])),
+            ("todo", _task("002", priority="urgent")),
+        ],
+        roadmap_doc=True,
+    )
+    assert roadmap.command_render(root) == 0
+    graph = _graph(planning_state, planning_graph, root)
+    expected = {
+        finding.detail
+        for finding in planning_graph.integrity_findings(graph)
+    }
+    findings = roadmap.run_checks(root)
+    reported = {finding.detail for finding in findings if finding.check in (
+        "dependency",
+        "priority",
+        "continuity",
+        "milestone-continuation",
+    )}
+    assert expected == reported
+    assert all(
+        finding.level == "WARN"
+        for finding in findings
+        if finding.check in ("dependency", "priority")
+    )
+
+
+def test_second_render_is_byte_identical(
+    planning_state: types.ModuleType,
+    planning_graph: types.ModuleType,
+    roadmap: types.ModuleType,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Two renders leave the document byte-identical."""
+    root = _repository(tmp_path, roadmap_doc=True)
+    assert roadmap.command_render(root) == 0
+    first = (root / ROADMAP_DOC).read_bytes()
+    capsys.readouterr()
+    assert roadmap.command_render(root) == 0
+    second = (root / ROADMAP_DOC).read_bytes()
+    assert first == second
+    assert "already current" in capsys.readouterr().out
+
+
+# ---------------------------------------------------------------------------
+# The live corpus
+# ---------------------------------------------------------------------------
+
+
+def _live(planning_state: types.ModuleType, planning_graph: types.ModuleType) -> Any:
+    """Return the graph of the live checkout."""
+    return planning_graph.build_graph(planning_state.load_corpus(_REPO_ROOT))
+
+
+def test_live_no_invalid_prerequisite_is_ever_ready(
+    planning_state: types.ModuleType,
+    planning_graph: types.ModuleType,
+) -> None:
+    """No task is ready while its declared prerequisite set is invalid."""
+    graph = _live(planning_state, planning_graph)
+    for task_id in sorted(graph.tasks):
+        problems = graph.problems.get(task_id, ())
+        if not problems:
+            continue
+        answer = planning_graph.readiness(graph, task_id)
+        assert answer.state != "ready", (task_id, answer)
+        if answer.state == "completed":
+            # A delivered record keeps its declared edges as history; the defect
+            # is still published by the dependency class, not by readiness.
+            continue
+        for problem in problems:
+            assert any(
+                "'" + problem.reference + "'" in reason
+                for reason in answer.reasons
+            ), (task_id, problem.reference, answer.reasons)
+
+
+def test_live_check_reports_each_invalid_edge_it_finds(
+    planning_state: types.ModuleType,
+    planning_graph: types.ModuleType,
+) -> None:
+    """Every invalid edge the graph knows is in the published finding set."""
+    graph = _live(planning_state, planning_graph)
+    reported = {
+        (finding.subject, finding.reference)
+        for finding in _details(planning_graph, graph, "dependency")
+    }
+    for task_id in sorted(graph.tasks):
+        for problem in graph.problems.get(task_id, ()):
+            assert (task_id, problem.reference) in reported
+
+
+def test_live_now_rows_name_a_real_action(
+    planning_state: types.ModuleType,
+    planning_graph: types.ModuleType,
+    roadmap: types.ModuleType,
+) -> None:
+    """No current milestone with work renders ``-``; the named rows are real."""
+    registry = roadmap.load_registry(_REPO_ROOT)
+    graph = _live(planning_state, planning_graph)
+    corpus = planning_state.load_corpus(_REPO_ROOT)
+    tasks = roadmap.load_tasks(_REPO_ROOT, corpus.tasks)
+    block = roadmap.render_region(registry, tasks, graph)
+    grouped = roadmap.open_tasks_by_milestone(tasks)
+    cells: dict[str, str] = {}
+    for line in block:
+        for milestone in registry.milestones:
+            if f"[{milestone.identifier}]" in line or line.startswith(
+                f"| {milestone.identifier} "
+            ):
+                cells[milestone.identifier] = line.split(" | ")[-1].rstrip(" |")
+    for milestone in registry.milestones:
+        if milestone.status not in roadmap.NOW_STATUS_ORDER:
+            continue
+        open_count = len(grouped.get(milestone.identifier, ()))
+        cell = cells[milestone.identifier]
+        assert cell != "-", milestone.identifier
+        if open_count:
+            assert cell.strip() != "-", milestone.identifier
+
+    # PA-ING-06's only open task is blocked behind external input.
+    assert "282" in cells["PA-ING-06"]
+    assert "blocked -" in cells["PA-ING-06"]
+    # TRR-02 must not advertise 216, whose prerequisites do not exist.
+    assert not cells["TRR-02"].startswith("216 -")
+    continuation = planning_graph.milestone_continuation(graph, "TRR-02")
+    assert continuation.kind in {"task", "blocker", "pending_decision"}
+    assert continuation.text in cells["TRR-02"] or cells["TRR-02"] == continuation.text
+
+
+def test_live_check_is_green_and_enumerates_its_classes(
+    roadmap: types.ModuleType,
+    planning_graph: types.ModuleType,
+) -> None:
+    """The published verdict is ``0 fail`` with a known class set."""
+    findings = roadmap.run_checks(_REPO_ROOT)
+    assert [finding for finding in findings if finding.level == "FAIL"] == []
+    counts: dict[str, int] = {}
+    for finding in findings:
+        counts[finding.level + " " + finding.check] = (
+            counts.get(finding.level + " " + finding.check, 0) + 1
+        )
+    allowed = {"done-status", "review-by", "tmp-retention", *planning_graph.GRAPH_CHECKS}
+    assert {
+        finding.check for finding in findings
+    } <= allowed
+    assert counts.get("WARN done-status", 0) > 0
+
+
+def test_check_mutates_nothing(roadmap: types.ModuleType) -> None:
+    """A full check leaves every planning file byte-identical."""
+
+    def digest(path: Path) -> str:
+        return hashlib.sha256(path.read_bytes()).hexdigest()
+
+    watched = [
+        _REPO_ROOT / ".ai/roadmap.yaml",
+        _REPO_ROOT / ".ai/objectives.yaml",
+        _REPO_ROOT / "docs/ROADMAP.md",
+    ]
+    watched.extend(
+        path
+        for path in sorted((_REPO_ROOT / ".ai/tasks").rglob("*.yaml"))
+        if "templates" not in path.parts
+    )
+    before = {path: digest(path) for path in watched}
+    roadmap.run_checks(_REPO_ROOT)
+    after = {path: digest(path) for path in watched}
+    assert before == after
