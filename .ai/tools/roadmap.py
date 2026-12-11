@@ -32,6 +32,15 @@ repository; task state is read from ``.ai/tasks/{todo,done}`` by the
     refuse to write: the generator never guesses where its region belongs and
     never touches the rest of the document.
 
+    ``render`` also writes the ``roadmap-tree`` region produced by
+    :mod:`planning_render` immediately below the Now block, and inserts it when
+    that marker pair is absent. The tree is one deterministic block: a summary,
+    a global milestone map, one ``Milestone -> Objective -> Task`` hierarchy per
+    current milestone, a separate prerequisite-to-dependent dependency graph, a
+    legend and the rendering-relevant integrity findings. Every diagram is
+    checked by the renderer's structural validator before the write; the verdict
+    is "structurally valid, render unverified", never a claimed render.
+
 Check vocabulary
 ----------------
 
@@ -56,6 +65,9 @@ FAIL (exit ``1``)
         not resolve to an existing file or anchor. Skill references are part of
         the product: a rule moved between skills must not leave a dangling link
         behind it.
+    11. The generated ``roadmap-tree`` region in ``docs/ROADMAP.md`` is absent,
+        stale against the current corpus, or contains a Mermaid diagram the
+        renderer's structural validator rejects.
 
 WARN (printed, exit stays ``0``)
     1. A milestone's ``review_by`` is in the past (or is not a date).
@@ -142,6 +154,7 @@ from typing import Any
 from urllib.parse import unquote
 
 import planning_graph
+import planning_render
 import planning_state
 import yaml
 
@@ -179,6 +192,10 @@ TMP_DIRECTORY = Path(".ai/tmp")
 
 BEGIN_MARKER = "<!-- BEGIN:now -->"
 END_MARKER = "<!-- END:now -->"
+# The second generated region: the living milestone tree. It lives immediately
+# below the Now block and is owned by :mod:`planning_render`.
+TREE_BEGIN_MARKER = planning_render.BEGIN_MARKER
+TREE_END_MARKER = planning_render.END_MARKER
 # Must equal the line the document carries, byte for byte: a cosmetic difference
 # between generator and document would be a permanent staleness FAIL.
 GENERATED_COMMENT = (
@@ -358,23 +375,34 @@ def write_document(
 
 def marker_region(lines: Sequence[str]) -> Region | None:
     """Return the Now block range, or ``None`` when the markers are absent."""
-    start = next(
-        (index for index, line in enumerate(lines) if line.strip() == BEGIN_MARKER),
-        None,
-    )
-    if start is None:
+    return region_between(lines, BEGIN_MARKER, END_MARKER)
+
+
+def region_between(
+    lines: Sequence[str],
+    begin: str,
+    end: str,
+) -> Region | None:
+    """Return the range a marker pair delimits, or ``None`` when it is absent.
+
+    The lookup is exact and non-guessing: exactly one ``begin`` line followed by
+    exactly one ``end`` line forms the region. A repeated marker or an ``end``
+    that appears before its ``begin`` is not a region, so a caller can refuse to
+    write instead of cutting the document at the wrong line.
+    """
+    starts = [
+        index
+        for index, line in enumerate(lines)
+        if line.strip() == begin
+    ]
+    ends = [
+        index
+        for index, line in enumerate(lines)
+        if line.strip() == end
+    ]
+    if len(starts) != 1 or len(ends) != 1 or ends[0] < starts[0]:
         return None
-    stop = next(
-        (
-            index
-            for index, line in enumerate(lines[start + 1 :], start=start + 1)
-            if line.strip() == END_MARKER
-        ),
-        None,
-    )
-    if stop is None:
-        return None
-    return Region(start=start, stop=stop + 1)
+    return Region(start=starts[0], stop=ends[0] + 1)
 
 
 # ---------------------------------------------------------------------------
@@ -956,6 +984,79 @@ def _check_task_prefixes(tasks: Sequence[TaskFile], findings: list[Finding]) -> 
             )
 
 
+def _check_tree_block(
+    root: Path,
+    corpus: planning_state.Corpus,
+    graph: planning_graph.TaskGraph,
+    findings: list[Finding],
+) -> None:
+    """Check 11: the generated milestone tree is present, current and valid.
+
+    The region is compared byte for byte with what ``render`` writes, and every
+    Mermaid diagram inside it is run through the renderer's structural validator.
+    A structure pass is "structurally valid, render unverified"; it is never
+    reported as a render.
+    """
+    doc = root / ROADMAP_DOC
+    if not doc.is_file():
+        return  # the Now block check already reports the missing document
+    lines, _newline, _trailing = read_document(doc)
+    region = region_between(lines, TREE_BEGIN_MARKER, TREE_END_MARKER)
+    if region is None:
+        findings.append(
+            Finding(
+                LEVEL_FAIL,
+                "roadmap-tree",
+                f"{ROADMAP_DOC.as_posix()} has no {TREE_BEGIN_MARKER} / "
+                f"{TREE_END_MARKER} region; run `roadmap render`",
+            )
+        )
+        return
+    actual = [line.rstrip() for line in lines[region.start : region.stop]]
+    try:
+        expected = planning_render.render_regions(corpus, graph)
+    except planning_render.RenderError as exc:
+        findings.append(Finding(LEVEL_FAIL, "roadmap-tree", str(exc)))
+    else:
+        difference = _first_difference(actual, expected)
+        if difference is not None:
+            found_line, wanted_line = difference
+            findings.append(
+                Finding(
+                    LEVEL_FAIL,
+                    "roadmap-tree",
+                    "the milestone tree region is stale; run `roadmap render`. "
+                    f"First difference in {ROADMAP_DOC.as_posix()}: found "
+                    f"{found_line!r}, expected {wanted_line!r}",
+                )
+            )
+    for diagram in planning_render.mermaid_diagrams(actual):
+        for structural in planning_render.validate_mermaid_structure(diagram):
+            findings.append(
+                Finding(
+                    LEVEL_FAIL,
+                    planning_render.CHECK_MERMAID,
+                    f"{ROADMAP_DOC.as_posix()} {TREE_BEGIN_MARKER}: "
+                    f"{structural.detail}",
+                )
+            )
+
+
+def _first_difference(
+    actual: Sequence[str],
+    expected: Sequence[str],
+) -> tuple[str, str] | None:
+    """Return the first differing line pair, or ``None`` when equal."""
+    for found, wanted in zip(actual, expected, strict=False):
+        if found != wanted:
+            return found, wanted
+    if len(actual) == len(expected):
+        return None
+    found = actual[len(expected)] if len(actual) > len(expected) else "<end of block>"
+    wanted = expected[len(actual)] if len(expected) > len(actual) else "<end of block>"
+    return found, wanted
+
+
 def _check_now_block(
     root: Path,
     registry: Registry,
@@ -1256,6 +1357,7 @@ def run_checks(root: Path) -> list[Finding]:
     _check_task_milestones(tasks, registry, findings)
     _check_task_prefixes(tasks, findings)
     _check_now_block(root, registry, tasks, graph, findings)
+    _check_tree_block(root, corpus, graph, findings)
     _check_planning_graph(graph, findings)
     _check_links(root, findings)
     _check_skill_links(root, findings)
@@ -1289,7 +1391,15 @@ def command_check(root: Path) -> int:
 
 
 def command_render(root: Path) -> int:
-    """Regenerate the Now block; write nothing else and only when it changed."""
+    """Regenerate both generated regions; write nothing else, only when changed.
+
+    The Now block is produced by this module; the milestone tree is produced by
+    :mod:`planning_render`. The tree region is inserted immediately below the
+    Now block when its markers are absent and refused when a marker pair is
+    repeated or unbalanced, so the generator never guesses where its region
+    belongs. Each diagram is structurally validated before the write; a pass is
+    "structurally valid, render unverified".
+    """
     doc = root / ROADMAP_DOC
     if not doc.is_file():
         logger.error("%s is missing; refusing to write", ROADMAP_DOC.as_posix())
@@ -1303,28 +1413,74 @@ def command_render(root: Path) -> int:
     region = marker_region(lines)
     if region is None:
         logger.error(
-            "%s has no %s / %s region; refusing to write",
+            "%s has no unique %s / %s region; refusing to write",
             ROADMAP_DOC.as_posix(),
             BEGIN_MARKER,
             END_MARKER,
         )
         return EXIT_FAIL
     corpus = planning_state.load_corpus(root)
-    rendered = render_region(
+    graph = planning_graph.build_graph(corpus)
+    rendered_now = render_region(
         registry,
         load_tasks(root, corpus.tasks),
-        planning_graph.build_graph(corpus),
+        graph,
     )
-    if [line.rstrip() for line in lines[region.start : region.stop]] == rendered:
-        sys.stdout.write("roadmap render: Now block already current\n")
+    try:
+        rendered_tree = planning_render.render_regions(corpus, graph)
+    except planning_render.RenderError as exc:
+        logger.error("%s; refusing to write", exc)
+        return EXIT_FAIL
+
+    with_now = [*lines[: region.start], *rendered_now, *lines[region.stop :]]
+    tree_region = region_between(with_now, TREE_BEGIN_MARKER, TREE_END_MARKER)
+    tree_marker_present = any(
+        line.strip() in {TREE_BEGIN_MARKER, TREE_END_MARKER} for line in with_now
+    )
+    if tree_region is not None:
+        candidate = [
+            *with_now[: tree_region.start],
+            *rendered_tree,
+            *with_now[tree_region.stop :],
+        ]
+    elif tree_marker_present:
+        logger.error(
+            "%s has a repeated or unbalanced %s / %s marker pair; refusing to write",
+            ROADMAP_DOC.as_posix(),
+            TREE_BEGIN_MARKER,
+            TREE_END_MARKER,
+        )
+        return EXIT_FAIL
+    else:
+        end_index = next(
+            index
+            for index, line in enumerate(with_now)
+            if line.strip() == END_MARKER
+        )
+        insert_at = end_index + 1
+        separator: list[str] = []
+        if insert_at >= len(with_now) or with_now[insert_at].strip():
+            separator = [""]
+        candidate = [
+            *with_now[:insert_at],
+            *separator,
+            *rendered_tree,
+            *with_now[insert_at:],
+        ]
+
+    if [line.rstrip() for line in candidate] == [
+        line.rstrip() for line in lines
+    ]:
+        sys.stdout.write(
+            "roadmap render: Now block and milestone tree already current "
+            f"({planning_render.STRUCTURAL_VERDICT})\n"
+        )
         return EXIT_OK
-    write_document(
-        doc,
-        [*lines[: region.start], *rendered, *lines[region.stop :]],
-        newline,
-        trailing,
+    write_document(doc, candidate, newline, trailing)
+    sys.stdout.write(
+        "roadmap render: generated regions updated "
+        f"({planning_render.STRUCTURAL_VERDICT})\n"
     )
-    sys.stdout.write("roadmap render: Now block updated\n")
     return EXIT_OK
 
 
@@ -1343,7 +1499,7 @@ def _build_parser() -> argparse.ArgumentParser:
     commands = parser.add_subparsers(dest="command", required=True)
     for name, help_text in (
         ("check", "Verify the registry, the task queue and the roadmap documents."),
-        ("render", "Regenerate the Now block between the markers in docs/ROADMAP.md."),
+        ("render", "Regenerate the Now block and the milestone tree in docs/ROADMAP.md."),
     ):
         subparser = commands.add_parser(name, help=help_text, allow_abbrev=False)
         subparser.add_argument(
