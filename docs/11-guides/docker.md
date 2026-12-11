@@ -401,6 +401,89 @@ module through the Dockerfile `test` stage against those services:
 See [Testing](../06-backend/testing.md) for what the fixtures guarantee, and what
 they do not.
 
+#### Constrained-volume acceptance (staging)
+
+`tests/test_constrained_volume_acceptance.py` is the reusable procedure for a
+genuinely size-bounded staging filesystem shared by `app` and `rq-worker`. It
+runs through the lane above; there is no second entry point:
+
+```powershell
+# The whole procedure (provision, verify, execute both refusals, clean up)
+.\Makefile.ps1 test-acceptance tests/test_constrained_volume_acceptance.py
+
+# The same run with the module's live observations and counts as the transcript
+.\Makefile.ps1 test-acceptance tests/test_constrained_volume_acceptance.py `
+    -o log_cli=true --log-cli-level=INFO
+```
+
+- **Mechanism (recorded per run).** A size-capped `tmpfs` named volume (the
+  `local` driver with `type=tmpfs`, `device=tmpfs`,
+  `o=size=<bound>,uid=100,gid=101,mode=0700`), declared `external: true` under
+  a name derived from the checkout identity (`<project>-acceptance-staging`,
+  truncated to Compose's 63 characters). The *bound* is a measured decision:
+  the highest power-of-two MiB between 32 and 128 that fits the memory headroom
+  above the lane's start floor, printed by the preflight and written into
+  `docker/secrets/acceptance.env`. The *reserve* is one quarter of it — always
+  positive and strictly below the bound. The documented alternative for a bound
+  above ~512 MiB, or when staging must survive a full stop, is a loopback ext4
+  image (`truncate` → `losetup` → `mkfs.ext4` → `nsenter -t 1 -m -- mount`,
+  cleaned by `umount` → `losetup -d`); this lane does not implement it, so a
+  bound that large is out of its reach.
+- **Mount point.** `/app/data/tmp_uploads` — the bucket `UPLOAD__TEMP_DIR` — as
+  a nested mount under `app_data:/app/data` in `app`, `rq-worker` and the
+  runner, never at `/app/data`. `staging_capacity.available_bytes()` measures
+  `UploadSettings.temp_dir`, so the bound must sit exactly there; a bound at the
+  data root would neither constrain the staging reserve nor keep `batches/`,
+  `users/` and the log family out of the small filesystem.
+- **External-volume guard.** `external: true` is a safety guard: if the
+  provisioning step did not run, Compose refuses to start with
+  `external volume "<name>" not found` (exit 1) instead of silently mounting an
+  unbounded empty directory at the staging path.
+- **Two refusals, never one.** With a positive reserve the application's
+  `503 UPLOAD_STORAGE_UNAVAILABLE` + `Retry-After` necessarily precedes the
+  filesystem's `ENOSPC` for any app-mediated write, so "an ordinary upload
+  yields `ENOSPC`" can never happen. The lane therefore produces the
+  filesystem's refusal with a direct, non-preflighting write **inside the `app`
+  container**, and the module asserts, separately, that an ordinary upload is
+  refused by the reserve preflight with `503` + `Retry-After` and that no
+  accepted row, batch member or retained partial is left behind. Freeing space
+  alone restores the ordinary path; no manual repair is needed.
+- **Ordering.** Provision: create the labelled volume → attach it (the tmpfs
+  root is already `uid=100,gid=101,mode=0700`). Clean up: `compose down -v` →
+  `docker volume rm`, with the volume's `com.mkobi.acceptance.worktree` label
+  asserted before removal. The order is not cosmetic: `down -v` does not remove
+  an external volume, `Assert-ProjectOwnership` covers containers only, and the
+  loopback variant's mount survives `compose down` (its `docker volume rm` then
+  fails "volume is in use"). `docker volume prune` is never used.
+- **Isolation and persistence.** Only the acceptance project's containers,
+  networks and volumes and the one labelled external volume are created and
+  removed, on success and after a failed run; sibling worktrees, the main
+  checkout and unrelated Docker volumes are never addressed. `tmpfs` contents
+  are lost when the last consumer exits and neither `tmpfs` nor the loopback
+  mount was measured across a Docker Desktop restart, so the procedure assumes
+  no persistence of the bounded staging area.
+- **Resource prerequisite.** The preflight prints the bound and refuses before
+  building when the VM cannot hold the lane's start floor plus at least 32 MiB
+  of bound, naming the owner and the missing memory. The bound is memory the
+  scenario makes resident, so it is evaluated with the same live working set
+  the rest of the lane uses.
+- **Permitted usage.** `--no-build` reuses the tagged images, but the acceptance
+  runner bakes `tests/` at build time: a changed module needs the default
+  (building) invocation. Selection is forwarded to pytest verbatim, so a node id
+  or `-k` expression may narrow the module's five steps; a narrowed run that
+  skips the fill will fail its own preconditions rather than pass vacuously.
+- **Retained evidence.**
+  `docker/secrets/acceptance-staging-probe.json` (git-ignored, beside the run's
+  TLS material) records the mechanism, the declared bound, the positive
+  reserve, both services' `statvfs` facts and device identities and the in-app
+  `ENOSPC` refusal. Keep it with the printed preflight, the verification
+  transcript and the module's live log; nothing is written into the repository.
+- **What the mocked cases cannot do.** `tests/test_staging_capacity.py` replaces
+  `shutil.disk_usage` with a fixed value, so its cases prove byte arithmetic
+  only and cannot stand in for a real refusal (audit F1b). That the real `app`
+  and `rq-worker` accept the mount under `read_only: true` and their non-root
+  user is this procedure's own acceptance, not an inherited premise.
+
 > **Test Port Security Note:** host ports are intentionally exposed so the
 > suite can be run natively from a host terminal during development.
 > - **Risk is LOW** — the test database holds no production data and uses
