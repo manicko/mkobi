@@ -1,0 +1,562 @@
+id: '368'
+
+title: "Implement the managed upload success notification lifecycle"
+
+roadmap_milestone: TRR-02
+
+type: implementation
+
+status: pending
+
+priority: high
+
+# 348 is the completed research gate that produced the approved THF-06 ruling.
+# It ships no notification itself; this card implements the accepted rule only.
+depends_on:
+  - "348"
+
+source_reference: .ai/plans/93-theiss-dashboard-rework-and-ingestion-observability.md
+
+source_section: "THF-06"
+
+source_findings: ["THF-06"]
+
+description: >-
+  Implement the accepted THF-06 rule for the managed upload success notification.
+  The ruling is `.ai/research/348-upload-success-notification-lifecycle.md` §7
+  (APPROVED by the maintainer on 2026-12-10) and its row is `THF-06` in
+  `docs/00-overview/decision-register.md`; task 348 is the completed research gate
+  this card depends on. The plan reference above carries the finding; the plan row
+  asks only that implementation open after agreement, which has now happened.
+
+  Today the header line rendered by `ManagedDashboardActions` is a per-actor,
+  per-dashboard session transcript that **nothing ever removes**, that is
+  **never announced** (the record can only be written while the upload dialog is
+  open, and MUI marks the app-root container `aria-hidden` for an open modal, so
+  the text is inserted inside a hidden subtree and no change event follows), and
+  that presents a **failed post-publication re-read identically to a settled one**.
+  The rule replaces that lifetime with explicit, success-only dismissal; adds one
+  deferred, single-shot assistive announcement; and keeps the honest distinction
+  between a settled and an unsettled re-read. It is not a timer, not a toast and
+  not a progress surface.
+
+  Three load-bearing facts were traced and are encoded below:
+
+  1. The dialog open/closed state is already local to this surface (`uploadOpen`,
+     set by `openUpload`/`closeUpload`), so no host wiring is required. But
+     "closed" for the announcement is **not** `uploadOpen === false`: the managed
+     dialog's MUI `Dialog` closes after its transition, so the app-root container
+     stays `aria-hidden` until the transition's `onExited`. The dialog must expose
+     that exit-complete signal;
+     `frontend/src/features/upload/ui/ManagedBatchUploadModal.tsx` is the one
+     additional file this feature genuinely requires.
+  2. The transcript key, the stored `{ outcome, at }` shape and
+     `ManagedSavedControlStorage.removeItem` already exist, so dismissal is a new
+     pure read/write sibling and a delete — no storage-key version bump and no
+     "acknowledged" marker (research §8).
+  3. A publication can only be observed while the dialog is visible, so the
+     announcement is always written behind an open modal. The queue is therefore
+     the normal path, not an edge case.
+
+files:
+  - path: frontend/src/features/dashboards/ui/managed/managedDataActionsState.ts
+    targets:
+      - type: type_alias
+        name: "DataActionOutcome"
+      - type: type_alias
+        name: "DataActionControl"
+      - type: interface
+        name: "DataActionRecord"
+      - type: function
+        name: "isOutcome"
+      - type: function
+        name: "parseRecord"
+      - type: function
+        name: "readDataActionRecord"
+      - type: function
+        name: "writeDataActionRecord"
+      - type: function
+        name: "clearDataActionRecord"
+      - type: interface
+        name: "DataActionView"
+      - type: function
+        name: "dataActionView"
+      - type: module_constant
+        name: "UPLOAD_PUBLISHED_READ_ONLY_MESSAGE"
+
+  - path: frontend/src/features/dashboards/ui/managed/ManagedDashboardActions.tsx
+    targets:
+      - type: function
+        name: "ManagedDashboardActions"
+      - type: variable
+        name: "remember"
+      - type: variable
+        name: "fencePublication"
+      - type: variable
+        name: "liveRegion"
+    semantic_anchors:
+      insert_after:
+        type: function_call
+        value: "readDataActionRecord"
+
+  - path: frontend/src/features/upload/ui/ManagedBatchUploadModal.tsx
+    targets:
+      - type: interface
+        name: "ManagedBatchUploadModalProps"
+      - type: function
+        name: "ManagedBatchUploadModal"
+      - type: component
+        name: "Dialog"
+
+  - path: frontend/src/features/dashboards/__tests__/managedDashboardActions.test.tsx
+    targets:
+      - type: test_case
+        name: "keeps the outcome per actor and dashboard across a reload"
+      - type: test_case
+        name: "publishes the line with its revision behind the open dialog and replaces it in place for a newer revision"
+      - type: test_case
+        name: "appends the refresh guidance when the fence re-read does not settle"
+      - type: test_case
+        name: "announces a publication once, after the dialog has closed, from a region mounted empty"
+      - type: test_case
+        name: "renders a restored record visibly and never announces it"
+      - type: test_case
+        name: "dismisses a success line, clears the stored record and returns focus to Upload data"
+      - type: test_case
+        name: "keeps reset_unknown non-dismissible and every failure record visible"
+      - type: test_case
+        name: "adds no progress vocabulary and no new timer to the line or its announcement"
+
+  - path: docs/07-frontend/upload-ui.md
+    targets:
+      - type: section
+        name: "Managed publication outcome notification"
+
+changes:
+  - action: add_code
+    description: >-
+      `managedDataActionsState.ts` — the pure side of the rule. Add
+      `clearDataActionRecord(storage, actorId, dashboardId)`, symmetric with
+      `writeDataActionRecord`: it removes the transcript key for this
+      `(actor, dashboard)` and swallows a storage failure exactly as the writer
+      does, so deleting a transcript can never break the dashboard. Carry the fence
+      result with the `published` outcome as a **required** `refreshed: boolean`
+      (mirroring `reset_accepted`'s `readOnlyRetry`) and normalise the stored
+      format in `parseRecord`: a record written before this field existed yields
+      `refreshed: false`, so `DataActionOutcome` stays sound and no `undefined`
+      reaches `dataActionView`; `isOutcome` accepts the absent field for that
+      legacy record. Do **not** bump the `v1` key and do not add a second key.
+      Replace the `null` branch of `DataActionView.action` with the closed control
+      vocabulary `DataActionControl = 'retry' | 'reconcile' | 'dismiss'`: every
+      outcome now offers exactly one follow-up (`published` → `dismiss`,
+      `reset_accepted` → `dismiss` in both variants, `reset_refused` → `retry`,
+      `reset_unknown` → `reconcile`), so no dead `null` case remains. Add one copy
+      constant for the unsettled re-read, worded verbatim as the ruling states it,
+      beside the existing `RESET_ACCEPTED_READ_ONLY_MESSAGE`.
+    code_hint: |
+      export type DataActionOutcome =
+        | { kind: 'published'; revision: number | null; refreshed: boolean }
+        | ...
+      export type DataActionControl = 'retry' | 'reconcile' | 'dismiss'
+
+  - action: modify_code
+    description: >-
+      `ManagedDashboardActions.tsx` — the recorded fact. `fencePublication` must
+      stop discarding the fence result: keep writing the record at the moment of
+      the write (a reload during the refresh must not lose a confirmed
+      publication), record it as unsettled, and then amend **the same record** to
+      settled only when `fence.refreshAfterBatch` answers `refreshed === true`; a
+      `refreshed === false` answer or a rejection leaves the unsettled record,
+      which is exactly what the appended guidance describes. The amendment is not a
+      new outcome: it must not queue a second announcement, must not change the
+      revision, and must not resurrect a record the user has already dismissed or a
+      record a newer revision has replaced (guard on the current record/revision
+      and on the surface still being live for this actor, revision and dashboard,
+      as `stillCurrent` already does for reset results). The `publishedRevision`
+      dedupe stays.
+
+  - action: modify_code
+    description: >-
+      `ManagedDashboardActions.tsx` — dismissal. Render exactly one control in the
+      transcript `Alert` action slot for the success outcomes: a text button
+      labelled `Dismiss` (never an icon-only affordance), keyboard reachable, in
+      the same slot where `Try again` and `Check again` already render, so the
+      placement settled by 345 is preserved. The handler must, in one click:
+      `clearDataActionRecord` for this `(actor, dashboard)`, clear the component's
+      record state, cancel the pending announcement for the dismissed outcome,
+      and return focus to the `Upload data` control (a ref on that button; focus
+      never moves to the message). Cancelling a pending announcement matters
+      because the record can be dismissed while the fence is still settling or
+      while the announcement is still queued behind the dialog. It must leave
+      `publishedRevision.current` **untouched**: that ref is the only barrier
+      against the next snapshot render re-observing the same `published_revision`,
+      re-writing the record and re-announcing it. `reset_unknown` keeps no Dismiss
+      control — that record is what keeps the Reset control disabled
+      (`ambiguous`) — and `reset_refused` keeps only `Try again`.
+
+  - action: modify_code
+    description: >-
+      `ManagedDashboardActions.tsx` — the announcement. Replace the current
+      insertion-with-content surface: the visible transcript `Alert` stops being a
+      live region (it keeps its `data-testid`, its `aria-label="Last data action"`,
+      its severity, its message and its action), and the component owns **one**
+      always-mounted, visually hidden region carrying `role="status"` and an
+      explicit `aria-atomic="true"`, mounted empty with the surface (ARIA22
+      procedure step 1). Write the message into it in a later commit than the one
+      that mounts or empties it, so the node already exists and is empty before the
+      text changes. Queue each newly recorded `published` outcome and flush it only
+      after the upload dialog has completed its exit (see the modal change), or
+      immediately when it is already closed. The region must not be inside an
+      `aria-hidden` subtree at the moment of the change, which the exit-complete
+      signal guarantees and a `uploadOpen === false` check does not. A record
+      restored from storage at mount renders visibly with no announcement, and no
+      other outcome kind is ever announced. Reuse the in-repo visually-hidden
+      pattern already used for live regions (`position: 'absolute'`, 1×1,
+      `overflow: 'hidden'`, `clip: 'rect(0 0 0 0)'`).
+
+  - action: modify_code
+    description: >-
+      `ManagedBatchUploadModal.tsx` (the one additional seam this feature
+      requires). Expose an optional exit-complete callback and fire it from the
+      dialog's transition slot (`slotProps.transition.onExited`; `Dialog` sets
+      `closeAfterTransition: true`, so MUI removes `aria-hidden` only when the exit
+      transition finishes). The property is optional and defaults to nothing, so
+      every other caller and `ManagedBatchUploadModal.test.tsx` stay valid; the
+      dialog gains no state, no request and no new copy. Do not replace this
+      signal with a fixed delay, a `setTimeout`, a `requestAnimationFrame` guess or
+      a DOM `aria-hidden` probe in the surface: the exit-complete transition is
+      the only proof that the announcement can be heard.
+
+  - action: modify_code
+    description: >-
+      `managedDashboardActions.test.tsx`. Amend — do not duplicate — the pinned
+      `keeps the outcome per actor and dashboard across a reload` case: keep its
+      refusal arm and its foreign-actor arm exactly as they are and add the success
+      arm (a recorded publication is visible after a remount, carries no
+      announcement, is dismissed, and is gone after a second remount). Add focused
+      cases for appearance/replacement behind the open dialog, the unsettled re-read
+      guidance (settled after the record was written), the announcement (region
+      mounted empty, same node receives the text, the app-root ancestor is
+      `aria-hidden` while the dialog is open and not at the change, exactly one
+      emission, no emission for a restored record, for the settled amendment or for
+      any `reset_*` outcome), dismissal with focus return and revision scope, the
+      non-dismissible `reset_unknown`, "no timer" under fake timers with the dialog
+      closed, and the no-progress-vocabulary assertion. Use the real dialog the
+      surface renders (its exit transition is what gates the announcement) and
+      scope live-region queries to the action surface, because the dialog carries
+      its own `role="status"` region while open. Keep the existing 35 cases green.
+
+  - action: update_docs
+    description: >-
+      `docs/07-frontend/upload-ui.md`, new subsection `Managed publication outcome
+      notification` under `Managed batch dialog`, referenced from its deliberate
+      behaviours list. Document the lifecycle as the ruled contract: appears on a
+      newly recorded published outcome for the `(actor, dashboard)` and a newer
+      revision replaces it in place; the exact wording plus `Publication revision N`
+      and the unsettled-re-read sentence; **no timer and no automatic removal** —
+      it ends only by Dismiss, a later data action, tab close or actor change, and
+      signing out does not clear it; one labelled `Dismiss` for success outcomes
+      only (`published`, `reset_accepted`) that clears the stored record and returns
+      focus to `Upload data`, survives reload; `reset_unknown` stays non-dismissible
+      because it keeps Reset disabled, and failure/recovery records are never
+      hidden or auto-cleared; the outcome is announced once from an always-mounted
+      `role="status"` region with `aria-atomic="true"`, deferred until the dialog
+      has finished closing, while a record restored at mount is visible and silent;
+      and the R6 exception (a restored unconfirmed write intent that is later
+      reconciled and then publishes is a genuinely new fact, written and announced
+      again). State that this line is currently the only persisted publication
+      indication on the managed path and that the `P1` "Updated at" status line is
+      not part of this change. This page is the right home because it already owns
+      the managed dialog's deliberate behaviours; `docs/07-frontend/pages.md` holds
+      only a one-row control inventory for the dashboard page and
+      `architecture.md` describes composition, so neither is a behaviour contract.
+
+acceptance_criteria:
+  - >-
+    Appearance and replacement: a newly recorded `published` outcome renders the
+    line immediately — visibly in the action row while the upload dialog is still
+    open (behind the modal), not only after it closes — as
+    `The upload published new data.` plus `Publication revision N.` when the
+    revision is known; one line only, and a newer published revision replaces that
+    text in place rather than adding a second line. The stored record keeps the
+    single existing key shape `mkobi:managed-data-action:v1:<actor>:<dashboard>`
+    (no new key, no version bump). When the post-publication re-read does not
+    settle (`refreshed !== true`) the same line appends
+    `The dashboard could not be re-read yet; refresh the page to load it.`, and
+    that unsettled fact is what the stored record carries; a record persisted
+    before the field existed parses (normalised to unsettled), renders with the
+    appendix rather than silently claiming a settled read, and is dismissible.
+  - >-
+    Lifetime without a timer: no timer, interval, transition-driven hide or any
+    other automatic removal exists. With fake timers advanced far past any
+    plausible delay the line and its stored record are unchanged, and a probe of
+    the running environment finds no pending timer the surface owns after the
+    announcement flush and after a dismissal (`vi.getTimerCount()` is 0 with the
+    dialog closed). The line ends only by Dismiss, replacement by a later data
+    action, tab close or actor change: a remount while it is shown renders it
+    again, a reload before dismissal still shows it, and mounting for another actor
+    renders nothing. Signing out does not clear the transcript — the key is still
+    present and the same actor sees the line after signing back in. The one
+    legitimate exception stays: a restored unconfirmed write intent that is later
+    reconciled and then publishes is a genuinely new fact, so it is written and
+    announced again.
+  - >-
+    Dismissal: a success line carries exactly one control in the `Alert` action
+    slot — a text `Dismiss` button, keyboard reachable and exposed with its
+    accessible name (no icon-only affordance) — and no other outcome offers it.
+    One activation removes the stored transcript record through
+    `clearDataActionRecord` and clears the component record in the same handler, so
+    the line disappears, does not come back after a remount, a reload or a
+    route-away-and-back, and focus lands on the `Upload data` control (focus never
+    moves to the message). The handler leaves `publishedRevision.current`
+    untouched, so the same revision is never re-written or re-announced; a fence
+    result or a queued announcement that settles after the dismissal neither
+    recreates the record nor re-renders the line; and because dismissal applies only
+    to the revision currently shown, a later revision shows again and is
+    dismissible again.
+  - >-
+    Announcement, exactly once: a newly recorded `published` outcome is announced
+    once, politely, through a single `role="status"` region with an explicit
+    `aria-atomic="true"` that is already mounted and empty before the message and
+    receives the text in a later commit on the same node. It is never emitted while
+    the upload dialog is open: the emission happens only after the dialog has
+    completed its exit, at which point the region has no `aria-hidden` ancestor and
+    the app-root container is no longer hidden; when the dialog is already closed it
+    is emitted immediately. There is exactly one announcement source — the visible
+    transcript is not itself a live region, so a rendered publication cannot produce
+    two utterances. A record restored from session storage at mount, a re-render, a
+    remount and a reload are visible but silent, amending the same revision's record
+    from unsettled to settled is not a new outcome and produces no second
+    announcement, and `reset_accepted`, `reset_refused` and `reset_unknown` are
+    never announced. The live region is visually hidden so the action-row layout
+    settled by 345 is unchanged.
+  - >-
+    Failure and recovery records keep their lifetime: `reset_unknown` renders no
+    `Dismiss` control, exposes exactly `Check again` and still keeps the Reset
+    control disabled; `reset_refused` exposes exactly `Try again` and no `Dismiss`;
+    neither is ever announced. No failure or recovery record is ever hidden,
+    auto-cleared, replaced by a success claim or removed by a timer. A viewer (no
+    mutation permission) gets no line, no region and no announcement.
+  - >-
+    No invented progress: the line and its announcement state only what the server
+    returned — the published sentence, the publication revision when known, the
+    unsettled-re-read sentence, and the existing success/failure vocabulary. Their
+    rendered text equals those sentences exactly, with no percentage, countdown,
+    remaining time, elapsed time, spinner, stage name, "almost done" or other
+    progress claim, and the surfaces add no timer, interval or other callback that
+    would produce one.
+  - >-
+    The ruled contract is documented where the managed dialog's behaviour lives:
+    `docs/07-frontend/upload-ui.md` carries a `Managed publication outcome
+    notification` subsection under `Managed batch dialog`, reachable from its
+    deliberate-behaviours list, stating the appearance and replacement rule, the
+    no-timer lifetime and the four things that end it, the success-only `Dismiss`
+    with stored-record clearing and focus return, the non-dismissible
+    `reset_unknown` and its Reset gate, the deferred single announcement with
+    restored-record silence, the R6 exception, and that sign-out retains the
+    transcript.
+
+acceptance_evidence:
+  - >-
+    criterion 1 (appearance, replacement, key shape, unsettled appendix, legacy
+    record): the `publishes the line with its revision behind the open dialog …`
+    case asserts the full transcript text equals the ruled sentence plus
+    `Publication revision N.`, queried while a `[role="dialog"]` is still present,
+    and that `Object.keys(sessionStorage)` still holds only the
+    `mkobi:managed-data-action:v1:<actor>:<dashboard>` key with the same prefix as
+    before the publication; it then publishes revision N+1 and asserts the same
+    single transcript node carries the new text (node identity preserved, one
+    node). The `appends the refresh guidance …` case holds the fence promise,
+    settles it with `refreshed: false`, and asserts the exact appended sentence;
+    the legacy arm writes a `published` record without `refreshed`, remounts, and
+    asserts the appendix is present (proving the `parseRecord` normalisation) and
+    that `Dismiss` is offered.
+  - >-
+    criterion 2 (no timer, lifetime ends only by the four named events, sign-out
+    retains, R6 exception): the no-timer case mounts with the dialog never opened
+    and no `userEvent`, uses fake timers, advances ten minutes, and asserts the
+    line and the stored record are byte-identical, then asserts
+    `vi.getTimerCount() === 0` after the announcement flush and again after a
+    dismissal. The remount/reload arms re-mount and re-read the same key. The
+    actor-change arm mounts with `actorId: 'actor-9'` and asserts no transcript is
+    rendered and no `managed-data-action` key for the first actor is read. The
+    sign-out arm runs the auth session clear and asserts the
+    `mkobi:managed-data-action:v1:` key is still present and a subsequent mount for
+    the same actor renders the line. The R6 exception is asserted by publishing a
+    reconciliation result for a restored intent (a new revision) and observing a
+    fresh record plus one announcement.
+  - >-
+    criterion 3 (one control, exclusivity, record cleared, focus, route return,
+    revision scope): the dismissal case asserts the transcript `Alert` contains
+    exactly one button, named `Dismiss`, that `Tab`+`Enter` (and `Space`)
+    activates it, that `sessionStorage.getItem` for the transcript key is `null`
+    afterwards, that `document.activeElement` is the `Upload data` button, and that
+    `sessionStorage` still holds nothing for the key after an unmount plus a fresh
+    mount (route return) and after a reload. A held fence promise settled after the
+    dismissal asserts neither the key nor the line returns. The exclusivity arm
+    mounts with a `reset_refused` record and with a `reset_unknown` record and
+    asserts neither offers `Dismiss`, while a `reset_accepted` record offers
+    exactly one. The revision arm dismisses revision N, then observes N+1 assert
+    the line returns, is dismissible again, and that the stored revision is N+1
+    (never N rewritten).
+  - >-
+    criterion 4 (once, mounted empty, deferred past the exit, single source,
+    silence for restores and resets): the announcement case scopes queries to the
+    action surface (`[data-testid="managed-dashboard-actions"]`) and asserts the
+    `role="status"` region exists and is empty before the publication; while the
+    dialog is open and the record is written it stays empty; the app-root container
+    that holds the action surface (assert the ancestor carrying the attribute, not
+    the header node) has `aria-hidden="true"` while the dialog is open and does not
+    carry it after the exit completes; then the same region node receives the text
+    exactly once. It also asserts `aria-atomic="true"`, that the transcript `Alert`
+    has no `role="status"` so the action surface holds exactly one live region, and
+    that the dialog's own status region is outside that scope. The restored-record
+    case mounts with a stored publication and asserts the region stays empty across
+    a re-render; the amendment case settles the held fence promise and asserts the
+    region text does not change a second time; a third arm records each `reset_*`
+    outcome and asserts the region stays empty. The already-closed arm publishes
+    through the controller double with no dialog open and asserts the text arrives
+    once without any transition being awaited.
+  - >-
+    criterion 5 (control sets, silence, no clearing, viewer): the
+    `keeps reset_unknown non-dismissible …` case asserts `reset_unknown` exposes
+    exactly one control named `Check again`, no `Dismiss`, and that the Reset button
+    stays disabled; `reset_refused` exposes exactly one control named `Try again`
+    and no `Dismiss`; both survive a fake-timer advance and a remount unchanged;
+    the live region stays empty for both (and for `reset_accepted`). The viewer arm
+    mounts with `permission: 'view'` and asserts no transcript, no
+    `[role="status"]` inside the action surface and no announcement.
+  - >-
+    criterion 6 (no invented progress): the
+    `adds no progress vocabulary and no new timer …` case asserts the rendered
+    transcript text and the live-region text equal the ruled sentences exactly
+    (equality against the exported constants, not a substring match), that the only
+    digits in the published sentence are the `Publication revision N` value, that
+    neither text matches a progress vocabulary set (`%`, `countdown`, `remaining`,
+    `ETA`, `almost`, `elapsed`, `stage`, `in progress`), and that a
+    `setInterval`/`setTimeout` spy records no call the surface makes for either
+    surface with the dialog closed.
+  - >-
+    criterion 7 (documented contract): the `docs/07-frontend/upload-ui.md` diff
+    with the `Managed publication outcome notification` subsection under
+    `Managed batch dialog`, the link from the deliberate-behaviours list, and an
+    assertion over the page source that it carries the seven load-bearing
+    statements (appearance/replacement; no timer and the four endings; success-only
+    `Dismiss` with stored-record clearing and focus return; non-dismissible
+    `reset_unknown` and its Reset gate; deferred single announcement with
+    restored-record silence; the R6 exception; sign-out retains).
+  - >-
+    Supporting (no criterion owned): `npm --prefix frontend run build` compiles the
+    required `refreshed` field, the closed `DataActionControl` union and the new
+    optional modal prop, and `.\Makefile.ps1 fe-test-fast
+    ManagedBatchUploadModal.test.tsx` proves the modified dialog kept its own
+    Start/Hide/policy/overlap behaviour. The pinned-case before/after is process
+    evidence: the new success-dismiss arm is run against the pre-change behaviour
+    (stash or scratch branch) and captured failing, then captured passing against
+    the change; the existing refusal and foreign-actor assertions are recorded
+    unchanged in both runs.
+
+tests_to_run:
+  - ".\\Makefile.ps1 fe-test-fast managedDashboardActions.test.tsx"
+  - ".\\Makefile.ps1 fe-test-fast ManagedBatchUploadModal.test.tsx"
+  - "npm --prefix frontend run build"
+
+out_of_scope:
+  - "Any server or API change: no route, no `BatchStatus` or ingestion-batch field, no generated contract, no migration. The rule is client-side only."
+  - "Progress and stage presentation (task 351, delivered) and `BatchProgress`: no stage name, elapsed time, per-file status or denominator work, and no change to the indeterminate finalization presentation."
+  - "The upload-status modal redesign: `ManagedBatchUploadModal` keeps its copy, its controls and its structure, and gains only the optional exit-complete signal."
+  - "Retention rewrite: the record's `at` timestamp stays unread, no expiry/TTL, no storage-key version bump, no cross-tab reconciliation, no 'acknowledged' marker and no clearing of the transcript on sign-out (the maintainer ruled it retains)."
+  - "The `P1` persistent `Updated at <time>` status line: still unscheduled (research §9 open question 2) and a separate surface; the success line remains the only persisted publication indication."
+  - "Dismissal for `reset_refused` and for `reset_unknown`: ruled out (success outcomes only); `reset_unknown` must keep the destructive Reset control disabled."
+  - "Re-opening the ruled alternatives: no timed auto-dismiss and no state-based dismissal tied to `published_revision` (both rejected and recorded in `THF-06`)."
+
+extra_context: |-
+  ## The accepted rule R1–R8 (maintainer ruling 2026-12-10) — VERBATIM, implement exactly
+
+  R1 — Appearance trigger. The success line is rendered whenever a `published` outcome record exists for the current `(actor, dashboard)` — including one restored from the session transcript at mount — and, while mounted, it appears immediately at the moment this surface records a new `published` outcome (a committed publication whose `published_revision` differs from the last revision this mount has already fenced). It is rendered even while the upload dialog is open (it is simply behind the modal); the announcement is what waits (R4). Text: `The upload published new data.` plus ` Publication revision N.` when the revision is known. If the fence re-read did not settle (`refreshed !== true`), append: `The dashboard could not be re-read yet; refresh the page to load it.` and record that fact with the outcome (mirroring `reset_accepted`'s `readOnlyRetry`).
+
+  R2 — Lifetime. No timer and no automatic removal of any kind. The line persists until R3 dismisses it, a later data action replaces it, the tab is closed, or the actor changes; signing out does not clear the stored transcript. This removes the WCAG 2.2.1 timing question instead of managing it.
+
+  R3 — Dismissal affordance. A success line carries exactly one control in the Alert action slot: a `Dismiss` button (text label, keyboard reachable, no icon-only affordance without an accessible name). Activating it (a) removes the stored transcript record for this `(actor, dashboard)` — a new `clearDataActionRecord`-style function in `managedDataActionsState.ts`, symmetric with `writeDataActionRecord` — and (b) clears the component's record state in the same handler, and (c) returns focus to the `Upload data` button so no focus is lost. Dismissal survives reload and remount, because the record no longer exists.
+
+  R4 — Assistive announcement. Each newly recorded `published` outcome is announced **exactly once**, politely, through a `role="status"` region with explicit `aria-atomic="true"` that is **mounted empty before the message** (ARIA22 procedure step 1) and is **not inside an `aria-hidden` subtree at the time of the change**. Because the surface always observes a publication behind its own open modal, the announcement is queued and emitted when that upload dialog is no longer open (immediately if it is already closed). A record restored from session storage at mount is rendered visibly but **not** announced. Never move focus to the message.
+
+  R5 — Repeats and revisions. One line only. A newer published revision replaces the previous text in place and is announced once. Dismissal always applies to the revision currently shown; a later revision shows again. Re-observing the same revision within a mount never rewrites the record (the existing `publishedRevision` dedupe already provides this).
+
+  R6 — Remount, reload and route change. The persisted record is rendered again on mount, without an announcement, and remains dismissible. A dismissed record does not return after reload, route change or a new mount, because nothing resumes observation of an acknowledged batch: `managedBatchPersistence.ts` stores only a *write intent* (an unconfirmed create/PUT/finalize or a held load), and a batch whose write was acknowledged leaves no record behind. One legitimate exception: a restored unconfirmed intent that is later reconciled and then publishes produces a genuinely new fact, so writing (and announcing) it again is correct.
+
+  R7 — Failure and recovery states are separate and unchanged in lifetime. `reset_refused` (error, `Try again`), `reset_unknown` (warning, `Check again`) and `reset_accepted` keep their current persistence. **Dismissal is offered for success outcomes only (`published`, `reset_accepted`).** `reset_unknown` must stay non-dismissible: that record is what keeps the Reset control disabled (`ambiguous` in `ManagedDashboardActions`), so deleting it would re-enable a destructive action after an unconfirmed write. No failure state is ever hidden, auto-dismissed, or replaced by a success claim.
+
+  R8 — No invented progress. No countdown, percentage, spinner or "almost done" text is added to the line. The wording states only what the server returned.
+
+  ## Maintainer approval, in three load-bearing words
+
+  Explicit dismissal only · success-only · sign-out retains. Do not re-open the rejected alternatives (timed auto-dismiss; pure state-based dismissal) without a superseding ruling.
+
+  ## Verified seams (read at planning time on `feat/react`)
+
+  - Dialog-closed signal. `ManagedDashboardActions` already owns `uploadOpen`
+    (`openUpload`/`closeUpload`; `Hide`, `Escape` and the dialog's own close all
+    route through `closeUpload`), so no host or `ManagedDashboardView` change is
+    needed. It is **not sufficient** as the announcement trigger: the managed
+    dialog's MUI `Dialog` sets `closeAfterTransition: true`, and `useModal`
+    removes `aria-hidden` from the app-root container only in `handleClose`,
+    which runs from the transition's `onExited`. Emitting on
+    `uploadOpen === false` would therefore still be inside a hidden subtree.
+    Expose the exit-complete signal from `ManagedBatchUploadModal` and flush on
+    that.
+  - Where the text lives. The transcript `Alert` is a child of the action surface
+    inside the header, which is inside the subtree MUI hides while the modal is
+    open — the mechanism behind the current silence. MUI sets the attribute on the
+    app-root container it walks to, not on descendants, so the header inherits the
+    hidden state through an ancestor; assertions must target that ancestor. The
+    announcement region must be outside the hidden subtree at flush time, which
+    the exit signal guarantees; a portal does not help, because MUI hides the
+    modal root's siblings.
+  - Storage vocabulary. `ManagedSavedControlStorage` already declares `removeItem`;
+    `transcriptKey` is `mkobi:managed-data-action:v1:<actor>:<dashboard>` and must
+    not change. Deletion is the dismissal record; an "acknowledged" marker would
+    need its own key, version and cross-tab reasoning and was rejected.
+  - Accessible name. The transcript `Alert` is labelled `Last data action`; keep
+    it. No test asserts the label, so an unrequested rename would change an
+    accessible name with no ruling behind it.
+  - Duplicate roles. `ManagedBatchUploadModal` renders its own `role="status"`
+    region for the starting state, and `BatchProgress`/`TableChart`/the filters
+    have others. New tests must scope live-region queries to the action surface,
+    never use a document-wide `getByRole('status')`.
+  - Layout. 345 is delivered and `ManagedDashboardView.test.tsx` pins the action
+    panel order (upload, reset, the transcript, the PDF action, the palette). The
+    added region must be visually hidden and the transcript must keep its testid
+    and position, so neither the ordering assertions nor the settled spacing change.
+  - The action slot already hosts buttons (`Try again`, `Check again`), so
+    `Dismiss` reuses the established control pattern and introduces no new
+    affordance style.
+
+  ## Honesty notes
+
+  The unsettled re-read must remain distinguishable after a reload. Writing the
+  record before the refresh settles (as today) and amending it only on
+  `refreshed === true` means the line never claims a settled dashboard it could not
+  prove; the amendment must be idempotent and must not announce twice. A legacy
+  record without the field normalises to unsettled, so an old record never claims a
+  read it cannot vouch for.
+
+  Dismissal must not reset `publishedRevision.current`: after a dismissal the
+  snapshot still reports the same `published_revision`, and only that ref prevents
+  a re-write and a second announcement of an acknowledged publication.
+
+  ## Verification posture
+
+  Inline verification (the implementor runs `tests_to_run` and checks the seven
+  criteria). This is one frontend feature surface with no server, schema, startup
+  or shared-configuration impact, but two risk signals of the verification
+  threshold are present — the persisted record shape moves (additively) and
+  existing tests pin the behaviour being changed — and the change spans
+  `features/dashboards` and `features/upload`. The Tech Lead therefore records the
+  decision explicitly rather than assuming the "low-risk" path: accept inline
+  verification with the two named suites and the build, and keep the independent
+  announcement confirmation (research §11) inside milestone verification. If that
+  independent pass cannot confirm the live-region behaviour, return this card to
+  rework rather than opening a separate verification card mid-batch; a standalone
+  verify card is warranted only if the Tech Lead wants the AT observation recorded
+  as its own deliverable.
