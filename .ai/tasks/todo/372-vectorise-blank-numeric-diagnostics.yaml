@@ -39,14 +39,15 @@ description: >-
   their order and caps, the sample ordinals and their column labels, and `details_truncated`. Nothing
   about eligibility, measures or coverage may change.
 
-  The risk this task must close is semantic, not performance: `str.strip()` (the shipped predicate)
-  and a vectorised `strip_chars()` do not agree on the whole whitespace class. Python's `str.strip()`
-  removes characters whose `isspace()` is true, which includes the separators `\x1c`–`\x1f` and the
-  no-break space `\xa0`; Polars' `strip_chars()` without an argument removes Unicode `White_Space`,
-  which excludes `\x1c`–`\x1f`. A naive `col.str.strip_chars() == ""` therefore disagrees on tokens
-  the production corpus cannot exhibit (the fixture has zero NBSP cells), so corpus parity alone
-  would pass a diverging implementation. The equivalence test carries an explicit generated truth
-  set for exactly that reason.
+  The risk this task must close is semantic, not performance: Python's `str.strip()` (the shipped
+  predicate) and Polars' `strip_chars()` are not the same function, and the divergence is exactly the
+  four file/group separators `\x1c`, `\x1d`, `\x1e` and `\x1f` — `str.isspace()` is true for them,
+  while the Unicode `White_Space` class Polars uses excludes them. The rest of the class agrees: an
+  ordinary space, `\t`, `\n`, `\r`, `\x0b`, `\x0c`, the no-break space `\xa0`, `\u2007`, `\u2028` and
+  `\x85` are blank to both. A naive `col.str.strip_chars() == ""` therefore differs on tokens the
+  corpus cannot exhibit, so corpus parity alone would pass a diverging implementation. The
+  equivalence test carries an explicit generated truth set covering those four separators as the
+  divergence cases and the rest of the class as agreement controls, for exactly that reason.
 
 files:
   - path: src/mkobi/data/processing/package_batch.py
@@ -129,10 +130,11 @@ changes:
 
 acceptance_criteria:
   - >-
-    Equivalence on the truth set: for every token in the generated set — including the four
-    separator characters `\x1c`–`\x1f`, the no-break space, decimal-comma, signed, non-finite,
-    malformed and null cases — the vectorised predicate returns exactly what `is_blank_numeric`
-    returns.
+    Equivalence on the truth set: for every token in the generated set the vectorised predicate
+    returns exactly what `is_blank_numeric` returns. The set must cover the four divergence cases
+    `\x1c`–`\x1f`; the agreement controls `" "`, `"\t"`, `"\n"`, `"\r"`, `"\x0b"`, `"\x0c"`, `\xa0`,
+    `\u2007`, `\u2028` and `\x85` (blank to both, so a mechanism that treats them wrongly is caught
+    too); and the value cases decimal-comma, signed, non-finite, malformed and null.
   - >-
     Byte-identical payload: the same fixture produces an equal `BlankNumericCellDiagnostics` object
     and an equal serialised JSON from both implementations, including per-column order and caps,
@@ -169,11 +171,13 @@ out_of_scope:
 extra_context: |-
   ## Why the corpus cannot be the only oracle
 
-  The fixture contains 0 NBSP cells, so it cannot separate the spellings of the whitespace class.
-  The divergence is real: Python `str.isspace()` is true for `\x1c`–`\x1f`, Rust's `char::is_whitespace`
-  (what Polars uses) is not. A token of exactly `"\x1c"` is blank to the shipped predicate and
-  non-blank to a naive `strip_chars()`. The generated truth set is therefore mandatory, and it must
-  assert equality against `is_blank_numeric`, the shipped oracle, not against a second guess.
+  The fixture contains no `\x1c`–`\x1f` cell, so it cannot separate the two implementations on the
+  only characters where they disagree. The divergence is exact and narrow: Python `str.isspace()` is
+  true for `\x1c`–`\x1f`, Rust's `char::is_whitespace` (what Polars uses) is not, so a token of
+  exactly `"\x1c"` is blank to the shipped predicate and non-blank to a naive `strip_chars()`. Every
+  other whitespace character in the class agrees, NBSP included. The generated truth set is therefore
+  mandatory, and it must assert equality against `is_blank_numeric`, the shipped oracle, not against a
+  second guess.
 
   ## Numbers that bound the expectation
 

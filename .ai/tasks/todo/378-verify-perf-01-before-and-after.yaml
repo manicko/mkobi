@@ -4,9 +4,14 @@ title: "Verify PERF-01 before and after under identical conditions"
 
 roadmap_milestone: PERF-01
 
-executor: Codex
+# R-2 / maintainer decision, 2026-12-11 — independence is role-based, not vendor-based. The lane that
+# implements `369`–`377` (DeepSeek) must not judge its own result, so this card is executed by the
+# verification lane: a separate session with its own context and no authorship in any task it verifies.
+# That seat is what provides independence; a vendor or model name does not. `verifies` and `depends_on`
+# are unchanged by this decision, and no criterion is relaxed by it.
+executor: Verification lane
 
-verification_owner: Codex
+verification_owner: Verification lane
 
 validate_gate: pending
 

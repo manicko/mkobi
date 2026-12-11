@@ -123,6 +123,14 @@ One recorded policy, one recorded container envelope, one recorded revision per 
   reported separately as measured on the larger envelope and labelled so. Fusing the two would make every memory
   claim vacuous.
 - **Report run sets.** Median/min/max over at least three runs, per stage. A best run is not a baseline.
+- **The baseline host is contended, by maintainer decision.** Quiescing the host was declined — at the decision
+  five compose projects were live, about 2.0 GB of 15.3 GB RAM was free, and a foreign worktree's database held
+  roughly 90 % CPU — and the baseline is accepted **as measured**. Each run records free RAM, the live compose
+  projects with their CPU and RAM share, the foreign load observed at the start and end of the window, and the host
+  identity; the report states that the baseline is contended and that every before/after comparison inherits its
+  variance, with the spread across the at-least-three runs as the significance threshold. A percentage difference
+  smaller than that spread is not a finding. This is a decision, not an oversight: a quieter host would be a
+  *different* environment, not a better one, and cannot be mixed into the same comparison.
 
 ## 5. Exactness gates
 
@@ -231,7 +239,9 @@ mode, and a different thing a reviewer must be able to reject without rejecting 
   disposition once, and writes no ADR. Folding it into an implementation task would let an unmeasured number enter a
   page on the way past.
 - **`378` is a separate lane and implements nothing.** The lane that executes a change never judges it; verification
-  comes from a separate lane, and it fails rather than passes by omission.
+  comes from a separate lane, executed by the verification-lane role — a separate session with its own context and no
+  authorship in `369`–`377` — and it fails rather than passes by omission. Independence comes from that seat, not from
+  a vendor or model name: the same model family on both sides is fine, because the reviewer never wrote the change.
 - **`365` is amended, not duplicated.** Its `depends_on` gains `374`–`376`; it keeps the residual capacity
   measurement and the 10x verdict, and the read-path implementation it listed as a candidate is delivered here. Two
   writers on the same two modules is the one outcome its own header forbids.
@@ -264,7 +274,7 @@ flowchart LR
     T374 --> T377
     T375 --> T377
     T376 --> T377
-    T377 --> T378["378 · Codex · verification"]
+    T377 --> T378["378 · Verification lane · verification"]
     T369 --> T378
     T370 --> T378
     T371 --> T378

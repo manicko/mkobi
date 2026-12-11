@@ -93,6 +93,17 @@ changes:
 
   - action: modify_code
     description: >-
+      Narrow the four group windows so the retained row cannot reach a denominator: `group_total`
+      (`sum(segment_total)`), `group_observed` (`sum(observed_facts)`), `group_facts`
+      (`sum(bucket_facts)`) and `group_covered` (`bool_or(covered)`) each gain
+      `FILTER (WHERE segment IS NOT NULL)`. The shape already exists in this module —
+      `group_missing_dimension_facts` uses `func.count().filter(segment IS NOT NULL)` and a `case(...)`
+      sum — so this is a filter on the existing windows, not a new aggregate. Without it, retaining
+      the null row inflates every group total, observation count, fact count and group coverage as
+      soon as its facts are non-zero, and every share denominator moves with them.
+
+  - action: modify_code
+    description: >-
       Replace `_missing_segment_facts`'s second statement with the derived count for the **five
       derived charts (G06–G10)** — not for all six profile charts. Per rendered group, `missing` is
       the null-segment row's facts for that group when the group rendered no non-null segment —
@@ -133,6 +144,12 @@ acceptance_criteria:
     Payload identity for the G07 witness and for one ordinary scope: `measured_facts`,
     `missing_dimension_facts`, `observed_facts`, `applicable_facts`, the rendered segments, their
     order and their share denominators are byte-identical before and after.
+  - >-
+    The retained row cannot reach a denominator: `group_total`, `group_observed`, `group_facts` and
+    `group_covered` are each computed with `FILTER (WHERE segment IS NOT NULL)`, so no group total,
+    observation count, fact count or group coverage window includes the null-segment row. Evidence is
+    the byte-identical chart JSON above on a fixture whose null-segment row carries non-zero facts
+    and a coverage flag, where an unfiltered window is observable as a changed denominator.
   - >-
     G05 remains underived, with the reason recorded in the code: `duration_family_totals` is
     limit-bounded, so a group whose facts are all null-duration can be cut and the bucket sum would

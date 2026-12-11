@@ -85,15 +85,23 @@ changes:
     description: >-
       Materialise the canonical frame exactly once per member and take `eligible_rows` from that
       frame instead of from `_count(canonical)`. The single execution must run through
-      `CSVLoader.checked_batches` (or a single-shot wrapper that performs the identical
-      `PolarsError`/`ValueError` → `AppException(VALIDATION_ERROR)` mapping and refuses before the
-      first part exists). Do **not** call `.collect()` on the processor's plan. Then pass the
+      `CSVLoader.checked_batches` — or a wrapper that consumes every batch and concatenates them
+      exactly as `_materialize` already does — so the `PolarsError`/`ValueError` →
+      `AppException(VALIDATION_ERROR)` mapping is preserved and the refusal still happens before the
+      first part exists. Do **not** call `.collect()` on the processor's plan, and do **not** take a
+      single batch: `next(CSVLoader.checked_batches(...))` yields **one 2,000-row chunk, not the
+      member**, so following that shape literally would silently truncate the canonical frame to its
+      first chunk and pass a parity test only by accident of fixture size. The member-wide shape
+      already exists in this module as `_materialize`: a `frames` list, `budget.check()` on every
+      batch, `pl.concat(frames, rechunk=False)`, and an empty-frame fallback built from the reader
+      schema for a header-only member. Reuse it; do not build a second materialiser. Then pass the
       materialised frame to every `_group(...)` and to `_write_parts`, so a graph reduction re-uses
       the frame rather than re-executing the plan. Keep one reduction per stored graph: the rule
       governs the transformation, not the number of reductions.
     code_hint: |
-      # one execution, inside the checked boundary that maps ValueError to VALIDATION_ERROR
-      canonical = next(CSVLoader.checked_batches(processor(raw.lazy()), budget.chunk_rows))
+      # one execution, through the same bounded door and with the member-wide shape `_materialize`
+      # already implements (all batches concatenated; schema-built empty frame when there are none)
+      canonical = _materialize(processor(raw.lazy()), budget)
       # every graph reduction re-uses `canonical`; none re-executes the plan
 
   - action: modify_code

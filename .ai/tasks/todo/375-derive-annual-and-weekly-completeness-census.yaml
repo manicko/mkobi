@@ -85,8 +85,13 @@ changes:
       buckets: population = `Σ bucket.facts`, measured = the existing per-measure observation sum,
       observed = the existing covered-bucket count, and `store_covered` = `any(bucket.available)`.
       Thread that population through `_ChartFacts` instead of a second `_ScopeCensus` read. The
-      derivation must hold for both the complete and the refused path where the census runs before
-      the limit check, so the same counters reach the payload the shipped branches already produce.
+      census is inline in the **success-path** `_finalize(...)` argument list — evaluated only after
+      the `count > budget` early return has already refused — and `_weekly_chart` has the same shape,
+      so this replaces three statements on the success path and changes nothing else: the G01/G02/G04
+      refusal branches carry no census and no coverage object today, and introducing a refusal-path
+      census would be a new behaviour that task 374 does not authorise. `_ChartFacts.scoped_population`
+      already exists for exactly this override (`population` returns it in preference to the census),
+      so the derivation wires that existing field rather than adding a second concept beside it.
 
   - action: modify_code
     description: >-
@@ -125,7 +130,9 @@ acceptance_criteria:
   - >-
     Payload identity: the chart JSON for one fixed scope is byte-identical before and after
     (`json.dumps(..., sort_keys=True)`), for G01, G02 and G04, on a complete scope and on an
-    empty-window scope.
+    empty-window scope; and a refused G01/G02/G04 payload is byte-identical too — no census runs, no
+    coverage object appears, and `true_row_count`, `output_limit` and `unavailable_reason` are
+    unchanged.
   - >-
     Statement count: the census statement is no longer executed for G01/G02/G04 (a drop of three on
     the wide read); the bounded `_graph_is_covered` probe remains for the empty scope, and the empty
