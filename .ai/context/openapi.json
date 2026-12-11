@@ -3491,7 +3491,7 @@
         "type": "string"
       },
       "ErrorResponse": {
-        "description": "Standardized error response model following RFC 7807 Problem Details format.\n\nFields:\n    type: URI-style error type for documentation/reference.\n    title: Short human-readable summary.\n    status: HTTP status code.\n    detail: Developer-facing message (English, for logging/debug).\n    code: Machine-readable ErrorCode enum value.\n    details: Optional structured context (column names, field names, etc.).",
+        "description": "Standardized error response model following RFC 9457 Problem Details format.\n\nFields:\n    type: URI-style error type for documentation/reference.\n    title: Short human-readable summary.\n    status: HTTP status code.\n    detail: Developer-facing message (English, for logging/debug).\n    code: Machine-readable ErrorCode enum value.\n    details: Optional structured context (column names, field names, etc.).",
         "example": {
           "code": "DASHBOARD_NOT_FOUND",
           "detail": "Dashboard not found",
@@ -4233,7 +4233,7 @@
       },
       "GraphOverlap": {
         "additionalProperties": false,
-        "description": "One segment graph's contribution to an APPEND overlap report.",
+        "description": "One segment graph's contribution to an APPEND overlap report.\n\n``matching`` is the aggregate-key intersection that decides a Level 3\nwarning. ``identical`` is a diagnostic only: it counts incoming rows whose\nwhole ``metrics`` document -- including ``__mkobi_coverage`` -- is exactly\nequal to the stored row. It is never a decision input, never a proof of\nduplication, and never enters the confirmation digest. The probe covers the\nmost detailed grain the package declares (``chart.segment_field is not\nNone``), not every graph by name.",
         "properties": {
           "chart_id": {
             "title": "Chart Id",
@@ -5006,7 +5006,7 @@
       },
       "OverlapReport": {
         "additionalProperties": false,
-        "description": "The typed APPEND overlap report the publication transaction persists.\n\n``confirmation_required`` is true only for ``KEY_OVERLAP``: the batch waits\nfor an explicit ``Append anyway``. ``digest`` identifies the exact report a\nconfirmation answers, so a stale or missing digest is refused with the\ncurrent report rather than confirming a decision the user did not see.",
+        "description": "The typed APPEND overlap report the publication transaction persists.\n\nThe level is decided by aggregated keys: ``confirmation_required`` is true\nonly for ``KEY_OVERLAP``, where the batch waits for an explicit\n``Append anyway``. ``date_overlap`` publishes with an informational notice\nand no decision; ``none`` is silent. ``identical`` and the per-graph counts\nare diagnostics only and never decide a level.\n\n``digest`` identifies the warning the user decided on, computed from the\ndecision-relevant content (see :func:`overlap_report_digest`). ``confirm_load``\nverifies the echoed digest once against the persisted report; the same value\nis compared at publication, so a decision content change re-requests the\nconfirmation while a drifting exact-equality count does not.",
         "properties": {
           "aggregate_rows": {
             "$ref": "#/components/schemas/AggregateOverlapRows"

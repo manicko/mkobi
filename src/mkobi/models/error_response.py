@@ -1,4 +1,4 @@
-"""RFC 7807 Problem Details error response model.
+"""RFC 9457 Problem Details error response model.
 
 This module defines the standardized error response format for all API errors.
 All error codes are defined in the ErrorCode enum.
@@ -12,7 +12,7 @@ from mkobi.models.enums import ErrorCode
 
 
 class ErrorResponse(BaseModel):
-    """Standardized error response model following RFC 7807 Problem Details format.
+    """Standardized error response model following RFC 9457 Problem Details format.
 
     Fields:
         type: URI-style error type for documentation/reference.

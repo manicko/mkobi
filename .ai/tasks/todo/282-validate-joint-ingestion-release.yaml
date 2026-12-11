@@ -40,9 +40,13 @@ goals:
 files:
   - path: tests/test_container_legacy_upload_residence.py
     note: >-
-      Required by this task's own tests_to_run; delivered by task 318 in commit
-      0ef5b0da (G282-01), so the file now exists and this gate can be dispatched
-      once its live prerequisites are supplied.
+      Required by this task's own tests_to_run; delivered by task 318 (G282-01),
+      so the file now exists and this gate can be dispatched once its live
+      prerequisites are supplied. Durable reference rather than a commit id (the
+      rebased history does not resolve the original one here): the module path
+      tests/test_container_legacy_upload_residence.py, the done/318 acceptance
+      record, and the surviving block B07 acceptance line at
+      .ai/plans/86-ingestion-artifacts-execution-plan.md:944.
 verification_steps:
   - >-
     Build and run the base production Compose path as the real non-root account

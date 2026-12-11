@@ -1,7 +1,7 @@
 """Custom exceptions for the application.
 
 Provides base application exception and specialized subclasses, plus FastAPI exception handlers.
-All error responses follow RFC 7807 Problem Details format with extensions.
+All error responses follow RFC 9457 Problem Details format with extensions.
 """
 
 from typing import Any
@@ -378,7 +378,7 @@ def build_problem_response(
 def add_exception_handlers(app: FastAPI) -> None:
     """Register exception handlers for custom exceptions in FastAPI app.
 
-    Handlers produce RFC 7807 JSON responses in order:
+    Handlers produce RFC 9457 JSON responses in order:
     1. AppException handler
     2. StarletteHTTPException handler (for FastAPI default validation errors)
     3. Global exception handler (catches all unexpected errors)
@@ -409,7 +409,7 @@ def add_exception_handlers(app: FastAPI) -> None:
     ) -> JSONResponse:
         """Handler for FastAPI request validation errors.
 
-        Produces RFC 7807 format with additional 'errors' array containing
+        Produces RFC 9457 format with additional 'errors' array containing
         field-level validation details.
 
         Each entry is rebuilt from an allow-list so it can never carry the

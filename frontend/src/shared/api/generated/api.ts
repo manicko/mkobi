@@ -2156,7 +2156,7 @@ export interface components {
     ErrorCode: "INTERNAL_ERROR" | "SERVICE_UNAVAILABLE" | "RATE_LIMIT_EXCEEDED" | "METHOD_NOT_ALLOWED" | "AUTHENTICATION_FAILED" | "TOKEN_REVOKED" | "INVALID_TOKEN" | "PERMISSION_DENIED" | "INSUFFICIENT_PERMISSIONS" | "ACCESS_DENIED" | "NOT_FOUND" | "DASHBOARD_NOT_FOUND" | "DASHBOARD_PACKAGE_DATA_INCOMPATIBLE" | "DASHBOARD_CHART_LIMIT_DRIFT" | "USER_NOT_FOUND" | "GRAPH_NOT_FOUND" | "FILTER_NOT_FOUND" | "LAYOUT_NOT_FOUND" | "PROCESSING_CONFIG_NOT_FOUND" | "VALIDATION_ERROR" | "INVALID_EMAIL" | "INVALID_PASSWORD" | "MISSING_REQUIRED_FIELD" | "INVALID_FIELD_VALUE" | "FILE_UPLOAD_ERROR" | "FILE_TOO_LARGE" | "INVALID_FILE_TYPE" | "FILE_PROCESSING_ERROR" | "UPLOAD_STORAGE_UNAVAILABLE" | "UPLOAD_QUEUE_UNAVAILABLE" | "EMAIL_ALREADY_EXISTS" | "FILTER_ALREADY_BOUND" | "DUPLICATE_RESOURCE" | "DASHBOARD_PACKAGE_GENERATION_CONFLICT" | "DASHBOARD_PACKAGE_QUERY_REQUIRED" | "DASHBOARD_CHART_LIMIT_EXCEEDED" | "DASHBOARD_FILTER_DIMENSION_UNAVAILABLE" | "PROCESSING_FAILED" | "PROCESSING_EMPTY_SELECTION" | "PROCESSING_IN_PROGRESS" | "INVALID_TRANSITION";
     /**
      * ErrorResponse
-     * @description Standardized error response model following RFC 7807 Problem Details format.
+     * @description Standardized error response model following RFC 9457 Problem Details format.
      *
      * Fields:
      *     type: URI-style error type for documentation/reference.
@@ -2608,6 +2608,14 @@ export interface components {
     /**
      * GraphOverlap
      * @description One segment graph's contribution to an APPEND overlap report.
+     *
+     * ``matching`` is the aggregate-key intersection that decides a Level 3
+     * warning. ``identical`` is a diagnostic only: it counts incoming rows whose
+     * whole ``metrics`` document -- including ``__mkobi_coverage`` -- is exactly
+     * equal to the stored row. It is never a decision input, never a proof of
+     * duplication, and never enters the confirmation digest. The probe covers the
+     * most detailed grain the package declares (``chart.segment_field is not
+     * None``), not every graph by name.
      */
     GraphOverlap: {
       /** Chart Id */
@@ -3063,10 +3071,17 @@ export interface components {
      * OverlapReport
      * @description The typed APPEND overlap report the publication transaction persists.
      *
-     * ``confirmation_required`` is true only for ``KEY_OVERLAP``: the batch waits
-     * for an explicit ``Append anyway``. ``digest`` identifies the exact report a
-     * confirmation answers, so a stale or missing digest is refused with the
-     * current report rather than confirming a decision the user did not see.
+     * The level is decided by aggregated keys: ``confirmation_required`` is true
+     * only for ``KEY_OVERLAP``, where the batch waits for an explicit
+     * ``Append anyway``. ``date_overlap`` publishes with an informational notice
+     * and no decision; ``none`` is silent. ``identical`` and the per-graph counts
+     * are diagnostics only and never decide a level.
+     *
+     * ``digest`` identifies the warning the user decided on, computed from the
+     * decision-relevant content (see :func:`overlap_report_digest`). ``confirm_load``
+     * verifies the echoed digest once against the persisted report; the same value
+     * is compared at publication, so a decision content change re-requests the
+     * confirmation while a drifting exact-equality count does not.
      */
     OverlapReport: {
       aggregate_rows: components["schemas"]["AggregateOverlapRows"];

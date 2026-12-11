@@ -190,7 +190,32 @@ ownership: >-
   task.
 
 acceptance_note: >-
+  Accepted by the Tech Lead on 2026-12-09. The module
+  tests/test_container_legacy_upload_residence.py passes in the container lane
+  (5 passed, exit 0); this count is a recorded re-run on 2026-12-11, not the
+  original run. Its five top-level tests are
+  test_legacy_upload_resolves_under_the_configured_users_segment,
+  test_api_final_path_is_readable_by_the_rq_worker,
+  test_platformdirs_user_cache_dir_is_never_called,
+  test_budget_refusal_leaves_no_partial_in_the_residence and
+  test_residence_leaves_the_platformdirs_cache_base_untouched. The red run with
+  _configured_users_root repointed at the platformdirs base failed on the
+  residence assertion, and the patch is not in the commit. Codex verification of
+  282 remains pending. Durable provenance (the original 2026-12-09 note cited a
+  commit id that does not resolve against this worktree's HEAD, because the
+  history was rebased): this record, the module path and the five test names
+  above.
+acceptance_note_superseded: >-
   Accepted by the Tech Lead on 2026-12-09 at 0ef5b0da. The module passes in the
   container lane (4 passed, exit 0); the red run with _configured_users_root
   repointed at the platformdirs base failed on the residence assertion, and the
   patch is not in the commit. Codex verification of 282 remains pending.
+record_correction:
+  date: '2026-12-11'
+  attributed: 'Tech Lead; plan 91 (D2) precedent; audit 282 F6/R7 and F7a'
+  note: >-
+    The original note is retained verbatim under `acceptance_note_superseded` as
+    the record of what was accepted on 2026-12-09, never as current evidence.
+    The history was rebased, so the commit id the original cites does not resolve
+    here. The implementation is not re-verified by this correction; the corrected
+    pass count is the recorded re-run of the current five-test module.

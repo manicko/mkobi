@@ -55,9 +55,40 @@ ownership: >-
   weaken production behaviour to fit a test.
 acceptance_note: >-
   Accepted by the Tech Lead on 2026-12-09 as part of block B07 of
+  .ai/plans/86-ingestion-artifacts-execution-plan.md. Closure is by queue
+  location: this file sits in done/ and its status field is unchanged (plan 87
+  D15). The block was accepted with fixes, all resolved: Compose cohort
+  passthrough, the empty->`None` mapping, timezone-aware validation, and the
+  two-tick survival test. Task 293 records this note; it does not re-verify the
+  work.
+  Durable evidence (the commit ids the original 2026-12-09 record cited do not
+  resolve against this worktree's HEAD, because the history was rebased):
+  - .ai/plans/86-ingestion-artifacts-execution-plan.md:944 - the B07 "Accepted
+    with fixes" acceptance line (33 lifecycle tests plus focused suites green on
+    PostgreSQL and real Redis/RQ).
+  - tests/test_legacy_delivery_acceptance.py - top-level test classes
+    TestDefiniteRefusalIsCompensated, TestAmbiguousDeliveryIsRetained,
+    TestAdmissionGateBeforeAcceptance, TestRowLockDiscipline.
+  - tests/test_legacy_delivery_claim.py - top-level test classes
+    TestConditionalStatusTransition, TestWorkerClaim,
+    TestProductionPolicyPrecedesTheClaim.
+  - tests/test_legacy_delivery_settlement.py - top-level test classes
+    TestInertWithoutACohort, TestSettlementOfAbandonedRows,
+    TestSurvivingDeliveriesAreLeftAlone, TestClaimAndSettlementRace,
+    TestCandidateScan, TestSettlementCounters.
+acceptance_note_superseded: >-
+  Accepted by the Tech Lead on 2026-12-09 as part of block B07 of
   .ai/plans/86-ingestion-artifacts-execution-plan.md, whose Acceptance record
   cites 68a8005b + 4f8d9c85 + 5dfa62b0 + 19ccbc39. Closure is by queue location:
   this file sits in done/ and its status field is unchanged (plan 87 D15). Task
   293 records this note; it does not re-verify the work.
   The block was accepted with fixes, all resolved: Compose cohort passthrough, the
   empty→`None` mapping, timezone-aware validation, and the two-tick survival test.
+record_correction:
+  date: '2026-12-11'
+  attributed: 'Tech Lead; plan 91 (D2) precedent; audit 282 F6/R7 and F7a'
+  note: >-
+    The original note is retained verbatim under `acceptance_note_superseded` as
+    the record of what was accepted on 2026-12-09, never as current evidence.
+    The history was rebased, so the commit ids the original cites do not resolve
+    here. The implementation is not re-verified by this correction.
