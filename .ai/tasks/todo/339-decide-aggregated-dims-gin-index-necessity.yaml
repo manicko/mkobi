@@ -78,3 +78,29 @@ out_of_scope:
     change to the chart read path or the 308 date index. Re-opening the row-reduction
     decision (already delivered).
 tests_to_run: []
+
+# ─────────────────────────────────────────────────────────────────────────────
+# DAI-01 COORDINATION — additive, maintainer/validator pass of 2026-12-11.
+#
+# Names the milestone `DAI-01` work that touches the same modules, so neither batch dispatches blind.
+# It changes no status, scope, acceptance criterion, dependency or test command in this file.
+# ─────────────────────────────────────────────────────────────────────────────
+coordination:
+  sibling_milestone: DAI-01
+  sibling_tasks: ["370", "371", "372", "374", "378", "380"]
+  shared_modules: >-
+    `src/mkobi/services/dashboard_query_service.py` and
+    `src/mkobi/db/repositories/dashboard_query_repo.py` are also written by DAI-01: task `370` makes the
+    observed date bounds index-supported and task `371` aligns the option-context key in those same two
+    modules, while `372` and `374` continue in them for the coverage boundary and the declared
+    dependencies. A decision here that changes the option read path lands in those modules; whichever
+    batch dispatches first owns them for its batch and the other re-reads them before its first commit.
+  preserved_guard: >-
+    DAI-01 task `372` introduces a `chart_ids`-empty coverage guard: coverage is computed only when the
+    request asks for chart ids. Any census or read-path change that follows from the index decision must
+    preserve that guard rather than reinstating a full-relation coverage read on an options-only request.
+  shared_document: >-
+    `docs/02-dashboards/dashboards-managed-query-api.md` is also written by DAI-01 task `380`.
+  evidence_overlap: >-
+    `tests/dashboard_packages/test_dashboard_query_coverage.py` is touched by DAI-01 task `378` as well;
+    a change to its assertions here and there is one edit, not two.

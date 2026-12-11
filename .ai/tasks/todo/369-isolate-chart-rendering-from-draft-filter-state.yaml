@@ -1,0 +1,206 @@
+id: '369'
+title: "Isolate chart rendering from draft filter state"
+roadmap_milestone: DAI-01
+executor: DeepSeek
+validate_gate: pending
+type: implementation
+status: pending
+priority: high
+depends_on: []
+
+source_reference: .ai/audit/17-filter-interaction-latency.md
+source_section: >-
+  §2 claim 1 (six identity leaks plus two structural enablers); §3 amplifiers 1, 6 and 10;
+  §4 ranked bottleneck 1; §5 stage 1; R1, R8, R9
+source_findings: ["A17-Claim-1", "A17-R1", "A17-R8", "A17-R9", "DIA-1", "DAI-01/AW-1"]
+
+description: >-
+  A draft filter edit must never reach chart data or chart rendering. Today one checkbox
+  click on a mounted dashboard re-renders every card and re-plots all eleven charts, and the
+  options response re-plots them a second time, so the checkbox cannot paint until the plots
+  finish. The cause is identity, not volume: `ManagedChartCard` is not memoised, the
+  `renderChart` closure is inline, `resolveFigureCaptions` returns a fresh literal every call
+  so the `figureInput` memo never holds, `pairFramesFor` allocates per render,
+  `exportCapture` is a fresh literal, and both `ManagedChartRenderer` and the shared
+  `PlotlyChart` wrapper rebuild `layout`/`config` objects on every render. This task restores
+  the identity discipline the wrapper already documents, so a parent-level state change costs
+  the container a render and the charts nothing, while every legitimate chart input still
+  re-plots exactly once.
+
+goals:
+  - a draft edit produces no `Plotly.react` call and no chart request while applied state is unchanged
+  - every chart input is referentially stable across unrelated parent renders
+  - a legitimate change (applied result, width, palette, measure, caption) still re-plots exactly once
+  - the `Plotly.react` count is observable from a test
+
+extra_context: |-
+  Measured baseline, one checkbox click on the Theiss dashboard, dev build:
+  - click handler blocked the main thread 1.1–5.9 s;
+  - 11 charts re-rendered 3× each = 33 completed `Plotly.react` calls;
+  - 220 764 DOM mutations inside plot subtrees;
+  - long tasks up to 15.5 s; idle baseline 0 mutations;
+  - one options-only POST per click (`chart_ids: []`) asking for 7 controls while only
+    `entity_ids` changed.
+
+  The comparer is identity-only: `react-plotly.js` re-plots when
+  `prev.layout !== layout`, `prev.data !== data` or `prev.config !== config` (factory
+  `figureChanged`). Any new object identity, however deep-equal, is a re-plot.
+
+  Independent identity leaks that must all be closed, because any one of the first three
+  defeats a card-level `memo` and any one of the next three defeats the renderer even when a
+  card legitimately renders:
+  1. `resolveFigureCaptions` returns a fresh object literal per call, invalidating the
+     `figureInput` memo on every render (all charts);
+  2. `pairFramesFor` re-derives geometry and allocates a new `PairFrame` per section per
+     render, so `figureFor` spreads a new object (the four paired, horizontal charts);
+  3. `exportCapture` is a fresh object literal on every render (all charts) — the universal
+     leak;
+  4. `ManagedChartRenderer` builds `{ ...presentation.figure.layout, title: { text: '' } }`
+     per render (`showTitle={false}` for every card);
+  5. `plotlyConfig(...)` returns a new object whenever the PNG mode-bar replacement is active
+     (every drawable V2 card);
+  6. the shared wrapper allocates `chartData`/`layout`/`config`/`style` per render.
+  Structural enablers: no `React.memo` on the card, and an inline `renderChart`. `ManagedDashboardLayout`
+  needs no memo of its own: it maps sections to cards and must re-render when the section list changes,
+  and with `renderChart` hoisted to a stable callback and every card memoised, its re-render bails out at
+  the children rather than re-plotting. Adding a layout memo would buy nothing and would hide which prop
+  actually changes.
+
+  Target: 0 `Plotly.react` for a draft edit, against 33 measured. What must not be touched:
+  generation fencing, complete-relation validity, applied-only chart reads, and the weekly
+  zoom window's deliberate identity-change path (task 356).
+
+  Not acceptable as a substitute: debounce alone, artificial delays, raised timeouts, relaxed
+  validation, client-side caching of chart data, template-specific workarounds, or a
+  deep-equality gate that spends a structural comparison per plot per render instead of
+  fixing the identities.
+
+files:
+  - path: frontend/src/features/dashboards/ui/managed/ManagedDashboardView.tsx
+    targets:
+      - type: function
+        name: "ManagedV2DashboardView"
+      - type: function
+        name: "figureFor"
+      - type: variable
+        name: "exportCapture construction"
+      - type: closure
+        name: "renderChart"
+      - type: state
+        name: "optionCache render-phase reconciliation"
+  - path: frontend/src/features/dashboards/ui/managed/ManagedChartCard.tsx
+    targets:
+      - type: function
+        name: "ManagedChartCard"
+  - path: frontend/src/features/dashboards/ui/charts/ManagedChartRenderer.tsx
+    targets:
+      - type: function
+        name: "ManagedChartRenderer"
+      - type: memo
+        name: "input"
+      - type: memo
+        name: "presentation"
+      - type: expression
+        name: "layout spread with the empty title"
+  - path: frontend/src/shared/components/PlotlyComponent.tsx
+    targets:
+      - type: function
+        name: "PlotlyChart"
+      - type: variable
+        name: "merged layout, config and style allocation"
+  - path: frontend/src/features/dashboards/ui/managed/managedDashboardPairFrames.ts
+    targets:
+      - type: function
+        name: "pairFramesFor"
+  - path: frontend/src/features/dashboards/ui/managed/managedDashboardLayoutState.ts
+    targets:
+      - type: function
+        name: "resolveFigureCaptions"
+      - type: function
+        name: "resolveV2DashboardPresentation"
+
+changes:
+  - action: add_memo_boundary
+    description: >-
+      Wrap `ManagedChartCard` in `memo` and hoist the `renderChart` closure into a stable
+      callback, so a container-level state change (draft, pending notice, alert row) renders
+      the container without re-rendering cards whose inputs did not change.
+  - action: stabilise_identities
+    description: >-
+      Make every chart input referentially stable. Key the figure input on the accepted
+      result identity, the pair-frame geometry including the measured width, the palette id,
+      the measure label and the captions; key `pairFramesFor` on layout, results and measured
+      widths; make captions one stable per-package value; key `exportCapture` on actor,
+      session, dashboard, generation, applied selection identity and the responses.
+  - action: memoise_plotly_arguments
+    description: >-
+      Memoise the assembled Plotly `layout` and `config` inside `ManagedChartRenderer`
+      (including the empty-title variant used when `showTitle` is false) and the merged
+      `layout`, `config`, `data` and `style` inside `PlotlyChart`, so a legitimate card render
+      does not allocate new plotly identities on its own.
+  - action: remove_render_phase_state_write
+    description: >-
+      Remove the render-phase `setState` that re-keys `optionCache` from render control flow:
+      derive the cache key from the option-store context, or move the reconciliation into a
+      reducer keyed by context, so one edit schedules no extra chart-bearing commit.
+  - action: add_test_only_counter
+    description: >-
+      Expose a test-only counter of completed `Plotly.react` calls (inert in production
+      builds, no log line, no global on the shipped path) so acceptance is measurable at the
+      wrapper and at the card, and so task 377 can assert it.
+  - action: preserve_legitimate_updates
+    description: >-
+      Prove by construction that no real change is skipped: a change of accepted result, of
+      measured width, of palette, of measure or of caption still re-plots its chart exactly
+      once, and the weekly zoom window keeps the identity change it depends on.
+
+acceptance_criteria:
+  - >-
+    One draft edit on a mounted dashboard produces 0 completed `Plotly.react` calls and 0
+    chart POSTs while the applied selection and every legitimate chart input are unchanged
+    (measured against the 33-call baseline).
+  - >-
+    The checkbox `aria-checked` flips within 100 ms of the click, and no
+    draft-attributable long task exceeds 150 ms — measured on a production build, since the jsdom
+    suite (377) asserts order and causality only.
+  - >-
+    Three or more rapid consecutive checkbox changes leave the final draft state with the
+    same guarantees: no chart request, no figure reconstruction and no `Plotly.react`
+    between them.
+  - >-
+    Apply still updates charts once per applied scope, and PNG/PDF capture still reflects the
+    applied selection, not the draft.
+  - >-
+    The touched frontend modules pass their focused suite and the production build is clean.
+
+acceptance_evidence:
+  - >-
+    Criterion 1: the counter read before and after the change on the same dashboard and
+    scope (33 -> 0), with the recorded transport log showing no chart POST during the draft
+    edits.
+  - >-
+    Criterion 2: a performance trace of one click on a production build with the
+    click-to-`aria-checked` interval and the long-task list, recorded under `.ai/tmp/dai-01/`.
+    The same trace records every `contentWidths` write (`acceptContentWidth`) during the click: the
+    resize-driven feedback loop is a hypothesis the audit left unverified (audit `R11`), and this
+    record settles whether it is a third amplifier instead of leaving it open.
+  - >-
+    Criterion 3: the same trace repeated for a burst of at least three toggles, with the
+    counter and the request log per toggle.
+  - >-
+    Criterion 4: an Apply run and an export run showing one plot update per chart per
+    applied scope and the exported capture matching the applied selection.
+  - >-
+    Criterion 5: the `fe-test-fast` output for the touched modules and the
+    `npm --prefix frontend run build` output, both green.
+
+tests_to_run:
+  - ".\\Makefile.ps1 fe-test-fast ManagedChartCard.test.tsx ManagedChartRenderer.test.tsx ManagedDashboardLayout.test.tsx ManagedDashboardView.test.tsx managedChartPairFrame.test.ts PlotlyChart.test.tsx"
+  - "npm --prefix frontend run build"
+
+out_of_scope:
+  - "Option-read scoping and the Apply gate rule, which belong to 373 and 374; this task changes no option request and no gate condition."
+  - "Coverage states on options-only reads, which belong to 372; the second freeze this task removes is the render amplification, not the payload."
+  - "Template-specific compliance, which belongs to 375 and 376; the fix lands in the shared surface only."
+  - "The retained-search re-issue fan-out (one read per searched control), which belongs to 373."
+  - "Task 356's weekly zoom identity path is preserved untouched; the deep-equality comparison variant is rejected and must not be introduced here."

@@ -1,0 +1,177 @@
+id: '373'
+title: "Establish per-control authoritative validity"
+roadmap_milestone: DAI-01
+executor: DeepSeek
+validate_gate: pending
+type: implementation
+status: pending
+priority: high
+depends_on:
+  - "371"
+  - "369"
+  - "372"
+  # Shared-file serialization: `ManagedDashboardView.tsx` is written by 369 first, and 372 also writes
+  # `ManagedChartCard.tsx` on the same render path; 373 only starts once both are in. 371 is the key the
+  # per-control records are typed by.
+
+source_reference: .ai/research/dashboard-filter-interaction-performance.md
+source_section: >-
+  §1.3 (a per-control incremental read already exists and is forbidden from carrying
+  authority); §5.2 (what the client must keep per control); §5.5 (the gate exists twice, and the
+  model is the binding one; the typed record). Corroborated by
+  .ai/audit/17-filter-interaction-latency.md §2 claim 3 and R5.
+source_findings: ["DFIP-§1.3", "DFIP-§5.2", "DFIP-§5.5", "DIA-3", "DAI-01/AW-3"]
+
+description: >-
+  The Apply gate and the options display are keyed by one whole-draft option-store identity, so
+  every edit invalidates all seven controls even when only one control's context can change, and
+  enabling the button alone changes nothing because `apply()` independently refuses unless a
+  validity record exists for the exact draft. This task replaces that single identity as the
+  validity authority with one record per control, typed by the exact option-context identity and
+  data generation it was produced under, fed by the per-control read that already exists. A
+  scoped answer becomes authority for its own control; unrelated controls keep their accepted
+  pages for display and are not re-read or re-issued; a superseded response can never write
+  evidence. The gate rule itself is not loosened here.
+
+goals:
+  - one control edit produces one scoped options request and no chart read
+  - a scoped answer is authority for its own control only
+  - superseded context or generation responses write nothing
+  - retained search re-issues only for the control whose context changed
+  - a promoted draft carries a typed validity record so Apply can never return "pending validity"
+
+extra_context: |-
+  Measured behaviour today: one options-only POST per checkbox click (`chart_ids: []`) asking for
+  7 controls while only `entity_ids` changed. With search text typed in two controls, one click
+  becomes one options POST plus one awaited page POST per searched control, each through the same
+  admission lease and each producing a full re-render.
+
+  The gate exists twice and the model is the binding one: `optionStoreCurrent` in the view disables
+  the button, and `apply()` independently refuses unless the validity record's draft equals the
+  current draft, returning `pending_validity` with a notice. The record is written only by
+  `applyValidity`, which the view calls only while the whole store is current; a change that only
+  enables the button is therefore cosmetic or a lie.
+
+  Fencing that must survive untouched: the option key already carries the data-generation
+  signature and a late completion is refused on admission; the client also checks dashboard
+  ownership before writing a snapshot. Complete-relation validity is produced server-side per
+  control and must remain the only validity authority; a page's candidate list is evidence, not
+  validity.
+
+  Not acceptable as a substitute: debounce alone, a client-side cache of options, an artificially
+  delayed or optimistic Apply, a relaxed validation, or a template-specific path.
+
+files:
+  - path: frontend/src/features/dashboards/ui/managed/ManagedDashboardView.tsx
+    targets:
+      - type: state
+        name: "optionSnapshot and optionStoreCurrent"
+      - type: function
+        name: "fetchOptions"
+      - type: function
+        name: "updateResult"
+      - type: effect
+        name: "applyValidity call site"
+      - type: closure
+        name: "retained-search re-issue pass"
+  - path: frontend/src/features/dashboards/model/managedDashboardState.ts
+    targets:
+      - type: function
+        name: "applyValidity"
+      - type: function
+        name: "apply"
+      - type: type
+        name: "validity record"
+      - type: function
+        name: "audienceSelectionValidity"
+      - type: function
+        name: "invalidSelectionValues"
+      - type: function
+        name: "revalidateSelections"
+  - path: frontend/src/features/dashboards/ui/managed/ManagedV2MultiSelect.tsx
+    targets:
+      - type: function
+        name: "ManagedV2MultiSelect"
+      - type: effect
+        name: "retained selection labels"
+
+changes:
+  - action: introduce_per_control_records
+    description: >-
+      Replace the single whole-draft option-store identity as the validity authority with one
+      record per control, typed by the projection of the request onto that control's own option
+      context plus its own selected values, search and page window, and by the data generation
+      and authority it was produced under. Keep acknowledging the first full store and the
+      options-first restore, so no supported scope is narrowed.
+  - action: write_scoped_evidence
+    description: >-
+      Let the existing per-control read write only its own control's record. Other controls keep
+      their accepted pages for display, are not re-read, and are not re-issued.
+  - action: keep_fencing
+    description: >-
+      Refuse evidence from a superseded context or a superseded data generation, and from a
+      response whose dashboard authority is not the current one, exactly as the snapshot path
+      refuses it today.
+  - action: scope_retained_search
+    description: >-
+      Re-issue a retained search term only for the control whose option context actually changed,
+      instead of one awaited page read per control that carries search text.
+  - action: feed_the_model_helpers
+    description: >-
+      Feed `revalidateSelections`, `audienceSelectionValidity` and `invalidSelectionValues` from the
+      per-control records instead of the single snapshot: a control is admissibly fresh when its
+      record's authority key equals the key the current draft would produce, and a check still in
+      flight stays `null` ("pending"), never a rejection. Their signatures and their pure-function
+      contract do not change.
+  - action: write_typed_record_for_promotion
+    description: >-
+      Give the promoted draft a typed validity record naming its evidence ("established for this
+      exact context and generation"), so an enabled Apply can never surface `pending_validity`,
+      and make `apply()` keep refusing on any unknown or invalid value.
+  - action: keep_gate_rule_unchanged
+    description: >-
+      Do not change when Apply must be blocked. This task establishes evidence per control; the
+      declared-dependency rule that decides which controls an edit invalidates, and the narrower
+      blocking rule, belong to 374.
+
+acceptance_criteria:
+  - >-
+    Editing one control issues exactly one scoped options request — no seven-control store read —
+    and no chart read.
+  - >-
+    Unrelated searched or narrowed controls are not re-issued, and their accepted pages stay
+    displayed.
+  - >-
+    An invalid selected value still blocks Apply, and the promoted draft never surfaces
+    `pending_validity`.
+  - >-
+    An out-of-order or superseded response writes no validity evidence and changes no displayed
+    page.
+  - >-
+    The model and view suites pass.
+
+acceptance_evidence:
+  - >-
+    Criterion 1: the recorded request log for one edit (control id, requested control list, chart
+    ids, statement count) under `.ai/tmp/dai-01/373-scoped-reads.log`.
+  - >-
+    Criterion 2: the same log for an edit made while a second control carries search text,
+    showing that control's page request absent, plus the rendered pages before and after.
+  - >-
+    Criterion 3: the tests that assert blocked Apply for an invalid value and a successful
+    promotion with no `pending_validity`, with their passing output.
+  - >-
+    Criterion 4: the fence tests for a late response and for a superseded generation, with their
+    passing output.
+  - >-
+    Criterion 5: the `fe-test-fast` output for the named files.
+
+tests_to_run:
+  - ".\\Makefile.ps1 fe-test-fast ManagedDashboardView.test.tsx managedV2DraftState.test.tsx managedDashboardApi.test.tsx managedDashboardFence.test.tsx ManagedDashboardFilters.test.tsx"
+
+out_of_scope:
+  - "The declared dependency semantics and the narrower blocking rule, which belong to 374."
+  - "Render isolation and the plot counter, which belong to 369."
+  - "The coverage discriminator, which belongs to 372."
+  - "The retained-search UI affordance that discloses which panels refresh; only the re-issue scope changes here."
+  - "Read admission and any queue priority, which stay as shipped."

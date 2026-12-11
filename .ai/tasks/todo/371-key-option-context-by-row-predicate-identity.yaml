@@ -1,0 +1,135 @@
+id: '371'
+title: "Key the option context by row-predicate identity"
+roadmap_milestone: DAI-01
+executor: DeepSeek
+validate_gate: pending
+type: implementation
+status: pending
+priority: medium
+depends_on:
+  - "370"
+
+source_reference: .ai/research/dashboard-filter-interaction-performance.md
+source_section: >-
+  §1.6 (which slots reach option SQL); §1.7 (the verified defect in the grouping key);
+  §5.3 S1. Corroborated by .ai/audit/17-filter-interaction-latency.md R4.
+source_findings: ["DFIP-S1", "A17-R4", "DIA-2"]
+
+description: >-
+  `_option_context_key` claims to be the exact row-predicate identity of one option context,
+  but it also keys on `entity_scope.entity_ids` and `entity_scope.dimension_mode`, neither of
+  which `row_conditions` reads. The key therefore partitions finer than the predicate it
+  stands for: two controls whose SQL is identical are served by two statements, and any
+  declaration derived from that key would wrongly claim that a brand toggle changes a
+  vocabulary it cannot change. This task aligns the key with the predicate `row_conditions`
+  actually renders, corrects the contradicting docstring, and lets the controls whose
+  predicate identity is now equal share one statement, with pages and validity unchanged.
+
+goals:
+  - the grouping key equals the identity of the predicate `row_conditions` renders
+  - '`entity_ids` and `dimension_mode` no longer re-key a context'
+  - the Theiss full option store drops from 5 statements to 4
+  - pages and validity are parity-identical before and after
+
+extra_context: |-
+  Today, for the shipped `theiss` package (filters: category, period, rating, audience,
+  dimension_mode, entity_ids, profile-year), one full options-only read executes 5 statements:
+  4 vocabulary groups (category, audience, entity_ids, profile-year) plus 1 `_observed_bounds`
+  for the `period` control. With a predicate-accurate key, `entity_ids` and `profile-year` both
+  reduce to the base predicate and share one group: 3 vocabulary groups plus the bounds
+  statement = 4 statements.
+
+  Slots that are real predicates (audience, `entity_scope.category_ids`, `date_interval`, and
+  the legacy V1 `category` and `advertisers`) must keep re-keying; slots that are not
+  predicates for options (`entity_scope.entity_ids`, `entity_scope.dimension_mode`) must not.
+  `profile_year`, `display_brands`, `measure` and `active_week_threshold` are already dropped
+  from every option context.
+
+  This key fix is the precondition that makes a published dependency declaration true rather
+  than convenient: a declaration mirrored from the current key would claim a brand toggle
+  invalidates the audience vocabulary. Related measurements for the statement cost itself
+  belong to 365 and 339 and are not this task's evidence.
+
+files:
+  - path: src/mkobi/services/dashboard_query_service.py
+    targets:
+      - type: function
+        name: "_option_context_key"
+      - type: function
+        name: "_option_pages"
+      - type: function
+        name: "_option_vocabulary_request"
+      - type: function
+        name: "_option_context"
+      - type: function
+        name: "_option_page"
+  - path: tests/dashboard_packages/test_dashboard_query_options.py
+    targets:
+      - type: module
+        name: "option context and statement coverage"
+  - path: tests/dashboard_packages/test_dashboard_query_api.py
+    targets:
+      - type: module
+        name: "options endpoint response coverage"
+
+changes:
+  - action: redefine_context_key
+    description: >-
+      Define the key as the identity of the predicate `row_conditions` renders — audience,
+      `entity_scope.category_ids`, legacy `category`, legacy `advertisers` and `date_interval`
+      — and remove `entity_scope.entity_ids` and `entity_scope.dimension_mode` from it, so a
+      brand selection or a dimension-mode change does not re-key a context.
+  - action: fix_docstring
+    description: >-
+      Correct the docstring that already claims predicate identity, and state what the key
+      covers and what it deliberately does not, so the next reader does not restore the fields.
+  - action: merge_equal_contexts
+    description: >-
+      Let controls whose predicate identity is now equal share one statement: for the shipped
+      package, `entity_ids` and `profile-year` share one vocabulary group, taking the full
+      store from 5 statements to 4.
+  - action: preserve_response_parity
+    description: >-
+      Keep pages, page order, per-control `exclude_values`, `total_count` and the
+      complete-relation `validity` identical to the current response for the same request; the
+      change factorises statements, it does not narrow or extend a relation.
+  - action: pin_with_tests
+    description: >-
+      Assert in a unit test that an `entity_ids` selection change leaves the key unchanged and
+      that a `category_ids` change moves it, and assert the statement count of a full store on
+      the shipped package so a reintroduced field fails a test.
+
+acceptance_criteria:
+  - >-
+    A unit test proves that a brand-selection change leaves the option-context key unchanged
+    while a category change moves it.
+  - >-
+    The Theiss full option store executes 4 statements instead of 5, measured on the same
+    request and dataset.
+  - >-
+    Pages and validity are parity-identical before and after on the fixture: same values, same
+    totals, same `validity` payloads, same page order.
+  - >-
+    The option suites pass.
+
+acceptance_evidence:
+  - >-
+    Criterion 1: the added unit tests, named, with their passing output.
+  - >-
+    Criterion 2: the statement count captured with the existing connection-level
+    `before_cursor_execute` listener (`tests/test_aggregated_read_path.py`) for one full-store request
+    before and after, under `.ai/tmp/dai-01/371-statement-count.txt`.
+  - >-
+    Criterion 3: the recorded before/after response bodies for the fixture request with a diff
+    that is limited to statement grouping and carries no page or validity difference.
+  - >-
+    Criterion 4: the `test-select` output for the two named modules.
+
+tests_to_run:
+  - ".\\Makefile.ps1 test-select tests/dashboard_packages/test_dashboard_query_options.py tests/dashboard_packages/test_dashboard_query_api.py"
+
+out_of_scope:
+  - "Which controls a request asks for and the Apply gate, which belong to 374."
+  - "The published sentence in `docs/02-dashboards/dashboards-managed-query-api.md` about per-control statements, which is corrected by 380 rather than in this commit."
+  - "Vocabulary indexing, the GIN disposition and the chart-read capacity campaign, which belong to 339 and 365."
+  - "The date-bounds statement itself, delivered by 370; this task does not touch `_observed_bounds`."

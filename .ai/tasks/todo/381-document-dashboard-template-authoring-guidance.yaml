@@ -1,0 +1,124 @@
+id: '381'
+title: "Document dashboard template authoring guidance"
+roadmap_milestone: DAI-01
+executor: docs-specialist
+validate_gate: pending
+type: documentation
+status: pending
+priority: medium
+depends_on:
+  - "379"
+  - "380"
+
+source_reference: docs/00-overview/decision-register.md
+source_section: >-
+  Rulings DIA-1 to DIA-4 (maintainer ruling 2026-12-11), and `accepts_when` item 6 of milestone
+  `DAI-01` for the dashboard template guidance.
+source_findings: ["DIA-1", "DIA-2", "DIA-3", "DIA-4"]
+
+description: >-
+  A new dashboard or package is still authored against guidance that predates the interaction
+  standard, so the cheapest way to violate it is to follow the guide. This task gives the authoring
+  path a MUST checklist that inherits DIA-1 to DIA-4 — the draft/applied boundary, render
+  isolation, declared dependencies and evidence-based Apply — with an observable check per item, and
+  removes the obsolete or contradictory guidance rather than layering the new checklist on top of
+  it.
+
+goals:
+  - the new-dashboard checklist inherits all four rulings
+  - each checklist item names an observable check a reviewer can record
+  - obsolete and contradictory guidance is removed
+  - the specification's decision list carries the interaction standard
+
+extra_context: |-
+  The checklist must be answerable by an author and checkable by a reviewer without reading the
+  implementation. The four rulings reduce to: does a draft edit avoid dispatching a chart read,
+  reconstructing a figure and re-plotting (DIA-1); are the filter dependencies declared by the backend
+  and consumed without local inference (DIA-2); is Apply blocked only on invalid or not-yet-established
+  affected selections (DIA-3); and does an options-only read avoid chart work and full-relation coverage,
+  with an uncomputed coverage state distinguishable from zero (DIA-4).
+
+  The authoring guides already carry one checklist of this shape — the overlap-grain checklist in
+  `docs/11-guides/create-dashboard.md` under "Plan the overlap grain", which a new dashboard or package
+  must answer — so the interaction checklist follows its form: a box per obligation, one sentence of
+  reason, and the evidence the reviewer records.
+
+  The owning normative text already exists and must be linked, not restated: the frontend architecture
+  carries the client-side standard and the managed query contract carries the computation boundary,
+  the coverage states and the `context_slots` declaration. A checklist item that repeats those
+  sentences instead of pointing at them creates the second account this task exists to prevent.
+
+  Known gap to record honestly: the compliance audit of every existing surface is 375's, and its
+  remediation is 376's. Until 382 verifies, the guides must not imply that shipped templates already
+  comply.
+
+files:
+  - path: docs/11-guides/create-dashboard.md
+    targets:
+      - type: section
+        name: "Add/Bind Filters"
+      - type: section
+        name: "Plan the overlap grain"
+      - type: section
+        name: "Verify Results"
+  - path: docs/11-guides/extend-filters.md
+    targets:
+      - type: section
+        name: "Quick Reference"
+      - type: section
+        name: "Extending Filter Types"
+      - type: section
+        name: "The one thing this guide cannot close"
+  - path: docs/SPEC.md
+    targets:
+      - type: section
+        name: "Key Design Decisions"
+
+changes:
+  - action: add_authoring_checklist
+    description: >-
+      Add a dashboard interaction MUST checklist to the creation guide, one box per obligation
+      inherited from DIA-1 to DIA-4, each with the observable evidence a reviewer records and a
+      pointer to the owning normative section rather than a paraphrase.
+  - action: extend_the_filter_guide
+    description: >-
+      Extend the filter-type guidance so a new control states which request slots its option context
+      reads and which controls its own edits invalidate, with the declaration as the single source
+      and no client-side inference.
+  - action: record_in_the_specification
+    description: >-
+      Add the interaction standard to the specification's decision list as a one-line decision that
+      points at the owning documents, so the specification does not become a second account.
+  - action: remove_obsolete_guidance
+    description: >-
+      Remove or rewrite every obsolete or contradictory instruction the new checklist supersedes —
+      including any guidance that treats the whole option store as the unit of refresh or an enabled
+      Apply button as the completion signal — rather than leaving both available to an author.
+  - action: state_the_known_gap
+    description: >-
+      State that existing surfaces are audited by 375 and remediated by 376 and that compliance is
+      unverified until 382 reports, so no guide implies a shipped template already complies.
+
+acceptance_criteria:
+  - >-
+    The creation guide carries a new-dashboard MUST checklist that inherits all four rulings, and
+    every item names an observable check with the evidence a reviewer records.
+  - >-
+    Obsolete or contradictory guidance is removed or rewritten, and no second account of the same
+    rule survives in the authoring path or the specification.
+
+acceptance_evidence:
+  - >-
+    Criterion 1: the quoted checklist with its four ruling groups and the evidence column, plus the
+    filter-guide addition showing where a new control states its declaration.
+  - >-
+    Criterion 2: the list of removed or rewritten passages with their former location and the rule
+    that superseded them, plus the specification entry.
+
+tests_to_run: []
+
+out_of_scope:
+  - "The frontend interaction standard, the agent rule and the verification playbook, which belong to 379."
+  - "The managed query contract document, which belongs to 380."
+  - "The compliance audit of existing surfaces and its remediation, which belong to 375 and 376."
+  - "Any change to code, tests or generated contracts."

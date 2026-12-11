@@ -1,0 +1,119 @@
+id: '376'
+title: "Remediate dashboard template compliance gaps"
+roadmap_milestone: DAI-01
+executor: DeepSeek
+validate_gate: pending
+type: implementation
+status: pending
+priority: medium
+depends_on:
+  - "375"
+  - "369"
+  - "373"
+  - "374"
+
+source_reference: .ai/audit/18-dashboard-template-compliance.md
+source_section: >-
+  The surface-by-rule matrix and the remediation-candidate table produced by 375, which cite the
+  approved rulings DIA-1 to DIA-4 of 2026-12-11.
+source_findings: ["DIA-1", "DIA-2", "DIA-3", "DIA-4"]
+
+description: >-
+  The rulings are platform-wide but the mechanisms landed in the shared managed surface, so any
+  template that reaches chart data or filter state by another route still violates them. This
+  task closes every blocking gap the audit found, in shared infrastructure, and returns any gap
+  that cannot be closed there to the maintainer with its evidence instead of bending the rule for
+  one template. It is the only task that may add a surface-level fix, and it may do so only where
+  the fix is shared by every surface that needs it.
+
+goals:
+  - every blocking gap from 375 is closed in shared infrastructure or returned with evidence
+  - no template-specific workaround is introduced
+  - the shared mechanisms from 369, 373 and 374 reach every surface
+  - the closing evidence names the shared fix per finding
+
+extra_context: |-
+  The four rulings this task closes gaps against: `DIA-1` render isolation (a draft edit
+  dispatches no chart read, reconstructs no figure, produces no plot render); `DIA-2` backend-declared
+  filter dependencies and a client invalidation set built only from them; `DIA-3` Apply gating on
+  established validity rather than on pending requests; `DIA-4` the options-only computation boundary
+  and the uncomputed-coverage discriminator.
+
+  The mechanisms themselves are delivered by 369 (render identity), 372 (coverage boundary) and 373
+  and 374 (per-control validity, declaration and gate). This task does not re-implement them: it
+  finds the surfaces that bypass them and routes them through the shared implementation.
+
+  Non-substitutes, restated because a per-template gap invites them: no debounce alone, no
+  artificial delay, no raised timeout, no relaxed validation, no client-side cache of chart data,
+  and no template-specific workaround. A gap that cannot be closed in shared infrastructure is
+  escalated with its evidence, not worked around.
+
+files:
+  - path: frontend/src/features/dashboards/ui/managed/ManagedDashboardView.tsx
+    targets:
+      - type: function
+        name: "ManagedV2DashboardView"
+  - path: frontend/src/features/dashboards/ui/UnmanagedDashboardView.tsx
+    targets:
+      - type: function
+        name: "UnmanagedDashboardView"
+  - path: frontend/src/features/dashboards/ui/managed/ManagedV2MultiSelect.tsx
+    targets:
+      - type: function
+        name: "ManagedV2MultiSelect"
+  - path: frontend/src/features/dashboards/model/managedDashboardState.ts
+    targets:
+      - type: function
+        name: "apply"
+      - type: function
+        name: "applyValidity"
+  - path: src/mkobi/dashboard_packages/
+    targets:
+      - type: module
+        name: "package declaration gaps named by the audit, if any"
+
+changes:
+  - action: close_shared_gaps
+    description: >-
+      For each blocking gap in the audit, change the shared module so every surface that reaches
+      the behaviour inherits the fix; name the module and the symbol in the closing evidence.
+  - action: route_bypassing_surfaces
+    description: >-
+      Where a surface bypasses the shared option store, the shared render path or the shared gate,
+      route it through that implementation rather than duplicating the rule locally.
+  - action: escalate_unclosable_gaps
+    description: >-
+      Return any gap that cannot be closed in shared infrastructure to the maintainer with the
+      audit evidence and the reason, and record it as open rather than absorbing it into a
+      template.
+  - action: prove_compliance
+    description: >-
+      For each closed finding, record the observable behaviour that now holds on the affected
+      surface, so the audit's claim can be re-checked rather than trusted.
+
+acceptance_criteria:
+  - >-
+    Every blocking finding from 375 is either closed with the shared fix named and its observable
+    behaviour recorded, or explicitly accepted by the maintainer with the escalation recorded.
+  - >-
+    No template-specific workaround is introduced: no per-template branch, override, flag or
+    duplicated rule.
+
+acceptance_evidence:
+  - >-
+    Criterion 1: the closing table, one row per audit finding, naming the shared module and symbol,
+    the observable behaviour now holding, or the maintainer acceptance reference. The table is this
+    task's evidence and is repeated in 382's report; the audit document is not rewritten.
+  - >-
+    Criterion 2: the diff review statement that no per-template branch, override, flag or duplicated
+    rule was added, with the touched files listed.
+
+tests_to_run:
+  - ".\\Makefile.ps1 fe-test-fast ManagedDashboardView.test.tsx UnmanagedDashboardView.test.tsx ManagedDashboardFilters.test.tsx managedV2DraftState.test.tsx"
+  - "npm --prefix frontend run build"
+
+out_of_scope:
+  - "The mechanisms owned by 369, 373 and 374; this task reuses them and does not redesign them."
+  - "The audit itself, which belongs to 375; its findings are input, not something to rewrite."
+  - "The normative documentation set, which belongs to 379, 380 and 381."
+  - "Server-side admission policy and any query-shape decision, which stay with their owning tasks."

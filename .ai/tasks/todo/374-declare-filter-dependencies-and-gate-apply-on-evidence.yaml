@@ -1,0 +1,205 @@
+id: '374'
+title: "Declare filter dependencies and gate Apply on evidence"
+roadmap_milestone: DAI-01
+executor: DeepSeek
+validate_gate: pending
+type: implementation
+status: pending
+priority: high
+depends_on:
+  - "372"
+  - "373"
+
+source_reference: .ai/research/dashboard-filter-interaction-performance.md
+source_section: >-
+  §4.4 (where the declaration lives and why not the alternatives); §4.2 (the derivation and the
+  theiss matrix); §5.5 (the contract-preserving gate, tier A). Corroborated by
+  .ai/audit/17-filter-interaction-latency.md §5 stage 4, R6 and R12.
+source_findings: ["DFIP-§4.4", "DFIP-§5.5", "A17-R6", "A17-R12", "DIA-2", "DIA-3", "DAI-01/AW-3", "DAI-01/AW-4"]
+
+description: >-
+  Which control's vocabulary an edit invalidates is currently undecidable on the client, so its
+  only safe assumption is "everything", and Apply waits for that whole store. This task has the
+  backend publish, per option control, the request slots its own option context actually reads —
+  derived by the same function that builds the context, so drift is structurally impossible — and
+  has the client build its invalidation set from that declaration instead of inferring semantics
+  locally. An edit then revalidates exactly the declared dependents, established evidence stays
+  reusable while its context and generation are unchanged, and Apply is blocked only when a
+  potentially affected selected value is invalid or its validity is not established, never merely
+  because an unaffected request is pending. The rule is stated in the architecture document in
+  the same commit.
+
+goals:
+  - the backend publishes the slots each control's option context reads
+  - the client never infers dependency semantics locally
+  - an edit revalidates exactly the declared dependents
+  - Apply availability follows established validity, not the existence of a pending request
+  - fencing, complete-relation validity and applied-only chart reads are preserved
+
+extra_context: |-
+  The declaration the shipped package must reproduce (slots a control's context reads, own slot
+  excluded):
+  - category: audience, date_interval;
+  - audience: category_ids, date_interval;
+  - entity_ids: audience, category_ids, date_interval;
+  - profile-year: audience, category_ids, date_interval;
+  - period: audience, category_ids;
+  - rating: none (static vocabulary, no SQL);
+  - dimension_mode: none, but it selects the entity control's value expression, so an edit
+    invalidates exactly one control.
+
+  So a brand toggle revalidates no control, a rating change revalidates nothing, a dimension-mode
+  change revalidates the entity control, and only category and audience edits genuinely move four
+  vocabularies. The asymmetry is inherent to disjunctive faceting, not a defect.
+
+  Today the client's only safe assumption is "everything": the store is keyed by the whole draft
+  and the Apply row waits for the entire store. The gate exists twice; the model is the binding
+  one, because `apply()` refuses unless a validity record exists for the exact draft. The current
+  documented rule ("a draft is promoted only when the recorded option snapshot describes that
+  exact draft") is the safety argument for the options-first design and is rewritten by this
+  commit, not left beside a second account.
+
+  Fail-safe: when the declaration is absent or unknown for a control, the client must treat every
+  control as affected. The failure mode is slow-but-correct, never stale authority.
+
+  Not acceptable as a substitute: dropping the gate, letting a page be a validity authority, a
+  client-side predicate model with no oracle, debounce alone, raised timeouts, or relaxed
+  validation.
+
+files:
+  - path: src/mkobi/models/dashboard_query.py
+    targets:
+      - type: class
+        name: "OptionControl"
+      - type: enum
+        name: "option context slot vocabulary"
+  - path: src/mkobi/services/dashboard_query_service.py
+    targets:
+      - type: function
+        name: "_context"
+      - type: function
+        name: "_option_context"
+  - path: .ai/context/openapi.json
+    targets:
+      - type: document
+        name: "generated OpenAPI document (regenerated, never hand-edited)"
+  - path: frontend/src/shared/api/generated/api.ts
+    targets:
+      - type: module
+        name: "generated TypeScript contract (regenerated, never hand-edited)"
+  - path: frontend/src/features/dashboards/model/managedDashboardState.ts
+    targets:
+      - type: function
+        name: "apply"
+      - type: function
+        name: "revalidateSelections"
+      - type: function
+        name: "invalidSelectionValues"
+      - type: function
+        name: "audienceSelectionValidity"
+  - path: frontend/src/features/dashboards/ui/managed/ManagedDashboardView.tsx
+    targets:
+      - type: function
+        name: "ManagedV2DashboardView"
+      - type: closure
+        name: "invalidation set and apply action state"
+  - path: frontend/src/features/dashboards/ui/managed/ManagedDashboardFilters.tsx
+    targets:
+      - type: function
+        name: "ManagedDashboardFilters"
+      - type: constant
+        name: "pending and disabled labels"
+  - path: docs/07-frontend/architecture.md
+    targets:
+      - type: section
+        name: "Filter staging, Apply and options-first restore"
+
+changes:
+  - action: publish_declaration
+    description: >-
+      Add an additive `context_slots` declaration to `OptionControl`, populated in `_context` by
+      the same function that builds `_option_context`, so the published set and the executed
+      predicate cannot drift. The vocabulary is typed, not free text.
+  - action: regenerate_contracts
+    description: >-
+      Regenerate `.ai/context/openapi.json` and `frontend/src/shared/api/generated/api.ts` from
+      the backend; no hand edits to generated artifacts.
+  - action: consume_declaration
+    description: >-
+      Build the client's invalidation set from the declaration alone, with a documented fail-safe
+      that treats every control as affected when the declaration is absent or unknown. Do not
+      model slot semantics in the client.
+  - action: revalidate_dependents
+    description: >-
+      Revalidate exactly the declared dependents of the edited slot, reuse evidence whose context
+      and generation are unchanged, and keep refreshing unrelated controls in the background for
+      display only.
+  - action: gate_on_evidence
+    description: >-
+      Block Apply only when a potentially affected selected value is invalid or its validity is
+      not established, plus the unchanged audience requirement. A pending request for an
+      unaffected control must not disable Apply, and a known-invalid or unknown affected value
+      must still block it.
+  - action: preserve_invariants
+    description: >-
+      Keep generation fencing, complete-relation validity, and applied-only chart reads exactly as
+      they are: charts are still built from `applied`, and a page is still never a validity
+      authority.
+  - action: state_the_rule
+    description: >-
+      Rewrite the filter-staging rule in `docs/07-frontend/architecture.md` in the same commit —
+      superseding the "the recorded option snapshot describes that exact draft" sentence and
+      naming the declaration, the fail-safe and the evidence rule — instead of adding a second
+      account beside it.
+
+acceptance_criteria:
+  - >-
+    A brand toggle revalidates no control's option context and leaves Apply available.
+  - >-
+    A category toggle revalidates exactly the declared dependents and blocks Apply only while
+    their affected selected values are unknown; an invalid or unknown affected value still blocks.
+  - >-
+    Generation fencing and applied-only chart reads are preserved: a superseded response writes
+    nothing and a chart is never built from the draft.
+  - >-
+    The regenerated OpenAPI document is clean under the drift check.
+  - >-
+    `docs/07-frontend/architecture.md` states the new rule in the same commit, and no contradictory
+    sentence survives.
+
+acceptance_evidence:
+  - >-
+    Criterion 1: the request log for one brand toggle (no control revalidated) and the Apply
+    availability trace, under `.ai/tmp/dai-01/374-invalidation.log`.
+  - >-
+    Criterion 2: the same log for a category toggle listing the revalidated control ids and the
+    Apply state while they are unknown, plus the blocked cases for an invalid and an unknown value.
+  - >-
+    Criterion 3: the existing fence tests plus the assertion that the chart request is built from
+    the applied selection, with their passing output.
+  - >-
+    Criterion 4: the container export of `.ai/context/openapi.json`, then
+    `npm --prefix frontend run generate`, then `config-check --contracts`, all clean.
+  - >-
+    Criterion 5: the architecture-document diff naming the superseded sentence beside the new one.
+
+tests_to_run:
+  - ".\\Makefile.ps1 test-select tests/dashboard_packages/test_dashboard_query_options.py tests/dashboard_packages/test_dashboard_query_api.py"
+  - 'docker compose -p mkobi-test -f docker/docker-compose.test.yml run --rm --no-deps -v "$PWD/.ai/context:/app/.ai/context" test-app python /app/.ai/tools/export_openapi.py'
+  - "npm --prefix frontend run generate"
+  - ".\\Makefile.ps1 config-check --contracts"
+  - ".\\Makefile.ps1 fe-test-fast managedDashboardContractProjection.test.ts ManagedDashboardView.test.tsx managedV2DraftState.test.tsx ManagedDashboardFilters.test.tsx"
+
+out_of_scope:
+  - "Read admission, its lack of priority and any queueing policy, which stay as shipped."
+  - "Cross-template compliance gaps and their remediation, which belong to 375 and 376."
+  - "Render isolation and the plot counter, which belong to 369."
+  - "The coverage contract, which belongs to 372."
+  - "A coalescing or debounce window: rejected as a substitute for this fix and not introduced here."
+  - "The normative documentation set for the interaction standard, which belongs to 379; this task edits only the architecture rule it changes."
+  - "Documenting the shipped `context_slots` encoding and the scoped-read shape in the managed query contract, which belongs to 380."
+  - >-
+    Open task 365 (TRR-02) also writes `src/mkobi/services/dashboard_query_service.py` and
+    `src/mkobi/db/repositories/dashboard_query_repo.py`. Whichever of the two batches dispatches first
+    owns those modules for its batch and the other re-reads them before its first commit; this task
+    changes no capacity, census or index behaviour.

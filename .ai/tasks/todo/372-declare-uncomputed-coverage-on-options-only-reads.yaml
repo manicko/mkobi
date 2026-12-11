@@ -1,0 +1,180 @@
+id: '372'
+title: "Declare uncomputed coverage on options-only reads"
+roadmap_milestone: DAI-01
+executor: DeepSeek
+validate_gate: pending
+type: implementation
+status: pending
+priority: high
+depends_on:
+  - "370"
+  - "371"
+  - "369"
+
+source_reference: .ai/research/dashboard-filter-interaction-performance.md
+source_section: >-
+  §1.8 (coverage computed for a response nobody reads); §5.6 (may an options-only read omit or
+  cheapen coverage, S4). Corroborated by .ai/audit/17-filter-interaction-latency.md R2 and §2
+  claim 2; binds ruling `DIA-4` and `DAI-01` `accepts_when` item 2, and fixes the wire encoding
+  that `docs/02-dashboards/dashboards-managed-query-api.md` leaves to this task.
+source_findings: ["DFIP-S4", "A17-R2", "DIA-4", "DAI-01/AW-2"]
+
+description: >-
+  An options-only read currently pays for a full-relation coverage calculation whose result the
+  client discards, and because `CoverageMetadata` defaults to `OBSERVED_ONLY` with zeroed
+  counters, omitting the work without a discriminator would publish refusals that read as
+  "zero dates observed". This task makes the computation boundary explicit: an options-only
+  read performs no chart calculation and no full-relation coverage calculation, returns
+  index-supported bounds, and states its coverage as explicitly uncomputed; a computed value is
+  never replaced by zero and an uncomputed one is never read as zero. Chart reads keep the exact
+  calculation. The contract is regenerated, never hand-edited.
+
+goals:
+  - an options-only read computes no chart result and no full-relation coverage
+  - the wire distinguishes uncomputed coverage from a computed zero
+  - chart reads are unchanged and exact
+  - every consumer honours the distinction and renders nothing misleading
+
+extra_context: |-
+  Measured on the dev stack: the option vocabulary scan is 1.54–1.59 s on 269 892 rows and the
+  `observed_range` count of distinct typed dates is 2.0 s; coverage from an options-only read is
+  discarded by the client, which consumes `.options` only and takes chart coverage from the
+  market and structure responses. No test asserts the options-only value.
+
+  The schema trap: `CoverageMetadata` defaults to `coverage: DashboardQueryCoverage =
+  OBSERVED_ONLY` with `observed_start: null`, `observed_end: null`, `observed_date_count: 0`,
+  so an omitted block is not "absent" — it affirmatively claims zero observed dates. The
+  vocabulary currently has exactly one member, so an honest omission needs a second, typed
+  member that a consumer can test.
+
+  Chart reads must keep the exact aggregate: both chart scopes compute coverage today, and the
+  capacity benchmark owned by 365 depends on that statement still existing there.
+
+  The guard this task introduces is a `chart_ids`-empty check: coverage is computed only when the
+  request asks for chart ids. Any later change to the option path — including the census work owned
+  by task 365 — must preserve that guard rather than reinstating a full-relation coverage read on an
+  options-only request.
+
+  The stale sentence to correct in the same commit: `observed_range`'s docstring claims the audience
+  is `None` "only for an options-only request", which is false for today's client — it sends the draft
+  audience — and that sentence is what made the expensive statement look inapplicable (audit `R7`).
+
+  Not acceptable as a substitute: raising timeouts, dropping the field silently, narrowing the
+  supported scope, or replacing a computed value with zero.
+
+files:
+  - path: src/mkobi/services/dashboard_query_service.py
+    targets:
+      - type: function
+        name: "_query_in_snapshot"
+      - type: function
+        name: "_coverage"
+  - path: src/mkobi/db/repositories/dashboard_query_repo.py
+    targets:
+      - type: function
+        name: "observed_range"
+  - path: src/mkobi/models/dashboard_query.py
+    targets:
+      - type: class
+        name: "CoverageMetadata"
+  - path: src/mkobi/models/enums.py
+    targets:
+      - type: enum
+        name: "DashboardQueryCoverage"
+  - path: .ai/context/openapi.json
+    targets:
+      - type: document
+        name: "generated OpenAPI document (regenerated, never hand-edited)"
+  - path: frontend/src/shared/api/generated/api.ts
+    targets:
+      - type: module
+        name: "generated TypeScript contract (regenerated, never hand-edited)"
+  - path: frontend/src/features/dashboards/model/managedDashboardState.ts
+    targets:
+      - type: function
+        name: "observedRangeFrom"
+  - path: frontend/src/features/dashboards/ui/managed/ManagedChartCard.tsx
+    targets:
+      - type: function
+        name: "ManagedChartCard"
+  - path: frontend/src/features/dashboards/ui/managed/managedDashboardPdfPlan.ts
+    targets:
+      - type: module
+        name: "PDF plan coverage consumption"
+  - path: docs/09-database/enums.md
+    targets:
+      - type: section
+        name: "20. DashboardQueryCoverage"
+
+changes:
+  - action: define_computation_boundary
+    description: >-
+      In `_query_in_snapshot`, skip `_coverage` when `chart_ids` is empty and consume the bounds
+      `370` delivers; do not rewrite `_observed_bounds` here. An options-only read then performs no
+      chart calculation and no full-relation coverage calculation.
+  - action: correct_stale_docstring
+    description: >-
+      Correct `observed_range`'s docstring claim that the audience is `None` only for an options-only
+      request: today's client sends the draft audience on that read (audit `R7`).
+  - action: type_the_omission
+    description: >-
+      Add an explicit uncomputed member to `DashboardQueryCoverage` and have the options-only
+      response state it; a computed response keeps `OBSERVED_ONLY` and its exact counters. The
+      default must never serialise an uncomputed read as zero dates observed.
+  - action: keep_chart_reads_exact
+    description: >-
+      Keep `observed_range` and its exact calculation on every chart read, and prove the
+      chart-path counters are unchanged so no completeness claim moves.
+  - action: regenerate_contracts
+    description: >-
+      Regenerate the contract in its two lanes: export `.ai/context/openapi.json` inside the pinned
+      `test-app` image, then generate `frontend/src/shared/api/generated/api.ts` from it on the host,
+      and record the new member in the coverage vocabulary document. No hand edits to either
+      generated artefact, and the export step is never skipped in favour of `generate` alone.
+  - action: update_consumers
+    description: >-
+      Make every consumer distinguish the two states: `observedRangeFrom` yields no range for an
+      uncomputed payload, no coverage line is rendered from an options-only response, and the
+      PDF/export plan never treats uncomputed coverage as zero.
+
+acceptance_criteria:
+  - >-
+    An options-only response states its coverage as explicitly uncomputed and still carries the
+    observed bounds; no counter in it can be read as an observed zero.
+  - >-
+    A chart read is unchanged: it computes coverage exactly as today, with identical counters for
+    the same scope.
+  - >-
+    Every consumer distinguishes computed from uncomputed and renders no misleading coverage
+    line or export statement.
+  - >-
+    The regenerated contract is clean under the drift check, and the parity suites pass.
+
+acceptance_evidence:
+  - >-
+    Criterion 1: captured options-only and chart-read responses side by side, showing the
+    discriminator, the bounds and the counters, under `.ai/tmp/dai-01/372-coverage-states.json`.
+  - >-
+    Criterion 2: the before/after chart-read coverage payload for the same scope, identical
+    field by field.
+  - >-
+    Criterion 3: the consumer diff plus the focused frontend tests that assert no coverage line
+    and no zero-valued export statement for an uncomputed payload.
+  - >-
+    Criterion 4: the container export of `.ai/context/openapi.json`, then
+    `npm --prefix frontend run generate`, then `config-check --contracts`, all clean, plus the
+    `test-select` output for the two backend modules.
+
+tests_to_run:
+  - ".\\Makefile.ps1 test-select tests/dashboard_packages/test_dashboard_query_coverage.py tests/dashboard_packages/test_dashboard_query_options.py"
+  - 'docker compose -p mkobi-test -f docker/docker-compose.test.yml run --rm --no-deps -v "$PWD/.ai/context:/app/.ai/context" test-app python /app/.ai/tools/export_openapi.py'
+  - "npm --prefix frontend run generate"
+  - ".\\Makefile.ps1 config-check --contracts"
+  - ".\\Makefile.ps1 fe-test-fast managedMetricCoverage.test.ts managedExportCoverage.test.ts ManagedChartCard.test.tsx"
+
+out_of_scope:
+  - "The 200 ms p95 options-only target and its benchmark, which belong to 378."
+  - "Documenting the shipped wire encoding of the coverage states in the managed query contract, which belongs to 380."
+  - "Chart-read capacity and any census or index decision, which belong to 365 and 339."
+  - "The option grouping key, delivered by 371, and the bounds expression, delivered by 370."
+  - "The user-visible coverage affordance wording on chart cards, which stays as shipped; this task only stops an uncomputed value from being read as zero."

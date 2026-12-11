@@ -1,0 +1,141 @@
+id: '379'
+title: "Document the dashboard interaction standard"
+roadmap_milestone: DAI-01
+executor: docs-specialist
+validate_gate: pending
+type: documentation
+status: pending
+priority: high
+depends_on:
+  - "369"
+  - "373"
+  - "374"
+
+source_reference: docs/00-overview/decision-register.md
+source_section: >-
+  Rulings `DIA-1`, `DIA-2` and `DIA-3` under Dashboard interaction and rendering (maintainer ruling
+  2026-12-11), and `accepts_when` items 1, 3, 4 and 6 of
+  milestone `DAI-01`: the rules are
+  normative in the decision register, the frontend architecture, the managed query contract and the
+  dashboard template guidance, each distinguishing approved requirement, current behaviour, known gap
+  and planned remediation.
+source_findings: ["DIA-1", "DIA-2", "DIA-3", "DAI-01/AW-6"]
+
+description: >-
+  The normative standard and its ruling rows already exist from the 2026-12-11 ruling, written while
+  nothing had shipped, so their "current implementation and known gaps" account and the table rows
+  that state the old gate and whole-store behaviour become wrong the moment 369, 373 and 374 land.
+  This task completes the client-side standard: it reconciles the normative subsection and the
+  shipping descriptions with what actually shipped, adds the one platform-wide rule to the
+  repository's agent rules, and extends the verification playbook so a reviewer can fail a
+  reintroduction instead of reasoning about one. Every statement keeps its status label, and a
+  contradictory sentence is superseded by name rather than left beside the new one.
+
+goals:
+  - the draft/applied boundary, render isolation, declared dependencies and evidence-based Apply are normative and current
+  - the "current implementation and known gaps" account describes what shipped
+  - one platform-wide dashboard rule exists in the repository agent rules
+  - the verification playbook carries a check that fails a reintroduction
+  - no surface is described as verified compliant before 382
+
+extra_context: |-
+  State at authoring time, so this task edits rather than re-creates: `docs/07-frontend/architecture.md`
+  carries `### Dashboard interaction standard (normative)` with the four MUST clauses, a
+  `#### Current implementation and known gaps` subsection listing the old behaviour, and a statement
+  that no rule is verified yet; the filter-staging table rows mark the old option-store and gate
+  behaviour as "current behaviour, not the standard". `AGENTS.md` carries no dashboard rule and the
+  verification playbook carries no dashboard interaction check.
+
+  What the shipped tasks change in that account: 369 restores render identity, so the "a draft edit
+  still re-renders all charts" gap closes and the render isolation invariant needs its enforcing
+  symbol named; 373 and 374 replace the whole-store store and gate with per-control validity and a
+  declared-dependency invalidation set, so the two table rows and the gaps list must describe the new
+  behaviour and the superseded sentence must not survive in any form.
+
+  Status vocabulary for each statement: approved requirement, current behaviour, known gap, planned
+  remediation (tasks 369 to 382), verified compliance. Nothing is verified compliant before 382 runs.
+
+  This document task owns no measurement and no behaviour: it restates what the implementation and the
+  benchmark show, and it must not present a planned remediation as shipped.
+
+files:
+  - path: docs/07-frontend/architecture.md
+    targets:
+      - type: section
+        name: "Dashboard interaction standard (normative)"
+      - type: section
+        name: "Current implementation and known gaps"
+      - type: section
+        name: "Filter staging, Apply and options-first restore"
+  - path: docs/07-frontend/pages.md
+    targets:
+      - type: section
+        name: "Managed filters: draft, Apply and restore"
+      - type: section
+        name: "Render states"
+  - path: AGENTS.md
+    targets:
+      - type: section
+        name: "mandatory rules list (one dashboard interaction rule)"
+  - path: docs/99-reference/agent-verification-playbook.md
+    targets:
+      - type: section
+        name: "Recipe 9 - Managed queries: full query, options-only discovery, generation rebind"
+      - type: section
+        name: "Recipe 14 - Staged browser acceptance target"
+
+changes:
+  - action: reconcile_the_standard
+    description: >-
+      Reconcile the normative subsection with what shipped: keep the four MUST clauses, replace the
+      gaps account with the shipped behaviour, and name the enforcing symbols for the render identity
+      invariant where it is enforced.
+  - action: reconcile_the_shipping_descriptions
+    description: >-
+      Update the filter-staging table rows and the pages-document workflow text so they describe the
+      per-control option store, the declared invalidation set and the evidence-based Apply, and delete
+      or supersede by name every sentence that still states the whole-store gate as current.
+  - action: add_the_repository_rule
+    description: >-
+      Add one dashboard interaction rule to the root agent rules, phrased as a platform-wide constraint
+      that every dashboard template inherits, pointing at the owning document instead of restating it.
+  - action: extend_the_playbook
+    description: >-
+      Extend the managed-query and staged-acceptance recipes with a check a reviewer can execute: a
+      draft edit that issues no chart request and produces no plot render, and an Apply that stays
+      available for an unaffected pending request while it blocks on an unknown affected value.
+  - action: keep_status_honest
+    description: >-
+      Keep every statement labelled and state explicitly that compliance is unverified until 382
+      reports; do not upgrade a planned remediation to current behaviour.
+
+acceptance_criteria:
+  - >-
+    Each of the three client-side rules appears as a normative statement with one owning section, the
+    shipped behaviour beside it, and every sentence that contradicted it removed or superseded by name.
+  - >-
+    Every statement carries its status label, and no surface is presented as verified compliant before
+    382 reports.
+  - >-
+    The root agent rules carry one dashboard interaction rule that points at the owning document, and
+    the verification playbook carries an executable check for a reintroduced draft-driven render and
+    for a pending-request Apply block.
+
+acceptance_evidence:
+  - >-
+    Criterion 1: the quoted normative sections with the reconciled shipped-behaviour text, plus the
+    supersession list naming each removed or rewritten sentence and where it lived.
+  - >-
+    Criterion 2: the label inventory — one line per statement with its status — and the explicit
+    unverified-compliance statement.
+  - >-
+    Criterion 3: the new agent rule quoted with the document it links to, and the playbook step quoted
+    with the observable outcome a reviewer records.
+
+tests_to_run: []
+
+out_of_scope:
+  - "The managed query contract document, the `context_slots` encoding and the coverage states, which belong to 380."
+  - "The authoring guidance, the specification's decision list and the overlap-grain checklist in `docs/11-guides/create-dashboard.md`, which belong to 381."
+  - "Any code or test change: the mechanisms belong to 369, 372, 373 and 374 and their protection to 377."
+  - "Claiming verified compliance, which only 382 can produce."

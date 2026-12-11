@@ -514,8 +514,8 @@ deselect is a valid commit meaning "no explicit year", which omits
 
 | Concern | Module | Notes |
 | --- | --- | --- |
-| Draft/applied state and promotion | `model/managedDashboardState.ts` — `useManagedV2DashboardControls` (`draft`, `applied`, `dirty`, `restorePending`, `setSelection`, `apply`, `commitProfileYear`, `settleRestore`, `discard`) | `apply()` and `settleRestore()` promote a draft only when the recorded option snapshot describes that exact draft and its audience and selected values are authoritatively valid. `audienceSelectionValidity` and `invalidSelectionValues` are pure; a validity check still in flight is `null`, never a rejection. An accepted page that reports the applied year invalid clears it in the same update as the draft prune and rewrites the record. |
-| Option store | `ui/managed/ManagedDashboardView.tsx` | One options-only read keyed by the draft option context; chart bodies pass `options: []`. Only the snapshot for the current draft context is a validity authority; an older snapshot keeps supplying values and labels. |
+| Draft/applied state and promotion | `model/managedDashboardState.ts` — `useManagedV2DashboardControls` (`draft`, `applied`, `dirty`, `restorePending`, `setSelection`, `apply`, `commitProfileYear`, `settleRestore`, `discard`) | `apply()` and `settleRestore()` promote a draft to `applied`; `audienceSelectionValidity` and `invalidSelectionValues` are pure, and a validity check still in flight is `null`, never a rejection. **Current behaviour, not the standard:** promotion is additionally gated by the option snapshot for the whole draft context (`optionStoreCurrent`), so Apply stays disabled for every new draft context even when the edit cannot change any vocabulary, and a background read reads as an unproven selection. The normative rule is established selection validity with reusable evidence — see [Dashboard interaction standard](#dashboard-interaction-standard-normative) and `DIA-3`. An accepted page that reports the applied year invalid clears it in the same update as the draft prune and rewrites the record. |
+| Option store | `ui/managed/ManagedDashboardView.tsx` | One options-only read keyed by the current draft option context; chart bodies pass `options: []`; an older snapshot keeps supplying values and labels while the current one loads. **Current behaviour, not the standard:** the key is the whole draft option context, so one edit invalidates every control's vocabulary and only the newest snapshot is a validity authority. The normative rule is backend-declared `context_slots` revalidation — see [Dashboard interaction standard](#dashboard-interaction-standard-normative) and `DIA-2`. |
 | Retained charts | `ui/managed/ManagedDashboardView.tsx` (`RetainedCharts`) | Stores the exact `{request, response}` per scope under the live generation. It is written only from an accepted, fenced response and only as one coherent pair. |
 | Apply copy and outcomes | `ui/managed/managedDashboardViewState.ts` | The four pre-chart messages, the Apply refusal notices and the updating caption. |
 | Summary of one accepted selection | `ui/managed/managedDashboardLayoutState.ts` (`v2SelectionSummary`) | Pure; used by the applied-selection caption and the updating indicator, always from the applied request. |
@@ -523,6 +523,83 @@ deselect is a valid commit meaning "no explicit year", which omits
 The user-facing workflow — Apply and Discard, restore, retention, Retry and the
 option panel — is documented in
 [Pages → Managed filters](pages.md#managed-filters-draft-apply-and-restore).
+
+### Dashboard interaction standard (normative)
+
+This subsection is the approved standard for every dashboard template that renders
+charts, not for the Theiss dashboard alone. Its rulings are
+[`DIA-1`](../00-overview/decision-register.md#dashboard-interaction-and-rendering),
+[`DIA-2`](../00-overview/decision-register.md#dashboard-interaction-and-rendering),
+[`DIA-3`](../00-overview/decision-register.md#dashboard-interaction-and-rendering) and
+[`DIA-4`](../00-overview/decision-register.md#dashboard-interaction-and-rendering)
+in the decision register. Where this subsection describes today's code, it says
+so; nothing below is a description of shipped behaviour unless it is marked as
+current.
+
+**Draft/applied boundary.** A draft filter edit MUST NOT reach the chart data or
+the chart rendering pipeline. Charts update only on an explicit Apply, or on a
+separately declared chart lifecycle event that is unrelated to draft editing. The
+one approved exception already shipped is the profile-year commit: a year change
+commits immediately into `applied` — built from `applied`, never from the dirty
+draft — dispatching exactly one structure read and no market read, while dirty
+main-filter edits stay in the draft.
+
+**Immediate local interaction.** A local control MUST acknowledge the user's
+action before any network result. A draft edit is local-only state: no response,
+validity snapshot or load state may be a precondition for the control showing the
+new value or its own state.
+
+**Render isolation and stable identities
+([`DIA-1`](../00-overview/decision-register.md#dashboard-interaction-and-rendering)).**
+Chart inputs MUST be
+referentially stable across draft edits, and chart components MUST be isolated
+from unrelated parent state. A parent re-render, a loading indicator, a validation
+state change or an option-store update MUST NOT reconstruct a figure or trigger a
+Plotly render while the legitimate chart inputs are unchanged. An additional chart
+lifecycle trigger MUST be named in the contract; it MUST NOT be inferred from
+rendering state.
+
+**Declared dependencies
+([`DIA-2`](../00-overview/decision-register.md#dashboard-interaction-and-rendering)).**
+Filter dependencies MUST be declared by the
+backend on the option-control contract — `context_slots`, the request slots a
+control's option context actually reads — and consumed by the client. The client
+MUST NOT reconstruct or guess filtering semantics and MUST NOT hold a parity
+oracle of its own. An edit revalidates only the controls whose declared context
+changed, and a dependency the contract does not declare cannot exist.
+
+**Evidence-based Apply
+([`DIA-3`](../00-overview/decision-register.md#dashboard-interaction-and-rendering)).**
+Apply availability MUST depend on established
+selection validity, not on the existence of a pending request. Validity evidence
+stays reusable while its authoritative option context and data generation are
+unchanged. An invalid value, or a potentially affected value whose validity is not
+yet established, MUST still block Apply; a pending revalidation of an unaffected
+control MUST NOT. A control being enabled is not by itself evidence that its
+selection is valid. The contract is
+[Managed Dashboard Query API → Interaction and computation contract](../02-dashboards/dashboards-managed-query-api.md#interaction-and-computation-contract).
+
+#### Current implementation and known gaps
+
+Approved requirement above; the following is today's behaviour and is not
+compliance with it.
+
+- A draft edit still re-renders all charts: the host's derived values and the
+  figure path re-render even while the applied selection is unchanged (`DIA-1`).
+- The option store is still keyed by the whole draft option context, so one edit
+  invalidates every control's vocabulary (`DIA-2`).
+- Apply is still gated by the whole-store snapshot (`optionStoreCurrent`) rather
+  than by per-control established validity (`DIA-3`).
+- No `context_slots` declaration exists on the wire yet: the server derives the
+  option context internally and the client re-derives a whole-draft key.
+
+The remediation is milestone `DAI-01`, tasks 369–382, tracked in
+[R-05 Dashboard interaction architecture](../roadmap/r-05-dashboard-interaction-architecture.md#dai-01).
+
+**Verified compliance.** No rule in this subsection is verified yet. Verification
+task 382 owns the before/after evidence and the options-only latency evaluation,
+and until that gate passes this subsection states a requirement, not the shipped
+product.
 
 ## Cross-References
 

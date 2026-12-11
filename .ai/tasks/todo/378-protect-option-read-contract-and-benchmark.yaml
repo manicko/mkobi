@@ -1,0 +1,138 @@
+id: '378'
+title: "Protect the option-read contract and benchmark it"
+roadmap_milestone: DAI-01
+executor: DeepSeek
+validate_gate: pending
+type: implementation
+status: pending
+priority: high
+depends_on:
+  - "370"
+  - "371"
+  - "372"
+  - "374"
+
+source_reference: .ai/plans/96-dashboard-interaction-and-render-isolation.md
+source_section: >-
+  `accepts_when` items 2 and 3 of milestone `DAI-01`: the options-only computation boundary with an
+  explicit uncomputed coverage state, and the declared filter dependencies; plus item 7's
+  reproducible evaluation of the 200 ms p95 options-only latency target.
+source_findings: ["DIA-2", "DIA-3"]
+
+description: >-
+  The server-side half of this milestone is invisible until something measures it. This task pins
+  the option-read contract in tests and commits a benchmark harness that reproduces the
+  options-only read on the documented dataset with its environment recorded, so the 200 ms p95
+  target is evaluated rather than assumed: met or not, with numbers and with the residual term
+  named. It also asserts the access path of the bounds statement, so the cast that defeated the
+  index cannot return unnoticed.
+
+goals:
+  - the uncomputed-coverage discriminator is proven by a test
+  - the bounds statement's access path is asserted, not described
+  - the option-context identity and the four-statement store are pinned
+  - the p95 target is measured on a committed harness with a recorded environment
+  - a miss is reported with its residual term, never tuned away
+
+extra_context: |-
+  Numbers this task either confirms or replaces, all measured on the documented data set
+  (`bidb`, dashboard `b6c559c8-…`, 269 892 rows): the option vocabulary scan 1.54–1.59 s;
+  `observed_range` count of distinct typed dates 2.0 s; `_observed_bounds` typed min/max 8 258 ms
+  against 2.5 ms on the text key served by `idx_aggregated_data_dashboard_graph_date`; the full
+  option store 5 statements, reduced to 4 by predicate-accurate grouping.
+
+  The 200 ms p95 target applies to an options-only read (`chart_ids: []`) of the requested controls
+  under the same dataset and a declared cache protocol. Report the run set (count, median, p95,
+  spread) rather than a best run, and state whether the target was met. A miss is a reported
+  result, not a reason to raise a timeout, drop a statement's guarantee or narrow the scope.
+
+  A plan assertion must not be weakened to fit a small fixture: where the test database's fixture
+  cannot make the planner choose the index, the test records a named skip with an owner and a date
+  (the repository's skip-disposition rule) rather than asserting something weaker and calling it
+  the plan check.
+
+files:
+  - path: tests/dashboard_packages/test_dashboard_query_options.py
+    targets:
+      - type: module
+        name: "option context identity and statement count coverage"
+  - path: tests/dashboard_packages/test_dashboard_query_coverage.py
+    targets:
+      - type: module
+        name: "coverage state coverage"
+  - path: tests/dashboard_packages/test_dashboard_query_date_bound.py
+    targets:
+      - type: module
+        name: "date bounds access-path coverage"
+  - path: tests/dashboard_packages/test_managed_options_latency_benchmark.py
+    targets:
+      - type: module
+        name: "committed options-only latency harness"
+  - path: .ai/research/dai-01-option-read-benchmark.md
+    targets:
+      - type: document
+        name: "environment manifest, run set and p95 verdict"
+
+changes:
+  - action: pin_coverage_discriminator
+    description: >-
+      Assert that an options-only response declares coverage uncomputed and carries bounds, that a
+      chart read keeps the exact counters, and that no consumer path can read the uncomputed state
+      as an observed zero.
+  - action: pin_access_path
+    description: >-
+      Assert the bounds statement's plan against the index (`idx_aggregated_data_dashboard_graph_date`,
+      no sequential scan), and assert that the returned bounds equal the typed comparison for the
+      same rows.
+  - action: pin_context_identity
+    description: >-
+      Assert that an `entity_ids` change leaves the option-context key unchanged, that a
+      `category_ids` change moves it, and that a full store on the shipped package executes four
+      statements.
+  - action: commit_harness
+    description: >-
+      Commit a harness that reproduces the options-only read on the documented dataset — seeding the
+      dataset itself when it must be self-contained at the declared row count and series
+      distribution — records the environment (compose project, image revisions, row count, cache
+      protocol, percentile definition) and reports the run set.
+  - action: report_the_target
+    description: >-
+      Evaluate and report the 200 ms p95 options-only target in
+      `.ai/research/dai-01-option-read-benchmark.md`: met or not, with the numbers, the residual term
+      and its share, and the statement that nothing was tuned or dropped to reach it.
+
+acceptance_criteria:
+  - >-
+    The p95 options-only latency is measured and reported against the 200 ms target, with the run
+    set, the environment and a met or not-met verdict carrying numbers.
+  - >-
+    The access-path assertion holds: the bounds statement uses the date expression index and no
+    sequential scan, and the returned bounds equal the typed comparison — or, on a fixture that
+    cannot steer the planner, the test records the named skip with its owner and date and the
+    assertion is left unweakened.
+  - >-
+    The contract projection is clean and the discriminator, context-identity and statement-count
+    assertions pass.
+
+acceptance_evidence:
+  - >-
+    Criterion 1: `.ai/research/dai-01-option-read-benchmark.md` with the environment manifest, the
+    run set (count, median, p95, spread) and the explicit verdict.
+  - >-
+    Criterion 2: the plan assertion output with the chosen plan node and index name, and the
+    equality assertion for the bounds — or the recorded named skip, with its owner and date, stating
+    why this fixture cannot reproduce the planner's choice.
+  - >-
+    Criterion 3: the `config-check --contracts` output and the `test-select` output for the four
+    named modules.
+
+tests_to_run:
+  - ".\\Makefile.ps1 test-select tests/dashboard_packages/test_dashboard_query_options.py tests/dashboard_packages/test_dashboard_query_coverage.py tests/dashboard_packages/test_dashboard_query_date_bound.py tests/dashboard_packages/test_managed_options_latency_benchmark.py"
+  - ".\\Makefile.ps1 config-check --contracts"
+
+out_of_scope:
+  - "Chart-read capacity and the full-dashboard budget, which belong to 365."
+  - "The implementation of the coverage contract, the context key and the declaration, which belong to 370, 371, 372 and 374."
+  - "Frontend interaction behaviour, which belongs to 377."
+  - "Dev-build and StrictMode inflation of render numbers, which is an open residual of the batch plan."
+  - "Read admission and server-side abort behaviour, which stay as shipped and are recorded as residuals."

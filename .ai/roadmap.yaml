@@ -12,7 +12,7 @@
 # Accepted history is frozen in `docs/roadmap/archive/<year>.md`; it is never re-edited, only appended.
 
 version: 1
-updated: 2026-12-10
+updated: 2026-12-11
 
 # Track to document mapping. `render` builds the milestone link as `<doc>#<milestone id, lowercased>`.
 tracks:
@@ -20,6 +20,7 @@ tracks:
   m03: docs/roadmap/r-02-m03-release.md
   ia: docs/roadmap/r-03-identity-access.md
   trr: docs/roadmap/r-04-theiss-row-reduction.md
+  dai: docs/roadmap/r-05-dashboard-interaction-architecture.md
 
 milestones:
   - id: PA-ING-05
@@ -115,3 +116,21 @@ milestones:
       - The weekly axis labels the start date of each week at the accepted density and geometry, with exact ISO alignment across the long and the short range
       - The verified aggregate path changes no chart value at the documented tolerance and its measured cost is recorded, or the gate reports that it does not
       - Completeness is verified on both read branches: managed V1/V2 charts and exports present no Partial coverage statement while source and dimension diagnostics remain machine-readable, and the ordinary path returns every matching row inside the confirmed capacity with exact 'Showing N of M' counters beyond it; the full-dashboard managed 10x capacity criterion is satisfied by task 365, and single-chart or ordinary-branch results never stand in for it
+
+  - id: DAI-01
+    track: dai
+    title: Dashboard interaction architecture and filter performance
+    status: planned
+    owner: tech-lead
+    plan: .ai/plans/96-dashboard-interaction-and-render-isolation.md
+    review_by: 2027-01-15
+    accepts_when:
+      - A draft filter edit dispatches no chart data read, reconstructs no chart figure and produces no Plotly render while the applied selection and every legitimate chart input are unchanged; a local control responds within 100 ms and no draft-attributable main-thread long task exceeds 150 ms
+      - Options-only reads perform no chart calculation and no full-relation coverage calculation; observed bounds are served from index-supportable predicates, and an uncomputed coverage value is explicitly distinguishable from a computed one and never reported as zero
+      - Filter dependencies are declared by the backend on the option control contract and consumed by the client without inferring semantics locally; an edit revalidates only the controls whose declared context changed, and established validity evidence is reused while its authoritative context and data generation are unchanged
+      - Apply availability follows established selection validity rather than the existence of a pending request: an invalid or not-yet-established potentially affected selection still blocks Apply, while a pending revalidation of an unaffected control does not
+      - Generation fencing, complete-relation validity and applied-only chart reads are preserved, and a stale or out-of-order response can never overwrite newer filter state or validity evidence
+      - The rules are normative in the decision register, the frontend architecture, the managed query contract and the dashboard template guidance, each distinguishing approved requirement, current behaviour, known gap and planned remediation
+      - Automated regression protection fails when a later change reintroduces a draft-driven chart read, a draft-driven chart render, a whole-store option invalidation or a pending-request Apply block, on every dashboard template rather than on Theiss alone
+      - Integrated verification on the documented harness and representative datasets reports before/after evidence for every criterion and evaluates the 200 ms p95 options-only latency target reproducibly
+

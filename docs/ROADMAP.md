@@ -31,6 +31,7 @@ related:
 | [TRR-01](roadmap/r-04-theiss-row-reduction.md#trr-01) | in-progress | tech-lead | 2 | 338 - Agree the generic mergeable-state design with the owner and decompose the generic additive-APPEND implementation |
 | [TRR-02](roadmap/r-04-theiss-row-reduction.md#trr-02) | in-progress | tech-lead | 12 | 216 - Verify Theiss filter behavior and compare dashboard read timings |
 | [M03](roadmap/r-02-m03-release.md#m03) | blocked | maintainer | 2 | Maintainer publishes the PR workflow, runs the hosted pilot, and supplies the registry and rollback inputs |
+| [DAI-01](roadmap/r-05-dashboard-interaction-architecture.md#dai-01) | planned | tech-lead | 14 | 369 - Isolate chart rendering from draft filter state |
 <!-- END:now -->
 
 ## Tracks
@@ -41,6 +42,7 @@ related:
 | [Hosted CI and release (M03)](roadmap/r-02-m03-release.md) | Hosted pull-request gate, dependency reports and release-image qualification. |
 | [Identity and access (IA)](roadmap/r-03-identity-access.md) | Database concurrency, authentication, authorization and the security baseline. |
 | [Theiss row reduction and append (TRR)](roadmap/r-04-theiss-row-reduction.md) | Theiss stored-grain reduction and additive APPEND for managed dashboards. |
+| [Dashboard interaction (DAI)](roadmap/r-05-dashboard-interaction-architecture.md) | Draft/applied interaction standard, render isolation and options-only computation for dashboards. |
 
 ## Gates
 

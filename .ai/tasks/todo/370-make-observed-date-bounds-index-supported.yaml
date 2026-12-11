@@ -1,0 +1,124 @@
+id: '370'
+title: "Make observed date bounds index-supported"
+roadmap_milestone: DAI-01
+executor: DeepSeek
+validate_gate: pending
+type: implementation
+status: pending
+priority: high
+depends_on: []
+
+source_reference: .ai/audit/17-filter-interaction-latency.md
+source_section: >-
+  §2 claim 2 — the third full scan on the options-only path (`_observed_bounds`); §5 stage 3;
+  R3. Corroborated by .ai/research/dashboard-filter-interaction-performance.md §1.9 and S3b.
+source_findings: ["A17-Claim-2", "A17-R3", "DFIP-S3b", "DIA-4", "DAI-01/AW-2"]
+
+description: >-
+  The `period` control is served by `_observed_bounds`, which takes `min`/`max` of the typed
+  date expression and therefore cannot use the expression index that exists on the stored ISO
+  text key. On the documented dev dataset the typed statement costs 8 258 ms against 2.5 ms
+  for the same rows on the text key: it is a full scan whose result is already computable from
+  an index, paid on every full option-store read. This task expresses the bounds on the stored
+  text key, folds the two returned scalars back to the accepted shape, and records the
+  ISO-ordering equivalence the read path already relies on. No schema change and no new index.
+
+goals:
+  - the bounds statement becomes index-supported (no sequential scan)
+  - the returned bounds are identical to today's for the same data
+  - the ordering assumption is documented where it is relied on
+  - existing date and option tests stay green
+
+extra_context: |-
+  Measured on the running dev stack (database `bidb`, dashboard `b6c559c8-…`, graph
+  `9ca87ec3-…`, 269 892 rows), `EXPLAIN (ANALYZE, BUFFERS)` on the same box:
+
+  - `min/max(dims->>'date')` (text key): `Index Scan` (+ backward), `Buffers: 8`, 2.5 ms;
+  - `min/max((dims->>'date')::date)` (what the code runs today): `Parallel Seq Scan`,
+    `Buffers: 87 669`, 8 258 ms.
+
+  The cast defeats the index because `(dims ->> 'date')::date` is STABLE and therefore not
+  indexable, while `idx_aggregated_data_dashboard_graph_date` is exactly
+  `(dashboard_id, graph_id, (dims ->> 'date'))`. ISO-8601 date text sorts identically to
+  `date`, which is why `row_conditions` already works with text date bounds; the equivalence
+  is currently implicit and untested.
+
+  Absolute times are from this dev box and are not comparable to a reporter's machine; the
+  portable facts are the plan shape (index scan versus sequential scan) and the ordering
+  equivalence.
+
+files:
+  - path: src/mkobi/db/repositories/dashboard_query_repo.py
+    targets:
+      - type: function
+        name: "_observed_bounds"
+      - type: function
+        name: "row_conditions"
+      - type: function
+        name: "_typed_date"
+      - type: function
+        name: "option_page"
+  - path: tests/dashboard_packages/test_dashboard_query_date_bound.py
+    targets:
+      - type: module
+        name: "date-bound statement coverage"
+  - path: tests/dashboard_packages/test_dashboard_query_options.py
+    targets:
+      - type: module
+        name: "option page and bounds coverage"
+
+changes:
+  - action: rewrite_bounds_expression
+    description: >-
+      Express `min`/`max` over the stored ISO text key instead of the typed cast in
+      `_observed_bounds`, then cast only the two returned scalars and fold them into the
+      bound shape the caller already accepts.
+  - action: preserve_failure_contract
+    description: >-
+      Keep the malformed-stored-date behaviour explicit and observable: a stored value that is
+      not an ISO date must still surface as an error rather than silently produce a bound, and
+      the returned shape and type stay what `option_page(dim_key='date')` consumes today.
+  - action: document_ordering_equivalence
+    description: >-
+      Record in `_observed_bounds` — and where `row_conditions` relies on text date bounds —
+      that ISO-8601 text comparison is chronological, so the text form is the same bound and
+      not an approximation.
+  - action: pin_with_test
+    description: >-
+      Add a test on the fixture that the text-key bounds equal the previously returned typed
+      bounds for the same rows, so a later cast reintroduction fails instead of regressing the
+      plan silently.
+  - action: do_not_change_scope
+    description: >-
+      No schema change, no migration, no new index, and no change to the vocabulary
+      statements, to `observed_range` or to the option grouping key.
+
+acceptance_criteria:
+  - >-
+    `EXPLAIN (ANALYZE, BUFFERS)` for the period-control context uses
+    `idx_aggregated_data_dashboard_graph_date` and contains no sequential scan of
+    `aggregated_data`; the measured duration on the documented dev dataset moves from 8 258 ms
+    into single-digit milliseconds, reproduced in the evidence.
+  - >-
+    The returned bounds are identical to today's for the same rows, and the equality is pinned
+    by a test rather than asserted in prose.
+  - >-
+    The existing option and date-bound suites pass unchanged.
+
+acceptance_evidence:
+  - >-
+    Criterion 1: the saved plan output for both statements (before and after) with node
+    types, buffer counts and durations, under `.ai/tmp/dai-01/370-observed-bounds-explain.txt`.
+  - >-
+    Criterion 2: the added equality test and its passing output.
+  - >-
+    Criterion 3: the `test-select` output for the two named modules.
+
+tests_to_run:
+  - ".\\Makefile.ps1 test-select tests/dashboard_packages/test_dashboard_query_date_bound.py tests/dashboard_packages/test_dashboard_query_options.py"
+
+out_of_scope:
+  - "`observed_range` and the coverage contract on options-only reads, which belong to 372; this task does not change what coverage reports."
+  - "The option grouping key and statement count, which belong to 371."
+  - "Chart-read capacity and any index or `work_mem` decision, which belong to 365 and 339."
+  - "The period control's panel slider domain, which is fed from a chart response and is not this statement."

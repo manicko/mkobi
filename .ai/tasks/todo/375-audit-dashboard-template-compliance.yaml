@@ -1,0 +1,135 @@
+id: '375'
+title: "Audit dashboard template compliance (read-only)"
+roadmap_milestone: DAI-01
+executor: Codex
+validate_gate: pending
+type: research
+status: pending
+priority: medium
+depends_on: []
+
+source_reference: docs/00-overview/decision-register.md
+source_section: >-
+  The registered rulings `DIA-1` to `DIA-4` under Dashboard interaction and rendering (maintainer
+  ruling 2026-12-11), mirroring `accepts_when` items 1 to 4 of milestone `DAI-01` in
+  `.ai/roadmap.yaml`: render isolation, declarative filter dependencies, Apply gating on established
+  evidence, and the options-only coverage contract.
+source_findings: ["DIA-1", "DIA-2", "DIA-3", "DIA-4"]
+
+description: >-
+  The four rulings are platform-wide, but every measurement behind them was taken on one
+  dashboard surface, so nobody knows which templates actually comply. This read-only audit
+  enumerates every dashboard surface and template, judges each against DIA-1 to DIA-4 with
+  file:line evidence and a severity, and publishes one surface-by-rule matrix with a compliance
+  verdict and remediation candidates. It changes no code: its value is that remediation can be
+  planned against evidence instead of an assumption, and that no template is declared compliant
+  on inspection alone.
+
+goals:
+  - every dashboard surface and template is enumerated and judged
+  - every gap carries evidence, a severity and a candidate owner
+  - remediation candidates prefer a shared-infrastructure fix
+  - no compliance claim is made without evidence
+
+extra_context: |-
+  Surfaces to enumerate at minimum: managed V2, managed V1, unmanaged legacy, the package
+  templates under `src/mkobi/dashboard_packages/` (the shipped `theiss` package is the only one
+  exercised by measurement so far), and the admin and preview surfaces that render filtered
+  dashboard data.
+
+  What each ruling requires, as approved and registered under
+  `docs/00-overview/decision-register.md` → Dashboard interaction and rendering:
+  - `DIA-1` — a draft filter edit does not reach chart data or chart rendering: no chart read, no
+    figure reconstruction and no plot render while the applied selection and every legitimate chart
+    input are unchanged, and chart components are isolated from unrelated parent state by stable
+    inputs.
+  - `DIA-2` — filter dependencies are declared by the backend on the option-control contract
+    (`context_slots`) and consumed by the client without inferring semantics locally; an edit
+    revalidates only the controls whose declared context changed.
+  - `DIA-3` — Apply availability follows established selection validity rather than the existence of
+    a pending request; validity evidence stays reusable while its context and data generation are
+    unchanged, and an invalid or not-yet-established affected value still blocks.
+  - `DIA-4` — an options-only read performs no chart calculation and no full-relation coverage
+    calculation, returns index-supported observed bounds, and marks coverage explicitly uncomputed;
+    zero is never substituted for an uncomputed value and chart reads keep the exact calculation.
+
+  Measured baseline available as the compliance reference for the managed V2 surface: one
+  checkbox click produced 33 completed `Plotly.react` calls (11 charts x 3), 220 764 DOM
+  mutations in plot subtrees, long tasks up to 15.5 s, and one options-only POST per click asking
+  for 7 controls while only `entity_ids` changed. The same measurements do not exist for any
+  other surface, which is precisely why each surface needs its own verdict rather than an
+  inference from the Theiss one.
+
+  Severity vocabulary and dispositions are the process document's (`critical`, `major`, `minor`,
+  `advisory`). A gap that needs code belongs to 376 as a candidate; a gap that cannot be closed in
+  shared infrastructure must be named as such here, with the reason, instead of being turned into a
+  template-specific workaround later.
+
+files:
+  - path: .ai/audit/18-dashboard-template-compliance.md
+    targets:
+      - type: document
+        name: "surface by rule matrix, verdicts, remediation candidates"
+  - path: src/mkobi/dashboard_packages/
+    targets:
+      - type: module
+        name: "package templates (filters and charts declarations)"
+  - path: frontend/src/features/dashboards/ui/
+    targets:
+      - type: module
+        name: "managed V2, managed V1 and unmanaged surface entry points"
+  - path: frontend/src/features/dashboards/model/
+    targets:
+      - type: module
+        name: "option store, validity and gate model"
+  - path: frontend/src/features/dashboards/api/
+    targets:
+      - type: module
+        name: "managed query and admission clients"
+
+changes:
+  - action: enumerate_surfaces
+    description: >-
+      Enumerate every dashboard surface and template that renders filtered dashboard data,
+      including admin and preview surfaces, and name each by its entry module.
+  - action: judge_each_surface
+    description: >-
+      Judge each surface against each of DIA-1 to DIA-4, with file:line evidence and a severity;
+      where a behaviour is claimed, cite the measurement, the test or the code path that shows
+      it, and mark an unmeasurable surface as unverified rather than compliant.
+  - action: publish_matrix
+    description: >-
+      Deliver `.ai/audit/18-dashboard-template-compliance.md` with the surface-by-rule matrix, a
+      compliance verdict per surface, and remediation candidates that name the shared
+      infrastructure module to change. A template-specific workaround is not a candidate.
+  - action: hand_off
+    description: >-
+      Name a candidate owner task per gap — 376 for a shared-infrastructure fix — and return any
+      gap that cannot be closed in shared infrastructure to the maintainer with its evidence
+      instead of inventing a task.
+
+acceptance_criteria:
+  - >-
+    Every enumerated surface is judged against all four rulings, with evidence and severity for
+    each gap, and no surface is left unjudged.
+  - >-
+    Every gap names a remediation candidate and its owner, and every claim of compliance or
+    non-compliance cites the file, test or measurement that supports it.
+
+acceptance_evidence:
+  - >-
+    Criterion 1: the completed surface-by-rule matrix in
+    `.ai/audit/18-dashboard-template-compliance.md`, with a verdict cell for every surface and
+    rule pair.
+  - >-
+    Criterion 2: the remediation-candidate table naming the shared module and the owner per gap,
+    plus the list of gaps returned to the maintainer with the reason they cannot be fixed in
+    shared infrastructure.
+
+tests_to_run: []
+
+out_of_scope:
+  - "Any code change, including a fix for a gap the audit finds; remediation belongs to 376."
+  - "The mechanisms owned by 369, 372, 373 and 374; the audit judges compliance, it does not re-specify them."
+  - "Documentation of the standard, which belongs to 379, 380 and 381."
+  - "Integrated verification of the finished milestone, which belongs to 382."

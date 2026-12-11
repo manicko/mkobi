@@ -1,0 +1,126 @@
+id: '377'
+title: "Protect the frontend interaction contract with tests"
+roadmap_milestone: DAI-01
+executor: DeepSeek
+validate_gate: pending
+type: implementation
+status: pending
+priority: high
+depends_on:
+  - "369"
+  - "373"
+  - "374"
+
+source_reference: .ai/plans/96-dashboard-interaction-and-render-isolation.md
+source_section: >-
+  Acceptance criterion 7 of milestone `DAI-01` (automated regression protection fails when a later
+  change reintroduces a draft-driven chart read, a draft-driven render, a whole-store option
+  invalidation or a pending-request Apply block, on every dashboard template rather than on Theiss
+  alone), against rulings DIA-1, DIA-2 and DIA-3.
+source_findings: ["DIA-1", "DIA-2", "DIA-3", "DAI-01/AW-7"]
+
+description: >-
+  The behaviour delivered by 369, 373 and 374 is invisible in ordinary code review and easy to
+  reintroduce with one new prop or one new dependency, so it needs automated protection over the
+  observable behaviour rather than over implementation detail. This task adds one template-agnostic
+  suite that drives the shared surface — not a Theiss-only fixture — and asserts that a draft edit
+  dispatches no chart request, produces no plot render while inputs are unchanged, answers a
+  checkbox before any network result resolves, re-reads exactly the declared controls, gates Apply
+  on established validity, and cannot be overwritten by an out-of-order response.
+
+goals:
+  - the interaction contract is asserted through observable behaviour only
+  - the suite drives the shared surface, so every template is covered
+  - each rule fails a test when reintroduced
+  - the suite runs in the focused lane without a live backend
+
+extra_context: |-
+  Measured baseline the suite must be able to distinguish from the failure it prevents: one
+  checkbox click on the dev build produced 33 completed `Plotly.react` calls (11 charts x 3),
+  220 764 DOM mutations in plot subtrees, long tasks up to 15.5 s, and one options-only POST per
+  click asking for 7 controls while only `entity_ids` changed. Each of those numbers is now a
+  forbidden outcome expressed as an assertion.
+
+  The plot counter the suite reads is the test-only counter added by 369; it is inert in production
+  builds. The transport is mocked at the managed query client boundary, so the suite runs in the
+  focused lane with no services.
+
+  Rules to assert: a draft edit dispatches no chart request; 0 `Plotly.react` while inputs are
+  unchanged; rapid consecutive changes across at least three controls; exactly the declared controls
+  re-read; Apply availability with a pending unaffected request versus an affected unknown value;
+  invalid and unknown values; an out-of-order response cannot overwrite; applied-state chart update
+  and export capture correctness.
+
+  Order, not wall clock. The suite asserts causality: the control's state flips before the mocked
+  transport resolves, and no chart request is issued in between. It does not assert the 100 ms
+  control budget or the 150 ms draft-attributable long-task budget — a jsdom run cannot measure
+  either. Those budgets belong to the production-build trace owned by 369 and re-measured by 382,
+  and this suite cross-references that evidence instead of approximating it; where a duration is
+  genuinely needed, the suite injects a clock.
+
+  The rule "the suite fails if any rule is reintroduced" is met by evidence, not by assertion: a
+  deliberate mutation per rule, observed red, then reverted, recorded under `.ai/tmp/dai-01/`.
+
+files:
+  - path: frontend/src/features/dashboards/__tests__/managedDashboardInteractionContract.test.tsx
+    targets:
+      - type: module
+        name: "shared-surface interaction contract suite"
+  - path: frontend/src/features/dashboards/__tests__/managedDashboardFence.test.tsx
+    targets:
+      - type: module
+        name: "existing fencing coverage (kept, not replaced)"
+  - path: frontend/src/features/dashboards/__tests__/ManagedDashboardView.test.tsx
+    targets:
+      - type: module
+        name: "existing view coverage (kept, not replaced)"
+  - path: frontend/src/features/dashboards/__tests__/managedDashboardApi.test.tsx
+    targets:
+      - type: module
+        name: "transport mock boundary"
+
+changes:
+  - action: add_contract_suite
+    description: >-
+      Add one suite over the shared managed surface that asserts each rule by observable behaviour:
+      request log, plot counter, control-state-before-response order, re-read control set, Apply
+      availability, invalid and unknown value handling, out-of-order response handling,
+      applied-state plot update and export capture content.
+  - action: keep_it_template_agnostic
+    description: >-
+      Build the suite on a minimal package definition and the shared surface, so it exercises the
+      platform contract rather than a shipped dashboard's chart inventory or filter names.
+  - action: mock_the_transport
+    description: >-
+      Mock at the managed query client boundary and assert on the requests the surface issues, so
+      the suite needs no live backend and no network and can run in the focused lane.
+  - action: prove_sensitivity
+    description: >-
+      Reintroduce each rule violation once — a draft-driven chart read, a draft-driven render, a
+      whole-store option invalidation, a pending-request Apply block — record the failing test for
+      each, and revert. A rule whose mutation does not fail a test is a gap in this task, not in the
+      mutation.
+
+acceptance_criteria:
+  - >-
+    The suite fails when any of the four rules is reintroduced: a draft-driven chart read, a
+    draft-driven chart render, a whole-store option invalidation, or a pending-request block on
+    Apply. It asserts order and causality, never a wall-clock budget.
+
+acceptance_evidence:
+  - >-
+    Criterion 1: the mutation record under `.ai/tmp/dai-01/377-mutation-check.md`, one entry per
+    rule with the reintroduced change, the failing test name and output, and the revert; plus the
+    green run of the whole suite on the reverted tree.
+
+tests_to_run:
+  - ".\\Makefile.ps1 fe-test-fast managedDashboardInteractionContract.test.tsx managedDashboardFence.test.tsx ManagedDashboardView.test.tsx managedDashboardApi.test.tsx"
+  - "npm --prefix frontend run build"
+
+out_of_scope:
+  - "The backend option-read contract and the latency benchmark, which belong to 378."
+  - "The production-build wall-clock budgets — 100 ms for the control and 150 ms for a draft-attributable long task — which `369` records and `382` re-measures; this suite asserts order and causality only."
+  - "Implementation of the behaviour under test, which belongs to 369, 373 and 374."
+  - "A browser test layer or Playwright dependency, which the repository forbids; rendered evidence stays manual and advisory."
+  - "Cross-template remediation of gaps the audit finds, which belongs to 375 and 376."
+  - "Documentation of the standard, which belongs to 379 and 381."

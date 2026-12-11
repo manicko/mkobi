@@ -435,6 +435,87 @@ not establish complete source ingestion.
 | `422` | No activated binding; duplicate mapping; unknown chart/control; malformed or oversized normalized request | `VALIDATION_ERROR` |
 | `503` | Owned work/grace expiry, SQL timeout, or backend unavailable | `SERVICE_UNAVAILABLE` |
 
+## Interaction and computation contract
+
+This section is an **approved requirement, pending implementation**. It records the
+maintainer ruling of 2026-12-11, kept as
+[`DIA-1`](../00-overview/decision-register.md#dashboard-interaction-and-rendering),
+[`DIA-2`](../00-overview/decision-register.md#dashboard-interaction-and-rendering),
+[`DIA-3`](../00-overview/decision-register.md#dashboard-interaction-and-rendering) and
+[`DIA-4`](../00-overview/decision-register.md#dashboard-interaction-and-rendering) in
+the decision register. The remediation is milestone
+[`DAI-01`](../roadmap/r-05-dashboard-interaction-architecture.md#dai-01) (tasks
+369–382); the frontend half of the standard is
+[Frontend Architecture → Dashboard interaction standard](../07-frontend/architecture.md#dashboard-interaction-standard-normative).
+Each subsection separates what is shipped today from what is pending, and nothing
+here may be read as shipped before verification task 382 reports it.
+
+### Options-only computation boundary
+
+`chart_ids: []` is the declared options-only mode of this operation. An
+options-only read **MUST NOT** perform chart calculation and **MUST NOT** perform a
+full-relation coverage calculation; it returns index-supported observed bounds
+only, and the exact coverage calculation stays a property of a chart read. A read
+that returns chart results keeps computing coverage exactly as documented above.
+
+- *Shipped today:* an options-only request returns no chart result.
+- *Pending:* it still pays the full coverage read. `_coverage` runs for every
+  request, including options-only, and the gap evidence it builds depends on a
+  distinct observed-date count from `observed_range` (`count(distinct …)`),
+  measured at 2.0 s on the live dataset. `DIA-4` removes that calculation from the
+  options-only path.
+
+### Explicit uncomputed coverage state
+
+`CoverageMetadata` gains an explicit state that separates a value that was
+**computed** from one that was **not computed**. The state's exact wire encoding is
+fixed by task 372, not by this document, and whatever encoding is chosen **MUST**
+satisfy all of the following:
+
+- a consumer can distinguish an uncomputed value from a computed zero without
+  having observed the other variant;
+- an uncomputed value is never serialised as `0`, and never omitted in a form a
+  consumer could read as zero;
+- a computed observed bound remains reportable beside an uncomputed full-relation
+  calculation, so `coverage:observed_only` keeps its current meaning;
+- a chart read keeps the exact calculation and its existing fields.
+
+- *Shipped today:* `coverage` reports the observed-only date range and gap
+  evidence, and has no way to state that a value was not computed.
+- *Pending:* the explicit state, its encoding (task 372) and every consumer's
+  handling of it (task 372).
+
+### Declared option dependencies (`context_slots`)
+
+`OptionControl` gains **`context_slots`**: the request slots that this control's
+option context actually reads. It is the declaration the client consumes instead
+of inferring or reconstructing filtering semantics. Server-side, an option context
+clears the control's own field and retains the other applicable row context, as
+documented above; `context_slots` publishes exactly that set so the client can
+revalidate only the controls whose declared context changed. A control kind or
+dashboard template that does not publish its slots cannot participate in scoped
+revalidation, and a dependency the declaration omits does not exist for the
+client.
+
+A scoped option read revalidates only the controls whose declared context the edit
+changed; an edit that changes no declared slot revalidates no control. The set of
+slot names `context_slots` may carry, and its exact JSON encoding, are fixed by
+task 374; the field name is not open.
+
+- *Shipped today:* no `context_slots` declaration exists on the wire. The server
+  derives each control's context internally (`_option_context`, with
+  `row_conditions` as the row predicate) and the client keys one options read by
+  the whole draft, so any draft edit invalidates every vocabulary.
+- *Pending:* the field, its schema and the client's consumption of it, in task
+  374.
+
+### Options-only latency target
+
+The approved target for an options-only read is **200 ms p95** on the documented
+harness with representative datasets. It is a target, not a measurement:
+verification task 382 evaluates it reproducibly and reports before/after evidence,
+and no current number is claimed here.
+
 ---
 
 ## Operational consequence of a data-invalidating upgrade

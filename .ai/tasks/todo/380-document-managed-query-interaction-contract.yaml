@@ -1,0 +1,137 @@
+id: '380'
+title: "Document the managed query interaction contract"
+roadmap_milestone: DAI-01
+executor: docs-specialist
+validate_gate: pending
+type: documentation
+status: pending
+priority: high
+depends_on:
+  - "372"
+  - "374"
+  - "371"
+  # 371 corrects the statement the key change invalidates; without it the edge would only be transitive
+  # through 374 and a re-plan could dispatch this document before the fact it records exists.
+source_reference: docs/00-overview/decision-register.md
+source_section: >-
+  Rulings `DIA-2` (declared option dependencies) and `DIA-4` (the options-only computation boundary
+  and the explicit uncomputed coverage state), and `accepts_when` items 2, 3 and 6 of milestone
+  `DAI-01`.
+source_findings: ["DIA-2", "DIA-4", "DAI-01/AW-2", "DAI-01/AW-6"]
+
+description: >-
+  The managed query contract already states the approval and, deliberately, leaves the wire encoding
+  to the implementing tasks: the `context_slots` field and its slot names, the uncomputed-coverage
+  state and its encoding, and the latency target with no number claimed. Once 372 and 374 ship, those
+  placeholders are the only thing a client author cannot read, and the statement that a control whose
+  own field is cleared has its own statement is false after the grouping key changed. This task
+  replaces each placeholder with the shipped encoding, corrects the grouping sentence, publishes the
+  measured performance envelope with a pointer to the benchmark, and keeps approved and shipped
+  visibly distinct throughout.
+
+goals:
+  - the coverage states are documented with their shipped encoding and their meaning
+  - the `context_slots` declaration is documented with its slot names, encoding and fail-safe
+  - the scoped options-only read and the computation boundary are stated with an example
+  - the grouping sentence matches the shipped store
+  - the performance envelope carries the measured result and its method
+
+extra_context: |-
+  State at authoring time, so this task completes rather than re-creates:
+  `docs/02-dashboards/dashboards-managed-query-api.md` carries `## Interaction and computation
+  contract` with subsections "Options-only computation boundary", "Explicit uncomputed coverage
+  state", "Declared option dependencies (`context_slots`)" and "Options-only latency target". The
+  coverage subsection fixes the required properties and says "the state's exact wire encoding is fixed
+  by task 372, not by this document"; the declaration subsection says "the set of slot names and its
+  exact JSON encoding are fixed by task 374"; the latency subsection says the 200 ms p95 is a target
+  and that no current number is claimed.
+
+  What this task fills in, from the shipped work: the coverage state name and its serialised form plus
+  which read produces which state; the slot vocabulary and how a control that publishes none is
+  treated by the client (treat every control as affected — slow but correct, never stale authority);
+  a scoped-read example with a subset of `options` and empty `chart_ids`; the measured p95 with its
+  run set, dataset, environment and the residual term if the target is missed.
+
+  Two facts to keep accurate: the full option store executes four statements after the key was aligned
+  with the predicate identity (five before; the vocabulary scan itself is 1.54–1.59 s on 269 892 rows),
+  and the sentence "a control whose own field is cleared has a different context and therefore its own
+  statement" no longer holds for `entity_ids` and `profile-year`.
+
+files:
+  - path: docs/02-dashboards/dashboards-managed-query-api.md
+    targets:
+      - type: section
+        name: "33. Calculate Managed Dashboard Charts and Contextual Options"
+      - type: section
+        name: "Options-only computation boundary"
+      - type: section
+        name: "Explicit uncomputed coverage state"
+      - type: section
+        name: "Declared option dependencies (`context_slots`)"
+      - type: section
+        name: "Options-only latency target"
+  - path: docs/02-dashboards/dashboard-configuration-api.md
+    targets:
+      - type: section
+        name: "filter declaration (only if this document owns it; confirm before editing)"
+
+changes:
+  - action: document_coverage_states
+    description: >-
+      Replace the encoding placeholder with the shipped state and its serialised form, state which
+      read produces which state, and keep the rule that an uncomputed payload is never read as an
+      observed zero and that a chart read keeps the exact calculation.
+  - action: document_the_declaration
+    description: >-
+      Replace the encoding placeholder with the shipped slot vocabulary, the additive field, and the
+      client fail-safe when a control publishes no slots; state that a dependency the declaration
+      omits does not exist for the client.
+  - action: document_the_scoped_read
+    description: >-
+      Show a scoped options-only request and its response shape (a subset of `options` with empty
+      `chart_ids`), and state the computation boundary: no chart calculation, no full-relation
+      coverage calculation, index-supported bounds.
+  - action: correct_the_grouping_sentence
+    description: >-
+      Correct the grouped-statement paragraph so it matches the shipped four-statement store and the
+      predicate identity the groups are formed on, naming the two controls that now share a statement.
+  - action: publish_the_envelope
+    description: >-
+      Publish the performance envelope: the p95 target, the method, the dataset and environment, the
+      measured result, and a pointer to the committed benchmark record — while keeping approved
+      requirement, shipped behaviour and verification status distinct.
+
+acceptance_criteria:
+  - >-
+    The coverage states, the `context_slots` declaration, the scoped options-only read and the
+    computation boundary are each documented with their shipped wire shape, and the grouping sentence
+    matches the shipped four-statement store.
+  - >-
+    The performance envelope names the p95 target and reports the measured result against it with its
+    method and dataset, without presenting a target as an achieved number.
+  - >-
+    Approved requirement, shipped behaviour and verification status are distinguishable throughout, and
+    nothing is presented as verified compliant before 382.
+
+acceptance_evidence:
+  - >-
+    Criterion 1: the quoted contract subsections showing the shipped encodings and the scoped-read
+    example, plus the corrected grouping paragraph quoted beside the sentence it replaces.
+  - >-
+    Criterion 2: the quoted envelope with its pointer to the benchmark record and the measured value it
+    cites.
+  - >-
+    Criterion 3: the label inventory for the contract statements, naming any item that is approved but
+    not shipped and any item that is shipped but not yet verified.
+
+tests_to_run: []
+
+out_of_scope:
+  - "The frontend interaction standard, the agent rule and the verification playbook, which belong to 379."
+  - "The authoring guidance, the specification's decision list and the overlap-grain checklist in `docs/11-guides/create-dashboard.md`, which belong to 381."
+  - "Any code, contract generation or implementation change: the contract itself is shipped by 372 and 374."
+  - "The benchmark harness, its environment and its run set, which belong to 378; this task cites them."
+  - >-
+    Open task 365 (TRR-02) also writes `docs/02-dashboards/dashboards-managed-query-api.md`. Whichever
+    of the two batches dispatches first owns the document for its batch and the other re-reads it before
+    its first commit; this task changes no capacity, census or index claim.

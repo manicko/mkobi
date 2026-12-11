@@ -289,6 +289,16 @@ accepted change re-reads only the scopes whose request actually changed:
 | measure, date interval, audience, category or entity selection (Apply) | market and structure |
 | unchanged draft | none |
 
+**Current behaviour, not the approved rule.** The pending-check gating above is
+what the frontend does today. The approved rule is evidence-based Apply — `DIA-3`
+in the [decision register](../00-overview/decision-register.md#dashboard-interaction-and-rendering),
+stated normatively in
+[Frontend Architecture → Dashboard interaction standard](architecture.md#dashboard-interaction-standard-normative):
+an invalid selection, or a potentially affected one whose validity is not yet
+established, still blocks Apply, while a pending check on an unaffected control
+does not. Remediation is task 374 and verification is task 382; this behaviour is
+not fixed yet.
+
 Chart requests carry no option block. Option pages come from a separate
 options-only read keyed by the **draft** option context, so the panel's search,
 `Load more`, retry and validity do not depend on a chart response. The request
