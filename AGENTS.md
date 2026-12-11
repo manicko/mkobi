@@ -61,6 +61,12 @@ alwaysApply: true
 19. **Dashboard Interaction Standard**
     Every dashboard template that renders charts inherits the platform-wide interaction standard: a draft edit never reaches chart data or chart rendering, chart inputs stay referentially stable, filter dependencies come only from the backend's declared `context_slots`, and Apply follows established per-control evidence rather than a pending request. Never reintroduce a draft-driven chart read or plot render, client-inferred dependencies or a whole-store Apply gate. The owning document is [Dashboard interaction standard](docs/07-frontend/architecture.md#dashboard-interaction-standard-normative); its rulings are `DIA-1`–`DIA-4` in the [decision register](docs/00-overview/decision-register.md#dashboard-interaction-and-rendering).
 
+20. **Objectives Close by Outcome**  
+    An objective is closed by evidence, a rejection, or a bounded deferral — never by a moved file; task completion is not an objective transition (see [the objective lifecycle](docs/00-overview/development-process.md#objective-lifecycle)).
+
+21. **Decision Cycles Are Batches**  
+    A decision cycle is one execution batch, never a set of sibling tasks: a batch's acceptance is integrated and independent, and a member's completion is not it (see [Execution batches](docs/00-overview/development-process.md#execution-batches)).
+
 
 
 

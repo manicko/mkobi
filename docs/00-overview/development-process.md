@@ -23,7 +23,7 @@ This is the only human-facing description of how planning and delivery move in t
 | --- | --- |
 | One home per fact | Every planning fact has exactly one owning artifact. A second copy is a defect, even when it currently agrees. |
 | Work that moves leaves a trace | A status change is always accompanied by the evidence and the file edits that justify it, so the next reader can reconstruct why. The trace is deleted with the work it justified. |
-| Only the present is kept | History is not an asset. Acceptance deletes the artifacts that produced a milestone; what remains is one archive row naming the commit that proves acceptance, plus the decision records the retention rule protects (see Retention and hygiene). |
+| Only the present is kept | History is not an asset. Acceptance deletes the artifacts that produced a milestone; what remains is one archive row naming the commit that proves acceptance, plus the decision records the retention rule protects (see Retention and hygiene). The objective ledger is the one exemption beyond those: what was promised and how it ended is a present-tense obligation — a live commitment while it is active, and the record a later decision cites once it has closed — so an objective record and its evidence are never deleted with the milestone that delivered them. |
 
 ## Artifacts and their single owners
 
@@ -34,9 +34,10 @@ This is the only human-facing description of how planning and delivery move in t
 | Accepted milestone index | `docs/roadmap/archive/` (per-year files, for example [2026.md](../roadmap/archive/2026.md)) | One row per accepted milestone: `id`, title, acceptance date, and the commit or revision that proves acceptance. It is the only record of accepted work that outlives the milestone | Evidence links to plans, research or task files, narrative, live status, reopenings |
 | Machine milestone registry | `.ai/roadmap.yaml` — it stays with the work state under `.ai/`, while the roadmap views under `docs/roadmap/` are generated or mirrored from it; the registry is data, not a domain document | The closed milestone vocabulary, `id`, `track`, `title`, `status`, `owner`, `plan`, `review_by`, `blocked_by`, `accepts_when` | Task membership or task statuses (derived from task files), design prose |
 | Plans | `.ai/plans/`, excluding the decision records under `.ai/plans/decisions/`, which are not plans; the primary register is [decision-register.md](decision-register.md) | Execution order, decisions, constraints, acceptance criteria, gate definitions for one batch or milestone; working space that ends at acceptance; the contract is [Plan authoring](#plan-authoring) | Task statuses, a roadmap table, milestone state |
-| Task queue | `.ai/tasks/todo/`, `.ai/tasks/done/` | One task per file: `status`, `roadmap_milestone`, `depends_on`, acceptance criteria, the evidence the task must produce; a `done/` file stays only until its milestone is accepted | Milestone state, roadmap tables, findings that belong to a validation report |
+| Objective ledger | `.ai/objectives.yaml` — the only objective home; the schema is the typed loader at [`.ai/tools/planning_state.py`](../../.ai/tools/planning_state.py) and the lifecycle contract is [Objective lifecycle](#objective-lifecycle) | The original statement, the owner, the scope, the criteria and their per-criterion evidence, the `product`/`maintenance` classification and its justification, the continuation facts that cannot be derived, the outcome state and the closure disposition | Task membership, which is derived from each task's `objective:` field; a roadmap table; a status board; milestone state; a plan or a report |
+| Task queue | `.ai/tasks/todo/`, `.ai/tasks/done/` | One task per file: `status`, `roadmap_milestone`, `objective`, `depends_on`, acceptance criteria, the evidence the task must produce, and the `closure` block once it ends; a `done/` file stays only until its milestone is accepted | Milestone state, roadmap tables, findings that belong to a validation report |
 | Validation reports | `.ai/tasks/validation/` | The consolidated verdict, findings, gates executed, tasks reopened or created; deleted with the milestone it accepted | Source edits, roadmap edits, rewritten task requirements |
-| Research | `.ai/research/` | Options, measurements and external evidence used to decide; kept only while the milestone that cites it is live | Status, dispositions, the decision itself (that belongs to a plan, ADR or owner ruling) |
+| Research | `.ai/research/` | Options, measurements and external evidence used to decide; kept only while the milestone that cites it is live, because acceptance deletes the report. The durable disposition of a research finding is the objective record or the task record, never the report | Status, dispositions, the decision itself (that belongs to a plan, ADR or owner ruling), the only surviving copy of a finding's disposition |
 | Audit | `.ai/audit/` | Findings and validated findings captured at a stated revision, retained only while a live milestone or open task still needs them | Edits made to reflect later fixes; dispositions live in tasks and reports |
 | Phase refinement runs | `.ai/audit-phases-refinement/{YYYY-MM-DD}-{HHMM}/`, the `RUN` directory defined by [the refinement workflow](../../.agents/skills/audit-phases-refinement/references/workflow.md); an existing run is never reused or extended, so a later run takes a new timestamped directory and adds `-{n}` when that timestamp is taken | Per-run phase analysis (`00-source.md`, `01-conformance.md`), the researcher pass (`02-recommendation.md` and the coverage lenses), and the run's validated set-level report (`coverage/15-set-validation.md`) | Edits to a phase's own `findings.md`, live milestone status, task statuses |
 | Scratch | `.ai/tmp/` | Agent lane reports, briefs, throwaway measurements; never outlives the milestone that produced it | The only copy of a durable fact, anything a `docs/` page links to |
@@ -50,11 +51,11 @@ Three separation rules follow from the table and override convenience:
 
 ### Current state
 
-Verified in this worktree on 2026-12-08; the items below are migration debt, not permissions to keep two homes.
+Verified in this worktree on 2026-12-08, except the `done/` count, which is measured and dated in its own entry; the items below are migration debt, not permissions to keep two homes.
 
 - Legacy milestone tables still live inside older plans under `.ai/plans/`, for example `.ai/plans/codex/theiss-roadmap.md`; retiring them is the remaining migration step, and until it is done those plans are not roadmap authority.
 - `.ai/tasks/validation/` exists; it was created by the first consolidated report, and each report is deleted with the milestone it accepted.
-- 2 task files under `.ai/tasks/done/` still carry a `status` other than `done`: `187-verify-ingestion-fast-paths-adoption_DONE.yaml` and `251-add-read-only-dependency-maintenance-workflow_DONE.yaml`, both `pending`. The residue is deliberate, not pending cleanup. `251` serves `M03`, which is `blocked`, and records a `codex_rework` whose proposal-report criterion is still unmet; `187` records a `handoff:` to a fresh verification session and an unexecuted Linux-suite and managed-import gate. Rewriting either file to `done` would misstate the record. Retention does not extend their life past acceptance: the acceptance pass deletes the `done/` files of the milestone it accepts.
+- The `done/` queue is not uniform, and the number of exceptions is not stable. At revision `dce5d07d` on 2026-12-12, `uv run --no-sync python .ai/tools/roadmap.py check` reports `0 fail, 64 warn`, every warning of class `done-status`: 64 of the 104 records in `.ai/tasks/done/` declare a status other than `done`. The figure is quoted with the command and the revision that measured it because it moves: the bootstrap baseline was 62, and every task closed under the legacy byte-identical move adds one. These records are a defect of the old closure rule rather than residue worth preserving — the rule made the move and the `status` field two statements of one fact, so a reader could not tell which one was true — and [Closure](#closure) replaces it. Task 389 makes closure state-bearing and task 395 classifies every legacy closure from git evidence; until then a file whose terminal state cannot be proven keeps a visible non-terminal marker instead of an invented `done`.
 
 ## Milestone lifecycle
 
@@ -72,6 +73,38 @@ The closed vocabulary is `planned | in-progress | blocked | accepted | supersede
 
 Acceptance is never an agent self-accepting. An implementor that finished the work reports evidence; it does not change `status` to `accepted`.
 
+## Objective lifecycle
+
+`.ai/objectives.yaml` is the only objective state, and the typed loader refuses a record that is off the canonical shape. An objective is admitted before discovery and outlives the milestone that delivers it, so this section fixes the five states, who may write each, and what ending one requires.
+
+| State | What the record must carry | Who may write it |
+| --- | --- | --- |
+| `active` | No `result` and no `disposition`; `statement`, `owner`, `milestone`, `kind`, `scope`, `criteria` and `sources` stand as admitted | The planning procedure, at admission only |
+| `achieved` | A `result` with a `summary` and one `evidence` entry per mandatory criterion, each naming `criterion`, `path`, `revision` and `observed`; a `disposition` with `decided_by`, `decided_at` and `rationale` | An independent validator or the maintainer, at a gate |
+| `deferred` | A `disposition` with `reentry_when` and `review_by` beside `decided_by`, `decided_at` and `rationale` | An independent validator or the maintainer, at a gate |
+| `rejected` | A `disposition` with `decided_by`, `decided_at` and a `rationale` stating what was refused and why | An independent validator or the maintainer, at a gate |
+| `superseded` | A `disposition` with `successor` naming an objective the ledger holds, and a successor chain that forms no cycle | An independent validator or the maintainer, at a gate |
+
+Four invariants hold across the table:
+
+- No terminal state follows from task completion. A finished task, a delivered milestone or a green check never implies `achieved`; the ledger changes only by an authorised write, at a gate.
+- No self-acceptance. The actor that implemented the work reports evidence and does not write `achieved`, exactly as it does not accept its own milestone.
+- A deferral is bounded. A `deferred` objective carries `reentry_when` and `review_by`, so it keeps an owner, a condition that reopens it and a date a reader can hold it to; the loader refuses one without both.
+- A supersession is acyclic. A `superseded` objective carries a `successor` that exists in the ledger, and the chain must not loop; the loader fails both a missing successor and a cycle.
+
+Admission follows four rules:
+
+- The id is a global `OBJ-NNN` sequence, never reused and independent of finding ids, and the `statement` is copied verbatim from the source that asked for it. Neither is paraphrased later.
+- A null `milestone` is admissible only when `milestone_authorisation` records the authorisation; the loader refuses a null milestone without that note and refuses the note on a milestone-bound objective.
+- `kind` is `product` or `maintenance`. `maintenance` requires `maintenance_justification` and `product` must not carry one, so a routine-maintenance objective cannot be admitted as an unexplained catch-all. A routine-maintenance task that serves no objective states that classification and its justification in its own record.
+- Membership is derived. A task's `objective` names one or more `OBJ-NNN` ids; the field accepts a string or a list and normalises to a tuple, so one task may serve two objectives and the ledger stores no task list.
+
+Amendments are attributed and append-only. An entry in `amendments` names its `actor`, `date`, `rationale` and the `field` it touches, and it never rewrites `statement`, `owner`, `milestone`, `kind`, `scope`, `criteria` or `sources`. A criterion that must change is changed by such an entry, so a weakened criterion stays visible as an amendment instead of becoming indistinguishable from the criterion originally admitted.
+
+Continuation is the only stored work state. Ready work is derived from the task graph, so `continuation` holds only what cannot be derived: `kind` (`planned_stage`, `pending_decision`, `blocker` or `acceptance_gate`), `title`, `owner`, the field its kind requires (`trigger`, `decision_request` or `missing_input`) and an optional `due`. The loader refuses a continuation that lacks what its kind requires.
+
+Retention follows from the exemption in [Purpose](#purpose): an objective record, its `result` and its `disposition` survive the milestone that delivered it, a `deferred` objective stays visible for review after its milestone is archived, and the archive's receipts block keeps its retired task ids resolvable (see [Retention and hygiene](#retention-and-hygiene)).
+
 ## Task lifecycle
 
 The template is the schema: [task_template.yaml](../../.ai/tasks/templates/task_template.yaml). Fields that change how work moves:
@@ -79,25 +112,51 @@ The template is the schema: [task_template.yaml](../../.ai/tasks/templates/task_
 | Field | Why it matters |
 | --- | --- |
 | `id` | Stable and never reused; the anchor for findings, reports and archive references |
-| `status` | The only task state; `pending`, `blocked`, `in_progress` and `done` are the values in use |
+| `status` | The only task state. Open: `pending`, `in-progress`, `blocked`. Terminal: `done`, `accepted`, `superseded`, `archived`, `cancelled`. One live file still spells `in_progress` with an underscore, which the loader reports as a spelling warning in favour of the hyphenated form |
 | `roadmap_milestone` | The only join to the registry; without it the task contributes to no milestone |
+| `objective` | The `OBJ-NNN` objective or objectives the task serves, as a string or a list normalised to a tuple; membership is derived from it, so the ledger keeps no task list |
+| `risk` | The declared risk level, which sets the review depth and whether a research gate must precede dispatch |
 | `depends_on` | Execution order; a dependent task is not dispatched before its prerequisites |
 | `source_reference`, `source_section`, `source_findings` | Ties the task to the plan, audit or validation report that asked for it |
 | `files` with `targets` | Module, symbol or path targets, never line numbers |
 | `acceptance_criteria` | Observable behavior plus the evidence required to accept |
 | `tests_to_run` | Commands from `.ai/context/commands.md` |
 | `out_of_scope` | The adjacent findings the task deliberately does not fix |
+| `documentation_impact` | `affected` — one `{path, action}` per document the task changes — or a `no_impact_reason`; a task with neither is incomplete |
+| `closure` | How the task ended and what proves it (see [Closure](#closure)) |
+| `research_verdict` | For research and audit work, the verdict the finding supports: `go`, `go-with-changes` or `no-go` |
+| `residual_items` | For research and audit work, one `{id, disposition, owner?, detail?}` per material finding, so ending the task relocates a finding instead of dropping it |
 
 Rules:
 
 - Status lives in the task file, not in the directory name and not in a plan. The directory records where the task is queued; `roadmap_milestone` records which milestone it serves.
 - One finding maps to one task. Unrelated findings are never bundled, and a task never carries two findings that a maintainer would accept or reject separately.
 - Reopen before create: search `.ai/tasks/todo/` and `.ai/tasks/done/` by path, symbol and title; amend an open task by adding the finding id, evidence and criterion; when a done task covers the gap, create a task that cites the done id and says why the result is insufficient; create a new task only when nothing names the affected path or symbol.
-- A `done/` task carries `status: done`. Moving the file without the field leaves the only state a reader can trust wrong. The existing queue is not uniform: 2 files still declare `pending`, one recording a `handoff:` to another owner and an unexecuted gate, the other an unmet acceptance criterion under a `blocked` milestone, so normalizing them to `done` would misstate the record (see Current state).
+- A `done/` record carries a terminal `status` and a `closure` block. A record moved without its state is a `done-status` warning until the compatibility window closes and a blocking invariant after it (see [Closure](#closure) and [Checks](#checks)).
 - Priority uses its own vocabulary: `critical` maps to `high`, `major` to `high` when it touches a contract or behavior and to `medium` otherwise, `minor` to `normal`. An advisory never becomes a task without an owner decision.
 - A commit that completes a task names the task id and its milestone in the subject or the body. When the change encodes a decision, the commit body states it or the rejected alternative — scoped to local rationale, because a decision that constrains future work goes to [the register](decision-register.md) before acceptance, not into the commit alone (see [Decision records](#decision-records)).
 - That naming is the trace. The task file is deleted at acceptance, so the commit is the only surviving pointer from the code back to the work that produced it; a commit that names nothing leaves the trace recoverable only by archaeology, and a commit whose message names only files and a verb is a defect a validator may reject.
-- The template lacks `executor`, `verification_owner` and `validate_gate`, although current `todo/` files carry them. Either the template gains them or the queue drops them; open decision.
+- The template declares the keys the live queue already carries in its "fields in use beyond this template" block: `executor`, `verification_owner`, `validate_gate`, `ownership`, `amendments`, `research_gate`, `deliverables`, `unblocked`, and `blocked_by` as a string or a list. Accepting them by name is not admitting them to the schema; which of them become typed fields stays an open decision.
+
+### Closure
+
+A task that leaves the open queue records how it ended in a `closure` block. The move and the block do different jobs: **the move records implementation; the closure block records the terminal state and its evidence.** `todo/` and `done/` are queue locations rather than competing sources of truth, and a record whose status and location disagree is a defect the check reports as `done-status` now and refuses once the migration has run.
+
+| Field | Meaning |
+| --- | --- |
+| `state` | The terminal state: `done`, `accepted`, `superseded`, `archived` or `cancelled` |
+| `closed_by` | The actor that closed the record, named by role |
+| `closed_at` | The date of the closure, ISO `YYYY-MM-DD` |
+| `revision` | The commit or revision the evidence was observed at |
+| `evidence` | One entry per proof: the command, report, path or commit that demonstrates the terminal state |
+
+Research and audit tasks add two fields, because their outcome is a decision rather than a diff: `research_verdict` is `go`, `go-with-changes` or `no-go`, and `residual_items` lists one `{id, disposition, owner?, detail?}` per material finding, with `disposition` naming what happens to the finding rather than restating it.
+
+Who writes it: the actor that owns the transition. An implementor closes `done` with the evidence that proves the work; an independent validator or the maintainer closes `accepted`; a maintainer or validator closes `cancelled` with the reason. No task writes `accepted` for itself, and a closure never follows from the file having moved.
+
+Closure is an authorised lifecycle-only mutation. Only `status`, `closure`, `research_verdict`, `residual_items` and an appended `amendments` entry may change, and the writer verifies that the rest of the record is byte-identical: a criterion, a target, an acceptance-evidence line or an out-of-scope note cannot be edited in the same write that closes the task. An amendment is appended with its actor, date, rationale and the field it touches, never substituted for the text it changes.
+
+`cancelled` is a terminal state like any other. It needs an authority, a reason and a date, and the source verdict when the closure answers a report. Deletion is never a cancellation mechanism: a removed task leaves no state, no reason and no id for a dependent to resolve, so an abandoned task is cancelled in place. A cancelled prerequisite never satisfies a dependent, and the archive receipts record the outcome so the id is retired with it.
 
 ## Plan authoring
 
@@ -158,7 +217,8 @@ Development history is not an asset. What matters is current and future work, to
 | --- | --- |
 | Retention window | A milestone artifact lives exactly while its milestone is `planned`, `in-progress` or `blocked`. Reaching `accepted` ends it, and nothing extends it. |
 | Deleted at acceptance | The plan or plans that produced the milestone; every research record they or the milestone cite; the milestone's `done/` task files; its validation reports and lane reports; audit findings that exist only to justify it; its scratch under `.ai/tmp`. The pass is performed now, not scheduled for later. |
-| What survives | One row per accepted milestone in `docs/roadmap/archive/<year>.md`, holding the `id`, the title, the acceptance date and the commit or revision that proves acceptance — nothing else. Product documentation, the code and the decision records below survive too, because they describe the system that exists rather than the work that produced it. |
+| What survives | One row per accepted milestone in `docs/roadmap/archive/<year>.md`, holding the `id`, the title, the acceptance date and the commit or revision that proves acceptance — nothing else, apart from the objective records and the receipts the next row protects. Product documentation, the code and the decision records below survive too, because they describe the system that exists rather than the work that produced it. |
+| Objective exemption | An objective record in `.ai/objectives.yaml` — statement, owner, scope, criteria, per-criterion evidence, `result` and `disposition` — survives the milestone that delivered it, together with the archive's receipts block, which keeps its retired task ids resolvable. The exemption covers the record and the receipts and nothing else: not a plan, not a research report, not a `done/` task file. A `deferred` objective stays visible with its owner, re-entry condition and review date after its milestone is archived. |
 | Why deletion is safe | Git history is the only archive. A deleted artifact stays recoverable from the acceptance commit recorded in the archive row, so deletion is not loss of evidence; it moves the evidence into the one place built to keep it. |
 | Who deletes, and when | The Tech Lead or the validator who accepted the milestone, at the acceptance gate, as the last step of the same review. A newly accepted milestone with leftover artifacts is a defect, not a follow-up. |
 | Never deleted | Open and planned work and the task queue that serves it; decision records — the ruling register at [decision-register.md](decision-register.md) and the ADRs under [`90-adr/`](../90-adr/) that carry a full argument; product documentation; and the toolchain. |
@@ -177,6 +237,8 @@ The class is kept, not the individual ruling: an ADR under `docs/90-adr/` or a r
 
 Three rules keep the register usable as evidence. A decision that constrains code or operations gets one row at the moment it is taken, together with the alternative it rejected, because the rejected alternative is lost as soon as the session that weighed it ends. A validation rechecks every row the reviewed work touches and flags any row the code now contradicts, naming its id in the finding instead of rewriting the row. A ruling is changed only by adding a superseding row that names the ruling it replaces, so the register never loses a decision and never hides one that was overtaken.
 
+A ruling is cited by its own text, never by a research report that acceptance deletes: a register row or an ADR stands alone, and a decision whose only surviving argument is a deleted report has no argument left.
+
 The boundary that keeps this from becoming a loophole: a decision record holds one ruling with the alternative it rejected and the consequences. It is not a place to file a plan or a status table, and a "decision" that merely restates an implementation step belongs in the commit that implements it, not in the register.
 
 Two homes divide the class by reach, not by importance:
@@ -188,14 +250,30 @@ Two homes divide the class by reach, not by importance:
 
 ## Checks
 
-`.\Makefile.ps1 roadmap-check` is the single check over the registry, the task queue, the human roadmap and the Markdown under `.agents/skills/**`, and `.\Makefile.ps1 roadmap-render` regenerates the `Now` block in [ROADMAP.md](../ROADMAP.md). Both targets are thin wrappers over `.ai/tools/roadmap.py`, which implements the `check` and `render` commands. The `ci-config` job of [`.github/workflows/ci.yml`](../../.github/workflows/ci.yml) runs the check in its `Roadmap contract` step, `pwsh -NoProfile -File ./Makefile.ps1 roadmap-check`; measured in this worktree on 2026-12-08 it took about 2.4 seconds, starts no service, and is part of a normal run rather than a manual acceptance-time step. It prints one `[FAIL] <check>: <detail>` or `[WARN] <check>: <detail>` line per finding, then `verdict: <n> fail, <m> warn (exit <code>)`. Exit `0` means no FAIL (warnings are printed and tolerated), `1` means at least one FAIL, `2` a usage or environment error. The module also scans `.ai/tasks/plan/` when it reads open tasks, although the queue is `.ai/tasks/todo/` and `.ai/tasks/done/` only and `plan/` currently holds no task file. Its contract:
+`.\Makefile.ps1 roadmap-check` is the single check over the registry, the task queue, the human roadmap and the Markdown under `.agents/skills/**`, and `.\Makefile.ps1 roadmap-render` regenerates the `Now` block in [ROADMAP.md](../ROADMAP.md). Both targets are thin wrappers over `.ai/tools/roadmap.py`, which implements the `check` and `render` commands. The `ci-config` job of [`.github/workflows/ci.yml`](../../.github/workflows/ci.yml) runs the check in its `Roadmap contract` step, `pwsh -NoProfile -File ./Makefile.ps1 roadmap-check`; measured in this worktree on 2026-12-08 it took about 2.4 seconds, starts no service, and is part of a normal run rather than a manual acceptance-time step. It prints one `[FAIL] <check>: <detail>` or `[WARN] <check>: <detail>` line per finding, then `verdict: <n> fail, <m> warn (exit <code>)`. Exit `0` means no FAIL (warnings are printed and tolerated), `1` means at least one FAIL, `2` a usage or environment error. An open task is read from `.ai/tasks/todo/` and a finished one from `.ai/tasks/done/`; `.ai/tasks/templates/` and `.ai/tasks/validation/` hold the schema and the consolidated reports and are skipped. Any other directory introduced under `.ai/tasks/` is scanned rather than ignored, so a duplicate prefix inside it fails instead of disappearing; no such directory exists today. Its contract:
 
 | Outcome | Conditions |
 | --- | --- |
-| Fail (blocking) | Missing, unparsable or structurally unusable `.ai/roadmap.yaml` (not a mapping, no `milestones` list, an entry that is not a mapping or lacks `id`, a non-mapping `tracks`); a milestone `id` that repeats; a `status` outside the closed vocabulary; a `blocked` milestone without `blocked_by`; an `accepted` or `archived` milestone that appears in the `Now` block; a milestone with no `track`, a `track` absent from the registry's `tracks` mapping, or a mapped track document that does not exist; an open task whose `roadmap_milestone` names no registry row; two task files sharing one numeric prefix across `todo/`, `plan/` and `done/`; a `Now` block that differs from what `render` produces, or missing `Now` markers; a relative link in `docs/ROADMAP.md` or `docs/roadmap/**/*.md` that resolves to no file or anchor; a roadmap document linked from neither `docs/ROADMAP.md` nor another roadmap document; a relative link or heading anchor in a Markdown file under `.agents/skills/**` that resolves to no file or heading |
-| Warn (non-blocking) | `review_by` elapsed or not an ISO date; a `done/` task whose `status` is not `done`; a `.ai/tmp` entry older than 14 days that no tracked file references |
+| Fail (blocking) | Missing, unparsable or structurally unusable `.ai/roadmap.yaml` (not a mapping, no `milestones` list, an entry that is not a mapping or lacks `id`, a non-mapping `tracks`); a milestone `id` that repeats; a `status` outside the closed vocabulary; a `blocked` milestone without `blocked_by`; an `accepted` or `archived` milestone that appears in the `Now` block; a milestone with no `track`, a `track` absent from the registry's `tracks` mapping, or a mapped track document that does not exist; an open task whose `roadmap_milestone` names no registry row; two task files sharing one numeric prefix under `.ai/tasks/` (`templates/` and `validation/` excluded); a `Now` block that differs from what `render` produces, or missing `Now` markers; a relative link in `docs/ROADMAP.md` or `docs/roadmap/**/*.md` that resolves to no file or anchor; a roadmap document linked from neither `docs/ROADMAP.md` nor another roadmap document; a relative link or heading anchor in a Markdown file under `.agents/skills/**` that resolves to no file or heading |
+| Warn (non-blocking) | `review_by` elapsed or not an ISO date; a `done/` task whose `status` is not `done` — the implemented rule, which the closure contract narrows to a non-terminal status once the closure block reaches the check; a `.ai/tmp` entry older than 14 days that no tracked file references |
 
 The table states only what the module implements. A required `title` or `accepts_when`, a `superseded_by` key for a `superseded` milestone, the existence of a `plan` path, an `in-progress` milestone with no open task, and a track-file status row are dropped rather than marked as planned: the check does not verify them, and this section promises nothing it cannot keep. Open decision: where the check's reference page lives (proposed under `docs/99-reference/`); this section links to that page once it exists.
+
+### Classes assigned to this lane
+
+The classes below belong to the same lane and are not yet invoked by `check`. The typed record loader at [`.ai/tools/planning_state.py`](../../.ai/tools/planning_state.py) decides the first two; the documentation classes are not written. Until each is wired, a green `check` says nothing about it, so they are named here with the verdict they will carry rather than added to the table above as if they ran.
+
+| Class | What it decides | Verdict |
+| --- | --- | --- |
+| Record schema | A duplicate mapping key, a multi-document record, an unknown `version`, a duplicate id, an id the archive has retired, an objective off its canonical shape, a malformed receipts block | `FAIL` |
+| Record schema, legacy tolerance | An unknown field, a required field that is absent, a record its own model refuses, a status outside the vocabulary | `WARN` for the life of the compatibility window |
+| Docs-wide links and anchors | Every relative link and heading anchor under `docs/` and `.agents/skills/`, resolved under the GitHub slug rule | `FAIL` |
+| Frontmatter and id integrity | Presence of `id`, `domain`, `tags` and `related`, uniqueness of a document id, resolvability of every `related` entry | `FAIL` |
+| Generated-region freshness | A generated block that differs from what its renderer produces | `FAIL` |
+| Mermaid structure | The subset the renderer emits, judged structurally: a pass means "structurally valid, render unverified" and is never reported as a render | `FAIL` |
+| Documentation inventory and review cadence | A missing inventory entry, a missing review record, an elapsed review due date | `WARN` in `check`; a hard failure in the read-only `roadmap.py docs-audit --due` command and blocking at acceptance |
+
+One compatibility rule governs the first two rows while the window is open: a legacy record reports `WARN` and a record the new schema owns reports `FAIL`. A class is promoted to `FAIL` in the same commit that removes its findings and never later, so the published verdict never hides a defect and never reddens the build for one the milestone has already scheduled.
 
 ## What a skill must not do
 

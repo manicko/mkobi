@@ -9,6 +9,11 @@ status: pending
 # instead of leaving this field silently empty.
 roadmap_milestone:
 
+# The objective or objectives this task serves, as OBJ-NNN ids. One task may serve
+# two justified objectives: the field is a string or a list and normalises to a
+# tuple. Membership is derived from it; the objective ledger stores no task list.
+objective:
+
 # ── Risk assessment (for potentially disruptive tasks) ──
 # If the task is capable of breaking existing behavior, set status to blocked
 # and create a prerequisite research task (see `.agents/skills/plan-tasks/SKILL.md`,
@@ -21,6 +26,10 @@ roadmap_milestone:
 # The research task produces go/no-go/go-with-changes recommendation.
 
 priority: high
+
+# The declared risk level. It sets the review depth and whether a research gate
+# must precede dispatch; the queue uses `low`, `medium` and `high`.
+risk:
 
 depends_on:
   - task_003
@@ -104,6 +113,53 @@ tests_to_run: []
 # absorb them.
 out_of_scope:
 
+# ── Documentation impact (declare one of the two) ──
+# One entry per document the task changes, with the action it takes. A task with
+# neither `affected` nor `no_impact_reason` is incomplete.
+documentation_impact:
+  affected:
+    - path: docs/00-overview/development-process.md
+      action: update
+# documentation_impact:
+#   no_impact_reason: <why no document changes>
+
+# ── Closure (written when the task leaves the queue, not at authoring) ──
+# The terminal state and the evidence that proves it. `state` is one of done,
+# accepted, superseded, archived, cancelled; `closed_by` names the actor,
+# `closed_at` is the ISO date, `revision` is the commit the evidence was observed
+# at, and `evidence` lists the proof. Only these fields may change at closure.
+closure:
+#   state: done
+#   closed_by: implementor
+#   closed_at: 2026-12-12
+#   revision: <commit>
+#   evidence:
+#     - <command, report or commit that proves the state>
+
+# For research and audit tasks: go | go-with-changes | no-go.
+research_verdict:
+
+# For research and audit tasks: one entry per material finding, so no finding is
+# dropped when the report that carried it is deleted. `owner` and `detail` are
+# optional.
+residual_items: []
+
+# ── Fields in use beyond this template ──
+# The live queue carries these keys too. The loader accepts them by name and keeps
+# a value it does not type, so they are neither required nor removed here; which of
+# them become typed fields is an open decision.
+#   executor: the agent or lane that executes the task
+#   verification_owner: the lane that verifies the result independently
+#   validate_gate: the gate the task must pass before closure
+#   ownership: the module or team that owns the change
+#   amendments: appended, attributed changes to the task
+#   research_gate: the research that must precede dispatch
+#   deliverables: what the task produces
+#   unblocked: what removes the current block
+# Also accepted and already shown above: `goals`, `source_findings`, and `blocked_by`
+# as a string or a list of strings normalised to a tuple. The verification shape
+# (`verification_steps`, `pass_criteria`, `failure_action`) is in the second document.
+
 # For simple tasks (single function, trivial/small effort, low risk):
 # verification is INLINE — implementor runs tests_to_run and checks
 # acceptance_criteria before marking the task complete.
@@ -114,6 +170,9 @@ out_of_scope:
 # Use the verification task template below.
 
 ---
+# This file is a two-document fixture, not a record: the loader reads both documents
+# with `load_documents` and validates neither. The first document is the task shape;
+# the second is the verification-task shape used for multi-stage work.
 # Verification task template (only for multi-stage work)
 
 id: verify_task_template
