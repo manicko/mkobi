@@ -167,12 +167,30 @@ export function resetBlockedReason(
 // The outcome transcript
 // ---------------------------------------------------------------------------
 
-/** How one data action ended, as the user last saw it. */
+/**
+ * How one data action ended, as the user last saw it.
+ *
+ * `published` carries the post-publication fence result as `refreshed`: a
+ * settled re-read and an unsettled one are different facts, and the line must
+ * never claim a dashboard it could not prove was re-read. The field mirrors
+ * `reset_accepted`'s `readOnlyRetry`.
+ */
 export type DataActionOutcome =
-  | { kind: 'published'; revision: number | null }
+  | { kind: 'published'; revision: number | null; refreshed: boolean }
   | { kind: 'reset_accepted'; readOnlyRetry: boolean }
   | { kind: 'reset_refused'; message: string }
   | { kind: 'reset_unknown'; message: string }
+
+/**
+ * A stored outcome.
+ *
+ * A `published` record written before `refreshed` existed omits it; every other
+ * kind has kept its shape. `parseRecord` normalises the legacy record so no
+ * `undefined` reaches {@link dataActionView}.
+ */
+type StoredOutcome =
+  | { kind: 'published'; revision: number | null; refreshed?: boolean }
+  | Exclude<DataActionOutcome, { kind: 'published' }>
 
 /**
  * The visible transcript of the last data action.
@@ -190,12 +208,14 @@ function transcriptKey(actorId: string, dashboardId: string): string {
   return `mkobi:managed-data-action:v1:${encodeURIComponent(actorId)}:${encodeURIComponent(dashboardId)}`
 }
 
-function isOutcome(value: unknown): value is DataActionOutcome {
+function isOutcome(value: unknown): value is StoredOutcome {
   if (typeof value !== 'object' || value === null) return false
   const candidate = value as Record<string, unknown>
   switch (candidate.kind) {
     case 'published':
-      return candidate.revision === null || typeof candidate.revision === 'number'
+      // The absent `refreshed` is the legacy record; `parseRecord` supplies it.
+      return (candidate.revision === null || typeof candidate.revision === 'number') &&
+        (candidate.refreshed === undefined || typeof candidate.refreshed === 'boolean')
     case 'reset_accepted':
       return typeof candidate.readOnlyRetry === 'boolean'
     case 'reset_refused':
@@ -206,6 +226,13 @@ function isOutcome(value: unknown): value is DataActionOutcome {
   }
 }
 
+/** Complete a stored outcome with the field its record predates. */
+function normalizeOutcome(outcome: StoredOutcome): DataActionOutcome {
+  if (outcome.kind !== 'published') return outcome
+  // A record written before the field existed cannot vouch for a settled read.
+  return { kind: 'published', revision: outcome.revision, refreshed: outcome.refreshed === true }
+}
+
 function parseRecord(raw: string | null): DataActionRecord | null {
   if (raw === null) return null
   try {
@@ -213,7 +240,7 @@ function parseRecord(raw: string | null): DataActionRecord | null {
     if (typeof parsed !== 'object' || parsed === null) return null
     const { outcome, at } = parsed as { outcome?: unknown; at?: unknown }
     if (typeof at !== 'number' || !isOutcome(outcome)) return null
-    return { outcome, at }
+    return { outcome: normalizeOutcome(outcome), at }
   } catch {
     return null
   }
@@ -241,6 +268,23 @@ export function writeDataActionRecord(
   }
 }
 
+/**
+ * Remove the last outcome for this actor and dashboard. Failures are silent.
+ *
+ * Symmetric with {@link writeDataActionRecord}: dismissing the line deletes the
+ * same transcript key rather than writing an acknowledged marker, so a
+ * dismissal can never break the dashboard either.
+ */
+export function clearDataActionRecord(
+  storage: ManagedSavedControlStorage, actorId: string, dashboardId: string,
+): void {
+  try {
+    storage.removeItem(transcriptKey(actorId, dashboardId))
+  } catch {
+    // Losing a dismissal must never break the dashboard.
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Messages and presentation
 // ---------------------------------------------------------------------------
@@ -250,6 +294,10 @@ export const RESET_ACCEPTED_MESSAGE =
 
 export const RESET_ACCEPTED_READ_ONLY_MESSAGE =
   'The imported data was reset. The dashboard could not be re-read yet; refresh the page to load it.'
+
+/** Appended to a publication whose post-publication re-read did not settle. */
+export const UPLOAD_PUBLISHED_UNSETTLED_READ_MESSAGE =
+  'The dashboard could not be re-read yet; refresh the page to load it.'
 
 export const RESET_REFUSED_MESSAGE = 'The reset was not accepted.'
 
@@ -261,29 +309,41 @@ export const UPLOAD_PUBLISHED_MESSAGE = 'The upload published new data.'
 
 export const RECONCILE_FAILED_MESSAGE = 'The dashboard could not be re-read. Try again later.'
 
+/**
+ * The one follow-up an outcome offers.
+ *
+ * Every outcome offers exactly one control: a refused reset can be retried, an
+ * unknown outcome can be reconciled read-only, and both success outcomes can be
+ * dismissed. There is no outcome without a follow-up, so there is no `null`
+ * branch left to render.
+ */
+export type DataActionControl = 'retry' | 'reconcile' | 'dismiss'
+
 /** One human line plus the exactly allowed follow-up for an outcome. */
 export interface DataActionView {
   severity: 'success' | 'warning' | 'error' | 'info'
   message: string
-  action: 'retry' | 'reconcile' | null
+  action: DataActionControl
 }
 
 export function dataActionView(record: DataActionRecord): DataActionView {
   const outcome = record.outcome
   switch (outcome.kind) {
-    case 'published':
+    case 'published': {
+      const revision = outcome.revision === null ? '' : ` Publication revision ${outcome.revision}.`
+      // An unsettled re-read is stated, never silently presented as a settled one.
+      const unsettled = outcome.refreshed ? '' : ` ${UPLOAD_PUBLISHED_UNSETTLED_READ_MESSAGE}`
       return {
         severity: 'success',
-        message: outcome.revision === null
-          ? UPLOAD_PUBLISHED_MESSAGE
-          : `${UPLOAD_PUBLISHED_MESSAGE} Publication revision ${outcome.revision}.`,
-        action: null,
+        message: `${UPLOAD_PUBLISHED_MESSAGE}${revision}${unsettled}`,
+        action: 'dismiss',
       }
+    }
     case 'reset_accepted':
       return {
         severity: 'success',
         message: outcome.readOnlyRetry ? RESET_ACCEPTED_READ_ONLY_MESSAGE : RESET_ACCEPTED_MESSAGE,
-        action: null,
+        action: 'dismiss',
       }
     case 'reset_refused':
       return { severity: 'error', message: `${RESET_REFUSED_MESSAGE} ${outcome.message}`, action: 'retry' }

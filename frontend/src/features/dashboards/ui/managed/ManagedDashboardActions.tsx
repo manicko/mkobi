@@ -22,6 +22,13 @@
  * closes and across a reload, and never leak to another actor. A result that
  * settles after the user left, navigated away or the session changed is
  * suppressed: it touches neither the fence nor the transcript.
+ *
+ * A success line ends only by explicit dismissal: one labelled `Dismiss` deletes
+ * the stored record and returns focus to the upload control. No timer removes
+ * anything. A newly recorded publication is announced exactly once from one
+ * always-mounted `role="status"` region, deferred until the upload dialog has
+ * completed its exit, because that is the first moment the message is not inside
+ * an `aria-hidden` subtree. A record restored at mount is visible and silent.
  */
 
 import { useCallback, useEffect, useId, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
@@ -42,6 +49,7 @@ import {
   DATA_ACTION_REASONS,
   RECONCILE_FAILED_MESSAGE,
   canMutateDashboardData,
+  clearDataActionRecord,
   dataActionView,
   isKnownDataStatus,
   newConfirmationToken,
@@ -134,6 +142,24 @@ export function ManagedDashboardActions({
     readDataActionRecord(storage, actorId, dashboardId))
   const [reconciling, setReconciling] = useState(false)
   const [reconcileError, setReconcileError] = useState<string | null>(null)
+  // The one announcement text. It is written into the always-mounted region in a
+  // later commit than the one that mounted the region empty (ARIA22 step 1).
+  const [announcement, setAnnouncement] = useState('')
+  // The record currently on screen, read by the fence completion and the
+  // announcement flush so a stale render cannot resurrect a removed record.
+  const recordRef = useRef<DataActionRecord | null>(record)
+  // The published revision whose announcement waits for the dialog's exit.
+  const pendingAnnouncement = useRef<number | null>(null)
+  // The control focus returns to when a success line is dismissed.
+  const uploadControl = useRef<HTMLButtonElement | null>(null)
+  // The dialog state the publication path reads without re-creating its callback.
+  const dialogOpen = useRef(uploadOpen)
+  // eslint-disable-next-line react-hooks/refs -- the publication path must see the dialog state of the current render
+  dialogOpen.current = uploadOpen
+  // True from the moment the dialog starts closing until its exit transition
+  // finishes: the app root stays `aria-hidden` for the whole exit, so a
+  // publication observed in that window must still wait for the exit signal.
+  const exitPending = useRef(false)
   // The id of the one line that explains a refused control. Declared before the
   // permission gate so the hook order never depends on the permission.
   const reasonId = useId()
@@ -162,11 +188,53 @@ export function ManagedDashboardActions({
       isAuthenticatedSessionCurrent(dispatchedUnder.sessionRevision)
   }, [])
 
+  /** Set the visible record, keeping the ref the late completions read in step. */
+  const adoptRecord = useCallback((next: DataActionRecord | null) => {
+    recordRef.current = next
+    setRecord(next)
+  }, [])
+
   const remember = useCallback((outcome: DataActionOutcome) => {
     const next: DataActionRecord = { outcome, at: Date.now() }
-    setRecord(next)
+    adoptRecord(next)
     writeDataActionRecord(storage, actorId, dashboardId, next)
-  }, [storage, actorId, dashboardId])
+  }, [adoptRecord, storage, actorId, dashboardId])
+
+  /**
+   * Emit the queued publication once, from the record still on screen.
+   *
+   * A record the user dismissed, or one a later outcome replaced, is not
+   * announced: the queued revision must still be the one rendered. Amending the
+   * same revision to settled queues nothing, so this can never speak twice.
+   */
+  const flushAnnouncement = useCallback(() => {
+    const queued = pendingAnnouncement.current
+    if (queued === null) return
+    pendingAnnouncement.current = null
+    const held = recordRef.current
+    if (held === null || held.outcome.kind !== 'published' || held.outcome.revision !== queued) return
+    setAnnouncement(dataActionView(held).message)
+  }, [])
+
+  /** The dialog has finished its exit: the announcement may now be heard. */
+  const completeUploadExit = useCallback(() => {
+    exitPending.current = false
+    flushAnnouncement()
+  }, [flushAnnouncement])
+
+  /**
+   * Remove a success line, its stored record and its pending announcement, then
+   * return focus to the upload control so no focus is lost.
+   *
+   * `publishedRevision` is deliberately untouched: it is the only barrier
+   * against re-recording and re-announcing the same published revision.
+   */
+  const dismissLine = () => {
+    clearDataActionRecord(storage, actorId, dashboardId)
+    adoptRecord(null)
+    pendingAnnouncement.current = null
+    uploadControl.current?.focus()
+  }
 
   // The lane is an external store: observe it exactly like the dialog and the
   // progress region do, never with a second copy of its state.
@@ -180,15 +248,40 @@ export function ManagedDashboardActions({
    * The fence refreshes each scoped query once; a repeated render, a reopened
    * dialog or the same revision observed again must not refresh the dashboard a
    * second time. Only a NEW published revision is a new write.
+   *
+   * The record is written at the write, marked unsettled, so a reload cannot
+   * lose a confirmed publication. The fence result amends that same record in
+   * place: no new revision, no second announcement, and never a resurrection of
+   * a record the user already dismissed or a later outcome replaced.
    */
   const publishedRevision = useRef<number | null>(null)
   const fencePublication = useCallback((revision: number | null) => {
     if (revision === null || publishedRevision.current === revision) return
     publishedRevision.current = revision
-    // Recorded at the write, before the refresh settles, so a reload cannot lose it.
-    remember({ kind: 'published', revision })
-    void fence.refreshAfterBatch({}).catch(() => undefined)
-  }, [fence, remember])
+    const dispatchedUnder: ClearRequest = { token: '', dashboardId, actorId, sessionRevision }
+    remember({ kind: 'published', revision, refreshed: false })
+    pendingAnnouncement.current = revision
+    void fence.refreshAfterBatch({})
+      .then((result) => {
+        if (result.refreshed !== true || !stillCurrent(dispatchedUnder)) return
+        const held = recordRef.current
+        if (held === null || held.outcome.kind !== 'published' || held.outcome.revision !== revision) return
+        if (held.outcome.refreshed) return
+        const settled: DataActionRecord = { outcome: { ...held.outcome, refreshed: true }, at: held.at }
+        adoptRecord(settled)
+        writeDataActionRecord(storage, actorId, dashboardId, settled)
+      })
+      .catch(() => undefined)
+      .finally(() => {
+        // An open dialog still gates the announcement on its exit. With the
+        // dialog already closed, the outcome is announced as soon as the fence
+        // has answered, so the line never says "could not be re-read yet" after
+        // the re-read settled.
+        if (!dialogOpen.current && !exitPending.current) flushAnnouncement()
+      })
+  }, [
+    fence, stillCurrent, flushAnnouncement, remember, adoptRecord, storage, actorId, dashboardId, sessionRevision,
+  ])
 
   const observed = snapshot.view
   const committedRevision = observed !== null && observed.ok && observed.completed && observed.result !== null
@@ -225,6 +318,7 @@ export function ManagedDashboardActions({
   }
 
   const openUpload = () => {
+    exitPending.current = false
     setUploadOpen(true)
     // The dialog validates against the producer's effective policy, so opening
     // it asks the host to (re)read it. A cached policy answers without a
@@ -233,6 +327,9 @@ export function ManagedDashboardActions({
   }
 
   const closeUpload = () => {
+    // The app root stays `aria-hidden` until the exit transition finishes; an
+    // announcement observed now waits for the exit-complete signal.
+    exitPending.current = true
     setUploadOpen(false)
   }
 
@@ -345,6 +442,7 @@ export function ManagedDashboardActions({
   return (
     <>
       <Button
+        ref={uploadControl}
         variant="outlined"
         onClick={openUpload}
         disabled={uploadDisabled}
@@ -376,6 +474,7 @@ export function ManagedDashboardActions({
         open={uploadOpen}
         controller={controller}
         onClose={closeUpload}
+        onExitComplete={completeUploadExit}
         readWriteIntent={readWriteIntent}
         startAvailability={() => startBlockedReason(controller.getSnapshot(), status)}
         dataKnown={isKnownDataStatus(status)}
@@ -394,11 +493,19 @@ export function ManagedDashboardActions({
       {view !== null && (
         <Alert
           component="section"
-          role="status"
+          // MUI's Alert defaults to `role="alert"`, which is itself a live
+          // region; the visible transcript must announce nothing. The labelled
+          // section keeps its name and semantics without becoming a second
+          // announcement source.
+          role="region"
           aria-label="Last data action"
           data-testid="managed-data-action-transcript"
           severity={view.severity}
-          action={view.action === null ? undefined : (
+          action={view.action === 'dismiss' ? (
+            <Button color="inherit" size="small" onClick={dismissLine}>
+              Dismiss
+            </Button>
+          ) : (
             <Button
               color="inherit"
               size="small"
@@ -413,6 +520,17 @@ export function ManagedDashboardActions({
         </Alert>
       )}
       {reconcileError !== null && <Alert severity="error">{reconcileError}</Alert>}
+      {/* The single announcement source. Mounted empty with the surface and
+          filled in a later commit, so the text is a change on an existing node
+          rather than content inserted with its live region. */}
+      <Typography
+        component="span"
+        role="status"
+        aria-atomic="true"
+        sx={{ position: 'absolute', width: 1, height: 1, overflow: 'hidden', clip: 'rect(0 0 0 0)' }}
+      >
+        {announcement}
+      </Typography>
     </>
   )
 }

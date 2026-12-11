@@ -356,6 +356,42 @@ acceptance_criteria:
     restored-record silence, the R6 exception, and that sign-out retains the
     transcript.
 
+# ── Addendum 2026-12-11 · tech-lead · premise correction, revised ──
+# This block supersedes the earlier F1 addendum text on this card and is attributed to the
+# signed Validator report `.ai/tmp/validate-plan-97.md` (R1 / findings F1, R-1, R-2, R-3,
+# M-1, M-2). That earlier text, and batch audit advisory F1, claimed that criterion 4's
+# evidence selector `[data-testid="managed-dashboard-actions"]` did not exist, and on that
+# false premise authorised a production `data-testid` on the action row. The premise is
+# refuted and the authorisation is withdrawn.
+#
+# The record, corrected:
+#   · The selector was already correct for the focused suite. Its render host wraps the
+#     component in `<div data-testid="managed-dashboard-actions">` (four such hosts in
+#     `managedDashboardActions.test.tsx`), the `surface()` helper queries through that
+#     scope, and existing assertions already use it. Criterion 4's evidence is producible
+#     today with no attribute added anywhere, and the suite is green at HEAD.
+#   · A view-level scope already ships. The V2 action row carries
+#     `data-testid="managed-actions-panel"` (`ManagedDashboardView.tsx`), it contains the
+#     transcript, and the existing view test proves the containment by querying the
+#     transcript within that row. It is therefore the scope for view-level assertions, and
+#     nothing in this task needs to create one.
+#   · `HeaderRegion`'s inner action `Stack` is V1-only: the V1 seam context supplies
+#     `dataActions: null` and production supplies no `headerActions`, so an attribute there
+#     would enclose neither the transcript nor the new live region in any production render.
+#     The Validator's rejection of that node stands.
+#
+# Consequences for the card: no production attribute is authorised; no second additional
+# touched file exists; `ManagedDashboardView.tsx` is not part of this task and gains no
+# change from it. The "no host wiring is required" statement in `extra_context` therefore
+# stands unqualified — the announcement needs only the dialog's exit signal. There is no
+# `368` → `369` ordering edge: with no production attribute, this task and `369` share no
+# file.
+#
+# The corrected bullet below restores the original selector and names the shipped
+# view-level scope; every other assertion is kept and no requirement is weakened.
+# `acceptance_criteria`, `files`, `changes`, `tests_to_run`, `out_of_scope`,
+# `depends_on` and the R1–R8 text are not amended.
+
 acceptance_evidence:
   - >-
     criterion 1 (appearance, replacement, key shape, unsettled appendix, legacy
@@ -402,8 +438,12 @@ acceptance_evidence:
   - >-
     criterion 4 (once, mounted empty, deferred past the exit, single source,
     silence for restores and resets): the announcement case scopes queries to the
-    action surface (`[data-testid="managed-dashboard-actions"]`) and asserts the
-    `role="status"` region exists and is empty before the publication; while the
+    action surface (`[data-testid="managed-dashboard-actions"]`, the render host the
+    focused suite already provides and the `surface()` helper already queries) and
+    asserts the `role="status"` region exists and is empty before the publication; where
+    an assertion is made at view level instead, its scope is the shipped
+    `data-testid="managed-actions-panel"` row on the V2 action row, which already
+    contains the transcript; while the
     dialog is open and the record is written it stays empty; the app-root container
     that holds the action surface (assert the ancestor carrying the attribute, not
     the header node) has `aria-hidden="true"` while the dialog is open and does not

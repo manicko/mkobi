@@ -25,7 +25,10 @@ import { ManagedBatchUploadModal } from '../../upload/ui/ManagedBatchUploadModal
 import { createManagedBatchController } from '../../upload/model/useManagedBatchController'
 import {
   DATA_ACTION_REASONS,
+  UPLOAD_PUBLISHED_MESSAGE,
+  UPLOAD_PUBLISHED_UNSETTLED_READ_MESSAGE,
   startBlockedReason,
+  writeDataActionRecord,
   type DataActionReason,
 } from '../ui/managed/managedDataActionsState'
 
@@ -581,6 +584,30 @@ describe('ManagedDashboardActions history and late results', { timeout: SUITE_TI
 
     // Another actor on the same browser never sees a foreign transcript.
     renderActions({ actorId: 'actor-9' })
+    expect(queryTranscript()).toBeNull()
+
+    // Success arm: a recorded publication is visible after a remount, carries no
+    // announcement there, is dismissed, and is gone after a second remount.
+    cleanup()
+    const publishing = renderActions()
+    act(() => {
+      publishing.lane.publish({ batchId: 'batch-1', phase: 'observing', view: publishedView(4) })
+    })
+    await waitFor(() => {
+      expect(transcriptMessage()).toBe(`${UPLOAD_PUBLISHED_MESSAGE} Publication revision 4.`)
+    })
+    publishing.unmount()
+
+    const restored = renderActions()
+    const restoredLine = await waitForTranscript()
+    expect(transcriptMessage()).toBe(`${UPLOAD_PUBLISHED_MESSAGE} Publication revision 4.`)
+    // A record restored from storage is visible and silent.
+    expect(liveRegion().textContent).toBe('')
+    await user.click(buttonIn(restoredLine, /^dismiss$/i) as HTMLElement)
+    expect(sessionStorage.getItem(transcriptKeyFor())).toBeNull()
+    restored.unmount()
+
+    renderActions()
     expect(queryTranscript()).toBeNull()
   })
 
@@ -1361,5 +1388,392 @@ describe('ManagedDashboardActions reason derivation, real projection', { timeout
 
   it('admits Start again for a terminal batch with a known data state', () => {
     expect(projectedReason(IngestionBatchStatus.COMPLETED, PackageDataStatus.COMPATIBLE)).toBeNull()
+  })
+})
+
+// ---------------------------------------------------------------------------
+// Task 368. The managed publication outcome lifecycle: appearance and in-place
+// replacement, honest unsettled re-read, one deferred announcement, explicit
+// success-only dismissal, and the absence of any timer or progress vocabulary.
+// Live-region queries are scoped to the action surface the render host provides
+// (`surface()`), because the upload dialog owns its own `role="status"` while
+// open and a document-wide role query would match it.
+// ---------------------------------------------------------------------------
+
+/** The vocabulary that would invent progress; none of it may reach either surface. */
+const PROGRESS_VOCABULARY = ['%', 'countdown', 'remaining', 'ETA', 'almost', 'elapsed', 'stage', 'in progress'] as const
+
+/** The transcript key shape; no version bump and no second key may appear. */
+function transcriptKeyFor(actorId = 'actor-1', dashboardId = 'dashboard-1'): string {
+  return `mkobi:managed-data-action:v1:${encodeURIComponent(actorId)}:${encodeURIComponent(dashboardId)}`
+}
+
+/** The stored outcome for this actor and dashboard, parsed from session storage. */
+function storedOutcome(actorId = 'actor-1', dashboardId = 'dashboard-1'): unknown {
+  const raw = sessionStorage.getItem(transcriptKeyFor(actorId, dashboardId))
+  return raw === null ? null : (JSON.parse(raw) as { outcome: unknown }).outcome
+}
+
+/** The one announcement region the action surface owns. */
+function liveRegion(scope: HTMLElement = surface()): HTMLElement {
+  const region = scope.querySelector<HTMLElement>('[role="status"]')
+  if (region === null) throw new Error('Missing announcement region')
+  return region
+}
+
+/** The transcript's own message text, without its action slot. */
+function transcriptMessage(): string {
+  return queryTranscript()?.querySelector<HTMLElement>('.MuiAlert-message')?.textContent ?? ''
+}
+
+/** The nearest ancestor carrying `aria-hidden="true"`, or `null` when none does. */
+function hiddenAncestor(element: HTMLElement): HTMLElement | null {
+  let node = element.parentElement
+  while (node !== null && node !== document.body) {
+    if (node.getAttribute('aria-hidden') === 'true') return node
+    node = node.parentElement
+  }
+  return null
+}
+
+/** A completed view carrying a chosen publication revision. */
+function publishedView(revision: number): BatchViewSuccess {
+  const base = completedView()
+  return {
+    ...base,
+    result: { ...(base.result as NonNullable<BatchViewSuccess['result']>), published_revision: revision },
+  }
+}
+
+/** Count the announcements a region emits: each distinct non-empty text once. */
+function watchAnnouncements(region: HTMLElement): () => string[] {
+  const snapshots = [region.textContent ?? '']
+  const observer = new MutationObserver(() => { snapshots.push(region.textContent ?? '') })
+  observer.observe(region, { subtree: true, childList: true, characterData: true })
+  return () => {
+    snapshots.push(...observer.takeRecords().map(() => region.textContent ?? ''))
+    const emissions: string[] = []
+    for (const snapshot of snapshots) {
+      if (snapshot !== '' && emissions.at(-1) !== snapshot) emissions.push(snapshot)
+    }
+    return emissions
+  }
+}
+
+/** Let the surface's queued promises settle, so the fake-timer cases never await a timer. */
+async function settlePromises(): Promise<void> {
+  await act(async () => {
+    for (let pass = 0; pass < 8; pass += 1) await Promise.resolve()
+  })
+}
+
+describe('ManagedDashboardActions publication lifecycle', { timeout: SUITE_TIMEOUT_MS }, () => {
+  it('publishes the line with its revision behind the open dialog and replaces it in place for a newer revision', async () => {
+    const user = userEvent.setup({ pointerEventsCheck: 0 })
+    const { lane } = renderActions()
+    const keysBefore = Object.keys(sessionStorage)
+
+    await user.click(headerAction(/upload data/i))
+    const dialog = await screen.findByRole('dialog')
+
+    act(() => {
+      lane.publish({ batchId: 'batch-1', phase: 'observing', view: publishedView(4) })
+    })
+    // Visible in the action row while the dialog is still open (behind the modal).
+    await waitFor(() => {
+      expect(transcriptMessage()).toBe(`${UPLOAD_PUBLISHED_MESSAGE} Publication revision 4.`)
+    })
+    expect(document.querySelector('[role="dialog"]')).not.toBeNull()
+    const line = queryTranscript()
+    expect(line).not.toBeNull()
+    // The settled re-read is what the stored record carries.
+    expect(storedOutcome()).toMatchObject({ kind: 'published', revision: 4, refreshed: true })
+
+    // One key, the same shape and prefix as before the publication: no version
+    // bump, no second key.
+    const keysAfter = Object.keys(sessionStorage)
+    expect(keysAfter.filter((key) => key !== transcriptKeyFor())).toEqual(keysBefore)
+    expect(keysAfter.filter((key) => key === transcriptKeyFor())).toEqual([transcriptKeyFor()])
+
+    // A newer revision replaces the text in place rather than adding a line.
+    act(() => {
+      lane.publish({ batchId: 'batch-1', phase: 'observing', view: publishedView(5) })
+    })
+    await waitFor(() => {
+      expect(transcriptMessage()).toBe(`${UPLOAD_PUBLISHED_MESSAGE} Publication revision 5.`)
+    })
+    // Node identity is preserved: one line, not two.
+    expect(queryTranscript()).toBe(line)
+    expect(Object.keys(sessionStorage).sort()).toEqual(keysAfter.sort())
+
+    await user.click(within(dialog).getByRole('button', { name: /^hide$/i }))
+    await waitFor(() => { expect(dialogClosed()).toBe(true) })
+  })
+
+  it('appends the refresh guidance when the fence re-read does not settle', async () => {
+    const user = userEvent.setup({ pointerEventsCheck: 0 })
+    const { lane, fence } = renderActions()
+    const held: Array<(value: FenceResult) => void> = []
+    fence.refresh.mockImplementation(() => new Promise<FenceResult>((resolve) => { held.push(resolve) }))
+    const settled = `${UPLOAD_PUBLISHED_MESSAGE} Publication revision 4.`
+    const unsettled = `${settled} ${UPLOAD_PUBLISHED_UNSETTLED_READ_MESSAGE}`
+
+    await user.click(headerAction(/upload data/i))
+    const dialog = await screen.findByRole('dialog')
+    act(() => {
+      lane.publish({ batchId: 'batch-1', phase: 'observing', view: publishedView(4) })
+    })
+    // The record is written before the refresh settles, so it starts unsettled.
+    await waitFor(() => { expect(transcriptMessage()).toBe(unsettled) })
+
+    await act(async () => {
+      held[0]({ ...FENCE_OK, refreshed: false })
+      await Promise.resolve()
+    })
+    // A failed re-read is not silently presented as a settled one.
+    expect(transcriptMessage()).toBe(unsettled)
+    expect(storedOutcome()).toMatchObject({ kind: 'published', revision: 4, refreshed: false })
+    expect(buttonIn(queryTranscript() as HTMLElement, /^dismiss$/i)).not.toBeNull()
+
+    await user.click(within(dialog).getByRole('button', { name: /^hide$/i }))
+    await waitFor(() => { expect(dialogClosed()).toBe(true) })
+    cleanup()
+
+    // A record persisted before `refreshed` existed normalises to unsettled and
+    // is still dismissible, rather than claiming a read it cannot vouch for.
+    sessionStorage.setItem(transcriptKeyFor(), JSON.stringify({
+      outcome: { kind: 'published', revision: 4 }, at: Date.now(),
+    }))
+    renderActions()
+    const legacy = await waitForTranscript()
+    expect(transcriptMessage()).toBe(unsettled)
+    expect(settled).not.toBe(unsettled)
+    expect(buttonIn(legacy, /^dismiss$/i)).not.toBeNull()
+  })
+
+  it('announces a publication once, after the dialog has closed, from a region mounted empty', async () => {
+    const user = userEvent.setup({ pointerEventsCheck: 0 })
+    const { lane } = renderActions()
+    const region = liveRegion()
+    // Mounted empty with the surface, before any message exists.
+    expect(region.textContent).toBe('')
+    expect(region.getAttribute('aria-atomic')).toBe('true')
+    // The visible transcript is not a live region: one announcement source only.
+    expect(surface().querySelectorAll('[role="status"]')).toHaveLength(1)
+    const announcements = watchAnnouncements(region)
+
+    await user.click(headerAction(/upload data/i))
+    const dialog = await screen.findByRole('dialog')
+    // The dialog carries its own status region, outside the action surface.
+    const dialogStatus = within(dialog).getByRole('status')
+    expect(surface().contains(dialogStatus)).toBe(false)
+
+    act(() => {
+      lane.publish({ batchId: 'batch-1', phase: 'observing', view: publishedView(4) })
+    })
+    const message = `${UPLOAD_PUBLISHED_MESSAGE} Publication revision 4.`
+    await waitFor(() => { expect(transcriptMessage()).toBe(message) })
+
+    // While the dialog is open the record is written but nothing is announced,
+    // and the app-root ancestor that holds the action surface is hidden.
+    expect(region.textContent).toBe('')
+    expect(hiddenAncestor(surface())).not.toBeNull()
+
+    await user.click(within(dialog).getByRole('button', { name: /^hide$/i }))
+    await waitFor(() => { expect(region.textContent).toBe(message) })
+
+    // The same node received the text, after the exit completed and outside any
+    // hidden subtree, exactly once.
+    expect(liveRegion()).toBe(region)
+    expect(hiddenAncestor(surface())).toBeNull()
+    expect(announcements()).toEqual([message])
+    // The transcript keeps its testid and label but is not a live region; the
+    // surface holds exactly one, the announcement region.
+    const transcript = queryTranscript() as HTMLElement
+    expect(transcript.getAttribute('role')).toBe('region')
+    expect(transcript.getAttribute('aria-label')).toBe('Last data action')
+    expect(transcript.hasAttribute('aria-live')).toBe(false)
+    expect(surface().querySelectorAll('[role="status"]')).toHaveLength(1)
+    expect(surface().querySelectorAll('[role="alert"]')).toHaveLength(0)
+  })
+
+  it('renders a restored record visibly and never announces it', async () => {
+    writeDataActionRecord(sessionStorage, 'actor-1', 'dashboard-1',
+      { outcome: { kind: 'published', revision: 7, refreshed: true }, at: Date.now() })
+    const { lane } = renderActions()
+    await waitForTranscript()
+    expect(transcriptMessage()).toBe(`${UPLOAD_PUBLISHED_MESSAGE} Publication revision 7.`)
+    const region = liveRegion()
+    expect(region.textContent).toBe('')
+
+    // A re-render is silent too: the record was not recorded by this mount.
+    act(() => { lane.publish({ phase: 'idle' }) })
+    expect(liveRegion()).toBe(region)
+    expect(region.textContent).toBe('')
+  })
+
+  it('dismisses a success line, clears the stored record and returns focus to Upload data', async () => {
+    const user = userEvent.setup({ pointerEventsCheck: 0 })
+    const { lane, fence, unmount } = renderActions()
+    const held: Array<(value: FenceResult) => void> = []
+    fence.refresh.mockImplementation(() => new Promise<FenceResult>((resolve) => { held.push(resolve) }))
+
+    await user.click(headerAction(/upload data/i))
+    const dialog = await screen.findByRole('dialog')
+    act(() => {
+      lane.publish({ batchId: 'batch-1', phase: 'observing', view: publishedView(4) })
+    })
+    await waitForTranscript()
+    // Close the dialog first so the modal's focus trap releases the header.
+    await user.click(within(dialog).getByRole('button', { name: /^hide$/i }))
+    await waitFor(() => { expect(dialogClosed()).toBe(true) })
+
+    const transcript = await waitForTranscript()
+    // Exactly one control in the action slot, exposed with its accessible name.
+    expect(transcript.querySelectorAll('button')).toHaveLength(1)
+    const dismiss = buttonIn(transcript, /^dismiss$/i) as HTMLElement
+
+    // Keyboard reachable from the header controls, activated with Enter.
+    headerAction(/upload data/i).focus()
+    await user.tab()
+    await user.tab()
+    expect(document.activeElement).toBe(dismiss)
+    await user.keyboard('{Enter}')
+
+    expect(queryTranscript()).toBeNull()
+    expect(sessionStorage.getItem(transcriptKeyFor())).toBeNull()
+    // Focus lands on the upload control, never on the message.
+    expect(document.activeElement).toBe(headerAction(/upload data/i))
+
+    // A fence result that settles after the dismissal recreates nothing.
+    await act(async () => {
+      for (const resolve of held) resolve({ ...FENCE_OK, refreshed: true })
+      await Promise.resolve()
+    })
+    expect(sessionStorage.getItem(transcriptKeyFor())).toBeNull()
+    expect(queryTranscript()).toBeNull()
+
+    // Route away and back (a fresh mount) keeps it gone.
+    unmount()
+    const routeReturn = renderActions()
+    expect(queryTranscript()).toBeNull()
+    routeReturn.unmount()
+
+    // A later revision shows again, carries the stored N+1, and is dismissible
+    // again; dismissal always applies to the revision currently shown.
+    const later = renderActions()
+    act(() => {
+      later.lane.publish({ batchId: 'batch-1', phase: 'observing', view: publishedView(5) })
+    })
+    await waitFor(() => {
+      expect(transcriptMessage()).toBe(`${UPLOAD_PUBLISHED_MESSAGE} Publication revision 5.`)
+    })
+    expect(storedOutcome()).toMatchObject({ kind: 'published', revision: 5 })
+    const laterLine = await waitForTranscript()
+    const laterDismiss = buttonIn(laterLine, /^dismiss$/i) as HTMLElement
+    laterDismiss.focus()
+    await user.keyboard(' ')
+    expect(sessionStorage.getItem(transcriptKeyFor())).toBeNull()
+    expect(queryTranscript()).toBeNull()
+  })
+
+  it('keeps reset_unknown non-dismissible and every failure record visible', () => {
+    // An ambiguous record is what keeps the destructive Reset withheld, so it
+    // must not be dismissible; a fake-timer advance and a remount change nothing.
+    vi.useFakeTimers()
+    try {
+      writeDataActionRecord(sessionStorage, 'actor-1', 'dashboard-1', {
+        outcome: { kind: 'reset_unknown', message: 'The outcome is unknown.' }, at: Date.now(),
+      })
+      renderActions()
+      const unknown = queryTranscript() as HTMLElement
+      expect(unknown.querySelectorAll('button')).toHaveLength(1)
+      expect(buttonIn(unknown, /^check again$/i)).not.toBeNull()
+      expect(buttonIn(unknown, /^dismiss$/i, true)).toBeNull()
+      expect(headerAction(/reset data/i)).toBeDisabled()
+      expect(liveRegion().textContent).toBe('')
+      act(() => { vi.advanceTimersByTime(600_000) })
+      expect(queryTranscript()).toBe(unknown)
+      expect(buttonIn(unknown, /^dismiss$/i, true)).toBeNull()
+      expect(liveRegion().textContent).toBe('')
+      cleanup()
+    } finally {
+      vi.useRealTimers()
+    }
+
+    writeDataActionRecord(sessionStorage, 'actor-1', 'dashboard-1', {
+      outcome: { kind: 'reset_refused', message: 'The reset was not permitted.' }, at: Date.now(),
+    })
+    renderActions()
+    const refused = queryTranscript() as HTMLElement
+    expect(refused.querySelectorAll('button')).toHaveLength(1)
+    expect(buttonIn(refused, /^try again$/i)).not.toBeNull()
+    expect(buttonIn(refused, /^dismiss$/i, true)).toBeNull()
+    expect(liveRegion().textContent).toBe('')
+    cleanup()
+
+    // A success record (reset_accepted) does offer exactly one Dismiss.
+    writeDataActionRecord(sessionStorage, 'actor-1', 'dashboard-1', {
+      outcome: { kind: 'reset_accepted', readOnlyRetry: false }, at: Date.now(),
+    })
+    renderActions()
+    const accepted = queryTranscript() as HTMLElement
+    expect(accepted.querySelectorAll('button')).toHaveLength(1)
+    expect(buttonIn(accepted, /^dismiss$/i)).not.toBeNull()
+    expect(liveRegion().textContent).toBe('')
+    cleanup()
+
+    // A viewer gets no line, no region and no announcement.
+    renderActions({ permission: 'view' })
+    expect(queryTranscript()).toBeNull()
+    expect(surface().querySelector('[role="status"]')).toBeNull()
+  })
+
+  it('adds no progress vocabulary and no new timer to the line or its announcement', async () => {
+    vi.useFakeTimers()
+    try {
+      const { lane } = renderActions()
+      const region = liveRegion()
+      expect(region.textContent).toBe('')
+      expect(vi.getTimerCount()).toBe(0)
+
+      act(() => {
+        lane.publish({ batchId: 'batch-1', phase: 'observing', view: publishedView(4) })
+      })
+      await settlePromises()
+
+      const message = `${UPLOAD_PUBLISHED_MESSAGE} Publication revision 4.`
+      // Equality against the exported constants, not a substring match.
+      expect(transcriptMessage()).toBe(message)
+      expect(region.textContent).toBe(message)
+      // The only digits in the published sentence are the revision value.
+      expect(transcriptMessage().match(/\d+/g)).toEqual(['4'])
+      for (const text of [transcriptMessage(), region.textContent ?? '']) {
+        for (const word of PROGRESS_VOCABULARY) {
+          expect(flat(text)).not.toContain(flat(word))
+        }
+      }
+      // Draining the zero-delay framework tasks leaves nothing pending: any
+      // timer that could remove or change the line would still be here.
+      act(() => { vi.advanceTimersByTime(0) })
+      expect(vi.getTimerCount()).toBe(0)
+
+      // Ten minutes change neither the line nor the stored record.
+      const stored = sessionStorage.getItem(transcriptKeyFor())
+      act(() => { vi.advanceTimersByTime(600_000) })
+      expect(transcriptMessage()).toBe(message)
+      expect(region.textContent).toBe(message)
+      expect(sessionStorage.getItem(transcriptKeyFor())).toBe(stored)
+
+      // Dismissal adds no timer either, and leaves the record gone.
+      const transcript = queryTranscript() as HTMLElement
+      act(() => { (buttonIn(transcript, /^dismiss$/i) as HTMLElement).click() })
+      expect(queryTranscript()).toBeNull()
+      expect(sessionStorage.getItem(transcriptKeyFor())).toBeNull()
+      act(() => { vi.advanceTimersByTime(0) })
+      expect(vi.getTimerCount()).toBe(0)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })

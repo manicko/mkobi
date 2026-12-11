@@ -92,6 +92,16 @@ export interface ManagedBatchUploadModalProps {
    * while the policy is missing. Omitted by hosts that do not perform reads.
    */
   onReloadCapabilities?: () => void
+  /**
+   * Called once the dialog has completed its exit transition.
+   *
+   * The MUI `Dialog` closes after its transition (`closeAfterTransition: true`),
+   * so the app-root container stays `aria-hidden` until this point. A host that
+   * must announce something outside the modal uses this signal instead of a
+   * timer or an `aria-hidden` probe: it is the only proof the announcement can
+   * be heard. Optional; omitted by every caller that announces nothing.
+   */
+  onExitComplete?: () => void
 }
 
 /** One plain reason the dialog states beside an unavailable Start. */
@@ -205,6 +215,7 @@ export function ManagedBatchUploadModal({
   startAvailability,
   dataKnown = true,
   onReloadCapabilities,
+  onExitComplete,
 }: ManagedBatchUploadModalProps) {
   const titleId = useId()
   const instructionsId = useId()
@@ -307,6 +318,12 @@ export function ManagedBatchUploadModal({
       maxWidth="md"
       fullWidth
       aria-labelledby={titleId}
+      // The exit-complete transition is the only moment the app root is no
+      // longer `aria-hidden`; a host that announces after the dialog passes
+      // `onExitComplete` relies on exactly this signal.
+      slotProps={onExitComplete === undefined
+        ? undefined
+        : { transition: { onExited: onExitComplete } }}
       // Enter activates the primary action from anywhere in the dialog, which is
       // what a keyboard user expects of the default submit. A withheld Start is
       // withheld for Enter too.
