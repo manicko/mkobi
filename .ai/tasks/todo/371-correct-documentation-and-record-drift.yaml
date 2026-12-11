@@ -1,0 +1,283 @@
+id: '371'
+title: Correct documentation and record drift findings from audit 282
+roadmap_milestone:
+executor: DeepSeek V4.1 Flash
+verification_owner: Codex
+type: implementation
+status: pending
+validate_gate: pending
+priority: normal
+
+# Deliberately NOT milestone work. This is a narrow drift-correction task that makes
+# no membership claim: `roadmap_milestone` is intentionally empty, and
+# `roadmap.py` (check 4) watches only open tasks that DO name a milestone
+# (`roadmap.py` docstring: "a task file without `roadmap_milestone` makes no
+# membership claim"). It is also NOT a dependency of task 282 — 282 does not need
+# any of these corrections to run its gate.
+depends_on: []
+
+source_reference: .ai/tmp/audit-282.md
+source_section: >-
+  §2.3 F2, §5 F5a and F5b, §6 F6 (R7 provenance caveat), §7 F7a (advisory) — the
+  documentation and record drifts the audit recorded but did not itself fix
+source_findings: [F5a, F5b, F2, F6, R7, F7a]
+
+description: >-
+  Audit 282 recorded five low-to-medium drifts that are correct to fix but have no
+  behavioural effect, so bundling them into the acceptance-gate work would contaminate
+  a real gate with cosmetic edits. This task corrects them in one narrowly-scoped
+  unit. It is deliberately not milestone work (see the empty `roadmap_milestone`
+  above and the note at the end of this file) and it is not a dependency of task 282.
+  The maintainer asked for each drift to be judged separately, so every drift item
+  below gets its own acceptance criterion and its own evidence even though they share
+  one task; a reviewer can accept or reject any item on its own evidence. Nothing here
+  changes runtime behaviour, adds a configuration key, changes a default, or
+  fabricates historical evidence.
+
+  Partial outcome routing: the task is accepted only when all five items pass; a
+  failed item returns to rework while the accepted items stand, and no item is
+  silently dropped. Where this task corrects an acceptance record (tasks 271, 318) or
+  a citation (task 282's `files` note), it uses the plan 91 D2 binding form: the
+  original text is retained under a labelled `acceptance_note_superseded` key and an
+  attributed `record_correction` block explains the correction; the implementation is
+  not re-verified by it. The first run of the container lane pays the base-image pull
+  and build; a long first run is a build, not a hang. Context only, not the required
+  citation form: the residence module first appears at `626d5e3a` in this lineage's
+  history, but a commit id is not to be used as the correction because ids do not
+  survive a rebase.
+
+goals:
+  - Correct the stale 507 status reference in the compose comment with no runtime change
+  - Synchronize docker/.env.production.example with the supported production upload configuration, documenting defaults, units and constraints without new keys or changed defaults
+  - Replace unreachable commit citations in tasks 271, 318 and 282 with durable, verifiable evidence references, retaining the original text under a labelled history key
+  - Correct task 318's "4 passed" note from a recorded re-run of the current five-test module, retaining the original text
+  - Normalize obsolete RFC 7807 references where they assert the current contract, regenerating (never hand-editing) any generated artifact they feed
+
+files:
+  - path: docker/docker-compose.yml
+    note: >-
+      Comment-only edit in the staging-reserve section. No service, key or value
+      changes. Only this task edits this file.
+    targets:
+      - type: configuration
+        name: "the multipart admission status comment on the staging-reserve setting"
+  - path: docker/.env.production.example
+    targets:
+      - type: section
+        name: "Upload settings"
+  - path: .ai/tasks/done/271-verify-legacy-delivery-lifecycle_DONE.yaml
+    note: >-
+      Plan-91-D2 binding form: the exact original note is retained under
+      `acceptance_note_superseded`; the corrected note is written as
+      `acceptance_note`; an attributed `record_correction` block names the precedent,
+      the audit finding and the date. No other field is touched.
+    targets:
+      - type: field
+        name: "acceptance_note"
+      - type: field
+        name: "acceptance_note_superseded"
+      - type: field
+        name: "record_correction"
+  - path: .ai/tasks/done/318-cover-container-upload-residence_DONE.yaml
+    note: >-
+      Plan-91-D2 binding form as for 271. Criteria 3 (citations) and 4 (pass count)
+      are applied in a single edit to this one field; the combined note satisfies both
+      and each part is attributable. The exact original note is retained under
+      `acceptance_note_superseded`.
+    targets:
+      - type: field
+        name: "acceptance_note"
+      - type: field
+        name: "acceptance_note_superseded"
+      - type: field
+        name: "record_correction"
+  - path: .ai/tasks/todo/282-validate-joint-ingestion-release.yaml
+    note: >-
+      Citation-only correction to the `files` note: `0ef5b0da` is not an ancestor of
+      this worktree's HEAD; replace it with a durable reference (module path plus the
+      surviving plan-86 B07 acceptance line and the done/318 record, not a new commit
+      id). No other field of task 282 is edited.
+    targets:
+      - type: field
+        name: "files"
+  - path: src/mkobi/models/error_response.py
+    note: >-
+      The class docstring is the source of the generated OpenAPI description, so the
+      change must be propagated by regenerating the artifacts below, never by editing
+      them by hand.
+    targets:
+      - type: class
+        name: "ErrorResponse"
+        note: "Its class docstring feeds the generated OpenAPI description."
+      - type: document
+        name: "module docstring"
+  - path: src/mkobi/utils/exceptions.py
+    targets:
+      - type: document
+        name: "module docstring"
+      - type: function
+        name: "add_exception_handlers"
+      - type: function
+        name: "request_validation_exception_handler"
+  - path: .ai/context/openapi.json
+    note: >-
+      Generated artifact. Regenerated through the documented export lane, never
+      hand-edited.
+    targets:
+      - type: document
+        name: "ErrorResponse description derived from the class docstring"
+  - path: frontend/src/shared/api/generated/api.ts
+    note: >-
+      Generated artifact. Regenerated through `npm --prefix frontend run generate`,
+      never hand-edited (commands.md: "generated artifacts ... must never be
+      hand-edited").
+    targets:
+      - type: document
+        name: "ErrorResponse description derived from the backend document"
+
+changes:
+  - >-
+    F5a: change the compose comment that says both multipart admission paths refuse
+    with a "507" problem so it matches the shipped 503 `UPLOAD_STORAGE_UNAVAILABLE`
+    (`src/mkobi/utils/exceptions.py` status map, `frontend` enum test recording 507 as
+    retired). Comment text only — do not change any service, key, value or runtime
+    behaviour.
+  - >-
+    F2: add the supported production upload capacity keys to
+    `docker/.env.production.example` — `UPLOAD__DATA_VOLUME_RESERVE_BYTES`,
+    `UPLOAD__DATA_VOLUME_BUDGET_BYTES`, the `UPLOAD__SPOOL_*` keys and
+    `SPOOL_TMPFS_SIZE_BYTES` — documenting each default (4 GiB reserve, 50 GiB budget,
+    2 slots, 256 MiB capacity, 256 MiB tmpfs), its units (raw bytes, never human
+    strings), and the operational constraint that the guarded production tier refuses
+    a zero reserve. Follow the file's existing commented-example style. Do not add a
+    redundant key, and do not change any existing default.
+  - >-
+    F6/R7: for task 271 and task 318, keep the exact original `acceptance_note` under a
+    new `acceptance_note_superseded` key, write the corrected text as `acceptance_note`
+    with durable, verifiable references (the surviving plan-86 acceptance lines and the
+    in-tree module paths plus their top-level test names), and add an attributed
+    `record_correction` block (date 2026-12-11, Tech Lead, plan 91 D2 precedent, audit
+    finding F6/R7 and F7a, and the statement that the original is retained as the
+    record of what was accepted on 2026-12-09 and the implementation is not
+    re-verified). Also correct task 282's `files` note citation `0ef5b0da` (not an
+    ancestor of this worktree's HEAD) to a durable reference — the module path plus the
+    surviving plan-86 B07 acceptance line and the `done/318` record, not a new commit
+    id — as a citation-only, single-field correction. Do not invent a replacement
+    commit or historical fact; if a durable reference cannot be named, say the
+    provenance is unavailable.
+  - >-
+    F7a: correct task 318's `acceptance_note` "4 passed" to the recorded current count
+    by re-running the module through the existing container lane
+    (`.\Makefile.ps1 test-select tests/test_container_legacy_upload_residence.py -q`)
+    and writing the observed result. Task 354 added a budget-refusal case, so the
+    module now holds five top-level tests; the note must reflect a recorded re-run,
+    never an assumed number. This is applied in the same single edit as F6/R7 to task
+    318's one field — the combined note satisfies both criteria, each part
+    attributable — and the original "4 passed" wording is retained under
+    `acceptance_note_superseded`.
+  - >-
+    F5b: normalize the obsolete "RFC 7807" references to "RFC 9457" in the
+    `ErrorResponse` class docstring and module docstring of
+    `src/mkobi/models/error_response.py`, and in the module docstring and the
+    `add_exception_handlers` and `request_validation_exception_handler` docstrings of
+    `src/mkobi/utils/exceptions.py` (AGENTS.md rule 16 names RFC 9457;
+    `docs/08-security/error-format.md` already records that 9457 obsoletes 7807).
+    Verify the updated wording still describes the shipped model (same members,
+    `application/problem+json`, the `code` extension). Then regenerate the derived
+    artifacts (`.ai/context/openapi.json` via the export lane and
+    `frontend/src/shared/api/generated/api.ts` via
+    `npm --prefix frontend run generate`) and verify them with the check lanes; never
+    hand-edit a generated file. Do not rewrite historical SPEC/plan prose or unrelated
+    test comments that merely mention the older RFC.
+
+# The maintainer's approved direction, preserved verbatim.
+extra_context: |
+  **Approved: Fix all identified drifts in a separate, narrowly scoped task.**
+  - Correct the outdated 507 reference in `docker-compose.yml` to match the implemented 503 response. Do not change runtime behavior.
+  - Synchronize `.env.production.example` with the supported production upload configuration. Document defaults, units, and operational constraints. Do not introduce redundant configuration keys or change existing defaults.
+  - Replace invalid or unreachable commit citations in tasks 271 and 318 with durable, verifiable evidence references. Do not fabricate historical evidence.
+  - Update obsolete RFC 7807 references to RFC 9457 where applicable. Verify that the updated references accurately describe the existing implementation.
+  > Keep the documentation corrections narrowly scoped. Do not use this task as an opportunity for unrelated refactoring.
+
+acceptance_criteria:
+  - >-
+    F5a: the compose comment on the staging-reserve setting states the shipped 503
+    `UPLOAD_STORAGE_UNAVAILABLE` response instead of 507, and no service, key, value or
+    runtime behaviour changed (the diff for `docker/docker-compose.yml` is comment-only).
+  - >-
+    F2: `docker/.env.production.example` documents `UPLOAD__DATA_VOLUME_RESERVE_BYTES`,
+    `UPLOAD__DATA_VOLUME_BUDGET_BYTES`, the `UPLOAD__SPOOL_*` keys and
+    `SPOOL_TMPFS_SIZE_BYTES`, each with its default, its units (raw bytes) and the
+    guarded-tier constraint (a zero reserve is refused), and no existing default or key
+    is changed and no redundant key is added.
+  - >-
+    F6/R7: tasks 271 and 318 each keep their exact original `acceptance_note` under a
+    new `acceptance_note_superseded` key, and their corrected `acceptance_note` carries
+    durable, verifiable references (the surviving plan-86 acceptance lines and in-tree
+    module paths plus test names), with an attributed `record_correction` block and no
+    fabricated commit id or historical fact. Task 282's `files` note citation is
+    corrected in a single-field, citation-only edit to a durable reference — the module
+    path plus the surviving plan-86 B07 acceptance line and the `done/318` record, with
+    no commit id — and no other field of task 282 changes. Where a durable reference
+    cannot be named, the note says the provenance is unavailable.
+  - >-
+    F7a: task 318's corrected `acceptance_note` reports the count observed in a
+    recorded re-run of the current module (five top-level tests), not the stale "4
+    passed", with no number assumed without the run; the original "4 passed" wording is
+    retained under `acceptance_note_superseded`. Criterion 3 and this criterion are
+    applied in a single edit to that one field (task 318), and the combined note
+    satisfies both, each part attributable.
+  - >-
+    F5b: the production docstrings in `src/mkobi/models/error_response.py` and
+    `src/mkobi/utils/exceptions.py` name RFC 9457, the updated wording still describes
+    the shipped model accurately, and the derived generated artifacts
+    (`.ai/context/openapi.json`, `frontend/src/shared/api/generated/api.ts`) are
+    regenerated and verified through their check lanes rather than hand-edited.
+
+acceptance_evidence:
+  - >-
+    Criterion 1: the `docker/docker-compose.yml` diff showing a comment-only change to
+    the 503 wording.
+  - >-
+    Criterion 2: the `docker/.env.production.example` diff with each added key, its
+    documented default, units and the zero-reserve refusal note, and no changed
+    default.
+  - >-
+    Criterion 3: for tasks 271 and 318, the retained `acceptance_note_superseded`, the
+    corrected `acceptance_note` and the attributed `record_correction` block; and for
+    task 282, the single `files` note showing the durable reference. No fabricated
+    commit id.
+  - >-
+    Criterion 4: the recorded re-run of
+    `tests/test_container_legacy_upload_residence.py` and the corrected task 318 note
+    quoting its observed pass count, with the original "4 passed" retained under
+    `acceptance_note_superseded`, in the same single edit as criterion 3.
+  - >-
+    Criterion 5: the docstring diff, the regenerated `openapi.json` and generated
+    `api.ts`, and the green `config-check` lanes that verify them.
+
+tests_to_run:
+  # F7a recorded re-run of the current five-test module through the existing lane.
+  - ".\\Makefile.ps1 test-select tests/test_container_legacy_upload_residence.py -q"
+  # F5b static checks on the changed docstrings and the regenerated contract.
+  - "uv run ruff check src/mkobi/models/error_response.py src/mkobi/utils/exceptions.py"
+  - ".\\Makefile.ps1 config-check --offline"
+  - ".\\Makefile.ps1 config-check --contracts"
+
+out_of_scope:
+  - >-
+    Any runtime behaviour change, any new or removed configuration key, any changed
+    default, and any unrelated refactoring — the corrections are narrow and
+    comment/documentation-only except the regenerated artifacts.
+  - >-
+    Rewriting historical SPEC/plan prose, the `.ai/plans/` execution record, or
+    unrelated test comments that merely mention RFC 7807 without asserting the current
+    contract.
+  - >-
+    The production acceptance lane (367), the spool observable (368), the
+    constrained-volume research and procedure (369/370), and any change to task 282
+    beyond the single citation-only correction to its `files` note (this task is not
+    282's dependency).
+  - >-
+    Fabricating a replacement commit id or a historical measurement to satisfy the
+    citation correction.

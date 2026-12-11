@@ -1,0 +1,227 @@
+id: '370'
+title: Implement the constrained-volume acceptance procedure
+roadmap_milestone: PA-ING-06
+executor: DeepSeek V4.1 Flash
+verification_owner: Codex
+type: implementation
+status: blocked
+validate_gate: pending
+priority: high
+
+# Blocked on the research gate that settles the mechanism (369) and on the lane that
+# executes it (367). Both must land before this task can be dispatched: 369 supplies
+# the mechanism verdict (a `no-go` cancels this task, it is never left parked), and
+# 367 supplies the `test-acceptance` entry point and the acceptance override this
+# procedure extends. The two edges are real, not serialization-only.
+depends_on: ['369', '367']
+blocked_by: >-
+  Task 369 — the constrained-volume mechanism verdict (go / go-with-changes /
+  no-go), whose owner is the research task; a `no-go` cancels this task. Task 367 —
+  the `test-acceptance` entry point and the acceptance override this procedure
+  extends, which do not exist until that task lands.
+
+source_reference: .ai/tmp/audit-282.md
+source_section: >-
+  §1.2 F1b (`tests/test_staging_capacity.py` replaces `shutil.disk_usage` with a
+  fixed value and cannot supply constrained-volume checks) and §10 R4 (document and
+  make repeatable the constrained-volume procedure)
+source_findings: [F1b, R4]
+
+description: >-
+  Task 282's constrained-volume criterion (no retained partial, row or member on a
+  constrained volume, with recovery needing no manual repair) has no repeatable
+  recipe and no real capacity constraint in-tree: `tests/test_staging_capacity.py`
+  proves byte arithmetic by replacing `shutil.disk_usage` with a fixed value, so it
+  can never exercise a genuine filesystem refusal (audit F1b). This task implements
+  the reusable procedure that makes a real refusal observable on a shared staging
+  volume, executed through the production acceptance lane (task 367) using the
+  mechanism the research gate (task 369) selects. It preserves the shared-storage
+  semantics between `app` and `rq-worker`, applies an actual filesystem capacity
+  constraint rather than an application-configuration stand-in, and must not fill the
+  host filesystem or touch the main checkout, sibling worktrees or unrelated Docker
+  volumes. It is reusable for future storage-exhaustion and resource-boundary
+  acceptance tests. It does not perform task 282's joint acceptance and does not edit
+  task 282's criterion 5.
+
+goals:
+  - Provide setup, verification, execution and cleanup procedures for a size-bounded shared staging volume
+  - Make a real free-space refusal observable at the shared staging path used by both app and rq-worker
+  - Execute the procedure through the production acceptance lane and record the real refusal as evidence
+  - Integrate with worktree isolation and existing ownership/cleanup so nothing outside the acceptance project is touched
+  - State that the task 282 joint scenarios remain task 282's single acceptance
+
+files:
+  - path: Makefile.ps1
+    note: >-
+      Shared file with task 367, which this task depends on, so the edits are
+      serialized. Extends the lane's acceptance entry point with one reusable
+      storage-exhaustion scenario; it does not create a second entry point. The exact
+      names of the acceptance ownership and port-preflight sets introduced by task 367
+      must be read from the delivered `Makefile.ps1` when this task is dispatched; they
+      are not asserted here.
+    targets:
+      - type: function
+        name: "Invoke-TestAcceptance"
+        note: "Introduced by task 367; this task adds a scenario hook, not a new target."
+  - path: docker/docker-compose.acceptance.yml
+    note: >-
+      The acceptance override introduced by task 367. Reuse its extension point; do
+      not duplicate the base definition or the override. The staging mount must
+      resolve to the bounded filesystem for both `app` and `rq-worker`, and the Redis
+      authentication material (password and server `redis.conf`) must stay remapped to
+      acceptance-scoped files by volume mount in all three consumers. Task 367, which
+      this task depends on, owns the file, so the edits are serialized.
+    targets:
+      - type: configuration
+        name: "services.app.volumes"
+      - type: configuration
+        name: "services.redis.volumes"
+      - type: configuration
+        name: "services.rq-worker.volumes"
+      - type: configuration
+        name: "volumes"
+  - path: tests/test_constrained_volume_acceptance.py
+    note: >-
+      Introduced by this task: the reusable acceptance module that drives a real
+      free-space refusal and asserts no retained partial, row or member. Executed
+      through the task 367 lane against production-shaped services.
+    targets:
+      - type: module
+        name: "tests.test_constrained_volume_acceptance"
+  - path: docs/11-guides/docker.md
+    note: >-
+      Shared file with task 367, which this task depends on, so the edits are
+      serialized. Adds the constrained-volume procedure as a subsection of the testing
+      guidance; task 367 writes the lane section.
+    targets:
+      - type: section
+        name: "Testing"
+
+changes:
+  - >-
+    Implement the mechanism selected by task 369 as a bounded filesystem shared by
+    `app` and `rq-worker` at the staging path, wired through the existing compose
+    parameterisation and the task 367 acceptance override. Reuse the existing
+    infrastructure (worktree-derived identity, credential provisioning, ownership and
+    cleanup guards); do not introduce a separate storage-management framework. The base
+    `docker/docker-compose.yml` is a read-only input: its `UPLOAD__TEMP_DIR`, the spool
+    tmpfs mount and the positive `UPLOAD__DATA_VOLUME_RESERVE_BYTES` are the semantics
+    this procedure preserves, and this task does not edit the base file. If the research
+    verdict is `go-with-changes`, its owner (the research task's author / Tech Lead)
+    writes the recorded adjustments into this task before dispatch; the implementor does
+    not invent them inside the blocked task.
+  - >-
+    Provide four phases and make each reusable: setup (create the bounded shared
+    volume, attach it to both services through the lane), verification (confirm both
+    services see the same bounded filesystem and the effective capacity equals the
+    declared bound), execution (drive an upload until the filesystem — not the
+    application reserve — refuses, and assert no accepted row, member or retained
+    partial), and cleanup (remove only the acceptance project's volume and any induced
+    state, on success and after a failed run). Keep the `UPLOAD__DATA_VOLUME_RESERVE_BYTES`
+    value positive; never disable it to manufacture scarcity.
+  - >-
+    Add the reusable acceptance module (`tests/test_constrained_volume_acceptance.py`)
+    and any driver the lane needs, so the procedure runs as a selected module through
+    the existing entry point rather than a new command. The module asserts the real
+    filesystem refusal and the absence of a retained partial, stranded row or split
+    lock identity after the refusal and after freeing space.
+  - >-
+    Verify the procedure through an actual execution on this host: record the induced
+    bound, the real refusal, the host-disk/checkout/sibling/unrelated-volume state
+    before and after, and the cleanup result. State explicitly that
+    `tests/test_staging_capacity.py`'s mocked `disk_usage` cases cannot stand in for
+    this demonstration (audit F1b) — they prove arithmetic, not a constrained
+    filesystem.
+  - >-
+    Document the procedure as reusable for future storage-exhaustion and
+    resource-boundary acceptance tests: supported commands, the allowed overrides,
+    the resource prerequisite, the isolation guarantee, the cleanup behaviour and the
+    evidence-retention requirement.
+  - >-
+    Do not edit task 282's criterion 5 and do not perform its joint scenarios; the
+    demonstrated refusal is the input that lets 282 make its constrained-volume
+    criterion real, while 282 still owns the joint acceptance.
+
+# The maintainer's approved direction, preserved verbatim.
+extra_context: |
+  **R4 requirements:**
+  - Integrate with the existing worktree isolation and the planned production acceptance testing lane.
+  - Preserve the shared storage semantics between the application and RQ worker.
+  - Apply actual filesystem capacity constraints, rather than merely simulating insufficient capacity through application configuration.
+  - Do not fill the host filesystem or affect the main checkout, sibling worktrees, or unrelated Docker volumes.
+  - Provide safe setup, verification, execution, and cleanup procedures.
+  - Verify the procedure through an actual execution.
+  - Reuse existing infrastructure wherever possible. Do not introduce a separate storage-management framework.
+  - Make the procedure reusable for future storage exhaustion and resource-boundary acceptance tests.
+
+acceptance_criteria:
+  - >-
+    The procedure creates a genuinely size-bounded filesystem shared by `app` and
+    `rq-worker` at the staging path, wired through the existing compose
+    parameterisation and the task 367 acceptance override, reusing the existing
+    worktree identity, credential, ownership and cleanup mechanisms. No separate
+    storage-management framework is introduced, and the shared-storage semantics
+    between the two services are preserved.
+  - >-
+    Execution produces a real free-space refusal from the filesystem at the staging
+    path — not an application-level reserve refusal and not a mocked `disk_usage` —
+    and after the refusal no accepted row, member or retained partial remains, and
+    recovery after freeing space needs no manual repair. This is demonstrated by an
+    actual execution on this host, with the induced bound, the refusal and the
+    post-refusal state recorded. This is also how the task resolves audit F1b:
+    `tests/test_staging_capacity.py`'s mocked `disk_usage` cases prove only byte
+    arithmetic and cannot stand in for the real refusal. It does not edit task 282's
+    criterion 5 and does not perform task 282's joint scenarios.
+  - >-
+    Setup and cleanup are safe: the host filesystem is not filled beyond the declared
+    bound, and the main checkout, sibling worktrees and unrelated Docker volumes are
+    untouched before and after both a successful and a failed run. Cleanup removes
+    only the acceptance project's resources.
+  - >-
+    The procedure is reusable for future storage-exhaustion and resource-boundary
+    acceptance tests through the existing `test-acceptance` entry point, documented
+    with its supported commands, permitted overrides, resource prerequisite, isolation
+    guarantee, cleanup behaviour and evidence-retention requirement.
+
+acceptance_evidence:
+  - >-
+    Criterion 1: the setup transcript showing the bounded shared filesystem attached
+    to both services through the lane, and the verification that both services see the
+    same effective capacity.
+  - >-
+    Criterion 2: the execution transcript of the real filesystem refusal, the module
+    run through `test-acceptance`, and the post-refusal inventory (no retained
+    partial, row or member) plus the recovery check after freeing space; and the
+    recorded statement that `tests/test_staging_capacity.py`'s mocked `disk_usage`
+    cases prove only arithmetic and cannot stand in for it (F1b).
+  - >-
+    Criterion 3: the host-disk, checkout and Docker-volume inventories before and
+    after a green run and after an induced failure, with the cleanup transcript.
+  - >-
+    Criterion 4: the documented procedure section and the reusable module, with the
+    supported commands and overrides named.
+
+tests_to_run:
+  # The acceptance module is introduced by this task; the `test-acceptance` entry
+  # point is introduced by task 367 and is available once that task lands.
+  - ".\\Makefile.ps1 test-acceptance tests/test_constrained_volume_acceptance.py   # module introduced by this task; entry point introduced by task 367"
+  - "uv run ruff check tests/test_constrained_volume_acceptance.py"
+
+out_of_scope:
+  - >-
+    The production acceptance lane itself (F1/F1c/F8/A-OBS-1) — task 367; this task
+    consumes its entry point and override.
+  - >-
+    The mechanism research and its verdict (F8/R4) — task 369, whose `no-go` cancels
+    this task.
+  - >-
+    The spool-occupancy observable (F4/A-OBS-3) — task 368.
+  - >-
+    Task 282's joint scenarios (upload below/above rollover on both routes, lifecycle
+    reconciliation) and its criterion 5 wording — those remain task 282's single
+    acceptance.
+  - >-
+    The maintainer's `X-8` operations reserve value (audit F3), which is an external
+    decision, and the B07 full-import envelope, which cannot fit this host.
+  - >-
+    The documentation and record drifts F2/F5a/F5b/F6/F7a — task 371.

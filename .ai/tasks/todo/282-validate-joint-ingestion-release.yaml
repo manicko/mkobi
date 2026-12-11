@@ -7,14 +7,23 @@ type: verification
 status: blocked
 validate_gate: pending
 priority: high
-depends_on: ['271', '278', '279', '280', '281', '318']
+depends_on: ['271', '278', '279', '280', '281', '318', '367', '368', '370']
 blocked_by: >-
-  A live constrained-volume stack — the real non-root read-only image with the
-  multipart spool and the staging reserve both provisioned — plus the plan 11
-  capacity measurement evidence, which no longer exists in-tree and must be
-  re-supplied before this gate can run. Plan 10 OPS-017 has shipped (the declared
-  spool settings live in src/mkobi/config.py), so it is no longer a blocker, and no
-  blocked_by entry may name a plan file that was deleted at acceptance (G282-05).
+  Two external inputs remain, both owned outside this worktree and neither a task in
+  this queue: the plan 11 reserve derivation (how the 4 GiB default becomes the
+  production min_free/reserve value from the workload budget) and the maintainer's X-8
+  operations reserve value. The measurement evidence behind the derivation was deleted
+  at 28ad617c and the reserve value was never derived in-tree; both are owned by plan
+  11's producer / the maintainer, not by a gate run (audit F3). The lane and the
+  observables this task itself needs are no longer external: the production acceptance
+  lane is task 367, the spool-occupancy measurement is task 368, and the
+  constrained-volume procedure is task 370, each now a prerequisite in depends_on. The
+  concurrent over-capacity overlap measurement can be produced in-gate once the lane
+  (367) and the spool occupancy record (368) land; whether the gate must record it is a
+  maintainer decision because pass_criteria are protected, so it is not named as a
+  required step here. The reserve derivation and the X-8 value remain the two external
+  inputs. This entry names no plan file that was deleted at acceptance (G282-05); plan
+  10 OPS-017 has shipped and is not a blocker.
 source_reference: .ai/plans/postaudit/ingestion-artifacts/06-file-artifacts-remediation-plan.md
 source_section: Step 4 — coordinated rollout and acceptance criteria (block B18, .ai/plans/86-ingestion-artifacts-execution-plan.md)
 source_findings: [ART-201, ART-204, VAL-06-017, D2-03, G282-01, G282-05]
@@ -64,6 +73,10 @@ pass_criteria:
     observed returns the documented retryable problem rather than a spool error.
 failure_action: return the owning block task (271, 275, 278, 279, 280, or 281) to rework
 tests_to_run:
+  # Once task 367 lands, the generic test-acceptance entry point it introduces will be
+  # the lane this item names (for example:
+  #   .\Makefile.ps1 test-acceptance tests/test_container_legacy_upload_residence.py ).
+  # The original wording below is kept unchanged until then.
   - >-
     Run the documented Compose/Makefile container acceptance lane for the base
     production path; run tests/test_container_legacy_upload_residence.py and the
@@ -91,4 +104,48 @@ amendments:
       describes. The files note now names task 318 as the owner of that delivery
       and keeps the absence fact, which is still true. status, blocked_by and its
       external inputs, the pass criteria and failure_action are unchanged.
+  - date: '2026-12-11'
+    attributed: >-
+      Tech Lead on 2026-12-11, acting on the signed read-only audit at
+      .ai/tmp/audit-282.md (verdict BLOCKED), which authorises three prerequisite
+      tasks: task 367 (the production acceptance lane: F1, F1c, F8, A-OBS-1), task
+      368 (spool occupancy on the existing capacity record: F4, A-OBS-3) and task 370
+      (the constrained-volume acceptance procedure: F1b, R4, gated by research task
+      369).
+    dependency_correction: >-
+      depends_on gained '367', '368' and '370' after the six existing entries, in
+      order: the lane task, the spool task, the constrained-volume task. Without
+      these edges the gate could be dispatched while its own required lane, spool
+      measurement and constrained-volume procedure do not exist, which is exactly the
+      blocked state the audit recorded (F1, F4, F1b). The research gate 369 is not
+      listed here because task 370 already depends on it, so its no-go cancels 370 and
+      this edge propagates the cancellation instead of leaving an orphan.
+    blocked_by_rewrite: >-
+      blocked_by was rewritten to discharge finding A-OBS-2 (the entry did not name
+      the missing lane) and to separate what remains external from what is now owned.
+      External: the plan 11 reserve derivation and the maintainer's X-8 operations
+      reserve value — the measurement behind the derivation was deleted at 28ad617c and
+      the value was never derived in-tree, and both are owned outside this worktree
+      (audit F3). The concurrent over-capacity overlap measurement can be produced
+      in-gate once the lane (367) and the spool-occupancy record (368) land; whether the
+      gate must record it is a maintainer decision because pass_criteria are protected,
+      so it is not bound as a required step. Now owned by prerequisites: the production
+      acceptance lane (367), the spool-occupancy measurement (368) and the
+      constrained-volume procedure (370). The entry names no plan file that was deleted
+      at acceptance (G282-05).
+    tests_to_run_note: >-
+      tests_to_run will name the `test-acceptance` entry point that task 367 lands; the
+      future command is recorded as an inline comment inside tests_to_run and the
+      original wording is retained unchanged, nothing deleted.
+    no_go_disposition: >-
+      A task 369 `no-go` returns this task's constrained-volume criterion to the
+      maintainer as an unresolved external with F1b re-opened, never an indefinite
+      block: task 370 is withdrawn and this dependency is reported, not left silently
+      blocked.
+    unchanged: >-
+      status stays 'blocked' and was not written. goals, pass_criteria,
+      verification_steps, ownership, failure_action, verification_owner and executor
+      are untouched by this amendment, as is the 2026-12-09 amendment above. The `files`
+      field is untouched in this pass; the single citation-only correction to its note
+      (`0ef5b0da` is not an ancestor; the file lands at `626d5e3a`) is task 371's.
 

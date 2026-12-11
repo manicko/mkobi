@@ -1,0 +1,288 @@
+id: '368'
+title: Publish spool occupancy on the existing capacity record
+roadmap_milestone: PA-ING-06
+executor: DeepSeek V4.1 Flash
+verification_owner: Codex
+type: implementation
+status: pending
+validate_gate: pending
+priority: high
+
+# Independent of the lane (367): this is application-code observability, not an
+# environment. It shares no source or test file with 367, 369, 370 or 371, so it can
+# be dispatched in parallel; only the documentation file set is kept disjoint by
+# scope (see files). See the marker at the end of this file.
+depends_on: []
+
+source_reference: .ai/tmp/audit-282.md
+source_section: >-
+  §4 F4 (no supported measurement seam for spool slot occupancy exists — the only
+  outward signal is the refusal warning) and §9 A-OBS-3 (the `staging_capacity`
+  last-value record on `/health/detailed` is the pattern to reuse)
+source_findings: [F4, A-OBS-3]
+
+description: >-
+  Task 282's criterion 5 requires the independent spool to stay within
+  `spool_parser_slots` for the whole run, measured rather than asserted (audit F4).
+  Today `in_use` and `slots` are in-process properties of
+  `MultipartSpoolSlotLimiter`; the only outward signal is the refusal warning, which
+  proves the bound fired at one instant and not the whole-run occupancy, and
+  directory traversal of the spool is provably blind because POSIX unlink-on-create
+  leaves in-flight temporary files with no directory entry. This task publishes the
+  observable: `slots`, `in_use`, `refusals` and `peak_in_use`, derived from the
+  authoritative limiter and published on the existing `/health/detailed` capacity
+  record, following the shipped `staging_capacity` pattern. It is a permanent
+  operational capability, not a task-282 testing mechanism. It delivers the
+  observable that makes criterion 5 satisfiable; it does not edit criterion 5 itself,
+  which stays task 282's. Audit recommendation R3 ("re-scope criterion 5 if the
+  observable is refused") is moot: the maintainer accepted R2, so the observable is
+  published rather than the criterion weakened. The first `test-select` run in a fresh
+  checkout builds the pinned `test-app` image; a long first run is a build, not a
+  hang.
+
+goals:
+  - Publish slots, in_use, refusals and peak_in_use on the existing /health/detailed record
+  - Derive every value from the authoritative spool admission limiter without duplicating admission state
+  - Keep the counters concurrency-safe and record a true whole-run high-water mark without periodic sampling
+  - Preserve the existing health endpoint access controls, readiness semantics, failure behaviour and component set
+  - Scope parser-slot occupancy distinctly from spool byte utilization, recording the review as a completion note rather than a second acceptance
+
+files:
+  - path: src/mkobi/api/multipart_spool_slots.py
+    note: >-
+      The authoritative admission controller. Its process-wide limiter owns the
+      slots and the live in-use count; this task adds the cumulative counters and the
+      high-water mark beside that state, not a second copy of it.
+    targets:
+      - type: class
+        name: "MultipartSpoolSlotLimiter"
+      - type: method
+        name: "try_acquire"
+      - type: method
+        name: "release"
+      - type: property
+        name: "slots"
+      - type: property
+        name: "in_use"
+      - type: function
+        name: "install"
+      - type: function
+        name: "limiter_for"
+  - path: src/mkobi/app.py
+    note: >-
+      The `/health/detailed` handler publishes the capacity observation on the
+      existing `stale_processing_reconciler` component. The `staging_capacity`
+      sub-record is the pattern; the spool fields join it as a sibling sub-record so
+      the pinned component set is unchanged.
+    targets:
+      - type: function
+        name: "detailed_health_check"
+      - type: attribute
+        name: "app.state.reconciler_status"
+  - path: tests/test_upload_spool_slots.py
+    note: >-
+      Shared file: this task extends it. No other task in this batch edits it, so it
+      is not serialized. The new cases live in a class introduced by this task
+      (`TestMultipartSpoolSlotOccupancy`) beside the existing limiter tests.
+    targets:
+      - type: module
+        name: "tests.test_upload_spool_slots"
+      - type: class
+        name: "TestMultipartSpoolSlotOccupancy"
+        note: "New class introduced by this task."
+  - path: tests/test_health.py
+    note: >-
+      Shared file: this task extends it. No other task in this batch edits it.
+    targets:
+      - type: class
+        name: "TestDetailedHealthReconcilerComponent"
+      - type: class
+        name: "TestDetailedHealthCapacityObservation"
+  - path: docs/05-health/health-api.md
+    targets:
+      - type: section
+        name: "2.1 The `stale_processing_reconciler` Component"
+      - type: section
+        name: "The capacity observation"
+  - path: docs/11-guides/docker-capacity.md
+    targets:
+      - type: section
+        name: "Verify Effective Capacity (Sanitized)"
+
+changes:
+  - >-
+    Extend the process-wide `MultipartSpoolSlotLimiter` with cumulative `refusals`
+    and a `peak_in_use` high-water mark updated on every successful acquisition, so
+    the peak reflects the whole run rather than a periodic sample; keep `slots` and
+    `in_use` as the authoritative live values. All mutations stay on the same single
+    event-loop thread the limiter already assumes (its docstring states the count is
+    read and changed on the loop thread only); if any path can acquire or release
+    off that thread, guard the counter block explicitly rather than assuming. Expose
+    a read-only snapshot for the health handler; do not expose a second admission
+    object.
+  - >-
+    Publish a `multipart_spool` sub-record (`slots`, `in_use`, `refusals`,
+    `peak_in_use`) inside the existing `stale_processing_reconciler` component of
+    `detailed_health_check`, beside the existing `capacity` sub-record, reusing the
+    `capacity_observation()` last-value pattern. Do not add a component, endpoint,
+    exporter, background loop, persistent store or external dependency; keep the
+    pinned component set unchanged. Publish the record on both `detailed_health_check`
+    branches — the `reconciler_status is None` path and the started path — exactly as
+    the `capacity` sub-record is present on both. Read the limiter through the same
+    process-wide accessor the request path uses (`limiter_for`/`app.state`) so the
+    published values cannot drift from the enforced ones.
+  - >-
+    Keep the upload hot path cheap: the acquisition path increments a counter and a
+    maximum; it performs no I/O, no lock that can block, no logging and no allocation
+    of a second state object. Release is a decrement. Any cost added must be a
+    constant-time in-memory update.
+  - >-
+    Reference behaviour for the spool directory: a directory walk cannot see in-flight
+    spool bytes because POSIX unlink-on-create leaves them without a directory entry
+    (documented in `.ai/research/353-log-and-temporary-file-retention.md`); do not use
+    directory traversal to measure spool byte utilization. Review task 282's
+    criterion 5 wording and record the outcome as a required completion note — not an
+    acceptance criterion — that separates parser-slot occupancy (what these counters
+    measure) from spool filesystem byte utilization. If both are required for
+    criterion 5, state the byte measurement as a finding and scope it as its own
+    single acceptance rather than widening this task silently.
+  - >-
+    Add tests (extending `tests/test_upload_spool_slots.py` and
+    `tests/test_health.py`) covering concurrent admission, saturation to the declared
+    bound, refusal, resource release on success, and release on failure and
+    cancellation (validation error, unhandled exception, client disconnect), plus the
+    peak-occupancy reporting and the published-record shape. Do not weaken or remove
+    the existing limiter or health assertions.
+  - >-
+    Document the new fields and their semantics — metric meaning, process scope,
+    lifetime and reset behaviour (the counters are process-lifetime and reset when the
+    process restarts; the record is last-value, not an event stream covering restarts)
+    — in the health API reference (`docs/05-health/health-api.md`) and the operational
+    monitoring guide (`docs/11-guides/docker-capacity.md`). Do not edit a file another
+    task in this batch owns; record any acceptance-testing cross-reference in this
+    task's completion note instead of editing that file.
+
+# The maintainer's approved direction, preserved verbatim.
+extra_context: |
+  **Approved: Publish spool occupancy through the existing `/health/detailed` capacity record.**
+  This must be a permanent operational observability capability, not a task-282-specific testing mechanism.
+  - Reuse the existing capacity reporting structure and follow the established `staging_capacity` pattern.
+  - Expose `slots`, `in_use`, `refusals`, and `peak_in_use`.
+  - Derive the values from the authoritative existing spool admission controller. Do not duplicate admission state.
+  - Maintain accurate, concurrency-safe counters and high-water marks.
+  - Document metric semantics, process scope, lifetime, and reset behavior.
+  - Ensure that whole-run peak occupancy can be established without relying exclusively on periodic sampling.
+  - Review criterion 5 to distinguish parser-slot occupancy from actual spool filesystem byte utilization. If both are required, provide supported measurements for both.
+  - Do not use directory traversal to measure spool byte utilization, as unlinked temporary files remain allocated.
+  - Preserve the existing health endpoint access controls, readiness semantics, and failure behavior.
+  - Do not introduce a new endpoint, exporter, background monitoring process, persistent storage, or external monitoring dependency.
+  - Keep the implementation lightweight and avoid unnecessary operations on the upload hot path.
+  Add tests covering concurrent admission, saturation, refusal, resource release, failure and cancellation paths, and peak occupancy reporting.
+  Document the new capacity fields in the relevant API, operational monitoring, and acceptance testing documentation.
+  Do not weaken criterion 5 or substitute a single refusal event for whole-run occupancy evidence.
+  > Create a separate prerequisite task and keep task 282 blocked until the required measurements are supported and demonstrated.
+
+acceptance_criteria:
+  - >-
+    `/health/detailed` publishes a `multipart_spool` record carrying `slots`,
+    `in_use`, `refusals` and `peak_in_use`, on the existing
+    `stale_processing_reconciler` component (no new component, endpoint, exporter,
+    background process, persistent store or external dependency). The values are read
+    from the authoritative `MultipartSpoolSlotLimiter`; no second admission state is
+    created, and the published `in_use`/`slots` equal the values the guard enforces.
+  - >-
+    `peak_in_use` is a true whole-run high-water mark established from every admission
+    (updated on each acquisition), not from periodic sampling, and never exceeds
+    `slots`. `refusals` counts refused admissions cumulatively. The counters are
+    concurrency-safe under the limiter's threading assumption; if an off-loop path
+    exists it is guarded and the guarantee is stated.
+  - >-
+    Tests cover concurrent admission, saturation at the declared bound, refusal,
+    release on success, release on failure and on cancellation (validation error,
+    unhandled exception, client disconnect), and peak-occupancy reporting, and assert
+    the published record shape. The existing limiter and health assertions still pass.
+  - >-
+    The health endpoint keeps its access controls, readiness semantics, failure
+    behaviour and pinned component set unchanged, and the upload hot path gains only
+    constant-time in-memory counter updates (no I/O, no blocking lock, no logging).
+  - >-
+    This task scopes itself to parser-slot occupancy and does not claim spool
+    filesystem byte utilization: it does not measure bytes by directory traversal, and
+    it records the slot-versus-byte review as a required completion note. If bytes are
+    proven necessary for criterion 5, that requirement is recorded as a finding with
+    its own single acceptance rather than absorbed here. Task 282's criterion 5 text
+    itself is not edited.
+  - >-
+    The new fields are documented with their semantics, process scope, lifetime and
+    reset behaviour in the health API reference (`docs/05-health/health-api.md`) and
+    the operational monitoring guide (`docs/11-guides/docker-capacity.md`) only.
+
+acceptance_evidence:
+  - >-
+    Criterion 1: the `/health/detailed` response payload showing the `multipart_spool`
+    record beside `capacity` on both component branches, and the test that reads the
+    published `in_use`/`slots` and asserts they equal the values the guard enforces.
+  - >-
+    Criterion 2: the test that drives the limiter to saturation and asserts the
+    published `peak_in_use` never exceeds `slots`, is updated on each acquisition, and
+    that `refusals` counts refused admissions cumulatively.
+  - >-
+    Criterion 3: the added tests in `tests/test_upload_spool_slots.py` and
+    `tests/test_health.py` with their green run through
+    `.\Makefile.ps1 test-select`.
+  - >-
+    Criterion 4: the unchanged component-set and readiness assertions in
+    `tests/test_health.py` and the hot-path review note (constant-time update only).
+  - >-
+    Criterion 5: the scope statement in `changes` plus the required completion note
+    (slot occupancy vs byte utilization, and the finding + its own single acceptance if
+    bytes are required).
+  - >-
+    Criterion 6: the documentation diff in `docs/05-health/health-api.md` and
+    `docs/11-guides/docker-capacity.md` naming the four fields and their lifetime.
+
+# Required, not an acceptance criterion: the slot-vs-byte review is recorded here
+# so it cannot be a second ground for accepting the published record.
+completion_note: >-
+  Record the slot-versus-byte review: these counters measure parser-slot occupancy
+  only; spool filesystem byte utilization is not measured, and directory traversal
+  cannot measure it because POSIX unlink-on-create leaves in-flight files with no
+  directory entry. If bytes are proven necessary for task 282's criterion 5, record
+  that as a finding with its own single acceptance; do not widen this task silently.
+
+tests_to_run:
+  - ".\\Makefile.ps1 test-select tests/test_upload_spool_slots.py tests/test_health.py"
+  - "uv run ruff check src/mkobi/api/multipart_spool_slots.py src/mkobi/app.py tests/test_upload_spool_slots.py tests/test_health.py"
+
+out_of_scope:
+  - >-
+    The production acceptance lane (F1/F1c/F8/A-OBS-1) — task 367.
+  - >-
+    A genuinely size-constrained shared staging volume and its procedure (F8/R4) —
+    the research gate 369 and task 370.
+  - >-
+    Editing task 282's criterion 5 or any other part of task 282; this task supplies
+    the observable, not the criterion.
+  - >-
+    Measuring spool byte utilization by directory traversal (provably blind on
+    POSIX), and any new endpoint, Prometheus exporter, background monitor, persistent
+    counter store or external monitoring dependency.
+  - >-
+    The staging-capacity byte counters (`observed_free_bytes`, `refusal_count`,
+    `budget_*`) and their semantics, which are unchanged.
+  - >-
+    `docker/.env.production.example` capacity keys and the other documentation/record
+    drifts (F2/F5a/F5b/F6/F7a) — task 371.
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Serialization note.
+# The only files this task shares with the rest of the batch are documentation
+# headings inside the health/operational guides. This task owns
+# `docs/05-health/health-api.md` and the "Verify Effective Capacity" section of
+# `docs/11-guides/docker-capacity.md`. Task 367 owns `docs/11-guides/docker.md`,
+# `docs/11-guides/worktree-development.md`, `docs/06-backend/testing.md` and
+# `docs/10-deployment/deployment.md`; task 371 owns
+# `docker/.env.production.example`, the `docker/docker-compose.yml` comment and
+# `src/mkobi/models/error_response.py`. The sets are disjoint, so no `depends_on`
+# edge is required for the documentation half of this task.
+# ─────────────────────────────────────────────────────────────────────────────
