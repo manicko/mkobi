@@ -58,7 +58,7 @@ Byte counts are raw integers; there is no `MiB`/`GB` suffix. Defaults mirror
 | `MANAGED_BATCH__MAX_MEMBER_EXPANDED_BYTES` | `max_member_expanded_bytes` | 104857600 | Expanded bytes per member (100 MiB). The existing CSV loader enforces the **1073741824 bytes (1 GiB)** per-file ceiling, and both the API and the worker refuse a larger per-member value when settings are constructed at startup, before any job is admitted |
 | `MANAGED_BATCH__MAX_TOTAL_EXPANDED_BYTES` | `max_total_expanded_bytes` | 104857600 | Expanded bytes per batch (100 MiB) |
 | `MANAGED_BATCH__MAX_INTERMEDIATE_BYTES` | `max_intermediate_bytes` | 134217728 | Cumulative intermediate bytes (128 MiB) |
-| `MANAGED_BATCH__MAX_AGGREGATE_ROWS` | `max_aggregate_rows` | 250000 | Cumulative aggregate rows |
+| `MANAGED_BATCH__MAX_AGGREGATE_ROWS` | `max_aggregate_rows` | 250000 | Rows the batch publishes: the merged rows stored. The same admitted value also caps the live read and publication chunk size |
 | `MANAGED_BATCH__CHUNK_ROWS` | `chunk_rows` | 2000 | Reader chunk rows (must not exceed the row ceiling) |
 | `MANAGED_BATCH__JOB_TIMEOUT_SECONDS` | `job_timeout_seconds` | 900 | Managed deadline in seconds. Must stay below `LIFETIME_SECONDS` |
 | `MANAGED_BATCH__ADMISSION_TIMEOUT_SECONDS` | `admission_timeout_seconds` | 120 | Admission window; must not exceed the batch lifetime |
@@ -129,7 +129,7 @@ old code cannot read version 2.
 | `MAX_MEMBER_EXPANDED_BYTES` | snapshotted | preparation |
 | `MAX_TOTAL_EXPANDED_BYTES` | snapshotted | preparation |
 | `MAX_INTERMEDIATE_BYTES` | snapshotted | preparation |
-| `MAX_AGGREGATE_ROWS` | snapshotted | preparation row budget and the publication chunk cap |
+| `MAX_AGGREGATE_ROWS` | snapshotted | the published-row ceiling (compared with the rows the batch stores) and the read/publication chunk cap |
 | `JOB_TIMEOUT_SECONDS` | snapshotted as the execution duration | worker execution bound and the status observation hint |
 | `MAX_MEMBERS` | applied at admission, not stored | admission gate and the managed upload quota |
 | `CHUNK_ROWS` | live, capped by the admitted row budget | preparation and publication |

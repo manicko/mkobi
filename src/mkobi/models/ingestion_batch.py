@@ -298,6 +298,15 @@ class CleanupClaim(BatchContract):
 
 
 class BatchCounts(BatchContract):
+    """Source, eligible and aggregate row counts of one member or a whole batch.
+
+    ``aggregate_rows`` means the same thing on both carriers but names a
+    different population: on a prepared member it is that member's own part
+    rows, and on the prepared batch it is the stored (merged) rows the batch
+    publishes. The intermediate work volume is reported separately as
+    ``PreparedBatch.intermediate_rows`` and is not this count.
+    """
+
     source_rows: int = Field(default=0, ge=0)
     eligible_rows: int = Field(default=0, ge=0)
     excluded_rows: int = Field(default=0, ge=0)
@@ -514,6 +523,15 @@ class PreparedMember(BatchContract):
 
 
 class PreparedBatch(BatchContract):
+    """One prepared batch: its members, merged graphs and their counters.
+
+    ``counts.aggregate_rows`` is the stored-row count the batch publishes.
+    ``intermediate_rows`` is the intermediate work volume — member parts plus
+    merged parts — reported as capacity evidence and never compared with a
+    ceiling; the admitted aggregate row ceiling is compared with the merged
+    rows in ``counts.aggregate_rows`` alone.
+    """
+
     batch_id: UUID
     generation: int = Field(ge=1)
     token: UUID

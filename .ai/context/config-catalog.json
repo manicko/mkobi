@@ -2387,7 +2387,7 @@
       "env": "MANAGED_BATCH__MAX_AGGREGATE_ROWS",
       "classification": "operational",
       "type": "integer",
-      "unit": "rows",
+      "unit": "rows the batch publishes",
       "default": 250000,
       "default_kind": "literal",
       "default_expression": "",

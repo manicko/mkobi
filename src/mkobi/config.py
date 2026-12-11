@@ -1516,7 +1516,9 @@ class ManagedBatchSettings(BaseModel):
         default=250_000,
         gt=0,
         json_schema_extra=setting_field_metadata({
-            "unit": "rows",
+            # The ceiling compares only the merged rows the batch publishes; the
+            # same admitted value also caps the live read/publication chunk size.
+            "unit": "rows the batch publishes",
             "dependencies": ("managed_batch.chunk_rows",),
             "consumers": (
                 "data/processing/package_batch.py",

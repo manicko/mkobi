@@ -212,7 +212,7 @@ are in the [Configuration Reference](../99-reference/configuration-reference.md)
 | `MANAGED_BATCH__JOB_TIMEOUT_SECONDS` | `managed_batch.job_timeout_seconds` | `900` | seconds | service | app, queue-metrics, rq-worker |
 | `MANAGED_BATCH__LEASE_SAFETY_MARGIN_SECONDS` | `managed_batch.lease_safety_margin_seconds` | `10` | seconds | service | app, rq-worker |
 | `MANAGED_BATCH__LIFETIME_SECONDS` | `managed_batch.lifetime_seconds` | `86400` | seconds | service | app, rq-worker |
-| `MANAGED_BATCH__MAX_AGGREGATE_ROWS` | `managed_batch.max_aggregate_rows` | `250000` | rows | service | app, rq-worker |
+| `MANAGED_BATCH__MAX_AGGREGATE_ROWS` | `managed_batch.max_aggregate_rows` | `250000` | rows the batch publishes | service | app, rq-worker |
 | `MANAGED_BATCH__MAX_ATTEMPTS` | `managed_batch.max_attempts` | `3` | attempts | service | app, rq-worker |
 | `MANAGED_BATCH__MAX_INTERMEDIATE_BYTES` | `managed_batch.max_intermediate_bytes` | `134217728` | bytes | service | app, rq-worker |
 | `MANAGED_BATCH__MAX_MEMBER_COMPRESSED_BYTES` | `managed_batch.max_member_compressed_bytes` | `104857600` | bytes | service | app, rq-worker |

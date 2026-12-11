@@ -102,12 +102,14 @@ class StagingProbe:
 def test_two_members_sharing_one_key_distinguish_part_merged_and_cumulative(
     tmp_path: Path,
 ) -> None:
-    """Exact-key members: member parts, merged graphs and the cumulative charge.
+    """Exact-key members: member parts, merged graphs and the intermediate volume.
 
     The two members carry the *same* canonical row, so every stored graph's merged
     template holds a single group row while the per-member parts hold one each. The
-    cumulative production charge must cover both members' parts **and** the final
-    merge, so it is strictly greater than the sum of the member parts.
+    intermediate work volume covers both members' parts and the final merge
+    (8 x 2 + 8 x 1 = 24) and is reported, never compared with a ceiling. The
+    admitted aggregate row ceiling compares only the eight merged rows, so the same
+    reduction also completes under a ceiling below the member-part total.
     """
     paths = write_inventory(
         tmp_path / "inventory",
@@ -134,11 +136,25 @@ def test_two_members_sharing_one_key_distinguish_part_merged_and_cumulative(
 
     member_part_bytes = sum(member.intermediate_bytes for member in report.members)
     assert member_part_bytes > 0
-    # The cumulative charge includes the merge, so it strictly exceeds the parts.
+    # The intermediate work volume covers the merge as well as the parts.
     assert report.counts.intermediate_bytes > member_part_bytes
     # 8 stored graphs x 2 member parts, plus 8 merged graphs of one row each.
     assert report.counts.intermediate_rows == 8 * 2 + 8 * 1
     assert report.counts.source_rows == report.counts.eligible_rows == 2
+
+    # The admitted ceiling sits between the merged count (8) and the member-part
+    # total (16). The real reduction completes, proving the ceiling is charged for
+    # the merged rows the batch publishes rather than for both passes.
+    bounded = adapter.prepare_capacity(
+        paths,
+        settings=settings(max_aggregate_rows=12),
+        scratch_parent=tmp_path / "scratch-bounded",
+    )
+    assert bounded.state is adapter.CapacityState.COMPLETE
+    assert bounded.stop is None
+    assert sum(member.aggregate_rows for member in bounded.members) == 16
+    assert bounded.counts.aggregate_rows == 8
+    assert bounded.counts.intermediate_rows == 8 * 2 + 8 * 1
 
     # The reported numbers are sanitized: no host path and no row content.
     payload = adapter.serialize_report(report.as_report())
@@ -227,7 +243,9 @@ def test_parquet_charge_reconciles_to_the_written_parts_before_cleanup(
 @pytest.mark.parametrize(
     ("overrides", "detected"),
     [
-        ({"max_aggregate_rows": 22}, adapter.CapacityStop.AGGREGATE_ROWS),
+        # The ceiling compares the merged rows only, so refusal needs a cap below
+        # the eight merged rows (and at least the reader chunk size).
+        ({"max_aggregate_rows": 7, "chunk_rows": 1}, adapter.CapacityStop.AGGREGATE_ROWS),
         ({"max_intermediate_bytes": 10}, adapter.CapacityStop.INTERMEDIATE_BYTES),
         ({"max_member_expanded_bytes": 8}, adapter.CapacityStop.EXPANDED_BYTES),
     ],

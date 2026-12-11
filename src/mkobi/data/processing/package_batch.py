@@ -79,6 +79,16 @@ class _Budget:
     never from the live settings, so a deployment change cannot alter an accepted
     batch. ``chunk_rows`` stays live tuning, already capped by the admitted row
     budget.
+
+    Two row counters are kept and exactly one of them is a ceiling:
+
+    * ``published_rows`` is charged for the merged parts the batch publishes and
+      is the only counter compared with ``policy.max_aggregate_rows``.
+    * ``intermediate_rows`` is the intermediate work volume — member parts plus
+      merged parts — reported as evidence and never compared with any ceiling.
+
+    ``max_intermediate_bytes`` remains the sole bound on the artefacts those
+    passes write; it is charged before every parquet write.
     """
 
     def __init__(
@@ -90,7 +100,8 @@ class _Budget:
         self.policy = policy
         self.chunk_rows = chunk_rows
         self.check_cancelled = check_cancelled
-        self.rows = 0
+        self.published_rows = 0
+        self.intermediate_rows = 0
         self.bytes = 0
         self.failure: AppException | None = None
 
@@ -98,14 +109,23 @@ class _Budget:
         if self.check_cancelled is not None:
             self.check_cancelled()
 
-    def charge_rows(self, count: int) -> None:
+    def charge_intermediate_rows(self, count: int) -> None:
+        """Account a member's part rows as intermediate work only."""
         self.check()
-        if self.rows + count > self.policy.max_aggregate_rows:
+        self.intermediate_rows += count
+
+    def charge_published_rows(self, count: int) -> None:
+        """Account the merged rows this batch publishes against its ceiling."""
+        self.check()
+        if self.published_rows + count > self.policy.max_aggregate_rows:
             raise AppException(
                 code=ErrorCode.FILE_TOO_LARGE,
                 detail="Managed aggregate row budget exceeded",
             )
-        self.rows += count
+        self.published_rows += count
+        # A merged part is intermediate work too, so the reported volume still
+        # covers both passes without being compared with the row ceiling.
+        self.intermediate_rows += count
 
     def charge_bytes(self, count: int) -> None:
         if self.bytes + count > self.policy.max_intermediate_bytes:
@@ -535,7 +555,15 @@ def _write_parts(
     staging: BatchStaging,
     budget: _Budget,
     dates: set[date] | None = None,
+    *,
+    published: bool = False,
 ) -> PreparedGraph:
+    """Write one graph's parts, accounting each frame's rows as it is emitted.
+
+    The member pass (``published=False``) charges only the intermediate work
+    volume; the merge pass (``published=True``) additionally charges the merged
+    rows the batch publishes against the admitted aggregate row ceiling.
+    """
     parts: list[PreparedGraphPart] = []
     iterator = CSVLoader.checked_batches(source, budget.chunk_rows)
     try:
@@ -543,7 +571,10 @@ def _write_parts(
             for frame in output.iter_slices(budget.chunk_rows):
                 if frame.is_empty():
                     continue
-                budget.charge_rows(frame.height)
+                if published:
+                    budget.charge_published_rows(frame.height)
+                else:
+                    budget.charge_intermediate_rows(frame.height)
                 if not frame.select(
                     pl.all_horizontal([
                         pl.col(name).is_null() | pl.col(name).is_finite()
@@ -701,7 +732,7 @@ def _prepare_member(
             code=ErrorCode.VALIDATION_ERROR, detail="Invalid managed source schema"
         ) from exc
     eligible_rows = _count(canonical, budget.chunk_rows)
-    before_rows, before_bytes = budget.rows, budget.bytes
+    before_rows, before_bytes = budget.intermediate_rows, budget.bytes
     graphs = tuple(
         _write_parts(
             _group(canonical, graph.dimensions, graph.measure_ids),
@@ -717,7 +748,7 @@ def _prepare_member(
         source_rows=source_rows,
         eligible_rows=eligible_rows,
         excluded_rows=source_rows - eligible_rows,
-        aggregate_rows=budget.rows - before_rows,
+        aggregate_rows=budget.intermediate_rows - before_rows,
     )
     return PreparedMember(
         member_id=declaration.id,
@@ -888,6 +919,7 @@ def prepare_batch(
                 claim,
                 staging,
                 budget,
+                published=True,
             )
         else:
             graph = template
@@ -906,7 +938,7 @@ def prepare_batch(
             aggregate_rows=final_rows,
         ),
         incoming_dates=tuple(sorted(incoming_dates)),
-        intermediate_rows=budget.rows,
+        intermediate_rows=budget.intermediate_rows,
         intermediate_bytes=budget.bytes,
     )
 

@@ -144,7 +144,7 @@ from this document.
 | `managed_batch.job_timeout_seconds` | `MANAGED_BATCH__JOB_TIMEOUT_SECONDS` | operational | integer | seconds | `900` | > 0 | operator | service | app, queue-metrics, rq-worker |
 | `managed_batch.lease_safety_margin_seconds` | `MANAGED_BATCH__LEASE_SAFETY_MARGIN_SECONDS` | operational | integer | seconds | `10` | > 0 | operator | service | app, rq-worker |
 | `managed_batch.lifetime_seconds` | `MANAGED_BATCH__LIFETIME_SECONDS` | operational | integer | seconds | `86400` | > 0 | operator | service | app, rq-worker |
-| `managed_batch.max_aggregate_rows` | `MANAGED_BATCH__MAX_AGGREGATE_ROWS` | operational | integer | rows | `250000` | > 0 | operator | service | app, rq-worker |
+| `managed_batch.max_aggregate_rows` | `MANAGED_BATCH__MAX_AGGREGATE_ROWS` | operational | integer | rows the batch publishes | `250000` | > 0 | operator | service | app, rq-worker |
 | `managed_batch.max_attempts` | `MANAGED_BATCH__MAX_ATTEMPTS` | operational | integer | attempts | `3` | > 0 | operator | service | app, rq-worker |
 | `managed_batch.max_intermediate_bytes` | `MANAGED_BATCH__MAX_INTERMEDIATE_BYTES` | operational | integer | bytes | `134217728` | > 0 | operator | service | app, rq-worker |
 | `managed_batch.max_member_compressed_bytes` | `MANAGED_BATCH__MAX_MEMBER_COMPRESSED_BYTES` | operational | integer | bytes | `104857600` | > 0 | public | service | app, rq-worker |

@@ -397,7 +397,10 @@ def test_cumulative_budgets_refuse_and_preserve_originals(tmp_path, budget):
             max_member_expanded_bytes=expanded, max_total_expanded_bytes=expanded
         )
     elif budget == "max_aggregate_rows":
-        values["max_aggregate_rows"] = 22
+        # The ceiling compares only the merged rows the batch publishes: two
+        # members sharing one canonical key publish 11 merged rows while their
+        # parts total 22, so a cap below 11 (and at least chunk_rows) refuses.
+        values["max_aggregate_rows"] = 10
     else:
         values["max_intermediate_bytes"] = 10
     settings = ManagedBatchSettings(**values)
@@ -411,6 +414,56 @@ def test_cumulative_budgets_refuse_and_preserve_originals(tmp_path, budget):
     assert sum(p.stat().st_size for p in staging.root.rglob("*.parquet")) <= values.get(
         "max_intermediate_bytes", 128 * 1024**2
     )
+
+
+@pytest.mark.parametrize(
+    ("max_aggregate_rows", "refused"),
+    [
+        (12, False),  # the merged count is strictly below the ceiling
+        (11, False),  # the merged count is exactly at the ceiling
+        (10, True),  # the merged count is one row over the ceiling
+    ],
+)
+def test_admitted_row_budget_compares_published_rows_not_member_parts(
+    tmp_path, max_aggregate_rows, refused
+):
+    """The admitted row ceiling bounds the merged rows the batch publishes.
+
+    Both members carry the same canonical key, so the member parts sum to 22
+    rows (eleven stored graphs each) while the merged graphs hold 11. Charging
+    the member parts would refuse this batch at any ceiling below 22 even though
+    the store publishes only 11; the ceiling is therefore compared with the
+    merged rows alone, and the intermediate volume keeps its own byte bound.
+    """
+    inputs = batch_input(tmp_path, [[source_row()], [source_row()]], compressed=True)
+    settings = ManagedBatchSettings(
+        chunk_rows=1, max_aggregate_rows=max_aggregate_rows
+    )
+    if refused:
+        with pytest.raises(AppException) as raised:
+            prepare_batch(*frozen(inputs, settings), settings)
+        assert raised.value.code is ErrorCode.FILE_TOO_LARGE
+        assert raised.value.detail == "Managed aggregate row budget exceeded"
+        # A refusal never leaves an in-flight part behind, and preparation never
+        # publishes: the batch stays unstated rather than partially stored.
+        assert not list(inputs[2].root.rglob("*.partial"))
+        return
+
+    result = prepare_batch(*frozen(inputs, settings), settings)
+    merged_rows = sum(part.rows for graph in result.graphs for part in graph.parts)
+    member_rows = sum(
+        member.preparation.counts.aggregate_rows for member in result.members
+    )
+    # The member-part sum exceeds the admitted ceiling; the merged count does not.
+    assert member_rows == 22 and member_rows > settings.max_aggregate_rows
+    assert merged_rows == 11 and merged_rows <= settings.max_aggregate_rows
+    # The three counters stay honest: the batch reports what it stores, and each
+    # member still reports its own part rows.
+    assert result.counts.aggregate_rows == merged_rows
+    assert [
+        member.preparation.counts.aggregate_rows for member in result.members
+    ] == [11, 11]
+    assert not list(inputs[2].root.rglob("*.partial"))
 
 
 def test_preparation_reads_compressed_bounds_from_the_admitted_policy(tmp_path):
@@ -588,7 +641,12 @@ def test_rebuilt_admission_carries_the_admitted_budget_through_a_restart(tmp_pat
 
 
 def test_live_chunk_rows_are_capped_by_the_admitted_row_budget(tmp_path):
-    """Live reader tuning cannot exceed the admitted aggregate row budget."""
+    """The admitted row budget caps live reader tuning and refuses its own overrun.
+
+    The live chunk size is ``min(chunk_rows, max_aggregate_rows)``; the same
+    admitted ceiling is then compared with the merged rows this batch publishes
+    (eleven stored graphs), so a batch publishing more than the ceiling refuses.
+    """
     from mkobi.models.ingestion_batch import effective_chunk_rows
 
     policy = execution_policy_snapshot(
