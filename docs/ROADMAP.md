@@ -26,7 +26,7 @@ related:
 | Milestone | Status | Owner | Open tasks | Next action |
 | --- | --- | --- | --- | --- |
 | [PA-ING-05](roadmap/r-01-pa-ingestion.md#pa-ing-05) | in-progress | implementor | 0 | - |
-| [PA-ING-06](roadmap/r-01-pa-ingestion.md#pa-ing-06) | in-progress | implementor | 1 | 282 - Validate the joint ingestion release in the production path |
+| [PA-ING-06](roadmap/r-01-pa-ingestion.md#pa-ing-06) | in-progress | implementor | 0 | - |
 | [IA-01](roadmap/r-03-identity-access.md#ia-01) | in-progress | tech-lead | 0 | - |
 | [TRR-01](roadmap/r-04-theiss-row-reduction.md#trr-01) | in-progress | tech-lead | 2 | 338 - Agree the generic mergeable-state design with the owner and decompose the generic additive-APPEND implementation |
 | [TRR-02](roadmap/r-04-theiss-row-reduction.md#trr-02) | in-progress | tech-lead | 12 | 216 - Verify Theiss filter behavior and compare dashboard read timings |
