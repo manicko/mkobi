@@ -41,6 +41,16 @@ repository; task state is read from ``.ai/tasks/{todo,done}`` by the
     checked by the renderer's structural validator before the write; the verdict
     is "structurally valid, render unverified", never a claimed render.
 
+``objective``
+    Plans one objective lifecycle transition against ``.ai/objectives.yaml``:
+    ``admit``, ``achieve``, ``defer``, ``reject``, ``supersede``, ``reopen`` and
+    ``amend``. It is read-only by default - it prints the exact diff and exits
+    ``0`` - and with ``--apply`` it runs the whole request under the writer lock
+    of :mod:`planning_write`, recovering a pending journal first and
+    regenerating the generated views afterwards through the renderer above. A
+    refusal exits ``1`` with its stable code on stdout; a held lock or an
+    unreadable checkout exits ``2``.
+
 Check vocabulary
 ----------------
 
@@ -157,8 +167,10 @@ from typing import Any
 from urllib.parse import unquote
 
 import planning_graph
+import planning_lifecycle
 import planning_render
 import planning_state
+import planning_write
 import yaml
 
 logger = logging.getLogger(__name__)
@@ -1549,6 +1561,431 @@ def command_render(root: Path) -> int:
 
 
 # ---------------------------------------------------------------------------
+# Objective lifecycle
+# ---------------------------------------------------------------------------
+
+#: The verbs ``roadmap.py objective`` accepts and the one-line help each carries.
+OBJECTIVE_VERB_HELP = (
+    ("admit", "Admit a new objective before any finding exists."),
+    ("achieve", "Record achievement with pinned evidence per mandatory criterion."),
+    ("defer", "Defer an objective with a re-entry condition and a review date."),
+    ("reject", "Reject an objective with an authorised decider and a reason."),
+    ("supersede", "Supersede an objective with an existing successor."),
+    ("reopen", "Return a deferred or rejected objective to active."),
+    ("amend", "Append an attributed amendment, attaching findings if named."),
+)
+
+
+def _add_objective_root(parser: argparse.ArgumentParser) -> None:
+    """Add the root switch to one objective verb.
+
+    The default is suppressed so an explicit ``--root`` given before the verb is
+    not overwritten by the verb's own default.
+    """
+    parser.add_argument(
+        "-Root",
+        "--root",
+        dest="root",
+        type=Path,
+        default=argparse.SUPPRESS,
+        help="Repository root to use (default: the checkout holding this tool).",
+    )
+
+
+def _add_objective_arguments(parser: argparse.ArgumentParser, verb: str) -> None:
+    """Add the switches one objective verb accepts."""
+    _add_objective_root(parser)
+    parser.add_argument(
+        "--apply",
+        action="store_true",
+        help="Write the transition through the journal; without it the exact diff "
+        "is printed and nothing is written.",
+    )
+    parser.add_argument(
+        "--date",
+        default=None,
+        help="The decision date as ISO YYYY-MM-DD (default: today).",
+    )
+    if verb == "admit":
+        parser.add_argument("--statement", required=True, help="The problem, verbatim.")
+        parser.add_argument("--owner", required=True, help="The accountable role.")
+        parser.add_argument(
+            "--kind",
+            required=True,
+            help="'product' or 'maintenance'.",
+        )
+        parser.add_argument("--scope", required=True, help="What the objective covers.")
+        parser.add_argument("--milestone", default=None, help="The milestone it serves.")
+        parser.add_argument(
+            "--milestone-authorisation",
+            dest="milestone_authorisation",
+            default=None,
+            help="The note authorising an objective with no milestone.",
+        )
+        parser.add_argument(
+            "--maintenance-justification",
+            dest="maintenance_justification",
+            default=None,
+            help="The routine a 'maintenance' objective preserves.",
+        )
+        parser.add_argument(
+            "--id",
+            dest="identifier",
+            default=None,
+            help="An explicit OBJ-NNN; the default is the next free id.",
+        )
+        parser.add_argument(
+            "--criterion",
+            action="append",
+            default=[],
+            metavar="ID=STATEMENT",
+            help="A mandatory acceptance criterion (repeatable).",
+        )
+        parser.add_argument(
+            "--optional-criterion",
+            dest="optional_criterion",
+            action="append",
+            default=[],
+            metavar="ID=STATEMENT",
+            help="An optional acceptance criterion (repeatable).",
+        )
+        parser.add_argument(
+            "--discovery-criterion",
+            dest="discovery_criterion",
+            action="append",
+            default=[],
+            metavar="ID=STATEMENT::ACTION",
+            help="A criterion whose resolution is itself discovery (repeatable).",
+        )
+        parser.add_argument(
+            "--source",
+            action="append",
+            default=[],
+            metavar="SOURCE::SECTION",
+            help="A source entry, with the section that states the problem.",
+        )
+        parser.add_argument(
+            "--finding",
+            action="append",
+            default=[],
+            metavar="SOURCE=FINDING",
+            help="A finding already known at admission (repeatable).",
+        )
+        return
+    parser.add_argument("objective", help="The OBJ-NNN the transition acts on.")
+    if verb == "achieve":
+        parser.add_argument("--decided-by", dest="decided_by", required=True)
+        parser.add_argument("--summary", required=True)
+        parser.add_argument("--rationale", required=True)
+        parser.add_argument(
+            "--evidence",
+            action="append",
+            default=[],
+            metavar="CRITERION|PATH|REVISION|OBSERVED",
+            help="One pinned proof per mandatory criterion (repeatable).",
+        )
+    elif verb == "defer":
+        parser.add_argument("--decided-by", dest="decided_by", required=True)
+        parser.add_argument("--rationale", required=True)
+        parser.add_argument("--reentry-when", dest="reentry_when", required=True)
+        parser.add_argument("--review-by", dest="review_by", required=True)
+    elif verb == "reject":
+        parser.add_argument("--decided-by", dest="decided_by", required=True)
+        parser.add_argument("--rationale", required=True)
+    elif verb == "supersede":
+        parser.add_argument("--decided-by", dest="decided_by", required=True)
+        parser.add_argument("--successor", required=True)
+        parser.add_argument("--rationale", required=True)
+    elif verb == "reopen":
+        parser.add_argument("--actor", required=True)
+        parser.add_argument("--rationale", required=True)
+    elif verb == "amend":
+        parser.add_argument("--actor", required=True)
+        parser.add_argument("--rationale", required=True)
+        parser.add_argument("--field", required=True)
+        parser.add_argument(
+            "--finding",
+            action="append",
+            default=[],
+            metavar="SOURCE=FINDING",
+            help="Attach a discovered finding to an admitted source (repeatable).",
+        )
+
+
+def _pair(raw: str, label: str) -> tuple[str, str]:
+    """Return ``NAME=VALUE``, refusing a malformed pair."""
+    name, separator, value = raw.partition("=")
+    if not separator or not name.strip() or not value.strip():
+        raise RoadmapError(f"--{label} expects NAME=VALUE, got {raw!r}")
+    return name.strip(), value.strip()
+
+
+def _section_pair(raw: str) -> tuple[str, str]:
+    """Return ``SOURCE::SECTION``, refusing a malformed pair."""
+    source, separator, section = raw.partition("::")
+    if not separator or not source.strip() or not section.strip():
+        raise RoadmapError(f"--source expects SOURCE::SECTION, got {raw!r}")
+    return source.strip(), section.strip()
+
+
+def _criterion_drafts(
+    options: argparse.Namespace,
+) -> tuple[planning_lifecycle.CriterionDraft, ...]:
+    """Return the criteria one admission request names."""
+    drafts: list[planning_lifecycle.CriterionDraft] = []
+    for raw in options.criterion:
+        identifier, statement = _pair(raw, "criterion")
+        drafts.append(
+            planning_lifecycle.CriterionDraft(id=identifier, statement=statement)
+        )
+    for raw in options.optional_criterion:
+        identifier, statement = _pair(raw, "optional-criterion")
+        drafts.append(
+            planning_lifecycle.CriterionDraft(
+                id=identifier,
+                statement=statement,
+                mandatory=False,
+            )
+        )
+    for raw in options.discovery_criterion:
+        identifier, remainder = _pair(raw, "discovery-criterion")
+        statement, separator, action = remainder.partition("::")
+        if not separator or not statement.strip() or not action.strip():
+            raise RoadmapError(
+                f"--discovery-criterion expects ID=STATEMENT::ACTION, got {raw!r}"
+            )
+        drafts.append(
+            planning_lifecycle.CriterionDraft(
+                id=identifier,
+                statement=statement.strip(),
+                requires_discovery=True,
+                resolution_action=action.strip(),
+            )
+        )
+    return tuple(drafts)
+
+
+def _source_drafts(
+    options: argparse.Namespace,
+) -> tuple[planning_lifecycle.SourceDraft, ...]:
+    """Return the source entries one admission request names."""
+    findings: dict[str, list[str]] = {}
+    for raw in options.finding:
+        source, finding = _pair(raw, "finding")
+        findings.setdefault(source, []).append(finding)
+    drafts: list[planning_lifecycle.SourceDraft] = []
+    for raw in options.source:
+        source, section = _section_pair(raw)
+        drafts.append(
+            planning_lifecycle.SourceDraft(
+                source=source,
+                section=section,
+                findings=tuple(findings.pop(source, ())),
+            )
+        )
+    if findings:
+        raise RoadmapError(
+            f"--finding names source {sorted(findings)[0]!r}, which --source does "
+            "not declare"
+        )
+    return tuple(drafts)
+
+
+def _evidence_drafts(
+    values: Sequence[str],
+) -> tuple[planning_lifecycle.EvidenceDraft, ...]:
+    """Return the pinned evidence entries one achievement request names."""
+    drafts: list[planning_lifecycle.EvidenceDraft] = []
+    for raw in values:
+        parts = [part.strip() for part in raw.split("|")]
+        if len(parts) != 4 or not all(parts):
+            raise RoadmapError(
+                "--evidence expects CRITERION|PATH|REVISION|OBSERVED, got "
+                f"{raw!r}"
+            )
+        drafts.append(
+            planning_lifecycle.EvidenceDraft(
+                criterion=parts[0],
+                path=parts[1],
+                revision=parts[2],
+                observed=parts[3],
+            )
+        )
+    return tuple(drafts)
+
+
+def _finding_pairs(values: Sequence[str]) -> tuple[tuple[str, str], ...]:
+    """Return the ``(source, finding)`` pairs one amendment names."""
+    return tuple(_pair(raw, "finding") for raw in values)
+
+
+def _plan_objective(
+    root: Path,
+    options: argparse.Namespace,
+) -> planning_lifecycle.Transition:
+    """Return the validated transition one CLI request describes."""
+    verb = options.verb
+    if verb == "admit":
+        draft = planning_lifecycle.ObjectiveDraft(
+            statement=options.statement,
+            owner=options.owner,
+            kind=options.kind,
+            scope=options.scope,
+            criteria=_criterion_drafts(options),
+            sources=_source_drafts(options),
+            milestone=options.milestone,
+            milestone_authorisation=options.milestone_authorisation,
+            maintenance_justification=options.maintenance_justification,
+            identifier=options.identifier,
+        )
+        return planning_lifecycle.admit_objective(root, draft)
+    if verb == "achieve":
+        return planning_lifecycle.achieve_objective(
+            root,
+            options.objective,
+            decided_by=options.decided_by,
+            summary=options.summary,
+            rationale=options.rationale,
+            evidence=_evidence_drafts(options.evidence),
+            decided_at=options.date,
+        )
+    if verb == "defer":
+        return planning_lifecycle.defer_objective(
+            root,
+            options.objective,
+            decided_by=options.decided_by,
+            rationale=options.rationale,
+            reentry_when=options.reentry_when,
+            review_by=options.review_by,
+            decided_at=options.date,
+        )
+    if verb == "reject":
+        return planning_lifecycle.reject_objective(
+            root,
+            options.objective,
+            decided_by=options.decided_by,
+            rationale=options.rationale,
+            decided_at=options.date,
+        )
+    if verb == "supersede":
+        return planning_lifecycle.supersede_objective(
+            root,
+            options.objective,
+            decided_by=options.decided_by,
+            successor=options.successor,
+            rationale=options.rationale,
+            decided_at=options.date,
+        )
+    if verb == "reopen":
+        return planning_lifecycle.reopen_objective(
+            root,
+            options.objective,
+            actor=options.actor,
+            rationale=options.rationale,
+            decided_at=options.date,
+        )
+    if verb == "amend":
+        return planning_lifecycle.amend_objective(
+            root,
+            options.objective,
+            actor=options.actor,
+            rationale=options.rationale,
+            field=options.field,
+            findings=_finding_pairs(options.finding),
+            decided_at=options.date,
+        )
+    raise RoadmapError(f"unknown objective verb {verb!r}")
+
+
+def _noop_line(verb: str, transition: planning_lifecycle.Transition) -> str:
+    """Return the line a no-op transition prints."""
+    return (
+        f"roadmap objective {verb}: no change; {transition.objective} already "
+        "records this outcome\n"
+    )
+
+
+def _refusal_line(verb: str, code: str, detail: str, action: str) -> str:
+    """Return the lines a refusal prints: the code, the detail and the next input."""
+    line = f"roadmap objective {verb}: refused [{code}] {detail}\n"
+    if action:
+        line += f"  next: {action}\n"
+    return line
+
+
+def _write_stdout(text: str) -> None:
+    """Write to stdout, degrading a glyph the console cannot encode.
+
+    A diff prints the ledger verbatim, and this host's console code page cannot
+    encode every character the ledger carries. The write is what must not fail;
+    the file itself is always written as UTF-8.
+    """
+    stream = sys.stdout
+    try:
+        stream.write(text)
+    except UnicodeEncodeError:
+        encoding = stream.encoding or "utf-8"
+        stream.write(text.encode(encoding, errors="replace").decode(encoding))
+
+
+def command_objective(root: Path, options: argparse.Namespace) -> int:
+    """Plan, print and optionally apply one objective lifecycle transition.
+
+    Without ``--apply`` nothing is written: the exact diff is printed and the
+    command exits ``0``. With ``--apply`` the whole request runs under the writer
+    lock - recovery of a pending journal first, then a fresh plan against the
+    recovered ledger, then the transaction - and the generated views are
+    regenerated through the existing renderer. A refusal exits ``1`` with its
+    code on stdout; a held lock or an unreadable checkout exits ``2``.
+    """
+    verb = options.verb
+    try:
+        if not options.apply:
+            transition = _plan_objective(root, options)
+            if transition.noop:
+                _write_stdout(_noop_line(verb, transition))
+                return EXIT_OK
+            _write_stdout(transition.diff())
+            _write_stdout(
+                f"roadmap objective {verb}: dry run; pass --apply to write "
+                f"{planning_state.OBJECTIVES_PATH.as_posix()}\n"
+            )
+            return EXIT_OK
+        with planning_write.acquire_writer_lock(root) as lock:
+            planning_write.recover_pending(root, lock=lock)
+            transition = _plan_objective(root, options)
+            if transition.noop:
+                _write_stdout(_noop_line(verb, transition))
+                return EXIT_OK
+            result = planning_lifecycle.apply_transition(
+                root,
+                transition,
+                lock=lock,
+            )
+    except planning_lifecycle.TransitionRefusal as refusal:
+        _write_stdout(
+            _refusal_line(verb, refusal.code, refusal.detail, refusal.action)
+        )
+        return EXIT_FAIL
+    except planning_write.WriterLockTimeout as exc:
+        _write_stdout(f"roadmap objective {verb}: {exc.code}: {exc.detail}\n")
+        return EXIT_USAGE
+    except planning_write.WriteConflict as exc:
+        _write_stdout(_refusal_line(verb, exc.code, exc.detail, ""))
+        return EXIT_FAIL
+    _write_stdout(
+        f"roadmap objective {verb}: applied {transition.objective} in "
+        f"transaction {result.transaction}\n"
+    )
+    if (root / ROADMAP_DOC).is_file() and command_render(root) != EXIT_OK:
+        _write_stdout(
+            "roadmap objective: the transition is applied; the generated view "
+            "could not be regenerated\n"
+        )
+    return EXIT_OK
+
+
+# ---------------------------------------------------------------------------
 # Command line
 # ---------------------------------------------------------------------------
 
@@ -1574,6 +2011,23 @@ def _build_parser() -> argparse.ArgumentParser:
             default=None,
             help="Repository root to use (default: the checkout holding this tool).",
         )
+    objective = commands.add_parser(
+        "objective",
+        help="Plan, print and apply one objective lifecycle transition.",
+        allow_abbrev=False,
+    )
+    objective.add_argument(
+        "-Root",
+        "--root",
+        dest="root",
+        type=Path,
+        default=None,
+        help="Repository root to use (default: the checkout holding this tool).",
+    )
+    verbs = objective.add_subparsers(dest="verb", required=True)
+    for name, help_text in OBJECTIVE_VERB_HELP:
+        verb = verbs.add_parser(name, help=help_text, allow_abbrev=False)
+        _add_objective_arguments(verb, name)
     return parser
 
 
@@ -1594,6 +2048,8 @@ def main(argv: Sequence[str] | None = None, *, root: Path | None = None) -> int:
             resolved = find_repo_root(Path(__file__).resolve().parent)
         if options.command == "render":
             return command_render(resolved)
+        if options.command == "objective":
+            return command_objective(resolved, options)
         return command_check(resolved)
     except RoadmapError as exc:
         logger.error("%s", exc)
