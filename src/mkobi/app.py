@@ -23,6 +23,7 @@ from mkobi.api import routes
 from mkobi.api.deps import require_admin_role
 from mkobi.api.multipart_spool_slots import (
     install as install_multipart_spool_slots,
+    limiter_for as multipart_spool_limiter_for,
 )
 from mkobi.config import get_config
 from mkobi.core.logging_config import setup_logging
@@ -666,6 +667,20 @@ def create_app() -> FastAPI:
             "budget_refusal_count": capacity_view.budget_refusal_count,
             "budget_probe_failures": capacity_view.budget_probe_failures,
         }
+        # The multipart parser-slot occupancy rides the same component, in its
+        # own sibling sub-record. Like ``capacity`` it is process-wide request-
+        # path state, so it is present before the reconciler has started. The
+        # values are read from the very limiter the upload guard admits through
+        # (the same ``limiter_for`` the routes call), so a published count can
+        # never disagree with the enforced one; nothing here is sampled, the
+        # peak is the high-water mark the acquisitions themselves maintain.
+        spool_view = multipart_spool_limiter_for(request.app).observation()
+        spool_component = {
+            "slots": spool_view.slots,
+            "in_use": spool_view.in_use,
+            "refusals": spool_view.refusals,
+            "peak_in_use": spool_view.peak_in_use,
+        }
         status_snapshot = getattr(request.app.state, "reconciler_status", None)
         if status_snapshot is None:
             components["stale_processing_reconciler"] = {
@@ -673,6 +688,7 @@ def create_app() -> FastAPI:
                 "lease_state": ReconcilerLeaseState.UNKNOWN.value,
                 "last_success_at": None,
                 "capacity": capacity_component,
+                "multipart_spool": spool_component,
             }
         else:
             last_success = status_snapshot.last_success_at
@@ -708,6 +724,12 @@ def create_app() -> FastAPI:
                 # The staging-capacity observation: the last admission decision's
                 # byte accounting plus this process's refusal total.
                 "capacity": capacity_component,
+                # The multipart parser-slot occupancy: the values the upload
+                # guard enforces, plus its cumulative refusal total and the
+                # whole-run high-water mark. Sibling of ``capacity``, never
+                # folded into it: bytes describe the volume, slots describe the
+                # admissions the parser may hold.
+                "multipart_spool": spool_component,
             }
 
         # Publish the deployment-wide aggregate heartbeat beside the local

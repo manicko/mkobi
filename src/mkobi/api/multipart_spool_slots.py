@@ -34,6 +34,7 @@ from __future__ import annotations
 import logging
 import threading
 from collections.abc import Callable, Coroutine
+from dataclasses import dataclass
 from typing import Any, Final
 
 from fastapi import FastAPI, Request, Response
@@ -54,6 +55,31 @@ STATE_ATTRIBUTE: Final[str] = "multipart_spool_slots"
 REFUSAL_REASON: Final[str] = "every multipart parser slot is in use"
 
 
+@dataclass(frozen=True)
+class MultipartSpoolObservation:
+    """A read-only snapshot of the process-wide parser-slot state.
+
+    A fixed-size record, not a second admission object: it copies the values
+    the limiter already owns, so the health surface can never enforce a bound
+    the request path does not.
+
+    Attributes:
+        slots: The configured number of concurrent parser slots.
+        in_use: Slots held right now; the same value the guard enforces.
+        refusals: Admissions refused because every slot was held, cumulative
+            since the process started.
+        peak_in_use: The largest ``in_use`` any acquisition has produced in
+            this process. Updated on every acquisition, so it is a whole-run
+            high-water mark rather than a periodic sample, and it can never
+            exceed ``slots``.
+    """
+
+    slots: int
+    in_use: int
+    refusals: int
+    peak_in_use: int
+
+
 class MultipartSpoolSlotLimiter:
     """A process-wide, non-blocking bound on concurrent multipart parsers.
 
@@ -62,6 +88,13 @@ class MultipartSpoolSlotLimiter:
     thread. :meth:`try_acquire` therefore decides and takes a slot in one
     uninterrupted step, and it never waits -- waiting is what would let queued
     admissions compete for the spool the check sized for the admitted ones.
+
+    The operational counters (:attr:`refusals` and :attr:`peak_in_use`) inherit
+    that guarantee: the only mutation sites in the tree are
+    :meth:`MultipartSpoolSlotRoute.guarded`'s synchronous acquire and its
+    ``finally`` release, both on the loop thread, so the increments need no lock
+    and cannot block. :meth:`observation` reads them with no ``await`` in
+    between, so a reader on that thread sees one complete snapshot.
 
     Args:
         slots: The number of admissions that may hold a spooled body at once.
@@ -77,6 +110,10 @@ class MultipartSpoolSlotLimiter:
             raise ValueError(f"multipart parser slots must be at least 1, got {slots}")
         self._slots = slots
         self._in_use = 0
+        # Operational counters beside the authoritative admission state, not a
+        # copy of it: the bound is decided by ``_in_use``/``_slots`` alone.
+        self._refusals = 0
+        self._peak_in_use = 0
 
     @property
     def slots(self) -> int:
@@ -88,16 +125,47 @@ class MultipartSpoolSlotLimiter:
         """Slots currently held, exposed so the bound is observable."""
         return self._in_use
 
+    @property
+    def refusals(self) -> int:
+        """Admissions refused for lack of a free slot, cumulative."""
+        return self._refusals
+
+    @property
+    def peak_in_use(self) -> int:
+        """The whole-run high-water mark of :attr:`in_use`; ``<= slots``."""
+        return self._peak_in_use
+
+    def observation(self) -> MultipartSpoolObservation:
+        """Return a read-only snapshot of the current slot state.
+
+        Returns:
+            MultipartSpoolObservation: ``slots``, ``in_use``, ``refusals`` and
+                ``peak_in_use`` exactly as this limiter holds them.
+        """
+        return MultipartSpoolObservation(
+            slots=self._slots,
+            in_use=self._in_use,
+            refusals=self._refusals,
+            peak_in_use=self._peak_in_use,
+        )
+
     def try_acquire(self) -> bool:
         """Take one slot if one is free, without ever waiting.
+
+        A successful acquisition advances the high-water mark in the same
+        constant-time step that takes the slot, so the peak is built from every
+        admission rather than from a periodic sample.
 
         Returns:
             bool: ``True`` when a slot was taken, ``False`` when every slot is
                 already held. A ``False`` result must be refused, not retried.
         """
         if self._in_use >= self._slots:
+            self._refusals += 1
             return False
         self._in_use += 1
+        if self._in_use > self._peak_in_use:
+            self._peak_in_use = self._in_use
         return True
 
     def release(self) -> None:
@@ -196,6 +264,7 @@ class MultipartSpoolSlotRoute(APIRoute):
 
 
 __all__ = [
+    "MultipartSpoolObservation",
     "MultipartSpoolSlotLimiter",
     "MultipartSpoolSlotRoute",
     "REFUSAL_REASON",

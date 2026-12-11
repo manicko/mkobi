@@ -509,3 +509,139 @@ def test_a_release_without_an_acquisition_fails_loudly() -> None:
         limiter.release()
     with pytest.raises(ValueError):
         MultipartSpoolSlotLimiter(slots=0)
+
+
+class TestMultipartSpoolSlotOccupancy:
+    """The occupancy record the health surface publishes.
+
+    The bound is covered above; these cases prove the operational record beside
+    it: that saturation advances the cumulative refusal total, that the
+    high-water mark is built from every acquisition and never exceeds the slot
+    count, that the snapshot is the limiter's own state rather than a copy, and
+    that a cancelled admission (a disconnected client) returns its slot like any
+    other exit.
+    """
+
+    def test_the_snapshot_is_the_limiters_own_state(self) -> None:
+        """The snapshot reports ``slots``/``in_use`` as the guard enforces them."""
+        limiter = MultipartSpoolSlotLimiter(slots=SLOTS)
+
+        empty = limiter.observation()
+        assert (empty.slots, empty.in_use) == (SLOTS, 0)
+        assert (empty.refusals, empty.peak_in_use) == (0, 0)
+        assert empty.slots == limiter.slots
+
+        assert [limiter.try_acquire() for _ in range(SLOTS)] == [True] * SLOTS
+        held = limiter.observation()
+        assert held.slots == limiter.slots == SLOTS
+        assert held.in_use == limiter.in_use == SLOTS
+
+        limiter.release()
+        released = limiter.observation()
+        assert released.in_use == limiter.in_use == SLOTS - 1
+        # The high-water mark is what happened, not what is held right now.
+        assert released.peak_in_use == SLOTS
+
+    def test_saturation_records_the_peak_and_counts_every_refusal(self) -> None:
+        """Every refused admission is counted; the peak stays at the bound."""
+        limiter = MultipartSpoolSlotLimiter(slots=SLOTS)
+
+        assert [limiter.try_acquire() for _ in range(SLOTS)] == [True] * SLOTS
+        assert [limiter.try_acquire() for _ in range(3)] == [False] * 3
+        observation = limiter.observation()
+        assert observation.refusals == 3
+        assert observation.peak_in_use == SLOTS
+        assert observation.peak_in_use <= observation.slots
+
+        # A released slot admits again without moving the peak or the refusals.
+        limiter.release()
+        assert limiter.try_acquire() is True
+        observation = limiter.observation()
+        assert observation.in_use == SLOTS
+        assert observation.peak_in_use == SLOTS
+        assert observation.refusals == 3
+
+    @pytest.mark.parametrize("admission", ADMISSIONS)
+    async def test_concurrent_admissions_report_a_bounded_peak(
+        self,
+        application: FastAPI,
+        limiter: MultipartSpoolSlotLimiter,
+        admission: Admission,
+        staging_root: Path,
+        spool_root: Path,
+    ) -> None:
+        """The published peak is the observed saturation, never above the bound."""
+        ids = (uuid4(), uuid4(), uuid4())
+        gate = _ParserGate(SLOTS)
+
+        async with _client(application) as client:
+            with _gated_parsers(gate):
+                parked = [
+                    asyncio.create_task(admission(client, *ids)) for _ in range(SLOTS)
+                ]
+                await gate.wait_until_full()
+
+                # Saturated: the snapshot the health surface would publish shows
+                # exactly the state the guard enforces, with a bounded peak.
+                saturated = limiter.observation()
+                assert saturated.in_use == limiter.in_use == SLOTS
+                assert saturated.peak_in_use == SLOTS
+                assert saturated.peak_in_use <= saturated.slots
+                assert saturated.slots == limiter.slots
+
+                refused = await admission(client, *ids)
+                assert refused.status_code == 503
+                assert limiter.observation().refusals == 1
+                # The refused admission consumed no slot and moved no peak.
+                assert limiter.in_use == SLOTS
+                assert limiter.peak_in_use == SLOTS
+
+                gate.release.set()
+                completed = await asyncio.gather(*parked)
+
+        assert [response.status_code for response in completed] == [
+            admission.success_status
+        ] * SLOTS
+        observation = limiter.observation()
+        assert observation.in_use == 0
+        # Whole-run high-water mark: every acquisition was folded in, and the
+        # bound held even once the gate opened.
+        assert observation.peak_in_use == SLOTS
+        assert observation.peak_in_use <= observation.slots
+        assert observation.refusals == 1
+
+    @pytest.mark.parametrize("admission", ADMISSIONS)
+    async def test_a_cancelled_admission_returns_its_slot(
+        self,
+        application: FastAPI,
+        limiter: MultipartSpoolSlotLimiter,
+        admission: Admission,
+        staging_root: Path,
+        spool_root: Path,
+    ) -> None:
+        """A client disconnect cancels the handler; its slot returns at once."""
+        ids = (uuid4(), uuid4(), uuid4())
+        gate = _ParserGate(1)
+
+        async with _client(application) as client:
+            with _gated_parsers(gate):
+                in_flight = asyncio.create_task(admission(client, *ids))
+                await gate.wait_until_full()
+                assert limiter.in_use == 1
+
+                in_flight.cancel()
+                with pytest.raises(asyncio.CancelledError):
+                    await in_flight
+
+            # The cancellation unwound the guard's ``finally``: the slot is back
+            # and the peak still records that the admission happened.
+            assert limiter.in_use == 0
+            observation = limiter.observation()
+            assert observation.peak_in_use == 1
+            assert observation.peak_in_use <= observation.slots
+
+            # The released slot is usable at once: the cancellation neither
+            # leaks a slot nor poisons the next admission.
+            later = await admission(client, *ids)
+            assert later.status_code == admission.success_status
+            assert limiter.in_use == 0

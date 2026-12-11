@@ -127,6 +127,12 @@ Returns the overall application status along with per-component health informati
         "budget_reserved_bytes": 402653184,
         "budget_refusal_count": 0,
         "budget_probe_failures": 0
+      },
+      "multipart_spool": {
+        "slots": 2,
+        "in_use": 0,
+        "refusals": 0,
+        "peak_in_use": 1
       }
     },
     "reconciler_heartbeat": {
@@ -240,6 +246,7 @@ It is **observability only**. It is not a readiness or correctness signal, and i
 | `locks_busy_count` | Per-batch lock entries preserved because a holder owns the mutex or its locator stripe. A contending holder always wins over retirement. Cumulative |
 | `locks_unsafe_count` | Per-batch lock entries preserved because retirement eligibility or lock identity could not be proved (database proof failed/timed out, unsafe path). Unverifiable is never read as reclaimable. A mutex retained for a still-active batch is not counted here. Cumulative |
 | `capacity` | A nested record describing the staging volume's last admission decision — see [The capacity observation](#the-capacity-observation) below. It is **not** a delivery or lock counter |
+| `multipart_spool` | A nested record of the multipart parser-slot occupancy this replica enforces — see [The multipart spool slot observation](#the-multipart-spool-slot-observation) below. It is **not** a byte or delivery counter |
 
 `lease_state` values:
 
@@ -273,6 +280,21 @@ The lease is a load-and-observability optimisation, never a correctness gate: on
 | `budget_probe_failures` | Counter, row-count or measurement failures. A probe failure degrades the additive guard to the free-space reserve; it is not a refusal |
 
 A growing `refusal_count` beside a shrinking `observed_free_bytes` is free-space pressure: the volume cannot hold the requested bytes above the reserve. A refusal with ample `observed_free_bytes` and a healthy volume instead points at a busy volume lock or a filesystem-reported exhaustion (`ENOSPC`); those share the refusal count but do not overwrite the byte accounting, which still describes the last probe. A growing `budget_refusal_count` with `staged_bytes + budget_reserved_bytes` near `budget_bytes` is aggregate pressure: the artefact-and-log budget cannot hold the new block plus the in-flight preparation reservation. These fields are **not** the delivery counters (`settled_count`, `terminal_count`, `busy_count`, `unsafe_count`) or the lock-retirement counters above: those count settlement and retirement events, while `capacity` describes one admission decision. The record is the **API process's** view of the shared counter: the tick rewrite runs in the API process, so a worker-only pressure period becomes visible at the next rewrite. The guards themselves, their `503` + `Retry-After` contract and each writer's guarantee that a refusal leaves no partial are documented in [Temp File Cleanup → The Aggregate Budget](../03-processing/file-cleanup.md#the-aggregate-budget-dp-10-7-v2).
+
+#### The multipart spool slot observation
+
+`multipart_spool` reports how much of this replica's **parser-slot** capacity the multipart admission guard is using, so an operator can tell slot pressure from a byte or database fault. The two legacy/managed upload routes carry `MultipartSpoolSlotRoute` (`api/multipart_spool_slots.py`): one slot is taken before the request body is parsed (the point where Starlette spools an oversized part into `TMPDIR`) and returned when the handler exits. A full slot set is refused immediately with the retryable `503` `UPLOAD_STORAGE_UNAVAILABLE` problem and a finite `Retry-After`; nothing queues. The record is read from the very limiter the routes admit through (`limiter_for`/`app.state`), so a published count can never disagree with the enforced one, and the component set is unchanged — it nests inside `stale_processing_reconciler` beside `capacity`.
+
+| Field | Meaning |
+| ----- | ------- |
+| `slots` | The configured `UPLOAD__SPOOL_PARSER_SLOTS` count: the maximum number of multipart admissions that may hold a spooled body at once in this process |
+| `in_use` | Slots held right now. Equal to `slots` means the next multipart admission is refused |
+| `refusals` | Multipart admissions this process has refused because every slot was held, cumulative. A successful admission never resets it |
+| `peak_in_use` | The largest `in_use` any admission has produced in this process — a whole-run high-water mark. It is advanced inside each acquisition, not sampled periodically, so a burst between two polls is never missed, and it can never exceed `slots` |
+
+**Scope and lifetime.** These fields are **parser-slot occupancy**, not spool filesystem byte utilization: they count the admissions the guard allows, never the bytes those admissions have written. The spool's byte usage is bounded at startup by `spool_parser_slots × (max upload size + framing)` against `UPLOAD__SPOOL_CAPACITY_BYTES`, but it is not published here, and a directory walk of the spool directory cannot measure it: the spooled part is an unlinked POSIX temporary file, so an in-flight part has no directory entry to count. All four fields are per-process, in-memory state: they reset to `slots`/`0`/`0`/`0` when the process restarts, and the record is a last-value snapshot, not an event stream. With the shipped single-process topology that is the whole deployment; if the service is scaled out, each replica reports its own slot use, because each replica enforces its own bound. `refusals` and `peak_in_use` are non-decreasing for the lifetime of the process.
+
+The occupancy record is written on the event loop thread by the acquire/release step of the upload guard, so reading it never blocks and never performs I/O. A busy `in_use` with `slots` reached, `peak_in_use == slots` and a growing `refusals` is slot pressure: concurrent multipart uploads exceed the configured parser count. `capacity.refusal_count` moving at the same time instead points at the staging volume; the two are independent, and a request can be refused for either reason.
 
 **Example** (a replica that holds the lease and has completed one tick):
 
@@ -308,6 +330,12 @@ A growing `refusal_count` beside a shrinking `observed_free_bytes` is free-space
         "budget_reserved_bytes": 402653184,
         "budget_refusal_count": 0,
         "budget_probe_failures": 0
+      },
+      "multipart_spool": {
+        "slots": 2,
+        "in_use": 0,
+        "refusals": 0,
+        "peak_in_use": 2
       }
     }
   }
@@ -316,7 +344,7 @@ A growing `refusal_count` beside a shrinking `observed_free_bytes` is free-space
 
 **Reading this on one replica.** This component reports **this process's** state. With the shipped single-process topology that is the whole story. If the deployment is scaled out, a request may land on a replica reporting `not_holder`; that is the expected steady state, not a fault. To judge the reconciler across the deployment, read the holder-bound aggregate in [§2.2](#22-the-reconciler_heartbeat-aggregate) instead of this per-replica component.
 
-**Before the lifespan runs** (for example in an ASGI test harness that never starts it) the component reports `not_started` with `lease_state: unknown` and `last_success_at: null` — never a guessed state. The `capacity` record is still published there: it is request-path state, not reconciler state, so it is readable before the first tick.
+**Before the lifespan runs** (for example in an ASGI test harness that never starts it) the component reports `not_started` with `lease_state: unknown` and `last_success_at: null` — never a guessed state. The `capacity` and `multipart_spool` records are still published there: both are request-path state, not reconciler state, so they are readable before the first tick.
 
 #### 2.2 The `reconciler_heartbeat` Aggregate
 

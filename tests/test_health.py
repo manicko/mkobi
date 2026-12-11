@@ -550,6 +550,101 @@ class TestDetailedHealthCapacityObservation:
         assert component["budget_bytes"] == 100
 
 
+class TestDetailedHealthMultipartSpoolObservation:
+    """The multipart parser-slot occupancy rides the same reconciler component.
+
+    The component set is pinned, so the slot numbers are published as a sibling
+    sub-record of ``capacity`` rather than a component of their own. These cases
+    pin the placement, the four fields, both ``detailed_health_check`` branches,
+    and the equality of the published ``in_use``/``slots`` with the values the
+    upload guard enforces (read through the same ``limiter_for`` accessor).
+    """
+
+    async def test_component_set_is_unchanged_and_the_spool_record_serializes(
+        self, async_client: AsyncClient, auth_headers: dict[str, str]
+    ) -> None:
+        response = await async_client.get(_DETAILED_HEALTH_URL, headers=auth_headers)
+        assert response.status_code == 200
+        components = response.json()["components"]
+        assert set(components) == {
+            "database",
+            "static_files",
+            "redis",
+            "stale_processing_reconciler",
+            "reconciler_heartbeat",
+        }
+        spool_component = components["stale_processing_reconciler"]["multipart_spool"]
+        assert set(spool_component) == {"slots", "in_use", "refusals", "peak_in_use"}
+        assert all(isinstance(value, int) for value in spool_component.values())
+        assert spool_component["slots"] >= 1
+        assert 0 <= spool_component["peak_in_use"] <= spool_component["slots"]
+        assert spool_component["in_use"] <= spool_component["slots"]
+
+    async def test_the_spool_record_is_published_before_the_reconciler_starts(
+        self, async_client: AsyncClient, auth_headers: dict[str, str]
+    ) -> None:
+        """Slot occupancy is process-wide request-path state; it needs no loop."""
+        from mkobi.main import app
+
+        app.state.reconciler_status = None
+
+        response = await async_client.get(_DETAILED_HEALTH_URL, headers=auth_headers)
+        assert response.status_code == 200
+        component = response.json()["components"]["stale_processing_reconciler"]
+        assert component["status"] == "not_started"
+        assert set(component["multipart_spool"]) == {
+            "slots",
+            "in_use",
+            "refusals",
+            "peak_in_use",
+        }
+
+    async def test_the_published_record_equals_the_enforced_limiter_state(
+        self, async_client: AsyncClient, auth_headers: dict[str, str]
+    ) -> None:
+        """``in_use``/``slots`` are the limiter's own values, not a second copy."""
+        from mkobi.api.multipart_spool_slots import limiter_for
+        from mkobi.main import app
+
+        limiter = limiter_for(app)
+        before = limiter.observation()
+        held = 0
+        try:
+            while limiter.try_acquire():
+                held += 1
+            assert held == limiter.slots
+
+            response = await async_client.get(
+                _DETAILED_HEALTH_URL, headers=auth_headers
+            )
+            assert response.status_code == 200
+            published = response.json()["components"]["stale_processing_reconciler"][
+                "multipart_spool"
+            ]
+
+            assert published["slots"] == limiter.slots
+            assert published["in_use"] == limiter.in_use == limiter.slots
+            assert published["refusals"] == limiter.refusals
+            assert published["peak_in_use"] == limiter.peak_in_use
+            assert published["peak_in_use"] <= published["slots"]
+            # Saturation refuses the next admission and advances the cumulative
+            # refusal total; the peak is a high-water mark and does not move.
+            saturated_refusals = limiter.refusals
+            assert limiter.try_acquire() is False
+            assert limiter.observation().refusals == saturated_refusals + 1
+        finally:
+            for _ in range(held):
+                limiter.release()
+
+        response = await async_client.get(_DETAILED_HEALTH_URL, headers=auth_headers)
+        published = response.json()["components"]["stale_processing_reconciler"][
+            "multipart_spool"
+        ]
+        assert published["in_use"] == 0
+        assert published["peak_in_use"] == published["slots"]
+        assert published["refusals"] >= before.refusals + 1
+
+
 class TestDetailedHealthRedisComponent:
     """The redis component reports a degraded Redis without moving liveness."""
 

@@ -383,6 +383,44 @@ docker inspect mkobi-rq-worker-1 --format 'Memory={{.HostConfig.Memory}} MemoryS
 docker compose -p mkobi --env-file .env -f docker/docker-compose.yml -f docker/docker-compose.override.yml exec app /app/.venv/bin/python -c "from mkobi.config import Settings; print(Settings().managed_batch.model_dump())"
 ```
 
+### Multipart spool slot occupancy (admin)
+
+`/health/detailed` publishes the multipart parser-slot numbers this replica
+enforces, as the `multipart_spool` sub-record of the existing
+`stale_processing_reconciler` component (no separate endpoint or exporter):
+
+| Field | Meaning |
+| --- | --- |
+| `slots` | The configured `UPLOAD__SPOOL_PARSER_SLOTS` count |
+| `in_use` | Slots held right now; `in_use == slots` means the next multipart upload is refused |
+| `refusals` | Multipart admissions refused for lack of a slot, cumulative since process start |
+| `peak_in_use` | Whole-run high-water mark of `in_use`, advanced on every acquisition and never above `slots` |
+
+```powershell
+# The record is read with the same admin credentials as any /health/detailed call
+# (see the Health API guide); filter to the slot record and print nothing else.
+# 8010 is the dev stack's published app port; use the deployment's own port.
+$health = Invoke-RestMethod -Uri http://127.0.0.1:8010/health/detailed -Headers @{ Authorization = "Bearer $env:MKOBI_ADMIN_TOKEN" }
+$health.components.stale_processing_reconciler.multipart_spool
+```
+
+The record measures **parser-slot occupancy**, not spool byte utilization: it
+counts admitted multipart parsers, not the bytes they wrote. Do not try to
+derive byte usage by walking the spool directory: Starlette spools a part into
+an already-unlinked POSIX temporary file, so an in-flight part has no directory
+entry and a walk is blind to it (S13 in
+`.ai/research/353-log-and-temporary-file-retention.md`). Spool capacity is
+sized at startup instead: `spool_parser_slots × (max upload size + framing)`
+must fit `UPLOAD__SPOOL_CAPACITY_BYTES`, and the physical `tmpfs` is sized by
+`SPOOL_TMPFS_SIZE_BYTES`.
+
+All four fields are per-process in-memory state: they reset when the process
+restarts (`slots` re-read from configuration, the others to `0`), and the record
+is a last-value snapshot, not an event history. Under the shipped single-process
+topology this is the whole deployment; if the service is scaled out, each
+replica reports its own slot usage because each enforces its own bound.
+`refusals` and `peak_in_use` never decrease while the process lives.
+
 ## Verify Configuration Across Deployment Layers (Read-Only)
 
 `.ai/tools/verify_deployment_config.py` is the single verification entry point.
@@ -456,6 +494,10 @@ the budget counters (`staged_bytes`, `budget_bytes`, `budget_reserved_bytes`,
 `budget_refusal_count`, `budget_probe_failures`); a budget refusal advances only
 `budget_refusal_count`, so pressure is visible without a metrics exporter (see
 [Health API](../05-health/health-api.md#the-capacity-observation)).
+The sibling `multipart_spool` record on the same component publishes the
+multipart parser-slot occupancy (`slots`, `in_use`, `refusals`, `peak_in_use`);
+it is slot pressure, not byte pressure, and is described under
+[Multipart spool slot occupancy](#multipart-spool-slot-occupancy-admin).
 Capacity refusal is owned by plan 06 (this worktree); the volume sizing and the
 reserve derivation remain plan 10's. The final production reserve number is gated
 on plan 06 (artifact ceiling) and plan 11 (measured amplification). The aggregate
