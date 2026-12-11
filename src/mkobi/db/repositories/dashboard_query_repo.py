@@ -4,9 +4,10 @@ This repository is the calculation surface for the managed package-query route.
 It owns SQLAlchemy expression/CTE helpers that reduce exactly one frozen mapped
 graph per chart: typed-cast canonical date and numeric duration/metrics from the
 stored JSONB strings, row filtering, selected-brand versus pooled-OTHERS
-grouping, denominators and additive weekly/period totals. Complete final
-relations are counted before bounded transfer. The service calculates shares,
-duration averages, AWW and population means from those complete bounded inputs.
+grouping, denominators and additive weekly/period totals. A complete final
+relation is reduced once and carries its exact total beside the bounded page.
+The service calculates shares, duration averages, AWW and population means from
+those complete bounded inputs.
 
 Observation-aware reductions
 
@@ -59,6 +60,7 @@ from sqlalchemy import (
 from sqlalchemy.dialects.postgresql import ARRAY, array
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql.elements import ColumnElement
+from sqlalchemy.sql.functions import FunctionElement
 
 from mkobi.db.models import aggregated_data as model_module
 from mkobi.models.dashboard_query import QueryEntityScope
@@ -91,6 +93,12 @@ _PROFILE_SEGMENT_KEYS = frozenset({
 })
 #: The distinct-text vocabularies the grouped option pass can compute.
 _OPTION_VOCABULARY_KEYS = frozenset({_CATEGORY, _AUDIENCE, _ADVERTISER, _BRAND, "year"})
+
+#: Label of the window column a reduction carries its exact total in.
+_TOTAL_ROWS = "__mkobi_total_rows__"
+
+#: Raised when one reduced statement's page and window total cannot both hold.
+_COUNT_DISAGREEMENT = "Managed query page disagrees with its window total"
 
 
 @dataclass(frozen=True)
@@ -600,26 +608,40 @@ class DashboardQueryRepository:
         budget: int,
         db: AsyncSession,
         *,
+        total: FunctionElement[int] | None = None,
         all_columns: bool = False,
     ) -> tuple[int, Sequence[Any]]:
-        """Count the complete final relation, then fetch it only when it fits.
+        """Fetch the bounded page and the reduction's exact total in one statement.
+
+        The page relation carries the complete reduction's total as a window
+        column, ``count(*) OVER ()`` by default, so one execution states both the
+        page and the exact number of rows it was drawn from. The window is
+        computed before ``LIMIT``, so a refusal transfers at most ``budget + 1``
+        rows and costs exactly one execution of the reduction, never a second.
+
+        ``total`` states the aggregate that defines "one row" for a caller whose
+        population is narrower than the returned relation, such as a filtered
+        count; it is windowed over the same partition here, so such a caller still
+        needs no second statement.
 
         ``all_columns`` fetches a subquery's complete column list, which is how a
         reduction reads the observation counts beside its values; without it the
         bounded transfer executes the statement exactly as it was built.
         """
-        count = int(
-            await db.scalar(
-                select(func.count()).select_from(query.order_by(None).subquery())
-            )
-            or 0
-        )
-        if count == 0 or count > budget:
+        aggregate = total if total is not None else func.count()
+        page = query.add_columns(aggregate.over().label(_TOTAL_ROWS)).limit(budget + 1)
+        result = await db.execute(page)
+        fetched: Sequence[Any] = result.all() if all_columns else list(result)
+        totals = {int(row._mapping[_TOTAL_ROWS]) for row in fetched}
+        if len(totals) > 1:
+            raise RuntimeError(_COUNT_DISAGREEMENT)
+        count = totals.pop() if totals else 0
+        # One statement cannot be split by a snapshot; the page and the window
+        # total come from the same execution or the statement was built wrongly.
+        if len(fetched) != min(count, budget + 1):
+            raise RuntimeError(_COUNT_DISAGREEMENT)
+        if count > budget:
             return count, []
-        rows = await db.execute(query.limit(budget))
-        fetched = rows.all() if all_columns else list(rows)
-        if len(fetched) != count:
-            raise RuntimeError("Managed query count changed inside its snapshot")
         return count, fetched
 
     async def market_entity_rank(
@@ -630,11 +652,12 @@ class DashboardQueryRepository:
         budget: int,
         db: AsyncSession,
     ) -> tuple[int, list[str]]:
-        """Count named groups and return their IDs in global volume order when bounded.
+        """Rank named groups and return their IDs in global volume order when bounded.
 
         The order is the observed selected measure over the complete market, so
         entities are ranked on the values they do have while every eligible
-        entity keeps its place in the denominator.
+        entity keeps its place in the denominator. One statement states the
+        complete rank total beside the bounded page.
         """
         if scope.entity_scope is None:
             raise ValueError("Market rank requires an entity scope")
@@ -661,7 +684,7 @@ class DashboardQueryRepository:
         budget: int,
         db: AsyncSession,
     ) -> tuple[int, list[AnnualTotal]]:
-        """Count and bound the complete G01/G03 annual display-group relation."""
+        """Bound the complete G01/G03 annual display-group relation, stating its total."""
         relation = self._annual_relation(graph_id, dashboard_id, scope)
         count, rows = await self._count_and_fetch(
             select(relation).order_by(
@@ -689,13 +712,14 @@ class DashboardQueryRepository:
         budget: int,
         db: AsyncSession,
     ) -> tuple[int, list[AnnualShare]]:
-        """Count/fetch G02 groups with their complete eligible-year totals.
+        """Fetch G02 groups with their complete eligible-year totals and exact count.
 
         The year total is a ``SUM`` window over the same annual display-group rows,
         partitioned by ``year``. Every named group and the pooled OTHERS rows share
         the year partition, so the denominator still covers the complete eligible
         market — but the filtered source rows are reduced once instead of joined to
-        a second, independent year reduction.
+        a second, independent year reduction, and the row total rides the same
+        statement as a window column.
         """
         annual = self._annual_relation(graph_id, dashboard_id, scope)
         query = select(
@@ -757,7 +781,7 @@ class DashboardQueryRepository:
         budget: int,
         db: AsyncSession,
     ) -> tuple[int, list[tuple[int, str, str | None, float | None, date, date]]]:
-        """Count and bound year/group totals with each year's observed bounds."""
+        """Bound year/group totals with each year's observed bounds and exact count."""
         window_scope = RowScope(
             audience=scope.audience,
             measure=scope.measure,
@@ -885,7 +909,7 @@ class DashboardQueryRepository:
         budget: int,
         db: AsyncSession,
     ) -> tuple[int, list[WeeklyTotal]]:
-        """Count current ISO-year/week/group buckets before bounded transfer."""
+        """Reduce current ISO-year/week/group buckets with their exact total."""
         _value, observed = self._measure_observation(scope.measure)
         typed = self._filtered_relation(
             graph_id,

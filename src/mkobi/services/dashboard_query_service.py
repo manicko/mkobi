@@ -2419,7 +2419,13 @@ class DashboardQueryService:
         profile_scatter: ProfileScatter | None = None,
         metric_coverage: MeasureCoverage | None = None,
     ) -> tuple[ChartResult, int]:
-        """Count exact final rows and refuse OUTPUT_LIMIT before any partial payload.
+        """Refuse OUTPUT_LIMIT before any partial payload, stating the exact count.
+
+        ``count_override`` is the exact total of the chart's reduced relation
+        when that reduction states it itself: the window total its single
+        statement carries, obtained without a second execution. The same value
+        that bounded the page therefore states the refusal, so the payload can
+        never claim a count the statement did not produce.
 
         ``metric_coverage`` is the per-measure evidence of the reduction that fed
         the chart; it is optional because a legacy store has none and keeps its

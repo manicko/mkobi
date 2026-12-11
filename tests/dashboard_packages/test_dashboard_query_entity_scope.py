@@ -458,7 +458,7 @@ async def test_rank_uses_the_selected_measure_and_entire_global_interval(
 
 @pytest.mark.parametrize(
     ("code", "graph_budget", "total_budget", "chart_count", "rank_transfers"),
-    [("G01", 2, 8, 4, []), ("G04", 8, 4, 5, [4])],
+    [("G01", 2, 8, 4, 3), ("G04", 8, 4, 5, 4)],
 )
 async def test_ungrouped_scope_counts_rank_and_buckets_before_bounded_transfer(
     scope_env: _QueryEnv,
@@ -466,8 +466,9 @@ async def test_ungrouped_scope_counts_rank_and_buckets_before_bounded_transfer(
     graph_budget: int,
     total_budget: int,
     chart_count: int,
-    rank_transfers: list[int],
+    rank_transfers: int,
 ):
+    """The rank states its exact total in the same statement that pages it."""
     scope_env.query_service.max_rows_per_graph = graph_budget
     scope_env.query_service.max_rows_total = total_budget
     with fx.capture_query_reads(scope_env.maker) as reads:
@@ -482,12 +483,9 @@ async def test_ungrouped_scope_counts_rank_and_buckets_before_bounded_transfer(
         )
     assert response.status_code == 200, response.text
     rank_reads = [read for read in reads if 'COLLATE "C"' in read.sql]
-    assert len(rank_reads) == 1 + len(rank_transfers)
-    assert rank_reads[0].limit() is None
-    assert [read.transferred_rows for read in rank_reads[1:]] == rank_transfers
-    assert all(
-        read.limit() == min(graph_budget, total_budget) for read in rank_reads[1:]
-    )
+    assert len(rank_reads) == 1
+    assert rank_reads[0].limit() == min(graph_budget, total_budget) + 1
+    assert rank_reads[0].transferred_rows == rank_transfers
     payload = response.json()
     assert payload["output_limit_reached"] is True
     (chart,) = payload["charts"]

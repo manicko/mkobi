@@ -57,6 +57,19 @@ def _chart(result, response, code: str):
     return next(c for c in response.charts if c.chart_id == chart_id)
 
 
+def _carries_window_total(sql: str) -> bool:
+    """Whether a statement pages a reduction beside its exact window total.
+
+    Segment reductions count with ``count(*) FILTER (WHERE segment IS NOT NULL)
+    OVER ()`` (task 376); every other reduction counts with a plain
+    ``count(*) OVER ()``. Both state the page and its total in one execution.
+    """
+    lower = sql.lower()
+    return "count(*) over ()" in lower or (
+        "count(*) filter (where" in lower and "over ()" in lower
+    )
+
+
 # --- G01: annual brand volume (denominator none) ----------------------------
 
 
@@ -202,12 +215,12 @@ async def test_g02_mixed_coverage_keeps_source_fact_denominator(managed_query_en
     assert coverage.measures["RtgPerSum"].observed == 2
 
 
-async def test_g02_overflow_returns_exact_count_without_fetch(managed_query_env):
-    """An over-budget G02 refuses with the exact true count and no payload fetch.
+async def test_g02_overflow_states_the_exact_count_in_one_statement(managed_query_env):
+    """An over-budget G02 refuses with the exact true count from one execution.
 
-    The window-wrapped annual relation is counted whole; the guard returns the
-    exact group count and skips the bounded fetch entirely, so no share rows are
-    transferred when the budget is exceeded.
+    The window-wrapped annual relation states the exact group count in the same
+    statement that would serve the page; a refusal transfers at most
+    ``budget + 1`` rows and discards them, so no second count statement follows.
     """
     maker, _, service, result = managed_query_env
     chart_id = fx.chart_id_for(result.binding.snapshot, "G02")
@@ -225,11 +238,12 @@ async def test_g02_overflow_returns_exact_count_without_fetch(managed_query_env)
     assert chart.returned_row_count == 0
     assert chart.status == DashboardQueryRowStatus.OUTPUT_LIMIT
     assert chart.rows == []
-    # The reduction is counted once; every read transfers a single scalar/row, and
-    # no bounded fetch of the share relation follows the refusal.
+    # Every share reduction read is the paged statement bounded at
+    # ``budget + 1``; none of them is a bare count.
     share_reads = [r for r in reads if "year_total" in r.sql or "group_value" in r.sql]
     assert share_reads, [r.sql[:120] for r in reads]
-    assert all(r.limit() is None for r in share_reads)
+    assert all(r.limit() == 2 for r in share_reads)
+    assert not any(r.sql.lower().lstrip().startswith("select count(*)") for r in reads)
 
 
 async def test_profile_others_null_group_is_its_own_window_partition(managed_query_env):
@@ -1200,7 +1214,7 @@ def test_business_clock_uses_podgorica_date_across_utc_midnight():
 async def test_refused_chart_counts_and_censuses_without_payload_fetch(
     managed_query_env, monkeypatch, code, count
 ):
-    """An exact final count refuses before fetching or constructing analytical payloads."""
+    """One statement states the exact total and refuses before assembling payloads."""
     import mkobi.services.dashboard_query_service as service_module
 
     maker, _, service, result = managed_query_env
@@ -1236,17 +1250,27 @@ async def test_refused_chart_counts_and_censuses_without_payload_fetch(
         or chart.scatter_summaries
     )
     assert chart.scope.weekly_periods == []
-    # A refused chart never fetches its grouped page or assembles typed rows. The
-    # refusal path transfers only its small control set — the entity-rank ids, the
-    # per-group census rows (the read that references ``eligible_facts``), the
-    # exact count and the observed range. The bound is stated explicitly, not
-    # derived from a LIMIT: an unbounded read that streamed the grouped relation
-    # would breach it too.
+    # A refused chart never assembles typed rows or reads auxiliaries. The
+    # reduction that states the exact total is bounded and its grouped page is
+    # discarded, so every read it makes stays within the refusal's small control
+    # set. The bound is stated explicitly, not derived from a LIMIT: an unbounded
+    # read that streamed the grouped relation would breach it too.
     assert any("eligible_facts" in read.parameters for read in reads), reads
     assert all(
         read.transferred_rows <= _REFUSAL_CONTROL_TRANSFER_ROWS for read in reads
     ), reads
-    # The chart's grouped rows are never transferred: a refusal returns no row.
+    # The chart reduction states its exact total in the one statement that pages
+    # it, never a second execution of the grouped relation.
+    windows = [read for read in reads if _carries_window_total(read.sql)]
+    assert windows, [r.sql[:120] for r in reads]
+    if code == "G03":
+        # The refused G03 states its exact population with one aggregate census.
+        census = next(read for read in reads if "eligible_facts" in read.parameters)
+        assert "__mkobi_coverage" in census.parameters
+    else:
+        # Every other refused chart still states its observed range.
+        assert any("min(" in read.sql and "max(" in read.sql for read in reads)
+    # The chart's grouped rows are never materialised: a refusal returns no row.
     assert chart.returned_row_count == 0
 
 
@@ -1291,11 +1315,15 @@ async def test_many_retained_rows_reduce_completely_before_small_bounded_fetch(
     chart = _chart(result, response, code)
     assert chart.status == DashboardQueryRowStatus.COMPLETE
     assert chart.true_row_count == chart.returned_row_count == count
-    # Two market-rank reads (count + bounded IDs) precede the chart count.
-    assert reads[2].sql.lower().startswith("select count(*)")
-    assert reads[2].transferred_rows == 1 and reads[2].limit() is None
-    assert reads[3].transferred_rows == count and reads[3].limit() == 3
-    assert "ORDER BY" in reads[3].sql
+    # One statement per reduction: the market rank and the chart reduction are
+    # both paged by the statement that states their exact total, bounded at
+    # ``budget + 1`` so the page is never truncated silently.
+    reductions = [read for read in reads if _carries_window_total(read.sql)]
+    chart_reductions = [read for read in reductions if 'COLLATE "C"' not in read.sql]
+    assert len(chart_reductions) == 1
+    assert chart_reductions[0].transferred_rows == count
+    assert chart_reductions[0].limit() == 4
+    assert "ORDER BY" in chart_reductions[0].sql
     a_rows = [r for r in chart.rows if r.key["group"] == "brand:A"]
     assert sum(r.values["value"].value for r in a_rows) == 450
     if code == "G02":
@@ -1305,7 +1333,9 @@ async def test_many_retained_rows_reduce_completely_before_small_bounded_fetch(
             2 / 3,
             1 / 3,
         ])
-        assert reads[4].transferred_rows == 2 and reads[4].limit() == 2
+        # The duration-family auxiliary keeps its own bounded read unchanged.
+        family = next(read for read in reads if read.limit() == 2)
+        assert family.transferred_rows == 2
         assert next(
             a for a in chart.annotations if a.key == "brand:A"
         ).value.value == pytest.approx(80 / 3)
@@ -1343,10 +1373,14 @@ async def test_large_profile_refuses_exact_count_without_duration_fetch(
     chart = _chart(result, response, "G05")
     assert chart.true_row_count == 63 and chart.returned_row_count == 0
     assert chart.status == DashboardQueryRowStatus.OUTPUT_LIMIT
-    # Structure resolution, the market rank, the chart's own exact count and its
-    # fused coverage census (task 365 B5); the duration family is never read.
-    assert len(reads) == 5, reads
-    assert all(r.transferred_rows <= 3 for r in reads), reads
+    # The chart reduction states its exact total beside the page in one
+    # statement; the refusal transfers ``budget + 1`` rows and discards them, and
+    # every read stays within that bound. The forbidden duration-family read never
+    # follows.
+    reduction = next(read for read in reads if "segment_total" in read.sql)
+    assert reduction.limit() == 11
+    assert reduction.transferred_rows == 11
+    assert all(read.transferred_rows <= 11 for read in reads), reads
 
 
 @pytest.mark.parametrize("reverse", [False, True])

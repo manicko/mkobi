@@ -492,7 +492,12 @@ async def test_channel_overflow_retains_exact_segment_count_without_order(
     )
     assert chart["rows"] == chart["groups"] == [] and "segment_order" not in chart
     reductions = [read for read in reads if "segment_total" in read.sql]
-    assert len(reductions) == 1 and reductions[0].limit() is None
+    assert len(reductions) == 1
+    # One statement carries the exact total as a window column computed before
+    # the limit, so the refusing reduction is bounded at ``budget + 1`` rows and
+    # never re-executed for the count.
+    assert reductions[0].limit() == budget + 1
+    assert reductions[0].transferred_rows == min(4, budget + 1)
 
 
 @pytest.mark.parametrize("invalid", ["flag", "companion"])

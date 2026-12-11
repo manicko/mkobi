@@ -89,9 +89,10 @@ async def test_ytd_uses_full_eligible_cutoff_and_compares_observed_leap_windows(
         )
     assert response.status_code == 200, response.text
     scope_env.rank_spy.assert_not_awaited()
-    # cutoff, bounded count and fetch, then audience coverage and the bounded
-    # source-fact census that states the chart's population in covered facts.
-    assert len(reads) == 5
+    # cutoff, the single totals statement that pages and counts, then audience
+    # coverage and the bounded source-fact census that states the chart's
+    # population in covered facts.
+    assert len(reads) == 4
     assert all(g03_graph in read.parameters for read in reads[:3])
     # One aggregate row: it reads the stored coverage counts, never chart rows.
     census = next(read for read in reads if "eligible_facts" in read.parameters)
@@ -238,11 +239,16 @@ async def test_ytd_refusal_keeps_exact_count_and_leaves_budget_for_later_chart(
     assert weekly["chart_id"] == scope_env.chart("G04")
     assert weekly["status"] == "complete" and weekly["returned_row_count"] == 5
     assert payload["total_returned_rows"] == 5
-    # The comparable-window reductions (the bounded totals count probe and the
-    # bounded source-fact census) are both bounded summaries: neither one carries
-    # a LIMIT, so the refused chart's count and its coverage stay exact.
+    # The comparable-window totals state the exact count in the one statement
+    # that pages them, bounded at ``budget + 1``; the bounded source-fact census
+    # keeps carrying no LIMIT, so the refused chart's count and its coverage stay
+    # exact.
     reductions = [read for read in reads if "EXTRACT(month FROM" in read.sql]
-    assert len(reductions) == 2 and all(read.limit() is None for read in reductions)
+    assert len(reductions) == 2
+    totals = next(read for read in reductions if "count(*) over ()" in read.sql.lower())
+    assert totals.limit() == 6
+    census = next(read for read in reductions if "eligible_facts" in read.parameters)
+    assert census.limit() is None
 
 
 @pytest.mark.parametrize(

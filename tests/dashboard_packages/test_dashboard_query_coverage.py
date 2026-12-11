@@ -17,7 +17,9 @@ from __future__ import annotations
 from dataclasses import dataclass, replace
 from datetime import date
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
+from uuid import uuid4
 
 import pytest
 from pydantic import ValidationError
@@ -27,16 +29,22 @@ from mkobi.db.models.aggregated_data import AggregatedData
 from mkobi.db.models.dashboard import Dashboard
 from mkobi.db.models.filters import Filter
 from mkobi.db.models.layout import Layout
-from mkobi.db.repositories.dashboard_query_repo import RowScope
+from mkobi.db.repositories.dashboard_query_repo import (
+    DashboardQueryRepository,
+    RowScope,
+)
 from mkobi.models.dashboard_package import DashboardPackageApplyResult
 from mkobi.models.dashboard_query import (
     CoverageMetadata,
     DashboardPackageQueryRequest,
     DashboardPackageQueryResponse,
+    MeasureCoverageValue,
+    QueryEntityScope,
     QueryOptionControl,
 )
 from mkobi.models.enums import (
     DashboardQueryCoverage,
+    DashboardQueryDimensionMode,
     DashboardQueryRowStatus,
     DashboardQueryValueReason,
     PackagePeriodPolicy,
@@ -1324,26 +1332,27 @@ async def test_legacy_scatter_sums_every_fact_in_one_week_and_group(
     assert coverage.ratio_observed_weeks == 1
 
 
-# --- The refusal payload, and where coverage rides on it ---------------------
+# --- The refusal payload, and where coverage may ride on it -------------------
 #
-# A refused chart states the limit that refused it and serves no payload. Every
-# reachable family now attaches `metric_coverage` on a refusal by running its
-# census *on the refusal path only* (task 365 B5): the capacity changes made that
-# census cheap enough to fit `managed_query_timeout_seconds`, so a truthful
-# `output_limit` still carries the population and observation counters. The
-# success path is unchanged — the census still runs once, after the bounded fetch.
+# A refused chart states the limit that refused it and serves no payload. Coverage
+# is attached only by the families whose census already ran *before* the limit
+# check (comparable YTD and the entity scatter); every other family attaches it on
+# the success path only, so a refusal never costs an extra scan and cannot turn a
+# truthful refusal into a 503. The absence of the object on those branches is part
+# of the contract, not a loss: the label is silent, so nothing can co-render.
 
 #: Every chart family the packaged resource reaches that has a refusal branch.
 _REFUSAL_FAMILIES = ("G01", "G02", "G03", "G04", "G07", "G11")
 
-#: Families whose refused row count is drawn from the entity scatter, which emits
-#: no point and therefore states `measured_facts == 0` on refusal. Every other
-#: family states the census population it could not render.
-_ZERO_MEASURED_ON_REFUSAL = frozenset({"G11"})
+#: Families that attach coverage on the refusal path because their census runs
+#: before the count check: comparable YTD (G03) and the entity scatter (G11).
+_PRE_COUNT_CENSUS_FAMILIES = frozenset({"G03", "G11"})
 
 
-async def _one_chart(env: _Covered, code: str, *, budget: int) -> Any:
-    """Query exactly one chart at one per-chart budget."""
+async def _captured_chart(
+    env: _Covered, code: str, *, budget: int
+) -> tuple[Any, list[fx.QueryRead]]:
+    """Query exactly one chart at one per-chart budget, capturing its reads."""
     env.service.max_rows_per_graph = env.service.max_rows_total = budget
     request = fx.scoped_request(
         audience=fx.AUDIENCE,
@@ -1351,21 +1360,28 @@ async def _one_chart(env: _Covered, code: str, *, budget: int) -> Any:
         profile_year=CURRENT_YEAR,
         chart_ids=[env.chart(code)],
     )
-    response = await env.service.query(env.result.dashboard_id, request)
-    return _chart(response, env, code)
+    with fx.capture_query_reads(env.maker) as reads:
+        response = await env.service.query(env.result.dashboard_id, request)
+    return _chart(response, env, code), reads
 
 
-async def test_refusal_states_the_limit_and_coverage_follows_the_census(
+async def _one_chart(env: _Covered, code: str, *, budget: int) -> Any:
+    """Query exactly one chart at one per-chart budget."""
+    chart, _reads = await _captured_chart(env, code, budget=budget)
+    return chart
+
+
+async def test_refusal_states_the_limit_and_coverage_follows_the_pre_count_census(
     covered_env: _Covered,
 ):
-    """Every refusal is exact about the limit and states its census coverage.
+    """Every refusal is exact about the limit; only pre-count censuses attach.
 
     One covered scenario, one budget of one row: each of the six reachable
     families (annual totals, annual shares, comparable YTD, weekly, profile and
     the entity scatter) is refused with its exact grouped-row count and the
-    applied limit. Every refusal now carries the census it ran on the refusal
-    path; only the entity scatter, which emits no point, states zero measured
-    facts.
+    applied limit. G03 and G11 already ran their census to count, so their
+    refusal states it; the other four carry no coverage object at all, which is
+    what keeps refusal latency where it was.
     """
     await fx.seed_observed(
         covered_env.maker,
@@ -1381,17 +1397,23 @@ async def test_refusal_states_the_limit_and_coverage_follows_the_census(
         # to decide the refusal, so the payload states that same value.
         assert chart.output_limit == 1, code
         coverage = chart.metric_coverage
+        if code not in _PRE_COUNT_CENSUS_FAMILIES:
+            # The refusal path ran no census, so it states no coverage. This is
+            # the documented contract, not a dropped diagnostic.
+            assert coverage is None, code
+            continue
         assert coverage is not None, code
         assert coverage.measures["RtgPerSum"].observed > 0, code
         assert coverage.applicable_facts + coverage.missing_dimension_facts == (
             coverage.observed_facts
         ), code
-        if code in _ZERO_MEASURED_ON_REFUSAL:
+        if code == "G03":
+            # The comparable-YTD census measured the whole window before the
+            # count check, so the refusal states those facts, not a fixed zero.
+            assert coverage.measured_facts == coverage.applicable_facts, code
+        else:
             # The entity scatter emits no point when it refuses.
             assert coverage.measured_facts == 0, code
-        else:
-            # A bucket family states the census population it could not render.
-            assert coverage.measured_facts == coverage.applicable_facts, code
 
 
 async def test_refusal_states_the_same_coverage_as_the_complete_chart(
@@ -1426,35 +1448,661 @@ async def test_refusal_states_the_same_coverage_as_the_complete_chart(
     assert served.measured_facts == served.applicable_facts > 0
 
 
-@pytest.mark.parametrize("code", ["G02", "G07"])
-async def test_refused_and_complete_charts_state_the_same_coverage_on_one_scope(
-    covered_env: _Covered, code: str
-):
-    """A refusal states exactly the coverage the complete chart states, same scope.
+# --- The census derived from the reduction's own buckets (task 375) ----------
+#
+# The annual and weekly relations apply no predicate beyond ``row_conditions``
+# and group by the chart's own display keys, so every stored row of the scope
+# lands in exactly one bucket and ``sum(bucket.facts)`` is that scope's whole
+# source-fact population. Those three charts therefore state their completeness
+# census from the reduction they already ran, and the separate census statement
+# no longer executes for them. Every seeded fact here carries
+# ``eligible_facts = 1``, so the expected population is the number of seeded
+# rows, counted by hand rather than read back from a response.
 
-    The annual-share (G02) and profile-share (G07) families attach coverage on the
-    refusal path from their census; the complete chart derives it from the rendered
-    buckets. Both count the same source facts, so the two objects must be equal —
-    the oracle that stops a future change from attaching a plausible but wrong
-    coverage object. The entity scatter is the documented exception
-    (``measured_facts == 0``) and is covered by its own test.
+#: The annual and weekly charts that derive their own census population.
+_DERIVED_CENSUS_CHARTS = ("G01", "G02", "G04")
+
+#: The reduction's own row counts on the five seeded facts (two years, two
+#: brands; weekly resolves the three stored ISO weeks). Unchanged by 375.
+_DERIVED_TRUE_ROWS = {"G01": 4, "G02": 4, "G04": 5}
+
+
+def _census_statements(reads: list[fx.QueryRead]) -> list[fx.QueryRead]:
+    """The chart-wide ``scope_census`` statement, and nothing else.
+
+    ``covered_facts`` is a label only that statement carries: the reductions
+    select ``bucket_facts`` and a window total, the coverage-range read selects
+    ``min``/``max``/``count(DISTINCT ...)``, and the legacy predicates alias
+    their sums differently. The filter therefore cannot miss the census and
+    cannot match a reduction.
+    """
+    return [read for read in reads if "covered_facts" in read.sql]
+
+
+def _coverage_probes(reads: list[fx.QueryRead]) -> list[fx.QueryRead]:
+    """The bounded ``_graph_is_covered`` existence probe: a one-row read."""
+    return [
+        read
+        for read in reads
+        if read.limit() == 1 and "over ()" not in read.sql.lower()
+    ]
+
+
+async def test_derived_census_reports_the_seeded_facts_exactly(
+    covered_env: _Covered,
+):
+    """Each derived chart states the seeded population as its own bucket sum.
+
+    Five covered facts are seeded, so the population of G01, G02 and G04 is
+    exactly 5 integers -- the number the census statement produced before the
+    derivation -- with the observation count, the measured facts and the
+    dimension loss stated beside it. The census statement itself does not run.
     """
     await fx.seed_observed(
         covered_env.maker,
         covered_env.result,
         [fx.observed_row(row) for row in fx.CURRENT_ROWS + fx.PRIOR_ROWS],
     )
-    complete = await _one_chart(covered_env, code, budget=2_000)
-    assert complete.status == DashboardQueryRowStatus.COMPLETE, code
-    refused = await _one_chart(covered_env, code, budget=complete.true_row_count - 1)
-    assert refused.status == DashboardQueryRowStatus.OUTPUT_LIMIT, code
-    assert refused.true_row_count == complete.true_row_count, code
+    for code in _DERIVED_CENSUS_CHARTS:
+        chart, reads = await _captured_chart(covered_env, code, budget=2_000)
+        assert chart.status == DashboardQueryRowStatus.COMPLETE, code
+        assert chart.true_row_count == _DERIVED_TRUE_ROWS[code], code
+        coverage = chart.metric_coverage
+        assert coverage is not None, code
+        assert coverage.observed_facts == 5, code
+        assert coverage.applicable_facts == 5, code
+        assert coverage.missing_dimension_facts == 0, code
+        assert coverage.measured_facts == 5, code
+        assert coverage.measures["RtgPerSum"] == MeasureCoverageValue(
+            observed=5, available=True
+        ), code
+        assert coverage.unavailable_reason is None, code
+        assert _census_statements(reads) == [], code
+
+
+async def test_derived_census_keeps_a_legacy_store_legacy(covered_env: _Covered):
+    """Buckets without coverage state exactly the census's legacy state.
+
+    The legacy bases carry no reserved object, so no bucket is available and the
+    derived ``store_covered`` is false -- the same value the census returned for
+    this store. The three charts keep the legacy payload and still run no census
+    statement: a derived chart never invents coverage evidence.
+    """
+    await fx.seed_bases(covered_env.maker, covered_env.result)
+    for code in _DERIVED_CENSUS_CHARTS:
+        chart, reads = await _captured_chart(covered_env, code, budget=2_000)
+        assert chart.status == DashboardQueryRowStatus.COMPLETE, code
+        assert chart.metric_coverage is None, code
+        assert _census_statements(reads) == [], code
+
+
+async def test_the_empty_scope_keeps_the_bounded_coverage_probe(
+    covered_env: _Covered,
+):
+    """A covered store over an empty window is decided by the probe, not a claim.
+
+    The 2030 window reads none of the covered 2026 rows, so the reduction folds
+    no bucket and derivation has no row to state the store's coverage: the chart
+    falls back to the census, whose ``rows == 0`` branch is the bounded
+    ``_graph_is_covered`` probe. The state is the covered-but-empty one this
+    module already pins, and one statement became one probe -- no saving.
+    """
+    rows = [fx.observed_row(current) for current in fx.CURRENT_ROWS]
+    await fx.seed_observed(covered_env.maker, covered_env.result, rows)
+    request = fx.scoped_request(
+        audience=fx.AUDIENCE,
+        entity_scope=fx.entity_scope(entities=["A", "B"]),
+        date_interval={"start": "2030-01-01", "end": "2030-12-31"},
+        chart_ids=[covered_env.chart("G01")],
+    )
+    with fx.capture_query_reads(covered_env.maker) as reads:
+        response = await covered_env.service.query(
+            covered_env.result.dashboard_id, request
+        )
+    chart = _chart(response, covered_env, "G01")
+    assert chart.status == DashboardQueryRowStatus.EMPTY
+    coverage = chart.metric_coverage
+    assert coverage is not None
+    assert coverage.strict is True
+    assert coverage.observed_facts == 0
+    assert coverage.unavailable_reason == DashboardQueryValueReason.NO_DATA
+    assert len(_census_statements(reads)) == 1
+    assert len(_coverage_probes(reads)) == 1
+
+
+async def test_the_census_statement_survives_for_the_families_that_need_it(
+    covered_env: _Covered,
+):
+    """The filter still sees the census where it is read: G05 and G11.
+
+    Both profile families state their census before their own coverage evidence,
+    so they keep exactly one census statement. Without them a filter that matched
+    nothing would look like a saving.
+    """
+    await fx.seed_observed(
+        covered_env.maker,
+        covered_env.result,
+        [fx.observed_row(row) for row in fx.CURRENT_ROWS + fx.PRIOR_ROWS],
+    )
+    for code in ("G05", "G11"):
+        _chart_result, reads = await _captured_chart(covered_env, code, budget=2_000)
+        assert len(_census_statements(reads)) == 1, code
+
+
+# --- The segment partition identity (task 376) -------------------------------
+#
+# ``profile_segments`` retains the null-segment row so the scope's rows partition
+# into rendered segments plus that row. G06-G10 derive their census and their
+# missing-dimension count from that one reduction, and the four group windows are
+# narrowed with ``FILTER (WHERE segment IS NOT NULL)`` so the retained row reaches
+# no segment list, no group total and no share denominator. Every seeded fact
+# carries ``eligible_facts = 1`` and observes the selected measure, so a rendered
+# segment's ``measured_facts`` is exactly its source-fact count and the integer
+# identity ``census == Σ bucket_facts + missing_dimension_facts`` is readable from
+# the public coverage object.
+
+
+def _null_dimension(
+    row: fx.SourceRow, dimension: str, **changes: Any
+) -> dict[str, Any]:
+    """A covered stored row whose chart dimension is a real JSON ``null``."""
+    payload = fx.observed_row(replace(row, **changes) if changes else row)
+    payload["dims"][dimension] = None
+    return payload
+
+
+def _g07_rows(chart: Any) -> dict[tuple[str, str], dict[str, Any]]:
+    return {(row.key["group"], row.key["segment"]): row.values for row in chart.rows}
+
+
+async def test_segment_census_equals_the_rendered_buckets_when_none_are_null(
+    covered_env: _Covered,
+):
+    """No null-segment row: the census is exactly the rendered buckets' facts."""
+    rows = [fx.observed_row(row) for row in fx.CURRENT_ROWS]
+    response = await _query(
+        covered_env,
+        rows=rows,
+        profile_year=CURRENT_YEAR,
+        chart_ids=[covered_env.chart("G07")],
+    )
+    chart = _chart(response, covered_env, "G07")
+    coverage = chart.metric_coverage
+    assert chart.status == DashboardQueryRowStatus.COMPLETE
+    assert chart.true_row_count == 3
+    assert coverage is not None
+    assert coverage.observed_facts == 3
+    assert coverage.measured_facts == 3
+    assert coverage.missing_dimension_facts == 0
+    # census == Σ bucket_facts + missing_dimension_facts, as integers.
+    assert coverage.observed_facts == (
+        coverage.measured_facts + coverage.missing_dimension_facts
+    )
+
+
+async def test_segment_scope_that_is_entirely_null_is_empty_and_exact(
+    covered_env: _Covered,
+):
+    """A whole scope of null segments is empty, and the census closes against it."""
+    rows = [_null_dimension(row, "distribution") for row in fx.CURRENT_ROWS]
+    response = await _query(
+        covered_env,
+        rows=rows,
+        profile_year=CURRENT_YEAR,
+        chart_ids=[covered_env.chart("G07")],
+    )
+    chart = _chart(response, covered_env, "G07")
+    coverage = chart.metric_coverage
+    assert chart.status == DashboardQueryRowStatus.EMPTY
+    assert chart.true_row_count == 0
+    assert chart.rows == []
+    assert coverage is not None
+    # No segment rendered, so every fact is a missing-dimension fact and the
+    # rendered bucket sum is zero: 3 == 0 + 3.
+    assert coverage.observed_facts == 3
+    assert coverage.measured_facts == 0
+    assert coverage.missing_dimension_facts == 3
+    assert coverage.applicable_facts == 0
+    assert coverage.observed_facts == (
+        coverage.measured_facts + coverage.missing_dimension_facts
+    )
+
+
+async def test_segment_null_row_stays_in_the_census_but_not_a_denominator(
+    covered_env: _Covered,
+):
+    """A group's null row inflates no share: it is not rendered, not a denominator.
+
+    Brand A renders ``D1`` and ``D2`` and also holds one fact with no
+    ``distribution``. That fact stays in the census (four facts, not three) but
+    must not reach A's group total, so A's shares stay ``100/250`` and ``150/250``
+    rather than ``100/300`` and ``150/300``. Because A placed a segment, the fact
+    is not a dimension loss either, so the missing count stays zero.
+    """
+    null_row = _null_dimension(
+        fx.CURRENT_ROWS[0],
+        "distribution",
+        day=date(2026, 1, 6),
+        ratings=(50.0, 50.0, 50.0, 50.0),
+    )
+    rows = [
+        fx.observed_row(fx.CURRENT_ROWS[0]),
+        fx.observed_row(fx.CURRENT_ROWS[1]),
+        null_row,
+        fx.observed_row(fx.CURRENT_ROWS[2]),
+    ]
+    response = await _query(
+        covered_env,
+        rows=rows,
+        profile_year=CURRENT_YEAR,
+        chart_ids=[covered_env.chart("G07")],
+    )
+    chart = _chart(response, covered_env, "G07")
+    coverage = chart.metric_coverage
+    assert chart.status == DashboardQueryRowStatus.COMPLETE
+    # The retained null row is not a rendered segment.
+    assert chart.true_row_count == 3
+    served = _g07_rows(chart)
+    assert set(served) == {
+        ("brand:A", "D1"),
+        ("brand:A", "D2"),
+        ("brand:B", "D2"),
+    }
+    # A's null fact stays out of the share denominator.
+    assert served["brand:A", "D1"]["share"].value == pytest.approx(100 / 250)
+    assert served["brand:A", "D2"]["share"].value == pytest.approx(150 / 250)
+    assert coverage is not None
+    assert coverage.observed_facts == 4
+    assert coverage.applicable_facts == 4
+    assert coverage.measured_facts == 3
+    # A placed segments, so its null fact is neither rendered nor a dimension loss.
+    assert coverage.missing_dimension_facts == 0
+
+
+_SEGMENT_DERIVED_CHARTS = ("G06", "G07", "G08", "G09", "G10")
+
+
+async def test_segment_charts_derive_the_census_in_one_reduction(
+    covered_env: _Covered,
+):
+    """G06-G10 run one segment reduction and no separate census or missing read."""
+    await fx.seed_observed(
+        covered_env.maker,
+        covered_env.result,
+        [fx.observed_row(row) for row in fx.CURRENT_ROWS + fx.PRIOR_ROWS],
+    )
+    for code in _SEGMENT_DERIVED_CHARTS:
+        chart, reads = await _captured_chart(covered_env, code, budget=2_000)
+        assert chart.status == DashboardQueryRowStatus.COMPLETE, code
+        assert chart.metric_coverage is not None, code
+        # Exactly the one reduction pages the chart.
+        assert len([read for read in reads if "segment_total" in read.sql]) == 1, code
+        # No census statement and no group-missing statement survives.
+        assert _census_statements(reads) == [], code
+        assert [read for read in reads if "rendered_segments" in read.sql] == [], code
+        # The retained row is counted by the filtered window total.
+        (reduction,) = [
+            read
+            for read in reads
+            if _carries_window_total(read.sql) and "segment_total" in read.sql
+        ]
+        assert "filter (where" in reduction.sql.lower(), code
+
+
+async def test_the_duration_census_exception_keeps_its_two_statements(
+    covered_env: _Covered,
+):
+    """G05 keeps its census and its missing-dimension statement, stated as a rule.
+
+    ``duration_family_totals`` is limit-bounded by the group budget, so a group
+    whose facts are all null-duration can be cut and a bucket sum would
+    under-state the population. G05 therefore cannot close its missing count
+    against a derived bucket set, and both statements remain.
+    """
+    await fx.seed_observed(
+        covered_env.maker,
+        covered_env.result,
+        [fx.observed_row(row) for row in fx.CURRENT_ROWS + fx.PRIOR_ROWS],
+    )
+    chart, reads = await _captured_chart(covered_env, "G05", budget=2_000)
+    assert chart.status == DashboardQueryRowStatus.COMPLETE
+    assert len(_census_statements(reads)) == 1
+    assert len([read for read in reads if "rendered_segments" in read.sql]) == 1
+    assert len([read for read in reads if "segment_total" in read.sql]) == 1
+
+
+async def test_segment_family_empty_scope_keeps_the_bounded_probe(
+    covered_env: _Covered,
+):
+    """An empty segment scope resolves coverage by the one bounded probe.
+
+    When the reduction returns no row at all, the retained null row has no page
+    carrier and derivation is blind, so the census falls back to the bounded
+    statement exactly as task 375's annual/weekly derivation does. That statement's
+    ``rows == 0`` branch is the graph-scoped ``_graph_is_covered`` probe: the one
+    permitted refusal-path query remains reachable, and no second population
+    statement survives on a non-empty scope.
+    """
+    await fx.seed_observed(
+        covered_env.maker,
+        covered_env.result,
+        [fx.observed_row(row) for row in fx.CURRENT_ROWS],
+    )
+    covered_env.service.max_rows_per_graph = covered_env.service.max_rows_total = 2_000
+    request = fx.scoped_request(
+        audience="Missing",
+        entity_scope=fx.entity_scope(entities=["A", "B"]),
+        profile_year=CURRENT_YEAR,
+        chart_ids=[covered_env.chart("G07")],
+    )
+    with fx.capture_query_reads(covered_env.maker) as reads:
+        response = await covered_env.service.query(
+            covered_env.result.dashboard_id, request
+        )
+    chart = _chart(response, covered_env, "G07")
+    assert chart.status == DashboardQueryRowStatus.EMPTY
+    assert chart.true_row_count == 0
+    assert len(_census_statements(reads)) == 1
+    assert len(_coverage_probes(reads)) == 1
+
+
+# --- One execution per managed reduction -------------------------------------
+#
+# Every managed chart reduction used to be executed twice: a bare count of the
+# complete relation, then the page statement when the count fitted. The window
+# total (``count(*) OVER ()``) states both in one statement, so a chart executes
+# its reduction exactly once on the complete and on the refused arm, and a
+# refusal costs no second scan. The cap, the budget arithmetic and the refusal
+# payload are unchanged; only how the count is obtained moved. The census
+# statements tasks 375/376 own are separate reads and are not counted here.
+
+#: The reachable reduction call sites and the chart code that exercises each.
+_REDUCTION_CALL_SITES = (
+    ("G01", "annual_totals"),
+    ("G02", "annual_shares"),
+    ("G03", "comparable_ytd_totals"),
+    ("G04", "weekly_current"),
+    ("G07", "profile_segments"),
+    ("G11", "profile_scatter"),
+)
+
+
+def _carries_window_total(sql: str) -> bool:
+    """Whether one statement pages a reduction beside its exact window total.
+
+    A reduction whose population is narrower than its page counts with
+    ``count(*) FILTER (WHERE segment IS NOT NULL) OVER ()`` (task 376); every
+    other reduction counts with a plain ``count(*) OVER ()``. Both state the page
+    and its total in the same execution.
+    """
+    lower = sql.lower()
+    return "count(*) over ()" in lower or (
+        "count(*) filter (where" in lower and "over ()" in lower
+    )
+
+
+def _reduction_statements(reads: list[fx.QueryRead]) -> list[fx.QueryRead]:
+    """The chart reduction pages, excluding the market rank's own reduction.
+
+    The market rank is a second, legitimate reduction that runs once per request;
+    it is identified by its canonical ``COLLATE "C"`` ordering, which no chart
+    page in these families carries. A segment reduction's window total is the
+    filtered count, so the detector accepts either window shape.
+    """
+    return [
+        read
+        for read in reads
+        if _carries_window_total(read.sql) and 'COLLATE "C"' not in read.sql
+    ]
+
+
+@pytest.mark.parametrize(
+    ("code", "family"),
+    _REDUCTION_CALL_SITES,
+    ids=[family for _code, family in _REDUCTION_CALL_SITES],
+)
+async def test_each_reduction_is_one_statement_on_success_and_refusal(
+    covered_env: _Covered, code: str, family: str
+) -> None:
+    """One statement per reduction on both arms of the row cap.
+
+    The complete chart and the chart refused at a budget of one row each execute
+    their reduction once: the statement carries the exact total as a window
+    column computed before ``LIMIT``, so the refusal is bounded at
+    ``budget + 1`` rows instead of paying a second execution. The retired shape
+    was a bare ``select count(*)`` followed by the page, which this test would
+    see as two statements on the complete chart and a bare count on the refusal.
+    """
+    await fx.seed_observed(
+        covered_env.maker,
+        covered_env.result,
+        [fx.observed_row(row) for row in fx.CURRENT_ROWS + fx.PRIOR_ROWS],
+    )
+    complete, success_reads = await _captured_chart(covered_env, code, budget=2_000)
+    refused, refusal_reads = await _captured_chart(covered_env, code, budget=1)
+
+    assert complete.status == DashboardQueryRowStatus.COMPLETE, family
+    assert refused.status == DashboardQueryRowStatus.OUTPUT_LIMIT, family
+    assert refused.true_row_count == complete.true_row_count > 1, family
+    assert refused.returned_row_count == 0, family
+    assert refused.rows == [], family
+
+    for reads, budget in ((success_reads, 2_000), (refusal_reads, 1)):
+        reductions = _reduction_statements(reads)
+        assert len(reductions) == 1, (family, [r.sql[:120] for r in reads])
+        assert reductions[0].limit() == budget + 1, family
+    # A refusal never executes more statements than the complete chart, and no
+    # statement is the retired bare count of the whole relation.
+    assert len(refusal_reads) <= len(success_reads), family
+    for read in success_reads + refusal_reads:
+        assert not read.sql.lower().lstrip().startswith("select count(*)"), family
+
+
+async def test_reduction_refusal_boundary_sits_exactly_at_the_true_count(
+    covered_env: _Covered,
+) -> None:
+    """A cap of ``true - 1`` refuses exactly where ``true`` admits every row.
+
+    The window is computed before the limit, so the statement that refuses also
+    states the exact count it refused: it transfers ``budget + 1`` rows and
+    serves none of them. The cap and ``cap + 1`` arms prove the boundary did not
+    move by one row, and the refusal keeps the shipped payload shape.
+    """
+    await fx.seed_observed(
+        covered_env.maker,
+        covered_env.result,
+        [fx.observed_row(row) for row in fx.CURRENT_ROWS + fx.PRIOR_ROWS],
+    )
+    complete, _ = await _captured_chart(covered_env, "G01", budget=2_000)
+    true_count = complete.true_row_count
+    assert true_count > 1
+
+    refused, refusal_reads = await _captured_chart(
+        covered_env, "G01", budget=true_count - 1
+    )
+    assert refused.status == DashboardQueryRowStatus.OUTPUT_LIMIT
+    assert refused.true_row_count == true_count
+    assert refused.returned_row_count == 0
+    assert refused.unavailable_reason == DashboardQueryValueReason.OUTPUT_LIMIT
+    assert refused.output_limit == true_count - 1
+    assert refused.rows == []
+    # G01 attaches coverage on the success path only, so the refusal carries none.
+    assert refused.metric_coverage is None
+    (refusal,) = _reduction_statements(refusal_reads)
+    assert refusal.limit() == true_count
+    assert refusal.transferred_rows == true_count
+
+    at_cap, cap_reads = await _captured_chart(covered_env, "G01", budget=true_count)
+    assert at_cap.status == DashboardQueryRowStatus.COMPLETE
+    assert at_cap.true_row_count == at_cap.returned_row_count == true_count
+    assert at_cap.unavailable_reason is None
+    assert len(at_cap.rows) == true_count
+    assert at_cap.metric_coverage is not None
+    (admitted,) = _reduction_statements(cap_reads)
+    assert admitted.limit() == true_count + 1
+    assert admitted.transferred_rows == true_count
+
+
+async def test_scatter_reduction_refusal_boundary_sits_at_the_true_count(
+    covered_env: _Covered,
+) -> None:
+    """G11 refuses exactly one row below its drawable count and admits at it.
+
+    The entity scatter's single statement carries the whole-scope totals, so the
+    refusal transfers ``budget + 1`` rows and serves none of them while stating
+    the exact count it refused. At ``cap`` every drawable point and the coverage
+    object are served, and the refusal keeps the pre-count census coverage it
+    carried before the reduction became single-execution.
+    """
+    await fx.seed_observed(
+        covered_env.maker,
+        covered_env.result,
+        [fx.observed_row(row) for row in fx.CURRENT_ROWS + fx.PRIOR_ROWS],
+    )
+    complete, _ = await _captured_chart(covered_env, "G11", budget=2_000)
+    assert complete.status == DashboardQueryRowStatus.COMPLETE
+    assert complete.profile_scatter is not None
+    true_count = complete.true_row_count
+    assert len(complete.profile_scatter.points) == true_count > 1
+
+    refused, refusal_reads = await _captured_chart(
+        covered_env, "G11", budget=true_count - 1
+    )
+    assert refused.status == DashboardQueryRowStatus.OUTPUT_LIMIT
+    assert refused.true_row_count == true_count
+    assert refused.returned_row_count == 0
+    assert refused.unavailable_reason == DashboardQueryValueReason.OUTPUT_LIMIT
+    assert refused.output_limit == true_count - 1
+    assert refused.rows == []
+    # G11 computes its census before the limit check, so the refusal states it.
+    assert refused.metric_coverage is not None
+    (refusal,) = _reduction_statements(refusal_reads)
+    assert refusal.limit() == true_count
+    assert refusal.transferred_rows == true_count
+
+    at_cap, cap_reads = await _captured_chart(covered_env, "G11", budget=true_count)
+    assert at_cap.status == DashboardQueryRowStatus.COMPLETE
+    assert at_cap.returned_row_count == at_cap.true_row_count == true_count
+    assert at_cap.unavailable_reason is None
+    assert at_cap.metric_coverage is not None
+    (admitted,) = _reduction_statements(cap_reads)
+    assert admitted.limit() == true_count + 1
+    assert admitted.transferred_rows == true_count
+
+
+async def test_scatter_refusal_states_the_same_coverage_pair_as_the_complete_chart(
+    covered_env: _Covered,
+) -> None:
+    """G11's refusal reuses the coverage pair its one execution already carried.
+
+    The scoped source-fact population and observation count are window totals of
+    the same statement, so the refused chart states exactly the same population,
+    applicable facts, missing-dimension count and per-measure observation as the
+    complete chart one row below the cap. A refused scatter emits no point, so
+    ``measured_facts`` is zero by design; the pair that describes the *scope* does
+    not move with the refusal.
+    """
+    await fx.seed_observed(
+        covered_env.maker,
+        covered_env.result,
+        [fx.observed_row(row) for row in fx.CURRENT_ROWS + fx.PRIOR_ROWS],
+    )
+    complete = await _one_chart(covered_env, "G11", budget=2_000)
+    assert complete.status == DashboardQueryRowStatus.COMPLETE
+    refused = await _one_chart(covered_env, "G11", budget=complete.true_row_count - 1)
+    assert refused.status == DashboardQueryRowStatus.OUTPUT_LIMIT
+    assert refused.true_row_count == complete.true_row_count
 
     served = complete.metric_coverage
     refused_coverage = refused.metric_coverage
-    assert served is not None, code
-    assert refused_coverage is not None, code
-    assert refused_coverage == served, code
+    assert served is not None
+    assert refused_coverage is not None
+    assert refused_coverage.observed_facts == served.observed_facts
+    assert refused_coverage.applicable_facts == served.applicable_facts
+    assert refused_coverage.missing_dimension_facts == served.missing_dimension_facts
+    assert refused_coverage.measures == served.measures
+    assert refused_coverage.measured_facts == 0
+    assert served.measured_facts > 0
+
+
+def _scatter_page_row(*, total: int, in_scope: bool = True) -> SimpleNamespace:
+    """One explicit scatter result row carrying a stated window total."""
+    return SimpleNamespace(
+        in_scope=in_scope,
+        visible_count=total,
+        entity_count=1,
+        market_rating=1.0,
+        market_weeks=1,
+        market_rating_weeks=1,
+        scoped_facts=1,
+        scoped_observed=1,
+        entity="A",
+        total_rating=1.0,
+        observed_weeks=1,
+        rating_weeks=1,
+        rating_facts=1,
+        entity_facts=1,
+    )
+
+
+class _ScatterPages:
+    """A statement result holding an explicitly stated scatter page."""
+
+    def __init__(self, rows: list[SimpleNamespace]) -> None:
+        self._rows = rows
+
+    def all(self) -> list[SimpleNamespace]:
+        return list(self._rows)
+
+
+class _ScatterSession:
+    """A session stand-in answering the scatter statement with fixed rows."""
+
+    def __init__(self, rows: list[SimpleNamespace]) -> None:
+        self._rows = rows
+
+    async def execute(self, statement: Any) -> _ScatterPages:
+        return _ScatterPages(self._rows)
+
+
+@pytest.mark.parametrize(
+    ("rows", "budget"),
+    [
+        pytest.param(
+            [_scatter_page_row(total=2), _scatter_page_row(total=3)],
+            2,
+            id="disagreeing-totals",
+        ),
+        pytest.param([_scatter_page_row(total=5)], 2, id="page-shorter"),
+        pytest.param(
+            [_scatter_page_row(total=2) for _ in range(3)],
+            2,
+            id="page-longer",
+        ),
+    ],
+)
+async def test_scatter_invariant_raises_when_page_and_total_disagree(
+    rows: list[SimpleNamespace], budget: int
+) -> None:
+    """The scatter's surviving invariant is an internal check on one result.
+
+    Every returned row must carry the same window total and the page length must
+    equal ``min(total, budget + 1)``. A statement that violates it is a
+    construction defect, not a data condition, and must raise rather than serve a
+    page and a count that disagree.
+    """
+    repository = DashboardQueryRepository()
+    session = _ScatterSession(rows)
+    scope = RowScope(
+        audience=fx.AUDIENCE,
+        measure="RtgPerSum",
+        date_start=date(2026, 1, 1),
+        date_end=date(2026, 12, 31),
+        profile_year=CURRENT_YEAR,
+        entity_scope=QueryEntityScope(dimension_mode=DashboardQueryDimensionMode.BRAND),
+    )
+    with pytest.raises(RuntimeError):
+        await repository.profile_scatter(uuid4(), uuid4(), scope, budget, session)
 
 
 # --- The coverage computation boundary (task 372) -----------------------------

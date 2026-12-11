@@ -9,11 +9,14 @@ rather than assumed.
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 from contextlib import asynccontextmanager
+from types import SimpleNamespace
+from typing import Any
 from uuid import uuid4
 
 import pytest
-from sqlalchemy import delete, text, update
+from sqlalchemy import delete, literal, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from mkobi.db.models.access import DashboardAccess
@@ -23,6 +26,10 @@ from mkobi.db.models.filters import Filter
 from mkobi.db.models.graphs import Graph
 from mkobi.db.models.layout import Layout
 from mkobi.db.models.user import User
+from mkobi.db.repositories.dashboard_query_repo import (
+    _TOTAL_ROWS,
+    DashboardQueryRepository,
+)
 from mkobi.models.dashboard_query import (
     ExpectedGeneration,
 )
@@ -649,10 +656,17 @@ async def test_shared_graph_rows_are_verified_by_identity(managed_query_env):
     assert error.value.details is None
 
 
-async def test_count_and_bounded_fetch_share_snapshot_across_publication(
+async def test_reduction_page_and_total_cannot_be_split_by_a_publication(
     managed_query_env, monkeypatch
 ):
-    """A separate writer between the real count/fetch cannot change either population."""
+    """One statement states the page and its total; a writer cannot split them.
+
+    The reduction carries its exact total as a window column, so a publication
+    committed after the statement executes is invisible to both the returned page
+    and the stated total of the request that read it, and the next request sees
+    it. The old guard defended a count and a fetch that a snapshot could separate;
+    with one statement that separation no longer exists.
+    """
     from dataclasses import replace
     from datetime import date
 
@@ -661,18 +675,13 @@ async def test_count_and_bounded_fetch_share_snapshot_across_publication(
     maker, _, service, result = managed_query_env
     chart_id = fx.chart_id_for(result.binding.snapshot, "G01")
     service.max_rows_per_graph = service.max_rows_total = 3
-    original_scalar = AsyncSession.scalar
+    original_execute = AsyncSession.execute
     published = False
 
-    async def publish_after_count(db, statement, *args, **kwargs):
+    async def publish_after_reduction(db, statement, *args, **kwargs):
         nonlocal published
-        value = await original_scalar(db, statement, *args, **kwargs)
-        sql = str(statement).lower()
-        if (
-            not published
-            and sql.startswith("select count(*)")
-            and "aggregated_data" in sql
-        ):
+        outcome = await original_execute(db, statement, *args, **kwargs)
+        if not published and "COUNT(*) OVER ()" in str(statement).upper():
             published = True
             async with maker() as writer:
                 await fx.insert_bases(
@@ -694,9 +703,9 @@ async def test_count_and_bounded_fetch_share_snapshot_across_publication(
                 )
                 dashboard.config = {**dashboard.config, "package_data_state": state}
                 await writer.commit()
-        return value
+        return outcome
 
-    monkeypatch.setattr(AsyncSession, "scalar", publish_after_count)
+    monkeypatch.setattr(AsyncSession, "execute", publish_after_reduction)
     request = fx.scoped_request(
         audience=fx.AUDIENCE,
         chart_ids=[chart_id],
@@ -711,11 +720,65 @@ async def test_count_and_bounded_fetch_share_snapshot_across_publication(
     assert {
         row.key["group"]: row.values["value"].value for row in first.charts[0].rows
     } == {"brand:A": 250, "brand:B": 250}
-    fetch = next(read for read in reads if read.limit() == 3)
-    assert fetch.transferred_rows == 2
+    reduction = next(
+        read
+        for read in reads
+        if "count(*) over ()" in read.sql.lower() and 'COLLATE "C"' not in read.sql
+    )
+    assert reduction.limit() == 4
+    assert reduction.transferred_rows == 2
     second = await service.query(result.dashboard_id, request)
     assert second.generation.published_revision == 1
     assert second.charts[0].true_row_count == second.charts[0].returned_row_count == 3
     assert {
         row.key["group"]: row.values["value"].value for row in second.charts[0].rows
     } == {"brand:A": 250, "brand:B": 250, "brand:C": 123}
+
+
+class _Pages:
+    """A statement result holding an explicitly stated page and its totals."""
+
+    def __init__(self, totals: tuple[int, ...]) -> None:
+        self._rows = [
+            SimpleNamespace(_mapping={_TOTAL_ROWS: total}) for total in totals
+        ]
+
+    def all(self) -> list[SimpleNamespace]:
+        return list(self._rows)
+
+    def __iter__(self) -> Iterator[SimpleNamespace]:
+        return iter(self._rows)
+
+
+class _PagesSession:
+    """A session stand-in answering the one page statement with fixed rows."""
+
+    def __init__(self, totals: tuple[int, ...]) -> None:
+        self._pages = _Pages(totals)
+
+    async def execute(self, statement: Any) -> _Pages:
+        return self._pages
+
+
+@pytest.mark.parametrize(
+    ("totals", "budget"),
+    [
+        pytest.param((2, 3), 2, id="disagreeing-totals"),
+        pytest.param((5, 5), 2, id="page-shorter-than-its-total"),
+        pytest.param((2, 2, 2), 2, id="page-longer-than-its-total"),
+    ],
+)
+async def test_reduction_invariant_raises_when_page_and_total_disagree(
+    totals: tuple[int, ...], budget: int
+) -> None:
+    """The surviving invariant is an internal check on the single result.
+
+    Every returned row must carry the same window total and the page length must
+    equal ``min(total, budget + 1)``. A statement that violates it is a
+    construction defect, not a data condition, and must raise rather than serve a
+    page and a count that disagree.
+    """
+    repo = DashboardQueryRepository()
+    session = _PagesSession(totals)
+    with pytest.raises(RuntimeError):
+        await repo._count_and_fetch(select(literal(1)), budget, session)

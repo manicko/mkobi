@@ -217,22 +217,23 @@ _PROFILE_SHARE_MARKERS = ("group_total", "segment_total")
 _ANNUAL_SHARE_MARKERS = ("year_total", "year_observed")
 
 
-def _share_statements(
+def _share_statement(
     reads: list[fx.QueryRead],
     markers: tuple[str, ...],
-) -> dict[str, fx.QueryRead]:
-    """The count (no LIMIT) and bounded fetch (LIMIT) of one share reduction.
+) -> fx.QueryRead:
+    """The one statement that pages one share reduction and states its total.
 
-    Both reads must carry every marker column, so only the statement the fix
-    changed is selected. The count wraps the reduction in ``count(*)`` and carries
-    no LIMIT; the fetch is the same reduction followed by ``LIMIT $n``.
+    One read must carry every marker column, so only the statement the fix
+    changed is selected. It is the reduction followed by ``LIMIT $n`` and it
+    carries the window total ``count(*) OVER ()``; a second, bare count no longer
+    exists.
     """
     matched = [r for r in reads if all(marker in r.sql for marker in markers)]
-    count = [r for r in matched if r.limit() is None]
-    fetch = [r for r in matched if r.limit() is not None]
-    assert len(count) == 1, [r.sql[:160] for r in matched]
-    assert len(fetch) == 1, [r.sql[:160] for r in matched]
-    return {"count": count[0], "fetch": fetch[0]}
+    assert len(matched) == 1, [r.sql[:160] for r in matched]
+    statement = matched[0]
+    assert statement.limit() is not None, statement.sql
+    assert "count(*) over ()" in statement.sql.lower(), statement.sql
+    return statement
 
 
 async def _explain_executed(
@@ -267,17 +268,18 @@ async def test_share_reductions_scan_the_source_once(
     code: str,
     period: int | None,
 ) -> None:
-    """Each share count *and* bounded fetch reduces the filtered rows in one scan.
+    """The one statement of a share reduction reduces the filtered rows in one scan.
 
     The pre-fix reduction read the same filtered raw rows twice — one arm per
     segment and one for the group total — and joined them on
     ``(group_kind, group_value)`` (G05-G10) or ``year`` (G02), evidence
     ``query-plans.json``. The window reduction derives the total from the grouped
-    rows, so both the exact-count statement and the ``LIMIT``-bounded fetch read
-    ``aggregated_data`` exactly once; the plan is a ``WindowAgg`` chain over a
-    single scan and never two source branches beneath a join. The structural proof
-    is per statement, so the count and the fetch are asserted separately, and the
-    annual (G02 ``annual_shares``) statement is covered on its own.
+    rows, so the single statement that pages the reduction and states its exact
+    count reads ``aggregated_data`` exactly once; the plan is a ``WindowAgg``
+    chain over a single scan and never two source branches beneath a join. The
+    pre-fix pair executed the same reduction twice (a bare count, then the
+    bounded fetch); one statement carries both now, and the annual (G02
+    ``annual_shares``) statement is covered on its own.
 
     Whether the planner reaches the audience expression index or a cheaper prefix
     index on the tiny fixture is a cost choice, so the assertion is the arm count,
@@ -296,9 +298,8 @@ async def test_share_reductions_scan_the_source_once(
         )
     assert response.charts[0].status.value == "complete"
     markers = _ANNUAL_SHARE_MARKERS if code == "G02" else _PROFILE_SHARE_MARKERS
-    statements = _share_statements(reads, markers)
-    await _assert_single_scan(maker, statements["count"])
-    await _assert_single_scan(maker, statements["fetch"])
+    statement = _share_statement(reads, markers)
+    await _assert_single_scan(maker, statement)
 
 
 @pytest.mark.parametrize("audience", [AUDIENCE_A, AUDIENCE_B])
