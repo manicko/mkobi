@@ -554,7 +554,6 @@ def _write_parts(
     claim: ExecutionClaim,
     staging: BatchStaging,
     budget: _Budget,
-    dates: set[date] | None = None,
     *,
     published: bool = False,
 ) -> PreparedGraph:
@@ -563,6 +562,10 @@ def _write_parts(
     The member pass (``published=False``) charges only the intermediate work
     volume; the merge pass (``published=True``) additionally charges the merged
     rows the batch publishes against the admitted aggregate row ceiling.
+
+    The member's observed dates are not collected here: the preparation path
+    reads them once from the materialised canonical frame, so this writer sees
+    only the reduction it was handed.
     """
     parts: list[PreparedGraphPart] = []
     iterator = CSVLoader.checked_batches(source, budget.chunk_rows)
@@ -624,8 +627,6 @@ def _write_parts(
                     bytes=budget.bytes - before,
                 )
                 parts.append(part)
-                if dates is not None:
-                    dates.update(frame["date"].to_list())
     finally:
         iterator.close()
     return cast(PreparedGraph, graph.model_copy(update={"parts": tuple(parts)}))
@@ -687,10 +688,15 @@ def _prepare_member(
 ) -> PreparedMember:
     """Prepare one member inside a scope that releases its frames on return.
 
-    The materialized reader records, their blank evidence and the lazy canonical
-    plan are locals of this function. The returned ``PreparedMember`` carries
-    only artifact references and counts, so no frame or lazy reference to this
-    member stays reachable once the next member starts scanning.
+    The raw reader records, their blank evidence and the materialised canonical
+    frame are locals of this function. The canonical transformation is executed
+    exactly once (``_materialize`` over the processor's plan, through the checked
+    boundary, consuming every batch), and every stored graph reduces that one
+    frame; the frames are released before the reductions, so the live set during
+    the graph loop is the canonical frame plus one reduction's intermediates.
+    The returned ``PreparedMember`` carries only artifact references and counts,
+    so no frame or lazy reference to this member stays reachable once the next
+    member starts scanning.
     """
     try:
         source, expanded = loader.checked_scan(
@@ -726,21 +732,44 @@ def _prepare_member(
         )
     diagnostics = _blank_diagnostics(evidence, processing)
     try:
-        canonical = processor(raw.lazy())
+        canonical_plan = processor(raw.lazy())
     except (pl.exceptions.PolarsError, ValueError) as exc:
         raise AppException(
             code=ErrorCode.VALIDATION_ERROR, detail="Invalid managed source schema"
         ) from exc
-    eligible_rows = _count(canonical, budget.chunk_rows)
+    # One execution of the canonical transformation per member, through the same
+    # bounded door as every other read. ``_materialize`` consumes every checked
+    # batch and concatenates them -- never a single ``next(...)`` chunk -- so the
+    # whole member is transformed once, the ``map_batches`` barriers keep mapping
+    # their refusal to ``VALIDATION_ERROR``, and the eligible count is the
+    # materialised frame's height rather than a second pass over the plan.
+    canonical = _materialize(canonical_plan, budget)
+    eligible_rows = canonical.height
+    if "date" not in canonical.columns:
+        # Every stored graph declares ``date``, so the canonical frame always
+        # carries it. A package whose graph omitted it is a definition-contract
+        # failure that validation must refuse; classify it here instead of
+        # letting the writer raise a bare ``KeyError``.
+        raise AppException(
+            code=ErrorCode.VALIDATION_ERROR,
+            detail="Canonical frame lacks the declared date dimension",
+        )
+    # The member's observed dates are collected once from the canonical frame,
+    # not once per stored graph from each part frame. Because every graph
+    # declares ``date``, this is the same union the per-part collection produced.
+    incoming_dates.update(canonical["date"].unique().to_list())
+    # Release the raw source and its evidence before the reductions so the peak
+    # the member carries is the canonical frame plus one reduction, not all three
+    # frames at once.
+    del raw, evidence
     before_rows, before_bytes = budget.intermediate_rows, budget.bytes
     graphs = tuple(
         _write_parts(
-            _group(canonical, graph.dimensions, graph.measure_ids),
+            _group(canonical.lazy(), graph.dimensions, graph.measure_ids),
             graph,
             claim,
             staging,
             budget,
-            incoming_dates,
         )
         for graph in templates
     )

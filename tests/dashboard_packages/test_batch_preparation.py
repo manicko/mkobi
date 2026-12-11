@@ -346,6 +346,26 @@ def test_invalid_retained_fields_cannot_be_projected_away(tmp_path, changes):
     assert not list(inputs[2].root.rglob("*.parquet"))
 
 
+def test_malformed_retained_token_stays_a_typed_validation_error(tmp_path):
+    """A malformed retained numeric token refuses through the checked door.
+
+    The single canonical materialisation still runs inside
+    ``CSVLoader.checked_batches``, so the ``map_batches`` barrier's plain
+    ``ValueError`` is mapped to ``AppException(VALIDATION_ERROR)`` before any
+    part exists. A naive ``processor(raw.lazy()).collect()`` would let an
+    untyped ``ValueError``/``PolarsError`` escape from a Polars thread, so this
+    asserts the typed class and the checked-boundary detail: the test fails on
+    that implementation rather than passing by accident.
+    """
+    inputs = batch_input(tmp_path, [[source_row(StandSalesRtgPerSum="1O,5")]])
+    with pytest.raises(AppException) as raised:
+        prepare_batch(*inputs, ManagedBatchSettings())
+    assert raised.value.code is ErrorCode.VALIDATION_ERROR
+    # The typed detail comes from the checked reader, not from a bare Polars error.
+    assert raised.value.detail == "Invalid managed source values"
+    assert not list(inputs[2].root.rglob("*.parquet"))
+
+
 def test_missing_required_schema_and_unknown_version_fail_before_output(tmp_path):
     row = source_row()
     del row["adTypeName"]
@@ -963,6 +983,82 @@ def test_each_member_source_csv_plan_is_decoded_once(tmp_path, csv_executions):
     assert snapshots[1] == {"decode": 2, "length": 2}
     assert csv_executions == {"decode": 2, "length": 2}
     assert result.counts.source_rows == 2
+
+
+def _canonical_execution_kind(frame: pl.LazyFrame) -> str | None:
+    """Classify one execution as the canonical transform, the reader, or other.
+
+    The processor's ``map_batches`` barriers render as ``OPAQUE_PYTHON`` in the
+    rendered plan; a plan rooted at the raw CSV scan still carries a ``Csv``
+    node. The canonical transformation is therefore the only ``OPAQUE_PYTHON``
+    plan that is not a CSV scan, and it is counted once per execution whether
+    that execution is the materialisation itself or (pre-change) a graph
+    reduction replaying the lazy plan over the raw frame.
+    """
+    plan = frame.explain()
+    if "Csv" in plan:
+        return None
+    return "canonical" if "OPAQUE_PYTHON" in plan else None
+
+
+@pytest.fixture
+def canonical_executions(monkeypatch):
+    """Count canonical-transformation executions across ``prepare_batch``."""
+    counts = {"canonical": 0}
+    original_collect = pl.LazyFrame.collect
+    original_batches = pl.LazyFrame.collect_batches
+
+    def record(frame: pl.LazyFrame) -> None:
+        if _canonical_execution_kind(frame) == "canonical":
+            counts["canonical"] += 1
+
+    def counting_collect(self, *args, **kwargs):
+        record(self)
+        return original_collect(self, *args, **kwargs)
+
+    def counting_batches(self, *args, **kwargs):
+        record(self)
+        return original_batches(self, *args, **kwargs)
+
+    monkeypatch.setattr(pl.LazyFrame, "collect", counting_collect)
+    monkeypatch.setattr(pl.LazyFrame, "collect_batches", counting_batches)
+    return counts
+
+
+def test_canonical_transformation_executes_once_per_member(
+    tmp_path, canonical_executions
+):
+    """Each member runs the canonical transform once and reuses the one frame.
+
+    The packaged binding collapses to eight stored graphs, so the pre-change
+    shape executed the transformation nine times per member (one eligible count
+    plus eight graph reductions; measured per member by the probe this test
+    carries). The counter proves the change by execution, not by reading: the
+    canonical plan runs exactly once per member and the eligible count is the
+    materialised frame's height, while all eight stored graphs still reduce that
+    single frame.
+    """
+    inputs = batch_input(
+        tmp_path, [[source_row()], [source_row(RtgPerSum="150")]], collapsed=True
+    )
+    snapshots: list[dict[str, int]] = []
+    result = prepare_batch(
+        *inputs,
+        ManagedBatchSettings(chunk_rows=1),
+        on_member_prepared=lambda member: snapshots.append(
+            dict(canonical_executions)
+        ),
+    )
+    # One canonical execution per member, regardless of how many graphs follow.
+    assert len(result.members[0].graphs) == 8
+    assert snapshots == [{"canonical": 1}, {"canonical": 2}]
+    assert canonical_executions == {"canonical": 2}
+    # The single materialisation is the eligible count: one row per member.
+    assert result.counts.eligible_rows == 2
+    assert [member.preparation.counts.eligible_rows for member in result.members] == [
+        1,
+        1,
+    ]
 
 
 def test_header_only_member_prepares_an_empty_batch(tmp_path):
