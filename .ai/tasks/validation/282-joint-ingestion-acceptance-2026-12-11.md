@@ -429,3 +429,97 @@ What a reader cannot reconstruct from Git alone about how this batch's task file
 
 This corrects the earlier over-broad statement that all six moved unchanged: four moved
 byte-identical, two moved with their dated amendments, and 372 was authored at delivery.
+
+---
+
+## Re-run at b6d24d8e (2026-12-12)
+
+**Why this section exists.** The original evidence in §1–§12 was produced at `3a57bf45`.
+`287d7c4d` then changed the acceptance lane (`-StageMode` gating: the live configuration no longer
+provisions or headroom-gates a bounded staging volume). This section records execution of the
+changed lane at HEAD; no criterion in §5 changed.
+
+### Configuration
+
+| Fact | Value |
+| --- | --- |
+| HEAD | `b6d24d8e` |
+| Docker VM | 3916 MiB |
+| Live container working set | 1629–1652 MiB over 15 containers (no sibling stack stopped) |
+| Available for the stack | 2264–2287 MiB against the 2048 MiB floor |
+| Edge subnet | `172.31.39.0/24` |
+| Edge address | `172.31.39.10` |
+| TLS | by `C:\Program Files\Git\usr\bin\openssl.exe` (OpenSSL 3.5.4) |
+| Pinned base image | present locally |
+| apt/PyPI/npm | reachable (HTTP 200) |
+
+### Run 1 — residence module
+
+| Field | Value |
+| --- | --- |
+| Command | `.\Makefile.ps1 test-acceptance --no-build tests/test_container_legacy_upload_residence.py` |
+| Result | `5 passed in 9.62s`, exit 0 |
+| Lane staging configuration | **constrained** (128 MiB bound, 32 MiB reserve) |
+| Runtime | `user=app`; `read_only_rootfs=true` for app/rq-worker/queue-metrics; `FORWARDED_ALLOW_IPS=172.31.39.10`; bounded volume total 134217728 B shared by app and rq-worker (same device, different from `/app/data`); real `ENOSPC` from the in-app non-preflighting write (`errno=28`, `euid=100`) |
+
+### Run 2 — live configuration
+
+| Field | Value |
+| --- | --- |
+| Command | `.\Makefile.ps1 test-acceptance --scenario joint-ingestion` |
+| Result | `6 passed in 26.79s`, exit 0 |
+| Preflight staging line | `Staging configuration: live, the default app_data bucket (no bounded volume is provisioned or mounted)` |
+| `Bounded staging volume` line | **not** printed |
+| Live staging volume | the run created and removed `mkobi-acceptance-cosmic-eagle-97a59c66_acceptance_live_staging` by compose rather than provisioning a tmpfs — the behaviour the rework introduced and the reason this re-run was required |
+| Images | rebuilt from the `prod` targets at 00:50:15 because the acceptance override changed |
+
+Measured in run 2:
+
+* rollover threshold 1048576, below 524288, above 2097152;
+* legacy below/above `201/completed` with `logs=1 members=0 aggregates=3` each;
+* managed below/above `200/completed` with `logs=0 members=1 aggregates=8` each;
+* saturation: `slots=2`, `baseline_peak=1`, `final_peak=2`, `attempts=1`,
+  `requests_per_attempt=3`, module refusals 1, `delta_refusals=1`;
+* excess admission: `503`, `code=UPLOAD_STORAGE_UNAVAILABLE`,
+  `type=https://api.mkobi.com/errors/upload_storage_unavailable`, detail "Upload storage cannot
+  currently accept the upload: every multipart parser slot is in use. Retry after 30 seconds.";
+* release: `baseline=0 drained=0 partials=[] disconnect_released=0`.
+
+### Run 3 — constrained configuration
+
+| Field | Value |
+| --- | --- |
+| Command | `.\Makefile.ps1 test-acceptance --no-build --scenario joint-ingestion-constrained` |
+| Result | `5 passed in 16.01s`, exit 0 |
+| Preflight staging line | printed the bounded volume: tmpfs 128 MiB bound, positive reserve 32 MiB |
+| Lane state | `mode=constrained total=134217728 bound=134217728 reserve=33554432 free=134205440` |
+
+The two rejection paths were distinct:
+
+* streamed `seam=_write_admitted_block required=1048576`;
+* managed known-size `seam=_preflight_member_capacity required=4194379`, member state `declared`,
+  no partial, and a competing upload completed `201`.
+
+Rejection side effects: legacy `logs=0 members=0 aggregates=0 retained=[]`, managed
+`states=('declared',) partials=[] aggregates=0 in_use=0`.
+
+Recovery after freeing capacity: `201`, `final=completed`, `logs=1`, `aggregates=3`, counters
+continuous `(0, 2, 1)`.
+
+Constrained mount: `path=/app/data/tmp_uploads total=134217728 observed_free=34603008
+module_free=34603008 app_device=237 worker_device=237 shared=written-by-app`.
+
+### Cleanup
+
+After each run: no acceptance containers, networks or volumes remained; the bounded volume was
+removed after the label assertion; `acceptance_live_staging` was removed by compose.
+
+### Unverified
+
+None — all three required executions ran. Correction on record: the lane defaults a module-path run
+to the **constrained** configuration and selects **live** only through `--scenario joint-ingestion`;
+the earlier assumption that a module path implies live was wrong.
+
+**Scope, repeated from the report's opening.** Passing this gate accepts neither PA-ING-06 nor the
+production reserve value; `X-3` (including PERF-208/PERF-209) and `X-8` remain outstanding inputs to
+milestone acceptance.
