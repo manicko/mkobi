@@ -22,16 +22,18 @@ related:
 This document lists all indexes defined across the 15 database tables (14
 application tables plus Alembic's own `alembic_version`). Most indexes are created
 in the single baseline migration (`alembic/versions/000000000000_initial_schema.py`);
-revisions `000000000002`, `000000000003`, `000000000007` and `000000000009` add the
-remainder (see the [Model/chain index census](#modelchain-index-census)). Every
-index is declared in the ORM models under `src/mkobi/db/models/` so `alembic check`
-stays clean.
+revisions `000000000002`, `000000000003`, `000000000007`, `000000000009` and
+`000000000013` add the remainder (see the [Model/chain index census](#modelchain-index-census)).
+Every index is declared in the ORM models under `src/mkobi/db/models/` so
+`alembic check` stays clean.
 
-**Total indexes:** 48 (measured on the migrated schema; see
-[Model/chain index census](#modelchain-index-census)). The managed audience
-expression index added by revision `000000000003` is among them, as are the
-ingestion paging B-tree (`ix_ingestion_paging`) added by revision `000000000007`
-and the managed ISO-date expression index added by revision `000000000009`.
+**Total indexes:** 49 (measured on the migrated schema at revision
+`000000000013`; see [Model/chain index census](#modelchain-index-census)). The
+managed audience expression index added by revision `000000000003` is among them, as
+are the ingestion paging B-tree (`ix_ingestion_paging`) added by revision
+`000000000007`, the managed ISO-date expression index added by revision
+`000000000009`, and the managed audience-and-period expression index added by
+revision `000000000013`.
 
 ---
 
@@ -207,6 +209,7 @@ The following indexes are also defined in the schema:
 | `uq_aggregated_data_dashboard_graph_dims` | `aggregated_data`    | `UNIQUE`  | `dashboard_id`, `graph_id`, `((dims)::text)` | UPSERT conflict detection and the APPEND overlap key join (expression index) |
 | `idx_aggregated_data_dashboard_graph_audience` | `aggregated_data` | B-tree | `dashboard_id`, `graph_id`, `((dims ->> 'audience'))` | Managed audience predicate access path (expression index) |
 | `idx_aggregated_data_dashboard_graph_date` | `aggregated_data` | B-tree | `dashboard_id`, `graph_id`, `((dims ->> 'date'))` | Managed period predicate access path; serves the date step that separates Level 1 from Level 2 in overlap detection (expression index) |
+| `idx_aggregated_data_dashboard_graph_audience_date` | `aggregated_data` | B-tree | `dashboard_id`, `graph_id`, `((dims ->> 'audience'))`, `((dims ->> 'date'))` | Managed audience-and-date scope in one index condition; stops the planner falling back to a dashboard-wide scan at the shipped `random_page_cost` (expression index) |
 | `uq_dashboard_filter_values`              | `dashboard_filter_values` | `UNIQUE` | `dashboard_id`, `filter_name`, `filter_value` | Idempotent filter value writes |
 | `idx_dashboard_filter_values_lookup`      | `dashboard_filter_values` | B-tree | `dashboard_id`, `filter_name` | Fast lookup of filter values by dashboard + name |
 | `ix_ingestion_recovery`                   | `ingestion_batches`  | B-tree    | `status`, `expires_at`, `lease_deadline` | Recovery eligibility sweep |
@@ -308,6 +311,60 @@ The operator path for a populated database (concurrent build and the
 invalid-index retry) is the section 5 procedure in
 [Migration Index-DDL Policy](./migration-index-policy.md).
 
+### `idx_aggregated_data_dashboard_graph_audience_date`
+
+The managed audience-and-period access path, added by revision `000000000013` (not
+the baseline). It is a B-tree over the dashboard/graph prefix and the text
+expressions for the audience and date dimensions:
+
+```sql
+CREATE INDEX idx_aggregated_data_dashboard_graph_audience_date
+ON aggregated_data (dashboard_id, graph_id, ((dims ->> 'audience')), ((dims ->> 'date')));
+```
+
+The audience equality and the ISO-text period range become **one** index condition,
+so the planner reads a graph's low-selectivity scope by index instead of falling back
+to a dashboard-wide scan. At the shipped `random_page_cost = 4` the `channel` graph's
+10× scope is 313,760 of 6,773,490 rows (4.63 %), and each of the two half-covering
+indexes prices that scope's random heap fetches above a whole-table sequential scan.
+The composite is 50 MB on the 6.77 M-row table. Every insert or upsert appends to it,
+so it is a real write-path cost as well as a read path.
+
+The revision records state only. On a populated table it raises
+`AudienceDateIndexRequiresOutOfBandBuild` rather than building under a table-wide
+write lock, so the index is created first, outside Alembic, with
+`CREATE INDEX CONCURRENTLY` on the populated table; the revision's own statement is a
+no-op once the valid index exists, and its refusal message prints that statement. The
+build-and-retry procedure is the section 5 procedure in
+[Migration Index-DDL Policy](./migration-index-policy.md). The choice and its
+write-path cost are recorded in
+[`TRR-R9`](../00-overview/decision-register.md#capacity-and-admission).
+
+---
+
+## Managed read access paths
+
+The managed package-query read builds its predicates in
+`DashboardQueryRepository.row_conditions`: equality on `dashboard_id` and `graph_id`,
+the trusted `audience` key, optional `category` and `advertiser` equality or
+membership predicates, and an ISO-text range over the trusted `date` key whenever the
+chart's scope carries dates. Both trusted keys are rendered as SQL literals, so a
+generic prepared plan still matches the expression index.
+
+| Predicate combination | Index reached | What the index does |
+| --- | --- | --- |
+| `(dashboard_id, graph_id, audience)` | `idx_aggregated_data_dashboard_graph_audience`, whose three columns the composite's leading prefix matches as well | Returns the chart's audience scope from the index; the graph and audience are index conditions, not heap filters |
+| `(dashboard_id, graph_id, date)` | `idx_aggregated_data_dashboard_graph_date`; in the composite, `date` sits behind an audience equality this predicate does not supply | Returns the chart's period scope from the index; the date range is an index condition |
+| `(dashboard_id, graph_id, audience, date)` | `idx_aggregated_data_dashboard_graph_audience_date` | The audience equality and the period range in one condition, so a 4.63 % scope is read by index instead of scanning the dashboard |
+| Any of the above `+ category` | none | `category` has no index of its own and stays a residual predicate over the rows the chosen index returns |
+| Any of the above `+ advertiser` | none | `advertiser` has no index of its own and stays a residual predicate over the rows the chosen index returns |
+
+Before revision `000000000013` the audience-and-date combination had no covering
+index: each half-covering index matched only its own predicate, and at the shipped
+`random_page_cost = 4` the planner preferred a whole-table scan to the heap fetches
+that a 4.63 % scope implied. `category` and `advertiser` still have none; adding them
+never changes which index is chosen, only how many returned rows are rechecked.
+
 ---
 
 ## Index Strategy Summary
@@ -333,15 +390,17 @@ stack (`.\Makefile.ps1 test-up`). The figures are the live ones, not the plan's.
 | Application tables              | 14 |
 | Foreign-key constraints         | 16 |
 | PostgreSQL ENUM types           | 9 |
-| Indexes (all, incl. primary keys) | 48 |
+| Indexes (all, incl. primary keys) | 49 |
 
 The table count includes the two `ingestion_batches` tables added by revision
 `000000000002` (14 application tables plus `alembic_version` is 15). The index
 total includes the managed audience expression index added by revision
-`000000000003` (`idx_aggregated_data_dashboard_graph_audience`) and the managed
+`000000000003` (`idx_aggregated_data_dashboard_graph_audience`), the managed
 ISO-date expression index added by revision `000000000009`
-(`idx_aggregated_data_dashboard_graph_date`), which raise `aggregated_data` to
-eight indexes, and the ingestion paging B-tree added by
+(`idx_aggregated_data_dashboard_graph_date`) and the managed audience-and-date
+expression index added by revision `000000000013`
+(`idx_aggregated_data_dashboard_graph_audience_date`), which raise
+`aggregated_data` to nine indexes, and the ingestion paging B-tree added by
 revision `000000000007`. The `ingestion_batches` table now carries four B-trees
 (`ix_ingestion_recovery`, `ix_ingestion_dashboard`, `ix_ingestion_cleanup`,
 `ix_ingestion_paging`) plus its primary key and its unique `job_id` key.

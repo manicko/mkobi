@@ -213,20 +213,19 @@ is a different concept from the response-level `coverage` (`CoverageMetadata`),
 which reports only the observed eligible *date range*; both are unchanged in
 meaning and coexist.
 
-A refused (`output_limit`) chart carries the object **only** when its family
-computes the census before the limit check — the comparable-YTD and
-entity-scatter reductions — and its `measured_facts` then reflects that census
-rather than a fixed zero: a refused comparable-YTD chart states the
-comparable-window facts it measured, and a refused entity scatter states `0`
-because it emitted no point. Every refusal, with or without the object, carries
-the exact `true_row_count`, `returned_row_count: 0` and
-`unavailable_reason: "output_limit"`. The other families attach coverage on the
-success path only, because a census on the refusal path would add one or two
-scans to a read that is already at its budget; their refusal therefore carries no
-`metric_coverage` object at all. That is a documented shape, not a lost
-diagnostic: the warning statement no longer exists, so nothing can be rendered
-from it. Task 365 owns making a refusal-path census cheap enough to attach
-everywhere.
+A refused (`output_limit`) chart on a covered store carries the object, and every
+chart family a shipped package definition binds reaches it the same way: each runs
+its census on the refusal path, so the object states the chart's source-fact
+population and its measure observations rather than a fixed zero. The census also
+sums the selected measure's observations, and the profile family reads its census
+and its missing-dimension counts in one pass. The entity scatter still states
+`measured_facts == 0` on a refusal because it emits no point; a refused
+comparable-YTD chart states the comparable-window facts it measured. The
+`applicable_facts + missing_dimension_facts == observed_facts` invariant holds on
+a refusal exactly as it does on a complete chart. A legacy store is the one refusal
+with no object at all: it has no coverage to state, which is the same rule as the
+**legacy** state below. Every refusal carries the exact `true_row_count`,
+`returned_row_count: 0` and `unavailable_reason: "output_limit"`.
 
 ```json
 {"strict":true,"observed_facts":120,"applicable_facts":100,"measured_facts":100,
@@ -515,6 +514,44 @@ The approved target for an options-only read is **200 ms p95** on the documented
 harness with representative datasets. It is a target, not a measurement:
 verification task 382 evaluates it reproducibly and reports before/after evidence,
 and no current number is claimed here.
+
+---
+
+## Measured read envelope
+
+The full eleven-chart managed read was measured on the pinned environment — the app
+and the database each at 1 vCPU and 1 GiB, the database on the PostgreSQL 19 image
+defaults (`shared_buffers` 128 MB, `work_mem` 4 MB, `maintenance_work_mem` 64 MB,
+`effective_cache_size` 4 GB, `max_parallel_workers_per_gather` 2,
+`random_page_cost` 4, `jit off`), and every read-path setting at its shipped
+default — against the same dashboard and audience at three source volumes:
+
+| Source volume | Stored rows | Outcome | Elapsed |
+| --- | --- | --- | --- |
+| 1× | 677,349 (886,198 source facts) | completes; 3,303 rows; every chart complete | five clean runs 2.96–5.98 s, median 4.10 s |
+| 3× | 2,032,047 | completes; every chart complete | 22.95–24.61 s, median 23.73 s |
+| 10× | 6,773,490 | **refused** with `503` in 3/3 runs | ~30.05 s at the budget; 70.36 / 90.76 / 105.79 s with the deadline lifted |
+
+**The 10× full-dashboard requirement is not met.** At ten times the representative
+volume the read does not finish inside the 30-second work budget
+(`DATA__MANAGED_QUERY_TIMEOUT_SECONDS`): it refuses at about 30.05 s with no partial
+results, and completes only in roughly 70–106 s once the deadline is lifted. The 3×
+volume is not a supported scale either — it completes with under 6 s of headroom — so
+no scale above 1× is comfortable and 1× is the only volume that is. The host also
+carried foreign compose projects during the campaign, so several runs are contended;
+the figures above are the clean or best-documented runs, and the decision register row
+[`TRR-R9`](../00-overview/decision-register.md#capacity-and-admission) records the
+ruling and its evidence.
+
+**Series growth is refused, not completed.** At 1×, 3× and 10× source volume a chart
+whose grouped series exceed the effective cap
+(`min(data.max_rows_per_graph, remaining_budget)`) returns `status: output_limit`
+with the exact `true_row_count` (measured 6,395 and 6,225 on the stress dashboard),
+`returned_row_count: 0`, `unavailable_reason: "output_limit"`, and `metric_coverage`
+present; every such refusal completed inside the timeout. That refusal is the
+intended product outcome: the cap bounds what one response may carry, so more series
+are a refusal and not a capacity failure that an index or a memory setting could
+cure.
 
 ---
 

@@ -313,8 +313,9 @@ surface as drift. The one index not declared by a model is
 `alembic_version_pkc`, which belongs to Alembic's own version table, not to the
 application schema.
 
-The measured census — 15 base tables, 14 application tables, 16 foreign-key
-constraints, 9 PostgreSQL ENUM types, 48 indexes — is recorded in
+The measured census at revision `000000000013` — 15 base tables, 14 application
+tables, 16 foreign-key constraints, 9 PostgreSQL ENUM types, 49 indexes (every index
+in the `public` schema, primary keys included) — is recorded in
 [Database Indexes](./indexes.md#modelchain-index-census).
 
 The drift assertion is still mandatory before every landing, not because it is
@@ -325,27 +326,40 @@ model change (or its inverse) would be caught here.
 
 ## 5. The audience expression index: operator path and retry
 
-Revision `000000000003` adds the managed audience access path — a B-tree over
-`(dashboard_id, graph_id, (dims ->> 'audience'))` named
-`idx_aggregated_data_dashboard_graph_audience`. It is the predicate form the
-managed dashboard query emits when the trusted `audience` key is rendered as a
-SQL literal, so a generic prepared plan can include the audience in the **Index
-Cond** instead of filtering heap rows the dashboard/graph prefix already returned.
+Two revisions add managed expression indexes over `aggregated_data`, and both use the
+single operator path in this section:
 
-Shape (per 1.3): the revision runs in-transaction and issues
-`CREATE INDEX IF NOT EXISTS`. It never issues the concurrent form (1.1-1.2). It is
-a **state no-op** when the valid index already exists.
+| Revision | Index | Expression |
+| --- | --- | --- |
+| `000000000003` | `idx_aggregated_data_dashboard_graph_audience` | `(dashboard_id, graph_id, (dims ->> 'audience'))` |
+| `000000000013` | `idx_aggregated_data_dashboard_graph_audience_date` | `(dashboard_id, graph_id, (dims ->> 'audience'), (dims ->> 'date'))` |
+
+Both are the predicate forms the managed dashboard query emits when the trusted
+`audience` and `date` keys are rendered as SQL literals, so a generic prepared plan
+can include them in the **Index Cond** instead of filtering heap rows the
+dashboard/graph prefix already returned. Only the index name, statement and refusal
+class differ; 5.1–5.3 apply to either index.
+
+Shape (per 1.3): both revisions run in-transaction and issue
+`CREATE INDEX IF NOT EXISTS`. Neither ever issues the concurrent form (1.1-1.2), and
+both are a **state no-op** when the valid index already exists.
 
 ### 5.1 Populated deployment: build out of band first
 
 A non-concurrent build on the populated inventory takes a **table-wide write lock
 for the whole build** (1.4). On a populated deployment build the index out of band
-against the live database, outside Alembic, then land the revision (a no-op):
+against the live database, outside Alembic, then land the revision (a no-op). Use the
+statement for the index that deployment carries:
 
 ```sql
 -- Out of band against the populated database, outside any transaction block:
+-- Revision 000000000003:
 CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_aggregated_data_dashboard_graph_audience
   ON aggregated_data (dashboard_id, graph_id, (dims ->> 'audience'));
+
+-- Revision 000000000013:
+CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_aggregated_data_dashboard_graph_audience_date
+  ON aggregated_data (dashboard_id, graph_id, (dims ->> 'audience'), (dims ->> 'date'));
 ```
 
 Then assert no model/schema drift:
@@ -354,24 +368,30 @@ Then assert no model/schema drift:
 .\Makefile.ps1 migration-check
 ```
 
-The reverse is also out of band:
+The reverse is also out of band, per index:
 
 ```sql
 DROP INDEX CONCURRENTLY IF EXISTS idx_aggregated_data_dashboard_graph_audience;
+DROP INDEX CONCURRENTLY IF EXISTS idx_aggregated_data_dashboard_graph_audience_date;
 ```
 
 ### 5.2 Populated table with the index absent or INVALID: the revision refuses
 
-If an operator skips 5.1 and runs the revision against a populated table, the
-revision **does not build under lock and does not accept an INVALID index**: it
-raises the typed `AudienceIndexRequiresOutOfBandBuild` error whose message names
-the exact statement in 5.1. Its probe:
+If an operator skips 5.1 and runs either revision against a populated table, the
+revision **does not build under lock and does not accept an INVALID index**: each
+raises its own typed error — `AudienceIndexRequiresOutOfBandBuild` for
+`000000000003`, `AudienceDateIndexRequiresOutOfBandBuild` for `000000000013` — and
+its message prints the exact statement in 5.1 for that index, so the operator applies
+the right one. Its probe, for the index the revision owns:
 
 ```sql
-SELECT to_regclass('idx_aggregated_data_dashboard_graph_audience');
-SELECT i.indisvalid, i.indisready FROM pg_index i
+SELECT to_regclass('idx_aggregated_data_dashboard_graph_audience');       -- 000000000003
+SELECT to_regclass('idx_aggregated_data_dashboard_graph_audience_date');  -- 000000000013
+SELECT c.relname, i.indisvalid, i.indisready
+  FROM pg_index i
   JOIN pg_class c ON c.oid = i.indexrelid
- WHERE c.relname = 'idx_aggregated_data_dashboard_graph_audience';
+ WHERE c.relname IN ('idx_aggregated_data_dashboard_graph_audience',
+                     'idx_aggregated_data_dashboard_graph_audience_date');
 ```
 
 ### 5.3 Invalid-index retry (interrupted concurrent build)
@@ -380,17 +400,20 @@ An interrupted `CREATE INDEX CONCURRENTLY` leaves the named index with
 `indisvalid = false` (the fingerprint in section 3). The revision refuses that
 state. The retry lives in the operator path — **never accept an invalid index**:
 
-1. Probe `indisvalid` / `indisready` (5.2). Accept only when **both are true**.
-2. Index absent → build with 5.1.
-3. Index present and `indisvalid IS FALSE` → `DROP INDEX CONCURRENTLY IF EXISTS
-   idx_aggregated_data_dashboard_graph_audience`, then rebuild with 5.1.
+1. Probe `indisvalid` / `indisready` for that index (5.2). Accept only when **both are
+   true**.
+2. Index absent → build it with 5.1.
+3. Index present and `indisvalid IS FALSE` → `DROP INDEX CONCURRENTLY IF EXISTS` that
+   index, then rebuild with 5.1.
 4. Re-probe; only `indisvalid IS TRUE AND indisready IS TRUE` is acceptance. Then
    land the revision (`.\Makefile.ps1 migration-check`).
 
-The evidence for the access path is structural (a forced generic plan puts
-`(dims ->> 'audience')` in the Index Cond). Live acceptance of the two concurrent
-UI requests, exports and publication overhead on the real inventory is a separate,
-Codex-owned measurement.
+The evidence for the access path is structural for both indexes (a forced generic
+plan puts the audience expression in the Index Cond; the composite's plan change at
+the shipped `random_page_cost` is recorded with
+[`TRR-R9`](../00-overview/decision-register.md#capacity-and-admission)). Live
+acceptance of the two concurrent UI requests, exports and publication overhead on the
+real inventory is a separate, Codex-owned measurement.
 
 ---
 
