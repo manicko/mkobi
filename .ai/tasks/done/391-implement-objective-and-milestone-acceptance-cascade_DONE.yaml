@@ -1,7 +1,7 @@
 id: '391'
 title: "Implement the objective and milestone acceptance cascade"
 type: implementation
-status: pending
+status: done
 priority: high
 risk: high
 roadmap_milestone: PWF-01
@@ -184,3 +184,16 @@ documentation_impact:
     No `docs/` change: the acceptance gate's conditions are the milestone's `accepts_when` in the
     registry plus the objective criteria in the ledger, and 385 already stated who may perform the
     transition. Restating them in prose would create a third copy of the same rule.
+
+closure:
+  state: done
+  closed_by: implementor
+  closed_at: 2026-12-12
+  revision: 1f6539e306dcaf6d9513b93b4b0ba8f1e67394d0
+  evidence:
+    - "uv run --no-sync pytest tests/test_planning_acceptance.py -q --no-cov: 22 passed"
+    - "uv run --no-sync pytest tests/test_planning_docs.py tests/test_planning_graph.py tests/test_planning_state.py tests/test_planning_lifecycle.py tests/test_planning_write.py tests/test_check_task_move.py tests/test_roadmap_render.py -q --no-cov: 202 passed"
+    - "uv run --no-sync ruff check .ai/tools/planning_acceptance.py .ai/tools/roadmap.py tests/test_planning_acceptance.py: All checks passed!"
+    - "uv run --no-sync python .ai/tools/roadmap.py check: 0 fail, 205 warn (exit 0)"
+    - "uv run --no-sync python .ai/tools/roadmap.py milestone accept-check PWF-01: exit 1, 23 blockers - 1 mandatory-objective, 1 undisposed-finding, 20 unproven-criterion and 1 documentation-review; the refusal names OBJ-001 and every unproven criterion, which is the correct answer while OBJ-001 is active"
+    - "read-only proof: 153 watched files (registry, ledger, archive and every task file) byte-identical across a gate run, no planning-writes journal and no writer lock created, combined digest d4d8607b9cacb7591536fca137d61451e081966f1286d81cd29fe6385ee5d809"
