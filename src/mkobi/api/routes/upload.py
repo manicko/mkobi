@@ -168,9 +168,11 @@ async def _budget_arguments(
         "reservation_bytes": staging_capacity.preparing_reservation(rows, config),
         "log_bytes": staging_capacity.reserved_log_bytes(config, str(staging_root)),
         "reclaim": (
-            (lambda target: staging_capacity.reclaim_eligible_bytes(
-                str(staging_root), config, target_bytes=target
-            ))
+            (
+                lambda target: staging_capacity.reclaim_eligible_bytes(
+                    str(staging_root), config, target_bytes=target
+                )
+            )
             if allow_reclaim
             else None
         ),

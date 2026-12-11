@@ -240,9 +240,7 @@ async def test_budget_refusal_leaves_no_partial_in_the_residence(
     base = get_config()
     settings = base.model_copy(
         update={
-            "upload": base.upload.model_copy(
-                update={"data_volume_budget_bytes": 1}
-            )
+            "upload": base.upload.model_copy(update={"data_volume_budget_bytes": 1})
         }
     )
     monkeypatch.setattr(upload_route, "get_config", lambda: settings)

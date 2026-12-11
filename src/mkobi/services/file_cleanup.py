@@ -225,9 +225,7 @@ def cleanup_stale_temp_files(
     if result.deleted > 0:
         logger.info("Cleaned up %d stale temp files", result.deleted)
     if result.failed > 0:
-        logger.error(
-            "Stale temp file sweep finished with %d failure(s)", result.failed
-        )
+        logger.error("Stale temp file sweep finished with %d failure(s)", result.failed)
     return result
 
 
@@ -254,7 +252,7 @@ def _budget_ordered_sweep(
     candidate. ``batches/`` is never a base, so no managed namespace, lock file
     or counter is reachable from here.
     """
-    low_watermark = budget_bytes * (1.0 - EVICTION_LOW_WATERMARK_FRACTION)
+    low_watermark = int(budget_bytes * (1.0 - EVICTION_LOW_WATERMARK_FRACTION))
     # ``remaining`` falls as files are freed. A reservation/log shortfall asks
     # for ``target_bytes`` even when ``staged < B`` (the normal case); the low
     # watermark is an additional floor only once usage is at/above the budget.
@@ -290,9 +288,11 @@ def _budget_ordered_sweep(
                         already_gone += 1
                         continue
                     if current_time - info.st_mtime > cutoff_seconds:
-                        candidates.append(
-                            (info.st_mtime, info.st_size, Path(entry.path))
-                        )
+                        candidates.append((
+                            info.st_mtime,
+                            info.st_size,
+                            Path(entry.path),
+                        ))
         except FileNotFoundError:
             continue
         except OSError:

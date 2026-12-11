@@ -310,9 +310,11 @@ async def _write_admitted_member_block(
                     else 0
                 ),
                 reclaim=(
-                    (lambda target: staging_capacity.reclaim_eligible_bytes(
-                        staging_root, config, target_bytes=target
-                    ))
+                    (
+                        lambda target: staging_capacity.reclaim_eligible_bytes(
+                            staging_root, config, target_bytes=target
+                        )
+                    )
                     if budget_bytes > 0 and config is not None
                     else None
                 ),
@@ -895,7 +897,9 @@ class IngestionBatchService(IIngestionBatchService):
                                             bytes(block),
                                             reserve_bytes,
                                             config=self.config,
-                                            count_rows=lambda: preparing_batch_count(db),
+                                            count_rows=lambda: preparing_batch_count(
+                                                db
+                                            ),
                                         )
                                         block.clear()
                                 if block:

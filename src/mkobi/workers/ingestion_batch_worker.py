@@ -618,9 +618,11 @@ def _preflight_intermediate_capacity(
                     else 0
                 ),
                 reclaim=(
-                    (lambda target: staging_capacity.reclaim_eligible_bytes(
-                        staging_root, config, target_bytes=target
-                    ))
+                    (
+                        lambda target: staging_capacity.reclaim_eligible_bytes(
+                            staging_root, config, target_bytes=target
+                        )
+                    )
                     if budget_bytes > 0
                     else None
                 ),

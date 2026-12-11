@@ -544,9 +544,7 @@ class TestSettingsDockerSecrets(TestSettingsBase):
         settings = Settings()
         assert settings.jwt.secret_key == "secret-from-file-32-characters-long"
 
-    def test_configured_secret_file_missing_is_reported(
-        self, tmp_path, monkeypatch
-    ):
+    def test_configured_secret_file_missing_is_reported(self, tmp_path, monkeypatch):
         """A configured *_FILE naming a missing file warns by variable and condition.
 
         CFG-204: the source used to skip a non-existent path silently, so an
@@ -579,9 +577,7 @@ class TestSettingsDockerSecrets(TestSettingsBase):
         assert str(missing_file) not in joined
         assert "not-mounted" not in joined
 
-    def test_env_value_wins_over_missing_secret_file(
-        self, tmp_path, monkeypatch
-    ):
+    def test_env_value_wins_over_missing_secret_file(self, tmp_path, monkeypatch):
         """CFG-204: a missing *_FILE must not shadow a higher-priority env value.
 
         Environment variables outrank the secret-file source. A configured but
@@ -6427,9 +6423,7 @@ class TestUploadBudgetAndRotationSettings(TestSettingsBase):
             "${UPLOAD__DATA_VOLUME_BUDGET_BYTES:-53687091200}"
         )
 
-    @pytest.mark.parametrize(
-        "service_name", ["app", "rq-worker", "queue-metrics"]
-    )
+    @pytest.mark.parametrize("service_name", ["app", "rq-worker", "queue-metrics"])
     def test_rotation_keys_reach_every_logging_service(self, service_name):
         """A configured rotation shape reaches each process that logs."""
         environment = _service("base", service_name).get("environment") or {}

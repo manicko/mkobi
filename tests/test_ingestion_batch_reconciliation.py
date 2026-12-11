@@ -115,14 +115,10 @@ class TestCleanupDecrementIsOncePerClaim:
 
         monkeypatch.setattr(BatchStaging, "namespace_lock", _lock)
         monkeypatch.setattr(BatchStaging, "cleanup_pass", _cleanup_pass)
-        monkeypatch.setattr(
-            IngestionBatchReconciler, "_retire_completed_lock", _retire
-        )
+        monkeypatch.setattr(IngestionBatchReconciler, "_retire_completed_lock", _retire)
         staging_capacity.rewrite_staged_bytes(tmp_path, 500)
 
-        result = await reconciler.cleanup(
-            candidate, _SessionMaker(datetime.now(UTC))
-        )
+        result = await reconciler.cleanup(candidate, _SessionMaker(datetime.now(UTC)))
 
         assert result is False
         assert staging_capacity.read_staged_bytes(tmp_path) == 400

@@ -1352,9 +1352,7 @@ class TestChunkedProcessingLogPurge:
                 if len(self._recorder) >= expected_calls:
                     # Fail fast: a removed per-run cap would otherwise loop
                     # forever because this fake always returns a full chunk.
-                    raise AssertionError(
-                        "the purge exceeded the expected per-run cap"
-                    )
+                    raise AssertionError("the purge exceeded the expected per-run cap")
                 rendered = " ".join(
                     str(statement.compile(dialect=self.dialect)).split()
                 )

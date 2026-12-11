@@ -1973,8 +1973,7 @@ class TestBudgetOrderedSweep:
         # never opens ``batches/`` or any path below it.
         assert scanned
         assert all(
-            path.name != "batches" and "batches" not in path.parts
-            for path in scanned
+            path.name != "batches" and "batches" not in path.parts for path in scanned
         )
 
     def test_pressure_eacces_is_counted_logged_and_retried(
@@ -2030,9 +2029,7 @@ class TestBudgetOrderedSweep:
         assert retried.failed == 0
         assert not blocked.exists()
 
-    def test_tick_decrement_reduces_the_counter(
-        self, setup_temp_dir_fixture
-    ) -> None:
+    def test_tick_decrement_reduces_the_counter(self, setup_temp_dir_fixture) -> None:
         """The legacy deletion path actually decrements the shared counter."""
         from mkobi.utils import staging_capacity
         from mkobi.workers import data_worker

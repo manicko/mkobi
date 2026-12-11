@@ -677,7 +677,8 @@ class TestWorkerAttemptCharge:
     """R2: every preparation attempt is charged its cap before settlement."""
 
     async def test_a_successful_attempt_charges_one_cap(
-        self, managed_case  # noqa: F811 - imported fixture
+        self,
+        managed_case,  # noqa: F811 - imported fixture
     ) -> None:
         _, _, _, config = managed_case
         config.upload.data_volume_budget_bytes = 10 * 1024**3
@@ -693,7 +694,9 @@ class TestWorkerAttemptCharge:
         assert after - before == 1024 * 1024
 
     async def test_a_failed_attempt_is_charged_too(
-        self, managed_case, monkeypatch: pytest.MonkeyPatch  # noqa: F811
+        self,
+        managed_case,  # noqa: F811
+        monkeypatch: pytest.MonkeyPatch,  # noqa: F811
     ) -> None:
         _, _, _, config = managed_case
         config.upload.data_volume_budget_bytes = 10 * 1024**3
@@ -704,9 +707,7 @@ class TestWorkerAttemptCharge:
         def _fail(*_args, **_kwargs):
             raise RuntimeError("synthetic preparation failure")
 
-        monkeypatch.setattr(
-            "mkobi.workers.ingestion_batch_worker.prepare_batch", _fail
-        )
+        monkeypatch.setattr("mkobi.workers.ingestion_batch_worker.prepare_batch", _fail)
         before = staging_capacity.read_staged_bytes(root)
         result = await publication.run(managed_case, batch)
         after = staging_capacity.read_staged_bytes(root)
@@ -715,7 +716,8 @@ class TestWorkerAttemptCharge:
         assert after - before == 1024 * 1024
 
     async def test_three_attempt_charges_accumulate(
-        self, managed_case  # noqa: F811 - imported fixture
+        self,
+        managed_case,  # noqa: F811 - imported fixture
     ) -> None:
         """Each attempt contributes its own cap; generations accumulate."""
         from mkobi.workers import ingestion_batch_worker as worker_module
@@ -729,12 +731,12 @@ class TestWorkerAttemptCharge:
         for _ in range(3):
             await worker_module._charge_attempt(config, 1024 * 1024)
 
-        assert (
-            staging_capacity.read_staged_bytes(root) - before == 3 * 1024 * 1024
-        )
+        assert staging_capacity.read_staged_bytes(root) - before == 3 * 1024 * 1024
 
     async def test_an_uncharged_attempt_converges_at_the_next_walk(
-        self, managed_case, monkeypatch: pytest.MonkeyPatch  # noqa: F811
+        self,
+        managed_case,  # noqa: F811
+        monkeypatch: pytest.MonkeyPatch,  # noqa: F811
     ) -> None:
         """A killed attempt is bounded by C_attempt and closed by the walk."""
         from mkobi.workers import ingestion_batch_worker as worker_module
@@ -760,8 +762,7 @@ class TestWorkerAttemptCharge:
             config.managed_batch.max_intermediate_bytes
         )
         assert (
-            usage.artefact_bytes
-            <= config.upload.data_volume_budget_bytes + transient
+            usage.artefact_bytes <= config.upload.data_volume_budget_bytes + transient
         )
 
         published = staging_capacity.ensure_staged_baseline(
@@ -810,7 +811,9 @@ class TestNonZeroReservationInvariant:
     """F-04(a): R and L are non-zero and the invariant holds at every decision."""
 
     async def test_committed_preparing_row_and_log_are_in_the_invariant(
-        self, managed_case, monkeypatch: pytest.MonkeyPatch  # noqa: F811
+        self,
+        managed_case,  # noqa: F811
+        monkeypatch: pytest.MonkeyPatch,  # noqa: F811
     ) -> None:
         maker, service, activated, config = managed_case
         root = Path(config.upload.temp_dir)
@@ -830,15 +833,13 @@ class TestNonZeroReservationInvariant:
                 staged = kwargs.get("staged_bytes")
                 if staged is None:
                     staged = staging_capacity.read_staged_bytes(path)
-                decisions.append(
-                    (
-                        staged,
-                        kwargs.get("reservation_bytes", 0),
-                        kwargs.get("log_bytes", 0),
-                        required,
-                        kwargs["budget_bytes"],
-                    )
-                )
+                decisions.append((
+                    staged,
+                    kwargs.get("reservation_bytes", 0),
+                    kwargs.get("log_bytes", 0),
+                    required,
+                    kwargs["budget_bytes"],
+                ))
             return real_require(path, required, reserve, **kwargs)
 
         monkeypatch.setattr(staging_capacity, "require_capacity", recording)
@@ -887,9 +888,7 @@ async def _run_attempt(case, batch_id: UUID, generation: int):
     from mkobi.workers.ingestion_batch_worker import run_ingestion_batch
 
     maker, _, _, config = case
-    await run_ingestion_batch(
-        batch_id, generation, maker=maker, config=config
-    )
+    await run_ingestion_batch(batch_id, generation, maker=maker, config=config)
     return await publication.status_of(case, batch_id)
 
 
@@ -926,9 +925,7 @@ async def _expire_and_redeliver(maker, config, batch_id: UUID) -> None:
             token=token,
             lease_deadline=past,
         )
-        won = await repo.revoke_and_redeliver(
-            observation, config.managed_batch, db
-        )
+        won = await repo.revoke_and_redeliver(observation, config.managed_batch, db)
         await db.commit()
         assert won
 
@@ -937,7 +934,9 @@ class TestRealRetryChargesEveryAttempt:
     """F-04(c): two failed attempts and one success charge three caps."""
 
     async def test_two_failures_and_a_success_charge_three_caps(
-        self, managed_case, monkeypatch: pytest.MonkeyPatch  # noqa: F811
+        self,
+        managed_case,  # noqa: F811
+        monkeypatch: pytest.MonkeyPatch,  # noqa: F811
     ) -> None:
         from mkobi.workers import ingestion_batch_worker as worker_module
 
@@ -1018,9 +1017,7 @@ class TestMissingCounterIsRebuilt:
         _plant_artefact(tmp_path, size=100)
         assert not staging_capacity.counter_is_usable(tmp_path)
 
-        worker_module._preflight_intermediate_capacity(
-            config, 8, reservation_bytes=0
-        )
+        worker_module._preflight_intermediate_capacity(config, 8, reservation_bytes=0)
 
         assert staging_capacity.counter_is_usable(tmp_path)
         assert staging_capacity.read_staged_bytes(tmp_path) == 100

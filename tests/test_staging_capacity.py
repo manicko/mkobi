@@ -627,9 +627,7 @@ class TestStagedCounterAndWalk:
         assert after.budget_reserved_bytes == before.budget_reserved_bytes == 340
         assert after.budget_bytes == 10_000
 
-    def test_publish_does_not_erase_an_inflight_charge(
-        self, tmp_path: Path
-    ) -> None:
+    def test_publish_does_not_erase_an_inflight_charge(self, tmp_path: Path) -> None:
         """F-01: a charge-before-write in flight must not be lowered away."""
         self._plant(tmp_path)
         capacity.rewrite_staged_bytes(tmp_path, 42)
@@ -642,9 +640,9 @@ class TestStagedCounterAndWalk:
                 capacity.charge_staged(tmp_path, 1000)
                 charged.set()
                 allow_write.wait(10)
-                (tmp_path / "batches" / "b1" / "originals" / "inflight.csv").write_bytes(
-                    b"x" * 1000
-                )
+                (
+                    tmp_path / "batches" / "b1" / "originals" / "inflight.csv"
+                ).write_bytes(b"x" * 1000)
 
         writer_thread = threading.Thread(target=writer)
         writer_thread.start()
@@ -675,7 +673,9 @@ class TestStagedCounterAndWalk:
         original = tmp_path / "batches" / "b1" / "originals" / "a.csv"
         original.parent.mkdir(parents=True)
         original.write_bytes(b"o" * originals)
-        generation = tmp_path / "batches" / "b1" / "generations" / "1" / "t" / "p.parquet"
+        generation = (
+            tmp_path / "batches" / "b1" / "generations" / "1" / "t" / "p.parquet"
+        )
         generation.parent.mkdir(parents=True)
         generation.write_bytes(b"g" * residue)
         # The attempt charge did not land: the counter holds originals only.
@@ -717,10 +717,7 @@ class TestStagedCounterAndWalk:
 
         capacity.ensure_usable_counter(tmp_path, config)
 
-        assert (
-            capacity.capacity_observation().budget_probe_failures
-            == before + 1
-        )
+        assert capacity.capacity_observation().budget_probe_failures == before + 1
 
     def test_counter_reads_charges_decrements_and_clamps(self, tmp_path: Path) -> None:
         assert capacity.read_staged_bytes(tmp_path) == 0
@@ -767,8 +764,7 @@ class TestStagedCounterAndWalk:
         assert result is None
         assert capacity.read_staged_bytes(tmp_path) == 999
         assert (
-            capacity.capacity_observation().budget_probe_failures
-            == before_failures + 1
+            capacity.capacity_observation().budget_probe_failures == before_failures + 1
         )
 
         lowered = capacity.ensure_staged_baseline(
@@ -844,6 +840,4 @@ class TestStagedCounterAndWalk:
             service_module.IngestionBatchRepository, "count_preparing", _boom
         )
         assert await service_module.preparing_batch_count(object()) == 3
-        assert (
-            capacity.capacity_observation().budget_probe_failures == before + 2
-        )
+        assert capacity.capacity_observation().budget_probe_failures == before + 2

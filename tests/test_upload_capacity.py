@@ -217,9 +217,7 @@ class TestPreflightMeasuresTheConfiguredRoot:
             staging_root: Path, required_bytes: int, reserve_bytes: int, **kwargs
         ) -> None:
             preflighted.append(staging_root)
-            await real_preflight(
-                staging_root, required_bytes, reserve_bytes, **kwargs
-            )
+            await real_preflight(staging_root, required_bytes, reserve_bytes, **kwargs)
 
         monkeypatch.setattr(
             upload_route, "_preflight_staging_capacity", _recording_preflight

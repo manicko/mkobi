@@ -1998,26 +1998,19 @@ async def _sweep_stale_temp_files_off_loop(config: Settings) -> CleanupResult:
         if budget_bytes > 0
         else None
     )
-    sweep = asyncio.create_task(
-        asyncio.to_thread(
-            cleanup_stale_temp_files,
-            None,
-            **(
-                {
-                    "budget_bytes": budget_bytes,
-                    "staged": staged,
-                    "entry_budget": int(
-                        config.managed_batch.cleanup_entries_per_pass
-                    ),
-                    "seconds_budget": float(
-                        config.managed_batch.cleanup_pass_seconds
-                    ),
-                }
-                if budget_bytes > 0
-                else {}
-            ),
+    if budget_bytes > 0:
+        sweep = asyncio.create_task(
+            asyncio.to_thread(
+                cleanup_stale_temp_files,
+                None,
+                budget_bytes=budget_bytes,
+                staged=staged,
+                entry_budget=int(config.managed_batch.cleanup_entries_per_pass),
+                seconds_budget=float(config.managed_batch.cleanup_pass_seconds),
+            )
         )
-    )
+    else:
+        sweep = asyncio.create_task(asyncio.to_thread(cleanup_stale_temp_files, None))
     try:
         result = await asyncio.shield(sweep)
     except asyncio.CancelledError:
@@ -2419,14 +2412,10 @@ async def start_stale_processing_cleanup_task(
                 # the post-deletion value in the same tick. The walk runs outside
                 # the volume lock and an incomplete walk leaves the counter
                 # unchanged (a probe failure), never a refusal loop.
-                if int(
-                    getattr(config.upload, "data_volume_budget_bytes", 0) or 0
-                ) > 0:
+                if int(getattr(config.upload, "data_volume_budget_bytes", 0) or 0) > 0:
                     _require_ownership(lease)
                     try:
-                        await asyncio.to_thread(
-                            _rewrite_staged_counter, config
-                        )
+                        await asyncio.to_thread(_rewrite_staged_counter, config)
                     except asyncio.CancelledError:
                         raise
                     except Exception as e:

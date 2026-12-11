@@ -143,7 +143,9 @@ class IngestionBatchRepository(IIngestionBatchRepository):
         counter.
         """
         total = await db.scalar(
-            select(func.count()).select_from(Batch).where(Batch.status == State.PREPARING)
+            select(func.count())
+            .select_from(Batch)
+            .where(Batch.status == State.PREPARING)
         )
         return int(total or 0)
 

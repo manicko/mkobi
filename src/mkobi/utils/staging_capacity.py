@@ -580,9 +580,7 @@ def read_staged_bytes(root: str | Path) -> int:
     try:
         if counter.is_symlink():
             return 0
-        descriptor = os.open(
-            counter, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
-        )
+        descriptor = os.open(counter, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
         try:
             raw = os.read(descriptor, 64)
         finally:
@@ -607,9 +605,7 @@ def counter_is_usable(root: str | Path) -> bool:
     try:
         if counter.is_symlink() or not counter.is_file():
             return False
-        descriptor = os.open(
-            counter, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
-        )
+        descriptor = os.open(counter, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
         try:
             raw = os.read(descriptor, 64)
         finally:
@@ -691,7 +687,11 @@ def _measured_log_bytes(root: str | Path, log_file: str | None) -> int:
             for entry in entries:
                 if entry.is_symlink() or not entry.is_file(follow_symlinks=False):
                     continue
-                suffix = entry.name[len(name) + 1 :] if entry.name.startswith(name + ".") else None
+                suffix = (
+                    entry.name[len(name) + 1 :]
+                    if entry.name.startswith(name + ".")
+                    else None
+                )
                 if entry.name != name and not (suffix and suffix.isdigit()):
                     continue
                 try:
@@ -844,9 +844,10 @@ def walk_entry_budget(config: Any) -> int:
     parts = math.ceil(
         int(config.managed_batch.max_intermediate_bytes) / WALK_MIN_PART_BYTES
     )
-    per_batch = int(config.managed_batch.max_members) + int(
-        config.managed_batch.max_attempts
-    ) * parts
+    per_batch = (
+        int(config.managed_batch.max_members)
+        + int(config.managed_batch.max_attempts) * parts
+    )
     legacy = (
         math.ceil(usable / (int(config.upload.max_file_size_mb) * 1024 * 1024))
         if usable
