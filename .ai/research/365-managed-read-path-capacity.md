@@ -122,10 +122,10 @@ deadline instead of its truncated 30.16 s: the true 10× aggregate is **≈164.8
 family, G10 alone 93.6 s** (`explain-dump/10x-G10-dump.json`: `profile_segments`
 46.4 s, `group_missing_dimension_facts` 22.5 s, `scope_census` 19.9 s,
 `latest_profile_year` 2.5 s, `observed_range` 1.5 s, `market_entity_rank` 0.9 s).
-The census family across charts is ~63.6 s; reductions ~85.3 s; assembly
-**0.63 s of the ~70 s measured completion (0.9 %)**, not of the 30 s refusal wall
-(`assembly-time.json` records 0.63 s against the truncated 30 s read, which
-overstates the share; the measured completion is §8). The whole read was later
+The census family across charts is ~63.6 s; reductions ~85.3 s; assembly is
+**0.63 s / 30.09 s (2.1 %)** on the truncated 10× run (`assembly-time.json`) and
+**0.863 s / 70.36 s (1.2 %)** on the completed run
+(`changes/out/retake-10x/run1/whole-10x.json`). The whole read was later
 measured directly at ~150 s warm (`changes/out/before/whole-10x.json`).
 
 ## 6. Applied changes
@@ -192,7 +192,7 @@ the read, not the ~42 s that made attachment unaffordable in 343's record).
 | shared annual-graph reduction (G01–G04) | Only G01/G02 share the `annual_relation` (G02 a superset with a `year_total` window); G03 is comparable-YTD, G04 is ISO-week current+prior. Reusing G02 for G01 saves the measured `annual_totals` pass (~1.65 s at 10×). `changes/floor.md`. |
 | statement-local `work_mem = 64 MB` | three runs 79.80/111.66/104.02 s vs 85.93/129.17 s without — medians within the host spread; per-pass split mixed (channel 18.59 → 15.45 s better, G07–G09 and comparable worse). Did not survive repetition. |
 | drop the redundant `EXTRACT(year)` term | `changes/D0-no-extract.json`: removing it lifts the estimate from 3 to 616 rows, but at `random_page_cost = 4` the channel still plans `Seq Scan`; it is not the access path. |
-| application-level assembly | `assembly-time.json`: 0.63 s of the ~70 s measured completion (0.9 %), 0.38 s of 3.4 s at 1× (11 %). A null result — the read is DB-bound. |
+| application-level assembly | `assembly-time.json` 0.63 s / 30.09 s (2.1 %) on the truncated 10× run, 0.863 s / 70.36 s (1.2 %) on the completed run (`changes/out/retake-10x/run1/whole-10x.json`); 0.38 s of 3.4 s at 1× (11 %). A null result — the read is DB-bound. |
 
 ## 8. AC1 result — blocked
 
@@ -322,7 +322,6 @@ above is produced by this campaign (§`RESOURCES.md`).
 - **Index-only scan** cost: only the covering-index *estimate* is given; the index
   was deliberately not built (schema decision + write cost).
 - **`_scatter_chart` refusal latency**: unbound, no shipped chart can evidence it.
-- **3× cardinality G03**: only G02 measured at 3×; identical code path to the
-  measured G02.
+- **3× cardinality G03**: measured (6291, three runs; §9) — not an omission.
 - **Byte-exact float identity**: the aggregate-plan change makes sums differ in the
   last bit; proven within 1.2e-15 relative, not byte-equal.
