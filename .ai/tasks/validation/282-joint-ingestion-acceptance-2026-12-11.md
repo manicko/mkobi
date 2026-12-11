@@ -231,11 +231,12 @@ flag or a substituted double.
 | Refused managed dashboard: logs / members / aggregates | `0 / 1 / 0` (the batch row is the declared member, nothing was published) |
 | Parser `in_use` after the refusals | `0` |
 
-No stranded row and no retained partial appeared in any scenario. Exactly one lock file was present
-at the bucket root — the single `.staging_volume.lock` accounting file, written by the one shared
-filesystem both services mount (same device, same total). No split lock identity appeared; that
-absence is derived from this single observed file rather than asserted by a dedicated check, because
-the module's partial scan deliberately excludes the accounting files (the lock among them).
+No stranded row and no retained partial appeared in any scenario. The module's partial scan
+deliberately excludes the staging accounting files (`.staging_volume.lock`, `.staged_bytes`,
+`.staged_bytes.tmp`), and no split lock identity was **observed**; that absence is derived from the
+single lock path being fixed by construction — the one shared filesystem both services mount (same
+device, same total) writes the same `.staging_volume.lock` — rather than asserted by a dedicated
+check.
 
 ### 4.7 Recovery
 
@@ -434,7 +435,7 @@ byte-identical, two moved with their dated amendments, and 372 was authored at d
 
 ## Re-run at b6d24d8e (2026-12-12)
 
-**Why this section exists.** The original evidence in §1–§12 was produced at `3a57bf45`.
+**Why this section exists.** The original evidence above was produced at `3a57bf45`.
 `287d7c4d` then changed the acceptance lane (`-StageMode` gating: the live configuration no longer
 provisions or headroom-gates a bounded staging volume). This section records execution of the
 changed lane at HEAD; no criterion in §5 changed.
@@ -471,7 +472,7 @@ changed lane at HEAD; no criterion in §5 changed.
 | Preflight staging line | `Staging configuration: live, the default app_data bucket (no bounded volume is provisioned or mounted)` |
 | `Bounded staging volume` line | **not** printed |
 | Live staging volume | the run created and removed `mkobi-acceptance-cosmic-eagle-97a59c66_acceptance_live_staging` by compose rather than provisioning a tmpfs — the behaviour the rework introduced and the reason this re-run was required |
-| Images | rebuilt from the `prod` targets at 00:50:15 because the acceptance override changed |
+| Images | rebuilt from the `prod` targets at 00:50:15 because that invocation ran without `--no-build` |
 
 Measured in run 2:
 
@@ -516,9 +517,10 @@ removed after the label assertion; `acceptance_live_staging` was removed by comp
 
 ### Unverified
 
-None — all three required executions ran. Correction on record: the lane defaults a module-path run
-to the **constrained** configuration and selects **live** only through `--scenario joint-ingestion`;
-the earlier assumption that a module path implies live was wrong.
+None — all three required executions ran. Correction on record: a **joint-module** path run selects
+**live** (the module decides), while any **other** module path (e.g.
+`tests/test_container_legacy_upload_residence.py`) defaults to the **constrained** configuration —
+which is what Run 1 showed. The earlier assumption that any module path implies live was wrong.
 
 **Scope, repeated from the report's opening.** Passing this gate accepts neither PA-ING-06 nor the
 production reserve value; `X-3` (including PERF-208/PERF-209) and `X-8` remain outstanding inputs to
