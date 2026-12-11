@@ -20,7 +20,7 @@
  */
 
 import { Alert, Box, Paper, Stack, Typography } from '@mui/material'
-import { useId, type ReactNode } from 'react'
+import { useId, useMemo, type ReactNode } from 'react'
 import { PackageControlKind } from '../../../../shared/types/enums'
 import type {
   PackageChartDefinition,
@@ -30,6 +30,7 @@ import type {
 import type {
   MeasureOption,
   OptionPage,
+  OptionValue,
 } from '../../../../shared/types/managedDashboard.types'
 import {
   isSupportedControl,
@@ -66,6 +67,10 @@ export interface ManagedDashboardLayoutProps extends ManagedOptionActions {
   renderChart: (chart: PackageChartDefinition) => ReactNode
 }
 
+/** Constants the section controls share when a value is absent (stable identity). */
+const NO_SECTION_OPTIONS: OptionValue[] = []
+const NO_SECTION_INVALID: string[] = []
+
 /**
  * Render the ordered managed layout: the declared sections, each with its own
  * once-rendered controls and paired/wide chart cards.
@@ -100,6 +105,22 @@ export function ManagedDashboardLayout({
     filters,
     layout.top_filter_ids,
   )
+  // The section controls read the same panel actions; their handlers are bound
+  // once per declared control so a re-rendered section does not hand every
+  // control a new callback (task 369 criterion 2).
+  const bindings = useMemo(() => {
+    const byControl = new Map<string, { onChange: (value: ManagedControlValue) => void
+      onClear: () => void
+      onSearch: (text: string) => void }>()
+    for (const filter of filters) {
+      byControl.set(filter.id, {
+        onChange: (value) => onChange(filter.id, value),
+        onClear: () => onChange(filter.id, []),
+        onSearch: (text) => onSearchOptions?.(filter.id, text),
+      })
+    }
+    return byControl
+  }, [filters, onChange, onSearchOptions])
 
   return (
     <Stack spacing={3}>
@@ -128,43 +149,47 @@ export function ManagedDashboardLayout({
             spacing={2}
             sx={entityScopeV2 ? { flexWrap: 'wrap', minWidth: 0, maxWidth: '100%' } : { flexWrap: 'wrap' }}
           >
-            {resolved.filters.map((filter) => (
-              <Box
-                key={filter.id}
-                sx={entityScopeV2 ? { minWidth: 0, maxWidth: '100%' } : filter.kind === PackageControlKind.DATE_INTERVAL
-                  ? {
-                    minWidth: { xs: 0, md: 440 },
-                    width: { xs: '100%', md: 'auto' },
-                    flex: { xs: '1 1 auto', md: '1 1 440px' },
-                  }
-                  : {
-                    minWidth: { xs: 0, md: 200 },
-                    width: { xs: '100%', md: 'auto' },
-                    flex: { xs: '1 1 auto', md: '1 1 200px' },
-                  }}
-              >
-                <ManagedFilterControl
-                  filter={filter}
-                  value={selections[filter.id]}
-                  onChange={(value) => onChange(filter.id, value)}
-                  options={optionPages[filter.id]?.values ?? []}
-                  measureCatalog={measureCatalog}
-                  invalidValues={invalidByControl[filter.id] ?? []}
-                  observedRange={observedRange}
-                  onSelectAll={onSelectAll}
-                  onLoadMore={onLoadMore}
-                  onRetryOptions={onRetryOptions}
-                  hasMore={hasMoreOptions?.[filter.id]}
-                  busy={busyControlId === filter.id}
-                  actionError={optionErrors?.[filter.id]}
-                  actionsDisabled={optionActionsDisabled || !!busyControlId}
-                  entityScopeV2={entityScopeV2}
-                  searchValue={optionSearch?.[filter.id]}
-                  onSearchOptions={onSearchOptions}
-                  selectedLabels={selectedLabels?.[filter.id]}
-                />
-              </Box>
-            ))}
+            {resolved.filters.map((filter) => {
+              const binding = bindings.get(filter.id)
+              return (
+                <Box
+                  key={filter.id}
+                  sx={entityScopeV2 ? { minWidth: 0, maxWidth: '100%' } : filter.kind === PackageControlKind.DATE_INTERVAL
+                    ? {
+                      minWidth: { xs: 0, md: 440 },
+                      width: { xs: '100%', md: 'auto' },
+                      flex: { xs: '1 1 auto', md: '1 1 440px' },
+                    }
+                    : {
+                      minWidth: { xs: 0, md: 200 },
+                      width: { xs: '100%', md: 'auto' },
+                      flex: { xs: '1 1 auto', md: '1 1 200px' },
+                    }}
+                >
+                  <ManagedFilterControl
+                    filter={filter}
+                    value={selections[filter.id]}
+                    onChange={binding?.onChange ?? ((value) => onChange(filter.id, value))}
+                    onClear={binding?.onClear ?? (() => onChange(filter.id, []))}
+                    onSearchControl={binding?.onSearch ?? ((text) => onSearchOptions?.(filter.id, text))}
+                    options={optionPages[filter.id]?.values ?? NO_SECTION_OPTIONS}
+                    measureCatalog={measureCatalog}
+                    invalidValues={invalidByControl[filter.id] ?? NO_SECTION_INVALID}
+                    observedRange={observedRange}
+                    onSelectAll={onSelectAll}
+                    onLoadMore={onLoadMore}
+                    onRetryOptions={onRetryOptions}
+                    hasMore={hasMoreOptions?.[filter.id]}
+                    busy={busyControlId === filter.id}
+                    actionError={optionErrors?.[filter.id]}
+                    actionsDisabled={optionActionsDisabled || !!busyControlId}
+                    entityScopeV2={entityScopeV2}
+                    searchValue={optionSearch?.[filter.id]}
+                    selectedLabels={selectedLabels?.[filter.id]}
+                  />
+                </Box>
+              )
+            })}
           </Stack>
         )
 

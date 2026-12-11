@@ -350,7 +350,17 @@ export function ManagedChartRenderer({
       {(!v2 || drawable) && <Box
         ref={setHost}
         data-testid={`managed-chart-plot-${chart.id}`}
-        sx={{ width: '100%', height: presentation.figure.layout.height ?? MANAGED_CHART_HEIGHT }}
+        sx={{
+          width: '100%',
+          height: presentation.figure.layout.height ?? MANAGED_CHART_HEIGHT,
+          // Task 369 criterion 2: the plot box is its own layout, paint and style
+          // boundary, so a class change elsewhere (a filter control's state, a menu
+          // row) cannot force the browser to lay out and re-style the whole chart
+          // subtree again. Width and height are both definite, so size containment
+          // does not change the box's rendered size, and the renderer's own
+          // measurement still reads the same content width.
+          contain: 'strict',
+        }}
       >
         <PlotlyChart
           data={presentation.figure.data}

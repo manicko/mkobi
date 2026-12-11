@@ -52,7 +52,7 @@ import {
   planManagedDashboardPdf,
 } from './managedDashboardPdfPlan'
 import { resolveFigureCaptions } from './managedDashboardLayoutState'
-import { createManagedChartPngCommands, type ManagedChartPngActionPorts } from './useManagedChartPngAction'
+import { managedChartPngCommands, type ManagedChartPngActionPorts } from './useManagedChartPngAction'
 
 /** The header control's accessible name. */
 export const MANAGED_DASHBOARD_PDF_ACTION_LABEL = 'Export dashboard as PDF'
@@ -223,7 +223,12 @@ function reasonForRefusal(reason: string): ManagedDashboardPdfBlockReason {
  */
 export function useManagedDashboardPdfAction(input: UseManagedDashboardPdfActionInput): UseManagedDashboardPdfActionResult {
   const { binding, capture, planFor } = input
-  const commands = input.commands ?? createManagedChartPngCommands()
+  // One command set per module, never one per render: the shared reservation is
+  // global, and re-creating the set here would also re-run `acceptance` (the
+  // whole-document projection and its deep frozen snapshot) on every parent
+  // render — hundreds of milliseconds on a full dashboard for a draft edit that
+  // changed nothing (task 369 criterion 2).
+  const commands = input.commands ?? managedChartPngCommands()
   const ports = input.ports ?? MANAGED_DASHBOARD_PDF_BROWSER_PORTS
   const [pending, setPending] = useState(false)
   const [refusal, setRefusal] = useState<ManagedExportJobRefusal | null>(null)

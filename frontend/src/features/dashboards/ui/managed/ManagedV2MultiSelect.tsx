@@ -1,4 +1,4 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
+import { memo, useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import type { FocusEvent, KeyboardEvent } from 'react'
 import {
   Box,
@@ -167,6 +167,85 @@ const NAVIGATION_KEYS = new Set([
   'Home', 'End', 'PageUp', 'PageDown', 'Enter', 'Tab',
 ])
 
+/**
+ * The visible content of one checkbox row.
+ *
+ * Memoised so toggling one value re-renders that row's chrome alone: the open
+ * panel can hold a hundred candidates, and a draft edit re-renders the control
+ * that owns them (task 369 criterion 2).
+ */
+const ManagedMultiSelectRowContent = memo(function ManagedMultiSelectRowContent({
+  label, checked,
+}: { label: string; checked: boolean }) {
+  return (
+    <>
+      <Checkbox checked={checked} />
+      <ListItemText primary={label} />
+    </>
+  )
+})
+
+/**
+ * One row of the open panel.
+ *
+ * MUI's `Select` clones each child with a fresh click handler per render, so a
+ * plain `MenuItem` re-renders every time the control does — sixty MUI rows is
+ * the difference between a draft edit that paints immediately and one that does
+ * not (task 369 criterion 2). The row therefore owns its activation: the handler
+ * toggles the CURRENT selection through a stable callback (never a value captured
+ * at clone time), and the comparator ignores only the clones' per-render
+ * handlers, which are equivalent for every render of the same row.
+ */
+const ManagedMultiSelectRow = memo(function ManagedMultiSelectRow({
+  value, label, checked, onToggle, ...menuItemProps
+}: {
+  value: string
+  label: string
+  checked: boolean
+  onToggle: (value: string) => void
+} & Record<string, unknown>) {
+  // MUI's Select clone rewrites `value` to `undefined` and carries the option id
+  // as `data-value`; the row reads the id from there, falling back to the prop.
+  const dataValue = menuItemProps['data-value']
+  const rowValue = typeof dataValue === 'string' ? dataValue : value
+  return (
+    <MenuItem
+      {...menuItemProps}
+      role="option"
+      aria-selected={checked}
+      selected={checked}
+      onClick={() => onToggle(rowValue)}
+    >
+      <ManagedMultiSelectRowContent label={label} checked={checked} />
+    </MenuItem>
+  )
+}, (previous, next) => previous.label === next.label && previous.checked === next.checked &&
+  previous.onToggle === next.onToggle && previous.role === next.role &&
+  previous['data-value'] === next['data-value'] && previous.value === next.value)
+
+/** The search field inside the open panel, memoised on its own text. */
+const ManagedMultiSelectSearch = memo(function ManagedMultiSelectSearch({
+  label, value, onChange, onKeyDown,
+}: {
+  label: string
+  value: string
+  onChange: (text: string) => void
+  onKeyDown: (event: KeyboardEvent<HTMLInputElement>) => void
+}) {
+  return (
+    <Stack sx={{ px: 2, py: 1 }}>
+      <TextField
+        size="small"
+        fullWidth
+        label={`${label} search`}
+        value={value}
+        onChange={(event) => onChange(event.target.value)}
+        slotProps={{ htmlInput: { onKeyDown } }}
+      />
+    </Stack>
+  )
+})
+
 export interface ManagedV2MultiSelectProps {
   controlId: string
   label: string
@@ -257,7 +336,7 @@ function managedMultiselectSummary(
  * The ancillary rows carry `role="presentation"` so the menu's close-on-focus-out
  * validation never treats them as selectable options.
  */
-export function ManagedV2MultiSelect({
+export const ManagedV2MultiSelect = memo(function ManagedV2MultiSelect({
   controlId,
   label,
   emptyHint,
@@ -295,11 +374,9 @@ export function ManagedV2MultiSelect({
   const [retained, setRetained] = useState<Record<string, string>>(
     () => retainedSelectionLabels({}, selectedLabels, acceptedProof, values),
   )
-  /* eslint-disable react-hooks/set-state-in-effect -- retain accepted selection labels across searches and pages */
   useEffect(() => {
     setRetained((previous) => retainedSelectionLabels(previous, selectedLabels, acceptedProof, values))
   }, [selectedLabels, values]) // eslint-disable-line react-hooks/exhaustive-deps -- accepted proof derives from these
-  /* eslint-enable react-hooks/set-state-in-effect */
   const summary = managedMultiselectSummary(
     options, values, emptyLabel, retained, provenRowValue,
   )
@@ -324,17 +401,26 @@ export function ManagedV2MultiSelect({
     retained,
     renderedOrder.search === searchValue ? renderedOrder.order : [],
   )
-  /* eslint-disable react-hooks/set-state-in-effect -- the rendered row order is the next merge's reference */
   useEffect(() => {
     const order = renderedOptions.map((option) => option.value)
     setRenderedOrder((previous) => previous.search === searchValue &&
       previous.order.length === order.length && previous.order.every((value, index) => value === order[index])
       ? previous : { search: searchValue, order })
   }, [searchValue, renderedOptions])
-  /* eslint-enable react-hooks/set-state-in-effect */
   const triggerRef = useRef<HTMLDivElement>(null)
   const listRef = useRef<HTMLUListElement>(null)
   const focusedOptionRef = useRef<Element | null>(null)
+  // A row's activation toggles the CURRENT selection: the handler is stable and
+  // reads the latest values, so a bailed-out row can never act on a stale
+  // selection (MUI's own per-row click handler would capture one).
+  const valuesRef = useRef(values)
+  valuesRef.current = values
+  const toggleValue = useCallback((value: string) => {
+    const current = valuesRef.current
+    onChange(current.includes(value)
+      ? current.filter((item) => item !== value)
+      : [...current, value])
+  }, [onChange])
 
   useLayoutEffect(() => {
     // A context refresh may remove the focused candidate. Keep keyboard events
@@ -343,7 +429,7 @@ export function ManagedV2MultiSelect({
     if (open && focused !== null && !focused.isConnected && listRef.current) listRef.current.focus()
   }, [options, open])
 
-  const onSearchKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
+  const onSearchKeyDown = useCallback((event: KeyboardEvent<HTMLInputElement>) => {
     // Escape closes the surface and returns focus to the closed field.
     if (event.key === 'Escape') {
       event.stopPropagation()
@@ -356,7 +442,7 @@ export function ManagedV2MultiSelect({
     // on the menu. Both are handled here, so the menu never sees a stray key.
     if (NAVIGATION_KEYS.has(event.key)) return
     event.stopPropagation()
-  }
+  }, [])
 
   return (
     <FormControl fullWidth size="small" error={invalid}>
@@ -397,23 +483,22 @@ export function ManagedV2MultiSelect({
       >
         {search && (
           <li key={`${idPrefix}-search`} role="presentation">
-            <Stack sx={{ px: 2, py: 1 }}>
-              <TextField
-                size="small"
-                fullWidth
-                label={`${label} search`}
-                value={search.value}
-                onChange={(event) => search.onChange(event.target.value)}
-                slotProps={{ htmlInput: { onKeyDown: onSearchKeyDown } }}
-              />
-            </Stack>
+            <ManagedMultiSelectSearch
+              label={label}
+              value={search.value}
+              onChange={search.onChange}
+              onKeyDown={onSearchKeyDown}
+            />
           </li>
         )}
         {renderedOptions.map((option) => (
-          <MenuItem key={option.value} value={option.value} selected={values.includes(option.value)}>
-            <Checkbox checked={values.includes(option.value)} />
-            <ListItemText primary={option.label} />
-          </MenuItem>
+          <ManagedMultiSelectRow
+            key={option.value}
+            value={option.value}
+            label={option.label}
+            checked={values.includes(option.value)}
+            onToggle={toggleValue}
+          />
         ))}
         {(hasMore || actionError) && (
           <li key={`${idPrefix}-paging`} role="presentation">
@@ -450,4 +535,4 @@ export function ManagedV2MultiSelect({
       {invalid && <FormHelperText>{MANAGED_INVALID_SELECTION_MESSAGE}</FormHelperText>}
     </FormControl>
   )
-}
+})

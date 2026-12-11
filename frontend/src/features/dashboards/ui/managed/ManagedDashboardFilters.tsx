@@ -1,4 +1,4 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
+import { memo, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { FocusEvent, KeyboardEvent, MouseEvent, ReactNode } from 'react'
 import {
   Alert,
@@ -146,7 +146,26 @@ function optionsFor(
   filter: PackageFilterDefinition,
   optionPages: Record<string, OptionPage>,
 ): OptionValue[] {
-  return optionPages[filter.id]?.values ?? []
+  return optionPages[filter.id]?.values ?? NO_OPTIONS
+}
+
+/** Constants the panel hands a control when a value is absent, so identity is stable. */
+const NO_OPTIONS: OptionValue[] = []
+const NO_VALUES: string[] = []
+const NO_INVALID_VALUES: string[] = []
+
+/**
+ * The callbacks one control owns.
+ *
+ * A control's handler is stable while the panel's own `onChange` and the
+ * control's id are: the panel re-renders for the draft, but a control whose
+ * value did not change must keep every prop identity so it can bail out
+ * (task 369 criterion 2).
+ */
+interface ManagedControlBindings {
+  readonly onChange: (value: ManagedControlValue) => void
+  readonly onClear: () => void
+  readonly onSearch: (text: string) => void
 }
 
 /** Render the top-control region of a managed dashboard. */
@@ -174,11 +193,21 @@ export function ManagedDashboardFilters({
   apply,
   headerExtra,
 }: ManagedDashboardFiltersProps) {
-  const controls = topControls(filters, topFilterIds)
+  const controls = useMemo(() => topControls(filters, topFilterIds), [filters, topFilterIds])
+  const bindings = useMemo(() => {
+    const byControl = new Map<string, ManagedControlBindings>()
+    for (const control of controls) {
+      byControl.set(control.id, {
+        onChange: (value) => onChange(control.id, value),
+        onClear: () => onChange(control.id, []),
+        onSearch: (text) => onSearchOptions?.(control.id, text),
+      })
+    }
+    return byControl
+  }, [controls, onChange, onSearchOptions])
   if (controls.length === 0) {
     return null
   }
-
   return (
     <Paper variant="outlined" elevation={0} sx={{ p: 2 }}>
       {!entityScopeV2 && (
@@ -202,44 +231,49 @@ export function ManagedDashboardFilters({
           },
         } : { flexWrap: 'wrap' }}
       >
-        {controls.map((filter) => (
-          <Box
-            key={filter.id}
-            sx={entityScopeV2 ? { minWidth: 0 } : filter.kind === PackageControlKind.DATE_INTERVAL
-              ? {
-                minWidth: { xs: 0, md: 440 },
-                width: { xs: '100%', md: 'auto' },
-                flex: { xs: '1 1 auto', md: '1 1 440px' },
-              }
-              : {
-                minWidth: { xs: 0, md: 200 },
-                width: { xs: '100%', md: 'auto' },
-                flex: { xs: '1 1 auto', md: '1 1 200px' },
-              }}
-          >
-            <ManagedFilterControl
-              filter={filter}
-              value={selections[filter.id]}
-              onChange={(value) => onChange(filter.id, value)}
-              options={optionsFor(filter, optionPages)}
-              measureCatalog={measureCatalog}
-              invalidValues={invalidByControl[filter.id] ?? []}
-              observedRange={observedRange}
-              onSelectAll={onSelectAll}
-              onLoadMore={onLoadMore}
-              onRetryOptions={onRetryOptions}
-              selectedLabels={selectedLabels?.[filter.id]}
-              acceptedValidValues={acceptedValidValues?.[filter.id] ?? optionPages[filter.id]?.validity?.valid}
-              hasMore={hasMoreOptions?.[filter.id]}
-              busy={busyControlId === filter.id}
-              actionError={optionErrors?.[filter.id]}
-              actionsDisabled={optionActionsDisabled || !!busyControlId}
-              entityScopeV2={entityScopeV2}
-              searchValue={optionSearch?.[filter.id]}
-              onSearchOptions={onSearchOptions}
-            />
-          </Box>
-        ))}
+        {controls.map((filter) => {
+          const binding = bindings.get(filter.id)
+          if (!binding) return null
+          return (
+            <Box
+              key={filter.id}
+              sx={entityScopeV2 ? { minWidth: 0 } : filter.kind === PackageControlKind.DATE_INTERVAL
+                ? {
+                  minWidth: { xs: 0, md: 440 },
+                  width: { xs: '100%', md: 'auto' },
+                  flex: { xs: '1 1 auto', md: '1 1 440px' },
+                }
+                : {
+                  minWidth: { xs: 0, md: 200 },
+                  width: { xs: '100%', md: 'auto' },
+                  flex: { xs: '1 1 auto', md: '1 1 200px' },
+                }}
+            >
+              <ManagedFilterControl
+                filter={filter}
+                value={selections[filter.id]}
+                onChange={binding.onChange}
+                onClear={binding.onClear}
+                onSearchControl={binding.onSearch}
+                options={optionsFor(filter, optionPages)}
+                measureCatalog={measureCatalog}
+                invalidValues={invalidByControl[filter.id] ?? NO_INVALID_VALUES}
+                observedRange={observedRange}
+                onSelectAll={onSelectAll}
+                onLoadMore={onLoadMore}
+                onRetryOptions={onRetryOptions}
+                selectedLabels={selectedLabels?.[filter.id]}
+                acceptedValidValues={acceptedValidValues?.[filter.id] ?? optionPages[filter.id]?.validity?.valid}
+                hasMore={hasMoreOptions?.[filter.id]}
+                busy={busyControlId === filter.id}
+                actionError={optionErrors?.[filter.id]}
+                actionsDisabled={optionActionsDisabled || !!busyControlId}
+                entityScopeV2={entityScopeV2}
+                searchValue={optionSearch?.[filter.id]}
+              />
+            </Box>
+          )
+        })}
       </Stack>
       {apply && (
         <Stack direction="row" spacing={1} sx={{ mt: 1.5, alignItems: 'center' }}>
@@ -272,6 +306,10 @@ export interface ManagedFilterControlProps {
   filter: PackageFilterDefinition
   value: ManagedControlValue | undefined
   onChange: (value: ManagedControlValue) => void
+  /** Clear this control's selection (the "all" affordance). */
+  onClear: () => void
+  /** The control's search text changed; keyed to this control by the caller. */
+  onSearchControl: (text: string) => void
   options: OptionValue[]
   measureCatalog: MeasureOption[]
   invalidValues: string[]
@@ -285,7 +323,6 @@ export interface ManagedFilterControlProps {
   actionError?: string | null
   entityScopeV2?: boolean
   searchValue?: string
-  onSearchOptions?: (controlId: string, search: string) => void
   /** Friendly labels for this control's selected values that left the page. */
   selectedLabels?: Readonly<Record<string, string>>
   /**
@@ -302,11 +339,18 @@ export interface ManagedFilterControlProps {
  * A control whose binding/field/parameter resolves to no request slot, or whose
  * kind this renderer does not implement, renders the explicit unsupported state
  * rather than a dead control.
+ *
+ * The control is memoised (task 369 criterion 2): the panel re-renders when the
+ * draft changes, and only the edited control — or one whose own inputs changed —
+ * may re-render. Its callbacks arrive pre-bound to this control so their
+ * identity is the panel's, not a new closure per render.
  */
-export function ManagedFilterControl({
+export const ManagedFilterControl = memo(function ManagedFilterControl({
   filter,
   value,
   onChange,
+  onClear,
+  onSearchControl,
   options,
   measureCatalog,
   invalidValues,
@@ -320,12 +364,16 @@ export function ManagedFilterControl({
   actionError,
   entityScopeV2 = false,
   searchValue,
-  onSearchOptions,
   selectedLabels,
   acceptedValidValues,
 }: ManagedFilterControlProps) {
   const slot = resolveRequestSlot(filter, entityScopeV2)
   const label = filter.label
+  // The search surface is one stable value while its text is unchanged.
+  const search = useMemo(
+    () => ({ value: searchValue ?? '', onChange: onSearchControl }),
+    [searchValue, onSearchControl],
+  )
 
   if (slot === null) {
     return (
@@ -362,20 +410,18 @@ export function ManagedFilterControl({
             controlId={filter.id}
             label={label}
             emptyHint={filter.unselected_label}
-            values={Array.isArray(value) ? value : []}
+            values={Array.isArray(value) ? value : NO_VALUES}
             options={options}
             invalidValues={invalidValues}
-            onChange={(next) => onChange(next)}
-            search={onSearchOptions
-              ? { value: searchValue ?? '', onChange: (text) => onSearchOptions(filter.id, text) }
-              : undefined}
+            onChange={onChange}
+            search={search}
             hasMore={hasMore}
             busy={busy}
             actionsDisabled={actionsDisabled}
             actionError={actionError}
             onLoadMore={onLoadMore}
             onRetry={onRetryOptions}
-            onClear={() => onChange([])}
+            onClear={onClear}
             selectedLabels={selectedLabels}
             rowOptionControl={isRowOptionControl(filter)}
             acceptedValidValues={acceptedValidValues}
@@ -386,13 +432,12 @@ export function ManagedFilterControl({
         <MultiSelectControl
           filter={filter}
           label={label}
-          values={Array.isArray(value) ? value : []}
+          values={Array.isArray(value) ? value : NO_VALUES}
           onChange={onChange}
           options={options}
           invalidValues={invalidValues}
-          search={entityScopeV2 && onSearchOptions && (
-            slot === ManagedRequestSlot.ENTITY_IDS || slot === ManagedRequestSlot.CATEGORY
-          ) ? { value: searchValue ?? '', onChange: (text) => onSearchOptions(filter.id, text) } : undefined}
+          search={entityScopeV2 && (slot === ManagedRequestSlot.ENTITY_IDS || slot === ManagedRequestSlot.CATEGORY)
+            ? search : undefined}
         />
       )
 
@@ -449,11 +494,11 @@ export function ManagedFilterControl({
       {optionBacked && !compactV2 && (
         <Stack direction="row" spacing={1} sx={{ flexWrap: 'wrap' }}>
           {entityScopeV2 && (slot === ManagedRequestSlot.ENTITY_IDS || slot === ManagedRequestSlot.CATEGORY) ? (
-            <Button size="small" onClick={() => onChange([])}>{filter.unselected_label ?? `All ${label}`}</Button>
+            <Button size="small" onClick={onClear}>{filter.unselected_label ?? `All ${label}`}</Button>
           ) : filter.select_all_and_clear && (
             <>
               <Button size="small" disabled={actionsDisabled} onClick={() => onSelectAll?.(filter.id)}>Select all</Button>
-              <Button size="small" onClick={() => onChange([])}>Clear</Button>
+              <Button size="small" onClick={onClear}>Clear</Button>
             </>
           )}
           {hasMore && <Button size="small" disabled={actionsDisabled} onClick={() => onLoadMore?.(filter.id)}>Load more</Button>}
@@ -464,7 +509,7 @@ export function ManagedFilterControl({
       {actionError && <FormHelperText error role="alert">{actionError}</FormHelperText>}
     </Stack>
   )
-}
+})
 
 function isInterval(value: ManagedControlValue | undefined): value is QueryDateInterval {
   return (
@@ -541,7 +586,7 @@ function offPageOptionLabel(
     (isProvenRowValue(rowOptionControl, acceptedValidValues, value) ? value : undefined)
 }
 
-function SelectControl({
+const SelectControl = memo(function SelectControl({
   label, value, onChange, options, invalidValues, allowEmpty = true,
   selectedLabels = {}, rowOptionControl = false, acceptedValidValues = [],
 }: SelectControlProps) {
@@ -594,7 +639,7 @@ function SelectControl({
       )}
     </FormControl>
   )
-}
+})
 
 interface MultiSelectControlProps {
   filter: PackageFilterDefinition
@@ -606,7 +651,7 @@ interface MultiSelectControlProps {
   search?: { value: string; onChange: (text: string) => void }
 }
 
-function MultiSelectControl({
+const MultiSelectControl = memo(function MultiSelectControl({
   filter,
   label,
   values,
@@ -685,7 +730,7 @@ function MultiSelectControl({
     </FormControl>
     </>
   )
-}
+})
 
 interface DateIntervalControlProps {
   label: string
@@ -722,7 +767,7 @@ function periodFieldText(value: QueryDateInterval | null, observedRange: Managed
  * with a calendar affordance. Opening, cancelling or clearing the surface never
  * commits; only a completed start-then-end calendar selection calls `onChange`.
  */
-function CivilRangeControl({ label, value, onChange, observedRange }: Omit<DateIntervalControlProps, 'synchronized'>) {
+const CivilRangeControl = memo(function CivilRangeControl({ label, value, onChange, observedRange }: Omit<DateIntervalControlProps, 'synchronized'>) {
   const [draft, setDraft] = useState<{ start: string | null; anchor: HTMLInputElement } | null>(null)
   const close = () => setDraft(null)
   const open = (anchor: HTMLInputElement) => setDraft({ start: null, anchor })
@@ -797,9 +842,9 @@ function CivilRangeControl({ label, value, onChange, observedRange }: Omit<DateI
       </Popover>
     </>
   )
-}
+})
 
-function DateIntervalControl({
+const DateIntervalControl = memo(function DateIntervalControl({
   label,
   value,
   onChange,
@@ -910,7 +955,7 @@ function DateIntervalControl({
       </Stack>
     </LocalizationProvider>
   )
-}
+})
 
 /** Shift a civil date by whole days without a UTC round-trip. */
 function shiftCivilDate(base: string, days: number): string {
@@ -930,7 +975,7 @@ interface SegmentedControlProps {
   wrap?: boolean
 }
 
-function SegmentedControl({ label, value, onChange, options, wrap }: SegmentedControlProps) {
+const SegmentedControl = memo(function SegmentedControl({ label, value, onChange, options, wrap }: SegmentedControlProps) {
   const numeric = options
     .map((option) => ({ ...option, year: Number(option.value) }))
     .filter((option) => Number.isFinite(option.year))
@@ -961,7 +1006,7 @@ function SegmentedControl({ label, value, onChange, options, wrap }: SegmentedCo
       </ToggleButtonGroup>
     </Stack>
   )
-}
+})
 
 interface NumberControlProps {
   label: string
@@ -970,7 +1015,7 @@ interface NumberControlProps {
   minimum: number | null
 }
 
-function NumberControl({ label, value, onChange, minimum }: NumberControlProps) {
+const NumberControl = memo(function NumberControl({ label, value, onChange, minimum }: NumberControlProps) {
   const [draft, setDraft] = useState<string>(value === null ? '' : String(value))
 
   /* eslint-disable react-hooks/set-state-in-effect -- mirror the committed number into the local draft */
@@ -1012,4 +1057,4 @@ function NumberControl({ label, value, onChange, minimum }: NumberControlProps) 
       }}
     />
   )
-}
+})

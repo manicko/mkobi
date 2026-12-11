@@ -730,6 +730,17 @@ interface V2OptionResult {
   failedOffset?: number
 }
 
+/**
+ * Constants the host hands down when a value is absent.
+ *
+ * A fresh `{}` or `[]` on every render is a new identity, and the filter panel
+ * compares its props by identity, so an absent value must be the same constant
+ * every time (task 369 criterion 2).
+ */
+const EMPTY_OPTION_PAGES: Record<string, OptionPage> = Object.freeze({})
+const NO_INVALID_VALUES: Record<string, string[]> = Object.freeze({})
+const NO_SELECTED_LABELS: Record<string, Record<string, string>> = Object.freeze({})
+
 function v2Terminal(error: unknown, failure: ManagedQueryFailure): boolean {
   return error instanceof ManagedV2ResponseMismatchError ||
     failure.kind === 'forbidden' || failure.kind === 'not_found' || failure.kind === 'data_incompatible'
@@ -946,14 +957,20 @@ function ManagedV2DashboardView({
       !Number.isFinite(width) || width <= 0 || current[chartId] === width ? current : { ...current, [chartId]: width }
     ))
   }, [])
+
   const detailBinding = detail.config.package_binding!
   const detailGeneration = managedGenerationSignature(buildManagedGeneration(dashboardId, detailBinding, detail.config.package_data_state))
   const dashboard = rebound?.source === detailGeneration ? rebound.dashboard : detail
   const binding = dashboard.config.package_binding!
-  const generation = buildManagedGeneration(dashboardId, binding, dashboard.config.package_data_state)
+  // The generation and the scoped authority are values (task 369 criterion 2):
+  // they key every query and every request object, so a fresh literal per render
+  // would re-key the presentation copy, the option arrays and therefore every
+  // filter control on a draft edit that changed nothing.
+  const dataState = dashboard.config.package_data_state
+  const generation = useMemo(() => buildManagedGeneration(dashboardId, binding, dataState), [dashboardId, binding, dataState])
   const generationId = managedGenerationSignature(generation)
-  const scopedAuthority = { ...authority, generation }
-  const expectedGeneration = buildExpectedGeneration(binding, dashboard.config.package_data_state)
+  const scopedAuthority = useMemo(() => ({ ...authority, generation }), [authority, generation])
+  const expectedGeneration = useMemo(() => buildExpectedGeneration(binding, dataState), [binding, dataState])
   const savedScope = { actorId: authority.actorId, sessionRevision: authority.sessionRevision, dashboardId }
   const controls = useManagedV2DashboardControls(
     binding, savedScope, dashboard.config.package_data_state, sessionStorage,
@@ -990,14 +1007,19 @@ function ManagedV2DashboardView({
     .filter((control) => isSupportedControl(control, true) && control.kind !== 'number')
     .map((control) => option(control.id))
   /** Chart bodies derive from `applied` only and never carry an option block. */
-  const chartRequest = (scope: ManagedV2Scope) => buildManagedV2ChartRequest({
+  const chartRequest = useCallback((scope: ManagedV2Scope) => buildManagedV2ChartRequest({
     binding, selections: applied, scope, expectedGeneration, options: [],
-  })
+  }), [binding, applied, expectedGeneration])
   /** Option bodies derive from `draft`, so values narrow while the user edits. */
-  const optionRequest = (values: ManagedControlSelections, optionControls: readonly QueryOptionControl[]) =>
-    buildManagedV2OptionsRequest({ binding, selections: values, scope: 'structure', expectedGeneration, options: optionControls })
-  const marketRequest = chartRequest('market')
-  const structureRequest = chartRequest('structure')
+  const optionRequest = useCallback((values: ManagedControlSelections, optionControls: readonly QueryOptionControl[]) =>
+    buildManagedV2OptionsRequest({ binding, selections: values, scope: 'structure', expectedGeneration, options: optionControls }),
+  [binding, expectedGeneration])
+  // The accepted pair's requests are values: they key the query and, through the
+  // caption request, the presentation copy every control reads. A fresh literal
+  // per render would re-derive that copy and re-render the panel on a draft edit
+  // (task 369 criterion 2).
+  const marketRequest = useMemo(() => chartRequest('market'), [chartRequest])
+  const structureRequest = useMemo(() => chartRequest('structure'), [chartRequest])
   const optionStoreRequest = optionRequest(draft, optionStoreControls)
   const optionStoreKey = managedV2OptionPageQueryKey(dashboardId, scopedAuthority, optionStoreRequest)
   const optionStoreId = JSON.stringify(optionStoreKey)
@@ -1054,11 +1076,19 @@ function ManagedV2DashboardView({
    *
    * A context change drops the pages that belonged to the previous one at read
    * time — the same pruning the reducer performs on the next write — so a draft
-   * edit never needs a state write during render to re-key the cache.
+   * edit never needs a state write during render to re-key the cache. Both
+   * answers are memoised on the CACHE, not on the context: the current context is
+   * a boolean choice between two stable values, so an edit that only changed the
+   * context does not re-key the merged pages, the presentation copy and every
+   * control's option array (task 369 criterion 2).
    */
+  const prunedOptionResults = useMemo(
+    () => retainedSearchResults(optionCache.results, optionSearchText),
+    [optionCache.results, optionSearchText],
+  )
   const optionResults = optionCache.context === optionStoreId
     ? optionCache.results
-    : retainedSearchResults(optionCache.results, optionSearchText)
+    : prunedOptionResults
   /**
    * The option context a checkbox edit replaced, while its retained search terms
    * still need to be re-issued.
@@ -1310,15 +1340,22 @@ function ManagedV2DashboardView({
    * replacement loads, exactly as the accepted pages did before, but only a
    * snapshot whose key is the current draft context is a validity authority.
    */
-  const basePages = optionSnapshot?.pages ?? {}
+  const basePages = optionSnapshot?.pages ?? EMPTY_OPTION_PAGES
   const optionStoreCurrent = optionSnapshot !== null && optionSnapshot.key === optionStoreId
   const optionStoreFailed = !!optionStoreQuery.error
   const overlays = optionResults
-  const pages: Record<string, OptionPage> = { ...basePages }
-  for (const [id, overlay] of Object.entries(overlays)) {
-    if (overlay.page) pages[id] = overlay.page
-    else if (overlay.search) delete pages[id]
-  }
+  // The merged pages are a value: the filter panel's option arrays, the
+  // presentation copy and every control's `options` prop are read from it, so a
+  // new object per render would re-render every control on an unrelated change
+  // (task 369 criterion 2).
+  const pages = useMemo<Record<string, OptionPage>>(() => {
+    const merged: Record<string, OptionPage> = { ...basePages }
+    for (const [id, overlay] of Object.entries(overlays)) {
+      if (overlay.page) merged[id] = overlay.page
+      else if (overlay.search) delete merged[id]
+    }
+    return merged
+  }, [basePages, overlays])
 
   useEffect(() => {
     if (!optionStoreQuery.data || optionStoreQuery.error) return
@@ -1462,7 +1499,20 @@ function ManagedV2DashboardView({
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [optionStoreId, reissueFor, blocked])
 
-  const handleChange = (id: string, value: ManagedControlValue) => {
+  // The draft edit handler is stable: every control holds it, so a new identity
+  // per render would re-render the whole panel on any draft change (task 369
+  // criterion 2). It reads the current draft, accepted pages and option context
+  // through refs written every render, exactly as the option callbacks do.
+  const labelScope = selectionLabelScope(authority, dashboardId, generationId)
+  const draftRef = useRef(draft)
+  draftRef.current = draft
+  const optionStoreIdRef = useRef(optionStoreId)
+  optionStoreIdRef.current = optionStoreId
+  const acceptedPagesRef = useRef<readonly OptionPage[]>([])
+  const setSelection = controls.setSelection
+  const commitProfileYear = controls.commitProfileYear
+  const handleChange = useCallback((id: string, value: ManagedControlValue) => {
+    const draft = draftRef.current
     // Capture the newly selected value's accepted label before the selection
     // replace the option context. In the same commit the new context has no
     // accepted snapshot, so `basePages` can only carry the retained pages and
@@ -1471,7 +1521,7 @@ function ManagedV2DashboardView({
     // The capture reads the same accepted pages and selection shape the effect
     // uses and writes presentation labels only, into the same scope-keyed
     // container the effect prunes.
-    const captured = captureSelectedLabels(acceptedPages, filters, { ...draft, [id]: value })
+    const captured = captureSelectedLabels(acceptedPagesRef.current, filters, { ...draft, [id]: value })
     if (Object.keys(captured).length > 0) {
       setRetainedLabels((previous) => retainSelectionLabels(previous, labelScope, captured))
     }
@@ -1484,24 +1534,31 @@ function ManagedV2DashboardView({
     // immediately (one structure read, no market read, no Apply click) while the
     // other draft edits stay pending.
     const editedControl = filters.find((control) => control.id === id)
-    setReissueFor(editedControl?.kind === 'multiselect' ? optionStoreId : null)
+    setReissueFor(editedControl?.kind === 'multiselect' ? optionStoreIdRef.current : null)
     if (operation.current) stopOption()
     setApplyNotice(null)
     if (yearControl && id === yearControl.id) {
-      controls.commitProfileYear(value)
+      commitProfileYear(value)
     } else {
-      controls.setSelection(id, value)
+      setSelection(id, value)
     }
-  }
-  const hasMoreOptions: Record<string, boolean> = {}
-  for (const page of Object.values(pages)) {
-    hasMoreOptions[page.control_id] = page.offset + page.limit < page.total_count
-  }
-  const acceptedPages = Object.values(pages)
-  const acceptedValidValues: Record<string, string[]> = Object.fromEntries(
-    acceptedPages
-      .filter((page) => (page.validity?.valid.length ?? 0) > 0)
-      .map((page) => [page.control_id, [...(page.validity?.valid ?? [])]] as const),
+  }, [filters, labelScope, audienceControl, yearControl, stopOption, commitProfileYear, setSelection])
+  const hasMoreOptions = useMemo<Record<string, boolean>>(() => {
+    const more: Record<string, boolean> = {}
+    for (const page of Object.values(pages)) {
+      more[page.control_id] = page.offset + page.limit < page.total_count
+    }
+    return more
+  }, [pages])
+  const acceptedPages = useMemo(() => Object.values(pages), [pages])
+  acceptedPagesRef.current = acceptedPages
+  const acceptedValidValues = useMemo<Record<string, string[]>>(
+    () => Object.fromEntries(
+      acceptedPages
+        .filter((page) => (page.validity?.valid.length ?? 0) > 0)
+        .map((page) => [page.control_id, [...(page.validity?.valid ?? [])]] as const),
+    ),
+    [acceptedPages],
   )
   /**
    * The accepted page labels currently on offer, computed only for selected
@@ -1519,7 +1576,6 @@ function ManagedV2DashboardView({
     ),
     [filters, acceptedPages, draft],
   )
-  const labelScope = selectionLabelScope(authority, dashboardId, generationId)
   const [retainedLabels, setRetainedLabels] = useState<ManagedRetainedSelectionLabels>(
     () => ({ scope: labelScope, labels: {} }),
   )
@@ -1535,7 +1591,7 @@ function ManagedV2DashboardView({
   }, [labelScope, currentSelectionLabels, draft])
   // Retained labels are read only under the scope that produced them, so an actor,
   // dashboard or data-generation change never carries a presentation label.
-  const selectedLabels = retainedLabels.scope === labelScope ? retainedLabels.labels : {}
+  const selectedLabels = retainedLabels.scope === labelScope ? retainedLabels.labels : NO_SELECTED_LABELS
   // A term whose matching page has not been served in this context keeps its
   // control pending, so the panel cannot present the unfiltered replacement page
   // as if it matched the text still visible in the input.
@@ -1544,34 +1600,51 @@ function ManagedV2DashboardView({
   )
   const searchReissuePending = reissueFor !== null && reissueFor !== optionStoreId &&
     retainedSearchControls.length > 0
-  const optionActions: ManagedOptionActions = {
+  // The option callbacks are stable: they read the current pages, overlays and
+  // terms through refs (written every render), so a control that did not change
+  // keeps the same handler identity and can bail out of the parent's re-render
+  // (task 369 criterion 2).
+  const pagesRef = useRef(pages)
+  pagesRef.current = pages
+  const overlaysRef = useRef(overlays)
+  overlaysRef.current = overlays
+  const onSearchOptions = useCallback((id: string, search: string) => {
+    if (Array.from(search).length > MAX_VALUE_LENGTH) return
+    setOptionSearchText((previous) => previous[id] === search ? previous : { ...previous, [id]: search })
+    if (search !== (overlaysRef.current[id]?.search ?? '')) void fetchOptionsRef.current(id, 0, search)
+  }, [])
+  const onLoadMoreOptions = useCallback((id: string) => {
+    const page = pagesRef.current[id]
+    // The next page continues the control's retained term, which the context
+    // change cannot clear: the overlay that carried it is gone by then.
+    if (page) void fetchOptionsRef.current(id, page.offset + page.limit, optionSearchTextRef.current[id] ?? '')
+  }, [])
+  const onRetryOptions = useCallback((id: string) => {
+    const overlay = overlaysRef.current[id]
+    if (overlay?.failedOffset !== undefined) void fetchOptionsRef.current(id, overlay.failedOffset, overlay.search)
+  }, [])
+  const busyControlId = activeOperation && activeOperation.context === optionStoreId
+    ? activeOperation.controlId
+    : searchReissuePending ? retainedSearchControls[0] : null
+  const optionErrors = useMemo(
+    () => Object.fromEntries(Object.entries(overlays).filter(([, result]) => result.failedOffset !== undefined)
+      .map(([id]) => [id, 'Could not load options. Try again.'])),
+    [overlays],
+  )
+  const optionActions = useMemo<ManagedOptionActions>(() => ({
     entityScopeV2: true,
     // The typed search text survives a draft-context change that clears the
     // cached page results, so a check never discards the reader's input.
     optionSearch: optionSearchText,
-    onSearchOptions: (id, search) => {
-      if (Array.from(search).length > MAX_VALUE_LENGTH) return
-      setOptionSearchText((previous) => previous[id] === search ? previous : { ...previous, [id]: search })
-      if (search !== (overlays[id]?.search ?? '')) void fetchOptions(id, 0, search)
-    },
-    onLoadMore: (id) => {
-      const page = pages[id]
-      // The next page continues the control's retained term, which the context
-      // change cannot clear: the overlay that carried it is gone by then.
-      if (page) void fetchOptions(id, page.offset + page.limit, optionSearchText[id] ?? '')
-    },
-    onRetryOptions: (id) => {
-      const overlay = overlays[id]
-      if (overlay?.failedOffset !== undefined) void fetchOptions(id, overlay.failedOffset, overlay.search)
-    },
-    busyControlId: activeOperation && activeOperation.context === optionStoreId
-      ? activeOperation.controlId
-      : searchReissuePending ? retainedSearchControls[0] : null,
-    optionErrors: Object.fromEntries(Object.entries(overlays).filter(([, result]) => result.failedOffset !== undefined)
-      .map(([id]) => [id, 'Could not load options. Try again.'])),
+    onSearchOptions,
+    onLoadMore: onLoadMoreOptions,
+    onRetryOptions,
+    busyControlId,
+    optionErrors,
     hasMoreOptions,
     optionActionsDisabled: blocked,
-  }
+  }), [optionSearchText, onSearchOptions, onLoadMoreOptions, onRetryOptions, busyControlId, optionErrors,
+    hasMoreOptions, blocked])
 
   /**
    * The callable data-write fence, bound to this dashboard's authority.
@@ -1580,11 +1653,11 @@ function ManagedV2DashboardView({
    * the fence never guesses a selection. Binding the dashboard and authority
    * here keeps the caller from restating them and from fencing another scope.
    */
-  const dataWriteFence: ManagedDataWriteFence = {
+  const dataWriteFence: ManagedDataWriteFence = useMemo(() => ({
     refreshAfterBatch: (call) => refreshAfterBatch(queryClient, { ...call, dashboardId, authority: scopedAuthority }),
     acceptClearResult: (call) => acceptClearResult(queryClient, { ...call, dashboardId, authority: scopedAuthority }),
     reconcileCurrentData: (call) => reconcileCurrentData(queryClient, { ...call, dashboardId, authority: scopedAuthority }),
-  }
+  }), [queryClient, dashboardId, scopedAuthority])
 
   // One batch lane per mounted actor and dashboard (024). The lane lives beside
   // the dialog, so hiding the dialog pauses observation instead of disposing it.
@@ -1625,8 +1698,14 @@ function ManagedV2DashboardView({
     dashboard, query: result, dataStatus, fence: dataWriteFence, dataActions,
   }) : headerActions
   const displayYear = structureView ? resolvedYear : null
-  const displaySelections = yearControl && draft[yearControl.id] == null && displayYear != null
-    ? { ...draft, [yearControl.id]: displayYear } : draft
+  // The display selections are a value: every control reads its own entry from
+  // this object, so a new wrapper per render would re-render the whole panel on
+  // an unrelated change (task 369 criterion 2).
+  const displaySelections = useMemo(
+    () => (yearControl && draft[yearControl.id] == null && displayYear != null
+      ? { ...draft, [yearControl.id]: displayYear } : draft),
+    [yearControl, draft, displayYear],
+  )
   const dataPublished = dashboard.config.package_data_state != null &&
     dashboard.config.package_data_state.published_revision != null
   const draftAudience = normalizeManagedV2Context(binding, draft).audience
@@ -1657,21 +1736,28 @@ function ManagedV2DashboardView({
    * accepted (pending validity) and a required audience is present. `pending`
    * names the validity check only; a chart update never claims to be checking
    * filters. A refusal is surfaced instead of silently doing nothing.
+   *
+   * The object and its handlers are stable across a draft edit (task 369
+   * criterion 2): the panel re-renders for its own state, and only the values
+   * that really changed may reach a control.
    */
-  const applyAction: ManagedApplyAction = {
+  const applySelections = controls.apply
+  const discardSelections = controls.discard
+  const onApply = useCallback(() => {
+    setApplyNotice(managedApplyOutcomeNotice(applySelections()))
+  }, [applySelections])
+  const onDiscard = useCallback(() => {
+    setApplyNotice(null)
+    discardSelections()
+  }, [discardSelections])
+  const applyAction = useMemo<ManagedApplyAction>(() => ({
     dirty: controls.dirty,
     disabled: !optionStoreCurrent || !audienceSelected,
     pending: !optionStoreCurrent,
     notice: applyNotice,
-    onApply: () => {
-      const outcome = controls.apply()
-      setApplyNotice(managedApplyOutcomeNotice(outcome))
-    },
-    onDiscard: () => {
-      setApplyNotice(null)
-      controls.discard()
-    },
-  }
+    onApply,
+    onDiscard,
+  }), [controls.dirty, optionStoreCurrent, audienceSelected, applyNotice, onApply, onDiscard])
   const visibleGeneration = marketView && structureView &&
     managedGenerationSignature(marketView.response.generation) === generationId &&
     managedGenerationSignature(structureView.response.generation) === generationId
@@ -1738,10 +1824,13 @@ function ManagedV2DashboardView({
     request: marketRequest,
     measureCatalog: binding.snapshot.metrics.measures,
   })
+  // The observed range is a value: it is a prop of the period control, so a new
+  // object per render would re-render that control on every parent change.
+  const observedRange = useMemo(() => observedRangeFrom(marketView?.response), [marketView?.response])
   const filterProps = {
     filters: presentation.filters, selections: displaySelections, onChange: handleChange, optionPages: presentation.optionPages,
-    invalidByControl: {}, measureCatalog,
-    observedRange: observedRangeFrom(marketView?.response), selectedLabels, acceptedValidValues, apply: applyAction, ...optionActions,
+    invalidByControl: NO_INVALID_VALUES, measureCatalog,
+    observedRange, selectedLabels, acceptedValidValues, apply: applyAction, ...optionActions,
   }
   const paletteLabel = binding.package_key === 'theiss' ? theissV2Presentation.chartPalette : 'Chart palette'
   const paletteControl = (
