@@ -524,34 +524,44 @@ and the database each at 1 vCPU and 1 GiB, the database on the PostgreSQL 19 ima
 defaults (`shared_buffers` 128 MB, `work_mem` 4 MB, `maintenance_work_mem` 64 MB,
 `effective_cache_size` 4 GB, `max_parallel_workers_per_gather` 2,
 `random_page_cost` 4, `jit off`), and every read-path setting at its shipped
-default — against the same dashboard and audience at three source volumes:
+default — against the same campaign workload and audience at three source volumes,
+re-ingested between the pre-change baseline and the post-change sets; the two
+dashboard identities therefore hold identical row and fact counts, and comparing
+across them compares the same workload rather than the same stored row:
 
-| Source volume | Stored rows | Outcome | Elapsed |
-| --- | --- | --- | --- |
-| 1× | 677,349 (886,198 source facts) | completes; 3,303 rows; every chart complete | five clean runs 2.96–5.98 s, median 4.10 s |
-| 3× | 2,032,047 | completes; every chart complete | 22.95–24.61 s, median 23.73 s |
-| 10× | 6,773,490 | **refused** with `503` in 3/3 runs | ~30.05 s at the budget; 70.36 / 90.76 / 105.79 s with the deadline lifted |
+| Source volume | Stored rows | Change set | Host | Outcome | Elapsed |
+| --- | --- | --- | --- | --- | --- |
+| 1× | 677,349 (886,198 source facts) | shipped change set, `773cfa77` (`retake-1x`) | contended: foreign frontend 52–64 %, rq-worker 24–54 % CPU | completes; 3,303 rows; every chart complete | 5 runs, 2.96–5.98 s, median 4.10 s |
+| 3× | 2,032,047 | pre-change baseline, `41cd01c4` (`SUMMARY.md`, `volume/3x/runs.json`) | quieter host | completes; every chart complete | 22.95–24.61 s, median 23.73 s |
+| 3× | 2,032,047 | shipped change set, `773cfa77` (`final-3x`) | contended: same foreign projects; no per-run stats log for this set | completes under the 600 s diagnostic deadline; 2 of 3 runs inside the 30 s budget | 22.26 / 29.36 / 61.88 s, median 29.36 s |
+| 10× | 6,773,490 | shipped change set, `773cfa77` (`retake-10x-503` at the budget, `retake-10x` lifted) | contended: same foreign load; no per-run stats log for the refusal runs | **refused** at the budget in 3/3 runs; completes under the 900 s diagnostic deadline with it lifted | 30.03 / 30.10 / 30.05 s at the budget; 70.36 / 90.76 / 105.79 s lifted |
 
-**The 10× full-dashboard requirement is not met.** At ten times the representative
-volume the read does not finish inside the 30-second work budget
-(`DATA__MANAGED_QUERY_TIMEOUT_SECONDS`): it refuses at about 30.05 s with no partial
-results, and completes only in roughly 70–106 s once the deadline is lifted. The 3×
-volume is not a supported scale either — it completes with under 6 s of headroom — so
-no scale above 1× is comfortable and 1× is the only volume that is. The host also
-carried foreign compose projects during the campaign, so several runs are contended;
-the figures above are the clean or best-documented runs, and the decision register row
-[`TRR-R9`](../00-overview/decision-register.md#capacity-and-admission) records the
-ruling and its evidence.
+**The 10× full-dashboard requirement remains in force and is not met.** Ten times the
+representative volume is the accepted target for the full managed read; nothing in
+this section narrows, replaces or withdraws it. At that volume the read does not
+complete inside the 30-second work budget
+(`DATA__MANAGED_QUERY_TIMEOUT_SECONDS`): all three runs refused with `503` between
+30.03 s and 30.10 s and returned no partial result, and with the deadline lifted the
+same read took 70.36, 90.76 and 105.79 s — 2.3 to 3.5 times the budget. The 1× and 3×
+rows measure headroom against that same budget and neither raise nor lower the target.
+On the shipped change set, 1× finishes in 2.96–5.98 s, and 3× finishes in 22.26, 29.36
+and 61.88 s: its median leaves 0.64 s of headroom and its slowest run would refuse at
+the budget, having been measured under a 600-second diagnostic deadline. Every row
+names the set it was measured on and states whether the host was contended; where no
+per-run `docker stats` log exists, it says that instead of calling the run clean. The
+ruling and its evidence are recorded in the decision register row
+[`TRR-R9`](../00-overview/decision-register.md#capacity-and-admission).
 
 **Series growth is refused, not completed.** At 1×, 3× and 10× source volume a chart
 whose grouped series exceed the effective cap
-(`min(data.max_rows_per_graph, remaining_budget)`) returns `status: output_limit`
-with the exact `true_row_count` (measured 6,395 and 6,225 on the stress dashboard),
-`returned_row_count: 0`, `unavailable_reason: "output_limit"`, and `metric_coverage`
-present; every such refusal completed inside the timeout. That refusal is the
-intended product outcome: the cap bounds what one response may carry, so more series
-are a refusal and not a capacity failure that an index or a memory setting could
-cure.
+(`min(data.max_rows_per_graph, remaining_budget)`) returns `status: output_limit` with
+the exact `true_row_count` — 6,451 for annual shares and 6,291 for comparable YTD,
+identical across the three volumes on the rebuilt stress fixture — `returned_row_count:
+0`, `unavailable_reason: "output_limit"`, and `metric_coverage` present, as recorded in
+the [capacity report](../../.ai/research/365-managed-read-path-capacity.md); every such
+refusal completed inside the timeout. That refusal is the intended product outcome:
+the cap bounds what one response may carry, so more series are a refusal and not a
+capacity failure that an index or a memory setting could cure.
 
 ---
 
