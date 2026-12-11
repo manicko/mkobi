@@ -1,0 +1,1046 @@
+"""Contract tests for the objective and milestone acceptance cascade.
+
+The module under test is ``.ai/tools/planning_acceptance.py`` and the CLI it
+backs, ``roadmap.py milestone accept-check``. Each fixture is a miniature
+planning repository under ``tmp_path``: a registry milestone, an objective ledger,
+the task queue, a documentation tree with its inventory and review record, and
+the evidence file a pinned criterion names. The loader rule of
+``tests/test_planning_state.py`` applies: ``.ai/tools`` goes on ``sys.path`` and
+every module is registered in ``sys.modules`` before ``exec_module``.
+
+The negative cases are the deliverable: each of the six refusals with its exact
+blocking line, the advisory case that must not block, the authorised
+scope-amendment pair, a missing revision that stays ``BLOCKED``, a degraded
+documentation checker that is never "clean", and a digest proof that the gate
+writes nothing.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import importlib.util
+import sys
+import textwrap
+import types
+from datetime import date
+from pathlib import Path
+from typing import Any
+
+import pytest
+import yaml
+
+_REPO_ROOT = Path(__file__).resolve().parents[1]
+_TOOLS = _REPO_ROOT / ".ai" / "tools"
+STATE_PATH = _TOOLS / "planning_state.py"
+GRAPH_PATH = _TOOLS / "planning_graph.py"
+RENDER_PATH = _TOOLS / "planning_render.py"
+DOCS_PATH = _TOOLS / "planning_docs.py"
+LIFECYCLE_PATH = _TOOLS / "planning_lifecycle.py"
+WRITE_PATH = _TOOLS / "planning_write.py"
+ACCEPTANCE_PATH = _TOOLS / "planning_acceptance.py"
+ROADMAP_PATH = _TOOLS / "roadmap.py"
+
+REGISTRY_PATH = ".ai/roadmap.yaml"
+OBJECTIVES_PATH = ".ai/objectives.yaml"
+ARCHIVE_PATH = "docs/roadmap/archive/2026.md"
+RULES_PATH = "docs/00-overview/doc-maintenance-rules.md"
+REPORT_PATH = "docs/00-overview/doc-review.md"
+ALPHA_PATH = "docs/00-overview/alpha.md"
+TRACK_PATH = "docs/roadmap/r-pwf.md"
+EVIDENCE_PATH = "evidence/proof.txt"
+
+
+def _load(name: str, path: Path) -> types.ModuleType:
+    """Load one tracked module, registering it before ``exec_module``."""
+    if name in sys.modules:
+        return sys.modules[name]
+    if str(_TOOLS) not in sys.path:
+        sys.path.insert(0, str(_TOOLS))
+    spec = importlib.util.spec_from_file_location(name, path)
+    if spec is None or spec.loader is None:
+        raise RuntimeError(f"cannot load {path}")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+# ---------------------------------------------------------------------------
+# Module fixtures
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture(scope="module")
+def planning_state() -> types.ModuleType:
+    """Return the canonical planning model."""
+    return _load("planning_state", STATE_PATH)
+
+
+@pytest.fixture(scope="module")
+def planning_graph(planning_state: types.ModuleType) -> types.ModuleType:
+    """Return the shared readiness engine the gate reads through."""
+    return _load("planning_graph", GRAPH_PATH)
+
+
+@pytest.fixture(scope="module")
+def planning_render(
+    planning_state: types.ModuleType,
+    planning_graph: types.ModuleType,
+) -> types.ModuleType:
+    """Return the renderer the documentation checker imports."""
+    return _load("planning_render", RENDER_PATH)
+
+
+@pytest.fixture(scope="module")
+def planning_docs(
+    planning_state: types.ModuleType,
+    planning_render: types.ModuleType,
+) -> types.ModuleType:
+    """Return the documentation checker the gate delegates to."""
+    return _load("planning_docs", DOCS_PATH)
+
+
+@pytest.fixture(scope="module")
+def planning_lifecycle(planning_state: types.ModuleType) -> types.ModuleType:
+    """Return the objective lifecycle module the gate names its deciders from."""
+    _load("planning_write", WRITE_PATH)
+    return _load("planning_lifecycle", LIFECYCLE_PATH)
+
+
+@pytest.fixture(scope="module")
+def planning_acceptance(
+    planning_state: types.ModuleType,
+    planning_graph: types.ModuleType,
+    planning_docs: types.ModuleType,
+    planning_lifecycle: types.ModuleType,
+) -> types.ModuleType:
+    """Return the acceptance cascade under test."""
+    return _load("planning_acceptance", ACCEPTANCE_PATH)
+
+
+@pytest.fixture(scope="module")
+def roadmap(
+    planning_state: types.ModuleType,
+    planning_graph: types.ModuleType,
+    planning_docs: types.ModuleType,
+    planning_lifecycle: types.ModuleType,
+    planning_acceptance: types.ModuleType,
+) -> types.ModuleType:
+    """Return the roadmap CLI, sharing the loaded planning modules."""
+    return _load("roadmap", ROADMAP_PATH)
+
+
+# ---------------------------------------------------------------------------
+# Fixture builders
+# ---------------------------------------------------------------------------
+
+
+def _write(root: Path, relative: str, text: str) -> Path:
+    """Write dedented ``text`` at ``relative`` under ``root``."""
+    path = root / relative
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(textwrap.dedent(text).lstrip("\n"), encoding="utf-8")
+    return path
+
+
+def _document(identifier: str, body: str) -> str:
+    """Return one domain document with complete frontmatter."""
+    return (
+        "---\n"
+        f"id: {identifier}\n"
+        "domain: overview\n"
+        "tags:\n"
+        "  - planning\n"
+        "related: []\n"
+        "---\n\n"
+        f"# {identifier}\n\n"
+        f"{body}\n"
+    )
+
+
+def _rules_document(*, review: bool, next_due: str) -> str:
+    """Return the maintenance-rules document with its inventory and review record."""
+    body = (
+        "## Documentation inventory\n\n"
+        "| category | owner | source | check | cadence |\n"
+        "| --- | --- | --- | --- | --- |\n"
+        "| overview | tech-lead | docs/ | docs-link | monthly |\n"
+    )
+    if review:
+        body += (
+            "\n## Ownership and review cadence\n\n"
+            "| owner | cadence_days | last_review | next_due | scope | report |\n"
+            "| --- | --- | --- | --- | --- | --- |\n"
+            f"| tech-lead | 31 | 2026-12-11 | {next_due} | key documents | "
+            f"{REPORT_PATH} |\n"
+        )
+    return _document("doc-maintenance-rules", body)
+
+
+def _docs_tree(
+    root: Path,
+    *,
+    review: bool = True,
+    next_due: str = "2030-01-11",
+    alpha_body: str = "Alpha body.",
+) -> None:
+    """Write the smallest documentation tree the drift classes read."""
+    _write(root, ALPHA_PATH, _document("alpha", alpha_body))
+    _write(root, RULES_PATH, _rules_document(review=review, next_due=next_due))
+    _write(root, TRACK_PATH, _document("r-pwf", "## M1\n"))
+    if review:
+        _write(
+            root,
+            REPORT_PATH,
+            _document("doc-review", "Swept 2026-12-11. One routed finding."),
+        )
+
+
+def _milestone(**overrides: Any) -> dict[str, Any]:
+    """Return one registry milestone row."""
+    record: dict[str, Any] = {
+        "id": "M1",
+        "track": "pwf",
+        "title": "Milestone one",
+        "status": "in-progress",
+        "owner": "tech-lead",
+        "plan": ".ai/plans/97.md",
+        "review_by": date(2027, 6, 1),
+        "accepts_when": ["C1 \u2014 Alpha claim"],
+    }
+    record.update(overrides)
+    return record
+
+
+def _criteria(*ids: str) -> list[dict[str, Any]]:
+    """Return one mandatory criterion per id."""
+    return [
+        {"id": identifier, "statement": f"Claim {identifier}", "mandatory": True}
+        for identifier in ids
+    ]
+
+
+def _active_objective(
+    criteria: tuple[str, ...] = ("C1",),
+    *,
+    sources: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    """Return an active objective bound to ``M1``."""
+    return {
+        "id": "OBJ-001",
+        "statement": "Alpha",
+        "owner": "tech-lead",
+        "milestone": "M1",
+        "kind": "product",
+        "scope": "Alpha scope",
+        "state": "active",
+        "criteria": _criteria(*criteria),
+        "sources": sources or [],
+    }
+
+
+def _achieved_objective(
+    criteria: tuple[str, ...] = ("C1",),
+    *,
+    revision: str = "abc1234",
+    path: str = EVIDENCE_PATH,
+    observed: str = "the proof ran",
+    sources: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    """Return an achieved objective with one pinned evidence entry per criterion."""
+    record = _active_objective(criteria, sources=sources)
+    record["state"] = "achieved"
+    record["result"] = {
+        "summary": "proven",
+        "evidence": [
+            {
+                "criterion": identifier,
+                "path": path,
+                "revision": revision,
+                "observed": observed,
+            }
+            for identifier in criteria
+        ],
+    }
+    record["disposition"] = {
+        "decided_by": "validator",
+        "decided_at": date(2026, 12, 12),
+        "rationale": "proven at the pinned revision",
+    }
+    return record
+
+
+def _task(**fields: Any) -> dict[str, Any]:
+    """Return one task document with the fields the contract needs."""
+    record: dict[str, Any] = {
+        "id": "383",
+        "title": "Task",
+        "type": "implementation",
+        "status": "done",
+        "priority": "high",
+        "roadmap_milestone": "M1",
+        "objective": "OBJ-001",
+    }
+    record.update(fields)
+    return record
+
+
+def _repository(
+    tmp_path: Path,
+    *,
+    objective: dict[str, Any] | None = None,
+    milestone: dict[str, Any] | None = None,
+    tasks: tuple[tuple[str, str, dict[str, Any]], ...] = (),
+    review: bool = True,
+    next_due: str = "2030-01-11",
+    alpha_body: str = "Alpha body.",
+    archive: bool = False,
+    evidence: bool = True,
+) -> Path:
+    """Return a miniature planning repository and its tracks."""
+    root = tmp_path / "repo"
+    _write(
+        root,
+        REGISTRY_PATH,
+        yaml.safe_dump(
+            {
+                "version": 1,
+                "updated": date(2026, 12, 12),
+                "tracks": {"pwf": TRACK_PATH},
+                "milestones": [milestone or _milestone()],
+            },
+            sort_keys=False,
+        ),
+    )
+    _write(
+        root,
+        OBJECTIVES_PATH,
+        yaml.safe_dump(
+            {
+                "version": 1,
+                "objectives": [objective or _active_objective()],
+            },
+            sort_keys=False,
+        ),
+    )
+    _docs_tree(root, review=review, next_due=next_due, alpha_body=alpha_body)
+    for queue, name, fields in tasks:
+        _write(
+            root,
+            f".ai/tasks/{queue}/{name}.yaml",
+            yaml.safe_dump(fields, sort_keys=False),
+        )
+    if evidence:
+        _write(root, EVIDENCE_PATH, "proof\n")
+    if archive:
+        _write(
+            root,
+            ARCHIVE_PATH,
+            "# Archive\n\n```yaml\nmilestone: M9\nsatisfied_at: abc1234\n"
+            "tasks:\n  - id: '900'\n    outcome: done\n```\n",
+        )
+    return root
+
+
+def _blockers(result: Any, code: str | None = None) -> list[Any]:
+    """Return the result's blockers, optionally filtered to one code."""
+    return [
+        blocker for blocker in result.blockers if code is None or blocker.code == code
+    ]
+
+
+def _digest(path: Path) -> str:
+    """Return the SHA-256 digest of one file."""
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def _command(roadmap: types.ModuleType, root: Path, milestone_id: str = "M1") -> int:
+    """Run the milestone command against ``root``."""
+    options = types.SimpleNamespace(
+        command="milestone",
+        verb="accept-check",
+        milestone_id=milestone_id,
+        root=None,
+    )
+    return roadmap.command_milestone(root, options)
+
+
+# ---------------------------------------------------------------------------
+# Refusal one: the mandatory objective
+# ---------------------------------------------------------------------------
+
+
+def test_an_active_objective_is_refused_with_its_owner(
+    planning_acceptance: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """An active objective blocks acceptance and names the deciders who can clear it."""
+    root = _repository(tmp_path)
+    result = planning_acceptance.milestone_accept_check(root, "M1")
+    blockers = _blockers(result, planning_acceptance.MANDATORY_OBJECTIVE)
+    assert len(blockers) == 1
+    assert blockers[0].line == (
+        "[mandatory-objective] M1 blocked by OBJ-001: the associated mandatory "
+        "objective is still active; owner 'tech-lead' must achieve it "
+        "(maintainer, validator) or dispose it at a gate; task completion is not "
+        "evidence"
+    )
+    assert not result.permitted
+
+
+def test_a_deferred_objective_without_an_amendment_is_refused(
+    planning_acceptance: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """A deferral of required work blocks until an owner amendment exists."""
+    objective = _active_objective()
+    objective["state"] = "deferred"
+    objective["disposition"] = {
+        "decided_by": "validator",
+        "decided_at": date(2026, 12, 12),
+        "rationale": "waiting on the dependency",
+        "reentry_when": "the dependency lands",
+        "review_by": date(2027, 6, 1),
+    }
+    root = _repository(tmp_path, objective=objective)
+    result = planning_acceptance.milestone_accept_check(root, "M1")
+    blockers = _blockers(result, planning_acceptance.MANDATORY_OBJECTIVE)
+    assert len(blockers) == 1
+    assert "is deferred with mandatory criterion/criteria C1" in blockers[0].reason
+    assert "no owner scope amendment" in blockers[0].reason
+
+
+def test_a_deferred_objective_with_an_owner_amendment_is_quoted(
+    planning_acceptance: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """The amendment clears the objective refusal and is quoted verbatim."""
+    objective = _active_objective()
+    objective["state"] = "deferred"
+    objective["disposition"] = {
+        "decided_by": "validator",
+        "decided_at": date(2026, 12, 12),
+        "rationale": "waiting on the dependency",
+        "reentry_when": "the dependency lands",
+        "review_by": date(2027, 6, 1),
+    }
+    objective["amendments"] = [
+        {
+            "actor": "maintainer",
+            "date": date(2026, 12, 12),
+            "rationale": "C1 is deferred until the dependency lands",
+            "field": "criteria",
+        }
+    ]
+    root = _repository(tmp_path, objective=objective)
+    result = planning_acceptance.milestone_accept_check(root, "M1")
+    assert not _blockers(result, planning_acceptance.MANDATORY_OBJECTIVE)
+    assert len(result.amendments) == 1
+    assert "C1 is deferred until the dependency lands" in result.amendments[0].quote
+    assert any("C1 is deferred" in line for line in result.report())
+    # The amendment removes the objective refusal; the unproven criterion still
+    # blocks, because an amended deferral never proves the remaining work.
+    assert _blockers(result, planning_acceptance.UNPROVEN_CRITERION)
+
+
+# ---------------------------------------------------------------------------
+# Refusal two: the undisposed finding and the disposition vocabulary
+# ---------------------------------------------------------------------------
+
+
+def _research(
+    *,
+    verdict: str | None = None,
+    residuals: list[dict[str, Any]] | None = None,
+    findings: tuple[str, ...] = ("F-1",),
+    status: str = "done",
+) -> dict[str, Any]:
+    """Return a research task owned by the milestone."""
+    fields: dict[str, Any] = {
+        "id": "383",
+        "title": "Research the model",
+        "type": "research",
+        "status": status,
+        "priority": "high",
+        "roadmap_milestone": "M1",
+        "objective": "OBJ-001",
+        "source_findings": list(findings),
+    }
+    if verdict is not None:
+        fields["research_verdict"] = verdict
+    if residuals is not None:
+        fields["residual_items"] = residuals
+    return fields
+
+
+def test_a_research_record_without_a_verdict_is_a_blocking_undisposed_finding(
+    planning_acceptance: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """A legacy closure that recorded no verdict never reads as disposed."""
+    root = _repository(
+        tmp_path,
+        objective=_achieved_objective(),
+        tasks=(("done", "383-research", _research()),),
+    )
+    result = planning_acceptance.milestone_accept_check(root, "M1")
+    blockers = _blockers(result, planning_acceptance.UNDISPOSED_FINDING)
+    assert len(blockers) == 1
+    assert blockers[0].line == (
+        "[undisposed-finding] M1 blocked by F-1: task 383 (research) without a "
+        "recorded research_verdict records no disposition; owner 'tech-lead' must "
+        "record one disposition from the documented vocabulary, or classify it as "
+        "advisory with its owner authorisation"
+    )
+    assert not result.permitted
+
+
+def test_an_unrecognised_disposition_does_not_pass_as_one(
+    planning_acceptance: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """Text the contract does not name is undisposed, not an author's opinion."""
+    root = _repository(
+        tmp_path,
+        objective=_achieved_objective(),
+        tasks=(
+            (
+                "done",
+                "383-research",
+                _research(
+                    verdict="go",
+                    residuals=[{"id": "F-1", "disposition": "looked at it"}],
+                ),
+            ),
+        ),
+    )
+    result = planning_acceptance.milestone_accept_check(root, "M1")
+    blockers = _blockers(result, planning_acceptance.UNDISPOSED_FINDING)
+    assert len(blockers) == 1
+    assert "not in the documented vocabulary" in blockers[0].reason
+
+
+def test_a_required_deferral_without_an_amendment_blocks_and_with_one_passes(
+    planning_acceptance: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """The paired cases: an unattributed deferral blocks; an attributed one is quoted."""
+    unamended = _repository(
+        tmp_path / "without",
+        objective=_achieved_objective(),
+        tasks=(
+            (
+                "done",
+                "383-research",
+                _research(
+                    verdict="go",
+                    residuals=[{"id": "F-1", "disposition": "bounded_deferred"}],
+                ),
+            ),
+        ),
+    )
+    refused = planning_acceptance.milestone_accept_check(unamended, "M1")
+    blockers = _blockers(refused, planning_acceptance.UNDISPOSED_FINDING)
+    assert len(blockers) == 1
+    assert "without an owner-attributed scope amendment" in blockers[0].reason
+
+    amended = _repository(
+        tmp_path / "with",
+        objective=_achieved_objective(),
+        tasks=(
+            (
+                "done",
+                "383-research",
+                _research(
+                    verdict="go",
+                    residuals=[
+                        {
+                            "id": "F-1",
+                            "disposition": "bounded_deferred",
+                            "owner": "tech-lead",
+                            "detail": "returns when the dependency lands",
+                        }
+                    ],
+                ),
+            ),
+        ),
+    )
+    permitted = planning_acceptance.milestone_accept_check(amended, "M1")
+    assert not _blockers(permitted, planning_acceptance.UNDISPOSED_FINDING)
+    assert permitted.permitted
+    assert len(permitted.amendments) == 1
+    assert "returns when the dependency lands" in permitted.amendments[0].quote
+    assert any("scope amended by 'tech-lead'" in line for line in permitted.report())
+
+
+def test_an_advisory_disposition_does_not_block_and_is_not_a_scope_reduction(
+    planning_acceptance: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """An accepted bound is reported, changes no scope and refuses nothing."""
+    root = _repository(
+        tmp_path,
+        objective=_achieved_objective(),
+        tasks=(
+            (
+                "done",
+                "383-research",
+                _research(
+                    verdict="go",
+                    residuals=[
+                        {
+                            "id": "F-1",
+                            "disposition": "accepted_as_bound",
+                            "owner": "maintainer",
+                            "detail": "the documented bound is accepted",
+                        }
+                    ],
+                ),
+            ),
+        ),
+    )
+    result = planning_acceptance.milestone_accept_check(root, "M1")
+    assert not _blockers(result, planning_acceptance.UNDISPOSED_FINDING)
+    assert result.permitted
+    assert result.amendments == ()
+    assert [item.classification for item in result.findings] == [
+        planning_acceptance.ADVISORY
+    ]
+    report = "\n".join(result.report())
+    assert "advisory: F-1" in report
+    assert "not a scope reduction" in report
+    assert "scope amended" not in report
+
+
+# ---------------------------------------------------------------------------
+# Refusal three: the unproven criterion and the unpinned revision
+# ---------------------------------------------------------------------------
+
+
+def test_a_missing_revision_is_blocked_and_visible_in_the_table(
+    planning_acceptance: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """A whitespace revision is never assumed; the row and the blocker both show it."""
+    root = _repository(
+        tmp_path,
+        objective=_achieved_objective(revision="   "),
+    )
+    result = planning_acceptance.milestone_accept_check(root, "M1")
+    rows = [
+        row
+        for row in result.evidence
+        if row.subject == "C1" and row.verdict != planning_acceptance.PROVEN
+    ]
+    assert rows
+    assert all(row.verdict == planning_acceptance.BLOCKED for row in rows)
+    assert all(row.cells[3] == "-" for row in rows)
+    blockers = _blockers(result, planning_acceptance.UNPINNED_EVIDENCE)
+    assert blockers
+    assert blockers[0].line == (
+        "[unpinned-evidence] M1 blocked by C1 (accepts_when): the evidence for "
+        "'C1' names no revision; an unpinned proof is never assumed; owner "
+        "'tech-lead' must pin the evidence to a revision that contains the "
+        "artifact; an absent revision is never assumed"
+    )
+
+
+def test_a_milestone_without_an_objective_runs_nothing_rather_than_passing(
+    planning_acceptance: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """A requirement no criterion carries is ``NOT RUN``, never ``PROVEN``."""
+    root = _repository(tmp_path, objective=_active_objective(criteria=("C2",)))
+    result = planning_acceptance.milestone_accept_check(root, "M1")
+    accepts = [
+        row for row in result.evidence if row.kind == planning_acceptance.ACCEPTS_WHEN_KIND
+    ]
+    assert accepts
+    assert all(row.verdict == planning_acceptance.NOT_RUN for row in accepts)
+    assert all("no objective criterion carries" in row.detail for row in accepts)
+
+
+def test_the_evidence_table_has_one_row_per_claim_and_per_mandatory_criterion(
+    planning_acceptance: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """The table is complete, ordered and copyable, and the success case is permitted."""
+    milestone = _milestone(accepts_when=["C1 \u2014 Alpha claim", "C2 \u2014 Beta claim"])
+    root = _repository(
+        tmp_path,
+        milestone=milestone,
+        objective=_achieved_objective(criteria=("C1", "C2")),
+    )
+    result = planning_acceptance.milestone_accept_check(root, "M1")
+    assert result.permitted
+    assert len(result.evidence) == 4
+    assert [row.cells[0] for row in result.evidence] == [
+        "M1 C1",
+        "M1 C2",
+        "OBJ-001 C1",
+        "OBJ-001 C2",
+    ]
+    assert all(row.verdict == planning_acceptance.PROVEN for row in result.evidence)
+    assert all(row.revision == "abc1234" for row in result.evidence)
+    assert result.evidence[0].line == (
+        "| M1 C1 | Alpha claim | evidence/proof.txt | abc1234 | the proof ran | "
+        "PROVEN |"
+    )
+    header = result.report()[0]
+    assert header == "| requirement | criterion | evidence path | revision | observation | verdict |"
+
+
+# ---------------------------------------------------------------------------
+# Refusal four: documentation drift and the checker
+# ---------------------------------------------------------------------------
+
+
+def test_mandatory_documentation_drift_is_refused(
+    planning_acceptance: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """A FAIL from 393's checker blocks, naming the class and its owner."""
+    root = _repository(
+        tmp_path,
+        objective=_achieved_objective(),
+        alpha_body="See [missing](nope.md).",
+    )
+    result = planning_acceptance.milestone_accept_check(root, "M1")
+    blockers = _blockers(result, planning_acceptance.DOCUMENTATION_DRIFT)
+    assert len(blockers) == 1
+    assert blockers[0].line == (
+        "[documentation-drift] M1 blocked by docs-link: docs/00-overview/alpha.md "
+        "links to missing 'nope.md'; owner '394' must correct the drifted "
+        "documentation or remove the obligation; the gate never repairs its own "
+        "finding"
+    )
+
+
+def test_a_declared_documentation_baseline_does_not_block(
+    planning_acceptance: types.ModuleType,
+    planning_docs: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """A declared, owner-attributed ``WARN`` baseline is not drift."""
+    root = _repository(
+        tmp_path,
+        objective=_achieved_objective(),
+        alpha_body="See [declared](nope.md).",
+    )
+    declared = (
+        planning_docs.Baseline(ALPHA_PATH, "nope.md", planning_docs.PROMOTION_OWNER),
+    )
+
+    class _DeclaredChecker:
+        """393's checker with one declared row, as a checkout with a baseline has."""
+
+        @staticmethod
+        def check_docs_links(
+            root: Path,
+            findings: list[Any],
+            *,
+            exclude: Any = (),
+            baseline: Any = (),
+        ) -> None:
+            planning_docs.check_docs_links(
+                root,
+                findings,
+                exclude=exclude,
+                baseline=declared,
+            )
+
+        @staticmethod
+        def check_frontmatter(root: Path, findings: list[Any], **_kwargs: Any) -> None:
+            planning_docs.check_frontmatter(root, findings, baseline=())
+
+        @staticmethod
+        def check_inventory(root: Path, findings: list[Any], **_kwargs: Any) -> None:
+            planning_docs.check_inventory(root, findings, baseline=())
+
+        @staticmethod
+        def check_generated_freshness(root: Path, findings: list[Any]) -> None:
+            planning_docs.check_generated_freshness(root, findings)
+
+        @staticmethod
+        def check_records(corpus: Any, findings: list[Any]) -> None:
+            planning_docs.check_records(corpus, findings)
+
+        @staticmethod
+        def docs_audit_result(root: Path, today: Any = None) -> Any:
+            return planning_docs.docs_audit_result(root, today)
+
+    drift = planning_acceptance.documentation_drift(
+        root,
+        planning_acceptance.planning_state.load_corpus(root),
+        checker=_DeclaredChecker(),
+    )
+    assert drift.available
+    assert drift.findings == ()
+
+
+def test_a_degraded_documentation_checker_is_blocked_never_clean(
+    planning_acceptance: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """A checker without its functions is ``BLOCKED``, not silently clean."""
+    root = _repository(tmp_path, objective=_achieved_objective())
+    result = planning_acceptance.milestone_accept_check(
+        root,
+        "M1",
+        docs_checker=types.SimpleNamespace(),
+    )
+    blockers = _blockers(result, planning_acceptance.DOCS_CHECKER_UNAVAILABLE)
+    assert len(blockers) == 1
+    assert "incomplete or degraded" in blockers[0].reason
+    assert "check_docs_links" in blockers[0].reason
+    assert not result.permitted
+
+
+def test_a_checker_that_raises_is_blocked(
+    planning_acceptance: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """An exception inside the checker is a refusal, never a pass."""
+    root = _repository(tmp_path, objective=_achieved_objective())
+
+    def explode(*_args: Any, **_kwargs: Any) -> None:
+        raise RuntimeError("checker exploded")
+
+    checker = types.SimpleNamespace(
+        check_docs_links=explode,
+        check_frontmatter=explode,
+        check_inventory=explode,
+        check_generated_freshness=explode,
+        check_records=explode,
+        docs_audit_result=explode,
+    )
+    drift = planning_acceptance.documentation_drift(
+        root,
+        planning_acceptance.planning_state.load_corpus(root),
+        checker=checker,
+    )
+    assert not drift.available
+    assert "RuntimeError" in drift.missing[0]
+
+
+# ---------------------------------------------------------------------------
+# Refusal five: the documentation review cadence
+# ---------------------------------------------------------------------------
+
+
+def test_an_absent_review_record_blocks_acceptance_and_stays_a_warning_in_check(
+    planning_acceptance: types.ModuleType,
+    planning_docs: types.ModuleType,
+    roadmap: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """The review fact is a hard gate here and the same ``WARN`` in ``check``."""
+    root = _repository(tmp_path, objective=_achieved_objective(), review=False)
+    result = planning_acceptance.milestone_accept_check(root, "M1")
+    blockers = _blockers(result, planning_acceptance.DOCUMENTATION_REVIEW)
+    assert len(blockers) == 1
+    assert "no documentation review record exists" in blockers[0].reason
+    assert "roadmap.py docs-audit --due" in blockers[0].reason
+    assert blockers[0].owner == "tech-lead"
+
+    warnings = [
+        finding
+        for finding in roadmap.run_checks(root)
+        if finding.check == planning_docs.CHECK_REVIEW
+    ]
+    assert warnings
+    assert all(finding.level == "WARN" for finding in warnings)
+
+    audit = planning_docs.docs_audit_result(root, today=date(2027, 1, 1))
+    assert audit.exit_code == 1
+    assert roadmap.command_docs_audit(root) == 1
+
+
+def test_an_overdue_review_blocks_acceptance_and_the_due_command_fails(
+    planning_acceptance: types.ModuleType,
+    planning_docs: types.ModuleType,
+    roadmap: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """An elapsed sweep blocks the gate while ``check`` keeps it a warning."""
+    root = _repository(
+        tmp_path,
+        objective=_achieved_objective(),
+        next_due="2020-01-11",
+    )
+    result = planning_acceptance.milestone_accept_check(root, "M1")
+    blockers = _blockers(result, planning_acceptance.DOCUMENTATION_REVIEW)
+    assert len(blockers) == 1
+    assert "is overdue by" in blockers[0].reason
+    assert roadmap.command_docs_audit(root) == 1
+    review_warnings = [
+        finding
+        for finding in roadmap.run_checks(root)
+        if finding.check == planning_docs.CHECK_REVIEW
+    ]
+    assert review_warnings
+    assert all(finding.level == "WARN" for finding in review_warnings)
+
+
+def test_a_current_review_does_not_block(
+    planning_acceptance: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """A current record with its report clears the review refusal."""
+    root = _repository(
+        tmp_path,
+        objective=_achieved_objective(),
+        next_due="2030-01-11",
+    )
+    result = planning_acceptance.milestone_accept_check(root, "M1")
+    assert not _blockers(result, planning_acceptance.DOCUMENTATION_REVIEW)
+    assert result.permitted
+
+
+# ---------------------------------------------------------------------------
+# Refusal six: the admission rules
+# ---------------------------------------------------------------------------
+
+
+def test_an_unclassified_routine_maintenance_task_is_refused(
+    planning_acceptance: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """A task with no objective and no classification is refused by name."""
+    unclassified = _repository(
+        tmp_path / "unclassified",
+        objective=_achieved_objective(),
+        tasks=(
+            (
+                "todo",
+                "500-lockfile",
+                _task(
+                    id="500",
+                    title="Refresh the lockfile",
+                    status="pending",
+                    objective=None,
+                ),
+            ),
+        ),
+    )
+    result = planning_acceptance.milestone_accept_check(unclassified, "M1")
+    blockers = _blockers(result, planning_acceptance.UNCLASSIFIED_MAINTENANCE)
+    assert len(blockers) == 1
+    assert blockers[0].line == (
+        "[unclassified-maintenance] M1 blocked by 500: 500 declares no objective "
+        "and no routine-maintenance classification with its justification; owner "
+        "'tech-lead' must record the routine-maintenance classification and its "
+        "justification"
+    )
+
+    classified = _repository(
+        tmp_path / "classified",
+        objective=_achieved_objective(),
+        tasks=(
+            (
+                "todo",
+                "500-lockfile",
+                _task(
+                    id="500",
+                    title="Refresh the lockfile",
+                    status="pending",
+                    objective=None,
+                    type="maintenance",
+                    maintenance_justification="keeps the lockfile current",
+                ),
+            ),
+        ),
+    )
+    permitted = planning_acceptance.milestone_accept_check(classified, "M1")
+    assert not _blockers(permitted, planning_acceptance.UNCLASSIFIED_MAINTENANCE)
+
+
+def test_an_unauthorised_non_milestone_objective_is_refused(
+    planning_acceptance: types.ModuleType,
+) -> None:
+    """A null milestone without its authorisation note is refused, with a clear message."""
+    unauthorised = types.SimpleNamespace(
+        id="OBJ-009",
+        milestone=None,
+        milestone_authorisation=None,
+    )
+    refusal = planning_acceptance.admit_non_milestone_objective(unauthorised)
+    assert refusal is not None
+    assert "OBJ-009" in refusal
+    assert "milestone_authorisation" in refusal
+
+    authorised = types.SimpleNamespace(
+        id="OBJ-009",
+        milestone=None,
+        milestone_authorisation="authorised by the maintainer for the lockfile work",
+    )
+    assert planning_acceptance.admit_non_milestone_objective(authorised) is None
+
+    bound = types.SimpleNamespace(
+        id="OBJ-009",
+        milestone="M1",
+        milestone_authorisation=None,
+    )
+    assert planning_acceptance.admit_non_milestone_objective(bound) is None
+
+
+# ---------------------------------------------------------------------------
+# The command, the read-only proof and the edge cases
+# ---------------------------------------------------------------------------
+
+
+def test_the_command_exits_one_on_a_refusal_and_zero_when_permitted(
+    roadmap: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """The CLI's exit code is the gate's answer, and it prints the verdict."""
+    refused = _repository(tmp_path / "refused")
+    assert _command(roadmap, refused) == 1
+
+    permitted = _repository(
+        tmp_path / "permitted",
+        objective=_achieved_objective(),
+    )
+    assert _command(roadmap, permitted) == 0
+
+
+def test_an_unknown_milestone_is_refused(
+    planning_acceptance: types.ModuleType,
+    roadmap: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """A milestone the registry does not hold is a refusal, never a crash."""
+    root = _repository(tmp_path, objective=_achieved_objective())
+    result = planning_acceptance.milestone_accept_check(root, "NOPE-1")
+    blockers = _blockers(result, planning_acceptance.UNKNOWN_MILESTONE)
+    assert len(blockers) == 1
+    assert "no milestone row carries this id" in blockers[0].reason
+    assert _command(roadmap, root, "NOPE-1") == 1
+
+
+def test_the_gate_is_read_only_by_digest(
+    planning_acceptance: types.ModuleType,
+    roadmap: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """The registry, ledger, archive and every task file are byte-identical after a run."""
+    root = _repository(
+        tmp_path,
+        objective=_active_objective(criteria=("C1",)),
+        tasks=(("done", "383-research", _research()),),
+        archive=True,
+    )
+    watched = [
+        root / REGISTRY_PATH,
+        root / OBJECTIVES_PATH,
+        root / ARCHIVE_PATH,
+        *sorted((root / ".ai/tasks").rglob("*.yaml")),
+    ]
+    before = {path: _digest(path) for path in watched}
+    planning_acceptance.milestone_accept_check(root, "M1")
+    _command(roadmap, root)
+    after = {path: _digest(path) for path in watched}
+    assert before == after
+    assert not (root / ".ai/tmp/planning-writes").exists()
+    assert not (root / ".ai/tmp/planning-journal").exists()
+    assert not (root / ".ai/tmp").exists()

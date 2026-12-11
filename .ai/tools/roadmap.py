@@ -61,6 +61,16 @@ repository; task state is read from ``.ai/tasks/{todo,done}`` by the
     ``1``; ``2`` is a usage error. The shared ``check`` lane reports the same
     facts as ``WARN`` so ``ci-config`` never reddens for unrelated work.
 
+``milestone accept-check``
+    Answers whether a milestone may be accepted, and with exactly which evidence,
+    through :mod:`planning_acceptance`. It prints one line per blocker - the
+    code, the offending item, its owner and the required action - followed by the
+    evidence table of one row per ``accepts_when`` item and per mandatory
+    objective criterion. It is read-only: no lock, no journal, no write, and it
+    never accepts. Exit ``0`` only when every mandatory condition holds, ``1`` on
+    any blocker. Documentation drift and the review cadence enter through
+    :mod:`planning_docs`, so the gate and the ``check`` lane cannot disagree.
+
 Check vocabulary
 ----------------
 
@@ -214,6 +224,7 @@ from datetime import date
 from pathlib import Path
 from typing import Any
 
+import planning_acceptance
 import planning_docs
 import planning_graph
 import planning_lifecycle
@@ -1605,6 +1616,40 @@ def command_render(root: Path) -> int:
 
 
 # ---------------------------------------------------------------------------
+# Milestone acceptance
+# ---------------------------------------------------------------------------
+
+#: The verbs ``roadmap.py milestone`` accepts and the one-line help each carries.
+MILESTONE_VERB_HELP = (
+    (
+        "accept-check",
+        "Answer whether a milestone may be accepted; it never accepts.",
+    ),
+)
+
+
+def command_milestone(root: Path, options: argparse.Namespace) -> int:
+    """Print the acceptance answer for one milestone and return its exit code.
+
+    Read-only: :func:`planning_acceptance.milestone_accept_check` acquires no
+    lock, writes no journal and mutates no file. The command prints one line per
+    blocker, the evidence table and a verdict; exit ``0`` only when nothing
+    blocks. It never accepts the milestone and never edits the registry.
+    """
+    verb = options.verb
+    if verb != "accept-check":
+        raise RoadmapError(f"unknown milestone verb {verb!r}")
+    result = planning_acceptance.milestone_accept_check(root, options.milestone_id)
+    sys.stdout.write(f"roadmap milestone {verb} ({root})\n")
+    for line in result.report():
+        _write_stdout(f"  {line}\n")
+    exit_code = EXIT_OK if result.permitted else EXIT_FAIL
+    verdict = "permitted" if result.permitted else "refused"
+    sys.stdout.write(f"verdict: {verdict} (exit {exit_code})\n")
+    return exit_code
+
+
+# ---------------------------------------------------------------------------
 # Objective lifecycle
 # ---------------------------------------------------------------------------
 
@@ -1620,8 +1665,8 @@ OBJECTIVE_VERB_HELP = (
 )
 
 
-def _add_objective_root(parser: argparse.ArgumentParser) -> None:
-    """Add the root switch to one objective verb.
+def _add_root_switch(parser: argparse.ArgumentParser) -> None:
+    """Add the root switch to one subcommand verb.
 
     The default is suppressed so an explicit ``--root`` given before the verb is
     not overwritten by the verb's own default.
@@ -1638,7 +1683,7 @@ def _add_objective_root(parser: argparse.ArgumentParser) -> None:
 
 def _add_objective_arguments(parser: argparse.ArgumentParser, verb: str) -> None:
     """Add the switches one objective verb accepts."""
-    _add_objective_root(parser)
+    _add_root_switch(parser)
     parser.add_argument(
         "--apply",
         action="store_true",
@@ -2082,6 +2127,27 @@ def _build_parser() -> argparse.ArgumentParser:
     for name, help_text in OBJECTIVE_VERB_HELP:
         verb = verbs.add_parser(name, help=help_text, allow_abbrev=False)
         _add_objective_arguments(verb, name)
+    milestone = commands.add_parser(
+        "milestone",
+        help="Answer whether a milestone may be accepted; it never accepts.",
+        allow_abbrev=False,
+    )
+    milestone.add_argument(
+        "-Root",
+        "--root",
+        dest="root",
+        type=Path,
+        default=None,
+        help="Repository root to use (default: the checkout holding this tool).",
+    )
+    milestone_verbs = milestone.add_subparsers(dest="verb", required=True)
+    for name, help_text in MILESTONE_VERB_HELP:
+        verb = milestone_verbs.add_parser(name, help=help_text, allow_abbrev=False)
+        _add_root_switch(verb)
+        verb.add_argument(
+            "milestone_id",
+            help="The milestone id the gate answers for.",
+        )
     return parser
 
 
@@ -2104,6 +2170,8 @@ def main(argv: Sequence[str] | None = None, *, root: Path | None = None) -> int:
             return command_render(resolved)
         if options.command == "objective":
             return command_objective(resolved, options)
+        if options.command == "milestone":
+            return command_milestone(resolved, options)
         if options.command == "docs-audit":
             return command_docs_audit(resolved)
         return command_check(resolved)
