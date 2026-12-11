@@ -534,7 +534,7 @@ across them compares the same workload rather than the same stored row:
 | 1× | 677,349 (886,198 source facts) | shipped change set, `773cfa77` (`retake-1x`) | contended: foreign frontend 52–64 %, rq-worker 24–54 % CPU | completes; 3,303 rows; every chart complete | 5 runs, 2.96–5.98 s, median 4.10 s |
 | 3× | 2,032,047 | pre-change baseline, `41cd01c4` (`SUMMARY.md`, `volume/3x/runs.json`) | quieter host | completes; every chart complete | 22.95–24.61 s, median 23.73 s |
 | 3× | 2,032,047 | shipped change set, `773cfa77` (`final-3x`) | contended: same foreign projects; no per-run stats log for this set | completes under the 600 s diagnostic deadline; 2 of 3 runs inside the 30 s budget | 22.26 / 29.36 / 61.88 s, median 29.36 s |
-| 10× | 6,773,490 | shipped change set, `773cfa77` (`retake-10x-503` at the budget, `retake-10x` lifted) | contended: same foreign load; no per-run stats log for the refusal runs | **refused** at the budget in 3/3 runs; completes under the 900 s diagnostic deadline with it lifted | 30.03 / 30.10 / 30.05 s at the budget; 70.36 / 90.76 / 105.79 s lifted |
+| 10× | 6,773,490 | shipped change set, `773cfa77` (`retake-10x-503` at the budget, `retake-10x` lifted) | contended: same foreign load (per-run stats captured) | **refused** at the budget in 3/3 runs; completes under the 900 s diagnostic deadline with it lifted | 30.03 / 30.10 / 30.05 s at the budget; 70.36 / 90.76 / 105.79 s lifted |
 
 **The 10× full-dashboard requirement remains in force and is not met.** Ten times the
 representative volume is the accepted target for the full managed read; nothing in
@@ -547,9 +547,10 @@ rows measure headroom against that same budget and neither raise nor lower the t
 On the shipped change set, 1× finishes in 2.96–5.98 s, and 3× finishes in 22.26, 29.36
 and 61.88 s: its median leaves 0.64 s of headroom and its slowest run would refuse at
 the budget, having been measured under a 600-second diagnostic deadline. Every row
-names the set it was measured on and states whether the host was contended; where no
-per-run `docker stats` log exists, it says that instead of calling the run clean. The
-ruling and its evidence are recorded in the decision register row
+names the set it was measured on, and per-run host telemetry exists for the 1× and 10×
+retakes and the `r2-*` refusal sets, while the post-change 3× set is the one inferred
+from the shared host rather than recorded per run. The ruling and its evidence are
+recorded in the decision register row
 [`TRR-R9`](../00-overview/decision-register.md#capacity-and-admission).
 
 **Series growth is refused, not completed.** At 1×, 3× and 10× source volume a chart
