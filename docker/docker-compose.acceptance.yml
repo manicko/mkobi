@@ -54,24 +54,23 @@ services:
       # runs the production target.
       target: prod
     environment:
-      # The declared POSITIVE reserve for this run, strictly below the declared
-      # bound (research A4). The base 4 GiB default is never paired with the
-      # bounded volume -- with 4 GiB every admission would be a refusal on an
-      # empty filesystem -- and the reserve is never raised and never zeroed to
-      # manufacture scarcity: scarcity is the filesystem's.
-      UPLOAD__DATA_VOLUME_RESERVE_BYTES: ${MKOBI_ACCEPTANCE_STAGING_RESERVE_BYTES:?the acceptance staging reserve must be declared}
+      # The staging free-space floor the selected configuration declares. The
+      # bounded configuration supplies `bound/4` (positive and below the bound).
+      # The live configuration supplies the base 4 GiB default, which is paired
+      # with the unbounded host-backed `acceptance_live_staging` volume.
+      UPLOAD__DATA_VOLUME_RESERVE_BYTES: ${MKOBI_ACCEPTANCE_STAGING_RESERVE_BYTES:-4294967296}
     volumes:
       # Acceptance-scoped Redis credential. Same container path as the base
       # entry, so Compose's by-target volume merge replaces it and the app never
       # reads the development `docker/secrets/redis_password`.
       - ./secrets/acceptance_redis_password:/run/secrets/redis_password:ro
-      # The bounded filesystem at the bucket `UPLOAD__TEMP_DIR`, a NESTED mount
-      # under `app_data:/app/data` (research A1). It is mounted at the bucket and
-      # never at `/app/data`: `staging_capacity.available_bytes()` measures
-      # `UploadSettings.temp_dir`, and a bound at the data volume root would
-      # neither constrain the staging reserve nor keep `batches/`, `users/` and
-      # the log family out of the small filesystem.
-      - acceptance_staging:/app/data/tmp_uploads
+      # The staging bucket `UPLOAD__TEMP_DIR`. The source selects the
+      # configuration: `acceptance_staging` (the task 370 bounded tmpfs) for the
+      # refusal scenarios, or `acceptance_live_staging` (the unbounded host-backed
+      # volume) for the live success scenarios. It is mounted at the bucket, never at
+      # `/app/data`: `staging_capacity.available_bytes()` measures
+      # `UploadSettings.temp_dir`.
+      - ${MKOBI_ACCEPTANCE_STAGING_SOURCE:-acceptance_staging}:/app/data/tmp_uploads
 
   migrate:
     image: mkobi/migrate:${ACCEPTANCE_IMAGE_TAG:?ACCEPTANCE_IMAGE_TAG is required}
@@ -80,14 +79,14 @@ services:
     image: mkobi/rq-worker:${ACCEPTANCE_IMAGE_TAG:?ACCEPTANCE_IMAGE_TAG is required}
     environment:
       # The worker is a staging decider too, so it reads the same declared
-      # reserve as the app. Two processes on one bounded filesystem must not
+      # reserve as the app. Two processes on one staging filesystem must not
       # disagree about the free-space floor.
-      UPLOAD__DATA_VOLUME_RESERVE_BYTES: ${MKOBI_ACCEPTANCE_STAGING_RESERVE_BYTES:?the acceptance staging reserve must be declared}
+      UPLOAD__DATA_VOLUME_RESERVE_BYTES: ${MKOBI_ACCEPTANCE_STAGING_RESERVE_BYTES:-4294967296}
     volumes:
       - ./secrets/acceptance_redis_password:/run/secrets/redis_password:ro
-      # The same bounded filesystem as `app`, at the same bucket: one shared
-      # mount, two consumers (research A1).
-      - acceptance_staging:/app/data/tmp_uploads
+      # The same staging filesystem as `app`, at the same bucket: one shared
+      # mount, two consumers. The source selects bounded vs live (see `app`).
+      - ${MKOBI_ACCEPTANCE_STAGING_SOURCE:-acceptance_staging}:/app/data/tmp_uploads
 
   queue-metrics:
     # Reuses the acceptance-tagged app image (the base file reuses `mkobi/app`).
@@ -173,21 +172,32 @@ services:
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:?ADMIN_PASSWORD is required}
       LOGGING__LEVEL: WARNING
       RECREATE_TEST_DB: "true"
-      # The bounded staging volume this lane provisioned, so the module measures
-      # the same filesystem the services use instead of trusting a constant.
+      # The staging bucket this lane selected. In `constrained` it is the
+      # bounded tmpfs the lane provisioned; in `live` it is the normal
+      # host-backed acceptance_live_staging volume. The module asserts the total
+      # against the bound only in the constrained configuration.
+      # bound only in the constrained configuration.
       MKOBI_ACCEPTANCE_STAGING_PATH: /app/data/tmp_uploads
       MKOBI_ACCEPTANCE_STAGING_BOUND_BYTES: ${MKOBI_ACCEPTANCE_STAGING_BOUND_BYTES:?the acceptance staging bound must be declared}
       MKOBI_ACCEPTANCE_STAGING_RESERVE_BYTES: ${MKOBI_ACCEPTANCE_STAGING_RESERVE_BYTES:?the acceptance staging reserve must be declared}
       MKOBI_ACCEPTANCE_STAGING_MECHANISM: ${MKOBI_ACCEPTANCE_STAGING_MECHANISM:?the acceptance staging mechanism must be recorded}
+      # Which staging configuration selected the scenarios in this run.
+      MKOBI_ACCEPTANCE_STAGE_MODE: ${MKOBI_ACCEPTANCE_STAGE_MODE:-constrained}
       # The lane's in-app verification and refusal record (external volume plus
       # nested mount facts, and the ENOSPC the app container's direct write hit).
       MKOBI_ACCEPTANCE_ENOSPC_PROBE_FILE: /run/acceptance/staging-probe.json
       MKOBI_ACCEPTANCE_APP_BASE_URL: http://app:8000
+      # The real edge the joint-ingestion module reaches by service name over
+      # TLS, and the certificate this run minted. The module builds its client on
+      # these two keys only: it never uses the app:8000 shortcut above, which
+      # remains for the constrained-volume procedure.
+      MKOBI_ACCEPTANCE_EDGE_BASE_URL: https://nginx
+      MKOBI_ACCEPTANCE_EDGE_CERT_PATH: /run/acceptance/tls/cert.pem
     volumes:
       - ./secrets/acceptance_redis_password:/run/secrets/redis_password:ro
-      # The same bounded filesystem, so the module's own non-preflighting write
-      # and its "retained partial" inventory are measured on the real mount.
-      - acceptance_staging:/app/data/tmp_uploads
+      # The same staging filesystem as the services, so the module measures the
+      # real mount. The source selects bounded vs live (see `app`).
+      - ${MKOBI_ACCEPTANCE_STAGING_SOURCE:-acceptance_staging}:/app/data/tmp_uploads
       # The test-only certificate the edge serves, so the smoke scenario verifies
       # the TLS handshake against the exact material this run minted (`curl
       # --cacert`) instead of disabling verification.
@@ -236,3 +246,7 @@ volumes:
   acceptance_staging:
     external: true
     name: ${MKOBI_ACCEPTANCE_STAGING_VOLUME:?the bounded staging volume must be provisioned first}
+  # Host-backed, unbounded staging for the live success scenarios (task 372).
+  # It is created and removed with this acceptance project; it never carries the
+  # bounded tmpfs mount and is never measured against the declared bound.
+  acceptance_live_staging:

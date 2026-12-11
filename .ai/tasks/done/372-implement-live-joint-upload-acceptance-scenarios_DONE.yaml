@@ -1,0 +1,469 @@
+id: '372'
+title: Implement the live joint upload acceptance scenarios
+roadmap_milestone: PA-ING-06
+executor: DeepSeek V4.1 Flash
+verification_owner: Codex
+type: implementation
+status: pending
+validate_gate: pending
+priority: high
+
+# This task is the INSTRUMENT for task 282's verification step 2 and criterion 5, not
+# the acceptance itself: 282 still runs the joint gate and owns the verdict.
+# Its three inputs are all delivered tasks, and each supplies a different half:
+#   367 — the production acceptance lane (`test-acceptance`, the acceptance override,
+#         the nginx/TLS ingress and the `edge-tls` scenario this module copies);
+#   368 — the `multipart_spool` observable (`slots`, `in_use`, `refusals`,
+#         `peak_in_use`) on `/health/detailed`, which is what makes whole-run occupancy
+#         and the saturation barrier measurable rather than asserted;
+#   370 — the constrained-volume capability (the bounded external staging volume, the
+#         recorded bound/reserve, and the `tests/test_constrained_volume_acceptance.py`
+#         procedure whose refusal evidence this module reuses rather than repeats).
+# The edges are real, not serialization-only: without 367 there is no lane to execute
+# through, without 368 there is no occupancy to measure, and without 370 there is no
+# genuinely constrained filesystem to refuse an upload.
+depends_on: ['367', '368', '370']
+
+source_reference: .ai/tmp/audit-282.md
+source_section: >-
+  §1.2 F1b (`tests/test_staging_capacity.py` replaces `shutil.disk_usage` with a fixed
+  value, so no constrained-volume check can come from it), §4 F4 and §9 A-OBS-3 (no
+  whole-run spool occupancy measurement exists before task 368), §8/§9 (the container
+  and constrained-volume acceptance the roadmap advertises had no executable lane
+  before task 367), and task 282 verification step 2 / pass criterion 5, which name
+  live joint scenarios that no module executes
+source_findings: [F1b, F4, A-OBS-3, G372-01]
+
+description: >-
+  Task 282's verification step 2 ("upload valid payloads below and above the multipart
+  rollover threshold on both the legacy and managed routes and confirm successful
+  processing") and its pass criterion 5 ("the independent spool stays within the
+  declared spool_parser_slots for the whole run, measured rather than asserted") have
+  no executor (G372-01: no live joint-scenario module exists). Every API test in the
+  suite is in-process ASGI — `tests/conftest.py` drives the app through
+  `ASGITransport(app=app)` — so it never crosses nginx, TLS, the production ingress or
+  the real worker, and task 367's completion note recorded exactly that: the 282 modules
+  cannot evidence the production path (`tests/test_container_legacy_upload_residence.py`
+  patches `get_config` in process; `tests/test_staging_capacity.py` replaces
+  `shutil.disk_usage` with a fixed value). Task 367 built the lane, 368 published the
+  occupancy record and 370 made the staging volume genuinely bounded; this task writes
+  the one reusable live module that turns those three into joint-scenario evidence. It
+  adds no production code, no endpoint, no counter, no configuration key and no test
+  framework: it exercises the shipped routes through the shipped ingress and asserts
+  against the shipped records and tables.
+
+  Scope discipline: 282 owns the joint acceptance and its verdict. This task supplies
+  the executable instrument and proves the instrument works on this host; it does not
+  claim PA-ING-06 acceptance, and it does not edit task 282 or the maintainer's reserve
+  decision.
+
+goals:
+  - One reusable live acceptance module exercises the legacy and managed upload routes through the real nginx/TLS ingress of the task 367 lane
+  - Successful uploads on both routes, below and above the multipart rollover threshold, complete the real worker processing lifecycle and leave the expected persisted results
+  - Parser-slot saturation is produced by real concurrent HTTP requests and the whole-run peak is established from the task 368 record without assuming an empty or restart-free history
+  - Excess admission returns the retryable 503 UPLOAD_STORAGE_UNAVAILABLE problem with Retry-After, and occupied slots and temporary resources are released afterwards
+  - Known-size and increasingly-streamed rejection on the task 370 bounded volume are asserted as two distinct paths, each leaving no row, batch member or retained partial, with recovery once capacity returns
+  - The module runs through the existing `test-acceptance` entry point (module path and one registered scenario name) and reuses, without duplicating, the task 271 lifecycle modules, the task 370 procedure and the task 367 lane
+
+files:
+  - path: tests/test_live_joint_upload_acceptance.py
+    note: >-
+      Introduced by this task: the single live joint-scenario module. It is the only
+      new test file, it registers no pytest marker (`--strict-markers`), and it skips
+      outside the acceptance lane with the same environment guard task 370's module
+      uses, so the fast and container gates stay unchanged.
+    targets:
+      - type: module
+        name: "tests.test_live_joint_upload_acceptance"
+
+  - path: Makefile.ps1
+    note: >-
+      Scenario registration only. Shared file with tasks 367 and 370, which this task
+      depends on, so the edits are serialized. No new target, no new preflight, no
+      change to `Invoke-TestAcceptance`'s contract, and no change to any existing
+      target's behaviour: the module path invocation
+      (`test-acceptance tests/test_live_joint_upload_acceptance.py`) must work exactly
+      as it already does for task 370's module, and this task adds the scenario NAME
+      that selects the same module so a scenario is addressable the way `edge-tls` is.
+    targets:
+      - type: variable
+        name: "$SupportedAcceptanceScenarios"
+        note: "Gains 'joint-ingestion' beside the existing 'edge-tls'."
+      - type: function
+        name: "Invoke-AcceptanceScenario"
+        note: >-
+          Gains the branch that dispatches 'joint-ingestion' to the module through the
+          existing `Invoke-AcceptanceRun`; the `edge-tls` branch, the operator path and
+          every exit code stay as they are.
+
+  - path: docker/docker-compose.acceptance.yml
+    note: >-
+      Shared file with tasks 367 and 370, which this task depends on, so the edits are
+      serialized. Additive only: the runner gains the edge base URL and the path of the
+      run's own certificate so the module reaches the ingress by service name over TLS
+      and verifies the material this run minted. No base service, no limit, no mount,
+      no credential and no `FORWARDED_ALLOW_IPS` value changes.
+    targets:
+      - type: configuration
+        name: "services.acceptance-runner.environment"
+
+  - path: docs/11-guides/docker.md
+    note: >-
+      Shared file with tasks 367 and 370, which this task depends on, so the edits are
+      serialized. Adds one subsection beside the existing "Production acceptance lane"
+      and "Constrained-volume acceptance (staging)" subsections; it does not rewrite
+      them and it does not restate the lane.
+    targets:
+      - type: section
+        name: "Testing"
+
+changes:
+  - >-
+    Write the reusable live module `tests/test_live_joint_upload_acceptance.py` and give
+    it the task 370 shape: read the run's recorded facts from the lane's environment,
+    skip with a single module-level reason when the acceptance facts are absent, and
+    reach the application only over HTTP. Its ingress is the real edge — build the
+    client on the edge base URL (in-network `https://nginx`, the same path `edge-tls`
+    uses) and verify the handshake against the certificate this run minted
+    (`/run/acceptance/tls/cert.pem`, already mounted into the runner). Certificate
+    verification is never disabled, no in-process ASGI transport, no
+    `APP_BASE_URL`-to-`app:8000` shortcut for the assertions under test, and no mocked
+    capacity probe; where the module needs the app's byte arithmetic it reads the
+    published `capacity` sub-record instead of importing the utility.
+  - >-
+    Cover both routes through that ingress. Legacy: `POST /api/v1/upload/{dashboard_id}`
+    (`upload.py::upload_file_endpoint`, `MultipartSpoolSlotRoute`). Managed:
+    `POST /api/v1/dashboards/{dashboard_id}/ingestion-batches` then
+    `PUT /api/v1/dashboards/{dashboard_id}/ingestion-batches/{batch_id}/members/{member_id}`
+    (`ingestion_batches.py::create_batch` / `upload_member`), plus `finalize` where the
+    existing managed contract requires it before processing. Authenticate as the
+    acceptance administrator the lane provisions and create throwaway dashboards
+    through the API, as task 370's module already does.
+  - >-
+    Cover the multipart rollover both ways on both routes: one payload smaller than the
+    threshold the parser applies and one larger, so one part stays in the parser's
+    in-memory buffer and the other is spooled into the app's bounded spool tmpfs. Take
+    the threshold from the parser the application ships (its in-memory multipart
+    threshold, 1 MiB in the pinned dependency — the same threshold the base compose
+    comment describes) and record both payload sizes in the run transcript; do not pick
+    a number that neither the parser nor the composition justifies. Both cases must be
+    accepted and processed, not merely accepted.
+  - >-
+    Verify the real worker lifecycle for both routes and both payload sizes: poll the
+    route's own status surface (`/api/v1/upload/status/{task_id}` for the legacy route;
+    the managed batch's status surface for a batch load) until the upload reaches a
+    terminal state, then assert the persisted results the shipped contracts already
+    publish — exactly one `processing_logs` row for that dashboard in the completed
+    state, the expected dashboard data for the uploaded CSV (the same columns the
+    module uploads), and zero `ingestion_batch_members` for the legacy route. Reuse task
+    271's lifecycle contract (`tests/test_legacy_delivery_acceptance.py` and its claim
+    and settlement siblings) as the reference for what a settled row means; do not
+    re-implement its refusal/ambiguity matrix here.
+  - >-
+    Saturate the parser slots with real concurrent HTTP requests and drive the burst
+    from the task 368 observable, not from sleeps. `slots` is read from the published
+    record, so no constant is asserted; the excess request is `slots + 1` or more. A
+    single fixed burst is not sufficient evidence at this granularity, so the module
+    runs a bounded burst loop: concurrent workers issue uploads back to back and the
+    loop stops as soon as the published `peak_in_use` reaches `slots` and at least one
+    excess admission has been refused, recording the attempt count and the observed
+    maximum. If the bound is exhausted without reaching the limit, the test fails with
+    the observed maxima and the attempt count as its message — it never downgrades to a
+    probabilistic pass, and it never substitutes an in-process client or a lowered slot
+    count to force the outcome.
+  - >-
+    Bind the whole-run occupancy evidence to one process incarnation, because
+    `peak_in_use` and `refusals` are process-lifetime and reset on restart (task 368)
+    and a leftover high-water mark from before the run is not this run's peak. The
+    mechanism is stated, not assumed: (i) the first read is a BASELINE and is treated as
+    an offset — `(slots, in_use, refusals, peak_in_use)` are recorded, never assumed
+    zero, and if `in_use` is non-zero the module waits a bounded interval for it to
+    drain and records that it did; (ii) the run's own peak is `S.peak_in_use` and the
+    run's own refusal total is `S.refusals - B.refusals`; (iii) continuity is asserted
+    across every read in the run — `refusals` and `peak_in_use` are non-decreasing, and
+    any decrease is reported as an application restart that invalidated the counters;
+    (iv) the deltas are checked for equality against the module's own ledger — the
+    refusals it counted itself and the maximum number of admissions it held at once — so
+    a reset that happens between two reads cannot pass as a plausible peak. The
+    successful uploads of the lifecycle phase run before the baseline read, so the
+    anchored counters are non-zero and a restart is detectable.
+  - >-
+    Verify release on every path: after each successful upload, after each refusal and
+    after the relevant failure paths, `in_use` returns to the baseline `in_use` on a
+    bounded poll, the module's own count of held admissions is zero, and no temporary
+    artefact remains — no `.partial` and no in-flight staging file under the shared
+    users/batches tree beyond what a completed upload legitimately owns. Include a
+    client-disconnect failure path (a request cancelled mid-body) and assert the slot is
+    returned rather than leaked.
+  - >-
+    Cover constrained storage with two distinct, separately asserted paths, because
+    they are two decisions, not one: the KNOWN-SIZE refusal is decided up front from the
+    size the handler already knows, before any partial exists (`_preflight_required_bytes`
+    -> `_preflight_staging_capacity`; the managed route's `_preflight_member_capacity`
+    equivalent), and the STREAMED refusal is decided while the body is written into the
+    bounded volume in blocks, when the per-block re-admission inside the cross-process
+    volume lock refuses a later block (`_write_admitted_block` /
+    `_write_admitted_member_block`). The parser always reports the length it consumed,
+    so an "unknown-length part" is not producible over the live path: do not fake it
+    with a substituted `UploadFile`, a monkeypatched parser or a mocked `disk_usage`.
+    Produce the streamed refusal on the task 370 bounded volume by giving the volume
+    just enough headroom for the up-front preflight to pass and then letting the
+    block-wise writes contend for it (the concurrent-writer interleaving the unlocked
+    preflight's own contract anticipates), and record which seam refused each request.
+    Both variants must return the same retryable problem, and each must be its own test
+    with its own assertions.
+  - >-
+    Assert the absence of side effects after every rejection, against the contracts the
+    existing modules already inspect rather than invented ones: no `processing_logs` row
+    for the refused dashboard, no `ingestion_batch_members` row (and no member state) for
+    a refused managed member, no `.partial` and no in-flight staging file in the shared
+    tree, and the reserve still held (`available >= reserve` on the volume the admission
+    check measures). Then verify recovery: release the module's own filler files, which
+    are the only bytes the module may free, and confirm that the same upload succeeds and
+    is processed without any restart, configuration change or manual repair.
+  - >-
+    Confirm the constrained filesystem is the one the admission check inspects, and that
+    app and worker share it: compare the module's own filesystem reading of the shared
+    mount against the app's published `capacity.observed_free_bytes` after the module has
+    written and released bytes, require them to track each other, and require the mount's
+    filesystem-reported total to equal the run's declared bound. A bound anywhere else
+    (for example at the data-volume root) must make this assertion fail rather than pass
+    silently.
+  - >-
+    Register the module so both invocation forms work through the existing entry point,
+    with no second entry point and no new target: the module path already works, and add
+    `joint-ingestion` to `$SupportedAcceptanceScenarios` with the matching
+    `Invoke-AcceptanceScenario` branch that dispatches it through `Invoke-AcceptanceRun`.
+    Add only the two additive runner environment keys the module needs (`edge` base URL
+    and the certificate path) to `docker/docker-compose.acceptance.yml`. Register no
+    pytest marker; preserve every existing target and the `edge-tls` scenario unchanged.
+  - >-
+    Document the scenario in `docs/11-guides/docker.md` beside the existing lane and
+    constrained-volume subsections: the two invocation forms, what each scenario phase
+    proves, the clean-baseline rule and why the counter guard (not an assumed empty
+    history) is the evidence, the two constrained-storage variants and the seam each one
+    exercises, and what the scenario deliberately does not do (task 282's joint gate, the
+    reserve derivation, the X-8 value). Record the run's measured facts — slots, threshold,
+    payload sizes, attempts, peak, refusal counts, bound and reserve — in the run
+    transcript, not in the document as fixed numbers.
+
+# The maintainer's approved requirements, preserved verbatim.
+extra_context: |
+  Implement reusable live upload acceptance scenarios using the production acceptance lane established by task 367, the observability provided by task 368, and the constrained-volume capability provided by task 370.
+  The scenarios must:
+  - Exercise both legacy and managed upload routes through the actual production ingress, including nginx and TLS.
+  - Cover uploads below and above the multipart spool rollover threshold.
+  - Verify that successful uploads complete the actual worker processing lifecycle and produce the expected persisted results.
+  - Exercise parser-slot saturation through real concurrent HTTP requests.
+  - Verify that peak occupancy reaches the configured slot limit without exceeding it.
+  - Verify that excess admission produces the expected retryable 503 UPLOAD_STORAGE_UNAVAILABLE response with Retry-After.
+  - Establish a clean measurement baseline and ensure that process restarts or historical high-water marks cannot invalidate whole-run occupancy evidence.
+  - Verify that occupied slots and temporary resources are released after successful processing, refusal, and relevant failure paths.
+  - Cover known-size and streamed upload rejection under constrained storage conditions.
+  - Verify the absence of unintended database rows, batch members, partial artefacts, or leaked resources after rejection, according to the existing contracts.
+  - Verify successful recovery after storage capacity becomes available again.
+  - Confirm that constrained storage affects the actual filesystem inspected by the admission capacity check and preserves shared app/worker storage semantics.
+  Do not substitute in-process ASGI tests, mocked capacity checks, or isolated component tests for live production acceptance evidence.
+  Reuse the existing lifecycle coverage from task 271 and the infrastructure from tasks 367-370. Do not duplicate existing tests or introduce another testing framework.
+
+acceptance_criteria:
+  - >-
+    Both the legacy route (`POST /api/v1/upload/{dashboard_id}`) and the managed route
+    (create batch, upload member, finalize) are exercised through the actual production
+    ingress of the task 367 lane: the request reaches the application through nginx over
+    TLS, and the handshake is verified against the certificate that run minted. No
+    request under test uses an in-process ASGI transport or a direct `app:8000` bypass,
+    and certificate verification is never disabled.
+  - >-
+    Each route carries uploads both below and above the multipart spool rollover
+    threshold the shipped parser applies, so one part stays in memory and one is spooled
+    into the bounded spool mount. Both payload sizes are recorded from the parser's own
+    threshold rather than an invented constant, and every one of the four combinations
+    is accepted.
+  - >-
+    Every accepted upload completes the real worker processing lifecycle — the worker
+    claims it, processes it and reaches a terminal completed state — and produces the
+    expected persisted results: exactly one `processing_logs` row for that dashboard in
+    the completed state, the uploaded CSV's data present on the dashboard, and no
+    `ingestion_batch_members` row for a legacy upload. The lifecycle contract reuses task
+    271's coverage rather than re-testing its refusal and ambiguity matrix.
+  - >-
+    Parser-slot saturation is produced by real concurrent HTTP requests through the
+    ingress, driven by the published `multipart_spool` record: the burst continues until
+    the record shows the configured `slots` count held at once, with the attempt count
+    and observed maximum recorded. No in-process client, lowered slot count, mocked
+    limiter or fixed sleep stands in for concurrency.
+  - >-
+    The whole-run peak reaches the configured slot limit without exceeding it:
+    `peak_in_use` equals `slots` at saturation and no read in the run reports `in_use`
+    greater than `slots`. `slots` is read from the record, so no slot count is fixed in
+    the module.
+  - >-
+    At least one excess admission (beyond `slots` concurrent) is refused with HTTP 503,
+    an `application/problem+json` body carrying `code: UPLOAD_STORAGE_UNAVAILABLE` and
+    the slot refusal reason, and a positive `Retry-After` header — the same retryable
+    problem a capacity refusal carries, distinguished from it by the published reason
+    rather than by a special status.
+  - >-
+    The occupancy evidence rests on a clean baseline with a stated mechanism, not on an
+    assumed empty history: the first read is recorded as an offset, every later read is
+    compared against it, `refusals` and `peak_in_use` are asserted non-decreasing, and
+    the deltas must equal the refusals the module itself received and the maximum
+    concurrency it itself held. A decrease — or a delta that no longer matches the
+    module's ledger — fails the run as an application restart rather than passing as a
+    plausible peak.
+  - >-
+    Occupied slots and temporary resources are released after successful processing,
+    after refusal and after the relevant failure paths, including a client disconnect:
+    `in_use` returns to the baseline value on a bounded poll, the module holds nothing,
+    and no in-flight staging file or `.partial` survives beyond what a completed upload
+    legitimately owns.
+  - >-
+    Known-size and streamed rejection under constrained storage are asserted as two
+    separate outcomes with separate assertions: the known-size refusal is decided before
+    any partial exists, and the streamed refusal is decided while the body is written
+    into the bounded volume block by block. Neither is simulated with a substituted
+    upload object, a monkeypatched parser or a mocked filesystem probe; the record states
+    which seam refused each request.
+  - >-
+    After every rejection, no unintended state remains according to the existing
+    contracts: no `processing_logs` row for the refused dashboard, no
+    `ingestion_batch_members` row or member state for a refused managed member, no
+    retained partial or in-flight staging file in the shared tree, and the volume's
+    reserve still held. No resource or lock is leaked.
+  - >-
+    Recovery is verified: once the module releases the bytes it itself consumed, the same
+    upload succeeds through the same ingress and is processed, with no restart, no
+    configuration change and no manual repair.
+  - >-
+    Constrained storage is proven to affect the filesystem the admission capacity check
+    actually inspects: the module's own reading of the shared staging mount tracks the
+    app's published `capacity.observed_free_bytes`, the mount's filesystem-reported total
+    equals the run's declared bound, and the app and worker are shown to share that one
+    filesystem, so a bound placed anywhere other than `UPLOAD__TEMP_DIR` fails this
+    criterion instead of passing.
+  - >-
+    No substitute evidence is offered anywhere in the module: no in-process ASGI
+    transport, no mocked capacity check, no isolated component test and no direct
+    service-port bypass stands in for live production acceptance evidence.
+  - >-
+    The module reuses task 271's lifecycle coverage and tasks 367-370's lane, observable
+    and bounded volume without duplicating them, and introduces no second testing
+    framework, no new entry point, no new Makefile target and no pytest marker: it runs
+    through the existing `test-acceptance` entry point by module path and by the one
+    registered scenario name, and every existing target and the `edge-tls` scenario keep
+    their behaviour.
+
+acceptance_evidence:
+  - >-
+    Criterion 1: the module's client configuration and the run transcript showing
+    `https://nginx` in-network with `--cacert` / `verify=<run certificate>` against the
+    real edge, plus the nginx access and error log lines for the scenario's requests, and
+    the absence of any ASGI transport or `app:8000` client in the module.
+  - >-
+    Criterion 2: the recorded threshold and the four payload sizes, with the successful
+    (2xx) responses for legacy-below, legacy-above, managed-below and managed-above, and
+    the spool residency evidence for the above-threshold parts.
+  - >-
+    Criterion 3: the terminal status polling transcript for all four uploads, the
+    `processing_logs` row(s) in the completed state read from the acceptance database,
+    the dashboard data assertion for the uploaded columns, and the zero-member assertion
+    for the legacy route.
+  - >-
+    Criterion 4: the burst-loop transcript with the attempt count, the number of
+    concurrent requests per attempt and the published `peak_in_use`/`in_use` values that
+    stopped the loop.
+  - >-
+    Criterion 5: the saturation reads showing `peak_in_use == slots` and the maximum
+    `in_use` observed never exceeding `slots`, with the `slots` value as published.
+  - >-
+    Criterion 6: the refused admission's status line, headers and RFC 9457 body
+    (`code`, `type`, slot reason, `Retry-After`), beside a capacity refusal's body from
+    the same run showing the different reason on the same code.
+  - >-
+    Criterion 7: the baseline read and every later read of `multipart_spool`, the
+    non-decreasing check, the delta equality against the module's own refusal count and
+    maximum concurrency, and the negative case's statement — what a restart would do to
+    each check — recorded in the transcript.
+  - >-
+    Criterion 8: the post-phase reads showing `in_use` back at the baseline value after
+    success, after refusal and after a cancelled request, and the post-phase inventory of
+    the shared staging tree showing no retained partial or in-flight file.
+  - >-
+    Criterion 9: two separate test transcripts — the known-size refusal (refused before
+    any partial exists) and the streamed refusal (refused mid-write on the bounded
+    volume) — each with its own response, seam identification and post-refusal state.
+  - >-
+    Criterion 10: the before/after inventories for each rejection — `processing_logs`
+    rows, `ingestion_batch_members` rows and member state, the shared staging tree
+    snapshot, and `available >= reserve` — read from the acceptance database and the
+    shared mount.
+  - >-
+    Criterion 11: the recovery transcript — the module's own filler released, the same
+    upload accepted and completed, with no restart or configuration change recorded
+    between the refusal and the recovery.
+  - >-
+    Criterion 12: the side-by-side comparison of the module's `statvfs` reading of the
+    shared mount against the app's `capacity.observed_free_bytes` before and after a
+    module-owned write, the filesystem-reported total against the run's declared bound,
+    and the app/worker shared-mount evidence from the same run.
+  - >-
+    Criterion 13: a module review statement plus the transcript showing every request
+    travelled through the edge and no substitute path exists in the module, and the run's
+    use of the published records and the acceptance database as its only oracles.
+  - >-
+    Criterion 14: the module file with its skip guard and no marker registration, the
+    `Makefile.ps1` diff showing only the scenario name and its dispatch branch, and the
+    green `edge-tls` scenario plus the unchanged existing targets from the same run.
+
+# Required, not an acceptance criterion: the instrument's own limits are recorded here
+# so they cannot be read as PA-ING-06 acceptance or as task 282's verdict.
+completion_note: >-
+  Record the scenario's measured facts and its limits: the slot count and rollover
+  threshold the parser applied, the four payload sizes, the burst attempts and observed
+  peak, the two refusal seams and their byte figures, and the bound/reserve of the run's
+  bounded volume. State that this module is the instrument for task 282's verification
+  step 2 and pass criterion 5 and is not the acceptance: 282 runs the joint gate and owns
+  the verdict, and PA-ING-06 acceptance still needs plan 10, plan 11's reserve derivation
+  (`X-3`) and the maintainer's operations reserve value (`X-8`). Record any behaviour the
+  lane could not evidence on this host as a named gap with its owner, never as a pass.
+
+tests_to_run:
+  # The module and the scenario name are introduced by this task; the `test-acceptance`
+  # entry point is introduced by task 367 and the bounded volume by task 370.
+  - ".\\Makefile.ps1 test-acceptance tests/test_live_joint_upload_acceptance.py   # module introduced by this task; entry point introduced by tasks 367/370"
+  - ".\\Makefile.ps1 test-acceptance --scenario joint-ingestion   # scenario name registered by this task"
+  # The regression that the scenario's skip guard and the existing gates are unchanged.
+  - ".\\Makefile.ps1 test"
+  - "uv run ruff check tests/test_live_joint_upload_acceptance.py"
+
+out_of_scope:
+  - >-
+    Task 282's joint gate itself. This task supplies the instrument that makes 282's
+    verification step 2 and pass criterion 5 executable; running the gate, recording the
+    fixture identity/revisions/receipts and issuing the verdict stay with 282.
+  - >-
+    The production acceptance lane (task 367): the `test-acceptance` entry point, the
+    acceptance project identity, the derived edge, the TLS material and the cleanup
+    guards. This task consumes them and adds one scenario name.
+  - >-
+    The occupancy observable (task 368): the `multipart_spool` record, its counters and
+    their semantics. This task reads them and never changes their contract.
+  - >-
+    The bounded-volume capability (task 370): the external staging volume, its
+    provisioning and cleanup order, the bound/reserve derivation and the
+    `tests/test_constrained_volume_acceptance.py` refusal procedure. This task reuses its
+    evidence and does not repeat or re-derive it.
+  - >-
+    The production reserve derivation from plan 11 (`X-3`), the maintainer's `X-8`
+    operations reserve value, and any acceptance verdict for PA-ING-06. All three are
+    external inputs to the milestone, not to this instrument.
+  - >-
+    Any production or test-infrastructure change beyond the module: no new endpoint,
+    counter, table, configuration key or migration; no edit to `docker/docker-compose.yml`,
+    `docker/docker-compose.acceptance.yml`'s base services, the nginx template, the
+    Dockerfile or the pytest configuration; no pytest marker; no second testing framework
+    or entry point.
+  - >-
+    The documentation and record drifts owned by task 371 (F5a, F5b, F2, F6, F7a) and the
+    lifecycle refusal/ambiguity matrix owned by task 271.

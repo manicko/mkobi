@@ -484,6 +484,70 @@ runs through the lane above; there is no second entry point:
   and `rq-worker` accept the mount under `read_only: true` and their non-root
   user is this procedure's own acceptance, not an inherited premise.
 
+#### Joint upload acceptance (live and constrained)
+
+`tests/test_live_joint_upload_acceptance.py` is the reusable live instrument for
+task 282's verification step 2 and pass criterion 5. It reaches the API only
+through the real nginx/TLS ingress (in-network `https://nginx`, verified against
+the run's own certificate). It runs through the lane; there is no second entry
+point. The scenarios are split across **two staging configurations**, selected by
+scenario name (and the module's explicit node ids), never by a hidden flag:
+
+```powershell
+# live: default app_data staging, base 4 GiB reserve
+.\Makefile.ps1 test-acceptance --scenario joint-ingestion
+
+# constrained: the task 370 bounded tmpfs
+.\Makefile.ps1 test-acceptance --scenario joint-ingestion-constrained
+
+# a module-path run of the joint module defaults to live
+.\Makefile.ps1 test-acceptance tests/test_live_joint_upload_acceptance.py `
+    -o log_cli=true --log-cli-level=INFO
+```
+
+- **Why two configurations.** `managed_batch.max_intermediate_bytes` (128 MiB)
+  plus the reserve cannot fit a small bound: the managed worker reserves that
+  cap above the free-space reserve, so a *successful* managed batch cannot run
+  on the bounded volume. No criterion asks it to - a refused upload never reaches
+  the worker. Raising the bound until the worker fits (~512 MiB of VM RAM on a
+  3.83 GiB VM) was rejected: it would distort the measured constrained volume
+  rather than change the production budget.
+- **live (`joint-ingestion`).** Both routes carry a payload below and above the
+  multipart rollover threshold the shipped parser applies (read from
+  `MultiPartParser.spool_max_size`, never hardcoded); every one of the four
+  combinations is followed through the real worker to a terminal completed state
+  (one completed `processing_logs` row and the uploaded CSV's dashboard data for
+  a legacy upload with zero `ingestion_batch_members`; one completed managed
+  batch/member for a managed upload). It also proves parser-slot saturation and
+  the clean-baseline occupancy guard: the first read is an offset, every later
+  read is non-decreasing, and the refusal/peak deltas equal the module's own
+  ledger. The burst stops when the published record shows `peak_in_use == slots`
+  and an excess admission was refused with the same retryable
+  `503 UPLOAD_STORAGE_UNAVAILABLE` + `Retry-After` problem, distinguished by the
+  slot reason. Slots and temporary resources must return to the baseline after
+  success, refusal and a cancelled request.
+- **constrained (`joint-ingestion-constrained`).** Only the refusal scenarios
+  run. The known-size refusal is decided before a partial exists
+  (`_preflight_staging_capacity` legacy, `_preflight_member_capacity` managed);
+  the legacy known-size case is already the procedure above, so this adds the
+  managed known-size refusal for the managed member/partial absence. The
+  streamed refusal is decided while the body is written block by block
+  (`_write_admitted_block`): the volume is given just enough headroom for the
+  up-front preflight to pass, then two real concurrent uploads contend for it. A
+  genuinely length-less part is not producible through the buffering edge, so the
+  recorded discriminator is the seam (the refused block size), and the module
+  says so rather than faking a transport. After each rejection no row, member,
+  partial or leaked reserve remains; freeing only the module's own `.acceptance/`
+  filler restores capacity with no restart, and the module's `statvfs` reading
+  tracks the app's published `capacity.observed_free_bytes` with the mount total
+  equal to the declared bound and app/worker sharing it.
+- **What it does not do.** It is the instrument, not the acceptance: task 282
+  runs the joint gate and owns the verdict. It does not derive the production
+  reserve (`X-3`), does not choose the maintainer's operations reserve value
+  (`X-8`), and does not restate the lane, the observable or the bounded volume.
+  The run's measured facts - slots, threshold, payload sizes, attempts, peak,
+  refusal counts, bound and reserve - live in the run transcript, not here.
+
 > **Test Port Security Note:** host ports are intentionally exposed so the
 > suite can be run natively from a host terminal during development.
 > - **Risk is LOW** — the test database holds no production data and uses
