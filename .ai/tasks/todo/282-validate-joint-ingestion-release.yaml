@@ -7,23 +7,24 @@ type: verification
 status: blocked
 validate_gate: pending
 priority: high
-depends_on: ['271', '278', '279', '280', '281', '318', '367', '368', '370']
+depends_on: ['271', '278', '279', '280', '281', '318', '367', '368', '370', '372']
 blocked_by: >-
-  Two external inputs remain, both owned outside this worktree and neither a task in
-  this queue: the plan 11 reserve derivation (how the 4 GiB default becomes the
-  production min_free/reserve value from the workload budget) and the maintainer's X-8
-  operations reserve value. The measurement evidence behind the derivation was deleted
-  at 28ad617c and the reserve value was never derived in-tree; both are owned by plan
-  11's producer / the maintainer, not by a gate run (audit F3). The lane and the
-  observables this task itself needs are no longer external: the production acceptance
-  lane is task 367, the spool-occupancy measurement is task 368, and the
-  constrained-volume procedure is task 370, each now a prerequisite in depends_on. The
-  concurrent over-capacity overlap measurement can be produced in-gate once the lane
-  (367) and the spool occupancy record (368) land; whether the gate must record it is a
-  maintainer decision because pass_criteria are protected, so it is not named as a
-  required step here. The reserve derivation and the X-8 value remain the two external
-  inputs. This entry names no plan file that was deleted at acceptance (G282-05); plan
-  10 OPS-017 has shipped and is not a blocker.
+  Nothing external blocks this task's own behavioural gate. The two remaining outstanding
+  inputs — plan 11's reserve derivation (how the 4 GiB default becomes the production
+  min_free/reserve value from the workload budget) and the maintainer's X-8 operations
+  reserve value — are NOT blockers of this task: they are mandatory inputs to PA-ING-06
+  milestone acceptance, whose registry criterion reads "Container and constrained-volume
+  acceptance passes with plan 10 and plan 11". They are tracked as plan 86 external
+  dependencies X-3 (plan 11 PERF-208/PERF-209 capacity measurements) and X-8 (the
+  operations reserve decision), and they are owned by plan 11's producer / the maintainer,
+  not by a gate run (audit F3). They are neither waived, discharged nor no longer
+  required, and this task must not be read as closing them. This task passes on its own
+  demonstrated behavioural criteria only, and passing it accepts neither PA-ING-06 nor the
+  production reserve value. The live inputs this task itself needs are all prerequisites
+  in depends_on: the production acceptance lane (367), the spool-occupancy measurement
+  (368), the constrained-volume procedure (370) and the live joint-scenario instrument
+  (372). This entry names no plan file that was deleted at acceptance (G282-05); plan 10
+  OPS-017 has shipped and is not a blocker.
 source_reference: .ai/plans/postaudit/ingestion-artifacts/06-file-artifacts-remediation-plan.md
 source_section: Step 4 — coordinated rollout and acceptance criteria (block B18, .ai/plans/86-ingestion-artifacts-execution-plan.md)
 source_findings: [ART-201, ART-204, VAL-06-017, D2-03, G282-01, G282-05]
@@ -86,6 +87,14 @@ tests_to_run:
     production path; run tests/test_container_legacy_upload_residence.py and the
     constrained-volume checks from tests/test_staging_capacity.py via that lane.
     Do not add or use an unregistered pytest marker.
+  # 2026-12-11 amendment: the live modules are the ACCEPTANCE INSTRUMENTS; the two
+  # component modules named above are RETAINED as complementary regression coverage.
+  # Task 370 delivered the live constrained-volume module and task 372 the live joint
+  # scenario module.
+  - ".\\Makefile.ps1 test-acceptance tests/test_constrained_volume_acceptance.py   # live constrained-volume instrument (task 370)"
+  - ".\\Makefile.ps1 test-acceptance tests/test_live_joint_upload_acceptance.py   # live joint-scenario instrument (task 372)"
+  # Retained, not replaced: these component modules still run and still must pass.
+  - ".\\Makefile.ps1 test-select tests/test_container_legacy_upload_residence.py tests/test_staging_capacity.py"
 ownership: >-
   Joint gate only; it is not a local completion criterion for any earlier block.
   External prerequisites unblock this task; do not weaken it to run locally, and do
@@ -152,4 +161,66 @@ amendments:
       are untouched by this amendment, as is the 2026-12-09 amendment above. The `files`
       field is untouched in this pass; the single citation-only correction to its note
       (`0ef5b0da` is not an ancestor; the file lands at `626d5e3a`) is task 371's.
+  - date: '2026-12-11'
+    attributed: >-
+      Maintainer approval, 2026-12-11, on the disposition of the outstanding external
+      inputs X-3 and X-8 after tasks 367, 368, 370 and 372 made the live instruments
+      available. The clauses touched are `depends_on`, `blocked_by` and `tests_to_run`;
+      no pass criterion, goal, verification step, ownership statement, failure action or
+      file entry is weakened or removed.
+    remain_mandatory_inputs: >-
+      X-3 and X-8 are kept as explicit, mandatory and traceable inputs to PA-ING-06
+      MILESTONE acceptance, not to this task. X-3 is plan 11's capacity measurements
+      (PERF-208/PERF-209) that supply the reserve derivation; X-8 is the maintainer's
+      operations reserve value. The registry criterion states the coupling —
+      `.ai/roadmap.yaml` PA-ING-06 `accepts_when` reads "Container and constrained-volume
+      acceptance passes with plan 10 and plan 11" — and plan 86 records both as external
+      dependencies X-3 and X-8 (`## External dependencies and release gates`, rows
+      `X-3` and `X-8`). Owner: plan 11's producer for the derivation, the maintainer for
+      the X-8 value. They are not waived, not discharged and not silently closed.
+    dependency_correction: >-
+      depends_on gains '372' after the existing entries, in order. Without the edge this
+      gate would name live joint-scenario modules in tests_to_run that no task delivers,
+      which is the same class of defect G282-01 recorded for the residence module. The
+      new instrument (372) depends on the lane (367), the observable (368) and the
+      bounded volume (370), so its cancellation propagates here instead of leaving an
+      orphan.
+    blocked_by_rewrite: >-
+      blocked_by is rewritten because its premise is now wrong. PREVIOUS ENTRY, QUOTED:
+      "Two external inputs remain, both owned outside this worktree and neither a task in
+      this queue ... The reserve derivation and the X-8 value remain the two external
+      inputs." That presented X-3 and X-8 as blockers of THIS task, which would make a
+      behavioural gate unpassable for a reason outside its own criteria. The rewritten
+      entry states what the maintainer approved: X-3 and X-8 remain mandatory inputs to
+      PA-ING-06 milestone acceptance (registry `accepts_when`, plan 86 rows X-3/X-8),
+      while this task may pass once all its behavioural acceptance criteria are
+      demonstrated. Passing this task implies neither PA-ING-06 acceptance nor approval
+      of the production reserve value. Traceability is preserved in three places: this
+      entry and this amendment, the registry `accepts_when` criterion, and the plan 86
+      rows X-3/X-8 with the amendment blockquote recorded beside them.
+    tests_to_run_note: >-
+      tests_to_run gains the two live modules as the acceptance instruments —
+      `tests/test_constrained_volume_acceptance.py` (task 370) and
+      `tests/test_live_joint_upload_acceptance.py` (task 372) — and RETAINS
+      `tests/test_container_legacy_upload_residence.py` and
+      `tests/test_staging_capacity.py` as complementary regression coverage. The
+      original lane wording is retained verbatim above the new entries; nothing is
+      deleted. The reason the retention matters is recorded here: the live modules are
+      what carry the acceptance, and the component modules are regression.
+    instrument_vs_regression: >-
+      `tests/test_staging_capacity.py` alone cannot evidence a constrained volume
+      (finding F1b): its refusal cases replace `shutil.disk_usage` with a fixed value and
+      prove byte arithmetic, not a constrained filesystem. The residence module is
+      in-process: it patches `get_config` and never crosses nginx or TLS, so it cannot
+      evidence the production path (task 367's completion note). The live modules are
+      therefore the acceptance instruments, and the two component modules are kept as
+      regression coverage of the same contracts at their own level.
+    unchanged: >-
+      status stays 'blocked' and was not written by this amendment. goals, pass_criteria,
+      verification_steps, ownership, failure_action, files (and its note),
+      verification_owner, executor, type, roadmap_milestone, priority, validate_gate,
+      source_reference, source_section and source_findings are untouched, as are the
+      amendments of 2026-12-09 and the earlier 2026-12-11 amendment. `.ai/roadmap.yaml`
+      and every plan file except the attributed plan 86 amendment blockquote are
+      untouched; the plan 86 X-1…X-8 rows are not rewritten.
 
