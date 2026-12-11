@@ -19,6 +19,14 @@ priority: high
 depends_on:
   - "342"
   - "343"
+  # PERF-01 handover (2026-12-11): the read-path changes this task's `changes` describe — one
+  # execution per reduction, and census/missing-dimension derivation — are delivered by tasks 374,
+  # 375 and 376 under milestone PERF-01. This task keeps ownership of the residual capacity
+  # measurement and the 10x verdict, and must not open a second implementation on the same two
+  # modules. See `perf_01_handover` at the end of this file.
+  - "374"
+  - "375"
+  - "376"
 
 source_reference: .ai/research/342-complete-chart-results-and-capacity.md
 source_section: "§4.3 capacity (under correction per `.ai/tmp/validation-342.md` V-3/V-4/V-9/V-10); §5.2 volume exception; audit F-11"
@@ -397,7 +405,7 @@ refusal_payload_correction:
     here may cause a completeness claim to be attached to a refused chart.
 
 # ─────────────────────────────────────────────────────────────────────────────
-# DAI-01 COORDINATION — additive, maintainer/validator pass of 2026-12-11.
+# DAI-01 COORDINATION - additive, maintainer/validator pass of 2026-12-11.
 #
 # Names the milestone `DAI-01` work that touches the same modules, so neither batch dispatches blind.
 # It changes no status, scope, acceptance criterion, dependency or test command in this file.
@@ -421,3 +429,48 @@ coordination:
   evidence_overlap: >-
     `tests/dashboard_packages/test_dashboard_query_coverage.py` is touched by DAI-01 task `378` as well;
     a change to its assertions here and there is one edit, not two.
+
+
+# PERF-01 HANDOVER - attributed amendment, 2026-12-11.
+#
+# Everything above this block is the task as authored, including its criteria, `changes`, evidence,
+# `out_of_scope` and the two earlier correction blocks, and all of it is preserved verbatim. This block
+# adds three dependency edges and records one ownership split. It removes no criterion, rewords none,
+# selects no optimisation and changes no acceptance environment.
+# ─────────────────────────────────────────────────────────────────────────────
+perf_01_handover:
+
+  attribution: >-
+    Milestone `PERF-01` (*Dashboard performance and single-pass architecture*, track `perf`) now owns the
+    read-path derivation work this task lists as candidates: "eliminating the second execution of a
+    reduced relation" and "merging or pruning census statements". Those changes are delivered by tasks
+    `374` (count each managed reduction exactly once), `375` (annual and weekly census derivation) and
+    `376` (segment census and missing-dimension derivation), all registered under `PERF-01` in
+    `.ai/roadmap.yaml` and published in
+    `.ai/plans/96-dashboard-performance-and-single-pass-architecture.md`.
+
+  dependency: >-
+    `depends_on` gains `374`, `375` and `376`; the existing `342` and `343` edges are unchanged. The read
+    statements this task profiles are the ones those three tasks rewrite, and this task's acceptance
+    requires a per-change before/after at the same scope and scale — so it cannot be measured, let alone
+    accepted, on a tree where the derivations are absent. Running it in parallel would put two writers on
+    `dashboard_query_service.py` and `dashboard_query_repo.py`, which this task's own header forbids.
+
+  ownership_split:
+    delivered_elsewhere: >-
+      The implementation of the single-execution count and of the derived census and missing-dimension
+      counters, together with their exactness proofs (the G01 and G07 witnesses) and their
+      refusal-boundary arms, belongs to `374`–`376` and is verified there and in `378`. This task does not
+      re-open that implementation and does not treat those changes as its own `changes` deliverables.
+    retained_here: >-
+      This task keeps ownership of the capacity programme: the two-axis workload, the re-derived dominant
+      term from `EXPLAIN (ANALYZE, BUFFERS)`, the scale axis to the full-dashboard 10x verdict inside the
+      existing 30 s budget, the cardinality axis to the truthful `output_limit` boundary, the environment
+      manifest, the residual list, and the report at
+      `.ai/research/365-managed-read-path-capacity.md`. Every acceptance criterion above is scored on this
+      task's own measurements at the pinned acceptance environment, unchanged.
+    consequence: >-
+      A derived census that makes `374`–`376` exact may make this task's cheap refusal-path census outcome
+      reachable; reaching it is still measured here, with a before/after record per change, and is never
+      assumed delivered by the dependency. The 10x verdict is not inherited from any PERF-01 task and
+      cannot be discharged by them.

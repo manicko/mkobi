@@ -39,7 +39,8 @@ Before creating a dashboard, plan the following:
 - **Graph types:** Decide which graphs to create — bar, line, pie, or table — based on how you want to visualize each data relationship.
 - **Processing config:** Prepare the processing configuration that defines how CSV columns are parsed (separator, encoding, column types, date format, etc.). See [Processing API](../03-processing/processing-api.md) for details on settings structure.
 - **Filters:** Plan which dimensions users should be able to filter by. Filters can have static options (`source: "dims"`) or dynamic values extracted from data (`source: "data"`).
-- **Interaction:** Answer the [dashboard interaction checklist](#plan-the-dashboard-interaction-must) — draft/applied staging, declared dependencies, evidence-based Apply and the options-only read. It binds every template that renders charts, so plan it before the first upload rather than after the first complaint.
+- **Interaction:** Answer the [dashboard interaction checklist](#plan-the-dashboard-interaction-must) - draft/applied staging, declared dependencies, evidence-based Apply and the options-only read. It binds every template that renders charts, so plan it before the first upload rather than after the first complaint.
+- **Processing path:** Decide how one uploaded member is transformed once and how every chart reduces that result, and how each chart's completeness follows from it - see [Plan the processing path](#plan-the-processing-path) below.
 
 ## Create the Dashboard
 
@@ -459,6 +460,44 @@ The product standard applies to every dashboard, managed or ordinary. The shippe
 capability is narrower: only the managed write contract merges additively and reports
 the overlap levels today; an ordinary dashboard's `append` and the legacy upload still
 replace an existing key's finished value and run no overlap detection.
+
+### Plan the processing path
+
+The processing rules are stated once in
+[Backend Architecture → Single-pass transformation and derived completeness](../06-backend/architecture.md#single-pass-transformation-and-derived-completeness-perf-r1-perf-r2)
+and ruled in [the decision register](../00-overview/decision-register.md#performance-and-single-pass-processing).
+They are **mandatory acceptance criteria** for a new dashboard, template or package. A
+definition that cannot answer every item below is not ready, and being a first upload, a
+small dashboard or "not Theiss" creates no exemption.
+
+- [ ] **One transformation, named.** You can name the single canonical transformation step
+  for one uploaded member (row filters, casts, renames, computed fields) and say where its
+  result lives — a materialised frame, or the bounded runs of the chunked variant. If two
+  charts each execute that step, the template fails: a lazy plan collected once per chart is
+  still one execution per chart.
+- [ ] **Every chart reduces the same result.** Each chart's grouping, comparison, share or
+  pivot derives from that one result. Reductions may differ per chart; the input to them may
+  not, and no chart re-applies a filter, cast, rename or computed field to the source.
+- [ ] **The memory escape hatch is a decision.** You can state whether the whole-member frame
+  fits the worker's memory ceiling. If it does not, the definition names the chunked
+  bounded-memory variant with incremental reduction, and the measurement that chose it. "It
+  happened to work" is not a decision.
+- [ ] **Completeness comes from the reduction.** For every chart that reports completeness,
+  the counts behind it (`observed_facts`, `applicable_facts`, `measured_facts`,
+  `missing_dimension_facts`, the output limit) are produced by the same reduction that
+  produced the values. A second population statement is acceptable only where you can prove
+  exact equivalence, and no more than one bounded refusal-path query is added beyond that.
+- [ ] **The semantics survive the derivation.** `observed_facts == applicable_facts` still
+  means complete, a source-absent fact stays distinguishable from a fact the system could not
+  place, and an `output_limit` chart still refuses truthfully. Deriving a count may not change
+  what it claims, and a truthfully truncated result is never presented as complete.
+- [ ] **No redundant work, and no resource excuse.** Removing a scan, query, validation or
+  transformation step changes no value, and no step is kept because it is "cheap". A
+  performance problem is not closed by raising a cap, timeout, CPU or memory allowance; a
+  limit that is genuinely wrong is a separate, measured decision.
+
+The milestone that audits every shipped template against these criteria, with the measured
+baseline, is [the PERF track](../roadmap/r-05-dashboard-performance.md#perf-01).
 
 **Important:** The upload pipeline automatically fetches the dashboard's processing config and passes it to the background worker. No manual wiring is needed.
 

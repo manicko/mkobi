@@ -1,0 +1,188 @@
+id: '374'
+
+title: "Count each managed chart reduction exactly once in a single statement"
+
+roadmap_milestone: PERF-01
+
+executor: DeepSeek
+
+type: implementation
+
+status: pending
+
+priority: high
+
+# 370 first: the before/after must be measured under the recorded environment. First of the three
+# read-path tasks: 375 and 376 derive from the reduction, and 376 needs the filtered count this task
+# makes single-execution.
+depends_on:
+  - "370"
+
+source_reference: .ai/tmp/audit-theiss-loading/planning-audit.md
+
+source_section: "§1.8 (F-8), §1.9 (F-9), §3 (sequence item 5A)"
+
+source_findings: ["F-8", "F-9"]
+
+description: >-
+  `_count_and_fetch` executes the same relation twice: `select count(*) from (<query>)`, and then
+  `<query>.limit(budget)` when the count fits. For a `GROUP BY` relation the count cannot be answered
+  without computing the grouping, so the second execution repeats the scan, the JSONB extraction and
+  the grouping. Six call sites route through it — every chart reduction except the scatter family.
+
+  Required outcome: **one** statement per reduction that returns both the page and the exact total,
+  using a window count over the reduction (`count(*) over ()`) fetched with `LIMIT budget + 1`.
+  `true_row_count`, `returned_row_count`, `unavailable_reason` and the truthful `output_limit`
+  refusal keep their meaning exactly; there is no silent truncation and no partial payload.
+
+  Recorded decision: window-count is chosen. The rejected alternative — fetch `LIMIT budget + 1`
+  first and count only when over budget — costs two executions on the refusal path, which is the
+  path that already dominates at scale, and would make a refusal more expensive than today. With the
+  window form a refusal costs one execution, the window forces the whole partition regardless of the
+  limit, so the cost is exactly today's count and never worse; on success it is one execution
+  instead of two.
+
+files:
+  - path: src/mkobi/db/repositories/dashboard_query_repo.py
+    targets:
+      - type: method
+        name: "DashboardQueryRepository._count_and_fetch"
+      - type: method
+        name: "DashboardQueryRepository.market_entity_rank"
+      - type: method
+        name: "DashboardQueryRepository.annual_totals"
+      - type: method
+        name: "DashboardQueryRepository.annual_shares"
+      - type: method
+        name: "DashboardQueryRepository.comparable_ytd_totals"
+      - type: method
+        name: "DashboardQueryRepository.weekly_current"
+      - type: method
+        name: "DashboardQueryRepository.profile_segments"
+
+  - path: src/mkobi/services/dashboard_query_service.py
+    targets:
+      - type: method
+        name: "DashboardQueryService._finalize"
+
+  - path: tests/dashboard_packages/test_dashboard_query_coverage.py
+    targets:
+      - type: test_case
+        name: "test_refusal_states_the_limit_and_coverage_follows_the_pre_count_census"
+      - type: test_case
+        name: "test_refusal_states_the_same_coverage_as_the_complete_chart"
+      - type: test_case
+        name: "module: the full completeness case set"
+
+  - path: tests/test_aggregate_row_caps.py
+    targets:
+      - type: test_case
+        name: "module: bounded per-graph and total row caps"
+
+changes:
+  - action: modify_code
+    description: >-
+      Replace count-then-fetch with one statement. Build the page relation over the reduction,
+      attach the window total (`count(*) over ()`, exposed through a named parameter of the helper —
+      `376` will pass a filtered aggregate there and must not need a second statement), fetch
+      `LIMIT budget + 1`, and read the total from the returned row set. Return the same
+      `(count, rows)` contract the six call sites already use, with the same column set and order per
+      call site (including the `all_columns` variant that fetches a subquery's complete column list,
+      and the row-materialisation shape `list(rows)` versus `rows.all()`).
+    code_hint: |
+      # one execution; the window total is the exact true_row_count
+      page = query.order_by(...).limit(budget + 1)   # window column attached, then projected away
+      rows = (await db.execute(page)).all()
+      total = int(rows[0]._mapping[total_column]) if rows else 0
+      return total, [] if total > budget else rows[:budget]
+
+  - action: modify_code
+    description: >-
+      Re-express the snapshot invariant instead of dropping it. The old
+      `RuntimeError("Managed query count changed inside its snapshot")` guarded against a count and a
+      fetch that disagreed. With one statement they cannot be separated by a snapshot, so the
+      assertion becomes an internal consistency check on the single result: every returned row
+      carries the same window total, and the returned page length equals `min(total, budget + 1)`.
+      Raise the same typed error when that does not hold; it is a statement-construction defect, not
+      a data condition, and must not be silently tolerated.
+
+  - action: modify_code
+    description: >-
+      Keep `_finalize`'s refusal payload exactly as shipped: `status: output_limit`, the exact
+      `true_row_count`, `output_limit = min(max_rows_per_graph, remaining total budget)`,
+      `returned_row_count: 0`, `unavailable_reason: output_limit`, no partial rows, and the same
+      coverage presence per branch — the two families whose census runs before the limit check keep
+      their coverage object, and the five branches that carry none keep carrying none. This change
+      moves how the count is obtained, never what the refusal claims.
+
+  - action: add_test
+    description: >-
+      Assert one execution per reduction, not a faster wall clock. Capture the statements a chart
+      executes (SQLAlchemy event listener or engine echo inside the test) for each of the six call
+      sites and assert the reduction statement appears exactly once per chart, including on the
+      refusal path. Include an exact-boundary arm at the cap and at cap + 1 so the refusal boundary
+      is proven not to move by one.
+
+acceptance_criteria:
+  - >-
+    One execution per reduction at every call site, proven by captured statements on both the
+    success and the refusal path; the refusal path must not execute more statements than the success
+    path.
+  - >-
+    The refusal payload is byte-identical to the shipped one for the same scope: exact
+    `true_row_count` (including `cap` and `cap + 1`), `output_limit`, `returned_row_count: 0`,
+    `unavailable_reason`, no partial payload, and coverage present or absent exactly as before.
+  - >-
+    Success payloads are byte-identical for the same scope: same rows, same order, same columns and
+    same values, with no silent truncation at or below the limit.
+  - >-
+    The snapshot invariant survives in its re-expressed form and raises its typed error when the page
+    and the window total disagree; it is not deleted.
+  - >-
+    `max_rows_per_graph`, `max_rows_total`, `max_graphs_per_dashboard` and
+    `managed_query_timeout_seconds` are unchanged. Nothing is bought by raising a cap or a timeout.
+  - >-
+    Measured before/after at 1x under task 370's environment, per chart family, with the statement
+    count and the elapsed time; the 10x scale verdict stays task 365's and is not claimed here.
+
+acceptance_evidence:
+  - "The captured-statement test per call site on success and refusal, with the reduction statement count."
+  - "The boundary arms at `cap` and `cap + 1`: full refusal payloads and the complete-result payloads compared with the pre-change runs."
+  - "The re-expressed invariant's test (a deliberately inconsistent statement raises the typed error) and its diff."
+  - "The unchanged cap and timeout values in the diff."
+  - "The per-family 1x before/after timing and statement counts under the recorded environment."
+
+tests_to_run:
+  - ".\\Makefile.ps1 test-select tests/dashboard_packages/test_dashboard_query_coverage.py tests/test_aggregate_row_caps.py tests/dashboard_packages/test_dashboard_query_structure.py tests/dashboard_packages/test_dashboard_query_entity_scope.py"
+  - "uv run ruff check src/mkobi/db/repositories/dashboard_query_repo.py src/mkobi/services/dashboard_query_service.py"
+  - "uv run mypy src/mkobi/db/repositories/dashboard_query_repo.py src/mkobi/services/dashboard_query_service.py"
+
+out_of_scope:
+  - "Deriving the completeness census from the reduction. Tasks 375 (annual and weekly family) and 376 (segment family) own it; this task only makes the count single-execution, which is 376's prerequisite for counting rendered rows only."
+  - "The unshipped `_scatter_chart` family (F-19): `theiss` declares no `current_iso_ytd` chart, so `_scatter_chart`, `scatter_group_count`, `scatter_window_census` and `scatter_weekly` are unreachable for the shipped package — yet they are exercised by fixture charts and `365` lists `_scatter_chart` among the refusal branches. They are single-shot today and must stay correct through this change, but no cost claim may be made for them and they carry no acceptance threshold here."
+  - "The comparable-YTD census and every other second population statement. G03's `comparable_ytd_census` keeps its statement because its equivalence is unproven (a separate bounds subquery); it is not this task's to derive."
+  - "Any composite or expression index, `work_mem` change, or cap/timeout increase. Task 365 owns the index candidate and forbids starting from it; `PERF-R3` forbids buying speed with resources."
+
+extra_context: |-
+  ## Why window-count and not fetch-first
+
+  | form | executions on success | executions on refusal | refusal cost at 10x |
+  | --- | --- | --- | --- |
+  | `count(*) over ()` in the page statement, `LIMIT budget + 1` | 1 | 1 | today's cost, never worse |
+  | fetch `LIMIT budget + 1`, count only when over budget | 1 | 2 | worse than today |
+
+  The refusal path is where the measured 10x read fails, so a form that doubles the refusing
+  statement is rejected on the path that matters. The window form computes the whole partition before
+  the limit — exactly what today's count already does — so a refusal cannot become more expensive.
+
+  ## What must not be inferred
+
+  A prior research statement says a refusal "now pays fetch(budget+1) + one count". That describes
+  the rejected fetch-first form only. Do not carry it into a commit message or a guide.
+
+  ## Boundary discipline
+
+  `output_limit` truthfulness has five branches with no coverage object by design; a change that
+  attaches coverage there is a different task's outcome (365's cheap refusal-path census) and would
+  convert a truthful refusal into a `503` on a read already over budget. The five branches keep
+  their shape.

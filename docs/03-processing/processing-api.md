@@ -141,6 +141,14 @@ does not exist, and no re-run endpoint exists for an already-uploaded file.
 Upload → Parse (Polars) → Transform (processing_config) → Aggregate → Save to PostgreSQL
 ```
 
+The stages are a contract about **work**, not only about output: one member's transformation
+executes once and every aggregate reduction reuses it, and a chart's completeness is derived
+from its own reduction. The rule, its memory escape hatch and its exactness gate are stated once
+in [Backend Architecture → Single-pass transformation and derived completeness](../06-backend/architecture.md#single-pass-transformation-and-derived-completeness-perf-r1-perf-r2)
+and ruled in [the decision register](../00-overview/decision-register.md#performance-and-single-pass-processing);
+a stage that repeats another stage's work on the same member is a defect against that rule, not
+an implementation detail of this page.
+
 ### Stage Details
 
 | Stage | Description |
@@ -248,7 +256,7 @@ then a fresh import — not a step of the upload contract. Appending never repla
 
 ### Aggregation Architecture
 
-The `AggregationService` (`src/mkobi/services/aggregation_service.py`) performs per-chart Polars GROUP BY aggregation. Key characteristics:
+The `AggregationService` (`src/mkobi/services/aggregation_service.py`) performs per-chart Polars GROUP BY aggregation. Per-chart grouping is a **reduction** over the member's single transformed result, not a licence to re-run that member's transformation per chart: the transformation stage executes once per upload member and every chart's reduction reads its result, or the chunked bounded-memory variant that stands in for it (`PERF-R1`), and the counts a chart reports are derived from that chart's own reduction (`PERF-R2`). See [Backend Architecture → Single-pass transformation and derived completeness](../06-backend/architecture.md#single-pass-transformation-and-derived-completeness-perf-r1-perf-r2). Key characteristics:
 
 - GROUP BY columns for each graph = `graph.dimensions` + `dashboard.filters.dimensions`, **de-duplicated in first-seen order** — a filter named like a graph dimension does not repeat the key, and graph dimensions stay ahead of filter-only names
 - Dimension values are coerced for JSON serialisation by `_coerce_dim_value` (native scalars preserved, dates and datetimes to ISO, a missing or non-finite value to `None`); the **stored**, injective identity is enforced one layer down at the write boundary, in `StorageManager._canonicalize_dims`, which delegates the numeric and null arms to one neutral renderer, `src/mkobi/utils/dimension_identity.py::render_dimension_scalar` — the same function the read path uses, so a filter value renders exactly as the identity that was stored

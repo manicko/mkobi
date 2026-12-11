@@ -291,6 +291,11 @@ A new filter type that introduces **no new evaluation** needs only its control â
 published by the backend rather than inferred in the client. The backend handles every evaluable
 type uniformly through the repository's per-key predicate and the admissibility rule.
 
+A new predicate rides the same read statement as the reduction; it is not a reason to
+re-process the population, and any completeness count reported beside the filtered rows comes
+from that same statement rather than a second one (`PERF-R2`). See
+[Backend Architecture â†’ Single-pass transformation and derived completeness](../06-backend/architecture.md#single-pass-transformation-and-derived-completeness-perf-r1-perf-r2).
+
 ## Appendix
 
 ### Example: Adding a Search Filter Type

@@ -1,0 +1,192 @@
+id: '376'
+
+title: "Derive segment completeness and missing-dimension counts from the segment reduction"
+
+roadmap_milestone: PERF-01
+
+executor: DeepSeek
+
+type: implementation
+
+status: pending
+
+priority: high
+
+# 374 first (the single-execution helper this task extends with a filtered count); 375 first because
+# it establishes the derived-population pattern and the same two modules, and a reviewer must be able
+# to accept the annual/weekly derivation before the segment one.
+depends_on:
+  - "374"
+  - "375"
+
+source_reference: .ai/tmp/audit-theiss-loading/planning-audit.md
+
+source_section: "§1.11 (F-11), §1.12 (F-12), §3 (sequence item 5C)"
+
+source_findings: ["F-11"]
+
+description: >-
+  The six segment charts (G05 duration, G06 ad type, G07 distribution, G08 prime status, G09
+  position, G10 channel) need three quantities the reduction does not state today: the census
+  population over the whole scope, the count of facts the chart's dimension cannot place, and the
+  true row count of the rendered segments. `profile_segments` filters `segment IS NOT NULL`, which is
+  precisely why a second statement is issued for the missing-dimension facts and a third for the
+  census.
+
+  Required outcome for G06–G10: retain the null-segment row in the reduction so the scope's rows
+  partition it, and derive both the census and the missing-dimension count from that same result,
+  with the null-segment facts explicitly accounted:
+  `census = Σ bucket_facts + missing_dimension_facts`. `true_row_count` keeps counting only non-null
+  segments (`count(*) FILTER (WHERE segment IS NOT NULL)`), because the retained row would otherwise
+  inflate the refused payload's counter and make it lie.
+
+  G05 stays underived: `duration_family_totals` is bounded by the group budget, so a group whose
+  facts are all null-duration can be cut and `Σ facts` would under-state the population. That is an
+  accepted exception stated here, not discovered in review.
+
+files:
+  - path: src/mkobi/db/repositories/dashboard_query_repo.py
+    targets:
+      - type: method
+        name: "DashboardQueryRepository.profile_segments"
+      - type: method
+        name: "DashboardQueryRepository.group_missing_dimension_facts"
+      - type: method
+        name: "DashboardQueryRepository.duration_family_totals"
+      - type: method
+        name: "DashboardQueryRepository._graph_is_covered"
+
+  - path: src/mkobi/services/dashboard_query_service.py
+    targets:
+      - type: method
+        name: "DashboardQueryService._profile_chart"
+      - type: method
+        name: "DashboardQueryService._missing_segment_facts"
+      - type: method
+        name: "DashboardQueryService._profile_coverage"
+
+  - path: tests/dashboard_packages/test_dashboard_query_coverage.py
+    targets:
+      - type: test_case
+        name: "module: the full completeness case set, including the segment families"
+
+  - path: tests/dashboard_packages/test_theiss_witness_oracle.py
+    targets:
+      - type: test_case
+        name: "test_g01_and_g07_pin_the_real_witness_numbers"
+      - type: test_case
+        name: "test_every_witness_satisfies_the_coverage_invariant"
+
+  - path: tests/dashboard_packages/test_dashboard_query_structure.py
+    targets:
+      - type: test_case
+        name: "module: profile chart structure and segment ordering"
+
+changes:
+  - action: modify_code
+    description: >-
+      Stop applying `.where(segment IS NOT NULL)` inside `profile_segments`; instead keep the null
+      row and express what the rendering needs with the existing window aggregates. The rendering
+      set, the group totals and the share denominators stay byte-identical: the null row must not
+      render, must not enter a group's segment list, and must not enter a share denominator. Only
+      the census population and the per-group missing count read it.
+
+  - action: modify_code
+    description: >-
+      Replace `_missing_segment_facts`'s second statement with the derived count for the **five
+      derived charts (G06–G10)** — not for all six profile charts. Per rendered group, `missing` is
+      the null-segment row's facts for that group when the group rendered no non-null segment —
+      today's rule — now computed from the same reduction. Then
+      `census = Σ bucket_facts + missing_dimension_facts` holds by construction for those charts, and
+      the equality must be asserted in the implementation's tests rather than assumed. G05 keeps
+      `group_missing_dimension_facts`, because its census stays separate — its population comes from
+      the limit-bounded `duration_family_totals` — so its missing count cannot be closed against a
+      derived bucket set it does not have. `_missing_segment_facts` therefore remains on the G05
+      branch: a stated exception, not an oversight, and not a statement to be removed "for
+      consistency" in review.
+
+  - action: modify_code
+    description: >-
+      Count rendered rows with the filtered aggregate supplied through task 374's count parameter —
+      `count(*) FILTER (WHERE segment IS NOT NULL)` — so `true_row_count` reports only non-null
+      segments and the refusal payload states the same number it states today. The retained row must
+      not move the `cap` / `cap + 1` boundary.
+
+  - action: add_test
+    description: >-
+      Prove the partition on the **G07** witness: `census == Σ bucket_facts + missing_dimension_facts`
+      as integer equality, `true_row_count` equal to the count of non-null-segment rows, and the
+      chart JSON byte-identical to the pre-change output for the same scope (`json.dumps(...,
+      sort_keys=True)`). Include an arm where every row of the scope has a null segment (the whole
+      scope is missing) and an arm where none does.
+
+acceptance_criteria:
+  - >-
+    For G06–G10, the census and the missing-dimension count are derived from the segment reduction;
+    `group_missing_dimension_facts` no longer runs for those charts. `census == Σ bucket_facts +
+    missing_dimension_facts` holds as integer equality on the G07 witness and on both null-density
+    arms.
+  - >-
+    `true_row_count` counts only non-null segments, the refusal boundary is unchanged at `cap` and
+    `cap + 1`, and no refused chart gains a payload or a coverage object it did not carry.
+  - >-
+    Payload identity for the G07 witness and for one ordinary scope: `measured_facts`,
+    `missing_dimension_facts`, `observed_facts`, `applicable_facts`, the rendered segments, their
+    order and their share denominators are byte-identical before and after.
+  - >-
+    G05 remains underived, with the reason recorded in the code: `duration_family_totals` is
+    limit-bounded, so a group whose facts are all null-duration can be cut and the bucket sum would
+    under-state the population. Because its census stays separate, G05 also keeps
+    `group_missing_dimension_facts` (reached through `_missing_segment_facts`): its missing count
+    cannot be closed against a derived bucket set it does not have, and dropping it would trade an
+    exact counter for one saved statement. The scope is therefore stated once and identically in the
+    code, the commit body and task 377's documentation: dropped for the five derived charts G06–G10,
+    retained for G05 with this reason.
+  - >-
+    Exactly one bounded refusal-path query remains in this family: the graph-scoped
+    `_graph_is_covered` probe used when the reduction returns no row, to distinguish a covered store
+    with an empty scope from a store with no rows. No other population statement survives for
+    G06–G10, and the constant per-chart statement count is recorded.
+
+acceptance_evidence:
+  - "The G07 derivation test: integer `census == Σ bucket_facts + missing_dimension_facts`, the filtered `true_row_count`, and the two null-density arms."
+  - "The before/after `sort_keys=True` chart JSON for G07 and one ordinary scope, with rendered order and share denominators compared."
+  - "The captured per-chart statement count before and after for G06–G10, naming the one remaining `_graph_is_covered` probe and its empty-scope trigger."
+  - "The G05 exception statement in the code and in the commit body: its retained `scope_census` and its retained `group_missing_dimension_facts`, with the limit-bound reason, plus the list of charts still carrying a separate census or missing-dimension statement."
+  - "The boundary arms at the cap and cap + 1 for a segment chart."
+
+tests_to_run:
+  - ".\\Makefile.ps1 test-select tests/dashboard_packages/test_dashboard_query_coverage.py tests/dashboard_packages/test_theiss_witness_oracle.py tests/dashboard_packages/test_dashboard_query_structure.py tests/dashboard_packages/test_dashboard_query_entity_scope.py"
+  - "uv run ruff check src/mkobi/services/dashboard_query_service.py src/mkobi/db/repositories/dashboard_query_repo.py"
+  - "uv run mypy src/mkobi/services/dashboard_query_service.py src/mkobi/db/repositories/dashboard_query_repo.py"
+
+out_of_scope:
+  - "G11 profile scatter (F-12): its census is consumed only for `store_covered`, and a substitution is not free — `_graph_is_covered` is graph-wide while the census's coverage is scope-local, so on a mixed legacy/managed store the substitution would flip a legacy-only scope to 'covered'. An exact derivation needs the reduction to expose a scope-level `bool_or(row_covered)` and an argued equivalence for the rows it excludes (a null entity is impossible for a managed store, possible for a legacy one). That candidate is left unscheduled; no cost claim is made for G11 here."
+  - "G05 duration: `duration_family_totals` is limit-bounded by the group budget, so its bucket sum can under-state the population. It keeps its census and its reason."
+  - "G03 comparable YTD and its bounds subquery. Unproven equivalence, separate statement, not this task."
+  - "The dimension-placement rule itself: what counts as a missing dimension, and the source-absent versus system-omitted distinction. This task changes how the number is obtained, never what it claims."
+  - "The scatter family's window statements (`scatter_group_count`, `scatter_window_census`, `scatter_weekly`), which stay single-shot and unreachable for the shipped package."
+
+extra_context: |-
+  ## Why the segment derivation needs the single-execution count
+
+  The retained null row makes `true_row_count` a filtered count that is only knowable after the page
+  is materialised. Before task 374 a filtered count implied either a third statement or a wrong
+  counter; with one statement carrying the window count, the filtered total comes from the same
+  execution. That is the dependency, not a preference.
+
+  ## The exact rule that must survive
+
+  - Rendering: `segment IS NOT NULL`, ranking and ties exactly as today.
+  - Group totals and share denominators: computed over rendered segments only.
+  - Missing dimension per group: facts of the null-segment row when the group rendered no non-null
+    segment (today's rule, now read from the same relation).
+  - Census: every fact of the scope, so `Σ bucket_facts + missing_dimension_facts`.
+  - `true_row_count`: non-null segments only, so the refusal counter never counts the internal row.
+
+  ## Numbers that bound the expectation
+
+  The two channel-graph scans alone measured about 45.3 s at 10x (20.5 s census + 24.8 s
+  missing-dimension) against a 30 s budget, and the missing-dimension pass alone measured 3.9 s on
+  G09 and 24.8 s on G10. Removing the second statement is the point; the remaining cost and the 10x
+  verdict belong to task 365.

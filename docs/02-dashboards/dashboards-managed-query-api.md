@@ -227,6 +227,15 @@ with no object at all: it has no coverage to state, which is the same rule as th
 **legacy** state below. Every refusal carries the exact `true_row_count`,
 `returned_row_count: 0` and `unavailable_reason: "output_limit"`.
 
+> **Superseded in part by `PERF-R2`.** The cost justification in the paragraph above — that a
+> refusal-path census "would add one or two scans to a read that is already at its budget" — no
+> longer decides this shape. Completeness is derived from the reduction's own result wherever
+> exact equivalence is proven, and one bounded refusal-path query remains allowed
+> ([decision register → Performance and single-pass processing](../00-overview/decision-register.md#performance-and-single-pass-processing)).
+> A refusal still makes no completeness claim and keeps its truthful `output_limit`; what a
+> chart family attaches on refusal is re-decided against that rule, not against a scan count.
+> The field meanings, the three states and the refusal's `true_row_count` are unchanged.
+
 ```json
 {"strict":true,"observed_facts":120,"applicable_facts":100,"measured_facts":100,
  "missing_dimension_facts":20,"ratio_observed_weeks":null,

@@ -339,6 +339,14 @@ a direct database write. If the product later grows a graph editor, the frontend
 
 The aggregation pipeline in `AggregationService` produces flat records with `{dims: {dimension_name: value}, metrics: {metric_name: value}}` for each graph. The GROUP BY columns are `graph.dimensions + dashboard.filter.names` (filter names from bound dashboard filters). All dimension values are converted to strings.
 
+The single-pass rules bind a new graph type in the one place it touches the pipeline. A new
+type may add a **reduction or a conversion** over the member's one transformed result — an
+extra pivot included. It must not re-run that member's transformation (row filters, casts,
+renames, computed fields) to obtain a different shape, and it must not add a second population
+statement to report how many facts it saw; if the type displays a completeness count, that count
+is derived from the reduction that produced its rows. The rule, its memory escape hatch and its
+exactness gate are stated once in [Backend Architecture → Single-pass transformation and derived completeness](../06-backend/architecture.md#single-pass-transformation-and-derived-completeness-perf-r1-perf-r2); the new-template checklist is [Create Dashboard → Plan the processing path](./create-dashboard.md#plan-the-processing-path).
+
 **Graph types that work with existing conversion:**
 Bar, line, and pie all share one conversion path: `convertToPlotlyData()` resolves the
 axis from `config.x` against the served `dimensions` (else the first served dimension)

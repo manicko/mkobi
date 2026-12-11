@@ -21,6 +21,7 @@ tracks:
   ia: docs/roadmap/r-03-identity-access.md
   trr: docs/roadmap/r-04-theiss-row-reduction.md
   dai: docs/roadmap/r-05-dashboard-interaction-architecture.md
+  perf: docs/roadmap/r-05-dashboard-performance.md
 
 milestones:
   - id: PA-ING-05
@@ -134,3 +135,19 @@ milestones:
       - Automated regression protection fails when a later change reintroduces a draft-driven chart read, a draft-driven chart render, a whole-store option invalidation or a pending-request Apply block, on every dashboard template rather than on Theiss alone
       - Integrated verification on the documented harness and representative datasets reports before/after evidence for every criterion and evaluates the 200 ms p95 options-only latency target reproducibly
 
+  - id: PERF-01
+    track: perf
+    title: Dashboard performance and single-pass architecture
+    status: planned
+    owner: tech-lead
+    plan: .ai/plans/96-dashboard-performance-and-single-pass-architecture.md
+    accepts_when:
+      - D1 (single canonical transformation) and D2 (derived completeness) are recorded as mandatory rules for every existing and future dashboard template, with the rejected alternative and the memory escape hatch stated, and every conflicting document superseded rather than silently rewritten
+      - Aggregate-row budget accounting compares the admitted ceiling against the aggregate rows the batch will publish, not against the sum of its member and merged passes, intermediate work stays bounded by the existing intermediate budget, a regression test pins it, and an already-admitted batch keeps its outcome
+      - The canonical transformation executes exactly once per upload member and its materialised result is reused across every aggregate reduction, with numerical parity at the documented tolerance and peak worker resident memory measured under the shipped 512 MiB worker memory limit; an admission budget raised to admit the corpus is recorded separately and is never the remedy, and the chunked bounded-memory variant must be proven if the whole-member frame does not fit
+      - Blank-value diagnostics are vectorised with byte-identical counters and samples
+      - A measured full-import baseline separates preparation from publication on the unmodified implementation under a recorded execution policy and resource limits, and every later comparison reuses that recorded environment
+      - Publication performs no stored-row probe for a graph that provably has no stored rows, per-row additive value-and-count validation stays in force because it is store-independent and the only write-time enforcement of that invariant, and the improvement is measured independently rather than asserted
+      - The read path counts each reduction exactly once and derives the completeness census and missing-dimension counts from that same result, holding the G01/G07 witnesses, exact observed-equals-applicable semantics and one bounded refusal-path query, and every chart that keeps a separate population statement carries a stated reason why exact derivation is not provable
+      - Cross-template compliance with D1/D2 is audited on every shipped template and the generic path, and every violation is either tasked or accepted with a recorded rationale
+      - T1 and T2 are compared before and after under identical conditions, reporting absolute timings, percentage improvements, peak memory and residual bottlenecks, with measured improvements distinguished from estimates

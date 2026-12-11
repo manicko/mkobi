@@ -1,0 +1,211 @@
+id: '371'
+
+title: "Execute the canonical transformation once per member and reuse its materialised result"
+
+roadmap_milestone: PERF-01
+
+executor: DeepSeek
+
+type: implementation
+
+status: pending
+
+priority: high
+
+# 369 first: both edit `src/mkobi/data/processing/package_batch.py`, and 371's acceptance measures
+# the execution count on a tree whose row budget no longer refuses the fixture. 370 first: 371's
+# acceptance reports a before/after against the recorded baseline and must reuse its environment.
+depends_on:
+  - "369"
+  - "370"
+
+source_reference: .ai/tmp/audit-theiss-loading/planning-audit.md
+
+source_section: "§1.2 (F-2), §1.3 (F-3), §1.13 (F-13), §1.21 (F-21), §3 (sequence item 2A)"
+
+source_findings: ["F-2", "F-3", "F-13", "F-21"]
+
+description: >-
+  `_prepare_member` builds `canonical = processor(raw.lazy())` once and then executes it **nine
+  times**: once for `_count(canonical)` to obtain `eligible_rows`, and once per stored graph because
+  each `_write_parts` consumes the plan through `CSVLoader.checked_batches`. Eleven charts collapse
+  to eight stored graphs, so every member pays one count plus eight graph executions of the same
+  projection, eligibility barrier, decimal-token barrier, seventeen casts, five derived columns and
+  the retained-value barrier.
+
+  Required outcome: one materialisation of the canonical frame per member, reused by the eligible
+  count and by every `_group(...)`; `incoming_dates` collected once from that frame; and `raw` and
+  the blank evidence released before the graph loop so the peak is the canonical frame plus one
+  reduction, not the source frame plus evidence plus the canonical frame.
+
+  Hard constraint (F-3): the materialisation must go through `CSVLoader.checked_batches`, because
+  the `map_batches` barriers raise plain `ValueError` and only that reader maps it to
+  `AppException(VALIDATION_ERROR)`. A naive `processor(raw.lazy()).collect()` surfaces an untyped
+  `ValueError` from a Polars thread — a different error code in the batch settlement and in the API
+  payload, an operator-visible regression that no parity test would catch. This is an acceptance,
+  not an implementation detail.
+
+files:
+  - path: src/mkobi/data/processing/package_batch.py
+    targets:
+      - type: function
+        name: "_prepare_member"
+      - type: function
+        name: "_write_parts"
+      - type: function
+        name: "_count"
+      - type: function
+        name: "_materialize"
+      - type: function
+        name: "_group"
+      - type: function
+        name: "prepare_batch"
+
+  - path: src/mkobi/data/loaders/loader.py
+    targets:
+      - type: method
+        name: "CSVLoader.checked_batches"
+
+  - path: tests/dashboard_packages/test_theiss_grain_parity.py
+    targets:
+      - type: test_case
+        name: "test_grain_parity_per_scope"
+      - type: test_case
+        name: "test_parity_is_non_vacuous_at_the_named_scopes"
+      - type: test_case
+        name: "test_harness_fails_on_one_perturbed_fact"
+
+  - path: tests/dashboard_packages/test_batch_preparation.py
+    targets:
+      - type: test_case
+        name: "module: preparation counters, refusal ordering and part writing"
+
+changes:
+  - action: modify_code
+    description: >-
+      Materialise the canonical frame exactly once per member and take `eligible_rows` from that
+      frame instead of from `_count(canonical)`. The single execution must run through
+      `CSVLoader.checked_batches` (or a single-shot wrapper that performs the identical
+      `PolarsError`/`ValueError` → `AppException(VALIDATION_ERROR)` mapping and refuses before the
+      first part exists). Do **not** call `.collect()` on the processor's plan. Then pass the
+      materialised frame to every `_group(...)` and to `_write_parts`, so a graph reduction re-uses
+      the frame rather than re-executing the plan. Keep one reduction per stored graph: the rule
+      governs the transformation, not the number of reductions.
+    code_hint: |
+      # one execution, inside the checked boundary that maps ValueError to VALIDATION_ERROR
+      canonical = next(CSVLoader.checked_batches(processor(raw.lazy()), budget.chunk_rows))
+      # every graph reduction re-uses `canonical`; none re-executes the plan
+
+  - action: modify_code
+    description: >-
+      Collect `incoming_dates` once from the materialised canonical frame and pass the same set to
+      every `_write_parts` call, instead of rebuilding it per graph from each part frame. State the
+      invariant this encodes: every stored graph declares `date`, so the frame always carries it;
+      a future package whose graph omits `date` must be refused at definition validation, not raise
+      `KeyError` here. If the frame carries no `date` column, that is a definition contract failure
+      and must be classified, not swallowed.
+
+  - action: modify_code
+    description: >-
+      Release `raw` and the blank evidence before the graph loop (`del`, or a scope that ends before
+      it) so the member's live set during the reductions is the canonical frame plus one reduction's
+      intermediates. This is the memory half of the change and it is measurable: record peak RSS for
+      the member scope before and after.
+
+  - action: add_test
+    description: >-
+      Add an execution-count probe that proves "exactly once" without inspecting code: count the
+      executions of the canonical plan per member (an incrementing counter on the checked boundary,
+      or a `perf_counter`/call-count double around the processor that records one entry per member
+      execution) and assert one per member for a multi-graph fixture. Report the observed count per
+      member, not a boolean.
+
+  - action: add_test
+    description: >-
+      Add the refusal-classification case: a source whose retained numeric token is malformed must
+      still answer `VALIDATION_ERROR` through the package path, with no part written and no untyped
+      `ValueError` escaping, under the single-materialisation implementation. The pre-change
+      behaviour is the oracle: same code, same detail, same point in the sequence.
+
+acceptance_criteria:
+  - >-
+    One canonical execution per member, proven by an instrumented count (not by inspection) on a
+    multi-graph fixture, and reported per member. The eligible count is the materialised frame's
+    height and equals the previous `_count(canonical)` value.
+  - >-
+    Numerical parity: `tests/dashboard_packages/test_theiss_grain_parity.py` passes with its
+    documented tolerance — non-float values exact, floats `rel_tol=1e-6`, `abs_tol=1e-9` — and the
+    non-vacuity and perturbation arms still fail when a fact is perturbed.
+  - >-
+    The malformed-input refusal still returns `VALIDATION_ERROR` through the package path, before any
+    part is written; a direct `.collect()` that loses this classification is a failure of the task,
+    not an acceptable implementation detail.
+  - >-
+    `incoming_dates` is built once per member and the equality of the resulting set with the
+    previous per-graph construction is shown on the fixture. The `date` invariant is stated and a
+    graph without `date` is classified at validation rather than raising `KeyError`.
+  - >-
+    Peak worker RSS is measured for the member scope and reported against the shipped 512 MiB worker
+    memory limit. The 512 MiB claim is made only on a run the **base** policy admits (a one- or
+    two-member scope is within the shipped 100 MiB total-expanded ceiling); the whole-corpus run's
+    peak is reported separately and labelled as measured on the larger recorded envelope, never as
+    a 512 MiB result.
+  - >-
+    If the whole-member frame does not fit the measured limit, the chunked bounded-memory variant is
+    implemented and proven with the same parity, count and refusal assertions. That is the stated
+    fallback, not an escape from any criterion above.
+  - >-
+    Nothing else moved: the number of reductions per graph, the merge stage, the publication path
+    and every budget value are unchanged, and `intermediate_rows`/`intermediate_bytes`/`aggregate_rows`
+    keep the meanings task 369 fixed.
+
+acceptance_evidence:
+  - "The per-member execution-count record and the counter's own diff, run on the multi-graph fixture; plus the eligible-count equality against the previous implementation."
+  - "The `test_theiss_grain_parity.py` run set (all scopes, non-vacuity, perturbation arms) and the exact non-float counters it compares."
+  - "The malformed-token case: the `VALIDATION_ERROR` payload, the absence of any written part, and a comparison against the pre-change run."
+  - "The `incoming_dates` equality demonstration and the `date`-invariant statement (documented in the function and covered by a definition-contract case if one is added)."
+  - "The peak-RSS table: base-admitted member scope against 512 MiB, and the whole-corpus peak on the recorded larger envelope, with the measurement method."
+  - "The before/after stage timings measured under task 370's recorded environment, labelled CPU-only: the plan is rooted at the materialised frame, so the extra executions never re-decoded the CSV and no I/O saving may be claimed."
+
+tests_to_run:
+  - ".\\Makefile.ps1 test-select tests/dashboard_packages/test_theiss_grain_parity.py tests/dashboard_packages/test_batch_preparation.py tests/dashboard_packages/test_theiss_preprocessing.py tests/dashboard_packages/test_batch_null_aggregates.py"
+  - "uv run ruff check src/mkobi/data/processing/package_batch.py"
+  - "uv run mypy src/mkobi/data/processing/package_batch.py"
+
+out_of_scope:
+  - "The merge stage: `merge_parts`, `_union_schema` and the global reduction are unchanged. Its single-member re-read is a separate question and is not absorbed here."
+  - "The number of reductions per stored graph. D1 governs the transformation, not the reductions; a change here would be a different claim with a different proof."
+  - "The publication path (`data/storage/manager.py`, `workers/ingestion_batch_worker.py`). The probe skip on an empty graph is task 373's and both its files are untouched here."
+  - "The blank-value diagnostics' per-cell predicate. It stays in `_blank_flag`/`_blank_evidence` untouched; vectorising it is task 372, which edits the same file and is serialised after this task."
+  - "`src/mkobi/data/processing/registry.py` (F-20): an unimported, documentation-free placeholder that registers nothing. It is not dead code in the policy's sense because it is undocumented, so removing it needs a purpose investigation of its own; this task does not touch it."
+  - "Raising the worker memory or CPU limit, or any budget, to make the frame fit (`PERF-R3`). The chunked variant is the sanctioned answer."
+
+extra_context: |-
+  ## The measurement that motivates it
+
+  Per member the plan executes 1 + 8 = 9 times over 11 members. The plan is rooted at the
+  materialised frame, so the eight extra executions re-run projection, the eligibility barrier, the
+  decimal-token barrier, the casts, the five derived columns and the retained-value barrier over an
+  in-memory frame; they do **not** re-decode the CSV. The measured CPU ratio (8.4x one execution,
+  81–84 % of the reduce stage) is correct; the I/O claim in two prior research reports is wrong and
+  must not be repeated. The expected saving is CPU-only.
+
+  ## What must not be inherited from the evidence base
+
+  - "The 8 extra executions re-decode the CSV" — false; see above.
+  - "Add a preparation boundary instant" — unnecessary; the instants ship.
+  - "Peak worker RSS inside 512 MiB" measured on the whole corpus — impossible on the base policy.
+    Measure the member-scope delta on a base-admitted run, and report the whole-corpus peak on the
+    envelope that actually admitted it, separately and labelled.
+
+  ## The style of the proof
+
+  A counter or timing harness, run and recorded. "I read the code and the plan is only collected
+  once" is not acceptance evidence: every prior report that reasoned by inspection got the I/O claim
+  wrong.
+
+  ## Serialisation
+
+  This task, 369 and 372 all edit `src/mkobi/data/processing/package_batch.py`. They land in that
+  order (369 → 371 → 372) and never overlap in time. Any rebase that would put two of them in the
+  same tree simultaneously is refused, not merged.

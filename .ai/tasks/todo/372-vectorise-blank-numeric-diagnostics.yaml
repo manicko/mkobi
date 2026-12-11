@@ -1,0 +1,190 @@
+id: '372'
+
+title: "Vectorise the blank numeric diagnostics with byte-identical counters and samples"
+
+roadmap_milestone: PERF-01
+
+executor: DeepSeek
+
+type: implementation
+
+status: pending
+
+priority: high
+
+# Serialisation: 369, 371 and 372 all edit `src/mkobi/data/processing/package_batch.py` and land in
+# that order — `369 → 371 → 372` — never overlapping in time. 369 goes first because it fixes the
+# budget accounting this task's corpus-sized measurement depends on; 371 comes before 372 because the
+# diagnostics sit before eligibility in the same member preparation 371 rewrites, and measuring the
+# vectorised form on a tree that still re-executes the plan nine times would confound the two
+# effects. Any rebase that would put two of the three in the same tree at once is refused, not merged.
+depends_on:
+  - "371"
+
+source_reference: .ai/tmp/audit-theiss-loading/planning-audit.md
+
+source_section: "§1.4 (F-4), §3 (sequence item 2B)"
+
+source_findings: ["F-4"]
+
+description: >-
+  `_blank_flag` applies a per-cell Python predicate (`map_elements(is_blank_numeric, skip_nulls=False)`)
+  to each declared numeric column of every source record, before eligibility, and `_blank_diagnostics`
+  then runs list/explode/group passes over the result. On the 11-archive corpus that is roughly 6.3
+  million Python calls per import. The cost is purely observational: `blank_numeric_cells` is a
+  diagnostic payload, and no completeness counter depends on it.
+
+  Required outcome: the per-cell predicate is replaced by vectorised expressions that produce
+  **byte-identical** counters and samples — `affected_rows`, `blank_cells`, the per-column counts and
+  their order and caps, the sample ordinals and their column labels, and `details_truncated`. Nothing
+  about eligibility, measures or coverage may change.
+
+  The risk this task must close is semantic, not performance: `str.strip()` (the shipped predicate)
+  and a vectorised `strip_chars()` do not agree on the whole whitespace class. Python's `str.strip()`
+  removes characters whose `isspace()` is true, which includes the separators `\x1c`–`\x1f` and the
+  no-break space `\xa0`; Polars' `strip_chars()` without an argument removes Unicode `White_Space`,
+  which excludes `\x1c`–`\x1f`. A naive `col.str.strip_chars() == ""` therefore disagrees on tokens
+  the production corpus cannot exhibit (the fixture has zero NBSP cells), so corpus parity alone
+  would pass a diverging implementation. The equivalence test carries an explicit generated truth
+  set for exactly that reason.
+
+files:
+  - path: src/mkobi/data/processing/package_batch.py
+    targets:
+      - type: function
+        name: "_blank_flag"
+      - type: function
+        name: "_blank_evidence"
+      - type: function
+        name: "_blank_diagnostics"
+
+  - path: src/mkobi/dashboard_packages/theiss/numeric_input.py
+    targets:
+      - type: function
+        name: "is_blank_numeric"
+    semantic_anchors:
+      read_only: true
+
+  - path: tests/dashboard_packages/test_batch_blank_diagnostics.py
+    targets:
+      - type: test_case
+        name: "test_exact_totals_with_bounded_columns_and_samples"
+      - type: test_case
+        name: "test_columns_are_capped_while_totals_stay_exact"
+      - type: test_case
+        name: "test_decimals_that_are_blanklike_but_supplied_are_not_diagnostics"
+      - type: test_case
+        name: "test_non_numeric_blank_and_malformed_number_are_not_diagnostics"
+      - type: test_case
+        name: "test_preparation_counts_invariant_survives_diagnostics"
+
+changes:
+  - action: modify_code
+    description: >-
+      Replace the `map_elements` call in `_blank_flag` with a vectorised boolean expression that is
+      provably equivalent to `is_blank_numeric` for every token: a null cell is blank (the shipped
+      `skip_nulls=False` plus `fill_null(True)` behaviour, which addresses a column the reader typed
+      as all-null), an empty or whitespace-only token is blank, and any other token — including a
+      supplied zero, a signed value, a decimal-comma value, `nan`/`inf` and a malformed number — is
+      not blank. The mechanism is the implementer's choice; the truth set and the corpus payload
+      are the gate. Keep the predicate in one named expression so the diagnostics and any future
+      consumer cannot diverge again.
+
+  - action: modify_code
+    description: >-
+      Keep the rest of the diagnostics exactly as they are: the projection order, the ordinal column,
+      the list/explode/group passes, the ordering of per-column counts (count descending, header
+      ascending), `BLANK_COLUMNS_MAX` / `BLANK_SAMPLES_MAX`, the `head` of samples by ordinal, and
+      the `details_truncated` computation including the `affected_rows > BLANK_SAMPLES_MAX` arm.
+      Changing any of these changes the payload; byte-identical output is the acceptance, so only the
+      predicate changes.
+
+  - action: add_test
+    description: >-
+      Add the equivalence test over an explicit truth set, not over the corpus. For each declared
+      numeric field, generate tokens that cover: the empty string; each single whitespace character
+      (`" "`, `"\t"`, `"\n"`, `"\r"`, `"\x0b"`, `"\x0c"`); the file/group separators `\x1c`–`\x1f`;
+      the no-break space `\xa0` alone and mixed with an ordinary space; a leading/trailing-space
+      value; `"0"`; `"007"`; a decimal-comma value (`"1,5"`); a signed value (`"-1.5"`, `"+2"`);
+      the non-finite tokens `"nan"`, `"inf"`, `"-inf"`; and a malformed token (`"1,2,3"`, `"abc"`,
+      `"12..4"`), plus a null cell. For every token assert the vectorised expression equals
+      `is_blank_numeric(token, separator)` exactly, and assert that the two implementations agree on
+      the resulting diagnostics payload when each token appears in a record.
+
+  - action: add_test
+    description: >-
+      Add the byte-identical payload assertion: one fixture, run through the shipped per-cell
+      predicate and through the vectorised one, produces equal `BlankNumericCellDiagnostics` —
+      equal `affected_rows`, `blank_cells`, the ordered `columns` tuple with its counts, the ordered
+      `samples` tuple with `record_ordinal` and `columns`, and `details_truncated` — plus equality of
+      the serialised JSON with `sort_keys=True`. Include the truncation arm (more distinct columns
+      than `BLANK_COLUMNS_MAX` and more affected records than `BLANK_SAMPLES_MAX`).
+
+  - action: measure
+    description: >-
+      Measure the diagnostic pass before and after on the same corpus and the same environment task
+      370 recorded, and report elapsed and CPU with the container factor separated. This is reported
+      evidence, not a threshold: the acceptance is equivalence plus no regression elsewhere, and a
+      smaller saving than expected is reported as measured rather than argued away.
+
+acceptance_criteria:
+  - >-
+    Equivalence on the truth set: for every token in the generated set — including the four
+    separator characters `\x1c`–`\x1f`, the no-break space, decimal-comma, signed, non-finite,
+    malformed and null cases — the vectorised predicate returns exactly what `is_blank_numeric`
+    returns.
+  - >-
+    Byte-identical payload: the same fixture produces an equal `BlankNumericCellDiagnostics` object
+    and an equal serialised JSON from both implementations, including per-column order and caps,
+    sample ordinals, and `details_truncated` in both the truncated and untruncated states.
+  - >-
+    Diagnostic-only: eligibility, measures, coverage and the stored rows are unchanged —
+    `test_theiss_grain_parity.py` and the preparation-counts invariant stay green, and the batch's
+    `source_rows`/`eligible_rows`/`excluded_rows` are identical before and after on the fixture.
+  - >-
+    No per-cell Python remains in the numeric blank test; the pass is a vectorised expression over
+    the materialised frame, and the measured before/after on the corpus is reported.
+  - >-
+    The shipped suite `tests/dashboard_packages/test_batch_blank_diagnostics.py` passes unmodified
+    in its assertions, and any case that had to change is reported with the reason it encoded
+    implementation rather than behaviour.
+
+acceptance_evidence:
+  - "The truth-set test file and its result: one row per token with both verdicts, including the separator and NBSP cases that the corpus cannot exercise."
+  - "The payload-equality test: both diagnostics objects and the `sort_keys=True` JSON, in the truncated and untruncated states."
+  - "The grain-parity and preparation-counts results, and the unchanged counter triple for the fixture."
+  - "The measured diagnostic-pass elapsed/CPU before and after, with the environment reference from task 370."
+
+tests_to_run:
+  - ".\\Makefile.ps1 test-select tests/dashboard_packages/test_batch_blank_diagnostics.py tests/dashboard_packages/test_theiss_grain_parity.py tests/dashboard_packages/test_batch_preparation.py"
+  - "uv run ruff check src/mkobi/data/processing/package_batch.py"
+  - "uv run mypy src/mkobi/data/processing/package_batch.py"
+
+out_of_scope:
+  - "The eligibility rule and the decimal parse. `is_blank_numeric` keeps its signature, its meaning and its TypeError on a non-text token; `parse_decimal` and the processor are untouched, so a value that was eligible before is eligible after."
+  - "Measures, coverage and completeness counters. `blank_numeric_cells` stays observational and excluded from every completeness claim."
+  - "The diagnostic caps and sample shape (`BLANK_COLUMNS_MAX`, `BLANK_SAMPLES_MAX`, the ordinal convention). Moving a cap changes an operator-visible payload and is not this task."
+  - "The `_count(source)` reader-coverage check and the blank-evidence/source-rows equality. They are the independent-execution check of the reader, not part of the diagnostics optimisation."
+
+extra_context: |-
+  ## Why the corpus cannot be the only oracle
+
+  The fixture contains 0 NBSP cells, so it cannot separate the spellings of the whitespace class.
+  The divergence is real: Python `str.isspace()` is true for `\x1c`–`\x1f`, Rust's `char::is_whitespace`
+  (what Polars uses) is not. A token of exactly `"\x1c"` is blank to the shipped predicate and
+  non-blank to a naive `strip_chars()`. The generated truth set is therefore mandatory, and it must
+  assert equality against `is_blank_numeric`, the shipped oracle, not against a second guess.
+
+  ## Numbers that bound the expectation
+
+  Approximately 6 numeric fields x 1,044,533 records ≈ 6.3 M Python calls per corpus. A prior probe
+  measured 3.26 s for the per-cell pass against 0.104 s vectorised with 0 mismatches on the corpus.
+  That probe cannot see the separator disagreement, which is why its "0 mismatches" is not the
+  acceptance used here.
+
+  ## Payload fields that must not move
+
+  `affected_rows`, `blank_cells`, `columns[].header`/`count` (bounded and ordered), `samples[].record_ordinal`
+  and `samples[].columns`, `details_truncated`. The model's own consistency checks
+  (`affected_rows <= blank_cells`, `len(samples) <= affected_rows`, column counts summing to at most
+  `blank_cells`) must keep holding for every generated truth set.

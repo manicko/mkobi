@@ -1,0 +1,180 @@
+id: '375'
+
+title: "Derive the annual and weekly completeness census from the reduction's own buckets"
+
+roadmap_milestone: PERF-01
+
+executor: DeepSeek
+
+type: implementation
+
+status: pending
+
+priority: high
+
+# 374 first: both edit `dashboard_query_service.py` and `dashboard_query_repo.py`. 375 is independent
+# of 374's counting form in principle, but the two touch the same two modules and the same chart
+# families, so they are serialised rather than raced.
+depends_on:
+  - "374"
+
+source_reference: .ai/tmp/audit-theiss-loading/planning-audit.md
+
+source_section: "§1.10 (F-10), §1.17 (F-17), §3 (sequence item 5B)"
+
+source_findings: ["F-10"]
+
+description: >-
+  `_census` issues a separate `scope_census` statement that re-reads the chart's whole scope to
+  compute `sum(eligible_facts)`. For the charts that share the annual graph (G01 annual totals, G02
+  annual shares) and for G04 weekly, the reduction is the same filtered relation with the same
+  `row_conditions` and no extra predicate, grouped by its identity keys. Every stored row of the
+  scope lands in exactly one bucket, and `ObservedBucket.facts` **is** that bucket's `sum(fact_count)`.
+  Therefore `Σ bucket.facts == census.facts` in integer arithmetic over the same rows, and
+  `store_covered` is `any(bucket.available)` when the scope read at least one row.
+
+  Required outcome: the census population for those charts is derived from the reduction's own
+  `bucket_facts`; the separate population statement does not run for them. Exactness is the gate,
+  so the counters are compared exactly — integers, not a float tolerance.
+
+files:
+  - path: src/mkobi/services/dashboard_query_service.py
+    targets:
+      - type: function
+        name: "_census"
+      - type: method
+        name: "DashboardQueryService._annual_chart"
+      - type: method
+        name: "DashboardQueryService._weekly_chart"
+      - type: class
+        name: "_ChartFacts"
+      - type: class
+        name: "_ScopeCensus"
+
+  - path: src/mkobi/db/repositories/dashboard_query_repo.py
+    targets:
+      - type: method
+        name: "DashboardQueryRepository._annual_relation"
+      - type: method
+        name: "DashboardQueryRepository.weekly_current"
+      - type: method
+        name: "DashboardQueryRepository.scope_census"
+      - type: method
+        name: "DashboardQueryRepository._graph_is_covered"
+
+  - path: tests/dashboard_packages/test_dashboard_query_coverage.py
+    targets:
+      - type: test_case
+        name: "test_empty_window_over_a_covered_store_reports_covered"
+      - type: test_case
+        name: "test_scope_with_no_rows_at_all_is_a_distinct_state"
+      - type: test_case
+        name: "module: the full completeness case set"
+
+  - path: tests/dashboard_packages/test_theiss_witness_oracle.py
+    targets:
+      - type: test_case
+        name: "test_g01_and_g07_pin_the_real_witness_numbers"
+      - type: test_case
+        name: "test_every_witness_satisfies_the_coverage_invariant"
+
+changes:
+  - action: modify_code
+    description: >-
+      In `_annual_chart` and `_weekly_chart`, build the completeness figures from the reduction's own
+      buckets: population = `Σ bucket.facts`, measured = the existing per-measure observation sum,
+      observed = the existing covered-bucket count, and `store_covered` = `any(bucket.available)`.
+      Thread that population through `_ChartFacts` instead of a second `_ScopeCensus` read. The
+      derivation must hold for both the complete and the refused path where the census runs before
+      the limit check, so the same counters reach the payload the shipped branches already produce.
+
+  - action: modify_code
+    description: >-
+      Keep the bounded `_graph_is_covered` probe for the empty-scope case, and say why in the code:
+      with no buckets there is no row to state whether the store carries coverage at all, and
+      `store_covered` must still distinguish "covered store, empty window" from "no rows at all".
+      The probe is graph-scoped and bounded — it is exactly today's `rows == 0` branch — and on an
+      empty scope the change saves nothing (one statement becomes one probe), which must not be
+      claimed as a saving.
+
+  - action: modify_code
+    description: >-
+      Stop calling `scope_census` for the derived family only. `scope_census` itself, its projection
+      and its remaining call sites stay in place for the two charts that still need it — G05
+      (`_profile_chart`'s census) and G11 (`_profile_scatter_chart`'s `store_covered`) — while G03
+      keeps its own `comparable_ytd_census` and the unshipped scatter family keeps
+      `scatter_window_census`. Naming them exactly matters: a survivor left unnamed is an exception
+      without a reason, and a site removed here is a payload that changes. Do not change
+      `row_conditions`: the proof rests on the reduction and the census sharing those conditions, so
+      editing them in the same change would make the equivalence circular.
+
+  - action: add_test
+    description: >-
+      Add the derivation proof as an assertion, not an argument: for a fixed scope, assert
+      `sum(bucket.facts) == census.facts` in integer arithmetic and assert the derived
+      `store_covered` equals the census's `store_covered` on a managed store, a legacy store and an
+      empty window. Assert the census statement count for the three derived charts drops by exactly
+      three, and that the four empty-scope and refusal-coverage cases keep their states.
+
+acceptance_criteria:
+  - >-
+    Exact derivation: for a fixed scope, `Σ bucket.facts == census.facts` exactly, `measured_facts`
+    unchanged, `observed_facts == applicable_facts` for a complete chart, and `store_covered` equal
+    to the value the previous census produced on a managed store, a legacy store and an empty
+    window.
+  - >-
+    Payload identity: the chart JSON for one fixed scope is byte-identical before and after
+    (`json.dumps(..., sort_keys=True)`), for G01, G02 and G04, on a complete scope and on an
+    empty-window scope.
+  - >-
+    Statement count: the census statement is no longer executed for G01/G02/G04 (a drop of three on
+    the wide read); the bounded `_graph_is_covered` probe remains for the empty scope, and the empty
+    scope is not claimed as a saving.
+  - >-
+    Exactness is proven on the **G01** witness — `test_theiss_witness_oracle` plus the coverage
+    cases — with the counters compared exactly (integers), never at a float tolerance, and
+    `true_row_count` unchanged.
+  - >-
+    `row_conditions` and the reduction's own predicates are unchanged, so the equivalence is not
+    circular; the three derived charts still resolve the same graph and the same scope.
+
+acceptance_evidence:
+  - "The derivation test: `Σ bucket.facts` versus the census population, integer equality, on the G01 witness and on the empty-window and legacy-store arms."
+  - "The before/after `sort_keys=True` chart JSON for G01, G02 and G04 at one fixed scope, plus the empty-window arm."
+  - "The captured statement count per chart before and after, showing the three census executions removed and the `_graph_is_covered` probe still issued for an empty scope."
+  - "The `test_theiss_witness_oracle.py` and `test_dashboard_query_coverage.py` results with the exact counters, and the unchanged `true_row_count`."
+
+tests_to_run:
+  - ".\\Makefile.ps1 test-select tests/dashboard_packages/test_dashboard_query_coverage.py tests/dashboard_packages/test_theiss_witness_oracle.py tests/dashboard_packages/test_theiss_grain_parity.py"
+  - "uv run ruff check src/mkobi/services/dashboard_query_service.py src/mkobi/db/repositories/dashboard_query_repo.py"
+  - "uv run mypy src/mkobi/services/dashboard_query_service.py src/mkobi/db/repositories/dashboard_query_repo.py"
+
+out_of_scope:
+  - "`_ScopeCensus.covered_facts` (F-17): computed by every remaining census statement and read by nobody. It is a documented field of the dataclass, so the finding is 'stop computing it', not 'delete the attribute'; removing the projection changes no payload but is an advisory this task leaves alone, and it is named here so it is neither lost nor absorbed silently."
+  - "G03 comparable YTD: `comparable_ytd_census` re-reads its population through a separate bounds subquery, and its equivalence to the reduction is not proven. It keeps its statement and its own reasoning; deriving it is not this task."
+  - "The segment family (G06–G10), the missing-dimension count and the filtered true-row count: task 376, which depends on this one and edits the same two modules."
+  - "Editable predicates: `row_conditions`, the annual relation's filters and the scope identity. Changing them here would invalidate the derivation it is meant to prove."
+
+extra_context: |-
+  ## The proof, stated once
+
+  The annual relation groups the scope's rows by `(year, group_kind, group_value)` and the weekly
+  relation by `(iso_year, iso_week, group_kind, group_value)`; no extra predicate is applied beyond
+  `row_conditions`. Every stored row of the scope therefore lands in exactly one bucket, and
+  `ObservedBucket.facts` is that bucket's `sum(fact_count)`. Summing buckets is summing the scope's
+  facts — the same integer the census computed, from the same rows, in one execution instead of two.
+
+  ## The two consequences the implementation must carry
+
+  - Empty scope: no buckets means no evidence about the store's coverage, so `_graph_is_covered`
+    remains. The two oracles are `test_empty_window_over_a_covered_store_reports_covered` and
+    `test_scope_with_no_rows_at_all_is_a_distinct_state`; both must keep their states.
+  - Predicates must not move in the same change. A derivation proven by editing the conditions it
+    depends on is circular, and a reviewer cannot see the difference.
+
+  ## What the number may claim
+
+  On the wide 10x scope the census family measured 63.8 s across eleven census executions plus six
+  missing-dimension passes and one observed-range read; at 1x the same family is 1.59 s inside a
+  3.47–4.24 s read. This task removes three of those census executions — no more. The 10x verdict
+  and the report remain task 365's.

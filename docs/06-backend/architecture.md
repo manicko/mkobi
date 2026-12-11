@@ -102,6 +102,51 @@ records rather than makes.
 - Aggregation (groupby, YoY, shares, custom metrics)
 - Formula parser for custom metric expressions
 
+#### Single-pass transformation and derived completeness (PERF-R1, PERF-R2)
+
+Two rules bind the processing pipeline for **every dashboard template, existing and future**:
+the managed Theiss package, an ordinary dashboard, and the generic path alike. They are stated
+normatively here and argued in the register; this subsection states what a template must do, not
+why the alternative was rejected.
+
+- **D1 — one canonical transformation per member (`PERF-R1`).** A member's canonical
+  transformation executes **exactly once per upload member**, and the materialised result is
+  reused by every aggregate reduction that follows. A per-graph re-execution, including a lazy
+  plan collected once per graph, is not a permitted strategy. The escape hatch is memory, not
+  repetition: where the whole-member frame cannot fit the worker's memory ceiling, bounded-memory
+  chunked processing with incremental reduction is the permitted alternative, and the choice must
+  be deliberate and measured. A reduction may still be computed once per graph — the rule governs
+  the transformation, not the number of reductions.
+- **D2 — derived completeness (`PERF-R2`).** A chart's completeness is derived from the
+  reduction's own result wherever exact equivalence can be proven, instead of re-processing the
+  same population in a second statement. Exactness is the gate: `observed_facts ==
+  applicable_facts`, `measured_facts`, `missing_dimension_facts`, the distinction between a
+  source-absent fact and a system-imposed omission, and a truthful `output_limit` must all be
+  preserved. **One** bounded refusal-path query remains allowed; a second statement elsewhere
+  needs its equivalence argued, not assumed.
+- **Supporting rules.** No redundant scan, query or validation survives where correctness is
+  preserved, and inefficiency is never compensated by more CPU, memory, timeouts, caps or
+  budgets (`PERF-R3`). Performance work may not trade accuracy, completeness, atomicity,
+  idempotency or product behaviour for speed.
+
+The rulings, their rejected alternatives and their consequences are the rows `PERF-R1` to
+`PERF-R3` of [the decision register](../00-overview/decision-register.md#performance-and-single-pass-processing);
+the milestone that proves them, its scope over ingestion and publication (T1) and dashboard
+retrieval (T2), and its acceptance conditions are [the PERF track](../roadmap/r-05-dashboard-performance.md#perf-01).
+What the pipeline writes, the managed overlap contract and the served response shapes remain
+owned by [the processing API](../03-processing/processing-api.md#aggregation-architecture),
+[data flow](../00-overview/data-flow.md#aggregation-architecture) and
+[the managed package-query API](../02-dashboards/dashboards-managed-query-api.md).
+
+**Current conformance is not assumed.** Theiss is the reference implementation of a template, and
+at the registration of `PERF-01` the shipped managed preparation is also where both redundancies
+were observed: it built one lazy canonical plan per member and executed it once per stored graph,
+and the managed read path computed a separate population census for some chart families.
+`PERF-01` owns closing both and auditing every shipped template and the generic path; this
+subsection states the rule those changes are measured against, and a new template is bound by it
+from its first upload
+([Create Dashboard → Plan the processing path](../11-guides/create-dashboard.md#plan-the-processing-path)).
+
 #### Loader Memory Ceiling and `.csv.gz` Expansion (`PRF-8`)
 
 The CSV loader is **measured, not optimised**: it is a known scaling ceiling,

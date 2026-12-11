@@ -32,6 +32,7 @@ related:
 | [TRR-02](roadmap/r-04-theiss-row-reduction.md#trr-02) | in-progress | tech-lead | 11 | 216 - Verify Theiss filter behavior and compare dashboard read timings |
 | [DAI-01](roadmap/r-05-dashboard-interaction-architecture.md#dai-01) | in-progress | tech-lead | 1 | 382 - Verify integrated interaction and performance |
 | [M03](roadmap/r-02-m03-release.md#m03) | blocked | maintainer | 2 | Maintainer publishes the PR workflow, runs the hosted pilot, and supplies the registry and rollback inputs |
+| [PERF-01](roadmap/r-05-dashboard-performance.md#perf-01) | planned | tech-lead | 10 | 369 - Fix aggregate-row budget accounting so the admitted ceiling compares with what a batch publishes |
 <!-- END:now -->
 
 ## Tracks
@@ -43,6 +44,7 @@ related:
 | [Identity and access (IA)](roadmap/r-03-identity-access.md) | Database concurrency, authentication, authorization and the security baseline. |
 | [Theiss row reduction and append (TRR)](roadmap/r-04-theiss-row-reduction.md) | Theiss stored-grain reduction and additive APPEND for managed dashboards. |
 | [Dashboard interaction (DAI)](roadmap/r-05-dashboard-interaction-architecture.md) | Draft/applied interaction standard, render isolation and options-only computation for dashboards. |
+| [Dashboard performance (PERF)](roadmap/r-05-dashboard-performance.md) | One canonical transformation per member and derived completeness for every dashboard template. |
 
 ## Gates
 
