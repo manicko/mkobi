@@ -461,6 +461,77 @@ asserts.
 
 ## Running Tests
 
+### Verification levels
+
+The suite answers three different questions. Pick the level a criterion needs
+before picking a command: a green lower level never answers the higher question.
+
+| Level | What it proves | Entry point in this repository |
+| --- | --- | --- |
+| Unit (component) | Correctness of an individual component | `.\Makefile.ps1 test`, `test-all`, `test-select` |
+| Integration | Correctness of the interaction between components | the same three targets, with the API driven in process |
+| Production acceptance | A specific scenario works under real production constraints | `.\Makefile.ps1 test-acceptance <module-or-node-id>` or `--scenario <name>` |
+
+Unit and integration both run through `.\Makefile.ps1 test`,
+`.\Makefile.ps1 test-all` and `.\Makefile.ps1 test-select`. The API half is
+exercised **in process**: the `async_client` fixture drives the app through
+`ASGITransport(app=app)` (`tests/conftest.py:1207`), so neither lane traverses
+the edge, the read-only root filesystem or the real storage volumes. They answer
+questions about the code under test, not about the deployment that fronts it.
+
+Production acceptance is the only lane that reaches those constraints. It runs
+`.\Makefile.ps1 test-acceptance <module-or-node-id>` or
+`.\Makefile.ps1 test-acceptance --scenario <name>` on the base production
+compose: `ENV=production`, the `prod` images, a non-root user, `read_only` root
+filesystems and the real nginx edge terminating TLS. Its composition,
+prerequisites and cleanup are in the
+[Docker Guide · Production acceptance lane](../11-guides/docker.md#production-acceptance-lane).
+
+**The rule.** Do not run every test through the heavy production environment.
+But a criterion that concerns any of the following **must** be evidenced at the
+production acceptance level; a component test with substituted dependencies may
+support it as regression coverage and never substitutes for it:
+
+- **Real filesystem limits** — a genuine `ENOSPC`, or a bounded staging volume
+  rather than a mocked capacity probe.
+- **Network interaction** — a request that must pass through the ingress.
+- **Resource consumption** — for example parser-slot saturation.
+- **The full worker processing lifecycle.**
+
+Two instruments carry these criteria:
+
+- `tests/test_constrained_volume_acceptance.py` runs a bounded shared staging
+  volume through the lane, asserts both real refusals on it and proves that
+  freeing space restores uploads without manual repair. The volume itself is
+  documented under
+  [Docker Guide · Constrained-volume acceptance](../11-guides/docker.md#constrained-volume-acceptance-staging).
+- `tests/test_live_joint_upload_acceptance.py` runs the live joint scenarios on
+  both upload routes through the edge, in **two configurations** selected by
+  scenario name:
+  - `.\Makefile.ps1 test-acceptance --scenario joint-ingestion` (or the module
+    path) runs against host-backed staging on the base reserve. It proves an
+    upload below and above the multipart rollover on both the legacy and managed
+    routes, the real worker lifecycle with its expected persisted results,
+    parser-slot saturation with `peak_in_use == slots`, the
+    `503 UPLOAD_STORAGE_UNAVAILABLE` + `Retry-After` refusal of excess
+    admission, and slot and temporary-resource release after success and after a
+    cancelled request.
+  - `.\Makefile.ps1 test-acceptance --scenario joint-ingestion-constrained` runs
+    on the bounded staging volume from task 370. It proves the known-size and
+    streamed refusals as separate paths, the absence of rows, members and
+    partials after each, recovery once capacity returns, and that the constrained
+    filesystem is the one the admission capacity check inspects and is shared by
+    the app and the worker.
+
+  Two runs rather than one, because a successful managed upload makes the worker
+  preflight `max_intermediate_bytes` (128 MiB) above the bound-derived reserve,
+  which cannot fit inside a small bounded volume; a refused upload never reaches
+  the worker, so the rejection scenarios do not need that headroom. Both
+  configurations derive the rollover from
+  `starlette.formparsers.MultiPartParser.spool_max_size` — `1,048,576` bytes —
+  rather than hardcoding it. The lane is documented under
+  [Docker Guide · Joint upload acceptance](../11-guides/docker.md#joint-upload-acceptance-live-and-constrained).
+
 ### Fast local checks
 
 Run `.\Makefile.ps1 uv-sync` once to install the locked Python dependencies and
@@ -618,9 +689,16 @@ What the lane can and cannot carry is a property of the module, not of the lane:
   the lane adds. `--scenario edge-tls` is that shape in its smallest form: an
   HTTPS request through the real ingress and a plain-HTTP redirect check.
 
-Task 282's joint scenarios — upload below and above the multipart rollover on
-both routes, the constrained-volume refusal, and lifecycle reconciliation —
-remain task 282's single acceptance and are not performed by this lane.
+The lane now runs the joint upload scenarios: both routes below and above the
+multipart rollover, parser-slot saturation, the known-size and streamed
+rejections on the bounded volume, and release and recovery. It runs them as
+`tests/test_live_joint_upload_acceptance.py`, in the `joint-ingestion` and
+`joint-ingestion-constrained` scenarios registered for it; which configuration
+proves what is set out in [Verification levels](#verification-levels). What
+remains task 282's own acceptance is the joint release gate, not the scenarios:
+it assembles the evidence from all four of its verification steps, records the
+fixture identity, the revisions, the reserve value and the receipts, and passes
+the gate.
 
 The canonical gate is `.\Makefile.ps1 test`, and it runs the suite inside the
 `test-app` container. That service bind-mounts `src/`, `tests/` and `docker/` from
