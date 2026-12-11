@@ -1,0 +1,262 @@
+id: '390'
+title: "Integrate every live caller with the canonical planning contract"
+type: documentation
+status: pending
+priority: medium
+risk: medium
+roadmap_milestone: PWF-01
+objective: OBJ-001
+executor: docs-specialist
+
+depends_on:
+  - "388"
+  - "389"
+
+source_reference: .ai/plans/97-outcome-driven-planning-workflow.md
+source_section: >-
+  Acceptance claim C6; "Decisions already fixed" item 4 (skill composition) and item 8 (one CLI).
+source_findings: ["PWF-01"]
+
+description: >-
+  Only `validate-implementation` currently invokes the planning procedure at all, and
+  `implement-plan-multiagent` carries an implicit second authoring instruction with no reference to
+  it, while the planner heuristics exist in five files. This task points every live caller at the one
+  procedure and removes the duplicated authoring rules. Each caller must state its caller identity,
+  its mode, its inputs, its output contract, its approval or permission barrier - so a read-only audit
+  request never becomes a repository mutation - and how a session resumes after it stops. The planning
+  lines of the agent role definitions get the same treatment, identically in both configured runtime
+  trees, and nothing else in those trees is consolidated.
+
+goals:
+  - make every live caller name the canonical procedure instead of restating it
+  - give each caller an explicit caller, mode, input and output contract
+  - keep every read-only caller read-only and give it a durable authorised handoff instead of a write
+  - remove the duplicated planner heuristics from the agent definitions that carry them
+  - state how a stopped session resumes, in the caller, not in a chat note
+
+files:
+  - path: .agents/skills/validate-implementation/SKILL.md
+    targets:
+      - type: section
+        name: "Findings and tasks"
+  - path: .agents/skills/validate-implementation/references/findings-and-tasks.md
+    targets:
+      - type: section
+        name: "Disposition and handoff"
+  - path: .agents/skills/validate-implementation/references/review-design.md
+    targets:
+      - type: section
+        name: "Rework routing"
+  - path: .agents/skills/implement-multiple-tasks/SKILL.md
+    targets:
+      - type: section
+        name: "Roles"
+  - path: .agents/skills/implement-multiple-tasks/references/contracts.md
+    targets:
+      - type: section
+        name: "Planner and implementor contract"
+  - path: .agents/skills/implement-plan-multiagent/SKILL.md
+    targets:
+      - type: section
+        name: "Plan to canonical decomposition"
+  - path: .agents/skills/spec-preparation/SKILL.md
+    targets:
+      - type: section
+        name: "Approval barrier and handoff"
+  - path: .agents/skills/audit-refine/SKILL.md
+    targets:
+      - type: section
+        name: "Finding disposition"
+  - path: .agents/skills/audit-multi-phase/SKILL.md
+    targets:
+      - type: section
+        name: "Finding disposition"
+  - path: .agents/skills/audit-bad-tests/SKILL.md
+    targets:
+      - type: section
+        name: "Recommendation to plan"
+  - path: .agents/skills/audit-test-performance/SKILL.md
+    targets:
+      - type: section
+        name: "Recommendation to plan"
+  - path: .agents/skills/audit-tests-failures/SKILL.md
+    targets:
+      - type: section
+        name: "Recommendation to plan"
+  - path: .agents/skills/audit-git-stale/SKILL.md
+    targets:
+      - type: section
+        name: "Report-only boundary"
+  - path: .agents/skills/audit-orphaned/SKILL.md
+    targets:
+      - type: section
+        name: "Finding disposition"
+  - path: .agents/skills/audit-phases-refinement/SKILL.md
+    targets:
+      - type: section
+        name: "Finding disposition"
+  - path: .agents/skills/audit-tests-full/SKILL.md
+    targets:
+      - type: section
+        name: "Recommendation to plan"
+  - path: .opencode/agents/planner.md
+    targets:
+      - type: section
+        name: "planning heuristics"
+  - path: .codex/agents/planner.toml
+    targets:
+      - type: section
+        name: "instructions"
+
+changes:
+  - action: replace_links_with_contracts
+    description: >-
+      In every caller, replace "hand every blocking finding to plan-tasks" with a delegation brief
+      that names the operation, the required input, the always-returned output and the permission
+      barrier, and that states the procedure must be carried or loaded by id at delegation time. Add
+      one line to each caller: a link is not evidence that the procedure ran.
+  - action: add_the_permission_barrier
+    description: >-
+      For every read-only caller - `validate-implementation`, `spec-preparation` before approval and
+      every `audit-*` entry point - state that an unauthorised request returns a durable authorised
+      handoff or a proposed intake and mutates nothing, and that the repository mutation happens only
+      under an explicit authorisation. Name the approval that lifts the barrier per caller.
+  - action: remove_duplicated_heuristics
+    description: >-
+      Delete the planner heuristics that duplicate `plan-tasks/references/decomposition-rules.md` from
+      `.opencode/agents/planner.md` and `.codex/agents/planner.toml` and replace each block with a
+      pointer to the procedure. Apply the identical text to both trees; do not otherwise consolidate
+      them, and leave any non-planning content untouched.
+  - action: fix_the_implicit_second_route
+    description: >-
+      Remove `implement-plan-multiagent`'s "align any new implementation task with
+      `task_template.yaml`" instruction and replace it with a delegation to the procedure before
+      dispatch, so no second authoring route survives. State that the plan it produces is order,
+      decisions and constraints only.
+  - action: fix_the_closure_mandate
+    description: >-
+      Correct `implement-multiple-tasks/references/contracts.md` where it mandates a byte-identical
+      move, and point it at the closure contract 385 wrote and the helper 389 changed. Keep the
+      caller's execution and validation responsibilities intact; only the authoring and closure rules
+      move.
+  - action: classify_every_audit_entry_point
+    description: >-
+      Cover all nine live `audit-*` skills - `audit-bad-tests`, `audit-git-stale`, `audit-multi-phase`,
+      `audit-orphaned`, `audit-phases-refinement`, `audit-refine`, `audit-test-performance`,
+      `audit-tests-failures`, `audit-tests-full` - and classify each in one table as either a findings
+      producer that may hand off to planning, or report-only, with the evidence for the classification:
+      whether it emits numbered findings, whether it already writes a task plan, and which permission
+      barrier it sits behind. A skill with no finding output says so explicitly instead of being left
+      out of the inventory.
+  - action: record_the_first_execution_trace
+    description: >-
+      For every caller, record one invocation trace under `.ai/tmp/pwf-01/traces/` while the
+      integration is fresh: runtime, caller, role, mode, inputs, the mutated task or objective ids and
+      paths, the state delta and the returned contract. 390 owns the caller contract and this first
+      evidence for each caller; 396 re-executes them independently. A trace that shows no state delta
+      proves nothing and is not accepted.
+  - action: state_the_resume_rule
+    description: >-
+      In every caller, state the persisted handoff: what the caller must record when it stops at a
+      permission, budget, evidence or decision boundary, and where a successor reads it. A caller that
+      cannot resume is a defect of this task.
+
+acceptance_criteria:
+  - >-
+    Every caller named in this task states caller, mode, inputs, output contract and permission
+    barrier, and none restates a planning rule the procedure owns. Evidence: a caller inventory with
+    one row per file naming its five declarations and the rules it removed.
+  - >-
+    A read-only caller's text makes the mutation impossible without authorisation and names the
+    handoff it returns instead. Evidence: the quoted boundary paragraph per read-only caller.
+  - >-
+    All nine live `audit-*` skills appear in the caller inventory, each classified as a findings
+    producer or report-only with its evidence, and none is silently absent. Evidence: the audit
+    classification table with nine rows.
+  - >-
+    Every caller carries one recorded invocation trace under `.ai/tmp/pwf-01/traces/` with runtime,
+    caller, role, mode, inputs, mutated ids and paths and the state delta, and A19 to A24 each name the
+    caller whose contract they prove. Evidence: the trace inventory and its per-caller state deltas.
+  - >-
+    No second authoring route remains: a repository-wide search for task-authoring instructions
+    outside the procedure returns only caller-specific validation or execution responsibilities.
+    Evidence: the search command and its reviewed output.
+  - >-
+    The planner heuristics removed from `.opencode` and `.codex` are replaced by an identical pointer
+    in both, and no non-planning content changed. Evidence: the two diffs, side by side.
+  - >-
+    The byte-identical-move mandate is gone from `contracts.md` and points at the closure contract
+    instead. Evidence: the quoted replacement and the removed sentence.
+  - >-
+    Every relative link in the changed skills still resolves. Evidence: `roadmap check`'s skill-link
+    class with the verdict quoted before and after.
+
+acceptance_evidence:
+  - "Criterion 1: the caller inventory table with its five declarations per row."
+  - "Criterion 2: the read-only boundary paragraphs, quoted per caller."
+  - "Criterion 3: the nine-row audit classification table with its evidence per row."
+  - "Criterion 4: the trace inventory under `.ai/tmp/pwf-01/traces/` with a state delta per caller."
+  - "Criterion 5: the authoring-instruction search with its reviewed output."
+  - "Criterion 6: both runtime-tree diffs."
+  - "Criterion 7: the corrected contracts paragraph."
+  - "Criterion 8: both `roadmap check` verdicts."
+
+tests_to_run:
+  - "uv run --no-sync python .ai/tools/roadmap.py check"
+  - ".\\Makefile.ps1 roadmap-check"
+
+out_of_scope:
+  - >-
+    The independent re-execution of every caller. 390 records the first trace per caller; 396
+    re-executes A19 to A24 independently and judges them. This task does not claim the independent
+    verdict.
+  - >-
+    The procedure itself. 388 owns `plan-tasks`; this task never restates its operations.
+  - >-
+    Consolidating `.kilo`, `.codex` and `.opencode` beyond the planning lines. The retired `.kilo`
+    tree stays as history, and no other parity difference between the two live trees is resolved here.
+  - >-
+    Rewriting `.codex/agent-permissions.md` or any permission matrix. The barrier is stated in the
+    caller; the permission model is not changed by this milestone.
+  - >-
+    Adding a runtime capability that does not exist, such as native skill nesting.
+
+documentation_impact:
+  affected:
+    - path: .agents/skills/validate-implementation/SKILL.md
+      action: update
+    - path: .agents/skills/validate-implementation/references/findings-and-tasks.md
+      action: update
+    - path: .agents/skills/validate-implementation/references/review-design.md
+      action: update
+    - path: .agents/skills/implement-multiple-tasks/SKILL.md
+      action: update
+    - path: .agents/skills/implement-multiple-tasks/references/contracts.md
+      action: update
+    - path: .agents/skills/implement-plan-multiagent/SKILL.md
+      action: update
+    - path: .agents/skills/spec-preparation/SKILL.md
+      action: update
+    - path: .agents/skills/audit-refine/SKILL.md
+      action: update
+    - path: .agents/skills/audit-multi-phase/SKILL.md
+      action: update
+    - path: .agents/skills/audit-bad-tests/SKILL.md
+      action: update
+    - path: .agents/skills/audit-test-performance/SKILL.md
+      action: update
+    - path: .agents/skills/audit-tests-failures/SKILL.md
+      action: update
+    - path: .agents/skills/audit-git-stale/SKILL.md
+      action: update
+    - path: .agents/skills/audit-orphaned/SKILL.md
+      action: update
+    - path: .agents/skills/audit-phases-refinement/SKILL.md
+      action: update
+    - path: .agents/skills/audit-tests-full/SKILL.md
+      action: update
+    - path: .opencode/agents/planner.md
+      action: update
+    - path: .codex/agents/planner.toml
+      action: update
+  no_impact_reason:

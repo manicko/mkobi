@@ -1,0 +1,268 @@
+id: '394'
+title: "Document the inventory, cadence and roadmap navigation and correct the baseline drift"
+type: documentation
+status: pending
+priority: medium
+risk: low
+roadmap_milestone: PWF-01
+objective: OBJ-001
+executor: docs-specialist
+
+depends_on:
+  - "393"
+
+source_reference: .ai/plans/97-outcome-driven-planning-workflow.md
+source_section: >-
+  Acceptance claim C7; the A30 and A31 rows (the semantic sweep and its due record); "Risks and
+  limits" (hosted scheduling); the known baseline drift in "Temporary compatibility policy".
+source_findings: ["PWF-01"]
+
+description: >-
+  The repository has no documented inventory of its key documents, no owner per category, no review
+  cadence and no navigation for a generated roadmap that now carries more than a counts table.
+  `docs/ROADMAP.md` explains nothing about the legend or how to regenerate a region, and the six track
+  documents are hand mirrors of registry state that have already drifted: `r-03` says IA-01 is
+  `planned` where the registry says `in-progress`, and `r-04` says TRR-02 has five conditions where the
+  registry has six. This task writes the inventory, ownership and cadence mapping once in the existing
+  overview document with a fixed policy - a monthly full sweep owned by `tech-lead`, scoped to the
+  inventoried key normative documents, first evidence dated 2026-12-11 and next due 2027-01-11 -
+  replaces the track documents' status mirrors with navigation, documents the ROADMAP legend and
+  regeneration commands, runs and records the first full sweep, and corrects the seven genuinely
+  broken anchors the baseline identified.
+
+goals:
+  - publish one inventory mapping with category, source of truth, owner, check and trigger
+  - publish the review record the cadence reader and the `docs-audit` gate consume, backed by a real sweep: monthly, owner `tech-lead`, next due 2027-01-11
+  - make ROADMAP.md explain its own legend, navigation and regeneration commands
+  - convert the track documents from hand status mirrors to navigation with no divergent state
+  - correct the seven anchors that resolve under no algorithm
+
+files:
+  - path: docs/00-overview/doc-maintenance-rules.md
+    targets:
+      - type: section
+        name: "Documentation inventory"
+      - type: section
+        name: "Ownership and review cadence"
+      - type: section
+        name: "Links and anchors"
+  - path: docs/roadmap/r-06-planning-workflow.md
+    targets:
+      - type: section
+        name: "PWF-01"
+      - type: section
+        name: "Navigation"
+  - path: docs/00-overview/doc-review-2026-12.md
+    targets:
+      - type: document
+        name: "first full-document review record"
+  - path: docs/ROADMAP.md
+    targets:
+      - type: section
+        name: "Purpose"
+      - type: section
+        name: "Tracks"
+      - type: section
+        name: "Gates"
+      - type: section
+        name: "Archive"
+  - path: docs/roadmap/r-01-pa-ingestion.md
+    targets:
+      - type: section
+        name: "milestone sections"
+  - path: docs/roadmap/r-02-m03-release.md
+    targets:
+      - type: section
+        name: "milestone sections"
+  - path: docs/roadmap/r-03-identity-access.md
+    targets:
+      - type: section
+        name: "IA-01"
+  - path: docs/roadmap/r-04-theiss-row-reduction.md
+    targets:
+      - type: section
+        name: "TRR-02"
+  - path: docs/roadmap/r-05-dashboard-interaction-architecture.md
+    targets:
+      - type: section
+        name: "DAI-01"
+  - path: docs/00-overview/overview.md
+    targets:
+      - type: section
+        name: "the link to SPEC.md section 14"
+  - path: docs/01-auth/auth-api.md
+    targets:
+      - type: section
+        name: "the link to SPEC.md section 14"
+  - path: docs/03-processing/processing-api.md
+    targets:
+      - type: section
+        name: "the broken data-models and deployment anchors"
+  - path: docs/05-health/health-api.md
+    targets:
+      - type: section
+        name: "the link to SPEC.md section 14"
+  - path: docs/06-backend/architecture.md
+    targets:
+      - type: section
+        name: "the link to SPEC.md section 14"
+  - path: docs/09-database/schema-processing.md
+    targets:
+      - type: section
+        name: "the dashboards-api anchor"
+
+changes:
+  - action: write_the_inventory
+    description: >-
+      Fill the inventory schema 393 published, in the existing overview document: for each key category
+      - product specification, architecture, decision register and ADRs, API and schema contracts,
+      runbooks, template guidance, development process, AGENTS files, skills and task schemas, roadmap -
+      the authoritative path, its owner, its dependent code or contract, its check and its trigger.
+      Reuse existing metadata and registries where they already carry the fact, and state that the table
+      is the only copy. 393 defines the shape; this task supplies the content its `WARN` findings name.
+  - action: write_the_cadence_record
+    description: >-
+      Write the review record 393's reader and its `docs-audit --due` gate consume, with the values
+      fixed here rather than inherited: cadence **monthly**, owner `tech-lead`, scope = the inventoried
+      key normative documents, `last_review: 2026-12-11` for this first sweep and the next due date
+      **2027-01-11**. Record the report path and the scope the sweep actually covered. The record is a
+      deliberate policy, not a leftover default, and this task writes both the record and the
+      `docs/00-overview/doc-review-2026-12.md` report it names. Bumping the date without a report is a
+      failure by construction in `docs-audit`.
+  - action: run_the_semantic_sweep
+    description: >-
+      Execute the full inventoried-key-document sweep by hand and record it: read each key document
+      against its code, contract and decisions, and raise one finding per contradiction with its
+      document, its claim, the source of truth and the correction. A30 and A31 are proven here - a prose
+      contradiction no structural check can see becomes a specific finding, and the sweep's due state,
+      scope and evidence are recorded rather than claimed. Route every finding to a task or a ruling; a
+      report that drops one is not a sweep.
+  - action: document_the_roadmap_navigation
+    description: >-
+      Document the legend the generated regions use, how to read the hierarchy and the dependency
+      graphs, and the exact regeneration commands with their order. Replace the hand-written Gates
+      diagram only once the generated dependency graph provably covers its content, and keep every
+      hand-written explanation that still holds outside the markers.
+  - action: convert_track_documents_to_navigation
+    description: >-
+      Replace the per-track status mirror with navigation, for `r-01` to `r-05` and for `r-06`, which
+      this milestone authored: a pointer to the generated view for state, a pointer to the plan for
+      order, and the track's own scope and link set. Remove the milestone status column and the
+      duplicated condition list - including `r-06`'s hand-maintained claim table, which duplicates the
+      plan's proving-task mapping - so no track document can contradict the registry or the plan again.
+      The plan stays the single home of the claim→task mapping.
+  - action: correct_the_known_drift
+    description: >-
+      Correct the two recorded contradictions as part of the conversion - `r-03` states IA-01's status
+      from the registry rather than from a stale copy, and `r-04` states TRR-02's six conditions - and
+      state that the registry wins on any disagreement, so the next drift is a check finding rather than
+      a reader's discovery.
+  - action: correct_the_broken_anchors
+    description: >-
+      Correct the seven anchors that no algorithm resolves: the four links to a `SPEC.md` section that
+      does not exist, the `#data-models` anchor, the deployment queue-telemetry anchor and the
+      dashboards filter-value-source anchor. Correct the target document where the anchor should exist
+      and the link where the target moved; do not delete a link to make the gate pass. Then remove the
+      corresponding `KNOWN_BROKEN_ANCHORS` entries with 395's cutover, and report the seven as resolved
+      with the check output that proves it.
+
+acceptance_criteria:
+  - >-
+    One inventory table classifies every key category with source, owner, check and trigger, and no
+    second copy of that mapping exists. Evidence: the quoted table and a search showing no competing
+    mapping.
+  - >-
+    The cadence record exists with the fixed policy - monthly, owner `tech-lead`, scope limited to the
+    inventoried key normative documents, `last_review: 2026-12-11` and a next due date of
+    `2027-01-11` - and the report it names records the date, the covered scope and a routed finding per
+    item. Evidence: the record, the report and `docs-audit --due` exiting 0.
+  - >-
+    `docs/ROADMAP.md` explains the legend, how to read each generated view and the regeneration
+    commands in order, all outside the generated markers. Evidence: the quoted section and a render that
+    preserves it.
+  - >-
+    No track document states a milestone status or a duplicated condition list, and reading the five
+    tracks produces no contradiction with the registry. Evidence: the five diffs and the recorded
+    comparison, including the IA-01 and TRR-02 corrections.
+  - >-
+    Every one of the seven anchors resolves, and the declared `KNOWN_BROKEN_ANCHORS` entries remain
+    `WARN` until 395's cutover removes them - they are not "gone" from the module by this task. Evidence:
+    the check output with the seven anchors resolving, the entries still listed as `WARN` with their
+    owner, and no new failure.
+  - >-
+    The concerning-scope semantic sweep is recorded: A30's prose contradiction becomes a specific
+    finding with its document, claim, source of truth and correction, and A31's due state, covered scope
+    and evidence are recorded rather than claimed, with the hosted path reported unproven. Evidence: the
+    sweep report's finding table and its due-state section.
+  - >-
+    The review recorded in the cadence report is a real sweep: its findings name the document, the claim
+    and the correction, and any finding it did not fix is routed to a task or a ruling rather than
+    dropped. Evidence: the report's finding table with one routed disposition per row.
+
+acceptance_evidence:
+  - "Criterion 1: the inventory table and the no-second-copy search."
+  - "Criterion 2: the cadence record with its fixed policy, the review report and the `docs-audit --due` exit 0."
+  - "Criterion 3: the quoted navigation section and the render diff that preserves it."
+  - "Criterion 4: the six track diffs (r-01 to r-06) and the registry comparison."
+  - "Criterion 5: the link-class output with the seven anchors resolved and the entries still WARN."
+  - "Criterion 6: the sweep report's finding table with its dispositions and the due-state section."
+  - "Criterion 7: the routed findings with the document, claim and correction each one names."
+
+tests_to_run:
+  - "uv run --no-sync python .ai/tools/roadmap.py check"
+  - "uv run --no-sync python .ai/tools/roadmap.py docs-audit --due"
+  - ".\\Makefile.ps1 roadmap-check"
+
+out_of_scope:
+  - >-
+    Removing the `KNOWN_BROKEN_ANCHORS` entries and making the link class strict. That is 395's
+    cutover; this task corrects the text and reports it resolved.
+  - >-
+    Scheduling a hosted documentation review. The due record, the report and the `docs-audit --due`
+    gate are the implemented local fallback; a hosted run is reported unproven by 396, and the
+    shared `roadmap-check` lane keeps the same fact as a warning rather than a failure.
+  - >-
+    Choosing the cadence or the owner. Both are fixed here - monthly, `tech-lead`, next due
+    2027-01-11 - because they are policy the maintainer approves now, not an inherited default.
+  - >-
+    Semantic review of product documents outside the key categories, and any product claim correction
+    that needs an owner ruling.
+  - >-
+    Restating the lifecycle, artifact ownership or retention rules. 385 owns them and the track
+    documents link there.
+  - >-
+    Adding a second roadmap, a status table or a hand-maintained next-action list in any track document.
+
+documentation_impact:
+  affected:
+    - path: docs/00-overview/doc-maintenance-rules.md
+      action: update
+    - path: docs/roadmap/r-06-planning-workflow.md
+      action: update
+    - path: docs/00-overview/doc-review-2026-12.md
+      action: create
+    - path: docs/ROADMAP.md
+      action: update
+    - path: docs/roadmap/r-01-pa-ingestion.md
+      action: update
+    - path: docs/roadmap/r-02-m03-release.md
+      action: update
+    - path: docs/roadmap/r-03-identity-access.md
+      action: update
+    - path: docs/roadmap/r-04-theiss-row-reduction.md
+      action: update
+    - path: docs/roadmap/r-05-dashboard-interaction-architecture.md
+      action: update
+    - path: docs/00-overview/overview.md
+      action: update
+    - path: docs/01-auth/auth-api.md
+      action: update
+    - path: docs/03-processing/processing-api.md
+      action: update
+    - path: docs/05-health/health-api.md
+      action: update
+    - path: docs/06-backend/architecture.md
+      action: update
+    - path: docs/09-database/schema-processing.md
+      action: update
+  no_impact_reason:

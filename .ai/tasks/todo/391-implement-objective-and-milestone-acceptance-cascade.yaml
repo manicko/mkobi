@@ -1,0 +1,186 @@
+id: '391'
+title: "Implement the objective and milestone acceptance cascade"
+type: implementation
+status: pending
+priority: high
+risk: high
+roadmap_milestone: PWF-01
+objective: OBJ-001
+executor: implementor
+
+depends_on:
+  - "387"
+  - "390"
+  - "393"
+
+source_reference: .ai/plans/97-outcome-driven-planning-workflow.md
+source_section: >-
+  Acceptance claim C9; "Acceptance mapping" rows A08 and A34; "Temporary compatibility policy".
+source_findings: ["PWF-01"]
+
+description: >-
+  Add the milestone half of `.ai/tools/planning_acceptance.py` and expose it as
+  `roadmap.py milestone accept-check`, a read-only gate that answers one question: may this milestone
+  close? It refuses while a mandatory objective is active, while a material finding has no
+  disposition, while a required criterion has no evidence at a pinned revision, while mandatory
+  documentation has drifted, and while required work sits deferred or rejected without an owner scope
+  amendment. It distinguishes an advisory disposition from a required one, so an advisory item never
+  counts as an invented scope reduction and a deferred required item never slips through as one. It
+  also carries the two admission rules the objective ledger needs: a non-milestone objective must be
+  explicitly authorised, and routine maintenance may omit objective membership only with an explicit
+  classification and its justification.
+
+goals:
+  - answer acceptance readiness read-only, with no side effect on any file
+  - refuse for each of the five blocking conditions with the exact ids and the required action
+  - require per-criterion evidence at a pinned revision and print the table
+  - keep advisory dispositions advisory and required deferrals blocking without an amendment
+  - refuse an unauthorised non-milestone objective and an unclassified routine-maintenance task
+
+files:
+  - path: .ai/tools/planning_acceptance.py
+    targets:
+      - type: function
+        name: milestone_accept_check
+      - type: function
+        name: criterion_evidence_table
+      - type: function
+        name: undisposed_findings
+      - type: function
+        name: documentation_drift
+      - type: function
+        name: scope_amendment
+      - type: function
+        name: admit_non_milestone_objective
+      - type: function
+        name: classify_routine_maintenance
+      - type: class
+        name: AcceptanceBlocker
+      - type: constant
+        name: BLOCKER_CODES
+  - path: .ai/tools/roadmap.py
+    targets:
+      - type: function
+        name: command_milestone
+      - type: function
+        name: _build_parser
+  - path: tests/test_planning_acceptance.py
+    targets:
+      - type: module
+        name: test_planning_acceptance
+
+changes:
+  - action: add_the_milestone_gate
+    description: >-
+      `milestone_accept_check(root, milestone_id)` returns a blocker list; the CLI prints one line per
+      blocker with its code, the offending id and the required action, exits `1` on any blocker and
+      `0` only when every mandatory condition holds. It is read-only: it acquires no lock, writes no
+      journal and mutates no file, and a test asserts that a call leaves every digest unchanged.
+  - action: add_the_five_blocking_conditions
+    description: >-
+      Refuse while a mandatory objective for the milestone is `active`; while a material finding in a
+      closing research or audit record has no disposition; while a required criterion has no evidence
+      entry, or its evidence names no revision or a revision that does not contain the artifact; while
+      mandatory documentation named by the objective's or the milestone's documentation obligation has
+      drifted; and while work required by `accepts_when` is deferred or rejected without an owner scope
+      amendment naming the requirement, the rationale and the authority.
+  - action: consume_the_documentation_audit_gate
+    description: >-
+      Add a sixth, documentation-specific refusal that reads 393's `docs_audit_result`: a milestone
+      whose mandatory full documentation sweep is overdue, or whose required review evidence is absent,
+      cannot be accepted. This is where a stale review blocks - the gate - while `roadmap.py check`
+      keeps the same fact visible as a warning so the shared CI lane never reddens for unrelated work.
+      A missing checker or an unreadable record is reported as `BLOCKED` with its owner, never as
+      clean.
+  - action: separate_advisory_from_required
+    description: >-
+      Classify each undisposed item as `required` or `advisory` from the disposition vocabulary rather
+      than from its author's convenience, and refuse only the required class. An advisory item is
+      reported and does not block; an accepted bound is valid only with the owner's authorisation
+      recorded.
+  - action: add_the_evidence_table
+    description: >-
+      Emit one row per `accepts_when` item and per mandatory criterion: the requirement, the proving
+      task ids, the evidence path, the pinned revision, the observation and the verdict - with
+      `NOT RUN` and `BLOCKED` as explicit verdicts that never read as passed.
+  - action: add_the_admission_rules
+    description: >-
+      Refuse a `milestone: null` objective without an explicit authorisation field naming the
+      authorising actor and its scope, and refuse a task that omits objective membership while claiming
+      routine maintenance without an explicit classification and its justification. Distinguish the
+      refusal from a legitimate, previously authorised non-milestone objective.
+
+acceptance_criteria:
+  - >-
+    Each of the five blocking conditions is refused separately, with the offending id and the
+    required action, and the fixture with none of them passes. Evidence: six fixture cases with their
+    printed blockers.
+  - >-
+    A required item deferred without an owner scope amendment blocks, and the same item with a valid
+    amendment passes with the amendment quoted in the report. Evidence: the paired cases.
+  - >-
+    An advisory disposition does not block and is not reported as a scope reduction. Evidence: the
+    advisory fixture.
+  - >-
+    The evidence table shows one row per `accepts_when` item and per mandatory criterion with path,
+    revision and observation, and a missing revision is visible as `BLOCKED`. Evidence: the printed
+    table for the fixture and for `PWF-01` itself.
+  - >-
+    An unauthorised non-milestone objective and an unclassified routine-maintenance task are each
+    refused. Evidence: the two refusal cases.
+  - >-
+    Documentation drift is detected through 393's real checker over an explicit edge, not a forward
+    reference, and a degraded or missing checker is reported as `BLOCKED` rather than treated as clean.
+    Evidence: the drift fixture, the checker-invocation note and the missing-checker case.
+  - >-
+    The gate is read-only: it acquires no lock, writes no journal and mutates no file. Evidence: the
+    digest table of the registry, the ledger and the archive before and after a gate run.
+  - >-
+    An overdue mandatory documentation sweep and an absent review record each block acceptance through
+    393's `docs_audit_result`, while the same two facts remain `WARN` in `roadmap.py check` and
+    `docs-audit --due` is the command that fails. Evidence: the two refusal cases, the corresponding
+    `check` warnings and the `docs-audit` exit codes side by side.
+
+acceptance_evidence:
+  - "Criterion 1: six fixture cases with the exact printed blocker lines."
+  - "Criterion 2: the deferred-with and deferred-without-amendment pair."
+  - "Criterion 3: the advisory fixture output."
+  - "Criterion 4: the two evidence tables, quoted."
+  - "Criterion 5: the two admission refusals."
+  - "Criterion 6: the drift fixture, the checker invocation and the missing-checker case."
+  - "Criterion 7: the digest table proving the gate is read-only."
+  - "Criterion 8: the two documentation refusals beside the `check` warnings and `docs-audit` exit codes."
+
+tests_to_run:
+  - "uv run --no-sync pytest tests/test_planning_acceptance.py -q --no-cov"
+  - "uv run --no-sync ruff check .ai/tools/planning_acceptance.py"
+  - "uv run --no-sync python .ai/tools/roadmap.py check"
+
+out_of_scope:
+  - >-
+    Performing the acceptance. Appending the archive row, writing the receipts and purging the
+    disposable artifacts are 397; the transition itself remains the maintainer's or an independent
+    validator's. This task refuses or permits and never applies.
+  - >-
+    The objective lifecycle verbs. 387 owns them; this task reads objective state and never sets it.
+  - >-
+    Deciding that `PWF-01` itself is acceptable. This task ships the mechanism; 396 proves the
+    milestone and the maintainer signs it.
+  - >-
+    Correcting any documentation drift the gate reports. The owning task fixes it; a gate that repairs
+    its own finding cannot be trusted.
+  - >-
+    Inventing the disposition vocabulary. It is the one 388 wrote and 385 documented.
+
+documentation_impact:
+  affected:
+    - path: .ai/tools/planning_acceptance.py
+      action: update
+    - path: .ai/tools/roadmap.py
+      action: update
+    - path: tests/test_planning_acceptance.py
+      action: update
+  no_impact_reason: >-
+    No `docs/` change: the acceptance gate's conditions are the milestone's `accepts_when` in the
+    registry plus the objective criteria in the ledger, and 385 already stated who may perform the
+    transition. Restating them in prose would create a third copy of the same rule.

@@ -1,0 +1,126 @@
+# Durable original objectives. The only home for an objective statement, its criteria,
+# its per-criterion evidence and its closure disposition.
+#
+# Write authority:
+#   - `statement`, `owner`, `milestone`, `kind`, `scope`, `criteria`, `sources`: written once at
+#     admission by the admitting authority and append-only afterwards; an amendment is added to
+#     `amendments` and never rewrites them.
+#   - `state` and `disposition`: only an independent validator or the maintainer, at a gate.
+#   - Membership of a task in an objective is NOT stored here. It is read from each task's
+#     `objective:` field, so the join has exactly one home.
+#
+# Schema: version 1. The loader is `.ai/tools/planning_state.py`; the contract is
+# `docs/00-overview/development-process.md#objective-lifecycle`.
+
+version: 1
+
+objectives:
+  - id: OBJ-001
+    statement: >
+      Replace the repository's planning artifacts with an outcome-driven workflow: an objective that
+      exists before discovery and carries per-criterion evidence, one typed canonical state with a
+      single owner per fact, one shared readiness and integrity engine, one composable planning
+      procedure, documentation drift that blocks acceptance, a generated living roadmap, and
+      evidence-gated acceptance with recoverable state transitions — delivered without a second
+      state store, a database or a requirements-management platform.
+    owner: tech-lead
+    milestone: PWF-01
+    kind: product
+    scope: >
+      The process, tooling and documentation that govern planning, dispatch and acceptance in this
+      repository: the new `.ai/tools/planning_*.py` modules and the existing `roadmap.py` CLI, check
+      and render; `.ai/roadmap.yaml`, this ledger and `.ai/tasks/**` including the move-check helper;
+      `.agents/skills/plan-tasks/**` and every live caller of it, with the planning lines of the agent
+      role definitions; `docs/00-overview/development-process.md`, `docs/roadmap/**`, `docs/ROADMAP.md`
+      and the existing CI entry points; and the live migration of the current task, milestone and
+      historical-residual state. Product runtime behaviour, unrelated runtime-tree consolidation and
+      cosmetic hygiene are excluded.
+    state: active
+    criteria:
+      - id: C1
+        statement: >
+          An objective exists with a stable, never-reused id before any finding does, carrying its
+          owner, scope and per-criterion evidence obligation; findings attach to it without replacing
+          it, task membership is derived from task references, and its statement and criteria survive
+          an amendment unchanged.
+        mandatory: true
+        requires_discovery: false
+      - id: C2
+        statement: >
+          `.ai/roadmap.yaml`, this ledger, `.ai/tasks/` and the decision register each keep their
+          appointed facts, a typed versioned loader rejects a duplicate key, a duplicate id, an
+          unknown field and an unknown version, and no second state store exists.
+        mandatory: true
+        requires_discovery: false
+      - id: C3
+        statement: >
+          A task closes with a recorded terminal state and its evidence while its original
+          requirements are proven unchanged, a research outcome closes with a question-specific
+          verdict and a disposition for every material finding, and after migration no `done/` file
+          contradicts its queue.
+        mandatory: true
+        requires_discovery: false
+      - id: C4
+        statement: >
+          Every active objective has a real resolvable continuation — ready work, a planned stage with
+          trigger and owner, a pending decision, a ready gate or an owned blocker — and no active
+          objective is left with zero actionable continuation while sibling objectives have work.
+        mandatory: true
+        requires_discovery: false
+      - id: C5
+        statement: >
+          One readiness implementation is consumed by `roadmap.py check`, its render, dispatch
+          selection and the acceptance gates, and it rejects dangling, self, cyclic, ambiguous,
+          cancelled and superseded prerequisites while resolving a retired id through a durable
+          receipt.
+        mandatory: true
+        requires_discovery: false
+      - id: C6
+        statement: >
+          `plan-tasks` is the only task-authoring procedure, every live caller states its caller,
+          mode, inputs, output contract and permission barrier, and composition is proven by an actual
+          delegated execution trace with a state delta rather than by a link.
+        mandatory: true
+        requires_discovery: false
+      - id: C7
+        statement: >
+          Links and anchors across `docs/**`, frontmatter and id integrity, record schema, generated
+          region freshness and Mermaid structure are checked in the existing `roadmap-check` lane with
+          the GitHub slug rule; the review cadence is a warning in that shared lane and a hard failure
+          in the read-only `docs-audit --due` command and at acceptance; and a structural pass is never
+          reported as a render.
+        mandatory: true
+        requires_discovery: false
+      - id: C8
+        statement: >
+          `docs/ROADMAP.md` renders a global map of every current milestone and, per current
+          milestone, one top-down `Milestone → Objective → Task` hierarchy that includes retained done
+          and cancelled tasks with task type, id and state labels, plus separate dependency graphs with
+          prerequisite-to-dependent arrows and dashed external gates, and a second render is
+          byte-identical with hand prose preserved.
+        mandatory: true
+        requires_discovery: false
+      - id: C9
+        statement: >
+          Objective and milestone acceptance is refused while a mandatory criterion is unproven, a
+          material finding is undisposed or mandatory documentation has drifted; an accepted
+          milestone's archive row and durable objective outcome evidence survive cleanup at the revision
+          they actually exist in, and a cancelled prerequisite never satisfies a dependent.
+        mandatory: true
+        requires_discovery: false
+      - id: C10
+        statement: >
+          One authorized writer per operation under a single-writer and optimistic revision guard; a
+          multi-file state transition recovers from interruption, a duplicate invocation is safe, no
+          partially applied state is ever reported or accepted, and bounded session authority is
+          preserved.
+        mandatory: true
+        requires_discovery: false
+    sources:
+      - source: .ai/plans/97-outcome-driven-planning-workflow.md
+        section: "Acceptance mapping — the ten claims PWF-01 is accepted against (C1–C10, one per R01–R10)"
+        findings: [PWF-01]
+      - source: .ai/roadmap.yaml
+        section: "milestones.PWF-01.accepts_when"
+        findings: [PWF-01]
+    amendments: []

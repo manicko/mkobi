@@ -1,0 +1,256 @@
+id: '386'
+title: "Implement one shared readiness, dependency and integrity engine"
+type: implementation
+status: pending
+priority: high
+risk: high
+roadmap_milestone: PWF-01
+objective: OBJ-001
+executor: implementor
+
+depends_on:
+  - "384"
+
+source_reference: .ai/plans/97-outcome-driven-planning-workflow.md
+source_section: >-
+  "Decisions already fixed" items 2, 7 and 8; the ten acceptance claims C4 and C5; "Temporary
+  compatibility policy".
+source_findings: ["PWF-01"]
+
+description: >-
+  Create `.ai/tools/planning_graph.py` as the single graph and readiness implementation, and make
+  `roadmap.py check`, `roadmap.py next_action` and `roadmap.py render` consume it so the check, the
+  rendered roadmap, dispatch selection and the future acceptance gates cannot disagree. Today
+  `depends_on`, `verifies` and a task-level `blocked_by` have zero readers, `next_action` sorts by
+  numeric prefix, and the roadmap advertises task 216 as TRR-02's next action while both of its
+  prerequisites do not exist. The engine answers readiness from prerequisites, terminal outcomes,
+  external blockers, approvals, required evidence and milestone eligibility; it orders by the existing
+  priority policy with a deterministic tie-breaker rather than by number; and it reports dangling,
+  self, cyclic, ambiguous legacy, cancelled and superseded prerequisites plus per-objective continuity
+  - including the case where a stranded objective sits beside healthy siblings. Because readiness
+  changes what the `Now` block says, this task also owns that row: it renders it and proves a
+  byte-stable second render instead of claiming an unchanged baseline.
+
+goals:
+  - one `readiness()` every consumer calls, with the same answer in check, render and dispatch
+  - a deterministic order that honours the full live priority vocabulary before numeric prefix
+  - a milestone with open but unready work renders a real blocker, decision or acceptance action
+  - integrity findings that name the ids, the reason and the required owner or action
+  - per-objective continuity that fails for the stranded objective even when siblings have work
+  - stale placeholders and overdue deferrals surfaced as actionable rather than as permanent success
+
+files:
+  - path: .ai/tools/planning_graph.py
+    targets:
+      - type: module
+        name: planning_graph
+      - type: class
+        name: TaskGraph
+      - type: class
+        name: Readiness
+      - type: class
+        name: IntegrityFinding
+      - type: function
+        name: build_graph
+      - type: function
+        name: normalise_reference
+      - type: function
+        name: readiness
+      - type: function
+        name: ready_tasks
+      - type: function
+        name: objective_continuation
+      - type: function
+        name: milestone_continuation
+      - type: function
+        name: integrity_findings
+      - type: function
+        name: ordering_key
+      - type: constant
+        name: PRIORITY_WEIGHTS
+      - type: constant
+        name: READINESS_STATES
+  - path: .ai/tools/roadmap.py
+    targets:
+      - type: function
+        name: next_action
+      - type: function
+        name: milestone_next_action
+      - type: function
+        name: run_checks
+      - type: function
+        name: render_region
+      - type: function
+        name: command_render
+      - type: function
+        name: _ordering_key
+      - type: function
+        name: load_tasks
+      - type: function
+        name: read_task_fields
+      - type: class
+        name: TaskFile
+  - path: .ai/tools/planning_state.py
+    targets:
+      - type: module
+        name: planning_state
+  - path: docs/ROADMAP.md
+    targets:
+      - type: section
+        name: "Now"
+  - path: tests/test_planning_graph.py
+    targets:
+      - type: module
+        name: test_planning_graph
+
+changes:
+  - action: add_the_graph
+    description: >-
+      Build one graph from the loaded records: task nodes, `depends_on` and `verifies` edges, the
+      declared milestone join, `blocked_by` at task and milestone level, and the archive receipts that
+      resolve a retired id. Task records come from `planning_state` (384); `roadmap.py` keeps
+      `load_tasks`, `read_task_fields` and `TaskFile` as its own loading surface and is converged on the
+      shared record model rather than keeping a second parser. Normalise a legacy reference
+      deterministically - a bare number, a quoted number, a `TASK_` prefix and a filename stem resolve
+      to the same id, and an ambiguous reference is refused rather than guessed.
+  - action: add_readiness
+    description: >-
+      One `readiness(task)` returning pending, ready, blocked, in-progress, completed or
+      awaiting-acceptance/decision, from prerequisites satisfied at a terminal outcome, external
+      blockers, approvals, required evidence and milestone eligibility. A cancelled prerequisite never
+      satisfies; a superseded one follows its successor; a receipt with `outcome: done` satisfies and
+      `outcome: cancelled` does not. No caller may reimplement this.
+  - action: add_the_deterministic_order
+    description: >-
+      Replace the numeric-prefix ordering with a closed weight table over the vocabulary the live
+      corpus actually uses - `high` 121, `normal` 14, `medium` 11 and 1 absent at the pinned baseline -
+      plus the documented aliases `critical` and `major`, with one named default for an absent value.
+      The table is exhaustive over those names and refuses or defaults anything else explicitly. The
+      tie-breaker is deterministic: milestone, then numeric prefix, then path.
+  - action: add_the_no_ready_fallback
+    description: >-
+      When a milestone has open work but nothing ready, `milestone_continuation` returns the real
+      blocking condition instead of a bare `-`: the owning `blocked_by`, the pending decision, the
+      ready acceptance gate or the named next action of the milestone. The two live cases are named and
+      tested: PA-ING-06 and TRR-02. A milestone never renders `-` while it is `in-progress` or
+      `blocked`.
+  - action: add_integrity_checks
+    description: >-
+      Report a dangling, self, cyclic, ambiguous-legacy, cancelled or superseded prerequisite as one
+      finding class with the ids and the required action, plus a cross-milestone edge whose receipt is
+      missing. No ready work is reported for a task whose edges are invalid.
+  - action: add_continuity
+    description: >-
+      For every active objective, require one resolvable continuation - a ready open task naming it, a
+      planned stage with trigger and owner, a pending decision, a ready acceptance gate or an owned
+      blocker - and fail for the objective with the zero-continuation id even when a sibling objective
+      has work. Report a stale placeholder whose trigger has passed and an overdue deferral.
+  - action: wire_the_consumers_and_render_the_now_row
+    description: >-
+      Make `milestone_next_action` return the first ready task by the deterministic order, or the
+      milestone continuation when nothing is ready; make `run_checks` call the shared integrity and
+      continuity findings; and make `command_render` emit the `Now` region from the same readiness so
+      the rendered row matches what the check compares. Keep the ten existing check classes and the
+      four parity lanes untouched, and keep `check` read-only.
+  - action: stage_the_failure_classes
+    description: >-
+      Introduce each new class under `WARN` while its known live findings are unresolved - the 7
+      dangling references, the 2 zero-open in-progress milestones and the 22 milestone contradictions -
+      with an enumerable finding list and a named promotion. Promotion to `FAIL` happens in the task
+      that removes the findings, and never later than 395's cutover.
+
+acceptance_criteria:
+  - >-
+    One `readiness()` answers every consumer: a test asserts that `milestone_next_action`, the check
+    report and the rendered `Now` row agree for the same fixture, with no second ordering function.
+    Evidence: the shared-consumer test and the diff deleting the duplicate `_ordering_key`.
+  - >-
+    A task whose prerequisite is dangling, self-referential, cyclic, cancelled, superseded or an
+    ambiguous legacy reference is reported with the offending ids and is never returned as ready; a
+    cross-milestone edge with a receipt resolves, and one with a missing receipt does not. Evidence:
+    one negative fixture per class including the ambiguous-legacy and cross-milestone receipt cases.
+  - >-
+    An objective with no continuation fails with its own id while a sibling objective with ready work
+    passes, and a planned stage whose trigger has passed is reported as stale, with the overdue
+    deferral reported as actionable. Evidence: the stranded, healthy-sibling, stale-placeholder and
+    overdue cases.
+  - >-
+    Ordering follows the closed weight table before numeric prefix: a ready `high` task is chosen over a
+    lower-prefixed blocked one, and `high`, `medium`, `normal`, the `critical`/`major` aliases and the
+    named absent default each produce the expected position, with an unknown value handled explicitly.
+    Evidence: the ordering fixture matrix.
+  - >-
+    A milestone with open but unready work renders a real continuation, never `-`, proven for
+    PA-ING-06 and TRR-02 by name. Evidence: the two rendered rows before and after, with the blocker
+    or decision they now carry.
+  - >-
+    A retired prerequisite is satisfied by a `done` receipt and not by a `cancelled` one; a malformed
+    receipts block is a failure. Evidence: the three receipt fixtures.
+  - >-
+    A09: a research task that closes with a `go` verdict releases its dependent only once the verdict
+    and its per-finding dispositions are recorded; before that the dependent is reported not ready with
+    the missing verdict named, and after it the dependent becomes ready through the shared readiness
+    answer, not through a cleared `status`. Evidence: the two-state release fixture and both readiness
+    reports.
+  - >-
+    A15: a task blocked by a non-task prerequisite - an external gate such as a maintainer input or a
+    pending ruling - is not ready, and the gate is visible as a named blocker with its owner rather
+    than as a silently satisfied dependency. Evidence: the external-gate fixture and its rendered next
+    action.
+  - >-
+    `check` mutates nothing: the file digests of `.ai/roadmap.yaml`, `.ai/objectives.yaml`,
+    `docs/ROADMAP.md` and every task file are identical before and after a full check run. Evidence:
+    the digest pair.
+  - >-
+    The regenerated `Now` block is current and a second render is byte-identical. Evidence:
+    `roadmap render` reporting "already current" on the second run, plus the before/after `check`
+    verdicts with every new class staged as `WARN` and its promotion task named.
+
+acceptance_evidence:
+  - "Criterion 1: the shared-consumer test and the diff deleting the duplicate ordering."
+  - "Criterion 2: seven negative fixtures, each with its finding text."
+  - "Criterion 3: the stranded-objective finding, the healthy sibling's clean result, the stale placeholder and the overdue deferral."
+  - "Criterion 4: the ordering matrix output, quoted."
+  - "Criterion 5: the PA-ING-06 and TRR-02 rows before and after."
+  - "Criterion 6: the receipt fixtures and their outcomes."
+  - "Criterion 7: the two-state go-verdict release fixture with both readiness reports."
+  - "Criterion 8: the external-gate fixture and the rendered next action naming the gate and its owner."
+  - "Criterion 9: the before/after digest table."
+  - "Criterion 10: the idempotent render output and both check verdicts with the promotion table."
+
+tests_to_run:
+  - "uv run --no-sync pytest tests/test_planning_graph.py -q --no-cov"
+  - "uv run --no-sync ruff check .ai/tools/planning_graph.py"
+  - "uv run --no-sync python .ai/tools/roadmap.py render"
+  - "uv run --no-sync python .ai/tools/roadmap.py check"
+  - ".\\Makefile.ps1 roadmap-check"
+
+out_of_scope:
+  - >-
+    The generated hierarchy and dependency graphs. The renderer for those is 392; this task owns only
+    the `Now` row it re-orders.
+  - >-
+    Migrating the dangling references, the 22 milestone contradictions or the 2 zero-open milestones.
+    They are reported and given a real continuation here, and their disposition is 395's; this task
+    must not normalise them away.
+  - >-
+    Objective lifecycle mutation and the acceptance gate. They are 387 and 391.
+  - >-
+    Semantic validation of a task's prose or its requirement content. That is 389 and 396.
+  - >-
+    A second graph, a cache, a database or a candidate-scoring model beyond the closed priority table.
+
+documentation_impact:
+  affected:
+    - path: .ai/tools/planning_graph.py
+      action: create
+    - path: .ai/tools/roadmap.py
+      action: update
+    - path: docs/ROADMAP.md
+      action: update only inside the generated `Now` markers, through `roadmap render`
+    - path: tests/test_planning_graph.py
+      action: create
+  no_impact_reason: >-
+    No hand-written `docs/` prose change: the readiness and integrity semantics are stated once in the
+    process document by 385, and the only document this task touches is the generated `Now` region it
+    regenerates.

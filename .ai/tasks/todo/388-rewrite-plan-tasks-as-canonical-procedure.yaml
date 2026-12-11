@@ -1,0 +1,215 @@
+id: '388'
+title: "Rewrite plan-tasks as the single canonical planning procedure"
+type: documentation
+status: pending
+priority: high
+risk: medium
+roadmap_milestone: PWF-01
+objective: OBJ-001
+executor: docs-specialist
+
+depends_on:
+  - "385"
+  - "386"
+
+source_reference: .ai/plans/97-outcome-driven-planning-workflow.md
+source_section: >-
+  Acceptance claim C6; "Decisions already fixed" item 4 (skill composition) and item 9 (objective
+  record).
+source_findings: ["PWF-01"]
+
+description: >-
+  `.agents/skills/plan-tasks/` is the only task-authoring route, but it is a single-use procedure:
+  it has no input or output contract, no operation vocabulary, no rule for what happens when a
+  research verdict returns `no-go`, and no way to persist a handoff when a session stops mid-run. This
+  task rewrites `SKILL.md` and its `references/decomposition-rules.md` as the canonical reusable
+  planning procedure with five logical operations, an explicit contract in both directions, admission
+  before discovery, per-finding residual disposition, documentation obligations, duplicate and reopen
+  behaviour, idempotency on unchanged input, bounded continuation with an interrupted-session handoff,
+  a genuinely read-only REVIEW, and the explicit Tech Lead delegation fallback that substitutes for
+  the native nesting neither configured runtime provides. It consolidates planning rules only: the
+  lifecycle authority stays in `docs/00-overview/development-process.md`.
+
+goals:
+  - define PLAN, REPLAN, EXTEND, RECONCILE and REVIEW as operations with one shared contract
+  - state the input the caller must supply and the output the caller always receives
+  - make admission happen before discovery, including when the deliverable is a report
+  - give every material finding a disposition and every no-go a cancellation rather than a deletion
+  - make REVIEW provably read-only and repeated invocation provably idempotent
+  - state the delegation fallback and reject a link as evidence of composition
+
+files:
+  - path: .agents/skills/plan-tasks/SKILL.md
+    targets:
+      - type: section
+        name: "Invocation contract"
+      - type: section
+        name: "Operations"
+      - type: section
+        name: "Intake and admission"
+      - type: section
+        name: "Milestone and objective before tasks"
+      - type: section
+        name: "Residual disposition"
+      - type: section
+        name: "Documentation obligations"
+      - type: section
+        name: "Bounded continuation and handoff"
+      - type: section
+        name: "Delegation fallback"
+      - type: section
+        name: "Return contract"
+      - type: section
+        name: "Boundaries"
+  - path: .agents/skills/plan-tasks/references/decomposition-rules.md
+    targets:
+      - type: section
+        name: "When to split"
+      - type: section
+        name: "The duplicate test"
+      - type: section
+        name: "Research gate protocol"
+      - type: section
+        name: "Verification threshold"
+
+changes:
+  - action: define_the_invocation_contract
+    description: >-
+      State caller, mode, objective or milestone or an explicit admission request, requirements and
+      findings, evidence, approved decisions, scope and session limits as required input, and changed
+      ids, dependencies, documentation obligations, dispositions, pending decisions and blockers, the
+      validation result and the next actions as the always-returned output. A caller that omits an
+      input is told which one by name.
+  - action: define_the_operations
+    description: >-
+      PLAN admits new work; REPLAN revises an unstarted or invalidated batch; EXTEND adds work to an
+      existing objective or milestone without renumbering; RECONCILE repairs state against evidence;
+      REVIEW is read-only and returns findings only. State that these are logical operations that need
+      not be separate commands, that each selects its own subset of the same contract, and that no
+      operation may invoke a caller that re-enters this procedure.
+  - action: move_admission_before_discovery
+    description: >-
+      Replace the current "findings first" intake with admission first: an objective is registered
+      before discovery, including when the deliverable is a research or audit report, and a finding
+      that arrives later attaches to the existing objective without replacing its id. State that a
+      problem statement is not plannable until an auditor reduces it to numbered findings or an
+      objective carries a criterion whose resolution action is that discovery.
+  - action: define_residual_disposition
+    description: >-
+      Require a disposition for every material finding: mapped to existing or new work, mapped to an
+      objective, pending an authorised decision, verified no-change against the criteria, accepted as
+      a bound, rejected with authority, or bounded-deferred with owner and re-entry. State that a
+      report link is not a disposition and that an undisposed material item blocks closure.
+  - action: define_the_no_go_semantics
+    description: >-
+      Replace "a `no-go` withdraws its dependents" with cancellation semantics: the dependent tasks are
+      cancelled with authority, reason, date and the source verdict, never deleted, the objective stays
+      active with the rejected approach named, and a cancelled prerequisite releases nothing.
+  - action: define_documentation_obligations
+    description: >-
+      Require every task and plan to state `documentation_impact` as affected paths plus action, or an
+      evidenced no-impact reason, and state that a normative drift left unaddressed blocks the
+      objective or milestone gate rather than becoming a follow-up note.
+  - action: define_idempotency_duplicates_and_reopen
+    description: >-
+      State that repeated invocation on unchanged input returns the same set and creates nothing;
+      that reopen-before-create runs before any new id is issued; that duplicate detection uses the
+      existing duplicate test; and that a reopened or amended task keeps the original requirement text
+      and takes an attributed amendment.
+  - action: define_bounded_continuation
+    description: >-
+      Require the procedure to stop at a permission, budget, evidence or decision boundary and persist
+      the handoff - the pending operation, its input, the exact blocker and its owner - so the next
+      session resumes without reconstructing intent. A pending replan is a visible continuation with
+      an owner and a trigger, never an untracked chat note. Never claim that work will run later
+      unless a runtime scheduler exists.
+  - action: define_the_delegation_fallback
+    description: >-
+      State that neither configured runtime provides a native skill-to-skill call, so composition is
+      an explicit Tech Lead delegation carrying the full procedure or instructing the child to load it
+      by id, and that evidence is the child trace, the state delta and the returned contract - a link,
+      a name or a spawned planner with the procedure omitted is not evidence.
+  - action: keep_the_authority_split
+    description: >-
+      Remove any planning rule that restates lifecycle, retention, artifact ownership or the
+      milestone status vocabulary, and link to the process document instead. The skill owns the
+      planning procedure and the heuristics; the process document owns authority.
+
+acceptance_criteria:
+  - >-
+    The skill declares the five operations, the required input and the always-returned output, and a
+    caller cannot satisfy it by naming a mode alone. Evidence: the quoted "Invocation contract" and
+    "Operations" sections.
+  - >-
+    Admission before discovery is stated as a rule with the report-deliverable case named, and no
+    sentence still requires findings to exist first. Evidence: the quoted rule and the diff removing
+    the old intake sentence.
+  - >-
+    A10 is defined: a `go-with-changes` verdict is written into the dependent task as an attributed
+    amendment before that task dispatches, the original requirements stay inspectable, and no task is
+    dispatched against a stale plan. Evidence: the quoted rule plus the amendment-shaped example.
+  - >-
+    A11 and A12 are defined: `no-go` cancels an approach with authority, reason, date and the source
+    verdict while the objective stays active with the alternative named, and the question-specific
+    verdict semantics are separated from the management disposition, so `no-change` (verified against
+    the criteria) never reads like `no-go` (owner decision required). Evidence: the quoted
+    cancellation and verdict-semantics rules.
+  - >-
+    Every material finding must carry a disposition, `no-go` cancels rather than deletes, and an
+    undisposed material item blocks closure. Evidence: the quoted disposition and cancellation rules.
+  - >-
+    REVIEW is stated as read-only with what it may return, and repeated invocation on unchanged input
+    is stated as idempotent. Evidence: the quoted operation and idempotency rules.
+  - >-
+    The interruption rule names the persisted handoff fields and forbids a chat-only continuation.
+    Evidence: the quoted "Bounded continuation" section.
+  - >-
+    The delegation fallback is stated with the three pieces of acceptable evidence and an explicit
+    rejection of a link. Evidence: the quoted "Delegation fallback" section.
+  - >-
+    No lifecycle, retention or status-vocabulary rule is restated; each such sentence links to the
+    process document. Evidence: the rule-by-rule inventory of the removed restatements.
+  - >-
+    Every relative link in the skill still resolves. Evidence: `roadmap check`'s skill-link class
+    with the verdict quoted before and after.
+
+acceptance_evidence:
+  - "Criterion 1: the contract and operation sections, quoted."
+  - "Criterion 2: the admission rule and the removed intake sentence."
+  - "Criterion 3: the A10 amendment-before-dispatch rule with its example."
+  - "Criterion 4: the A11/A12 cancellation and verdict-semantics rules."
+  - "Criterion 5: the disposition taxonomy and the `no-go` cancellation rule."
+  - "Criterion 6: the REVIEW and idempotency rules."
+  - "Criterion 7: the handoff field list."
+  - "Criterion 8: the delegation evidence rule."
+  - "Criterion 9: the restatement inventory with one row per removed rule."
+  - "Criterion 10: both `roadmap check` verdicts."
+
+tests_to_run:
+  - "uv run --no-sync python .ai/tools/roadmap.py check"
+  - ".\\Makefile.ps1 roadmap-check"
+
+out_of_scope:
+  - >-
+    Every caller: `validate-implementation`, `implement-multiple-tasks`, `implement-plan-multiagent`,
+    `spec-preparation`, the audit and research entry points and the agent role definitions. They are
+    pointed at this procedure by 390.
+  - >-
+    Objective and milestone lifecycle authority, retention and artifact ownership, which stay with
+    385 and the process document.
+  - >-
+    Implementing the closure writer or the readiness engine. 389 and 386 own them; this task writes
+    the procedure that invokes them.
+  - >-
+    The retired `.kilo` command tree. It stays readable history and is not made canonical again.
+  - >-
+    Rewriting `decomposition-rules.md` beyond consolidating a rule that the new procedure contradicts;
+    a heuristic that still holds is left alone.
+
+documentation_impact:
+  affected:
+    - path: .agents/skills/plan-tasks/SKILL.md
+      action: update
+    - path: .agents/skills/plan-tasks/references/decomposition-rules.md
+      action: update
+  no_impact_reason:

@@ -1,0 +1,206 @@
+id: '384'
+title: "Add the durable objective ledger and the canonical typed model"
+type: implementation
+status: pending
+priority: high
+risk: medium
+roadmap_milestone: PWF-01
+objective: OBJ-001
+executor: implementor
+
+depends_on:
+  - "383"
+
+source_reference: .ai/plans/97-outcome-driven-planning-workflow.md
+source_section: >-
+  "Decisions already fixed" items 1, 9 and 11; the canonical objective record shape; "Temporary
+  compatibility policy".
+source_findings: ["PWF-01"]
+
+description: >-
+  Create `.ai/tools/planning_state.py`, the one loader and record model every later module imports,
+  and make it reject what the current `yaml.safe_load` silently accepts. Two layers are mandatory and
+  neither is sufficient alone: a strict `SafeLoader` subclass that calls `flatten_mapping` before
+  inspecting keys and refuses a duplicate mapping key, and Pydantic v2 records with
+  `extra="forbid"`, `strict=True` and `version` dispatch. A duplicate id is a third, post-load pass
+  because the parser has already collapsed a duplicate key before any model sees it. The module must
+  accept the legacy field set explicitly - including the `blocked_by` `list|str` union - instead of
+  rejecting 132 of the 133 pre-bootstrap files, and it must read
+  `.ai/tasks/templates/task_template.yaml` as a multi-document fixture rather than as one mapping.
+
+goals:
+  - one strict loader that rejects a duplicate key, a duplicate id, an unknown field and an unknown version
+  - typed records for the registry, the milestone, the task and the objective, dispatched by `version`
+  - the canonical objective record validated against `.ai/objectives.yaml` and the plan's shape
+  - the legacy field set accepted by name so the live corpus validates during the window
+  - the new task fields the contract needs - `objective`, `closure`, `research_verdict`,
+    `residual_items`, `risk`, `documentation_impact` - modelled rather than ignored
+  - the `objective` field accepts a string or a list of strings, normalised to a list, so one task can
+    serve two justified objectives without a second membership store
+
+files:
+  - path: .ai/tools/planning_state.py
+    targets:
+      - type: module
+        name: planning_state
+      - type: function
+        name: load_registry
+      - type: function
+        name: load_objectives
+      - type: function
+        name: load_tasks
+      - type: function
+        name: load_record
+      - type: class
+        name: StrictLoader
+      - type: class
+        name: Registry
+      - type: class
+        name: MilestoneRecord
+      - type: class
+        name: TaskRecord
+      - type: class
+        name: ObjectiveRecord
+      - type: class
+        name: CriterionRecord
+      - type: class
+        name: EvidenceRecord
+      - type: class
+        name: DispositionRecord
+      - type: constant
+        name: SCHEMA_VERSIONS
+      - type: constant
+        name: LEGACY_TASK_FIELDS
+      - type: function
+        name: normalise_objective_refs
+      - type: constant
+        name: TERMINAL_TASK_STATUSES
+  - path: tests/test_planning_state.py
+    targets:
+      - type: module
+        name: test_planning_state
+  - path: .ai/objectives.yaml
+    targets:
+      - type: key
+        name: objectives
+  - path: .ai/tasks/templates/task_template.yaml
+    targets:
+      - type: document
+        name: "the two-document stream the loader must read as a fixture of N documents"
+
+changes:
+  - action: add_strict_loader
+    description: >-
+      Subclass `yaml.SafeLoader`, override `construct_mapping` to call `flatten_mapping` first (a
+      naive override rejects every merge key) and then refuse a repeated key with a
+      `ConstructorError` naming the key and its document. Reject a multi-document stream for a record
+      file and report the document count, because the task template is a two-document stream that the
+      current loader either trips on or silently treats as one mapping.
+  - action: add_typed_records
+    description: >-
+      Pydantic v2 models with `ConfigDict(extra="forbid", strict=True)` at every level, dispatched
+      from a `SCHEMA_VERSIONS: dict[int, ...]` table. Model `review_by` as a `date`-accepting field so
+      YAML's date coercion does not fail validation, and model ids as quoted strings with a pattern,
+      failing an integer id with a message that tells the author to quote it.
+  - action: add_uniqueness_pass
+    description: >-
+      A post-load pass over milestone ids, task ids, objective ids and finding ids inside an objective
+      source, plus the retired-ID check against the archive receipts blocks in
+      `docs/roadmap/archive/<year>.md`. `cancelled` never satisfies; a malformed receipts block is a
+      failure, not a skip.
+  - action: tolerate_the_legacy_field_set
+    description: >-
+      Declare `LEGACY_TASK_FIELDS` by name - `executor`, `verification_owner`, `validate_gate`,
+      `source_findings`, `goals`, `ownership`, `amendments`, `verification_steps`, `pass_criteria`,
+      `failure_action`, `blocked_by`, `research_gate`, `deliverables`, `unblocked`, and the one-off
+      keys the audit enumerated - as accepted with a normalised interpretation, and record an
+      unknown-field finding under `WARN` during the compatibility window. Do not widen the model to
+      `extra="allow"` and do not drop a field silently.
+  - action: validate_the_objective_ledger
+    description: >-
+      Validate `.ai/objectives.yaml` against the canonical shape: `version`, the `OBJ-NNN` sequence,
+      a unique id, `statement`, `owner`, `milestone` (null allowed for an authorised non-milestone
+      objective), `kind` with a justification required for `maintenance`, `scope`, `state` in the
+      closed vocabulary, `criteria[]` with `mandatory` and `requires_discovery` + `resolution_action`
+      when discovery is required, `sources[]` source-qualified, append-only `amendments[]`, `result`
+      present exactly when the state is `achieved`, and `disposition` present exactly when the state
+      is not `active` with `reentry_when`/`review_by` for deferred and an existing, acyclic
+      `successor` for superseded.
+  - action: add_host_only_tests
+    description: >-
+      Load the module with `importlib.util.spec_from_file_location` and register it in `sys.modules`
+      before `exec_module`. Build records under `tmp_path`; import no application module. Cover the
+      source-qualified finding identity of A02 - two reports that both use a bare `O3` resolve to two
+      distinct findings - and a task whose `objective:` names two objectives, normalised to a list and
+      reported under both by membership derivation, without a second store.
+
+acceptance_criteria:
+  - >-
+    A duplicate mapping key is refused with the key named, and a merge key still parses. Evidence:
+    the two tests, plus the recorded pre-change observation that `yaml.safe_load("id: A\nid: B")`
+    returns `{'id': 'B'}`.
+  - >-
+    A duplicate milestone id, task id or objective id is refused, and an id already retired in an
+    archive receipts block is refused for reuse. Evidence: the uniqueness tests with the receipt
+    fixture.
+  - >-
+    An unknown field, an integer id, a wrong `version` and a malformed `blocked_by` are each refused
+    or warned exactly as the policy states, with the offending location in the message. Evidence:
+    one test per case with its expected finding.
+  - >-
+    The live corpus loads: `.ai/roadmap.yaml`, `.ai/objectives.yaml`, all 148 task files and the
+    two-document `task_template.yaml` parse under the new loader without a `FAIL`. Evidence: the
+    loader run over the live tree printed in the task report, with the finding counts before and
+    after.
+  - >-
+    A02 is proven: two reports that both use the bare finding id `O3` keep distinct source-qualified
+    identities (`.ai/audit/...` and `.ai/research/...`) without a collision, and one task whose
+    `objective:` names two objectives is derived under both without duplicating the task or creating
+    an inverse list. Evidence: the two-report fixture, the two-objective fixture and the membership
+    derivation output.
+  - >-
+    `.ai/objectives.yaml` validates against the canonical shape and `OBJ-001`'s ten criteria are all
+    `mandatory: true`. Evidence: the validation run and the criterion listing.
+  - >-
+    `roadmap check` keeps its baseline verdict. Evidence: the before and after
+    `uv run --no-sync python .ai/tools/roadmap.py check` output, both `0 fail`.
+
+acceptance_evidence:
+  - "Criterion 1: `tests/test_planning_state.py` duplicate-key and merge-key cases with their assertions."
+  - "Criterion 2: the uniqueness and retired-id cases with the receipts fixture they read."
+  - "Criterion 3: the four negative cases and the exact finding each produces."
+  - "Criterion 4: the live-corpus load report with finding counts per file class."
+  - "Criterion 5: the two-report and two-objective fixtures with the derived membership output."
+  - "Criterion 6: the objective validation output naming `C1` to `C10`."
+  - "Criterion 7: both check verdicts quoted."
+
+tests_to_run:
+  - "uv run --no-sync pytest tests/test_planning_state.py -q --no-cov"
+  - "uv run --no-sync ruff check .ai/tools/planning_state.py"
+  - "uv run --no-sync python .ai/tools/roadmap.py check"
+
+out_of_scope:
+  - >-
+    Wiring the loader into `roadmap.py check`. The check consumes it in 386 and 393; this task ships
+    the module and its tests.
+  - >-
+    Readiness, cycle and continuity logic. That is 386; this task owns record validity, not graph
+    validity.
+  - >-
+    Writing or transitioning an objective. Lifecycle mutation is 387; this task only validates.
+  - >-
+    Editing `.ai/tasks/templates/task_template.yaml`. The template gains the new fields in 385; this
+    task must accept the file as it is.
+  - >-
+    Normalising the `done/`-status contradictions. They stay warnings until 389 and 395, and 395
+    measures the set it classifies.
+
+documentation_impact:
+  affected:
+    - path: .ai/tools/planning_state.py
+      action: create
+    - path: tests/test_planning_state.py
+      action: create
+  no_impact_reason: >-
+    No `docs/` change: the schema contract is documented by 385, which consumes this module's
+    accepted field set, and the process document is that field set's only human home.

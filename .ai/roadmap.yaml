@@ -21,6 +21,7 @@ tracks:
   ia: docs/roadmap/r-03-identity-access.md
   trr: docs/roadmap/r-04-theiss-row-reduction.md
   dai: docs/roadmap/r-05-dashboard-interaction-architecture.md
+  pwf: docs/roadmap/r-06-planning-workflow.md
   perf: docs/roadmap/r-05-dashboard-performance.md
   maint: docs/roadmap/r-06-maintenance-quality.md
 
@@ -182,3 +183,22 @@ milestones:
       - The `commands.md` documentation defect is verified against the source of truth and corrected, or closed with the stated reason it is not a defect
       - The necessity of `_ScopeCensus.covered_facts` is decided from its actual consumers and the decision is applied, not left as a dead field with no ruling
       - Every delivered task is backed by evidence at a pinned revision, and no limit, cap or timeout is raised as a substitute for a fix
+
+  - id: PWF-01
+    track: pwf
+    title: Outcome-driven planning workflow
+    status: planned
+    owner: tech-lead
+    plan: .ai/plans/97-outcome-driven-planning-workflow.md
+    review_by: 2027-01-15
+    accepts_when:
+      - C1 · An objective exists with a stable never-reused id before any finding does, carrying its owner, scope and per-criterion evidence obligation; findings attach without replacing it, membership is derived from task references, and statement and criteria survive an amendment unchanged (R01)
+      - C2 · The registry, the objective ledger, the task queue and the decision register each keep their appointed facts, a typed versioned loader rejects a duplicate key, a duplicate id, an unknown field and an unknown version, and no second state store exists (R02)
+      - C3 · A task closes with a recorded terminal state and its evidence while its original requirements are proven unchanged, a research outcome closes with a question-specific verdict and a disposition for every material finding, and after migration no done/ record contradicts its queue (R03)
+      - C4 · Every active objective has a real resolvable continuation - ready work, a planned stage with trigger and owner, a pending decision, a ready gate or an owned blocker - and no active objective is left with zero actionable continuation while siblings have work (R04)
+      - C5 · One readiness implementation is consumed by check, render, dispatch selection and the acceptance gates, and it rejects dangling, self, cyclic, ambiguous, cancelled and superseded prerequisites while resolving retired ids through durable receipts (R05)
+      - C6 · plan-tasks is the only task-authoring procedure, every live caller states caller, mode, inputs, output contract and permission barrier, and composition is proven by an actual delegated execution trace with a state delta rather than by a link (R06)
+      - C7 · Links and anchors across docs/**, frontmatter and id integrity, record schema, generated-region freshness and Mermaid structure are checked in the existing roadmap-check lane with the GitHub slug rule; the review cadence is a warning in that shared lane and a hard failure in the read-only docs-audit --due command and at acceptance; and a structural pass is never reported as a render (R07)
+      - C8 · docs/ROADMAP.md renders a global map of every current milestone and, per current milestone, one top-down Milestone to Objective to Task hierarchy that includes retained done and cancelled tasks with task type, id and state labels, plus separate dependency graphs with prerequisite-to-dependent arrows and dashed external gates, and a second render is byte-identical with hand prose preserved (R08)
+      - C9 · Objective and milestone acceptance is refused while a mandatory criterion is unproven, a material finding is undisposed or mandatory documentation has drifted; an accepted milestone's archive row and durable objective outcome evidence survive cleanup at the revision they actually exist in, and a cancelled prerequisite never satisfies a dependent (R09)
+      - C10 · One authorized writer per operation under a single-writer and optimistic revision guard; a multi-file state transition recovers from interruption, a duplicate invocation is safe, no partially applied state is ever reported or accepted, and bounded session authority is preserved (R10)

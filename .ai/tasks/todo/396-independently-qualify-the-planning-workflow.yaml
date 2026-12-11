@@ -1,0 +1,257 @@
+id: '396'
+title: "Independently qualify the planning workflow against R01-R10 and A01-A38"
+type: verification
+status: pending
+priority: high
+risk: medium
+roadmap_milestone: PWF-01
+objective: OBJ-001
+executor: validator
+
+depends_on:
+  - "383"
+  - "384"
+  - "385"
+  - "386"
+  - "387"
+  - "388"
+  - "389"
+  - "390"
+  - "391"
+  - "392"
+  - "393"
+  - "394"
+  - "395"
+  - "397"
+verifies:
+  - "383"
+  - "384"
+  - "385"
+  - "386"
+  - "387"
+  - "388"
+  - "389"
+  - "390"
+  - "391"
+  - "392"
+  - "393"
+  - "394"
+  - "395"
+  - "397"
+
+source_reference: .ai/plans/97-outcome-driven-planning-workflow.md
+source_section: >-
+  "Acceptance mapping" - the ten claims and the `A01` to `A38` table; "Verification strategy";
+  "Risks and limits".
+source_findings: ["PWF-01"]
+
+description: >-
+  The mandatory independent qualification of the whole milestone. This lane executes every scenario
+  A01 to A38 and the complete R01 to R10 matrix at pinned revisions, on isolated fixtures or a
+  disposable worktree for the destructive and negative cases and on live non-destructive checks
+  otherwise, including actual subagent invocation traces for A19 to A24 and one full interrupted
+  end-to-end lifecycle for A37. It produces
+  `.ai/tasks/validation/PWF-01-independent-acceptance.md` in the required format with per-scenario
+  fixture, command or invocation, pinned revision, expected, actual, evidence and verdict. It never
+  marks an unrun or blocked scenario as passed, and it never accepts the milestone: the verdict is
+  evidence for the maintainer's signature. Two of A38's checks - `.\Makefile.ps1 test-all` and
+  `.\Makefile.ps1 config-check --contracts` - require the `mkobi-test` stack; when that stack is
+  unavailable they are recorded `BLOCKED` with owner `maintainer` and the exact re-run steps, and the
+  final verdict separates what was proven locally from what remains unproven because a service was
+  missing.
+
+goals:
+  - execute every mandatory scenario and requirement, not a representative subset
+  - capture a real invocation trace for each required caller rather than a claim that it ran
+  - prove the negative cases fail before remediation and pass after
+  - record every check that could not run with its owner, its missing input and its exact re-run steps
+  - produce one report a maintainer can accept or reject on its evidence alone
+
+files:
+  - path: .ai/tasks/validation/PWF-01-independent-acceptance.md
+    targets:
+      - type: section
+        name: "R01-R10 coverage"
+      - type: section
+        name: "A01-A38 scenario table"
+      - type: section
+        name: "Invocation traces"
+      - type: section
+        name: "Checks run and checks not run"
+      - type: section
+        name: "Migration inventory"
+      - type: section
+        name: "Final verdict"
+  - path: .ai/plans/97-outcome-driven-planning-workflow.md
+    targets:
+      - type: section
+        name: "Acceptance mapping"
+
+verification_steps:
+  - plan: >-
+      Re-read the ten claims, the R01 to R10 mapping and the A01 to A38 table in
+      `.ai/plans/97-outcome-driven-planning-workflow.md`, and record the pinned baseline and the final
+      revision before running anything.
+  - fixture: >-
+      Build the reusable fixture set in a disposable worktree: a multi-milestone state with several
+      objectives, retained done and cancelled tasks, a shared task serving two objectives, a
+      non-milestone objective, a pending acceptance, a decision and an external gate.
+  - execute: "uv run --no-sync pytest tests/test_planning_state.py tests/test_planning_graph.py tests/test_planning_lifecycle.py tests/test_planning_acceptance.py tests/test_planning_retention.py tests/test_planning_write.py tests/test_planning_docs.py tests/test_planning_migrate.py tests/test_roadmap_render.py tests/test_check_task_move.py -q --no-cov"
+  - execute: "uv run --no-sync ruff check .ai/tools/planning_state.py .ai/tools/planning_graph.py .ai/tools/planning_lifecycle.py .ai/tools/planning_acceptance.py .ai/tools/planning_retention.py .ai/tools/planning_write.py .ai/tools/planning_render.py .ai/tools/planning_docs.py .ai/tools/planning_migrate.py"
+  - execute: "uv run --no-sync python .ai/tools/roadmap.py check"
+  - execute: "uv run --no-sync python .ai/tools/roadmap.py docs-audit --due"
+  - execute: "uv run --no-sync python .ai/tools/roadmap.py render"
+  - execute: ".\\Makefile.ps1 roadmap-check"
+  - execute: ".\\Makefile.ps1 test-all"
+  - execute: ".\\Makefile.ps1 config-check --offline"
+  - execute: ".\\Makefile.ps1 config-check --contracts"
+  - composition: >-
+      For A19 to A24, re-execute each caller independently of the traces 390 recorded under
+      `.ai/tmp/pwf-01/traces/`, and compare: the caller's own evidence must not be accepted in place of
+      your run. Capture runtime, caller, role, canonical operation, input, output, mutated ids and
+      paths, and the child session trace; a link, a prompt claiming a call, or a mocked orchestration is
+      not evidence, and where a runtime cannot be exercised record BLOCKED with the owner and the exact
+      re-run steps.
+  - lifecycle: >-
+      For A37, execute one uninterrupted and one interrupted end-to-end lifecycle: admission,
+      discovery, mixed research verdicts, an owner decision, replan, implementation and documentation,
+      a failed validation and rework, objective acceptance, milestone acceptance, cleanup, then a
+      fresh-session query answered only from durable state.
+  - retention: >-
+      For A35 and A36, run 397's apply on fixtures: accept a fixture milestone that has a dependent
+      milestone and one shared artifact, run the cleanup twice, confirm the live dependent still
+      resolves, confirm a cancelled task cannot satisfy it and that no duplicate archive row appears;
+      then refuse an unsafe deletion, interrupt between the archive write and the deletions, retry and
+      confirm the evidence is retrievable at the actual pre-deletion revision.
+  - adversarial: >-
+      For A26, A27, A29, A30 and A36, inject the negative cases in fixtures - broken anchor, malformed
+      schema, bad Mermaid, stale and tampered generated region, shared evidence a cleanup would
+      destroy, and an interruption between archive row and deletion - and record the failure before the
+      correction.
+  - render: >-
+      Obtain a real Mermaid render of the generated blocks, or record the sub-item BLOCKED with owner
+      and re-run steps. A structural-validator pass is recorded as "structurally valid, render
+      unverified" and never as a render.
+  - report: >-
+      Write `.ai/tasks/validation/PWF-01-independent-acceptance.md` with the R01 to R10 coverage table,
+      the A01 to A38 table with per-scenario evidence, the invocation traces, every check with its exit
+      code and count, every check not run with owner and input, the migration inventory, the
+      documentation drift remediation example, the generated roadmap excerpt, the scoped diff and the
+      final verdict.
+
+pass_criteria:
+  - >-
+    Every scenario A01 to A38 carries a verdict of passed, failed, or blocked with owner and missing
+    input; no scenario is unlisted and none is passed by omission.
+  - >-
+    Every requirement R01 to R10 maps to at least one passing scenario and at least one delivered task,
+    no requirement is satisfied only by prose, and the ten claims are reported one verdict each at a
+    pinned revision.
+  - >-
+    Each failure class in this milestone was demonstrated failing before its correction and passing
+    after, at the pinned revisions recorded.
+  - >-
+    The composition evidence for A19 to A24 includes a child trace, a state delta and a negative
+    control, and the report names any runtime that could not be exercised.
+  - >-
+    The end-to-end lifecycle of A37 completes after an interruption without a silent dead end, and a
+    fresh session reconstructs the original promise, the rulings, the remaining obligations and the
+    evidence from durable state alone.
+  - >-
+    The final live revision has zero check failure, the generated views are byte-stable across two
+    renders, and the strict classes are enabled with no compatibility exemption left.
+  - >-
+    Every check that could not run is reported as blocked with an owner and re-run steps, and no
+    blocked check counts as passed.
+  - >-
+    The report states a verdict of ACCEPTED, ACCEPTED WITH ADVISORIES, REQUIRES REWORK or BLOCKED, with
+    the blocking findings routed through the new planning procedure and given ids, and it is explicit
+    that the acceptance decision itself remains the maintainer's.
+
+acceptance_criteria:
+  - >-
+    Every scenario A01 to A38 appears in the report with a verdict of passed, failed or blocked with
+    owner and missing input, and none is passed by omission. Evidence: the scenario table with 38 rows.
+  - >-
+    Every requirement R01 to R10 maps to at least one passing scenario and one delivered task, none is
+    satisfied only by prose, and each of the ten claims carries its own verdict with its own pinned
+    evidence rather than a bundled row. Evidence: the R01 to R10 coverage table.
+  - >-
+    Each failure class in this milestone was demonstrated failing before its correction and passing
+    after, at the recorded revisions. Evidence: the before/after pair per class.
+  - >-
+    The composition evidence for A19 to A24 contains a child trace, a state delta and a negative
+    control per caller, and names any runtime that could not be exercised. Evidence: the invocation
+    trace section.
+  - >-
+    The A37 lifecycle completes after an interruption with no silent dead end, and a fresh session
+    reconstructs the promise, the rulings, the obligations and the evidence from durable state alone.
+    Evidence: the lifecycle transcript and the fresh-session query result.
+  - >-
+    A35 and A36 pass on 397's apply: the fixture milestone is accepted with a dependent still
+    resolving, the cleanup runs twice with no duplicate row, an unsafe deletion is refused, and an
+    interruption between archive and deletion recovers with evidence retrievable at the pre-deletion
+    revision.
+  - >-
+    The final live revision has zero check failure, two byte-identical renders and no compatibility
+    exemption left. Evidence: the check verdict, the render digests and the exemption search.
+  - >-
+    Every check that could not run is reported as blocked with an owner and re-run steps, and no
+    blocked check reads as passed. `.\Makefile.ps1 test-all` and `.\Makefile.ps1 config-check
+    --contracts` are recorded `BLOCKED` with owner `maintainer` when the `mkobi-test` stack is
+    unavailable, and the verdict separates the locally proven results from the unproven hosted ones.
+    Evidence: the checks-not-run table and the verdict's two lists.
+  - >-
+    A38 is reported honestly: the local checks and the `docs-audit --due` result are proven, and any
+    hosted check that could not run is `BLOCKED` with owner `maintainer` and its re-run steps rather
+    than counted as passed.
+  - >-
+    The report states one verdict and routes every blocking finding through the new planning procedure
+    with an id, and states that the acceptance decision remains the maintainer's. Evidence: the final
+    verdict section.
+
+acceptance_evidence:
+  - "The report at `.ai/tasks/validation/PWF-01-independent-acceptance.md` in the required format, containing all 38 scenario rows."
+  - "The R01 to R10 coverage table with task ids and scenario ids."
+  - "The failing-before and passing-after pair for each failure class."
+  - "The A19-A24 re-execution traces, independent of 390's recorded traces."
+  - "The A37 lifecycle transcript and the fresh-session query result."
+  - "The A35/A36 retention cases on 397's apply, with the double-run and interrupted cases."
+  - "The check inventory with commands, exit codes and counts, plus the blocked checks with owners."
+  - "The migration inventory and the documentation drift remediation example."
+  - "The A38 split: the proven local checks with their exit codes beside the `BLOCKED` hosted ones."
+  - "The final verdict paragraph naming the remaining blockers and the required next action."
+
+tests_to_run:
+  - "uv run --no-sync pytest tests/test_planning_state.py tests/test_planning_graph.py tests/test_planning_lifecycle.py tests/test_planning_acceptance.py tests/test_planning_retention.py tests/test_planning_write.py tests/test_planning_docs.py tests/test_planning_migrate.py tests/test_roadmap_render.py tests/test_check_task_move.py -q --no-cov"
+  - "uv run --no-sync python .ai/tools/roadmap.py check"
+  - "uv run --no-sync python .ai/tools/roadmap.py render"
+  - ".\\Makefile.ps1 roadmap-check"
+  - ".\\Makefile.ps1 test-all"
+  - ".\\Makefile.ps1 config-check --offline"
+  - ".\\Makefile.ps1 config-check --contracts"
+
+out_of_scope:
+  - >-
+    Fixing anything it finds. A blocking finding returns its owning task through the new planning
+    procedure with the reproduced failure and its revision; this lane never edits the unit it reviews.
+  - >-
+    Accepting the milestone, writing `accepted` or appending the archive row. The report is evidence for
+    the maintainer's decision.
+  - >-
+    Impersonating an owner ruling. A scenario that needs a decision uses an explicitly authorised
+    fixture decision recorded as such.
+  - >-
+    Injecting corruption into the shared live state, or accepting a real product milestone to test a
+    scenario.
+  - >-
+    Rebuilding a renderer or a scheduler to make an unverified claim pass; a blocked capability is
+    reported with its owner.
+
+documentation_impact:
+  affected:
+    - path: .ai/tasks/validation/PWF-01-independent-acceptance.md
+      action: create
+  no_impact_reason: >-
+    No normative `docs/` change: a validation report is a working artifact deleted with the milestone and
+    must never edit the documents it reviews. A drift it finds is routed to a task, not fixed here.

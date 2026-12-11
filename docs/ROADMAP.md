@@ -33,6 +33,7 @@ related:
 | [DAI-01](roadmap/r-05-dashboard-interaction-architecture.md#dai-01) | in-progress | tech-lead | 1 | 382 - Verify integrated interaction and performance |
 | [MAINT-01](roadmap/r-06-maintenance-quality.md#maint-01) | in-progress | tech-lead | 4 | 383 - Diagnose and fix the mixed-session defect that hangs `test-fresh` |
 | [M03](roadmap/r-02-m03-release.md#m03) | blocked | maintainer | 2 | Maintainer publishes the PR workflow, runs the hosted pilot, and supplies the registry and rollback inputs |
+| [PWF-01](roadmap/r-06-planning-workflow.md#pwf-01) | planned | tech-lead | 15 | 383 - Verify the canonical planning model, tooling seams and migration basis |
 <!-- END:now -->
 
 ## Tracks

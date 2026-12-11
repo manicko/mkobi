@@ -1,0 +1,135 @@
+id: '383'
+title: "Verify the canonical planning model, tooling seams and migration basis"
+type: research
+status: pending
+priority: high
+risk: low
+roadmap_milestone: PWF-01
+objective: OBJ-001
+executor: tech-lead
+
+depends_on: []
+
+source_reference: .ai/plans/97-outcome-driven-planning-workflow.md
+source_section: >-
+  "Decisions already fixed" items 1 to 11, "Temporary compatibility policy", "Acceptance mapping"
+  and "Risks and limits".
+source_findings: ["PWF-01"]
+
+description: >-
+  Consolidate the Phase 0 auditor and researcher evidence into one durable research report that
+  settles the model the thirteen dependent tasks implement. The report states a verdict, records the
+  model decision with the alternative it rejected, and gives a disposition for every material finding
+  the baseline raised - including the defects this milestone deliberately does not absorb, so that a
+  later reader does not rediscover them as new work. This task is the research gate for the whole
+  milestone: no implementation task dispatches against an unsettled model.
+
+goals:
+  - state one verdict for the fixed model and name what must change before 384 dispatches
+  - record the model decision with its rejected alternative and the compatibility impact
+  - give every material baseline finding a disposition, including the ones left out of scope
+  - name the evidence limit honestly wherever the repository cannot prove a claim offline
+  - name the exact entry point, module boundary and test recipe the implementor will use
+
+research_gate:
+  question: >-
+    Is the fixed model - strict duplicate-rejecting loader plus Pydantic v2 records with version
+    dispatch, append-only archive receipts, a locked and journaled write protocol, flat sibling
+    modules under `.ai/tools/` with `roadmap.py` as the only CLI - sufficient to carry R01 to R10,
+    and exactly what must change about it before 384 dispatches?
+  alternatives:
+    - The model as fixed in the plan, with no change; 384 proceeds as specified.
+    - The model with named adjustments, each written into the dependent task before dispatch.
+    - The model rejected, with the smallest viable alternative and its consequences.
+  verdicts:
+    go: >-
+      The report separates a reproducible finding from an assumption for every seam, names the exact
+      modules and entry points, and no material finding is left without a disposition.
+    go-with-changes: >-
+      Each adjustment is written into the dependent task's description and, where it invalidates a
+      fixed decision, into the plan's "Decisions already fixed" section before that task dispatches.
+    no-go: >-
+      The dependent implementation tasks are cancelled with the reason and the unresolved findings
+      are returned, never left blocked. The objective stays active with the alternative named.
+
+files:
+  - path: .ai/research/383-planning-workflow-model.md
+    targets:
+      - type: section
+        name: "Verdict"
+      - type: section
+        name: "Model decision and rejected alternative"
+      - type: section
+        name: "Finding disposition table"
+      - type: section
+        name: "Evidence limits"
+      - type: section
+        name: "Handoff to the implementing tasks"
+  - path: .ai/plans/97-outcome-driven-planning-workflow.md
+    targets:
+      - type: section
+        name: "Decisions already fixed"
+
+acceptance_criteria:
+  - >-
+    The report opens with one verdict of `go`, `go-with-changes` or `no-go` and, for
+    `go-with-changes`, lists each adjustment with the task id it is written into. Evidence: the
+    "Verdict" section quoted with the dependent task ids it names.
+  - >-
+    Every material finding the baseline audit and seam research raised has one disposition:
+    implemented by a named task, an existing bound the milestone accepts, an authorised rejection, a
+    bounded deferral with owner and reason, or an explicit unknown. Evidence: the disposition table
+    with one row per finding and no empty row.
+  - >-
+    The baseline defects the milestone does not absorb are named individually - the cosmetic
+    `AGENTS.md` rule-1 violation, the dead `mko_bazuna/` path, the absolute-path SSOT line, the
+    orphan `order_template.yaml`, the undocumented `.ai/problems/` artifact class, the duplicate plan
+    numeric prefixes and the 24 unresolvable `source_reference` values - each with the reason it is
+    out of scope and the home that owns it. Evidence: one row per item in the disposition table.
+  - >-
+    The report names the entry point (`python .ai/tools/roadmap.py check|render`), the module
+    boundary for each new sibling module and the host-only test recipe, with the command that proves
+    each availability claim. Evidence: the "Handoff" section quoting the commands and their recorded
+    output.
+  - >-
+    A claim the repository cannot prove offline is labelled unverified and never written as a
+    capability: the Mermaid render, the hosted scheduler and the runtime liveness of `.codex` and
+    `.opencode` are reported as limits. Evidence: the "Evidence limits" section.
+  - >-
+    The report carries no implementation, no task file, no milestone state and no schema change; its
+    deliverable is the report plus the dispositions. Evidence: the commit touching only
+    `.ai/research/383-planning-workflow-model.md` and, if the verdict is `go-with-changes`, the
+    named task descriptions.
+
+acceptance_evidence:
+  - "Criterion 1: the quoted verdict sentence and the task ids it conditions."
+  - "Criterion 2: the full disposition table, including the explicit `unknown` rows."
+  - "Criterion 3: the out-of-scope defect rows, one per item, with the reason and the owning home."
+  - "Criterion 4: the handoff section with the entry point, module boundaries and the recorded command output."
+  - "Criterion 5: the quoted limitation statements, one per unprovable claim."
+  - "Criterion 6: the scoped commit and the `roadmap check` verdict after it."
+
+tests_to_run:
+  - "uv run --no-sync python .ai/tools/roadmap.py check"
+
+out_of_scope:
+  - >-
+    Implementing any part of the model. The loader, the write protocol, the graph, the renderer and
+    the migration belong to 384 to 395; this task produces the verdict they implement.
+  - >-
+    Re-deriving the baseline. The Phase 0 audit and seam research are the evidence; this task may
+    cite and correct them but does not repeat the census.
+  - >-
+    The baseline defects listed as out of scope in the plan's "Non-goals": they receive a disposition
+    here and no task in this milestone fixes them.
+  - >-
+    Any product ruling. A disagreement that only the maintainer can settle goes to the decision
+    register and the report records the pending ruling instead of deciding it.
+
+documentation_impact:
+  affected:
+    - path: .ai/research/383-planning-workflow-model.md
+      action: create
+    - path: .ai/plans/97-outcome-driven-planning-workflow.md
+      action: update only when the verdict is `go-with-changes` and it invalidates a fixed decision
+  no_impact_reason:

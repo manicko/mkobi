@@ -1,0 +1,199 @@
+id: '397'
+title: "Implement the guarded milestone acceptance apply and safe retention"
+type: implementation
+status: pending
+priority: high
+risk: high
+roadmap_milestone: PWF-01
+objective: OBJ-001
+executor: implementor
+
+depends_on:
+  - "391"
+  - "392"
+
+source_reference: .ai/plans/97-outcome-driven-planning-workflow.md
+source_section: >-
+  Acceptance claim C9; "Decisions already fixed" items 2 and 3; "Risks and limits" (the acceptance
+  apply deletes live evidence); the A35 and A36 rows of the scenario table.
+source_findings: ["PWF-01"]
+
+description: >-
+  `391` answers whether a milestone may close and `395` reconciles the live corpus, but neither appends
+  the archive row, preflights the deletion set, purges the milestone's disposable artifacts or recovers
+  from an interruption between the append and the deletions - so the acceptance half of `R09` has no
+  mechanism at all. This task creates `.ai/tools/planning_retention.py` and the
+  `roadmap.py milestone accept-apply` subcommand that performs it: the guarded archive-row append with
+  the dependency receipts block, a cleanup preflight that refuses to destroy shared evidence, sole
+  required evidence, live references, open objectives and cross-milestone dependents, the purge of
+  exactly the milestone's disposable artifacts, recovery when the process dies between the archive
+  write and the deletions, and idempotency so a second apply appends no duplicate row and deletes
+  nothing new. It implements the mechanism and proves it on fixtures; the acceptance *transition* and
+  the decision to invoke the apply remain the maintainer's or an independent validator's authority.
+  This task never accepts a real milestone.
+
+goals:
+  - append one archive row and one receipts block per accepted milestone, never twice
+  - refuse a deletion that would destroy shared, sole-required or still-referenced evidence
+  - delete exactly the milestone's disposable artifacts and nothing else
+  - recover consistently from an interruption between the archive write and the deletions
+  - keep every durable outcome record, evidence revision and dependency receipt after the purge
+
+files:
+  - path: .ai/tools/planning_retention.py
+    targets:
+      - type: module
+        name: planning_retention
+      - type: function
+        name: accept_apply
+      - type: function
+        name: append_archive_row
+      - type: function
+        name: append_receipts
+      - type: function
+        name: cleanup_preflight
+      - type: function
+        name: purge_scope
+      - type: function
+        name: recover_cleanup
+      - type: class
+        name: PreflightRefusal
+      - type: class
+        name: ApplyReport
+      - type: constant
+        name: REFUSAL_CODES
+      - type: constant
+        name: DISPOSABLE_CLASSES
+      - type: constant
+        name: RETAINED_CLASSES
+  - path: .ai/tools/roadmap.py
+    targets:
+      - type: function
+        name: command_milestone
+      - type: function
+        name: _build_parser
+  - path: docs/roadmap/archive/2026.md
+    targets:
+      - type: section
+        name: "accepted milestone rows"
+      - type: section
+        name: "dependency receipts"
+  - path: tests/test_planning_retention.py
+    targets:
+      - type: module
+        name: test_planning_retention
+
+changes:
+  - action: add_the_archive_append
+    description: >-
+      `append_archive_row` writes one row for the accepted milestone - `id`, title, acceptance date and
+      the commit or revision that proves acceptance - and `append_receipts` writes the receipts block in
+      the shape fixed by 383 and 384: `milestone`, `satisfied_at` at a revision where the deleted files
+      still exist, and `{id, outcome, replaced_by}` per task, with `cancelled` explicitly non-satisfying.
+      Both are append-only: an existing row or block for the pair is detected and left untouched, never
+      duplicated and never edited.
+  - action: add_the_cleanup_preflight
+    description: >-
+      `cleanup_preflight` walks the proposed deletion set and refuses on: a path still referenced by a
+      live task, plan, objective source or decision row; a path that is the sole evidence for a
+      criterion of another milestone; shared evidence named by more than one milestone's evidence;
+      an open or active objective that cites it; and a cross-milestone dependent that has not yet
+      received its receipt. Every refusal names the path, the referencing artifact and its owner -
+      never a bare "unsafe".
+  - action: add_the_purge
+    description: >-
+      `purge_scope` deletes exactly the disposable classes the process document names for the accepted
+      milestone - its plan or plans, the research they or the milestone cite, its `done/` task files,
+      its validation and lane reports, the audit findings that exist only to justify it and its scratch
+      - and nothing outside them. Retained classes - objective records, dependency receipts, the archive
+      row, decision records, product documentation - are never in the deletion set, and the function
+      asserts that before it deletes anything.
+  - action: add_the_recovery
+    description: >-
+      `recover_cleanup` runs only inside a mutating command: the archive append and the deletions are
+      one journaled transaction, so an interruption after the append and before the deletions is
+      replayed to completion, and an interruption during the deletions resumes from the surviving
+      journal rather than restarting or double-counting. Evidence is retrievable at the pre-deletion
+      revision recorded in the row, and the receipt is written before its own file disappears.
+  - action: add_the_idempotent_rerun
+    description: >-
+      A second apply on an already-applied milestone appends no row, writes no second receipts block
+      and deletes nothing new; it reports the milestone as already applied and exits `0`. A concurrent
+      second invocation is refused by the shared writer lock with the holder named.
+  - action: add_the_cli
+    description: >-
+      `roadmap.py milestone accept-apply` requires an explicit `--accepted-by` actor and the pinned
+      revision that proves acceptance, prints the preflight result before it deletes anything, exits
+      `1` on a preflight refusal, `2` on a usage or lock error and `0` on a completed or idempotent
+      apply. It never changes a milestone's `status`; the transition stays outside this command.
+
+acceptance_criteria:
+  - >-
+    A fixture milestone is accepted end to end: one archive row, one receipts block, the disposable
+    artifacts gone and every retained class intact. Evidence: the fixture tree before and after, with
+    the diff.
+  - >-
+    Running the apply twice appends no duplicate row or block and deletes nothing new. Evidence: the
+    second run's report and the byte-identical archive file.
+  - >-
+    Preflight refuses a deletion that would destroy shared evidence, a sole required evidence path, a
+    path a live task references, a path an active objective cites and a path a cross-milestone
+    dependent still needs - five refusals, each naming the path and the referencing owner. Evidence:
+    the five fixtures with their refusal codes.
+  - >-
+    An interruption between the archive append and the deletions recovers to a consistent state on the
+    next mutating command, and the evidence is retrievable at the pre-deletion revision the row names.
+    Evidence: the interrupted fixture, the journal replay and the retrieved artifact.
+  - >-
+    A live dependent milestone still resolves its prerequisite after the cleanup, through the receipt,
+    and a cancelled prerequisite still satisfies nothing. Evidence: the dependent fixture before and
+    after, and the cancelled-receipt case.
+  - >-
+    Retained classes are asserted absent from the deletion set by construction, not by inspection after
+    the fact. Evidence: the class assertion test and the purge report.
+  - >-
+    The command never writes a milestone `status`, and it refuses to run without an explicit actor and
+    a pinned proving revision. Evidence: the two refusal cases and the untouched registry diff.
+
+acceptance_evidence:
+  - "Criterion 1: the before/after fixture tree and its diff."
+  - "Criterion 2: the idempotent second-run report and both archive digests."
+  - "Criterion 3: the five preflight refusals with their codes and naming."
+  - "Criterion 4: the interruption fixture, the replay log and the retrieved artifact at the recorded revision."
+  - "Criterion 5: the dependent fixture's resolution and the cancelled-receipt refusal."
+  - "Criterion 6: the retained-class assertion and the purge report."
+  - "Criterion 7: the actor/revision refusals and the unchanged registry."
+
+tests_to_run:
+  - "uv run --no-sync pytest tests/test_planning_retention.py -q --no-cov"
+  - "uv run --no-sync ruff check .ai/tools/planning_retention.py .ai/tools/roadmap.py"
+  - "uv run --no-sync python .ai/tools/roadmap.py check"
+
+out_of_scope:
+  - >-
+    Deciding that a milestone may close. That is 391's gate; this task consumes its verdict and never
+    computes or overrides it.
+  - >-
+    Changing any milestone `status`, including writing `accepted`. The command performs the
+    consequences of a decision already taken by an authorised actor, and the transition stays with the
+    maintainer or an independent validator.
+  - >-
+    Accepting `PWF-01` itself or any real milestone. Every proof here runs on fixtures.
+  - >-
+    Migrating the live corpus, classifying the `done/` contradictions or backfilling objectives. That
+    is 395.
+  - >-
+    Deleting an open or planned task, a decision record, product documentation or the receipt it has
+    just written.
+
+documentation_impact:
+  affected:
+    - path: .ai/tools/planning_retention.py
+      action: create
+    - path: .ai/tools/roadmap.py
+      action: update
+    - path: docs/roadmap/archive/2026.md
+      action: append only, in fixtures for this task; the live append happens when a real milestone is accepted
+    - path: tests/test_planning_retention.py
+      action: create
+  no_impact_reason:
