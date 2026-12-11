@@ -196,16 +196,39 @@ the read, not the ~42 s that made attachment unaffordable in 343's record).
 
 ## 8. AC1 result — blocked
 
-Clean run sets (`changes/out/retake-1x/`, `retake-10x/`, `retake-10x-503/`), warm,
-one cache protocol, no before/after half taken from a contended run:
+Run sets (`changes/out/retake-1x/`, `retake-10x/`, `retake-10x-503/`, `final-3x/`),
+warm, one cache protocol. **No clean window existed** — the host carried foreign
+compose projects throughout (§2) — so every whole-read figure here is a contended
+observation, and no contended half is used as one side of a before/after pair.
 
-| set | wall s (each) | median | spread | foreign load |
-| --- | --- | --- | --- | --- |
-| 1× (5 runs) | 2.96 / 4.10 / 4.10 / 5.87 / 5.98 | 4.10 | 2.02× | frontend 52–64 %, rq-worker 24–54 % |
-| 10× completion (3, 900 s) | 70.36 / 90.76 / 105.79 | 90.76 | 1.50× | frontend ~60 %, rq-worker ~25–50 % |
-| 10× acceptance (3, 30 s) | `503` ×3 at 30.03 / 30.10 / 30.05 | 30.05 | 1.00× | same |
+| set | code / host | wall s (each) | median | spread | notes |
+| --- | --- | --- | --- | --- | --- |
+| 1× (5) | post-change | 2.96 / 4.10 / 4.10 / 5.87 / 5.98 | 4.10 | 2.02× | `retake-1x/` |
+| 3× baseline | `41cd01c4`, quieter host | 22.95 / 24.61 / 23.73 | 23.73 | 1.07× | Lane A `volume/3x/` |
+| 3× post-change (3) | `773cfa77` content, contended host | 22.26 / 29.36 / 61.88 | 29.36 | 2.78× | `final-3x/`, 600 s deadline; all 200, 11 charts, 3,303 returned |
+| 10× completion (3) | post-change | 70.36 / 90.76 / 105.79 | 90.76 | 1.50× | `retake-10x/`, 900 s deadline |
+| 10× acceptance (3) | post-change | `503` ×3 at 30.03 / 30.10 / 30.05 | 30.05 | 1.00× | shipped 30 s budget |
 
-**1× verdict: no regression.** The fastest clean 1× run (2.96 s) is **below Lane
+The 61.88 s 3× run would have refused at the shipped 30 s budget and completed
+only because the deadline was lifted to 600 s. The two 3× rows are **not a pair**:
+the baseline is the pre-change code at `41cd01c4` on a quieter host, the post-change
+row is the `773cfa77` content on the contended host.
+
+**Dashboard identities.** The Lane A baseline and the change-set/`final-3×` sets
+ran on dashboard `c7ebb966-9aac-4a6f-ae4b-676f33b93be0`; the `retake-1x/` and
+`retake-10x/` sets ran on `1d9dbd7a-14fd-4546-8052-b8df54ce266f`, the same campaign
+workload re-ingested with identical row and fact counts (677,349 stored rows /
+886,198 eligible facts) and the same audience. Whole-read deltas across those two
+identities therefore compare the same workload, not the same stored rows; the
+contention-free evidence for each change remains the plan change and the
+per-statement timings.
+
+**Per-run host telemetry.** `docker stats` was captured per run for `retake-1x`,
+`retake-10x`, `retake-10x-503` and the `r2-*` refusal sets (`changes/out/*.stats.log`);
+`final-3x/` has **no** per-run stats log, so its contention is inferred from the
+shared host, not recorded per run.
+
+**1× verdict: no regression.** The fastest 1× run (2.96 s) is **below Lane
 A's 3.40 s**; the 1× per-pass times are at or below Lane A's (channel
 `profile_segments` 0.295 s vs 0.660 s; fused census+missing 0.203 s vs
 0.338 s — `changes/out/retake-1x/run2/whole-1x.json` vs `attribution/census-cost.json`).
@@ -251,7 +274,7 @@ brands; within this rebuild 1×/3×/10× counts are identical.)
 
 ## 10. Floor and the remaining option
 
-Best clean 10× = **70.36 s** (`changes/out/retake-10x/run1/whole-10x.json`); residual
+Best 10× run = **70.36 s** (`changes/out/retake-10x/run1/whole-10x.json`); residual
 shares (`attribution/residual.json`, `changes/floor.md`): channel 22.17 s (31.5 %),
 position 11.05 s (15.7 %), `weekly_prior` 6.81 s (9.7 %), G05 4.77, G08 3.65, G07
 3.54, G06 2.69, scatter 2.60, comparable 2.41, `observed_range` 2.09, G01 2.03,
@@ -294,8 +317,8 @@ above is produced by this campaign (§`RESOURCES.md`).
 ## 12. What was not measured, and why
 
 - A **quiet-host** 1×/3×/10× set: no clean window existed (foreign load above);
-  the sets are reported with per-run contention and the fastest clean point is the
-  floor proxy.
+  the sets are reported with per-run contention and the fastest run is the floor
+  proxy.
 - **Index-only scan** cost: only the covering-index *estimate* is given; the index
   was deliberately not built (schema decision + write cost).
 - **`_scatter_chart` refusal latency**: unbound, no shipped chart can evidence it.
