@@ -595,9 +595,8 @@ the authority for every status transition.
 After a managed upload is published, the action row
 (`ManagedDashboardActions.tsx`) states the outcome in one inline line backed by
 a per-actor, per-dashboard session record. The maintainer ruled this lifecycle as
-`THF-06` on 2026-12-10 ([decision register](../00-overview/decision-register.md));
-the research record is `.ai/research/348-upload-success-notification-lifecycle.md`
-§7. The contract:
+`THF-06` on 2026-12-10 ([decision register](../00-overview/decision-register.md)),
+and that ruling is the contract:
 
 - **Appearance and replacement.** The line is rendered whenever a `published`
   outcome record exists for the current `(actor, dashboard)` — including one
@@ -658,7 +657,7 @@ the research record is `.ai/research/348-upload-success-notification-lifecycle.m
   Nothing resumes observation of an acknowledged batch, so a dismissed record does
   not return.
 - **Scope of the indication.** This line is currently the only persisted
-  publication indication on the managed V2 path. The `P1` persistent
+  publication indication on the managed path. The `P1` persistent
   `Updated at <time>` status line is a separate surface and is not part of this
   behaviour; the success line does not claim to be it. The text states only what
   the server returned — no countdown, percentage, spinner or stage names — so it
