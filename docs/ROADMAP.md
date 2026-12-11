@@ -32,7 +32,7 @@ related:
 | [TRR-02](roadmap/r-04-theiss-row-reduction.md#trr-02) | in-progress | tech-lead | 11 | 309 - Verify Theiss aggregate optimization parity and performance |
 | [DAI-01](roadmap/r-05-dashboard-interaction-architecture.md#dai-01) | in-progress | tech-lead | 1 | 382 - Verify integrated interaction and performance |
 | [MAINT-01](roadmap/r-06-maintenance-quality.md#maint-01) | in-progress | tech-lead | 4 | 383 - Diagnose and fix the mixed-session defect that hangs `test-fresh` |
-| [PWF-01](roadmap/r-06-planning-workflow.md#pwf-01) | in-progress | tech-lead | 6 | 394 - Document the inventory, cadence and roadmap navigation and correct the baseline drift |
+| [PWF-01](roadmap/r-06-planning-workflow.md#pwf-01) | in-progress | tech-lead | 5 | 394 - Document the inventory, cadence and roadmap navigation and correct the baseline drift |
 | [M03](roadmap/r-02-m03-release.md#m03) | blocked | maintainer | 2 | Maintainer publishes the PR workflow, runs the hosted pilot, and supplies the registry and rollback inputs |
 <!-- END:now -->
 <!-- BEGIN:roadmap-tree -->

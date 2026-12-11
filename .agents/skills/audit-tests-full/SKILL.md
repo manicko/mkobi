@@ -33,3 +33,13 @@ This is an audit deliverable. The source objective says delete/rewrite, but its 
 - System Coverage
 - Audit Result Format
 - Acceptance Criteria
+
+## Planning handoff
+
+- **Classification:** findings producer — this run emits TEST-DELETE/TEST-REWRITE findings at `.ai/audit/tests/audit_report_<number>.md`; it edits no test and writes no task.
+- **Operations:** `RECONCILE` when the findings repair existing planning state, `REPLAN` when they contradict an authored batch, `REVIEW` when the caller wants a read-only judgement.
+- **Inputs:** `caller: audit-tests-full`, the findings with source-qualified ids and the report path, the revision they were observed at, and the scope.
+- **Output:** copy the returned `dispositions`, `dependency_edges` and `graph` into the report verbatim; a finding is closed only by a returned disposition.
+- **Permission barrier:** a request to audit is a request to report; the assigned auditor role forbids test edits, and planning state changes only under a writing authorisation the caller states.
+- **Resume:** a run that stops before the handoff records the report path, the revision and the pending operation under `.ai/tmp/`; a successor reads them there.
+- A link to the procedure is not evidence that it ran; the child trace and the state delta are.

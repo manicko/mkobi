@@ -511,3 +511,8 @@ When modifying a function:
 1. Read the entire function.
 2. Rewrite the whole function.
 3. Verify indentation against neighboring functions.
+
+## Planning and closure authority
+
+- *Planning authority:* task authoring and planning-state repair run only through the [`plan-tasks`](../../.agents/skills/plan-tasks/SKILL.md) procedure; an unsupported nested call is an explicit Tech Lead delegation that carries the full procedure and returns the state delta.
+- *Closure:* a queue move is not a closure; an objective closes by evidence, rejection or a bounded deferral, and only the role the [process document](../../docs/00-overview/development-process.md#closure) names may write the transition.

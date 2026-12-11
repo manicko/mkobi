@@ -74,3 +74,14 @@ and never edits `.kilo/`.
 `S3` runs only when every content phase `01`–`16` has a spec whose `origin_sha256` equals its
 legacy phase task's current hash (a created phase counts as current); otherwise the run ends
 `PARTIAL` after `G6`, the coverage step is not run, and a subset run never decides new phases.
+
+## Planning handoff
+
+This skill is **report-only** for planning: its deliverable is refined phase specs, a coverage ledger and a run summary, and it emits no numbered work findings, task or plan. Its writes are confined to `.agents/audit-phases/**`, the phase registry and its run directory.
+
+- **Route:** none. A coverage decision that becomes product work goes to the caller that owns the finding, which then hands it to [plan-tasks](../plan-tasks/SKILL.md) under its own writing authorisation.
+- **Inputs that caller passes:** the coverage ledger path, the decision id and the revision.
+- **Output consumed verbatim:** the returned `changed_ids` and `dispositions`; a phase spec is not a task.
+- **Permission barrier:** the tech-lead writes only the run plan, new registry rows and the run summary; planning state and source stay read-only.
+- **Resume:** a stalled session resumes by `sessionID` from the run plan and the run summary, never by duplicating it.
+- A link to the procedure is not evidence that it ran; the child trace and the state delta are.

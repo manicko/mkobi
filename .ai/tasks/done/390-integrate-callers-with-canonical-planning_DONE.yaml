@@ -1,7 +1,7 @@
 id: '390'
 title: "Integrate every live caller with the canonical planning contract"
 type: documentation
-status: pending
+status: done
 priority: medium
 risk: medium
 roadmap_milestone: PWF-01
@@ -260,3 +260,12 @@ documentation_impact:
     - path: .codex/agents/planner.toml
       action: update
   no_impact_reason:
+closure:
+  state: done
+  closed_by: docs-specialist
+  closed_at: 2026-12-12
+  revision: ee76ed80ac0df009b1641469078c31d01acc2e20
+  evidence:
+    - "uv run --no-sync python .ai/tools/roadmap.py check: 0 fail, 205 warn (exit 0)"
+    - "uv run --no-sync python .ai/tools/roadmap.py docs-audit --due: exit 1, 'no documentation review record exists' - expected, the record belongs to 394"
+    - "uv run --no-sync python -c \"import tomllib,pathlib; [tomllib.loads(p.read_text(encoding='utf-8')) for p in pathlib.Path('.codex/agents').glob('*.toml')]\": every .codex agent definition parses; 390's planning handoff now sits in the same authoring contract in both runtime trees"

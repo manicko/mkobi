@@ -27,3 +27,13 @@ Use this Skill for the process described in its description. This migrates `.kil
 - Step 5. Research Proven Optimizations
 - Step 6. Design Execution Strategy
 - Step 7. Produce Optimization Plan
+
+## Planning handoff
+
+- **Classification:** findings producer — this run emits numbered findings and an optimization plan under `.ai/plans/`; it writes no task and changes no test.
+- **Operations:** `RECONCILE` when the findings repair existing planning state, `REPLAN` when they contradict an authored batch, `REVIEW` when the caller wants a read-only judgement.
+- **Inputs:** `caller: audit-test-performance`, the findings with source-qualified ids and the report path, the measured revision, and the scope.
+- **Output:** copy the returned `dispositions`, `dependency_edges` and `graph` into the report verbatim; a finding is closed only by a returned disposition.
+- **Permission barrier:** a request to audit is a request to report. Planning state changes only when the caller states a writing authorisation; a read-only request returns the report and a durable handoff.
+- **Resume:** a run that stops before the handoff records the report path, the measured revision and the pending operation under `.ai/tmp/`; a successor reads them there.
+- A link to the procedure is not evidence that it ran; the child trace and the state delta are.

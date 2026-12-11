@@ -133,7 +133,7 @@ Define:
 - Architectural constraints
 - Required tests
 Tests should verify **logic and component interaction**, not trivial implementation details.
-- Use template `.ai\tasks\templates\task_template.yaml` to organize `{task_description}` in the `Execution plan`
+- Task authoring runs only through the [`plan-tasks`](../../plan-tasks/SKILL.md) procedure; this workflow references `{task_description}` in the `Execution plan` and authors no task.
 **Important: Never change any code or existing audit phase files.**
 <original_prompt>
 

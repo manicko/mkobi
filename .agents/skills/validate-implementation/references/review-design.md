@@ -68,9 +68,13 @@ Every brief is self-contained; the lane starts with a fresh context. The Tech Le
 | Is this the right approach, or is a credible alternative better? | researcher |
 | Is the proof real: coverage, reliability, flakiness, execution evidence? | test-engineer |
 | Did the change invalidate a document, contract or operating step? | docs-specialist |
-| What should be done about it? | planner, at the step 6 handoff to [plan-tasks](../../plan-tasks/SKILL.md), never as a lane |
+| What should be done about it? | decided by the handoff to [plan-tasks](../../plan-tasks/SKILL.md), never by a lane |
 
 A finding's `impact` names the specialist that owns its rework task: `architecture` → auditor or researcher for design, `behavior` → implementor with test-engineer, `operability` → implementor, `docs` → docs-specialist.
+
+## Rework routing
+
+The work a finding implies is authored only by [plan-tasks](../../plan-tasks/SKILL.md), through the handoff [the skill](../SKILL.md#6-planning-handoff) returns. A lane that believes rework is needed returns the finding and stops: this design owns units, axes, briefs, evidence labels and revision drift, and proposes no task file, id or decomposition.
 
 ## Evidence labels
 

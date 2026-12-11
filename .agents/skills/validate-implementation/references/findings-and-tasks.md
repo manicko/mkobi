@@ -46,9 +46,9 @@ The owning milestone is the `.ai/roadmap.yaml` entry named by the task's `roadma
 
 After every acceptance, recompute readiness for the whole owning milestone set and dispatch the gates that just became ready in this session, each as a lane with its own report. A validation or research gate never waits for a later session and never waits for a sibling gate to finish; it waits only for the research or implementation work that is its real prerequisite. Keep the loop until no gate is ready, then list every remaining gate with its owner and the exact missing input.
 
-## Authoring handoff
+## Disposition and handoff
 
-Task authoring, reopen-before-create and every decomposition rule live in [plan-tasks](../../plan-tasks/SKILL.md) and [its rules](../../plan-tasks/references/decomposition-rules.md); this file keeps only findings, verdicts, gates, the report and the graph spec.
+The handoff contract — the operation, its inputs, the output consumed verbatim, the permission barrier and the resume rule — is stated once in [the skill's planning handoff](../SKILL.md#6-planning-handoff). Task authoring, reopen-before-create and every decomposition rule stay with [plan-tasks](../../plan-tasks/SKILL.md) and [its rules](../../plan-tasks/references/decomposition-rules.md); this file keeps only findings, verdicts, gates, the report and the graph spec.
 
 ## Consolidated report
 
@@ -70,6 +70,7 @@ Path `.ai/tasks/validation/<batch>-implementation-validation.md`. Lane reports s
 One Mermaid `flowchart LR` in the report and in the final response.
 
 - One node per remaining task in scope, label `id · owner · status`. Keep labels short.
+- The graph is the one [plan-tasks](../../plan-tasks/SKILL.md) returns with its contract; copy it, never re-derive a node or an edge from the report prose.
 - Solid arrows for task dependencies, dashed arrows for roadmap gates or external inputs that are not tasks.
 - Arrows always run prerequisite to dependent. Every node appears once.
 - Accepted units leave the active view and live in the closure ledger; do not draw them.

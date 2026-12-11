@@ -69,3 +69,5 @@ Collect answers for the the specification.
    - definition of ready
 
   Save to `.ai\problems\{next_free_number}_{problem_name}_spec.md`
+
+Before approval this workflow produces an admission request only; after approval the approved specification is planned by [plan-tasks](../../plan-tasks/SKILL.md) as `PLAN`, and its returned ids are consumed verbatim.

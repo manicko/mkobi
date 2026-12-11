@@ -60,3 +60,13 @@ original remains unchanged.
 5. Retries and stop rules
 6. Final integrity check
 7. Final result
+
+## Planning handoff
+
+- **Classification:** findings producer — this run emits numbered findings under `.ai/audit/{NN}-{name}/findings.md` and validated findings under `.ai/audit/99-validation/`; it writes no task.
+- **Operations:** `RECONCILE` when the findings repair existing planning state, `REPLAN` when they contradict an authored batch, `REVIEW` when the caller wants a read-only judgement.
+- **Inputs:** `caller: audit-multi-phase`, the findings with source-qualified ids and the findings report paths, the revision the phases ran at, and the scope.
+- **Output:** copy the returned `dispositions`, `dependency_edges` and `graph` into the final result verbatim; a finding is closed only by a returned disposition.
+- **Permission barrier:** the run writes only under `.ai/audit/`; source, tests, docs, `.kilo/`, `.agents/` and `.codex/` stay read-only, and planning state changes only under a writing authorisation the caller states.
+- **Resume:** a stalled run resumes by `sessionID` from its recorded phase position; the pending operation and its trigger are recorded with the findings.
+- A link to the procedure is not evidence that it ran; the child trace and the state delta are.

@@ -20,6 +20,15 @@ Use this Skill for the process described in its description. This migrates `.kil
 
 Input is the problem description, decision context, or file path after invocation. Reuse supplied context rather than asking for it again. Use analyst for business synthesis and researcher for every significant technical investigation. Recheck weak research until actionable; unresolved business decisions remain blockers, not assumptions.
 
+## Planning handoff
+
+- **Before approval.** This skill produces an admission request only — the verbatim statement, owner, scope, criteria and sources — and mutates no task, objective or plan.
+- **After approval.** It invokes [plan-tasks](../plan-tasks/SKILL.md) as `PLAN`, passing the admission request, the approved specification path and the Product Owner decisions.
+- **Output.** Consume the returned `changed_ids`, `documentation_obligations` and `blockers` verbatim; the specification is never re-read as a task list.
+- **Permission barrier.** The Product Owner's approval of the specification lifts it. Without that approval the run returns the admission request and stops.
+- **Resume.** A stopped run records the pending approval or the pending `PLAN` in the specification's open questions; a successor reads that file.
+- A link to the procedure is not evidence that it ran; the child trace and the returned state delta are.
+
 ## Workflow Outline
 
 - Step 0. Request the problem context

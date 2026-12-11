@@ -17,6 +17,15 @@ Planning, status and validation rules live in [the development process](../../..
 4. **Implement serially.** Pass each unblocked task through the pre-handoff gate, then send it to one Implementor with its absolute path and relevant report paths. Verify the return against the task acceptance gates. Send specific failures to the same Implementor for correction before accepting the task or releasing dependents. Write no task or milestone status: milestone `status` is read from and written to `.ai/roadmap.yaml` only at a gate, acceptance is not the Implementor's action, and progress, decisions and signed findings belong in the batch plan and `.ai/tmp`. Add a Validator checkpoint after critical or high-risk work when warranted.
 5. **Close.** After task attempts, run the batch Validator. Route findings to one Implementor for scoped fixes and commits, then revalidate until passed or concretely blocked. Run the docs-specialist to identify and update affected documentation and have an Implementor commit those changes separately. Verify the docs scope and commit. Report completed and blocked tasks, check results and checks not run, commits, documentation changes, and final roadmap status when present. End when all gates pass or every remaining item has a specific blocker.
 
+## Planning handoff
+
+- **Operations.** `PLAN` when the selected batch has no task files to execute; `EXTEND` when it needs work the selected files do not cover.
+- **Inputs.** The task folder path, the selected task ids, the batch plan path and the accepted decisions.
+- **Output.** Dispatch only the ids and edges the returned `changed_ids` and `dependency_edges` list, and embed the returned `graph` in the batch plan; never derive a task id from plan prose.
+- **Permission barrier.** This skill executes existing task files and authors none. A missing or unauthorised batch is reported as a blocked selection, never filled by a task this skill writes.
+- **Resume.** A stopped batch records the pending operation, its target and its trigger in the batch plan; a successor re-reads the folder and that plan, never this conversation.
+- A link to the procedure is not evidence that it ran; the child trace and the returned state delta are.
+
 The Tech Lead never edits source or tests or runs Git mutations. Preserve unrelated work and original task requirements. Keep scratch and intermediate reports in `.ai/tmp`.
 
 Configuration/contract tasks follow the [project configuration standard](../../../docs/06-backend/configuration-management-standard.md). Verify authoritative settings, derived values, service propagation, safe capabilities/generated contracts, inventory/docs and override checks. Do not invent competing policy constants or expose secrets. A read-only audit authorizes reports only; respect any user-reserved final architecture approval before implementation.

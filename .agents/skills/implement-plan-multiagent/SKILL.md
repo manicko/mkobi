@@ -18,7 +18,15 @@ Planning, status and validation rules live in [the development process](../../..
    The plan follows the [plan contract](../../../docs/00-overview/development-process.md#plan-authoring), which includes registering or confirming the `.ai/roadmap.yaml` row with `accepts_when` and `review_by`, or stating that the work is not milestone work.
    For meaningful design choices, use the [design boundary check](../plan-tasks/references/decomposition-rules.md#design-boundary-check) before finalizing task boundaries.
 3. Ask the user only about unresolved product or business behavior. Do not ask them to decide technical implementation. Offer concise options with a recommended choice, then incorporate the answer into the execution plan.
-4. Align any new implementation task with its roadmap milestone, acceptance evidence, and `.ai/tasks/templates/task_template.yaml`.
+
+## Planning handoff
+
+- **Operations.** `PLAN` before any block of the supplied plan is dispatched; `REPLAN` when a block is invalidated by a finding or a contradiction.
+- **Inputs.** The supplied plan path, its block ids, the execution limits and the accepted decisions.
+- **Output.** Dispatch only the ids and edges the returned `changed_ids` and `dependency_edges` list, and copy the returned `graph` into the execution plan; never derive a task id or an order from plan prose.
+- **Permission barrier.** This skill executes. It authors no task file, however detailed the block: a plan whose blocks need tasks is handed to the procedure by the authorised caller, not extended here.
+- **Resume.** A stopped run records the executed block ids, the pending operation and its trigger in the execution plan; a successor reads that plan, never this conversation.
+- A link to the procedure is not evidence that it ran; the child trace and the returned state delta are.
 
 ## Execute each block
 

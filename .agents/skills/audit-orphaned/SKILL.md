@@ -26,3 +26,13 @@ Use this Skill for the process described in its description. This migrates `.kil
 - Deliverable
 - Additional Output
 - Constraints
+
+## Planning handoff
+
+- **Classification:** findings producer — this run emits a file-level findings table with confidence at `.ai/audit/orphaned-files/report.md` and deletes nothing.
+- **Operations:** `RECONCILE` when the findings repair existing planning state, `REPLAN` when they contradict an authored batch, `REVIEW` when the caller wants a read-only judgement.
+- **Inputs:** `caller: audit-orphaned`, the findings with source-qualified ids and the report path, the revision they were observed at, and the scope.
+- **Output:** copy the returned `dispositions`, `dependency_edges` and `graph` into the report verbatim; a finding is closed only by a returned disposition.
+- **Permission barrier:** a request to audit is a request to report. No file is deleted here, and planning state changes only under a writing authorisation the caller states.
+- **Resume:** a run that stops before the handoff records the report path, the analysed paths and the pending operation under `.ai/tmp/`; a successor reads them there.
+- A link to the procedure is not evidence that it ran; the child trace and the state delta are.

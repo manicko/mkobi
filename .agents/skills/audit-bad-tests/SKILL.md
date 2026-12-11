@@ -26,3 +26,13 @@ Use this Skill for the process described in its description. This migrates `.kil
 - Step 3. Validate Findings (per block)
 - Step 4. Produce the Audit Report
 - Step 5. Create the Implementation Plan
+
+## Planning handoff
+
+- **Classification:** findings producer — this run emits numbered findings at `.ai/audit/tests/audit_report_<number>.md` and an implementation plan under `.ai/plans/`; it writes no task.
+- **Operations:** `RECONCILE` when the findings repair existing planning state, `REPLAN` when they contradict an authored batch, `REVIEW` when the caller wants a read-only judgement.
+- **Inputs:** `caller: audit-bad-tests`, the findings with source-qualified ids and the report path, the revision they were observed at, and the scope.
+- **Output:** copy the returned `dispositions`, `dependency_edges` and `graph` into the report verbatim; a finding is closed only by a returned disposition.
+- **Permission barrier:** a request to audit is a request to report. Planning state changes only when the caller states a writing authorisation; a read-only request returns the report and a durable handoff.
+- **Resume:** a run that stops before the handoff records the report path, the revision and the pending operation under `.ai/tmp/`; a successor reads them there.
+- A link to the procedure is not evidence that it ran; the child trace and the state delta are.

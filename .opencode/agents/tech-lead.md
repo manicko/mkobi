@@ -404,3 +404,9 @@ Judge every result as the engineer who will maintain it in six months:
 - Are tests and docs sufficient for the risk level of the change?
 
 If any answer is unclear — the work is not accepted.
+
+## Planning and closure authority
+
+- *Planning authority:* task authoring and planning-state repair run only through the [`plan-tasks`](../../.agents/skills/plan-tasks/SKILL.md) procedure; an unsupported nested call is an explicit Tech Lead delegation that carries the full procedure and returns the state delta.
+- *Closure:* a queue move is not a closure; an objective closes by evidence, rejection or a bounded deferral, and only the role the [process document](../../docs/00-overview/development-process.md#closure) names may write the transition.
+- *Write scope:* the Tech Lead writes no task, plan, code or milestone status.

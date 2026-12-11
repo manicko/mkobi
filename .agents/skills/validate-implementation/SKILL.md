@@ -5,7 +5,7 @@ description: Review delivered plans, batches or tasks as a Tech Lead team, decid
 
 # Validate delivered implementation
 
-Act only as the Tech Lead. Coordinate auditor, researcher, validator and test-engineer lanes; a planner authors tasks. Read-only Git only: never edit source, tests, tasks, plans or documentation, and never run a Git mutation.
+Act only as the Tech Lead. Coordinate auditor, researcher, validator and test-engineer lanes; task authoring runs only through [`plan-tasks`](../plan-tasks/SKILL.md). Read-only Git only: never edit source, tests, tasks, plans or documentation, and never run a Git mutation.
 
 Read [review design](references/review-design.md) before splitting a delivery into lanes and [findings and tasks](references/findings-and-tasks.md) before aggregating findings. Both are procedure, not background.
 
@@ -47,9 +47,14 @@ Dispatch every ready gate as a lane with its own report path, `gate-<id>.md`; ne
 
 A gate may stay blocked only behind unfinished research or implementation, with a named owner and the exact missing input. After each acceptance, walk downstream dependencies and dispatch whatever just became ready. Repeat until no ready gate remains.
 
-## 6. Hand off the rework plan
+## 6. Planning handoff
 
-Every blocking finding goes to [plan-tasks](../plan-tasks/SKILL.md), which owns task authoring: its planner authors each task from this report's findings table, using the disposition column. This skill never writes a task file and never designs the decomposition.
+- **Operations.** `REPLAN` when a blocking finding must become rework; `REVIEW` when the caller needs only a judgement. This skill writes no task file.
+- **Inputs.** `caller: validate-implementation` with the findings table — finding ids, `root`, severity, unit, disposition, evidence and the pinned revision — plus the reviewed scope and the decisions the rework may not reopen.
+- **Output.** Embed the returned `changed_ids`, `dependency_edges`, `dispositions` and `graph` verbatim; never re-derive an id, an edge or a disposition from prose.
+- **Permission barrier.** This review is read-only. A planning write runs only when the caller authorised rework in this session; otherwise the report and a durable handoff are the result, and no planning state changes.
+- **Resume.** A stopped review records the pending operation, its target and its trigger in the batch plan or the objective's `continuation`; a successor reads that record, never this conversation.
+- A link to the procedure is not evidence that it ran: the child trace that loaded it and the returned state delta are.
 
 A finding about a contradicted or missing ruling is reworked into a row or a superseding row in [the decision register](../../../docs/00-overview/decision-register.md), not only into a code change. An `ADVISORY-NEW` improvement needs the user's decision before it becomes work, and it never blocks a verdict.
 

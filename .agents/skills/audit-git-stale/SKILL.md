@@ -295,4 +295,15 @@ is evidence-backed and independently validated, and ambiguous work is retained.
 The final result is a concise recommendation report, not a cleanup execution or a
 full repository archaeology exercise.
 
+## Planning handoff
+
+This skill is **report-only**: it returns a branch and worktree report with confidence scores, not numbered findings, and its safety boundaries forbid every repository mutation, so it invokes no planning operation itself.
+
+- **Route:** a caller that wants the report turned into work hands it to [plan-tasks](../plan-tasks/SKILL.md) as `RECONCILE` or `REPLAN` evidence under its own writing authorisation; this run requests neither.
+- **Inputs that caller passes:** the report path, the pinned baseline revision and the accepted scope.
+- **Output consumed verbatim:** the returned `dispositions` and `changed_ids`; a report sentence is not a disposition.
+- **Permission barrier:** cleanup needs separate explicit approval and a fresh preflight, and a read-only request always returns the report.
+- **Resume:** an interrupted run leaves the baseline, the inventory and the pending operation in its report; a successor reads the report.
+- A link to the procedure is not evidence that it ran; the child trace and the state delta are.
+
 Reference: https://git-scm.com/docs/git-worktree

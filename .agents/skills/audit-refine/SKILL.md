@@ -28,3 +28,14 @@ Process each existing validated report, preserve structure and link research to 
 - For each {file_path} in {AUDIT_FILES}
 - Output Rules
 - Completion
+
+## Planning handoff
+
+This skill is **report-only**: it refines recommendations inside existing validated reports under `.ai/audit/99-validation/` and produces no new numbered finding set, no task and no plan.
+
+- **Route:** the refined findings keep their ids; a caller that wants them turned into work hands them to [plan-tasks](../plan-tasks/SKILL.md) under its own writing authorisation.
+- **Inputs that caller passes:** the report paths, the finding ids left unresolved and the revision.
+- **Output consumed verbatim:** the returned `dispositions`; a clarified recommendation in the report is not a disposition.
+- **Permission barrier:** the run edits only the audit files it was given and never touches planning state.
+- **Resume:** an interrupted run leaves the processed-file list and the remaining files in its summary; a successor resumes from there.
+- A link to the procedure is not evidence that it ran; the child trace and the state delta are.
