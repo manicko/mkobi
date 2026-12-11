@@ -40,12 +40,15 @@ description: >-
   Adding instrumentation would be redundant work and is refused.
 
   Two facts the record must state rather than paper over. (i) The shipped admission budgets refuse
-  this corpus: 451,412,832 expanded bytes against a 100 MiB total-expanded ceiling, and 677,349
-  stored rows against the 250,000 default row ceiling. The admitted policy is therefore an explicit,
-  recorded input of this measurement, and raising it is **not** a fix — it is the price of running
-  the corpus at all. (ii) The worker memory limit is a separate container setting. It stays at
-  512 MiB even when the admission budgets are raised, and both numbers are recorded together so
-  nobody later reads an admission override as a memory override.
+  this corpus: 451,412,832 expanded bytes against a 100 MiB total-expanded ceiling, and — because
+  `_Budget.charge_rows` is charged twice on the unmodified tree (683,911 member rows + 677,349 merged
+  rows = **1,361,260**) — 1,361,260 aggregate rows against the 250,000 default. The admitted policy is
+  therefore an explicit, recorded input of this measurement, and raising it is **not** a fix — it is
+  the price of running the corpus at all. It must admit the **pre-change** charge, not the 677,349 a
+  post-`369` tree would report: a policy chosen after `369` would be a different policy for before and
+  after, which is a confound rather than a comparison. (ii) The worker memory limit is a separate
+  container setting. It stays at 512 MiB even when the admission budgets are raised, and both numbers
+  are recorded together so nobody later reads an admission override as a memory override.
 
 files:
   - path: .ai/research/370-perf-01-baseline.md
@@ -80,9 +83,22 @@ changes:
       container limits, the database container limits and PostgreSQL settings, the host and the
       Docker engine version. Prove the revision is a pre-change revision by equality and by ancestry,
       not by inspection: `HEAD` equals the recorded base with a clean tree, and that base does not
-      descend from any PERF-01 implementation commit; a base that had to move is re-pinned with its
-      reason and its own ancestry check. One environment, one revision, one policy — every later
+      descend from any PERF-01 implementation commit. A base that had to move is re-pinned only with
+      its reason and an empty code diff over `src tests alembic frontend docker` against the previous
+      base, plus its own ancestry check. One environment, one revision, one policy — every later
       comparison reuses this record verbatim.
+
+  - action: measure
+    description: >-
+      Record the contended-host condition for every run, because the maintainer declined to quiesce
+      the host — at decision time five compose projects were live, about 2.0 GB of 15.3 GB RAM was
+      free, and a foreign worktree's database held roughly 90 % CPU. Per run: free RAM at the start
+      of the window, the live compose projects with their CPU and RAM share, the foreign load
+      sampled at the start and end of the window, and the host identity. The report states that the
+      baseline is contended, that every before/after comparison inherits its variance, and that the
+      at-least-three-run spread is the significance threshold — a smaller percentage difference is
+      not a finding. Do not replace a contended run with a quieter one: a quieter host is a different
+      environment, not a cleaner sample of this one.
 
   - action: measure
     description: >-
@@ -114,29 +130,46 @@ changes:
   - action: measure
     description: >-
       Record the two policy facts explicitly in the report: (i) the shipped base budgets refuse this
-      corpus (451,412,832 expanded bytes vs a 100 MiB total-expanded ceiling; 677,349 stored rows vs
-      the 250,000 default), and the override that admitted it is an input to the measurement, never
-      a remedy; (ii) the worker container memory limit is a separate setting and stays at 512 MiB
-      while the admission budgets are raised. Both must be stated even if the run uses an overlay
-      that changes one and not the other.
+      corpus, and the recorded override is an input to the measurement, never a remedy; (ii) the
+      worker container memory limit is a separate setting and stays at 512 MiB while the admission
+      budgets are raised. Name the exact admission keys and the values that admit the corpus at the
+      **pre-change** charge — `MANAGED_BATCH__MAX_TOTAL_EXPANDED_BYTES` >= 451,412,832 (for example
+      `536870912`) and `MANAGED_BATCH__MAX_AGGREGATE_ROWS` >= 1,361,260 (for example `1400000`) —
+      and copy the admission keys **only**: an overlay that also lifts the worker to 5 GiB / 4 CPU
+      fuses two envelopes that `378` must keep apart. `MANAGED_BATCH__MAX_INTERMEDIATE_BYTES`
+      (128 MiB shipped) is the most likely unlisted refusal on the full corpus, and
+      `MANAGED_BATCH__JOB_TIMEOUT_SECONDS` is equally unmeasured for this run: record both with their
+      shipped values as observed or unmeasured risks, and do not raise either silently — a refusal
+      there is a finding for a separate decision, not an adjustment inside this measurement.
 
 acceptance_criteria:
   - >-
-    Pre-change pin, equality-safe: at run time `HEAD` equals the recorded base revision — `040dd7f9`
-    at plan time — with an empty `git status --porcelain`. The report records `git rev-parse HEAD`,
-    the porcelain output, the ancestry check proving the revision is **not a descendant** of any
-    PERF-01 implementation commit (`369` or any later task in this batch), and the exact commands
-    used. A tree carrying any of those commits is refused and the run restarts from the pinned base
-    revision. If the branch has legitimately moved past that base for unrelated reasons, the task
-    re-pins explicitly: it records the new base revision, why it moved, and a fresh ancestry check
-    showing the new base is still not a descendant of any PERF-01 implementation commit. A silent
-    "close enough" checkout is a failure, and `369` may therefore land first without invalidating
-    the baseline — while a measurement taken on post-`369` code is not a pre-change baseline and
-    `378` may not compare against it.
+    Pre-change pin, equality-safe: at run time `HEAD` equals the recorded base revision — `688d10a0`,
+    the planning-only re-pin of the plan-time `040dd7f9` — with an empty `git status --porcelain`.
+    The report records `git rev-parse HEAD`, the porcelain output, the ancestry check proving the
+    revision is **not a descendant** of any PERF-01 implementation commit (`369` or any later task in
+    this batch), and the exact commands used. A moved `HEAD` is not a blocker by itself: it is
+    accepted only with the recorded proof that the base is code-identical to `040dd7f9` —
+    `git diff --stat 040dd7f9..<base> -- src tests alembic frontend docker` reports 0 lines,
+    `git merge-base --is-ancestor 040dd7f9 <base>` exits 0, and `git log 040dd7f9..<base>` contains
+    only planning commits and none of `369`–`378`'s implementation commits. Any later re-pin repeats
+    that proof and states why the base moved. A tree carrying an implementation commit is refused and
+    the run restarts from the pinned base revision; once `369` lands, `git log <base>..HEAD` shows it
+    and the run is refused, which is why `370` is dispatched first. `369` may therefore land first
+    without invalidating the baseline, while a measurement taken on post-`369` code is not a
+    pre-change baseline and `378` may not compare against it.
   - >-
     Environment manifest recorded before the first timed run and reused unchanged for every run:
     revision, corpus manifest, the accepted admission policy, worker and database container limits,
     PostgreSQL settings, host and engine. Any later change of environment restarts the run set.
+  - >-
+    Contended-host record: each run records free RAM at the start of its window, the live compose
+    projects with their CPU and RAM share, the foreign load sampled at the start and end of the
+    window, and the host identity. The report states that the baseline is **contended** — the
+    maintainer declined to quiesce the host — that every before/after comparison inherits that
+    variance, and that the spread across the at-least-three runs is the significance threshold: a
+    percentage difference smaller than the observed run-to-run spread is reported as not a finding,
+    neither as an improvement nor as a regression.
   - >-
     T1: at least three complete imports, each with preparation and publication reported separately
     and in total, with median/min/max. No single run is presented as the baseline.
@@ -150,7 +183,12 @@ acceptance_criteria:
   - >-
     Both policy facts are stated in the records: the shipped budgets that refuse this corpus and the
     override that admitted it, and the separate 512 MiB worker memory limit. The report says the
-    override is evidence, not a fix.
+    override is evidence, not a fix. The recorded policy admits the **pre-change** charge: the exact
+    admission keys with `MANAGED_BATCH__MAX_AGGREGATE_ROWS` at least 1,361,260 and
+    `MANAGED_BATCH__MAX_TOTAL_EXPANDED_BYTES` at least 451,412,832, so `378` can reuse the same policy
+    verbatim after `369` cuts the charge to 677,349. `MANAGED_BATCH__MAX_INTERMEDIATE_BYTES` and
+    `MANAGED_BATCH__JOB_TIMEOUT_SECONDS` are recorded with their shipped values as observed or
+    unmeasured risks, never silently raised.
   - >-
     No code and no instrumentation changed; no limit value changed as part of measuring. The
     symbols relied on are named in the report.
@@ -160,12 +198,13 @@ acceptance_criteria:
     publication-mode bimodality and the unmeasured in-container per-row cost stay named as residuals.
 
 acceptance_evidence:
-  - "The pre-change pin: `git rev-parse HEAD` equal to the recorded base revision (or, after an explicit re-pin, the new base with its reason and fresh ancestry check), an empty `git status --porcelain`, the ancestry-check output naming the PERF-01 implementation commits the measured revision does not contain, and the exact commands run."
+  - "The pre-change pin: `git rev-parse HEAD` equal to the recorded base revision (`688d10a0`, or a later explicitly re-pinned base with its reason), an empty `git status --porcelain`, the re-pin proof (`git diff --stat 040dd7f9..<base> -- src tests alembic frontend docker` reporting 0 lines, `git merge-base --is-ancestor 040dd7f9 <base>` exiting 0, and `git log 040dd7f9..<base>` showing only planning commits and none of 369–378), the ancestry check naming the PERF-01 implementation commits the measured revision does not contain, and the exact commands run."
   - "The environment manifest: revision, corpus manifest, accepted policy projection, both container-limit sets, PostgreSQL settings, host/engine."
+  - "The contended-host record per run: free RAM, the live compose projects with their CPU/RAM share, the foreign load at the start and end of the window, the host identity, and the derived run-to-run spread that sets the significance threshold."
   - "T1 run set table: preparation, publication and total per run with median/min/max, plus per-member `preparing_started_at → prepared_at` durations and the emitted row counters."
   - "Peak-RSS table per run with its measurement method and the configured worker limit."
   - "T2 run set table: whole-read and per-chart durations, payload bytes, returned rows, statuses and completeness counters for the recorded scope, with cache state labelled."
-  - "The two-fact statement: the refusing shipped budgets with the values that refuse them, and the override that admitted the corpus; and the 512 MiB worker memory limit recorded as a separate setting."
+  - "The two-fact statement: the refusing shipped budgets with the values that refuse them; the override that admitted the corpus with its exact admission keys and pre-change values (`MANAGED_BATCH__MAX_AGGREGATE_ROWS` >= 1,361,260, `MANAGED_BATCH__MAX_TOTAL_EXPANDED_BYTES` >= 451,412,832); the 512 MiB worker memory limit recorded as a separate setting; and `MANAGED_BATCH__MAX_INTERMEDIATE_BYTES` / `MANAGED_BATCH__JOB_TIMEOUT_SECONDS` recorded with their shipped values as observed or unmeasured risks."
   - "The symbol list relied on: `ingestion_batch_worker.publish_prepared` (`store_ms`, `options_ms`, `overlap_ms`), `ingestion_batch_worker.progress` (`preparation_completed`, `duration_ms`), `ingestion_batch_repo` batch `preparation_completed_at` and member `prepared_at`."
 
 tests_to_run:
