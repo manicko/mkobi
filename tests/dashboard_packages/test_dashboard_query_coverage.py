@@ -1337,9 +1337,7 @@ _REFUSAL_FAMILIES = ("G01", "G02", "G03", "G04", "G07", "G11")
 _PRE_COUNT_CENSUS_FAMILIES = frozenset({"G03", "G11"})
 
 
-async def _one_chart(
-    env: _Covered, code: str, *, budget: int
-) -> Any:
+async def _one_chart(env: _Covered, code: str, *, budget: int) -> Any:
     """Query exactly one chart at one per-chart budget."""
     env.service.max_rows_per_graph = env.service.max_rows_total = budget
     request = fx.scoped_request(

@@ -103,7 +103,9 @@ def test_g01_and_g07_pin_the_real_witness_numbers() -> None:
 def test_every_witness_satisfies_the_coverage_invariant() -> None:
     """Each chart's numerator is its denominator minus its own recorded gap."""
     for chart_id, expected in witness()["expected"].items():
-        assert expected["measures"]["RtgPerSum"]["observed"] <= expected["observed_facts"]
+        assert (
+            expected["measures"]["RtgPerSum"]["observed"] <= expected["observed_facts"]
+        )
         if "applicable_facts" in expected:
             assert expected["observed_facts"] == expected["applicable_facts"], chart_id
         if "gap" in expected:
@@ -147,8 +149,9 @@ def test_the_g03_counter_case_breaks_the_equal_gap_assumption() -> None:
     assert (tail_facts, tail_gap) == (340, 68)
     # The tail's own arithmetic closes both ways: the in-window and excluded
     # observations sum to the whole-store observation, and both gaps to 146.
-    assert g03["measures"]["RtgPerSum"]["observed"] + tail_observed == (
-        g01["measures"]["RtgPerSum"]["observed"]
+    assert (
+        g03["measures"]["RtgPerSum"]["observed"] + tail_observed
+        == (g01["measures"]["RtgPerSum"]["observed"])
     )
     assert gap(g03) + tail_gap == gap(g01) == 146
     assert gap(g03) != gap(g01)
@@ -160,17 +163,22 @@ def test_source_side_sums_agree_with_the_api_denominator() -> None:
     years = source["per_year"]
     assert [row["year"] for row in years] == [2024, 2025, 2026]
     assert sum(row["eligible_rows"] for row in years) == source["scope_eligible_rows"]
-    assert sum(row["blank_rtg_rows"] for row in years) == source["scope_blank_measure_rows"]
+    assert (
+        sum(row["blank_rtg_rows"] for row in years)
+        == source["scope_blank_measure_rows"]
+    )
     assert source["scope_eligible_rows"] == 17196
     assert source["scope_blank_measure_rows"] == 146
     # Every blank cell is in 2024 — the single year G07 reads.
     assert [row["blank_rtg_rows"] for row in years] == [146, 0, 0]
-    assert source["scope_eligible_rows"] == witness()["expected"]["annual-brand-volume"][
-        "observed_facts"
-    ]
-    assert source["per_year"][0]["eligible_rows"] == witness()["expected"][
-        "distribution-mix"
-    ]["observed_facts"]
+    assert (
+        source["scope_eligible_rows"]
+        == witness()["expected"]["annual-brand-volume"]["observed_facts"]
+    )
+    assert (
+        source["per_year"][0]["eligible_rows"]
+        == witness()["expected"]["distribution-mix"]["observed_facts"]
+    )
 
 
 def test_the_manifest_describes_the_witness_source() -> None:
@@ -238,7 +246,8 @@ def test_the_real_archive_reproduces_the_pinned_witness_counts() -> None:
     assert len(files) == len(manifest()["files"])
 
     frame = (
-        pl.scan_csv(
+        pl
+        .scan_csv(
             files,
             separator=";",
             encoding="utf8-lossy",
@@ -280,9 +289,11 @@ def test_the_real_archive_reproduces_the_pinned_witness_counts() -> None:
         for row in frame.to_dicts()
     }
     assert observed == expected_years
-    assert sum(row[0] for row in observed.values()) == (
-        expected_scope["scope_eligible_rows"]
+    assert (
+        sum(row[0] for row in observed.values())
+        == (expected_scope["scope_eligible_rows"])
     )
-    assert sum(row[1] for row in observed.values()) == (
-        expected_scope["scope_blank_measure_rows"]
+    assert (
+        sum(row[1] for row in observed.values())
+        == (expected_scope["scope_blank_measure_rows"])
     )
