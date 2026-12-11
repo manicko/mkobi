@@ -149,6 +149,13 @@ export function pairMemberRailText(frame: PairFrame, drawsRail: boolean): string
  * width from that gutter and the section's shared rail text, and finally the frame
  * again with those member bands — so its unchanged `Math.max` is a maximum over
  * truly different packings (task 160 4d8ce734).
+ *
+ * The answer is memoised on the layout, the result sources and the measured
+ * widths themselves (task 369): geometry is expensive and the returned
+ * `PairFrame` objects feed a chart's figure input, so re-deriving them on an
+ * unrelated parent render would re-plot every paired chart. The widths are
+ * compared as values, because a caller reads them through a closure whose own
+ * identity says nothing about the measurements.
  */
 export function pairFramesFor(
   layout: Pick<PackageLayoutDefinition, 'sections'>,
@@ -160,6 +167,68 @@ export function pairFramesFor(
   // widths, and a section is then derived from ITS OWN members (task 160g). A bare
   // number keeps the historical fixed-slot callers byte-for-byte.
   const widthFor = typeof widthOf === 'number' ? () => widthOf : widthOf
+  const signature = pairWidthSignature(results, widthFor)
+  if (cachedPairFrames !== null && cachedPairFrames.layout === layout && cachedPairFrames.results === results &&
+      cachedPairFrames.type === type && cachedPairFrames.signature === signature) {
+    return cachedPairFrames.frames
+  }
+  const frames = computePairFrames(layout, results, type, widthFor)
+  cachedPairFrames = { layout, results, type, signature, frames }
+  return frames
+}
+
+/** The last derived frame set, with the exact inputs it was derived from. */
+let cachedPairFrames: {
+  readonly layout: Pick<PackageLayoutDefinition, 'sections'>
+  readonly results: ReadonlyMap<string, PairFrameChartSource>
+  readonly type: ManagedFigureTypography
+  readonly signature: string
+  readonly frames: ReadonlyMap<string, PairFrame>
+} | null = null
+
+/** The measured width of every chart a frame set would be derived from. */
+function pairWidthSignature(
+  results: ReadonlyMap<string, PairFrameChartSource>,
+  widthFor: (chartId: string) => number | undefined,
+): string {
+  const parts: string[] = []
+  for (const chartId of results.keys()) {
+    const width = widthFor(chartId)
+    parts.push(`${chartId}=${typeof width === 'number' && Number.isFinite(width) ? width : ''}`)
+  }
+  return parts.join('\u0000')
+}
+
+/** The last frame each section object resolved to, so an unchanged section keeps its identity. */
+const sectionFrames = new WeakMap<object, PairFrame>()
+
+/** Whether two frames describe the same geometry. */
+function sameFrameGeometry(left: PairFrame, right: PairFrame): boolean {
+  return left.wrapLength === right.wrapLength && left.labelGutter === right.labelGutter &&
+    left.topBand === right.topBand && left.rowPitch === right.rowPitch && left.railText === right.railText
+}
+
+/**
+ * The frame object one section keeps while its geometry is unchanged.
+ *
+ * A frame feeds each member's figure input, so a fresh object for an unchanged
+ * section would re-plot that section's charts whenever a SIBLING section's result
+ * changed (task 369). Five number comparisons are cheaper than two plot renders.
+ */
+function reusedFrame(section: object, frame: PairFrame): PairFrame {
+  const previous = sectionFrames.get(section)
+  if (previous !== undefined && sameFrameGeometry(previous, frame)) return previous
+  sectionFrames.set(section, frame)
+  return frame
+}
+
+/** Derive the frame set for one layout, one result set and one set of widths. */
+function computePairFrames(
+  layout: Pick<PackageLayoutDefinition, 'sections'>,
+  results: ReadonlyMap<string, PairFrameChartSource>,
+  type: ManagedFigureTypography,
+  widthFor: (chartId: string) => number | undefined,
+): ReadonlyMap<string, PairFrame> {
   const frames = new Map<string, PairFrame>()
   for (const section of layout.sections) {
     const horizontal = section.chart_ids
@@ -189,9 +258,9 @@ export function pairFramesFor(
       source.result.chart_id,
       ownTopBand(source, type, ownPaperWidth(source, type, slotWidth, geometry.labelGutter, railText)),
     ]))
-    const frame = resolvePairFrame({
+    const frame = reusedFrame(section, resolvePairFrame({
       charts, axisPx: type.axisPx, typography: type, topBands, slotWidth, ...rail,
-    })
+    }))
     for (const source of horizontal) frames.set(source.result.chart_id, frame)
   }
   return frames

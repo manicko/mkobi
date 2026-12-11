@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useId, useMemo, useReducer, useRef, useState, type ReactNode } from 'react'
 import { Alert, Box, Button, CircularProgress, FormControl, InputLabel, MenuItem, Paper, Select, Stack, Typography } from '@mui/material'
 import { useQuery, useQueryClient, type QueryKey } from '@tanstack/react-query'
 import type { DashboardDetail } from '../../../../shared/types/api.types'
@@ -759,6 +759,39 @@ function retainedSearchResults(
   return retained
 }
 
+/** The cached per-control option pages, with the draft option context they belong to. */
+interface OptionCacheState {
+  /** The option-store context every cached page was served in. */
+  context: string
+  results: Record<string, V2OptionResult>
+}
+
+/** One result written into the cache for the context it was requested in. */
+interface OptionCacheResultAction {
+  type: 'result'
+  context: string
+  /** The reader's search text, used to keep a still-relevant page across a context change. */
+  searchText: Record<string, string>
+  controlId: string
+  result: V2OptionResult
+}
+
+/**
+ * Write an option result, re-keying the cache to the context it belongs to.
+ *
+ * The reconciliation a draft-context change used to perform during render — a
+ * `setState` from render control flow, which scheduled an extra chart-bearing
+ * commit — is folded into this reducer instead. Every write carries its context,
+ * so a result for a new context first drops the pages of the old one; the read
+ * side derives the same pruning until the first write arrives.
+ */
+function optionCacheReducer(state: OptionCacheState, action: OptionCacheResultAction): OptionCacheState {
+  const base = state.context === action.context
+    ? state.results
+    : retainedSearchResults(state.results, action.searchText)
+  return { context: action.context, results: { ...base, [action.controlId]: action.result } }
+}
+
 /**
  * One accepted scope result with the exact request, response and generation it
  * belongs to (plan 81 M10).
@@ -858,6 +891,40 @@ function pruneSelectionLabels(
     pruned[controlId] = kept
   }
   return changed ? pruned : retained
+}
+
+/**
+ * One chart's figure input, including the paired frame it draws with.
+ *
+ * The result is a value, not a per-render literal: the host builds it once per
+ * figure and hands the same object to the same card until the frame, the base
+ * input or the member's own rail decision changes (task 369). `drawsRail` is the
+ * member's own `show_duration_average` flag and its rail annotations together
+ * (`pairMemberRailText`), while the pair resolved its paper from the flag alone
+ * (task 160 R4).
+ */
+function pairedFigureInput(
+  base: ManagedV2FigureInput,
+  frame: PairFrame | null,
+  drawsRail: boolean,
+): ManagedV2FigureInput {
+  if (frame === null) return base
+  return {
+    ...base,
+    pairFrame: {
+      wrapLength: frame.wrapLength, labelGutter: frame.labelGutter, topBand: frame.topBand,
+      rowPitch: frame.rowPitch,
+      legendInset: { labelGutter: frame.labelGutter, railText: pairMemberRailText(frame, drawsRail) },
+    },
+  }
+}
+
+/** One chart's cached figure, with the exact inputs it was built from. */
+interface CachedFigureInput {
+  readonly base: ManagedV2FigureInput
+  readonly frame: PairFrame | null
+  readonly drawsRail: boolean
+  readonly figure: ManagedV2FigureInput
 }
 
 function ManagedV2DashboardView({
@@ -977,15 +1044,21 @@ function ManagedV2DashboardView({
   const [optionSearchText, setOptionSearchText] = useState<Record<string, string>>({})
   const optionSearchTextRef = useRef(optionSearchText)
   optionSearchTextRef.current = optionSearchText
-  const [optionCache, setOptionCache] = useState<{ context: string; results: Record<string, V2OptionResult> }>(
-    () => ({ context: optionStoreId, results: {} }),
+  const [optionCache, dispatchOptionCache] = useReducer(
+    optionCacheReducer,
+    optionStoreId,
+    (context): OptionCacheState => ({ context, results: {} }),
   )
-  if (optionCache.context !== optionStoreId) {
-    // A same-term reissue replaces the searched page; until it answers that page
-    // stays displayed instead of blanking an otherwise usable list.
-    setOptionCache({ context: optionStoreId, results: retainedSearchResults(optionCache.results, optionSearchText) })
-  }
-  const optionResults = optionCache.results
+  /**
+   * The cached option pages, read through the draft context they must belong to.
+   *
+   * A context change drops the pages that belonged to the previous one at read
+   * time — the same pruning the reducer performs on the next write — so a draft
+   * edit never needs a state write during render to re-key the cache.
+   */
+  const optionResults = optionCache.context === optionStoreId
+    ? optionCache.results
+    : retainedSearchResults(optionCache.results, optionSearchText)
   /**
    * The option context a checkbox edit replaced, while its retained search terms
    * still need to be re-issued.
@@ -1311,8 +1384,9 @@ function ManagedV2DashboardView({
     const displayed = overlays[controlId]
     const prior = offset > 0 ? pages[controlId]
       : displayed?.search === search ? displayed.page : undefined
-    const updateResult = (result: V2OptionResult) => setOptionCache((previous) => ({ ...previous,
-      results: { ...previous.results, [controlId]: result } }))
+    const updateResult = (result: V2OptionResult) => dispatchOptionCache({
+      type: 'result', context, searchText: optionSearchTextRef.current, controlId, result,
+    })
     updateResult({ context, search, page: prior })
     const admitted = () => {
       const live = frameRef.current
@@ -1609,24 +1683,40 @@ function ManagedV2DashboardView({
    * visible charts belong to, so a retained pair exports the retained selection
    * and a generation change leaves nothing to capture. Both accepted responses
    * must belong to the live generation.
+   *
+   * The object is memoised (task 369): it used to be a fresh literal on every
+   * render, which defeated the card-level `memo` for every chart. It is keyed on
+   * the authority, the dashboard, the data generation, the applied selection and
+   * the accepted responses — everything the exported selection is made of — so a
+   * draft edit, a palette-independent notice or any other unrelated parent state
+   * change keeps the same capture, and an Apply or an accepted response produces
+   * exactly one new one. The requests are read from the accepted views here; they
+   * are a pure function of the applied selection the key names.
    */
-  const exportCapture: ManagedExportCaptureInput | null = blocked || currentProblem || metadataError ||
-    !visibleGeneration || !marketView || !structureView || !marketView.request.audience ||
-    !sameChartSelection(marketView.request, structureView.request) ||
-    !ownsDashboardAuthority(queryClient, authority)
-    ? null
-    : {
-        actorId: authority.actorId,
-        sessionRevision: authority.sessionRevision,
-        dashboardId,
-        binding,
-        generation: visibleGeneration,
-        market: marketView.request,
-        structure: structureView.request,
-        marketResponse: marketView.response,
-        structureResponse: structureView.response,
-        paletteId,
-      }
+  const exportCapture = useMemo<ManagedExportCaptureInput | null>(() => {
+    if (blocked || currentProblem || metadataError || !visibleGeneration || !marketView || !structureView ||
+        !marketView.request.audience || !sameChartSelection(marketView.request, structureView.request) ||
+        !ownsDashboardAuthority(queryClient, authority)) {
+      return null
+    }
+    return {
+      actorId: authority.actorId,
+      sessionRevision: authority.sessionRevision,
+      dashboardId,
+      binding,
+      generation: visibleGeneration,
+      market: marketView.request,
+      structure: structureView.request,
+      marketResponse: marketView.response,
+      structureResponse: structureView.response,
+      paletteId,
+    }
+  // The applied selection names the requests; the responses name the result. The
+  // views themselves are per-render literals and must not key this memo.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [blocked, currentProblem, metadataError, visibleGeneration, applied, binding, dashboardId,
+    authority.actorId, authority.sessionRevision, queryClient, paletteId,
+    marketView?.response, structureView?.response])
   const measureCatalog = marketView?.response.context.measures.catalog ?? binding.snapshot.metrics.measures
   const pdf = useManagedDashboardPdfAction({ binding, capture: exportCapture })
   // The caption names the applied selection the visible charts were accepted
@@ -1674,49 +1764,96 @@ function ManagedV2DashboardView({
       </Select>
     </FormControl>
   )
-  const results = new Map([
-    ...(marketView?.response.charts ?? []).map((chart) => [chart.chart_id, { chart, response: marketView!.response }] as const),
-    ...(structureView?.response.charts ?? []).map((chart) => [chart.chart_id, { chart, response: structureView!.response }] as const)])
+  // The visible chart rows and the geometry derived from them are memoised on
+  // the accepted responses (task 369): their identities are what every chart
+  // card's figure input is keyed on, so recomputing them on an unrelated parent
+  // render would re-plot every chart even though nothing analytical changed.
+  const marketResponse = marketView?.response ?? null
+  const structureResponse = structureView?.response ?? null
+  const results = useMemo(() => {
+    const rows = new Map<string, { chart: ChartResult; response: DashboardPackageQueryResponse }>()
+    for (const chart of marketResponse?.charts ?? []) rows.set(chart.chart_id, { chart, response: marketResponse! })
+    for (const chart of structureResponse?.charts ?? []) rows.set(chart.chart_id, { chart, response: structureResponse! })
+    return rows
+  }, [marketResponse, structureResponse])
   // Task 160 repair: one shared frame per paired section so the group gutters,
   // reserved top band and row pitch align across the two figures.
-  const chartDefinitions = new Map(binding.snapshot.charts.map((definition) => [definition.id, definition] as const))
-  const segments = new Map([...(marketView?.response.charts ?? []), ...(structureView?.response.charts ?? [])]
-    .map((chart) => [chart.chart_id, chart.segment_order ?? []] as const))
-  const pairSources = new Map([...results].map(([id, row]) => [id, {
+  const chartDefinitions = useMemo(
+    () => new Map(binding.snapshot.charts.map((definition) => [definition.id, definition] as const)),
+    [binding],
+  )
+  const segments = useMemo(() => new Map([...(marketResponse?.charts ?? []), ...(structureResponse?.charts ?? [])]
+    .map((chart) => [chart.chart_id, chart.segment_order ?? []] as const)), [marketResponse, structureResponse])
+  const pairSources = useMemo(() => new Map([...results].map(([id, row]) => [id, {
     result: {
       chart_id: id, groups: row.chart.groups, segment_order: segments.get(id) ?? [], annotations: row.chart.annotations,
     },
     definition: chartDefinitions.get(id),
-  }] as const))
+  }] as const)), [results, segments, chartDefinitions])
   // The paired geometry is derived from the REAL measured card width, so a narrow
   // card wraps its labels more instead of spending a constant column of its slot.
   // The renderer's own measured content-host width is the single width witness
   // (task 160g): the very `contentRect` the figure is compiled at, keyed by the
   // declared chart id. A pair is then resolved from ITS OWN members, never from a
   // card box or from another section's grid.
-  const pairFrames = pairFramesFor(
-    binding.snapshot.layout, pairSources, MANAGED_SCREEN_FIGURE_TYPE,
-    (chartId) => contentWidths[chartId],
+  const pairFrames = useMemo(
+    () => pairFramesFor(binding.snapshot.layout, pairSources, MANAGED_SCREEN_FIGURE_TYPE,
+      (chartId) => contentWidths[chartId]),
+    [binding, pairSources, contentWidths],
   )
-  // A paired figure's legend packs across its PLOT, not the card: it hands the
-  // frame's shared gutter and the section's shared Av rail text over so the
-  // figure packs at that real paper width and the pair band covers both members
-  // (task 160 4d8ce734). Without a frame nothing is added. A member that draws no
-  // rail keeps the `20` px band and therefore packs the slightly wider paper.
-  const figureFor = (drawsRail: boolean, frame: PairFrame | null): ManagedV2FigureInput => frame === null
-    ? figureInput
-    : {
-      ...figureInput,
-      pairFrame: {
-        wrapLength: frame.wrapLength, labelGutter: frame.labelGutter, topBand: frame.topBand,
-        rowPitch: frame.rowPitch,
-        // The frame's rail text goes to a member that DRAWS the rail. `drawsRail` is
-        // the member's own `show_duration_average` flag and its rail annotations
-        // together (`pairMemberRailText`), while the pair resolved its paper from the
-        // flag alone (task 160 R4).
-        legendInset: { labelGutter: frame.labelGutter, railText: pairMemberRailText(frame, drawsRail) },
-      },
+  // One figure input per chart, built once per figure (task 369). A paired
+  // figure's legend packs across its PLOT, not the card: it hands the frame's
+  // shared gutter and the section's shared Av rail text over so the figure packs
+  // at that real paper width and the pair band covers both members (task 160
+  // 4d8ce734). Without a frame nothing is added. A member that draws no rail keeps
+  // the `20` px band and therefore packs the slightly wider paper.
+  //
+  // Each chart keeps its previous figure while its OWN inputs are identical: an
+  // accepted response for one scope must not hand the other scope's cards a new
+  // figure and re-plot them, because nothing about them changed.
+  const figureCache = useRef<Map<string, CachedFigureInput>>(new Map())
+  const chartFigures = useMemo(() => {
+    const previous = figureCache.current
+    const cache = new Map<string, CachedFigureInput>()
+    const figures = new Map<string, ManagedV2FigureInput>()
+    for (const [id, row] of results) {
+      const definition = chartDefinitions.get(id)
+      if (definition === undefined) {
+        figures.set(id, figureInput)
+        continue
+      }
+      const frame = pairFrames.get(id) ?? null
+      const drawsRail = drawsDurationRail(definition, row.chart)
+      const cached = previous.get(id)
+      const figure = cached !== undefined && cached.base === figureInput &&
+        cached.frame === frame && cached.drawsRail === drawsRail
+        ? cached.figure
+        : pairedFigureInput(figureInput, frame, drawsRail)
+      cache.set(id, { base: figureInput, frame, drawsRail, figure })
+      figures.set(id, figure)
     }
+    figureCache.current = cache
+    return figures
+  }, [results, chartDefinitions, pairFrames, figureInput])
+  /**
+   * The stable card factory the layout calls per declared chart.
+   *
+   * The layout maps its sections to cards and always re-renders when its own
+   * inputs change; with this callback hoisted out of the render body and every
+   * card memoised, that re-render bails out at the cards whose props are
+   * unchanged instead of re-plotting them (task 369). Its own identity changes
+   * only when one of the values it hands a card changes.
+   */
+  const renderChart = useCallback((definition: PackageChartDefinition): ReactNode => {
+    const row = results.get(definition.id)
+    if (!row) return null
+    return <ManagedChartCard chart={definition} result={row.chart}
+      measureLabel={row.response.context.measures.selected_label} audience={row.chart.scope.audience}
+      effectivePeriod={effectivePeriodFromScope(row.chart.scope)} referenceDate={row.response.context.reference_date}
+      businessTimezone={row.response.context.business_timezone} coverage={row.response.coverage}
+      v2={chartFigures.get(definition.id) ?? figureInput}
+      exportCapture={exportCapture} onContentWidth={acceptContentWidth} />
+  }, [results, chartFigures, figureInput, exportCapture, acceptContentWidth])
   let state: ReactNode = null
   if (blank) state = <Alert severity="warning">{UNSUPPORTED_MANAGED_CAPABILITY_MESSAGE}</Alert>
   else if (currentProblem?.recovering && !metadataError) state = <Alert severity="info">{MANAGED_LOADING_MESSAGE}</Alert>
@@ -1802,16 +1939,7 @@ function ManagedV2DashboardView({
     )}
     {state}
     {!blocked && <ManagedDashboardLayout {...filterProps} layout={binding.snapshot.layout} charts={binding.snapshot.charts}
-      renderChart={(definition) => {
-        const row = results.get(definition.id)
-        const frame = row ? pairFrames.get(definition.id) ?? null : null
-        return row ? <ManagedChartCard chart={definition} result={row.chart}
-          measureLabel={row.response.context.measures.selected_label} audience={row.chart.scope.audience}
-          effectivePeriod={effectivePeriodFromScope(row.chart.scope)} referenceDate={row.response.context.reference_date}
-          businessTimezone={row.response.context.business_timezone} coverage={row.response.coverage}
-          v2={row ? figureFor(drawsDurationRail(definition, row.chart), frame) : figureInput}
-          exportCapture={exportCapture} onContentWidth={acceptContentWidth} /> : null
-      }} />}
+      renderChart={renderChart} />}
   </Stack>
 }
 

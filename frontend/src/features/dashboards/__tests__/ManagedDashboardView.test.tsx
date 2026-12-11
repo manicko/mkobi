@@ -35,17 +35,37 @@ const { post, get, markerColors } = vi.hoisted(() => ({
     return marker?.color ?? null
   })),
 }))
+/**
+ * How many times a chart body handed a NEW figure to the Plotly boundary.
+ *
+ * The boundary is the only place a plot can happen, and `react-plotly.js`
+ * re-plots on a new `data`/`layout` identity, so this counts exactly the plots
+ * the wrapper would forward (task 369's card-level corroboration of the
+ * predicate-faithful counter in `PlotlyChart.test.tsx`). A re-render that hands
+ * over the same figure counts nothing.
+ */
+const plotRenders = vi.hoisted(() => ({ count: 0 }))
 vi.mock('../../../shared/api/axiosInstance', () => ({ default: { post, get } }))
 vi.mock('../../../shared/auth/tokenStore', async (importOriginal) => ({
   ...await importOriginal<typeof import('../../../shared/auth/tokenStore')>(), useAuthToken: () => 'test-token',
 }))
-vi.mock('../ui/charts/PlotlyChart', () => ({
-  PlotlyChart: ({ data, layout }: { data: Data[]; layout?: Record<string, unknown> }) => (
-    <div data-testid="plotly-values" data-marker-colors={markerColors(data)} data-layout={JSON.stringify(layout ?? null)}>
-      {JSON.stringify(data.map((trace) => 'y' in trace ? trace.y : []))}
-    </div>
-  ),
-}))
+vi.mock('../ui/charts/PlotlyChart', async () => {
+  const { useRef } = await import('react')
+  return {
+    PlotlyChart: ({ data, layout }: { data: Data[]; layout?: Record<string, unknown> }) => {
+      const previous = useRef<{ data: unknown; layout: unknown } | null>(null)
+      if (previous.current === null || previous.current.data !== data || previous.current.layout !== layout) {
+        plotRenders.count += 1
+      }
+      previous.current = { data, layout }
+      return (
+        <div data-testid="plotly-values" data-marker-colors={markerColors(data)} data-layout={JSON.stringify(layout ?? null)}>
+          {JSON.stringify(data.map((trace) => 'y' in trace ? trace.y : []))}
+        </div>
+      )
+    },
+  }
+})
 
 import { ManagedDashboardView } from '../ui/managed/ManagedDashboardView'
 import {
@@ -412,6 +432,7 @@ async function toggleBrand(label: string) {
 beforeEach(() => {
   sessionStorage.clear()
   beginAuthenticatedSession('test-token')
+  plotRenders.count = 0
   post.mockReset()
   get.mockReset()
   post.mockImplementation((_url, request) => Promise.resolve({ data: makeResponse(request) }))
@@ -1960,6 +1981,24 @@ describe('ManagedDashboardView paired geometry from the renderer content width (
     expect(bands()).toEqual(settled)
     unmountView?.()
     expect(observers.every((entry) => entry.targets.length === 0)).toBe(true)
+  }, 30_000)
+
+  it('re-plots each paired member exactly once when its measured width changes', async () => {
+    await renderStructurePair()
+    report(['chart-1', 'chart-2'], 627)
+    await waitFor(() => expect(bands().duration.l).toBeGreaterThan(0))
+    const settled = plotRenders.count
+
+    // One new measurement for the pair: both members re-derive their frame and
+    // each re-plots once - a measured width is a legitimate chart input (369).
+    report(['chart-1', 'chart-2'], 320)
+    await waitFor(() => expect(plotRenders.count).toBeGreaterThan(settled))
+    expect(plotRenders.count).toBe(settled + 2)
+
+    // An unchanged measurement re-plots nothing.
+    const reflowed = plotRenders.count
+    report(['chart-1', 'chart-2'], 320)
+    expect(plotRenders.count).toBe(reflowed)
   }, 30_000)
 })
 
@@ -3567,4 +3606,94 @@ describe('ManagedDashboardView option panel stays open with deselectable selecti
     await waitFor(() => expect(screen.queryByText('Loading options…')).not.toBeInTheDocument())
     expect(screen.getByRole('listbox', { name: 'Entities' })).toBeInTheDocument()
   })
+})
+
+/**
+ * Task 369: a draft edit must reach no chart body and no chart read.
+ *
+ * The view re-renders on a draft edit (its own state changed), but every chart
+ * card is memoised on stable inputs, so the chart bodies are neither re-rendered
+ * nor re-plotted, and no chart-bearing request leaves the host. Apply and a
+ * palette change remain legitimate inputs and re-plot each chart exactly once.
+ */
+describe('ManagedDashboardView chart identity under a draft edit (task 369)', () => {
+  /** Every chart-bearing request body, in dispatch order. */
+  function chartBodies(): DashboardPackageQueryRequest[] {
+    return post.mock.calls.map(([, body]) => body).filter((body) => (body.chart_ids?.length ?? 0) > 0)
+  }
+
+  /** The two chart bodies the fixture dashboard draws, once an Apply accepted. */
+  async function renderApplied() {
+    const dashboard = makeV2Dashboard()
+    post.mockImplementation((_url, request) => Promise.resolve({ data: makeV2Response(request, dashboard) }))
+    renderView(dashboard)
+    await expectOptionStoreSettled()
+    await choose('Audience', 'Adults 18+')
+    await applyFilters()
+    await waitFor(() => expect(chartBodies()).toHaveLength(2))
+    await waitFor(() => expect(screen.getAllByTestId('plotly-values')).toHaveLength(2))
+    return dashboard
+  }
+
+  /** Toggle one entity through the control's own checkbox list. */
+  async function toggleEntity(name: string) {
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('combobox', { name: 'Entities' }))
+    const entities = await screen.findByRole('listbox', { name: 'Entities' })
+    await user.click(within(entities).getByRole('option', { name }))
+    await user.keyboard('{Escape}')
+    await waitFor(() => expect(screen.queryByRole('listbox')).not.toBeInTheDocument())
+  }
+
+  it('a draft entity toggle re-renders no chart body and issues no chart read', async () => {
+    await renderApplied()
+    const reads = chartBodies().length
+    const renders = plotRenders.count
+
+    await toggleEntity('Named')
+    // The edit re-issues only its own option page; the panel settles again.
+    await expectOptionStoreSettled()
+
+    expect(chartBodies()).toHaveLength(reads)
+    expect(plotRenders.count).toBe(renders)
+  }, CONTENDED_INTERACTION_TIMEOUT_MS)
+
+  it('a burst of three draft edits still reaches no chart body and no chart read', async () => {
+    await renderApplied()
+    const reads = chartBodies().length
+    const renders = plotRenders.count
+
+    await toggleEntity('Named')
+    await toggleEntity('Other named')
+    await toggleEntity('Competitor 0')
+    await expectOptionStoreSettled()
+
+    expect(chartBodies()).toHaveLength(reads)
+    expect(plotRenders.count).toBe(renders)
+  }, CONTENDED_INTERACTION_TIMEOUT_MS)
+
+  it('Apply after the draft edit re-plots each chart exactly once', async () => {
+    await renderApplied()
+    await toggleEntity('Named')
+    await expectOptionStoreSettled()
+    const renders = plotRenders.count
+
+    await applyFilters()
+    await waitFor(() => expect(chartBodies()).toHaveLength(4))
+    // One plot update per chart for the applied scope, and no second pass.
+    await waitFor(() => expect(plotRenders.count).toBe(renders + 2))
+    expect(plotRenders.count).toBe(renders + 2)
+  }, CONTENDED_INTERACTION_TIMEOUT_MS)
+
+  it('a palette change re-plots each chart exactly once', async () => {
+    await renderApplied()
+    const renders = plotRenders.count
+
+    await choose('Chart palette', 'A — Calm Blue')
+
+    await waitFor(() => expect(plotRenders.count).toBe(renders + 2))
+    expect(plotRenders.count).toBe(renders + 2)
+    // The palette is a presentation preference, not a stored selection.
+    localStorage.removeItem(CHART_PALETTE_STORAGE_KEY)
+  }, CONTENDED_INTERACTION_TIMEOUT_MS)
 })

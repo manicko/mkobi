@@ -1,6 +1,7 @@
 import { describe, it, expect, vi } from 'vitest'
 import { render, screen, cleanup } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { useState } from 'react'
 import type { Data, Layout } from 'plotly.js'
 import type { PackageChartDefinition } from '../../../shared/types/api.types'
 import type {
@@ -16,10 +17,13 @@ import { brandGroupId, POOLED_OTHERS_GROUP_ID } from '../../../shared/types/mana
 // captured for the passthrough checks.
 const plotProps = vi.hoisted(() => ({
   last: null as { data: Data[]; layout?: Partial<Layout> } | null,
+  /** How many times the card handed the chart boundary a figure. */
+  renders: 0,
 }))
 
 vi.mock('../ui/charts/PlotlyChart', () => ({
   PlotlyChart: ({ data, layout }: { data: Data[]; layout?: Partial<Layout> }) => {
+    plotProps.renders += 1
     plotProps.last = { data, layout }
     return <div data-testid="plotly-stub" />
   },
@@ -693,5 +697,70 @@ describe('ManagedChartCard — metric coverage', { timeout: SUITE_TIMEOUT_MS }, 
     renderCard({ result: result({ metric_coverage: unavailable, status: 'empty' }) })
     expect(screen.queryByTestId('managed-chart-coverage-zero-c')).not.toBeInTheDocument()
     expect(screen.getByTestId('managed-chart-coverage-c').textContent).toContain('No observations')
+  })
+})
+
+/**
+ * Task 369: the card is the memo boundary that isolates charts from unrelated
+ * parent state.
+ *
+ * A draft filter edit changes the host's state; the host re-renders and asks the
+ * layout for cards again. With the card memoised and every prop a stable value,
+ * the chart body is not re-rendered — and therefore not re-plotted — until one
+ * of the card's own inputs changes.
+ */
+describe('ManagedChartCard identity (task 369)', { timeout: SUITE_TIMEOUT_MS }, () => {
+  const accepted = result({
+    groups: [BRAND_A],
+    rows: [row({ year: 2024, group: BRAND_A.id }, { value: { value: 100, reason: null } })],
+    true_row_count: 1,
+    returned_row_count: 1,
+  })
+  const v2 = { paletteId: 'D', dimensionMode: 'brand' } as const
+  // Every prop is a value the host owns and keeps: the declaration comes from the
+  // activated package, exactly as the real host hands it over.
+  const definition = chart()
+
+  /** A host whose own state changes without changing any card prop. */
+  function Host({ value }: { value: ChartResult }) {
+    const [tick, setTick] = useState(0)
+    return (
+      <>
+        <button onClick={() => setTick((count) => count + 1)}>{`Unrelated ${tick}`}</button>
+        <ManagedChartCard chart={definition} result={value} measureLabel="Rating" audience="Adults"
+          effectivePeriod="2026-01-01 to 2026-03-31" referenceDate="2026-03-20"
+          businessTimezone="Europe/Podgorica" coverage={coverage} v2={v2} exportCapture={CAPTURE} />
+      </>
+    )
+  }
+
+  it('does not re-render its chart body when an unrelated parent state changes', async () => {
+    const user = userEvent.setup()
+    plotProps.renders = 0
+    render(<Host value={accepted} />)
+    // The card settles its own effects (the PNG hook reports availability).
+    const settled = plotProps.renders
+    expect(settled).toBeGreaterThan(0)
+
+    await user.click(screen.getByRole('button', { name: /^Unrelated/ }))
+    await user.click(screen.getByRole('button', { name: /^Unrelated/ }))
+    await user.click(screen.getByRole('button', { name: /^Unrelated/ }))
+
+    // Three parent commits, zero additional chart-body renders.
+    expect(plotProps.renders).toBe(settled)
+  })
+
+  it('re-renders its chart body once when its accepted result changes', () => {
+    plotProps.renders = 0
+    const { rerender } = render(<Host value={accepted} />)
+    const settled = plotProps.renders
+
+    rerender(<Host value={{ ...accepted }} />)
+    expect(plotProps.renders).toBe(settled + 1)
+
+    // The new result identity is kept: rendering it again is not a change.
+    const afterChange = plotProps.renders
+    rerender(<Host value={{ ...accepted }} />)
+    expect(plotProps.renders).toBe(afterChange + 1)
   })
 })

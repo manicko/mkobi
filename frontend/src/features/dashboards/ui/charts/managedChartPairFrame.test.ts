@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import { estimatedTickWidth, resolvePairFrame, wrapPairLabel } from './managedChartPairFrame'
+import { pairFramesFor, type PairFrameChartSource } from '../managed/managedDashboardPairFrames'
 import { groupRowPitch } from './managedChartV2Figure'
 import { MANAGED_PDF_FIGURE_TYPE, MANAGED_SCREEN_FIGURE_TYPE } from './managedChartFigureType'
+import type { PackageLayoutDefinition } from '../../../../shared/types/api.types'
 
 /**
  * Task 160 repair: a paired horizontal frame shares one label gutter, one
@@ -166,5 +168,89 @@ describe('paired chart frame (task 160 repair)', () => {
     const lines = wrapPairLabel(label, 10)
     expect(lines.join(' ').replaceAll(/\s+/g, '')).toBe(label.replaceAll(/\s+/g, ''))
     expect(lines.every((line) => Array.from(line).length <= 10)).toBe(true)
+  })
+})
+
+/**
+ * Task 369: the derived frames are values, not per-render allocations.
+ *
+ * A frame feeds a chart's figure input, and `react-plotly.js` re-plots on any new
+ * input identity, so an unrelated re-derivation would re-plot every paired chart.
+ * These cases pin the three properties that make that impossible: the same inputs
+ * return the same map, an unchanged section keeps its own frame object when a
+ * SIBLING section's results change, and a measured width change does re-derive the
+ * geometry.
+ */
+describe('paired frame memoisation (task 369)', () => {
+  const type = MANAGED_SCREEN_FIGURE_TYPE
+
+  function source(
+    chartId: string,
+    labels: readonly string[],
+    orientation: 'h' | 'v' = 'h',
+  ): PairFrameChartSource {
+    return {
+      result: { chart_id: chartId, groups: labels.map((label) => ({ id: label, label })) },
+      definition: { id: chartId, kind: 'stacked_bar', orientation },
+    }
+  }
+
+  const layout: Pick<PackageLayoutDefinition, 'sections'> = {
+    sections: [
+      { id: 'market', chart_ids: ['a1', 'a2'], filter_ids: [] },
+      { id: 'structure', chart_ids: ['b1', 'b2'], filter_ids: [] },
+    ],
+  }
+
+  function results(): Map<string, PairFrameChartSource> {
+    return new Map<string, PairFrameChartSource>([
+      ['a1', source('a1', ['Alpha', 'Beta'])],
+      ['a2', source('a2', ['Gamma', 'Delta'])],
+      ['b1', source('b1', ['One', 'Two'])],
+      ['b2', source('b2', ['Three', 'Four'])],
+    ])
+  }
+
+  it('returns the identical map for identical layout, sources and widths', () => {
+    const sources = results()
+    const first = pairFramesFor(layout, sources, type, 620)
+    const second = pairFramesFor(layout, sources, type, 620)
+    expect(second).toBe(first)
+    // The frame objects are the same values too, not copies.
+    expect(second.get('a1')).toBe(first.get('a1'))
+  })
+
+  it('compares the measured widths by value, not by the reader closure', () => {
+    const sources = new Map<string, PairFrameChartSource>([
+      ['a1', source('a1', ['Синтетический длинный бренд один', 'Синтетический длинный бренд два'])],
+      ['a2', source('a2', ['Синтетический длинный бренд три', 'Синтетический длинный бренд четыре'])],
+      ['b1', source('b1', ['One', 'Two'])],
+      ['b2', source('b2', ['Three', 'Four'])],
+    ])
+    const first = pairFramesFor(layout, sources, type, (id) => (id.startsWith('a') ? 620 : 400))
+    // A new reader function with the same answers is the same measurement.
+    const second = pairFramesFor(layout, sources, type, (id) => (id.startsWith('a') ? 620 : 400))
+    expect(second).toBe(first)
+
+    // A different answer re-derives, and the narrower slot wraps more.
+    const narrowed = pairFramesFor(layout, sources, type, (id) => (id.startsWith('a') ? 300 : 400))
+    expect(narrowed).not.toBe(first)
+    expect(narrowed.get('a1')!.wrapLength).toBeLessThan(first.get('a1')!.wrapLength)
+  })
+
+  it('keeps an unchanged section frame when a sibling section result changes', () => {
+    const sources = results()
+    const first = pairFramesFor(layout, sources, type, 620)
+
+    const changed = new Map(sources)
+    changed.set('b1', source('b1', ['Completely different label', 'Another different label']))
+    const next = pairFramesFor(layout, changed, type, 620)
+
+    expect(next).not.toBe(first)
+    // The market section nobody touched keeps its own frame object.
+    expect(next.get('a1')).toBe(first.get('a1'))
+    expect(next.get('a2')).toBe(first.get('a2'))
+    // The changed section really re-derived.
+    expect(next.get('b1')).not.toBe(first.get('b1'))
   })
 })

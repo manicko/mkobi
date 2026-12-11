@@ -42,7 +42,7 @@ import { Box, Paper, Stack, Typography, Chip, IconButton, Tooltip } from '@mui/m
 // icon module and costs ~100 s of test-module graph in this environment.
 import DownloadIcon from '@mui/icons-material/FileDownload'
 import InfoOutlinedIcon from '@mui/icons-material/InfoOutlined'
-import { useId, useState } from 'react'
+import { memo, useId, useState } from 'react'
 import type {
   PackageChartDefinition,
 } from '../../../../shared/types/api.types'
@@ -174,8 +174,15 @@ function measureDisplayValues(result: ChartResult): Record<string, TypedValue> {
 /**
  * Render one managed chart card with scope/coverage chrome and an explicit
  * state. The chart body reuses {@link ManagedChartRenderer} unchanged.
+ *
+ * The card owns its figure: it re-renders only when one of its inputs actually
+ * changes (task 369), so a container-level state change — a draft filter edit, a
+ * pending notice, an alert row — renders the container and leaves every chart
+ * card, and therefore every plot, untouched. Every prop is either a primitive or
+ * a value the host keeps referentially stable while it is unchanged; the memo is
+ * the boundary that turns that discipline into work avoided.
  */
-export function ManagedChartCard({
+export const ManagedChartCard = memo(function ManagedChartCard({
   chart,
   result,
   measureLabel,
@@ -366,4 +373,4 @@ export function ManagedChartCard({
         replacePngModeBarButton={replacePngModeBarButton} onContentWidth={onContentWidth} />
     </Paper>
   )
-}
+})

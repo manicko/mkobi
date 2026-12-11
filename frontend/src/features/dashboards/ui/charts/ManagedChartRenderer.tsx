@@ -132,7 +132,12 @@ function useLogicalViewport(
     observer.observe(host)
     return () => observer.disconnect()
   }, [host, enabled])
-  return enabled && measured !== null ? { width: measured.width, sizing: 'content' } : null
+  return useMemo<ManagedFigureViewport | null>(
+    // The request is a value: a new literal here would re-key the figure memo on
+    // every render and re-plot the chart (task 369).
+    () => (enabled && measured !== null ? { width: measured.width, sizing: 'content' } : null),
+    [enabled, measured],
+  )
 }
 
 /**
@@ -287,7 +292,21 @@ export function ManagedChartRenderer({
   )
   const message = stateMessage(presentation.state)
   const drawable = isManagedChartDrawable(presentation.state)
-  const config = plotlyConfig(presentation.figure.config, v2 !== undefined && replacePngModeBarButton && drawable)
+  // The two arguments Plotly compares by identity are assembled once per figure,
+  // never once per render (task 369). A card that re-renders for its own chrome —
+  // a scope/coverage toggle, a PNG notice — must not hand `react-plotly.js` a new
+  // `layout` or `config`, because its formula re-plots on any new identity.
+  const figureLayout = presentation.figure.layout
+  const layout = useMemo(
+    () => (showTitle ? figureLayout : { ...figureLayout, title: { text: '' } }),
+    [figureLayout, showTitle],
+  )
+  const replacePngButton = v2 !== undefined && replacePngModeBarButton && drawable
+  const figureConfig = presentation.figure.config
+  const config = useMemo(
+    () => plotlyConfig(figureConfig, replacePngButton),
+    [figureConfig, replacePngButton],
+  )
 
   /**
    * Fold one relayout payload into the visible window.
@@ -335,7 +354,7 @@ export function ManagedChartRenderer({
       >
         <PlotlyChart
           data={presentation.figure.data}
-          layout={showTitle ? presentation.figure.layout : { ...presentation.figure.layout, title: { text: '' } }}
+          layout={layout}
           config={config}
           onRelayout={weekly ? handleRelayout : undefined}
         />

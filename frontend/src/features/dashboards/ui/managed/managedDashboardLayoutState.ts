@@ -42,16 +42,29 @@ export const UNKNOWN_FILTER_REFERENCE_MESSAGE =
 export const UNSUPPORTED_SECTION_CONTROL_MESSAGE =
   'This section control is declared with an unsupported shape and is not rendered.'
 
+/** The captions one package resource resolved to, so the value is read once per package. */
+const figureCaptionsByPackage = new Map<string, ManagedFigureCaptions | undefined>()
+
 /**
  * The G11 caption copy for a dashboard package (task 161).
  *
  * The resource owns the strings; an unknown package or a resource without the
  * captions block returns undefined and the figure applies its own fallback.
+ *
+ * The answer is memoised per package, so every call for the same package
+ * returns the SAME object (task 369). The captions are part of the figure input
+ * a chart card receives, and a fresh literal here used to invalidate the host's
+ * figure memo on every render, which re-plotted every chart on an unrelated
+ * parent state change.
  */
 export function resolveFigureCaptions(packageKey: string): ManagedFigureCaptions | undefined {
+  if (figureCaptionsByPackage.has(packageKey)) return figureCaptionsByPackage.get(packageKey)
   const copy = packageKey === 'theiss' ? theissV2Presentation.captions : undefined
-  if (!copy) return undefined
-  return { x: copy.scatterWeeks, unit: copy.scatterUnit, separator: copy.scatterUnitSeparator }
+  const captions = copy
+    ? { x: copy.scatterWeeks, unit: copy.scatterUnit, separator: copy.scatterUnitSeparator }
+    : undefined
+  figureCaptionsByPackage.set(packageKey, captions)
+  return captions
 }
 
 /** The inputs both the presentation and the applied-result summary resolve from. */
@@ -97,10 +110,51 @@ export function v2SelectionSummary({
     categoryLabel, measureLabel, audienceLabel].filter(Boolean).join(' · ')
 }
 
+/** The resolved presentation of one accepted selection. */
+export interface ManagedV2DashboardPresentation {
+  filters: PackageFilterDefinition[]
+  optionPages: Record<string, OptionPage>
+  summary: string
+}
+
+/**
+ * The last resolved presentation, with the exact inputs it was resolved from.
+ *
+ * One entry is enough: a host renders one presentation at a time, and comparing
+ * the six inputs by reference costs six identity checks. Reusing the result
+ * keeps every object this function returns referentially stable while its
+ * inputs are, so a caller can hand a part of it onward as an identity (task 369)
+ * instead of manufacturing a fresh object per render.
+ */
+let cachedV2Presentation: {
+  readonly inputs: readonly unknown[]
+  readonly value: ManagedV2DashboardPresentation
+} | null = null
+
+/** Whether a memoised presentation was resolved from exactly these inputs. */
+function samePresentationInputs(cached: readonly unknown[], inputs: readonly unknown[]): boolean {
+  return cached.length === inputs.length && cached.every((input, index) => input === inputs[index])
+}
+
 /** Resolve display copy using the committed request and its accepted option pages. */
 export function resolveV2DashboardPresentation({
   packageKey, filters, optionPages, request, measureCatalog, selectedMeasureLabel,
-}: ManagedV2SelectionSummaryInput): { filters: PackageFilterDefinition[]; optionPages: Record<string, OptionPage>; summary: string } {
+}: ManagedV2SelectionSummaryInput): ManagedV2DashboardPresentation {
+  const inputs = [packageKey, filters, optionPages, request, measureCatalog, selectedMeasureLabel]
+  if (cachedV2Presentation && samePresentationInputs(cachedV2Presentation.inputs, inputs)) {
+    return cachedV2Presentation.value
+  }
+  const value = resolveV2DashboardPresentationValue({
+    packageKey, filters, optionPages, request, measureCatalog, selectedMeasureLabel,
+  })
+  cachedV2Presentation = { inputs, value }
+  return value
+}
+
+/** The uncached resolution: the presentation of one accepted selection. */
+function resolveV2DashboardPresentationValue({
+  packageKey, filters, optionPages, request, measureCatalog, selectedMeasureLabel,
+}: ManagedV2SelectionSummaryInput): ManagedV2DashboardPresentation {
   const { dimension_mode: mode } = request.entity_scope
   const copy = packageKey === 'theiss' ? theissV2Presentation : null
   const modeCopy = copy?.modes[mode]

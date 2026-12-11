@@ -119,6 +119,47 @@ files:
       - type: function
         name: "resolveV2DashboardPresentation"
 
+  - path: frontend/src/features/dashboards/ui/charts/PlotlyChart.test.tsx
+    targets:
+      - type: suite
+        name: "PlotlyChart test suite — the react-plotly.js factory mock and its plot-render counter"
+
+# ── Addendum 2026-12-11 · tech-lead · observability correction (Validator R2 / F3) ──
+# As written, `add_test_only_counter` and criterion 1's evidence could not both be
+# produced. The Validator found that `react-plotly.js` is replaced by a mock wherever the
+# wrapper is exercised (`PlotlyChart.test.tsx`) and that downstream suites mock the wrapper
+# itself (`ManagedChartRenderer.test.tsx`), so `Plotly.react` never runs in jsdom and no
+# jsdom assertion can count a completed call; and a counter that is "inert in
+# production, no global on the shipped path" offers no channel from which a running
+# dashboard's count can be read, while criterion 1's evidence asks for the 33 -> 0 count read
+# on the same dashboard.
+#
+# Resolution, authorised here: two observables, each named for its lane.
+#   (a) jsdom — the `react-plotly.js` factory mock owned by `PlotlyChart.test.tsx` reproduces
+#       the factory's own re-plot predicate: `figureChanged` is true unless `layout`, `data`,
+#       `config` and the frame count are all identical (`numPrev === numNext` is part of the
+#       factory's comparison), and the factory also re-plots when `revision` was defined and
+#       changed. The counter increments a test-local value only when that predicate would call
+#       `Plotly.react`. The frames and revision terms are reproduced rather than omitted:
+#       omitting them is direction-safe for a zero assertion, but it under-counts a legitimate
+#       re-plot, so a non-zero expectation would be unsound. It is test code, not production
+#       code, and it is the counter task 377 reads.
+#   (b) running app — an `import.meta.env.DEV`-only probe counts completed `Plotly.react`
+#       calls and is exposed only in a development build, for this task's trace. In the
+#       production build it is stripped dead code: no log line, no global, no observable
+#       channel on the shipped path.
+#
+# Consequences recorded: criterion 1's 33 -> 0 is a DEV-build trace read through (b), with
+# (a) corroborating the same zero at wrapper and card level; criterion 2's 100 ms / 150 ms
+# trace stays a production build and carries no probe and no counter; criterion 3's burst
+# trace reads (b) with (a) for the zero. The "inert in production" requirement is therefore
+# met by (b) being DEV-stripped and (a) being test-only. No production module and no new
+# test file are added: (b) lives inside the shared wrapper module `files` already names, and
+# (a) extends the existing `PlotlyChart.test.tsx` mock, which `files` now names. The identity
+# requirements, `tests_to_run`, `out_of_scope` and the criteria text are unchanged; the
+# `files` change is that one suite entry, and the amended items are `add_test_only_counter`
+# and the three affected evidence bullets.
+
 changes:
   - action: add_memo_boundary
     description: >-
@@ -145,9 +186,18 @@ changes:
       reducer keyed by context, so one edit schedules no extra chart-bearing commit.
   - action: add_test_only_counter
     description: >-
-      Expose a test-only counter of completed `Plotly.react` calls (inert in production
-      builds, no log line, no global on the shipped path) so acceptance is measurable at the
-      wrapper and at the card, and so task 377 can assert it.
+      Expose the plot-render counter as the two observables the addendum names, because
+      neither alone is producible. (a) In jsdom, extend the `react-plotly.js` factory mock
+      owned by `PlotlyChart.test.tsx` so it reproduces the factory's own re-plot predicate —
+      `layout`, `data`, `config` and the frame count all identical (`numPrev === numNext`), plus
+      the defined-revision change — and increments a test-local counter only when that predicate
+      would call `Plotly.react`; this counter is test code, not production code, and it is the
+      one task 377 reads. (b) For the running app, add an `import.meta.env.DEV`-only probe that
+      counts completed `Plotly.react` calls and is readable only in a development build, for this
+      task's trace. The probe is stripped from the production build and adds no log line and no
+      global on the shipped path, so "inert in production" is met by the stripping and the jsdom
+      counter stays test-only. Add no production module and no new test file: the probe lives in
+      the shared wrapper module `files` already names, and the counter extends the existing suite.
   - action: preserve_legitimate_updates
     description: >-
       Prove by construction that no real change is skipped: a change of accepted result, of
@@ -175,18 +225,25 @@ acceptance_criteria:
 
 acceptance_evidence:
   - >-
-    Criterion 1: the counter read before and after the change on the same dashboard and
-    scope (33 -> 0), with the recorded transport log showing no chart POST during the draft
-    edits.
+    Criterion 1: the 33 -> 0 count is a DEV-build trace read through the
+    `import.meta.env.DEV` probe, before and after the change on the same dashboard and
+    scope, with the recorded transport log showing no chart POST during the draft
+    edits. The baseline is named: the probe lands first and the 33 is captured before any
+    identity change, on the same dashboard and scope; where that capture cannot be repeated,
+    audit 17's recorded 33 is the baseline and the probe trace supplies the after count. The
+    jsdom counter from the suite mock corroborates the same zero at wrapper and
+    card level; the production build exposes neither probe nor counter.
   - >-
     Criterion 2: a performance trace of one click on a production build with the
     click-to-`aria-checked` interval and the long-task list, recorded under `.ai/tmp/dai-01/`.
+    That build carries no probe and no counter, so this trace measures timing only.
     The same trace records every `contentWidths` write (`acceptContentWidth`) during the click: the
     resize-driven feedback loop is a hypothesis the audit left unverified (audit `R11`), and this
     record settles whether it is a third amplifier instead of leaving it open.
   - >-
-    Criterion 3: the same trace repeated for a burst of at least three toggles, with the
-    counter and the request log per toggle.
+    Criterion 3: the DEV-build probe trace repeated for a burst of at least three toggles,
+    with the probe count and the request log per toggle, and the same burst read through the
+    jsdom counter for the wrapper and card zero.
   - >-
     Criterion 4: an Apply run and an export run showing one plot update per chart per
     applied scope and the exported capture matching the applied selection.

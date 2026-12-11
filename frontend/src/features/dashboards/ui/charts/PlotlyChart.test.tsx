@@ -2,29 +2,106 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { render, screen, waitFor } from '@testing-library/react'
 import type { Layout, Config } from 'plotly.js'
 
-const plotProps = vi.hoisted(() => ({
+/** One counted plot render: the exact arguments the factory forwarded to Plotly. */
+export interface PlotRenderRecord {
+  readonly data: unknown
+  readonly dataLength: number
+  readonly layout: unknown
+  readonly config: unknown
+  readonly frames: number
+}
+
+const plotHarness = vi.hoisted(() => ({
   last: null as { onRelayout?: unknown; revision?: unknown } | null,
+  /** The exact props of the most recent render, so a test can compare identities. */
+  props: null as { data: unknown; layout: unknown; config: unknown; style: unknown } | null,
+  /** Completed plot renders the installed factory would perform. */
+  renders: 0,
+  history: [] as PlotRenderRecord[],
 }))
 
-// The wrapper's only boundary is react-plotly.js: record exactly which props
-// cross it, so the forwarding contract is asserted at the seam (task 356).
-vi.mock('react-plotly.js', () => ({
-  default: ({ data, layout, config, style, onRelayout, revision }: {
+/**
+ * Reset the plot-render counter (task 369's jsdom observable).
+ *
+ * The counter is the factory predicate's own answer, not a render count: the
+ * mock below re-plots exactly when `react-plotly.js` would, so a zero here
+ * asserts "no `Plotly.react` call" at the wrapper boundary. It is test-local
+ * state and never exists in a production build.
+ */
+export function resetPlotRenderCount(): void {
+  plotHarness.renders = 0
+  plotHarness.history.length = 0
+}
+
+/** The plot renders the installed factory would have performed since the reset. */
+export function readPlotRenderCount(): number {
+  return plotHarness.renders
+}
+
+/** The arguments each counted plot render received, in order. */
+export function readPlotRenderHistory(): readonly PlotRenderRecord[] {
+  return plotHarness.history
+}
+
+/**
+ * The wrapper's only boundary is react-plotly.js: record exactly which props
+ * cross it, so the forwarding contract is asserted at the seam (task 356).
+ *
+ * The mock also reproduces the installed factory's re-plot predicate (task 369):
+ * `react-plotly.js` re-plots unless `layout`, `data`, `config` and the frame
+ * count are all identical (`numPrev === numNext`), and additionally when a
+ * previously defined `revision` changed. Counting only under that predicate is
+ * what lets a test assert "no plot" rather than "no render".
+ */
+vi.mock('react-plotly.js', async () => {
+  const { createElement, useEffect, useRef } = await import('react')
+  /** The factory stand-in: it reproduces the installed factory's re-plot predicate. */
+  function MockPlotly({ data, layout, config, style, onRelayout, revision, frames }: {
     data?: unknown
     layout?: Record<string, unknown>
     config?: Record<string, unknown>
     style?: Record<string, string>
     onRelayout?: (event: unknown) => void
     revision?: unknown
-  }) => {
-    plotProps.last = { onRelayout, revision }
-    return (
-      <div data-testid="plotly-chart" data-layout={JSON.stringify(layout)} data-config={JSON.stringify(config)} data-style={JSON.stringify(style)}>
-        <div data-testid="plotly-data">{JSON.stringify(data)}</div>
-      </div>
+    frames?: readonly unknown[]
+  }) {
+    const previous = useRef<{
+      data: unknown
+      layout: unknown
+      config: unknown
+      frames: number
+      revision: unknown
+    } | null>(null)
+    useEffect(() => {
+      const prev = previous.current
+      const numPrev = prev?.frames ?? 0
+      const numNext = frames?.length ?? 0
+      const figureChanged = prev === null || !(prev.layout === layout && prev.data === data &&
+        prev.config === config && numPrev === numNext)
+      const revisionWasDefined = prev !== null && prev.revision !== undefined
+      const revisionChanged = prev !== null && prev.revision !== revision
+      previous.current = { data, layout, config, frames: numNext, revision }
+      if (!figureChanged && (!revisionWasDefined || !revisionChanged)) return
+      plotHarness.renders += 1
+      plotHarness.history.push({
+        data, dataLength: Array.isArray(data) ? data.length : 1, layout, config, frames: numNext,
+      })
+    })
+    plotHarness.props = { data, layout, config, style }
+    plotHarness.last = { onRelayout, revision }
+    return createElement(
+      'div',
+      {
+        'data-testid': 'plotly-chart',
+        'data-layout': JSON.stringify(layout),
+        'data-config': JSON.stringify(config),
+        'data-style': JSON.stringify(style),
+      },
+      createElement('div', { 'data-testid': 'plotly-data' }, JSON.stringify(data)),
     )
-  },
-}))
+  }
+  return { default: MockPlotly }
+})
 
 // Import AFTER mock
 import { PlotlyChart } from './PlotlyChart'
@@ -32,7 +109,9 @@ import { PlotlyChart } from './PlotlyChart'
 describe('PlotlyChart', () => {
   beforeEach(() => {
     vi.clearAllMocks()
-    plotProps.last = null
+    plotHarness.last = null
+    plotHarness.props = null
+    resetPlotRenderCount()
   })
 
   const mockBarData = {
@@ -220,11 +299,11 @@ describe('PlotlyChart', () => {
     render(<PlotlyChart data={mockBarData} onRelayout={onRelayout} />)
 
     await waitFor(() => {
-      expect(plotProps.last?.onRelayout).toBe(onRelayout)
+      expect(plotHarness.last?.onRelayout).toBe(onRelayout)
     })
     // The payload shape is Plotly's own; the wrapper hands it over verbatim.
     const event = { 'xaxis.range[0]': 20.3, 'xaxis.range[1]': 26.4 }
-    ;(plotProps.last?.onRelayout as (payload: unknown) => void)(event)
+    ;(plotHarness.last?.onRelayout as (payload: unknown) => void)(event)
     expect(onRelayout).toHaveBeenCalledTimes(1)
     expect(onRelayout).toHaveBeenCalledWith(event)
   })
@@ -235,7 +314,88 @@ describe('PlotlyChart', () => {
     await waitFor(() => {
       expect(screen.getByTestId('plotly-chart')).toBeInTheDocument()
     })
-    expect(plotProps.last?.onRelayout).toBeUndefined()
-    expect(plotProps.last?.revision).toBeUndefined()
+    expect(plotHarness.last?.onRelayout).toBeUndefined()
+    expect(plotHarness.last?.revision).toBeUndefined()
+  })
+
+  /**
+   * Task 369: the wrapper hands Plotly arguments by identity, so a parent
+   * re-render that changed nothing must not re-plot.
+   *
+   * The mock counts exactly what the installed factory would forward to
+   * `Plotly.react`; the identity assertions prove WHY it forwards nothing — the
+   * merged `layout`, `config`, `data` and `style` are the same objects.
+   */
+  it('does not re-plot when a parent re-renders with identical argument identities', () => {
+    const data = { x: ['A', 'B'], y: [1, 2], type: 'bar' as const }
+    const layout = { title: { text: 'Stable' } }
+    const config = { displayModeBar: false }
+    const style = { border: '1px solid red' }
+
+    const { rerender } = render(<PlotlyChart data={data} layout={layout} config={config} style={style} />)
+    expect(readPlotRenderCount()).toBe(1)
+    const atFirstRender = plotHarness.props!
+
+    rerender(<PlotlyChart data={data} layout={layout} config={config} style={style} />)
+    rerender(<PlotlyChart data={data} layout={layout} config={config} style={style} />)
+
+    expect(readPlotRenderCount()).toBe(1)
+    // Same input identities, same merged identities: nothing was re-allocated.
+    expect(plotHarness.props!.data).toBe(atFirstRender.data)
+    expect(plotHarness.props!.layout).toBe(atFirstRender.layout)
+    expect(plotHarness.props!.config).toBe(atFirstRender.config)
+    expect(plotHarness.props!.style).toBe(atFirstRender.style)
+  })
+
+  it('re-plots exactly once for each changed layout, data or config identity', () => {
+    const data = { x: ['A', 'B'], y: [1, 2], type: 'bar' as const }
+    const layout = { title: { text: 'Stable' } }
+    const config = { displayModeBar: false }
+    const { rerender } = render(<PlotlyChart data={data} layout={layout} config={config} />)
+    expect(readPlotRenderCount()).toBe(1)
+
+    // A new layout identity is a re-plot — however deep-equal it is.
+    resetPlotRenderCount()
+    rerender(<PlotlyChart data={data} layout={{ ...layout }} config={config} />)
+    expect(readPlotRenderCount()).toBe(1)
+
+    // A new data identity is a re-plot, and the wrapper re-wraps it once.
+    resetPlotRenderCount()
+    rerender(<PlotlyChart data={{ ...data }} layout={{ ...layout }} config={config} />)
+    expect(readPlotRenderCount()).toBe(1)
+    expect(readPlotRenderHistory()[0].dataLength).toBe(1)
+
+    // A new config identity is a re-plot.
+    resetPlotRenderCount()
+    rerender(<PlotlyChart data={{ ...data }} layout={{ ...layout }} config={{ ...config }} />)
+    expect(readPlotRenderCount()).toBe(1)
+  })
+
+  it('does not re-plot for a style-only change, which the factory does not compare', () => {
+    const data = { x: ['A'], y: [1], type: 'bar' as const }
+    const { rerender } = render(<PlotlyChart data={data} style={{ border: '1px solid red' }} />)
+    expect(readPlotRenderCount()).toBe(1)
+
+    resetPlotRenderCount()
+    rerender(<PlotlyChart data={data} style={{ border: '1px solid blue' }} />)
+
+    // The style crossed the boundary (the DOM carries it) without a plot.
+    expect(readPlotRenderCount()).toBe(0)
+    const style = JSON.parse(screen.getByTestId('plotly-chart').getAttribute('data-style') ?? '{}') as Record<string, string>
+    expect(style.border).toBe('1px solid blue')
+  })
+
+  it('re-wraps a single trace only when the data identity changed', () => {
+    const trace = { x: ['A'], y: [1], type: 'bar' as const }
+    const { rerender } = render(<PlotlyChart data={trace} />)
+    const atFirstRender = plotHarness.props!
+    expect(Array.isArray(atFirstRender.data)).toBe(true)
+    expect((atFirstRender.data as unknown[]).length).toBe(1)
+
+    rerender(<PlotlyChart data={trace} />)
+    // The wrapper memoises the trace list, so the array identity survives the render.
+    expect(plotHarness.props!.data).toBe(atFirstRender.data)
+    expect(readPlotRenderCount()).toBe(1)
   })
 })
+
