@@ -154,6 +154,8 @@ Run from the worktree root or with an absolute script path:
 .\Makefile.ps1 stack-info --json # one-line machine record for manager hooks
 .\Makefile.ps1 up
 .\Makefile.ps1 test
+.\Makefile.ps1 test-acceptance tests/test_container_legacy_upload_residence.py
+.\Makefile.ps1 test-acceptance --scenario edge-tls
 .\Makefile.ps1 check
 .\Makefile.ps1 down
 .\Makefile.ps1 test-down
@@ -206,6 +208,25 @@ only when it is free or already published by this checkout's Compose project; a
 sibling listener is never stopped. Isolated builds are tagged
 `local-<dev-project>`, so a rebuild cannot retag a sibling's images.
 
+The production acceptance lane (`test-acceptance`) adds a third, independent
+identity derived from the same checkout path:
+
+| Resource | Value | Why it cannot collide |
+| --- | --- | --- |
+| Compose project | `mkobi-acceptance-<suffix>` | distinct from `mkobi-<suffix>` and `mkobi-test-<suffix>` |
+| Image tag | `acceptance-<dev-project>` | distinct from `local-<dev-project>`, so an acceptance build cannot overwrite a development image |
+| Edge subnet | `172.31.<seed % 250>.0/24` | derived from the path seed, outside the production default `172.30.0.0/24` |
+| nginx address | `172.31.<seed % 250>.10` | the address `FORWARDED_ALLOW_IPS` carries |
+| nginx host ports | Docker-assigned loopback ports | no seventh slot is taken from the six-wide block |
+
+The six-wide block is fully consumed and six-aligned, so the next two integers
+already belong to a neighbouring checkout; the acceptance edge therefore
+publishes `127.0.0.1::80` and `127.0.0.1::443` and the lane reads the assigned
+ports back with `docker compose port`. `Assert-PortAllocation` keeps its six
+entries unchanged. `ACCEPTANCE_EDGE_SUBNET` and `NGINX_EDGE_IP` override the
+derived subnet and address; a preflight refuses to start when the derived block
+overlaps an existing Docker network.
+
 ## Ownership and cleanup
 
 `down`, `clean`, `fullclean`, `test-down` and `test-reset` first inspect existing
@@ -214,6 +235,14 @@ containers for the project. Every container must carry
 `docker/` compose directory (Compose records the first compose file's directory
 by default). A mismatch refuses the operation and prints both paths. This protects the live `mkobi`
 stack when a disposable clone runs the main-path regression.
+
+`test-acceptance` carries the same ownership pre-flight for the acceptance
+project before it creates anything, and `clean` / `fullclean` tear that project
+down alongside the development and test projects. The acceptance lane also tears
+its own project down (containers, networks and volumes) when the run finishes,
+after a green run and after a failed one alike, and it never touches the
+development stack, the test stack, a sibling worktree or the live production
+checkout.
 
 Before deleting a worktree, call `fullclean --yes --worktree-only` once and
 require exit `0` (the guard passed with `--check`, or the teardown succeeded).

@@ -115,6 +115,14 @@ stack reads its host port by Compose interpolation; the test stack has no
 | `test-redis` | `TEST_REDIS_HOST_PORT` | `6381` | `6379` |
 | `test-app` | `TEST_APP_HOST_PORT` | `8001` | `8000` |
 
+The production acceptance lane publishes the edge on **Docker-assigned loopback
+ports** instead of a fixed allocation: `127.0.0.1::80` and `127.0.0.1::443` in
+`docker/docker-compose.acceptance.yml`. Docker picks two free ephemeral ports and
+`.\Makefile.ps1 test-acceptance` reads them back with `docker compose port
+nginx 443` / `nginx 80`. They are not part of any checkout's fixed block, so a
+sibling worktree, the main checkout and live production cannot be displaced, and
+the assigned numbers change per start and are never committed.
+
 `APP_HOST_PORT` and `DEV_DB_HOST_PORT` are read by the development compose files
 through `${APP_HOST_PORT:-8010}` and `${DEV_DB_HOST_PORT:-15432}`, so a value in
 `.env` (which the dev invocation passes with `--env-file .env`) takes effect. The
@@ -336,6 +344,63 @@ Two consequences follow from those mounts being writes-through to the host:
 See [Testing](../06-backend/testing.md) for what the fixtures guarantee, and what
 they do not.
 
+#### Production acceptance lane
+
+`test-acceptance` is the reusable production-equivalent lane. It runs the
+authoritative base file under the production profile and executes a selected
+module through the Dockerfile `test` stage against those services:
+
+```powershell
+.\Makefile.ps1 test-acceptance tests/test_container_legacy_upload_residence.py
+.\Makefile.ps1 test-acceptance tests/test_auth_service.py::TestAuthService::test_case
+.\Makefile.ps1 test-acceptance --scenario edge-tls      # nginx + TLS smoke
+```
+
+- **Composition.** `-p mkobi-acceptance-<suffix>`, the generated
+  `docker/secrets/acceptance.env`, `-f docker/docker-compose.yml -f
+  docker/docker-compose.acceptance.yml --profile production`. The base file is
+  the authority; the override layers only isolation (project, image tag,
+  credentials, test-only TLS, dynamic loopback ports) and adds the
+  `acceptance-runner` (`test` stage, `profiles: [acceptance]`).
+- **Fidelity.** `ENV: production`, `read_only: true`, non-root `USER app`, the
+  `prod` / `frontend-nginx` targets, PostgreSQL 18, Redis 7.4, the resource
+  limits and `FORWARDED_ALLOW_IPS`. The lane pins `build.target: prod` for `app`
+  so an inherited `DOCKER_TARGET=dev` cannot weaken the build.
+- **Selection.** Arguments are forwarded to pytest verbatim — a module path or a
+  node id. No marker is introduced (`--strict-markers` is on and only `release`
+  is registered). `--scenario edge-tls` runs the built-in smoke instead: one
+  request to `https://nginx/health` in-network (verified with the run's own
+  certificate) plus the operator path on the assigned loopback port.
+- **Prerequisites (preflight, measured).** Docker VM memory, the declared-limits
+  and reservation sums plus the runner, the live container working set, free host
+  disk, the one missing base image and the five external build inputs (apt,
+  PyPI, npm, uv installer, Docker Hub). An unavailable input refuses with a named
+  message before the build starts. The images are built **before** the stack
+  starts, because the build and a running 3-service production profile do not fit
+  in a small VM's remaining headroom together. The first run pays the base-image
+  pull and a cold `prod` build.
+- **Isolation.** Worktree-derived project, distinct image tag, derived edge
+  subnet with a collision preflight, Docker-assigned loopback ports, acceptance-
+  scoped Redis secret files and a per-run self-signed certificate minted by the
+  Git-bundled `openssl.exe` (absolute path — `openssl` is not on `PATH`). The
+  material lives under the git-ignored `docker/secrets/` tree.
+- **Cleanup and evidence.** `down -v` for the acceptance project runs after every
+  run, green or failed; `clean` and `fullclean` also remove that project. Keep the
+  printed preflight, the `docker compose config` render and the `docker inspect`
+  output as the run's evidence; nothing is written into the repository.
+- **What it cannot carry.** A module that patches configuration in process
+  (`tests/test_container_legacy_upload_residence.py` patches `get_config`) or
+  mocks a filesystem probe (`tests/test_staging_capacity.py` replaces
+  `shutil.disk_usage`) does not become live-service evidence by running here: the
+  lane supplies the production-shaped services, and the module still decides what
+  it exercises. Task 282's joint scenarios (upload below/above the rollover on
+  both routes, the constrained-volume refusal, lifecycle reconciliation) are out
+  of scope; the constrained-volume procedure is task 370, which extends this
+  override by mounting its bounded filesystem at `UPLOAD__TEMP_DIR`.
+
+See [Testing](../06-backend/testing.md) for what the fixtures guarantee, and what
+they do not.
+
 > **Test Port Security Note:** host ports are intentionally exposed so the
 > suite can be run natively from a host terminal during development.
 > - **Risk is LOW** — the test database holds no production data and uses
@@ -454,6 +519,10 @@ targets, see [Quick Start](#quick-start). The essentials:
 - Hard-coded credentials, so no ambient variable can change them
 - No port or volume conflicts with the dev stack, because the two stacks are
   separate Compose projects
+- Production-equivalent conditions come from a third lane, not from this stack:
+  `.\Makefile.ps1 test-acceptance <module|--scenario edge-tls>` runs the base
+  production compose under its own worktree-derived project (see
+  [Production acceptance lane](#production-acceptance-lane))
 
 `tests/conftest.py` applies `os.environ.setdefault` for the database **connection**, so
 Compose values win inside the container while native host runs keep working defaults.

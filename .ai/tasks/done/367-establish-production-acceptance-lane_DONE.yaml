@@ -1,0 +1,661 @@
+id: '367'
+title: Establish the reusable production acceptance lane
+roadmap_milestone: PA-ING-06
+executor: DeepSeek V4.1 Flash
+verification_owner: Codex
+type: implementation
+status: pending
+validate_gate: pending
+priority: high
+
+# The lane is the programme-level prerequisite: it is the external input task 282
+# names that no existing command provides (audit F1). It depends on no other task;
+# every seam it reuses already ships (`Get-StackIdentity`, `ImageTag`,
+# `$ProductionCompose`, `Initialize-RedisSecrets`).
+# 2026-12-11 amendment: the original comment also listed `EDGE_SUBNET` and
+# `NGINX_EDGE_IP` as shipped seams. They ship only as base-compose defaults
+# (`docker/docker-compose.yml` `networks.edge.ipam.config` and
+# `services.nginx.networks.edge.ipv4_address`); `Makefile.ps1` has no subnet
+# allocator and no allocation window with a free slot, so the lane derives both
+# from the existing stack seed. See `amendments` below.
+# Task 370 (the constrained-volume procedure) depends on this lane to execute.
+depends_on: []
+
+source_reference: .ai/tmp/audit-282.md
+source_section: >-
+  §1.2 (F1 — the named acceptance lane does not exist; F1c — the production
+  compose constant targets `-p mkobi` and nginx pins host 80/443), §8 (F8 — no
+  command starts a production-shaped stack), §9 (A-OBS-1 — the roadmap advertises
+  a runnable container/constrained-volume acceptance that has no executable lane)
+source_findings: [F1, F1c, F8, A-OBS-1]
+
+description: >-
+  Task 282's `tests_to_run` and pass criterion 4 name a "documented Compose/Makefile
+  container acceptance lane for the base production path" that does not exist
+  (audit F1): the documented container lane is the hermetic `test` compose
+  (`docker/docker-compose.test.yml`), and the only production-shape runner is a
+  hosted CI job that runs no pytest. This task builds that lane by extending the
+  existing worktree infrastructure rather than introducing a parallel environment
+  system. It proves the LANE and nothing beyond it: one representative test module
+  executed green through it, plus the rendered-configuration, isolation, image-tag,
+  cleanup and host-prerequisite evidence below. It does NOT perform task 282's joint
+  scenarios — upload below/above the multipart rollover on both routes, the
+  constrained-volume refusal, and lifecycle reconciliation all remain task 282's
+  single acceptance. F8 has two halves and this task owns one: the production-stack
+  half (a way to start and test the base production path) is this task; the
+  constrained-shared-volume half is task 369 (mechanism research) and task 370
+  (procedure). The lane's "review the 282 modules" duty is recorded as a required
+  completion note, not an acceptance criterion: the residence module patches
+  `get_config` in-process and `tests/test_staging_capacity.py` replaces
+  `shutil.disk_usage` with a fixed value, so neither exercises a live production
+  service. The note states what each module can and cannot evidence; the lane
+  documentation states which module shapes it can and cannot carry.
+
+goals:
+  - One generic Makefile entry point starts the base production compose as an isolated, worktree-derived acceptance project and runs a selected test module through the production-shaped services
+  - Acceptance project identity, image tag and edge subnet/address are worktree-derived, and the edge's host ports are Docker-assigned dynamic loopback ports, so neither can collide with the main checkout, sibling worktrees or live production
+  - Acceptance builds use the prod Dockerfile target under a distinct tag that never overwrites a development image tag
+  - Cleanup is safe after both a successful and a failed run, integrated into the existing ownership and cleanup guards
+  - A required completion note records whether the task 282 modules can evidence 282, with the reason each one cannot or can, and the lane documentation states which module shapes it can and cannot carry
+
+files:
+  - path: Makefile.ps1
+    note: >-
+      Shared file with task 370 only, which is `depends_on` this task, so the edits
+      are serialized. Reuses the existing identity, ownership, port and secret seams;
+      adds one acceptance entry point.
+    targets:
+      - type: function
+        name: "Get-StackIdentity"
+      - type: function
+        name: "Invoke-StackInfo"
+      - type: function
+        name: "Initialize-RedisSecrets"
+      - type: function
+        name: "Invoke-TestAppPytest"
+      - type: function
+        name: "Invoke-TestSelect"
+      - type: variable
+        name: "$ProductionCompose"
+      - type: variable
+        name: "$ProductionComposeFiles"
+      - type: variable
+        name: "$TestCompose"
+      - type: variable
+        name: "$DevOwnershipTargets"
+      - type: variable
+        name: "$TestOwnershipTargets"
+      - type: variable
+        name: "$PortCheckTargets"
+      - type: switch_case
+        name: "switch ($TargetKey)"
+      - type: function
+        name: "Invoke-TestAcceptance"
+        note: "New entry point introduced by this task."
+  - path: docker/docker-compose.acceptance.yml
+    note: >-
+      New override introduced by this task. Layers ONLY the environment-specific
+      overrides isolation requires onto the authoritative base file; it does not
+      duplicate the base definition. It does not allocate nginx host ports: it
+      publishes the edge on Docker-assigned dynamic loopback ports
+      (`127.0.0.1::443`, `127.0.0.1::80`), replacing the base file's pinned
+      `80:80`/`443:443`, and the assigned port is read back with
+      `docker compose port`. It supplies the DERIVED edge subnet/address through the
+      base file's existing `EDGE_SUBNET`/`NGINX_EDGE_IP` parameterisation, so the
+      base `FORWARDED_ALLOW_IPS` value continues to follow the same setting and must
+      not be overridden to a different literal. The base `docker/docker-compose.yml`
+      is referenced read-only and is not edited here (task 371 owns the one comment
+      edit in it). Task 370 extends this override and is `depends_on` this task, so
+      the edits are serialized. Redis authentication material is delivered by volume
+      bind mounts, not by a compose `secrets:` key: the override must remap ALL of
+      those entries to acceptance-scoped files — `services.app.volumes`,
+      `services.redis.volumes` and `services.rq-worker.volumes` — because remapping
+      only `redis_password` leaves Redis reading the dev `redis.conf`, and its
+      healthcheck cannot authenticate.
+    targets:
+      - type: configuration
+        name: "services.nginx.ports"
+        note: >-
+          Replaced with Docker-assigned dynamic loopback publishes
+          (`127.0.0.1::443`, `127.0.0.1::80`), not a fixed allocation. No port is
+          taken from the `Makefile.ps1` six-wide window; the assigned host port is
+          read back at run time.
+      - type: configuration
+        name: "networks.edge.ipam.config.subnet"
+        note: >-
+          Carries the DERIVED `EDGE_SUBNET` (`172.31.<seed % 250>.0/24`) through the
+          base file's `${EDGE_SUBNET:-...}` parameterisation; nothing is allocated by
+          a Makefile seam and the six-wide port window is not widened.
+      - type: configuration
+        name: "services.nginx.networks.edge.ipv4_address"
+        note: >-
+          Carries the DERIVED `NGINX_EDGE_IP` (`172.31.<seed % 250>.10`), which is by
+          construction the value `FORWARDED_ALLOW_IPS` receives.
+      - type: configuration
+        name: "services.app.volumes"
+      - type: configuration
+        name: "services.redis.volumes"
+      - type: configuration
+        name: "services.rq-worker.volumes"
+  - path: docs/11-guides/worktree-development.md
+    targets:
+      - type: section
+        name: "Commands"
+      - type: section
+        name: "Ports and image tags"
+      - type: section
+        name: "Ownership and cleanup"
+  - path: docs/11-guides/docker.md
+    note: >-
+      Shared file with task 370 only, which is `depends_on` this task, so the edits
+      are serialized: this task writes the lane sections, task 370 adds the
+      constrained-volume procedure subsection.
+    targets:
+      - type: section
+        name: "Testing"
+      - type: section
+        name: "Published Host Ports"
+  - path: docs/06-backend/testing.md
+    targets:
+      - type: section
+        name: "Complete and integration checks"
+  - path: docs/10-deployment/deployment.md
+    targets:
+      - type: section
+        name: "Dockerfile Targets"
+      - type: section
+        name: "Production Profiles"
+  - path: docs/roadmap/r-01-pa-ingestion.md
+    note: >-
+      Correct the PA-ING-06 criterion text that advertises container and
+      constrained-volume acceptance as if already runnable; name the
+      `test-acceptance` entry point once it exists. Do not edit plan 86 (execution
+      history).
+    targets:
+      - type: section
+        name: "PA-ING-06"
+
+changes:
+  - >-
+    Derive a dedicated acceptance project identity from the existing checkout
+    identity (`Get-StackIdentity`) — a worktree-derived name that is distinct from
+    the development project and from the test project and is never a task-specific
+    literal such as `mkobi-joint-282`. Derive a distinct acceptance image tag from
+    the same identity so an acceptance build cannot overwrite a development tag
+    (`ImageTag = local-$devProject` today is per-worktree but shared between the dev
+    and acceptance builds; the acceptance tag must differ). Do not require concurrent
+    development, test and acceptance stacks in one worktree.
+  - >-
+    Add one generic entry point (`Invoke-TestAcceptance`, dispatched from
+    `switch ($TargetKey)`) that starts the base `docker/docker-compose.yml` under the
+    production profile as the acceptance project, using a generated acceptance env
+    file and generated acceptance credentials, and runs a selected test module (or a
+    named acceptance scenario) through the Dockerfile `test` stage against the
+    running production-shaped services. Forward selection arguments to pytest the way
+    `Invoke-TestSelect` does, selecting by module path or pytest node id; introduce no
+    new pytest marker (`pyproject.toml` runs `--strict-markers`), and if any marker is
+    ever needed it must be registered in `pyproject.toml`. Do not install pytest or
+    test dependencies into the `prod` image; the `test` stage is the runner. Preserve
+    every existing test target and its behaviour. Start the acceptance edge with
+    Docker-assigned dynamic loopback host ports and read the assigned port back with
+    `docker compose port`, so the runner and an operator both have a real ingress
+    address; the runner's primary path is the in-network `edge` service name, and the
+    published dynamic port is the operator/host path. Mint the test-only TLS material
+    the edge requires (see amendment `tls_material`) and pass the resulting host paths
+    through the base file's `NGINX_TLS_CERTIFICATE_HOST_PATH` /
+    `NGINX_TLS_CERTIFICATE_KEY_HOST_PATH` parameters. The base
+    `docker/docker-compose.yml` and `docker/Dockerfile` are read-only inputs here; this
+    task edits neither.
+  - >-
+    Raise production fidelity without duplicating the base compose definition: build
+    application images from the `prod` target, keep `ENV: production`, non-root
+    `USER app`, `read_only: true`, the production PostgreSQL/Redis versions, resource
+    limits, storage constraints, authentication, TLS and the `FORWARDED_ALLOW_IPS`
+    trust model intact — the derived edge address must be exactly the value
+    `FORWARDED_ALLOW_IPS` carries, never a broader range. Permit only the
+    environment-specific overrides isolation requires (project name, image tag,
+    generated credentials and test-only TLS material, the edge's Docker-assigned
+    dynamic loopback host ports, the derived edge subnet/address), and make each
+    override explicit so an inherited development environment variable cannot
+    silently weaken a production setting.
+  - >-
+    Isolate the edge without inventing an allocator and without widening the existing
+    one. The nginx host ports are NOT allocated: the port allocator is a fully
+    consumed six-wide block per checkout (`$portBase = 20000 + 6 * [int]($seed %
+    2500)`, giving App, DevDb, Frontend, TestDb, TestRedis, TestApp), and the next
+    two integers are the beginning of the neighbouring checkout's block, so there is
+    no seventh slot to take; `Assert-PortAllocation` hard-codes exactly those six
+    entries, and widening the window would renumber every isolated worktree,
+    including the live dev checkout and running sibling worktrees. Publish the
+    acceptance edge on Docker-assigned dynamic loopback host ports instead
+    (`127.0.0.1::443` and `127.0.0.1::80` in the acceptance override), read the
+    assigned port back with `docker compose port` and hand it to the acceptance
+    runner; the runner's primary path is the in-network `edge` service name and the
+    published dynamic port is the operator/host path, both exercising the real nginx
+    ingress and TLS. Collision is impossible by construction, sibling worktrees are
+    untouched, and `Assert-PortAllocation`'s six entries do not change. Derive, do
+    not invent, the edge network: `EDGE_SUBNET = 172.31.<seed % 250>.0/24` and
+    `NGINX_EDGE_IP = 172.31.<seed % 250>.10`, derived from the existing stack seed
+    (`Get-StackPathSeed` on the same canonical path `Get-StackIdentity` uses) so they
+    are stable per worktree and distinct across worktrees, with
+    `ACCEPTANCE_EDGE_SUBNET` / `NGINX_EDGE_IP` overrides that win over the
+    derivation. Add a preflight that inspects existing Docker network subnets and
+    refuses with a clear message on collision, and keep the forwarded-header trust
+    model exact: `FORWARDED_ALLOW_IPS` must equal the derived edge address. Mint
+    test-only TLS material with the Git-bundled `openssl` invoked by absolute path
+    (discovered from Git's exec path; `openssl` is not on `PATH` here) or in-process
+    with .NET `CertificateRequest`, recording which generator and which path the lane
+    uses. Extend `Initialize-RedisSecrets`'s `ValidateSet('dev','test')` with an
+    `acceptance` target that writes acceptance-scoped secret files, and mount those
+    paths only from `docker/docker-compose.acceptance.yml`. Do not reuse
+    `-Target dev`: it writes `docker/secrets/redis_password` and
+    `docker/secrets/redis.conf`, which the dev stack also bind-mounts, so an
+    acceptance run must neither depend on nor mutate dev secret files, and the
+    acceptance stack must never mount a dev-scoped secret, so a concurrent
+    development `up` cannot mutate an acceptance-mounted secret. Keep the live
+    `$ProductionCompose` and the backup/restore family untouched (`Makefile.ps1` data
+    handed to the backup/restore descriptor).
+  - >-
+    Integrate the acceptance project into the existing ownership, port-preflight and
+    cleanup guards (`$DevOwnershipTargets`/`$TestOwnershipTargets` style sets, the
+    ownership assertion and the port pre-flight), so a foreign project is refused
+    before Compose touches it and cleanup removes only the acceptance project's
+    containers, networks and volumes after success or after a failed run. The port
+    pre-flight is not extended for nginx: `Assert-PortAllocation` keeps its six
+    entries, because the acceptance edge takes no fixed host port. Instead the
+    acceptance project joins the ownership assertion and the cleanup family, and the
+    new edge-subnet collision preflight refuses an overlapping derived subnet before
+    `up` touches the network.
+  - >-
+    Review the task 282 test modules and fixtures and record the outcome as a
+    required completion note on whether they exercise the running production services:
+    `tests/test_container_legacy_upload_residence.py` patches `get_config` in process
+    and does not travel through nginx/TLS, and `tests/test_staging_capacity.py`
+    replaces `shutil.disk_usage` with a fixed value. State, per module, what it can and
+    cannot evidence for 282. Where the lane's production-service reach must be
+    demonstrated, exercise at least one request through the real nginx ingress and TLS
+    path against the running app/db/redis/rq-worker services; record that execution as
+    lane evidence. Do not rewrite the 282 modules under this task.
+  - >-
+    Update the existing documentation: development commands, worktree lifecycle,
+    testing and deployment. Document production acceptance as the standard reusable
+    mechanism for future tests that need production-equivalent runtime conditions,
+    and state the supported commands, the permitted configuration overrides, the host
+    resource prerequisites, the isolation guarantees, the cleanup behaviour and the
+    evidence-retention requirement. Correct `docs/roadmap/r-01-pa-ingestion.md` so the
+    PA-ING-06 criterion no longer advertises container and constrained-volume
+    acceptance as if runnable, naming the `test-acceptance` entry point once it exists;
+    do not edit plan 86 (execution history), and do not edit `.ai/roadmap.yaml`, whose
+    PA-ING-06 `accepts_when` carries the same sentence — the registry is
+    maintainer/validator territory. Note that the first acceptance run pays the
+    base-image pull and the `prod` build — a scheduling cost, not a defect.
+
+# The maintainer's approved direction, preserved verbatim. The lane must extend this
+# foundation; it is the governing instruction for the decomposition above.
+extra_context: |
+  **Approved: Establish a reusable production acceptance testing lane by extending the existing worktree infrastructure.**
+  The existing Makefile, Compose configurations, and Dockerfile already provide the foundation. This task must extend that foundation rather than introduce a parallel environment management or testing system.
+  ### Architecture
+  - Reuse `Get-StackIdentity` and the existing worktree-aware provisioning, port allocation, credential generation, ownership validation, diagnostics, and cleanup mechanisms.
+  - Prefer a dedicated worktree-derived acceptance project identity to prevent development data from being mixed with acceptance data. Do not introduce task-specific identities such as `mkobi-joint-282`.
+  - Use a distinct worktree-derived acceptance image tag. Development and production currently share image coordinates while building different Dockerfile targets; acceptance builds must not overwrite development image tags.
+  - Keep the existing live `$ProductionCompose` and backup/restore behavior unchanged.
+  - Do not require concurrent development, test, and acceptance stacks within the same worktree.
+  ### Production fidelity
+  - Use the existing base `docker-compose.yml` with the production profile as the authoritative deployment configuration.
+  - Do not duplicate the base Compose definition.
+  - Ensure that application images use the `prod` Dockerfile target.
+  - Preserve production PostgreSQL and Redis versions, security settings, resource limits, storage constraints, authentication, TLS, and proxy trust boundaries.
+  - Permit only explicitly justified environment-specific overrides required for isolation, test execution, or a documented acceptance scenario.
+  - Prevent inherited development environment variables from silently weakening production settings.
+  ### Isolation
+  - Extend existing resource allocation to cover production-specific nginx host ports, where required, and the dedicated edge network.
+  - Allocate a non-conflicting `EDGE_SUBNET` and matching `NGINX_EDGE_IP` while preserving the existing forwarded-header trust model.
+  - Reuse existing credential provisioning mechanisms and generate test-only credentials and TLS material.
+  - Ensure acceptance data, images, networks, and volumes cannot interfere with the main checkout, sibling worktrees, or live production.
+  - Integrate acceptance resources into the existing ownership and cleanup safeguards.
+  ### Test execution
+  - Do not install pytest or test dependencies into the production image.
+  - Prefer reusing the existing Dockerfile `test` target as a separate test runner interacting with production-shaped services.
+  - Review the task 282 test modules and fixtures to ensure that the tests exercise the actual running production services rather than an in-process test application or mocked substitutes.
+  - Where required, exercise requests through the real nginx ingress and TLS path.
+  - Provide one generic Makefile entry point, such as `test-acceptance`, supporting selected test modules and reusable acceptance scenarios.
+  - Preserve all existing test commands and behavior.
+  - Do not introduce a new testing framework.
+  ### Validation and evidence
+  - Verify the effective rendered Compose configuration and actual running container settings.
+  - Verify that acceptance builds do not overwrite development image tags.
+  - Verify isolation from the main checkout and sibling worktrees.
+  - Verify safe cleanup after both successful and failed runs.
+  - Demonstrate an actual successful production-equivalent acceptance test execution.
+  - Check host resource prerequisites before starting resource-intensive scenarios.
+  - Do not claim acceptance for scenarios that cannot be executed due to insufficient host resources.
+  ### Documentation
+  Update the existing development commands, worktree lifecycle, testing, and deployment documentation as appropriate.
+  Document production acceptance as the standard reusable mechanism for future tests requiring production-equivalent runtime conditions.
+  Document supported commands, permitted configuration overrides, resource prerequisites, isolation guarantees, cleanup behavior, and evidence retention requirements.
+  ### Non-goals
+  - New worktree management infrastructure.
+  - Parallel environment provisioning infrastructure.
+  - Duplicate production Compose definitions.
+  - Task-specific acceptance commands.
+  - Changes to OpenCode or Worktrunk responsibilities.
+  - Changes to production backup/restore semantics.
+  - Test dependencies in production images.
+  - Weakening task 282 acceptance criteria.
+  > Create a separate prerequisite implementation task following the existing project task-planning conventions.
+  > Keep task 282 blocked until the prerequisite is implemented and demonstrated.
+
+acceptance_criteria:
+  - >-
+    One generic entry point runs a selected test module through the Dockerfile `test`
+    stage against the base production compose, and the module exits green. The same
+    entry point accepts a reusable acceptance scenario as well as a selected module,
+    forwards selection arguments to pytest (by module path or pytest node id), and
+    preserves every existing test command and its behaviour. No new testing framework
+    is introduced and no new pytest marker is added.
+  - >-
+    The lane renders and runs the authoritative production configuration: the base
+    `docker/docker-compose.yml` under the production profile with no development
+    override, `ENV: production` on every base service, application images built from
+    the `prod` Dockerfile target, non-root `USER app`, `read_only: true`, and the
+    production PostgreSQL/Redis versions, resource limits, storage constraints,
+    authentication, TLS and `FORWARDED_ALLOW_IPS` trust model intact. Only the
+    isolation overrides (project name, image tag, generated credentials and
+    test-only TLS material, the edge's Docker-assigned dynamic loopback host ports,
+    the derived edge subnet/address) differ from production, and each is explicit.
+    The rendered configuration and the actual running container settings are both
+    recorded as evidence.
+  - >-
+    Isolation holds on every axis: the acceptance project identity is worktree-derived
+    and distinct from the development and test projects (never a task-specific
+    literal); the acceptance image tag is distinct from the development tag, and a
+    development tag observed before and after an acceptance build is unchanged; the
+    `EDGE_SUBNET` and `NGINX_EDGE_IP` are derived from the existing stack seed, are
+    recorded as derived, and collide with no existing Docker network, the main
+    checkout, a sibling worktree or live production — the collision preflight's
+    result is recorded; the edge's host ports are Docker-assigned dynamic loopback
+    ports rather than a fixed allocation and rather than the base file's pinned
+    80/443, with the assigned port read back and recorded; credentials are generated
+    by the existing `Initialize-RedisSecrets` mechanism and TLS material is minted
+    test-only by the recorded local generator, never by assuming `openssl` is on
+    `PATH`; and the acceptance project is covered by the existing ownership and
+    cleanup guards. A development stack and a sibling worktree are observed
+    unaffected.
+  - >-
+    Cleanup is safe after a successful run and after an induced failure: only the
+    acceptance project's containers, networks and volumes are removed, and the main
+    checkout, sibling worktrees, live production and the `$ProductionCompose`
+    backup/restore path are untouched.
+  - >-
+    Before a resource-intensive scenario starts, the lane measures and records the host
+    envelope: the sum of the declared service limits plus the `migrate` and test-runner
+    containers, the live container working set, free host disk, and each external build
+    input — Docker Hub for the one missing base image (`python:3.12-slim-bookworm`,
+    while the redis and postgres services resolve from the local content store by
+    pinned digest), `deb.debian.org` for `apt-get`, `astral.sh` for the uv installer,
+    PyPI for `uv sync`, and the npm registry for `npm ci`. apt, PyPI and npm
+    reachability is unverified today and is a preflight obligation: the lane verifies
+    each input and refuses with a clear message when one is unavailable, rather than
+    hanging on an unreachable registry or starting a build that fails mid-way. The
+    acceptance stack is started in a memory-quiet window and the `prod` build does not
+    run while the stack is up, because the declared production-profile limits at their
+    documented defaults total 3.00 GiB against the 3.83 GiB Docker VM measured on the
+    audited host and the build
+    itself consumes the remaining headroom; the lane records that the build completed
+    before the stack was started. No figure is fixed in this criterion; the preflight
+    records the measured values. If the base production stack
+    cannot fit the measured envelope, the lane records a BLOCKED gate with the measured
+    envelope, its owner (the maintainer, on Docker VM memory) and the exact missing
+    input — no silent pass and no reduced-service subset standing in for the base
+    path. The refusal is recorded as a BLOCKED gate in the lane's own report with the
+    measured envelope, its owner and the exact missing input; updating task 282's
+    blocked_by is the Tech Lead's action at the gate hand-off, not this task's.
+  - >-
+    The lane documentation states which module shapes it can and cannot carry: a module
+    that patches configuration in process
+    (`tests/test_container_legacy_upload_residence.py`) or mocks a filesystem probe
+    (`tests/test_staging_capacity.py`) is not evidence of live service behaviour, and
+    the documentation says so. The 282 modules are not rewritten here. (The
+    module-by-module verdict itself is a required completion note, not this criterion.)
+  - >-
+    The lane does not perform task 282's joint scenarios. Upload below and above the
+    rollover on both routes, the constrained-volume refusal, and lifecycle
+    reconciliation are explicitly out of scope and remain task 282's single
+    acceptance.
+
+acceptance_evidence:
+  - >-
+    Criterion 1: the recorded `test-acceptance` invocation and its green exit, with the
+    selected module named; a named scenario invocation (the nginx/TLS smoke scenario
+    this task already requires) and its transcript; the entry point's
+    argument-forwarding (module path / node id) and the unchanged existing targets
+    shown in the Makefile diff.
+  - >-
+    Criterion 2: the effective `docker compose ... config` render (production
+    profile, base file only, `ENV: production`, prod target, read_only, non-root),
+    showing each isolation override explicitly and `FORWARDED_ALLOW_IPS` equal to the
+    derived `NGINX_EDGE_IP`, plus the actual container inspection (`docker inspect`/
+    `ps` showing user, read-only rootfs, image target) committed as lane evidence.
+  - >-
+    Criterion 3: the resolved acceptance project name and image tag; the derived
+    `EDGE_SUBNET` / `NGINX_EDGE_IP` with the stack seed they were derived from; the
+    edge-subnet collision preflight result (the existing Docker network subnets it was
+    compared against, and no refusal); the dynamic host port as recorded back from
+    `docker compose port` together with the in-network service-name path the runner
+    used; the development image tag before and after an acceptance build; and a
+    sibling-worktree inventory showing no new or changed resource.
+  - >-
+    Criterion 4: the cleanup transcript after a green run and after an induced
+    failure, with the surviving-resource inventory (none in the acceptance project;
+    dev/sibling/live unaffected).
+  - >-
+    Criterion 5: the measured preflight (declared-limits sum including the runner
+    containers, the live container working set, free host disk, and each external
+    build input — base image, `apt-get`, uv installer, PyPI, npm registry — with its
+    verified result), the record that the `prod` build completed before the stack was
+    started, and, when the base stack cannot fit, the recorded BLOCKED gate naming the
+    host input and its owner, reported to the Tech Lead who updates task 282's
+    blocked_by.
+  - >-
+    Criterion 6: the lane documentation section stating which module shapes it can and
+    cannot carry. (The production-service reach evidence — the request exercised through
+    the real nginx ingress and TLS path — is attached to the completion note, not to
+    this documentation criterion.)
+  - >-
+    Criterion 7: the lane documentation section that states the boundary, plus the
+    recorded absence of any joint-scenario run (no upload below/above rollover,
+    constrained-volume refusal or lifecycle reconciliation execution).
+
+# Required, not an acceptance criterion: the analytical verdict on the 282
+# modules is recorded here so it cannot be used as a second, independent ground for
+# the lane's acceptance. Its evidence is attached.
+completion_note: >-
+  Record the module-by-module verdict on whether the task 282 modules can evidence
+  282, with the in-process or mocked seam each one uses: the residence module patches
+  `get_config` in process and does not travel through nginx/TLS, and
+  `tests/test_staging_capacity.py` replaces `shutil.disk_usage` with a fixed value, so
+  neither proves live production behaviour. The note is authored by this task, carries
+  the production-service reach evidence (the request through the real nginx ingress and
+  TLS path), and is attached to the completion record, not scored as an acceptance
+  criterion.
+
+tests_to_run:
+  # Introduced by this task: the production acceptance entry point. Listed once,
+  # marked as introduced, because it does not exist until this task lands.
+  - ".\\Makefile.ps1 test-acceptance tests/test_container_legacy_upload_residence.py   # introduced by this task"
+  # Proves the existing test command and its scope are preserved.
+  - ".\\Makefile.ps1 test"
+
+out_of_scope:
+  - >-
+    Task 282's joint scenarios — upload below and above the multipart rollover on both
+    the legacy and managed routes, the constrained-volume refusal with no retained
+    partial, and lifecycle reconciliation. They remain task 282's single acceptance;
+    executing one representative module through this lane is lane evidence, not 282's
+    acceptance.
+  - >-
+    The genuinely size-constrained shared staging volume (F8/R4) — its mechanism is
+    the research gate 369 and its procedure is task 370. This lane provides the
+    execution entry point only.
+  - >-
+    Publishing spool slot occupancy (F4/A-OBS-3) — task 368 owns the observable.
+  - >-
+    The documentation and record drifts F5a (the stale "507" comment), F5b (RFC 7807),
+    F2 (`docker/.env.production.example` capacity keys), F6/R7 (unresolvable commit
+    citations) and F7a (task 318's "4 passed" note) — task 371.
+  - >-
+    Any change to production backup/restore semantics, the live `$ProductionCompose`
+    path, OpenCode/Worktrunk responsibilities, or new worktree-management /
+    environment-provisioning infrastructure.
+  - >-
+    Installing pytest or test dependencies into the `prod` image, and reusing the
+    development image tag for an acceptance build.
+
+# 2026-12-11 amendment. The dispatch audit proved two premises of the original text
+# false, so the mechanism below is decided here by the Tech Lead and is not
+# re-opened by the executor. Every replaced clause is quoted before its replacement;
+# nothing was deleted silently.
+amendments:
+  - date: '2026-12-11'
+    attributed: >-
+      Tech Lead decision on 2026-12-11, acting on the read-only dispatch audit
+      `.ai/tmp/audit-batch-367-371.md` findings 2 and 3 — finding 2 (§4.2, HIGH,
+      "extend the existing resource allocation has no allocation to extend") and
+      finding 3 (§4.3, MEDIUM, "TLS has no local generation mechanism"). The clauses
+      touched are the header comment above `depends_on`, `goals[1]`, `files[1].note`,
+      the three `files[1].targets` notes, `changes[1]`, `changes[2]`, `changes[3]`,
+      `changes[4]`, `acceptance_criteria[1]` (criterion 2),
+      `acceptance_criteria[2]` (criterion 3), `acceptance_criteria[4]` (criterion 5),
+      and `acceptance_evidence[1]`, `[2]`, `[4]`. `extra_context` is left verbatim as
+      the maintainer's governing direction: its isolation requirement stands, and only
+      its mechanism clause ("Extend existing resource allocation to cover
+      production-specific nginx host ports, where required, and the dedicated edge
+      network") is superseded by the mechanism recorded here.
+    port_allocation: >-
+      ORIGINAL CLAUSES REPLACED. `changes[3]`: "Extend the existing resource allocation
+      rather than inventing a new one: ... allocate the nginx host ports the base file
+      pins at 80/443 so the acceptance edge never binds a host port the main checkout,
+      a sibling worktree or live production may use." `acceptance_criteria[3]`:
+      "the nginx host ports are allocated rather than pinned at 80/443". `goals[1]`:
+      "Acceptance project identity, image tag, edge subnet/address and nginx host ports
+      are worktree-derived and cannot collide with the main checkout, sibling worktrees
+      or live production". `files[1].note`: "It re-maps the nginx host ports the base
+      file pins at 80/443". THE PREMISE IS FALSE: there is no free slot and no seventh
+      allocation. `Makefile.ps1` allocates one six-wide block per checkout —
+      `$portBase = 20000 + 6 * [int]($seed % 2500)` — whose six entries are App,
+      DevDb, Frontend, TestDb, TestRedis and TestApp, and `Assert-PortAllocation`
+      hard-codes exactly those six entries. `base+6` and above are the next checkout's
+      block, so a seventh or eighth acceptance port would be exactly the collision
+      criterion 3 forbids, and widening the window from six to eight would renumber
+      every isolated worktree, including the live dev checkout and running sibling
+      worktrees. DECIDED MECHANISM: do not allocate a fixed nginx host port and do not
+      touch the six-wide window. Publish the acceptance edge on Docker-assigned dynamic
+      loopback host ports (`127.0.0.1::443` and `127.0.0.1::80` in
+      `docker/docker-compose.acceptance.yml`), read the assigned port back with
+      `docker compose port` and hand it to the acceptance runner. Collision is
+      impossible by construction, sibling worktrees are untouched, and
+      `Assert-PortAllocation`'s six entries do not change. The runner still exercises
+      the real nginx ingress and TLS: reaching the edge in-network by service name is
+      the stated primary path, and the published dynamic port is the operator path.
+      The lane records the actually assigned port rather than assuming a range, because
+      `MKOBI_STACK_PORT_BASE` may move another checkout's block into the host's
+      dynamic port range; the preflight refuses on collision.
+    edge_subnet: >-
+      ORIGINAL CLAUSES REPLACED. `changes[3]`: "allocate a non-conflicting `EDGE_SUBNET`
+      with a matching `NGINX_EDGE_IP` that preserves the forwarded-header trust model".
+      `files[1].note`: "supplies the allocated edge subnet/address through the base
+      file's existing `EDGE_SUBNET`/`NGINX_EDGE_IP` parameterisation". Header comment
+      above `depends_on`: "every seam it reuses already ships ... `EDGE_SUBNET`,
+      `NGINX_EDGE_IP`". `files[1].targets` entry `networks.edge.ipam.config.subnet`
+      (listed with no note, i.e. presented as an allocation). THE PREMISE IS FALSE:
+      `Makefile.ps1` contains zero references to `EDGE_SUBNET`, `NGINX_EDGE_IP` or
+      `subnet` — there is no subnet allocator at all. Those two names ship only as
+      base-compose defaults (`docker/docker-compose.yml`
+      `networks.edge.ipam.config` `${EDGE_SUBNET:-172.30.0.0/24}` and
+      `services.nginx.networks.edge.ipv4_address` `${NGINX_EDGE_IP:-172.30.0.10}`),
+      and the base file derives `FORWARDED_ALLOW_IPS` from the same `NGINX_EDGE_IP`
+      value. DECIDED MECHANISM: derive, do not invent.
+      `EDGE_SUBNET = 172.31.<seed % 250>.0/24` and
+      `NGINX_EDGE_IP = 172.31.<seed % 250>.10`, taken from the existing stack seed
+      (`Get-StackPathSeed -Value $canonical.ToLowerInvariant()`, the same input
+      `Get-StackIdentity` already uses; the identity record does not expose the seed
+      today, so the acceptance derivation recomputes it from the same canonical path or
+      the record gains it). Stable per worktree, distinct across worktrees, and outside
+      the base default `172.30.0.0/24` so an acceptance stack cannot attach to a
+      production-shaped edge. Accept `ACCEPTANCE_EDGE_SUBNET` / `NGINX_EDGE_IP`
+      overrides that win over the derivation, and validate that the address lies inside
+      the subnet. Add a preflight that inspects the existing Docker network subnets and
+      refuses with a clear message on collision instead of letting Docker fail later
+      during `up`. The forwarded-header trust model stays intact: `FORWARDED_ALLOW_IPS`
+      must equal the derived edge address, so the override must not set it to a broader
+      literal.
+    tls_material: >-
+      ORIGINAL CLAUSES REPLACED. `acceptance_criteria[3]`: "credentials and TLS are
+      generated by the existing mechanism". `changes[2]` and `changes[3]`: "generated
+      credentials/TLS". THE PREMISE IS FALSE: there is no local TLS generation
+      mechanism in the repository; the only generator is the hosted CI job
+      (`.github/workflows/ci.yml`, `openssl req -x509 ...` into `RUNNER_TEMP`,
+      consumed through `NGINX_TLS_CERTIFICATE_HOST_PATH`). `openssl` is not on `PATH`
+      on the audited host; OpenSSL 3.5.4 exists only at Git's bundled path
+      (`C:\Program Files\Git\usr\bin\openssl.exe`). DECIDED MECHANISM: generate
+      test-only material for the acceptance run with the Git-bundled OpenSSL invoked by
+      absolute path — never through `PATH` — discovered by resolving Git's exec path
+      (`git --exec-path`, falling back to the directory of `(Get-Command git).Source`)
+      and appending `usr/bin/openssl.exe`, then `mingw64/bin/openssl.exe`, proving the
+      binary with `openssl version` before use; or generate the certificate in-process
+      with .NET `System.Security.Cryptography.X509Certificates.CertificateRequest`,
+      which needs no external binary. The lane uses exactly one of these and records
+      which one, the resolved absolute path (or the in-process choice) and how it was
+      discovered, in the lane documentation and in the completion record. Material is
+      written to acceptance-scoped, git-ignored paths and delivered through
+      `NGINX_TLS_CERTIFICATE_HOST_PATH` / `NGINX_TLS_CERTIFICATE_KEY_HOST_PATH`; it is
+      never a dev or production certificate. TLS is mandatory
+      (`NGINX_TLS_ENABLED: "true"` is unconditional), so if neither generator is
+      available or the material cannot be produced, the preflight refuses with a clear
+      message instead of starting an edge that cannot serve. Neither the code nor the
+      documentation may claim `openssl` is on `PATH`.
+    build_inputs: >-
+      ORIGINAL CLAUSE REPLACED. `acceptance_criteria[4]`: "base-image and toolchain
+      availability (the `prod` build reaches `apt-get` and `astral.sh`)", which asserted
+      reachability the evidence does not support and named only two of the five inputs.
+      THE FACTS: on the audited host only `python:3.12-slim-bookworm@sha256:54c85f3c…`
+      must be pulled; the redis and postgres service images resolve from the local
+      content store by pinned digest, as do node and nginx for the build stages. The
+      complete cold-build network dependency set is five: Docker Hub (the one missing
+      python base), `deb.debian.org` (`apt-get install` in `base`, `prod-base` and
+      `test`), `astral.sh` (the uv installer), PyPI (`uv sync --frozen` / `--no-dev`)
+      and the npm registry (`npm ci` in `frontend-builder`, which `prod` consumes). apt,
+      PyPI and npm reachability is unverified and must not be asserted either way; TCP
+      443 reachability is not a successful index fetch, resolution or install. DECIDED
+      MECHANISM: the preflight checks each of the five, pulls only what the local
+      content store lacks, and refuses with a clear message when a required input is
+      unavailable — it must not hang on an unreachable registry and must not start a
+      build that will fail mid-way. The measured result is recorded as criterion 5
+      evidence. No figure is fixed in the criterion.
+    concurrency: >-
+      ADDED REQUIREMENT (no original clause deleted; criterion 5 previously said only
+      "Before a resource-intensive scenario starts"). The acceptance stack is started
+      in a memory-quiet window and the `prod` build must not run while it is up,
+      because the declared production-profile limits total 3.00 GiB (`db` 1024 + `app`
+      1024 + `redis` 256 + `rq-worker` 512 + `queue-metrics` 128 + `nginx` 128 MiB,
+      plus an unbounded transient `migrate`) against a Docker VM of 3.83 GiB
+      (3916 MiB) on the audited host, and BuildKit plus `apt-get`, `uv sync`, `npm ci`
+      and `vite build` consumes the remaining headroom. Build first, then start, and
+      record that order as evidence. The criterion 5 BLOCKED disposition is unchanged
+      and still applies: no silent pass and no reduced-service subset standing in for
+      the base path.
+    unchanged: >-
+      Criteria 1-4 and 6-7 keep their requirements untouched: no criterion is added,
+      removed or renumbered, and every criterion keeps exactly one evidence entry.
+      Criteria 2 and 3 are reworded only where they named an allocation mechanism (the
+      override list in criterion 2; "allocated rather than pinned at 80/443" in
+      criterion 3) and their isolation and fidelity requirements are identical.
+      Criterion 5 keeps its requirement, its "no figure is fixed" rule and its BLOCKED
+      disposition verbatim, gaining the build-input set and the memory-quiet window.
+      `files` membership is untouched (no path added or removed), `depends_on` is
+      untouched (`[]`), and `status`, `type`, `roadmap_milestone`, `priority`,
+      `validate_gate`, `executor` and `verification_owner` are untouched. `extra_context`
+      is untouched. No roadmap file, plan file or `.ai/roadmap.yaml` entry was touched
+      by this amendment, and `tests_to_run`, `completion_note` and `out_of_scope` are
+      unchanged.

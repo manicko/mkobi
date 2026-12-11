@@ -583,6 +583,45 @@ uv run pytest tests/test_auth_service.py::TestAuthService
 The same selections go inside the container through `.\Makefile.ps1 test-select <args>`,
 which forwards every argument after the target name to `pytest` unchanged.
 
+#### Production acceptance lane
+
+When a module needs production-equivalent runtime conditions rather than the
+hermetic test stack, run it through `.\Makefile.ps1 test-acceptance <args>`. The
+selection contract is the same as `test-select` (module path or pytest node id,
+forwarded verbatim, no new marker), but the services are the base production
+compose under the production profile: PostgreSQL 18, Redis 7.4 with
+authentication, `ENV: production`, read-only root filesystems, non-root `app`
+images built from the `prod` target, and the real nginx edge terminating TLS. The
+runner is still the Dockerfile `test` stage; pytest is never installed into the
+production image.
+
+The lane derives a worktree-specific project, image tag and edge subnet, mints a
+per-run self-signed certificate with the Git-bundled OpenSSL, publishes the edge
+on Docker-assigned loopback ports, preflights the host envelope and the external
+build inputs, and tears the project down after a green or a failed run. See
+[Docker Guide · Production acceptance lane](../11-guides/docker.md#production-acceptance-lane)
+for the composition, the prerequisites and the cleanup behaviour.
+
+What the lane can and cannot carry is a property of the module, not of the lane:
+
+- A module that patches configuration in process is not live-service evidence
+  merely because it ran against production-shaped services.
+  `tests/test_container_legacy_upload_residence.py` replaces
+  `mkobi.config.get_config` with a settings copy whose `upload.temp_dir` points
+  at a per-test directory, and it never travels through nginx or TLS.
+- A module that mocks the probe under test is not live evidence either.
+  `tests/test_staging_capacity.py` replaces `shutil.disk_usage` with a fixed
+  value, so it proves the guard's arithmetic against a constrained filesystem it
+  does not actually have.
+- A module that talks to the running services through their real addresses, and
+  reaches the edge by service name or by the assigned loopback port, is the shape
+  the lane adds. `--scenario edge-tls` is that shape in its smallest form: an
+  HTTPS request through the real ingress and a plain-HTTP redirect check.
+
+Task 282's joint scenarios — upload below and above the multipart rollover on
+both routes, the constrained-volume refusal, and lifecycle reconciliation —
+remain task 282's single acceptance and are not performed by this lane.
+
 The canonical gate is `.\Makefile.ps1 test`, and it runs the suite inside the
 `test-app` container. That service bind-mounts `src/`, `tests/` and `docker/` from
 the working tree — so the gate grades the files you just edited and a test-side change

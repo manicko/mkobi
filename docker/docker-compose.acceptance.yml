@@ -1,0 +1,179 @@
+# =============================================================================
+# Production acceptance lane override (task 367, milestone PA-ING-06)
+#
+# Layered over the authoritative base file by `.\Makefile.ps1 test-acceptance`:
+#
+#   docker compose -p <worktree-derived acceptance project> \
+#     --env-file docker/secrets/acceptance.env \
+#     -f docker/docker-compose.yml \
+#     -f docker/docker-compose.acceptance.yml \
+#     --profile production ...
+#
+# This file carries ONLY the environment-specific overrides that isolation and
+# test execution require. It does not restate the base definition: the
+# production profile, `ENV: production`, `read_only: true`, non-root `USER app`,
+# resource limits, security options, healthchecks, PostgreSQL/Redis versions and
+# the `FORWARDED_ALLOW_IPS` trust model all arrive unchanged from
+# `docker/docker-compose.yml`.
+#
+# What the lane supplies from its generated env file (never from an ambient
+# shell variable it does not set itself):
+#
+#   ACCEPTANCE_IMAGE_TAG                 distinct from the development tag
+#   EDGE_SUBNET / NGINX_EDGE_IP          derived from this checkout's stack seed
+#   NGINX_TLS_CERTIFICATE_HOST_PATH      test-only certificate minted per run
+#   NGINX_TLS_CERTIFICATE_KEY_HOST_PATH  test-only private key minted per run
+#   DATABASE__PASSWORD, MKOBI_APP_PASSWORD, JWT__SECRET_KEY,
+#   ADMIN_USERNAME, ADMIN_PASSWORD       generated acceptance credentials
+#
+# The derived edge network reaches the base file through its own existing
+# parameterisation (`networks.edge.ipam.config.subnet` reads `${EDGE_SUBNET}` and
+# `services.nginx.networks.edge.ipv4_address` reads `${NGINX_EDGE_IP}`), so this
+# override must NOT restate those blocks: a restated `ipam.config` sequence is
+# appended, not replaced, and would ask Docker for two conflicting subnets.
+# `FORWARDED_ALLOW_IPS` likewise reads `${NGINX_EDGE_IP}` in the base file, so it
+# always equals the address nginx actually holds. Never override it here.
+# =============================================================================
+
+services:
+  # ---------------------------------------------------------------------------
+  # Acceptance-tagged application images.
+  #
+  # `IMAGE_TAG` is shared by the development and acceptance builds today
+  # (`local-<dev-project>`), so the tag is remapped here instead of delegating to
+  # it: an acceptance build can then never overwrite a development image. The
+  # same tag is applied to `app`, `migrate`, `rq-worker` and `queue-metrics`
+  # because they are one build artefact consumed under three service names.
+  # ---------------------------------------------------------------------------
+  app:
+    image: mkobi/app:${ACCEPTANCE_IMAGE_TAG:?ACCEPTANCE_IMAGE_TAG is required}
+    build:
+      # Pinned rather than inherited: the base file reads `${DOCKER_TARGET:-prod}`,
+      # so a `DOCKER_TARGET=dev` in the operator's shell would silently build the
+      # acceptance stack from the development image. The acceptance lane always
+      # runs the production target.
+      target: prod
+    volumes:
+      # Acceptance-scoped Redis credential. Same container path as the base
+      # entry, so Compose's by-target volume merge replaces it and the app never
+      # reads the development `docker/secrets/redis_password`.
+      - ./secrets/acceptance_redis_password:/run/secrets/redis_password:ro
+
+  migrate:
+    image: mkobi/migrate:${ACCEPTANCE_IMAGE_TAG:?ACCEPTANCE_IMAGE_TAG is required}
+
+  rq-worker:
+    image: mkobi/rq-worker:${ACCEPTANCE_IMAGE_TAG:?ACCEPTANCE_IMAGE_TAG is required}
+    volumes:
+      - ./secrets/acceptance_redis_password:/run/secrets/redis_password:ro
+
+  queue-metrics:
+    # Reuses the acceptance-tagged app image (the base file reuses `mkobi/app`).
+    image: mkobi/app:${ACCEPTANCE_IMAGE_TAG:?ACCEPTANCE_IMAGE_TAG is required}
+
+  # ---------------------------------------------------------------------------
+  # Acceptance-scoped Redis server material.
+  #
+  # ALL THREE of the base file's Redis bind mounts are remapped, not just the
+  # password: leaving `redis.conf` on the development entry would make the server
+  # read the development `requirepass` while the app and worker read the
+  # acceptance password, and the authenticated healthcheck could not pass.
+  # ---------------------------------------------------------------------------
+  redis:
+    volumes:
+      - ./secrets/acceptance-redis.conf:/usr/local/etc/redis/redis.conf:ro
+      - ./secrets/acceptance_redis_password:/run/secrets/redis_password:ro
+
+  # ---------------------------------------------------------------------------
+  # The production edge with Docker-assigned dynamic loopback host ports.
+  #
+  # The base file pins `80:80` and `443:443`. Those are host-wide names that this
+  # checkout does not own: the Makefile's port allocator is a fully consumed
+  # six-wide block per checkout (`Assert-PortAllocation` hard-codes exactly six
+  # entries) and the next two integers belong to a sibling checkout's block, so
+  # there is no seventh slot to allocate. Publishing on `127.0.0.1::<dynamic>`
+  # removes the fixed allocation entirely: Docker picks two free loopback ports
+  # and `.\Makefile.ps1 test-acceptance` reads them back with `docker compose
+  # port`. Collision is impossible by construction and sibling worktrees are
+  # untouched. In-network consumers still reach the edge as `nginx:443`/`nginx:80`.
+  # ---------------------------------------------------------------------------
+  nginx:
+    image: mkobi/nginx:${ACCEPTANCE_IMAGE_TAG:?ACCEPTANCE_IMAGE_TAG is required}
+    ports: !override
+      - "127.0.0.1::80"
+      - "127.0.0.1::443"
+
+  # ---------------------------------------------------------------------------
+  # The acceptance test runner: the Dockerfile `test` stage, not the prod image.
+  #
+  # The production image carries no pytest and must not: the runner is a separate
+  # one-shot container (`docker compose run --rm --no-deps`) that reaches the
+  # production-shaped db/redis over `default` and the real nginx/TLS ingress over
+  # `edge`. It is `profiles: [acceptance]` so a plain production `up` never starts
+  # it, and it is created only when the lane names it.
+  #
+  # `ENV: test` (not production) is deliberate and does not weaken a base service:
+  # the runner is the harness, not a deployed service. The test tier is what makes
+  # `tests/conftest.py::setup_test_database` allowed to recreate its own
+  # `bidb_test_<token>` database on the acceptance PostgreSQL instance, and it is
+  # the tier every shipped module in this suite is written against. The base
+  # services it talks to are all pinned to `ENV: production` in the base file.
+  # ---------------------------------------------------------------------------
+  acceptance-runner:
+    profiles:
+      - acceptance
+    image: mkobi/acceptance-runner:${ACCEPTANCE_IMAGE_TAG:?ACCEPTANCE_IMAGE_TAG is required}
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
+      target: test
+    environment:
+      ENV: test
+      HOME: /tmp
+      UV_CACHE_DIR: /tmp/.cache/uv
+      # The production-shaped database: PostgreSQL 18 with the app role the
+      # init script creates. The admin connection is the postgres superuser,
+      # which the test harness uses only to create/drop its own per-run database.
+      DATABASE__HOST: db
+      DATABASE__PORT: "5432"
+      DATABASE__USER: mkobi_app
+      DATABASE__PASSWORD: ${MKOBI_APP_PASSWORD:?MKOBI_APP_PASSWORD is required}
+      DATABASE__ADMIN_USER: postgres
+      DATABASE__ADMIN_PASSWORD: ${DATABASE__PASSWORD:?DATABASE__PASSWORD is required}
+      # The production-shaped broker: Redis 7.4 with the acceptance `requirepass`.
+      REDIS__HOST: redis
+      REDIS__PORT: "6379"
+      REDIS__DB: "0"
+      REDIS__PASSWORD_FILE: /run/secrets/redis_password
+      JWT__SECRET_KEY: ${JWT__SECRET_KEY:?JWT__SECRET_KEY is required}
+      JWT__ALGORITHM: HS256
+      ADMIN_USERNAME: ${ADMIN_USERNAME:?ADMIN_USERNAME is required}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:?ADMIN_PASSWORD is required}
+      LOGGING__LEVEL: WARNING
+      RECREATE_TEST_DB: "true"
+    volumes:
+      - ./secrets/acceptance_redis_password:/run/secrets/redis_password:ro
+      # The test-only certificate the edge serves, so the smoke scenario verifies
+      # the TLS handshake against the exact material this run minted (`curl
+      # --cacert`) instead of disabling verification.
+      - ./secrets/acceptance-tls/cert.pem:/run/acceptance/tls/cert.pem:ro
+    # The harness is otherwise read-only; pytest needs a writable cache/tmp area.
+    read_only: true
+    tmpfs:
+      - /tmp:rw,size=512m
+    restart: "no"
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    deploy:
+      resources:
+        limits:
+          memory: 1024M
+        reservations:
+          memory: 512M
+    networks:
+      default:
+      # The edge is reached by service name from this network, which is the
+      # runner's primary ingress path.
+      edge:

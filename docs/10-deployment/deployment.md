@@ -392,6 +392,15 @@ docker/.env.production` instead.
 | `prod` | prod-base | Production only | 1 (no `--workers` fan-out) | Production |
 | `frontend-nginx` | nginx:1.30.8-alpine | The built SPA only | — | Production edge (see [The client bundle ships inside the edge image](#the-client-bundle-ships-inside-the-edge-image)) |
 
+The acceptance lane (`.\Makefile.ps1 test-acceptance`) consumes `prod` (and
+`frontend-nginx`) for the services it starts and `test` for its one-shot runner,
+so a production-equivalent run grades exactly the images the deployment starts.
+The `prod` build is completed before the acceptance stack starts: the build
+(apt-get, `uv sync`, `npm ci`, `vite build`) and a running production profile do
+not fit in the remaining memory of a small Docker VM together. The first run pays
+the one missing base image and a cold `prod` build — a scheduling cost, not a
+defect.
+
 ### The client bundle ships inside the edge image
 
 The production edge serves its client bundle **from the image, not from the
@@ -428,6 +437,25 @@ or not a profile is passed:
 - **rq-worker** — Redis Queue worker for background task processing. Runs `/app/.venv/bin/python -m mkobi.rq_worker_wrapper` — the wrapper module invoked through the virtualenv interpreter directly. The retired `rqworker` console script does **not** exist in the current manifest (`pyproject.toml` declares no such entry point), so any row naming `/app/.venv/bin/rqworker` describes a symbol that is not installed. Shares `app_data` volume with the app service.
 
 See [Docker Guide](../11-guides/docker.md#rq-worker) for its dependencies, environment and mounts.
+
+The **acceptance lane** renders this same profile without touching the deployed
+project: it starts the base file plus `docker/docker-compose.acceptance.yml`
+under a worktree-derived `mkobi-acceptance-<suffix>` project, with the production
+profile, the `prod` and `frontend-nginx` target images, generated credentials and
+test-only TLS. Two production settings are parameterised by the base file and
+supplied by the lane instead of the deployment values, by design:
+
+- `EDGE_SUBNET` / `NGINX_EDGE_IP` become `172.31.<seed % 250>.0/24` and
+  `172.31.<seed % 250>.10`, derived from the checkout path. `FORWARDED_ALLOW_IPS`
+  reads the same `NGINX_EDGE_IP`, so the trusted peer stays exactly nginx's
+  address — never a broader range. A preflight refuses a subnet that overlaps an
+  existing Docker network.
+- The edge's host ports are Docker-assigned (`127.0.0.1::80`, `127.0.0.1::443`)
+  rather than the fixed `80:80` / `443:443` the deployment publishes, so the lane
+  cannot displace the deployed edge or a sibling checkout.
+
+Everything else — `ENV: production`, read-only root filesystems, non-root `app`,
+resource limits, TLS termination, service versions — is inherited unchanged.
 
 ### B07 managed-import profile
 

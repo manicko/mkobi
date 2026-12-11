@@ -173,16 +173,27 @@ function Get-StackIdentity {
         }
     }
 
+    # The production acceptance lane (task 367) uses its own project and its own
+    # image tag so an acceptance run never mixes data with, or retags, the
+    # development or hermetic-test stacks. Both are worktree-derived, never a
+    # task-specific literal. `Seed` is exposed so the lane can derive the edge
+    # subnet from the same input the port block uses instead of recomputing it.
+    $acceptanceProject = if ($isolated) { "mkobi-acceptance-$suffix" } else { 'mkobi-acceptance' }
+    if ($acceptanceProject.Length -gt 63) { $acceptanceProject = $acceptanceProject.Substring(0, 63).TrimEnd('-') }
+
     return [ordered]@{
-        Root           = $canonical
-        Isolated       = $isolated
-        LinkedWorktree = $isLinked
-        NestedCheckout = $isNested
-        Namespace      = $namespace
-        DevProject     = $devProject
-        TestProject    = $testProject
-        ImageTag       = if ($isolated) { "local-$devProject" } else { if ($env:IMAGE_TAG) { $env:IMAGE_TAG } else { 'local' } }
-        Ports          = $ports
+        Root              = $canonical
+        Isolated          = $isolated
+        LinkedWorktree    = $isLinked
+        NestedCheckout    = $isNested
+        Namespace         = $namespace
+        DevProject        = $devProject
+        TestProject       = $testProject
+        AcceptanceProject = $acceptanceProject
+        AcceptanceImageTag = "acceptance-$devProject"
+        ImageTag          = if ($isolated) { "local-$devProject" } else { if ($env:IMAGE_TAG) { $env:IMAGE_TAG } else { 'local' } }
+        Seed              = $seed
+        Ports             = $ports
     }
 }
 
@@ -222,6 +233,61 @@ foreach ($composeFile in $DevComposeFiles) { $DevCompose += @('-f', $composeFile
 $TestCompose = @('-p', $TestProject)
 foreach ($composeFile in $TestComposeFiles) { $TestCompose += @('-f', $composeFile) }
 $DevCleanupCompose = $DevCompose.Clone()
+
+# Production acceptance lane (task 367). The acceptance stack is the
+# authoritative base production file plus ONE isolation override, run under this
+# checkout's own derived project name, image tag, edge subnet and generated
+# credentials. The development override is deliberately absent: an acceptance
+# run must never layer development settings onto the production model.
+$AcceptanceProject  = $Stack.AcceptanceProject
+$AcceptanceTag      = $Stack.AcceptanceImageTag
+$AcceptanceEnvFile  = Join-Path $CheckoutRoot 'docker/secrets/acceptance.env'
+$AcceptanceTlsDir   = Join-Path $CheckoutRoot 'docker/secrets/acceptance-tls'
+$AcceptanceComposeFiles = @(
+    (Join-Path $CheckoutRoot 'docker/docker-compose.yml'),
+    (Join-Path $CheckoutRoot 'docker/docker-compose.acceptance.yml')
+)
+$AcceptanceCompose = @('-p', $AcceptanceProject, '--env-file', $AcceptanceEnvFile)
+foreach ($composeFile in $AcceptanceComposeFiles) { $AcceptanceCompose += @('-f', $composeFile) }
+$AcceptanceCompose += @('--profile', 'production')
+# The acceptance stack has a longer readiness budget than the development stack:
+# a cold build precedes it and `migrate` plus the `app` start period are part of
+# the first start.
+$AcceptanceUpTimeout = 300
+# Declared limits and reservations of the base production profile (MiB), read
+# from docker/docker-compose.yml at its documented defaults. They are recorded by
+# the preflight so the memory gate compares the measured host envelope with the
+# published model instead of a remembered figure.
+$AcceptanceDeclaredLimits = [ordered]@{
+    'db'            = 1024
+    'app'           = 1024
+    'redis'         = 256
+    'rq-worker'     = 512
+    'queue-metrics' = 128
+    'nginx'         = 128
+}
+$AcceptanceReservations = [ordered]@{
+    'db'            = 512
+    'app'           = 512
+    'redis'         = 128
+    'rq-worker'     = 256
+    'queue-metrics' = 64
+    'nginx'         = 64
+}
+# The acceptance runner is not part of the base model; its own bounds are the
+# test-compose held shape (1 GiB limit, 512 MiB reservation).
+$AcceptanceRunnerLimitMiB       = 1024
+$AcceptanceRunnerReservationMiB = 512
+# The one base image the local content store does not carry by pinned digest.
+$PythonBaseImage = 'python:3.12-slim-bookworm@sha256:54c85f3c47607a77f32adec749d3c81d1348bf25833671f512b26a9b6d778cb3'
+# The five external build inputs of a cold `prod` build. Reachability of each is
+# a preflight obligation: an unavailable input must refuse, never hang.
+$AcceptanceBuildInputs = @(
+    [ordered]@{ Name = 'Debian package archive (apt-get)'; Url = 'http://deb.debian.org/debian/dists/bookworm/Release' }
+    [ordered]@{ Name = 'uv installer (astral.sh)';          Url = 'https://astral.sh/uv/0.11.16/install.sh' }
+    [ordered]@{ Name = 'PyPI (uv sync)';                    Url = 'https://pypi.org/simple/uv/' }
+    [ordered]@{ Name = 'npm registry (npm ci)';             Url = 'https://registry.npmjs.org/-/ping' }
+)
 $BackupDir   = Join-Path $CheckoutRoot 'backups'
 $UpTimeout   = 180
 $TestDbName  = 'bidb_test'
@@ -367,14 +433,21 @@ function New-StackSecret {
 }
 
 function Initialize-RedisSecrets {
-    param([Parameter(Mandatory)] [ValidateSet('dev', 'test')] [string] $Target)
+    # `acceptance` writes acceptance-scoped files only: the production acceptance
+    # stack must never mount a development-scoped secret, and a concurrent `up`
+    # in this checkout must never be able to mutate a secret an acceptance run
+    # depends on. The set is `dev`, `test` and `acceptance`.
+    param([Parameter(Mandatory)] [ValidateSet('dev', 'test', 'acceptance')] [string] $Target)
 
     $secretsDir = Join-Path $CheckoutRoot 'docker/secrets'
     if (-not (Test-Path -LiteralPath $secretsDir)) {
         New-Item -ItemType Directory -Path $secretsDir | Out-Null
     }
-    $prefix = if ($Target -eq 'test') { 'test_' } else { '' }
-    $configLeaf = if ($Target -eq 'test') { 'test-redis.conf' } else { 'redis.conf' }
+    switch ($Target) {
+        'test'       { $prefix = 'test_';       $configLeaf = 'test-redis.conf' }
+        'acceptance' { $prefix = 'acceptance_'; $configLeaf = 'acceptance-redis.conf' }
+        default      { $prefix = '';            $configLeaf = 'redis.conf' }
+    }
     $passwordPath = Join-Path $secretsDir "${prefix}redis_password"
     $configPath = Join-Path $secretsDir $configLeaf
 
@@ -481,6 +554,12 @@ function Show-Help {
     Write-Host "                 commit, or whose tree is dirty, refuses with exit 3 and runs"
     Write-Host "                 nothing. The complete gate stays 'test'/'test-all'."
     Write-Host "  test-shell     Interactive bash inside the test image"
+    Write-Host "  test-acceptance <pytest args|--scenario edge-tls>  Run a selected module or"
+    Write-Host "                 the named edge/TLS scenario through the test stage against the"
+    Write-Host "                 base production stack (production profile, prod images, its own"
+    Write-Host "                 worktree-derived project, tag, edge subnet, credentials and TLS)"
+    Write-Host "                 --no-build  reuse images built by a previous acceptance run"
+    Write-Host "                 Task 282's joint scenarios are out of scope for this lane."
     Write-Host ""
     Write-Host "Quality gates:" -ForegroundColor Yellow
     Write-Host "  lint           Ruff check backend + tests, then verify formatting"
@@ -1144,6 +1223,12 @@ function Invoke-StackInfo {
         dev_project    = $DevProject
         test_project   = $TestProject
         image_tag      = $Stack.ImageTag
+        acceptance_project   = $AcceptanceProject
+        acceptance_image_tag = $AcceptanceTag
+        acceptance_edge      = [ordered]@{
+            subnet      = "172.31.$([int]($Stack.Seed % 250)).0/24"
+            nginx_address = "172.31.$([int]($Stack.Seed % 250)).10"
+        }
         ports          = [ordered]@{
             app        = [int]$ports['App']
             dev_db     = [int]$ports['DevDb']
@@ -1168,6 +1253,7 @@ function Invoke-StackInfo {
         Write-Host "Branch/HEAD: $(if ($record.branch) { $record.branch } else { '?' }) / $(if ($record.head) { $record.head } else { '?' })"
         Write-Host "Projects:    $($record.dev_project) / $($record.test_project)"
         Write-Host "Image tag:   $($record.image_tag)"
+        Write-Host "Acceptance:  $($record.acceptance_project) / $($record.acceptance_image_tag) / edge $($record.acceptance_edge.subnet) nginx $($record.acceptance_edge.nginx_address)"
         Write-Host "Ports:       app $($record.ports.app), db $($record.ports.dev_db), frontend $($record.ports.frontend), test-db $($record.ports.test_db), test-redis $($record.ports.test_redis), test-app $($record.ports.test_app)"
         Write-Host "Env:         $(if ($record.env.exists) { $record.env.path } else { 'missing: ' + $record.env.path })"
         Write-Host "Env ready:   $($record.env.ready)"
@@ -3781,6 +3867,8 @@ function Invoke-Clean {
     Invoke-Down
     if ($LASTEXITCODE -ne 0) { return }
     docker compose @TestCompose down --remove-orphans
+    if ($LASTEXITCODE -ne 0) { return }
+    docker compose @AcceptanceCompose down --remove-orphans
 }
 
 # ---------------------------------------------------------------------------
@@ -3950,7 +4038,7 @@ function Invoke-FullClean {
         $global:LASTEXITCODE = 0
         return
     }
-    Write-Host "This removes containers, networks and volumes for the '$DevProject' and '$TestProject' projects only." -ForegroundColor Yellow
+    Write-Host "This removes containers, networks and volumes for the '$DevProject', '$TestProject' and '$AcceptanceProject' projects only." -ForegroundColor Yellow
     if (-not $assumeYes) {
         $answer = Read-Host "Type 'yes' to continue"
         if ($answer -ne 'yes') {
@@ -3962,7 +4050,9 @@ function Invoke-FullClean {
     if ($LASTEXITCODE -ne 0) { return }
     docker compose @TestCompose down -v --remove-orphans
     if ($LASTEXITCODE -ne 0) { return }
-    Write-Host "Containers, networks and volumes for '$DevProject' and '$TestProject' removed." -ForegroundColor Green
+    docker compose @AcceptanceCompose down -v --remove-orphans
+    if ($LASTEXITCODE -ne 0) { return }
+    Write-Host "Containers, networks and volumes for '$DevProject', '$TestProject' and '$AcceptanceProject' removed." -ForegroundColor Green
 }
 
 function Invoke-WorktreeFinish {
@@ -4122,6 +4212,685 @@ function Invoke-WorktreePurge {
 }
 
 # ---------------------------------------------------------------------------
+# Production acceptance lane (task 367)
+# ---------------------------------------------------------------------------
+#
+# `test-acceptance` is the reusable production-equivalent lane. It starts the
+# authoritative base compose file (`docker/docker-compose.yml`, production
+# profile) under this checkout's own acceptance project, with its own image tag,
+# credentials, TLS material and derived edge network, then runs a selected test
+# module (or the named `edge-tls` scenario) through the Dockerfile `test` stage
+# against those services.
+#
+# Boundaries this section keeps:
+#   - the base compose file and the Dockerfile are read-only inputs;
+#   - only `docker/docker-compose.acceptance.yml` carries isolation overrides;
+#   - no fixed host port is allocated: the edge publishes dynamic loopback ports
+#     and the lane reads the assigned port back with `docker compose port`;
+#   - the edge subnet is DERIVED from the existing stack seed, never invented;
+#   - TLS material is minted test-only by the Git-bundled OpenSSL, invoked by
+#     absolute path (`openssl` is not on PATH on Windows hosts);
+#   - task 282's joint scenarios are out of scope and are not run here.
+
+$SupportedAcceptanceScenarios = @('edge-tls')
+
+function ConvertTo-MiB {
+    # Parse the `docker stats` memory column ("190.3MiB", "1.2GiB") into MiB.
+    param([string] $Text)
+    if (-not $Text) { return 0 }
+    if ($Text.Trim() -notmatch '^([0-9.]+)\s*([KMGT]i?B|B)$') { return 0 }
+    $number = [double]$Matches[1]
+    $unit = $Matches[2].ToUpperInvariant()
+    switch -Regex ($unit) {
+        '^B$'      { return [int]($number / 1MB) }
+        '^KI?B$'   { return [int]($number / 1024) }
+        '^MI?B$'   { return [int]$number }
+        '^GI?B$'   { return [int]($number * 1024) }
+        '^TI?B$'   { return [int]($number * 1024 * 1024) }
+    }
+    return 0
+}
+
+function Get-Ipv4Bytes {
+    param([string] $Address)
+    if (-not $Address) { return $null }
+    $parts = $Address.Trim().Split('.')
+    if ($parts.Count -ne 4) { return $null }
+    $bytes = New-Object 'int[]' 4
+    for ($i = 0; $i -lt 4; $i++) {
+        $octet = 0
+        if (-not [int]::TryParse($parts[$i], [ref]$octet) -or $octet -lt 0 -or $octet -gt 255) { return $null }
+        $bytes[$i] = $octet
+    }
+    return , $bytes
+}
+
+function Get-CidrRecord {
+    param([string] $Cidr)
+    if (-not $Cidr) { return $null }
+    $parts = $Cidr.Trim().Split('/')
+    if ($parts.Count -ne 2) { return $null }
+    $bytes = Get-Ipv4Bytes -Address $parts[0]
+    if ($null -eq $bytes) { return $null }
+    $prefix = 0
+    if (-not [int]::TryParse($parts[1], [ref]$prefix)) { return $null }
+    if ($prefix -lt 0 -or $prefix -gt 32) { return $null }
+    return [ordered]@{ Bytes = $bytes; Prefix = $prefix }
+}
+
+function Get-MaskedIpv4Bytes {
+    param([array] $Bytes, [int] $Prefix)
+    $masked = New-Object 'int[]' 4
+    for ($i = 0; $i -lt 4; $i++) {
+        $bits = [Math]::Min(8, [Math]::Max(0, $Prefix - 8 * $i))
+        $mask = 256 - [int][Math]::Pow(2, 8 - $bits)
+        $masked[$i] = [int]$Bytes[$i] -band $mask
+    }
+    return , $masked
+}
+
+function Test-CidrOverlap {
+    # True when two IPv4 blocks share at least one address.
+    param([string] $Left, [string] $Right)
+    $leftRecord = Get-CidrRecord -Cidr $Left
+    $rightRecord = Get-CidrRecord -Cidr $Right
+    if (-not $leftRecord -or -not $rightRecord) { return $false }
+    $prefix = [Math]::Min($leftRecord.Prefix, $rightRecord.Prefix)
+    $leftMasked = (Get-MaskedIpv4Bytes -Bytes $leftRecord.Bytes -Prefix $prefix) -join '.'
+    $rightMasked = (Get-MaskedIpv4Bytes -Bytes $rightRecord.Bytes -Prefix $prefix) -join '.'
+    return ($leftMasked -eq $rightMasked)
+}
+
+function Test-Ipv4AddressInCidr {
+    param([string] $Address, [string] $Cidr)
+    $record = Get-CidrRecord -Cidr $Cidr
+    $bytes = Get-Ipv4Bytes -Address $Address
+    if (-not $record -or -not $bytes) { return $false }
+    $maskedAddress = (Get-MaskedIpv4Bytes -Bytes $bytes -Prefix $record.Prefix) -join '.'
+    $maskedNetwork = (Get-MaskedIpv4Bytes -Bytes $record.Bytes -Prefix $record.Prefix) -join '.'
+    return ($maskedAddress -eq $maskedNetwork)
+}
+
+function Get-AcceptanceIdentity {
+    # Resolve the acceptance identity. The project and tag come from the checkout
+    # identity; the edge network is DERIVED from the same path seed the port block
+    # uses, so it is stable per worktree and distinct across worktrees:
+    #   EDGE_SUBNET   = 172.31.<seed % 250>.0/24
+    #   NGINX_EDGE_IP = 172.31.<seed % 250>.10
+    # It is never 172.30.0.0/24, the base file's production default, so an
+    # acceptance edge cannot attach to a production-shaped edge.
+    $subnetOverride = $env:ACCEPTANCE_EDGE_SUBNET
+    $addressOverride = $env:NGINX_EDGE_IP
+    $hasSubnetOverride = -not [string]::IsNullOrWhiteSpace($subnetOverride)
+    $hasAddressOverride = -not [string]::IsNullOrWhiteSpace($addressOverride)
+    $octet = [int]($Stack.Seed % 250)
+    $subnet = "172.31.$octet.0/24"
+    $address = "172.31.$octet.10"
+    if ($hasSubnetOverride) {
+        $subnet = $subnetOverride.Trim()
+        if (-not $hasAddressOverride) {
+            # An overridden subnet carries its own address even without a second
+            # override, so the two values cannot be provided inconsistently.
+            $record = Get-CidrRecord -Cidr $subnet
+            if ($record) { $address = (($record.Bytes[0..2]) -join '.') + '.10' }
+        }
+    }
+    if ($hasAddressOverride) { $address = $addressOverride.Trim() }
+
+    $record = Get-CidrRecord -Cidr $subnet
+    if (-not $record) {
+        Write-Host "Refusing the acceptance lane: EDGE_SUBNET '$subnet' is not an IPv4 CIDR block." -ForegroundColor Red
+        return $null
+    }
+    if ($record.Prefix -lt 16) {
+        Write-Host "Refusing the acceptance lane: EDGE_SUBNET '$subnet' is broader than /16; the edge is a single app-to-edge bridge, not a routable network." -ForegroundColor Red
+        return $null
+    }
+    if (-not (Test-Ipv4AddressInCidr -Address $address -Cidr $subnet)) {
+        Write-Host "Refusing the acceptance lane: NGINX_EDGE_IP '$address' is outside EDGE_SUBNET '$subnet'." -ForegroundColor Red
+        return $null
+    }
+    if (Test-CidrOverlap -Left $subnet -Right '172.30.0.0/24') {
+        Write-Host "Refusing the acceptance lane: derived edge subnet '$subnet' overlaps the base production default 172.30.0.0/24; an acceptance edge must not attach to a production-shaped edge." -ForegroundColor Red
+        return $null
+    }
+    return [ordered]@{
+        Project        = $AcceptanceProject
+        ImageTag       = $AcceptanceTag
+        Seed           = $Stack.Seed
+        Octet          = $octet
+        Subnet         = $subnet
+        Address        = $address
+        Derived        = (-not $hasSubnetOverride -and -not $hasAddressOverride)
+    }
+}
+
+function Get-GitOpenSslPath {
+    # Resolve the OpenSSL binary shipped with Git by absolute path. `openssl` is
+    # NOT on PATH on this host; the binary exists only under Git's installation.
+    # `git --exec-path` is the sanctioned way to find it, with the directory of
+    # the `git` executable as a fallback for installations that answer neither.
+    $candidates = @()
+    $git = Get-Command git -ErrorAction SilentlyContinue
+    if ($git) {
+        $execPath = $null
+        try { $execPath = (& git --exec-path 2>$null | Select-Object -First 1) } catch { $execPath = $null }
+        if ($execPath) {
+            $directory = ([string]$execPath).Trim()
+            for ($depth = 0; $depth -lt 5; $depth++) {
+                if (-not $directory) { break }
+                $candidates += (Join-Path $directory 'usr/bin/openssl.exe')
+                $candidates += (Join-Path $directory 'mingw64/bin/openssl.exe')
+                $directory = Split-Path -Parent $directory
+            }
+        }
+        if ($git.Source) {
+            $gitDirectory = Split-Path -Parent $git.Source
+            $candidates += (Join-Path $gitDirectory 'usr/bin/openssl.exe')
+            $candidates += (Join-Path (Split-Path -Parent $gitDirectory) 'usr/bin/openssl.exe')
+            $candidates += (Join-Path $gitDirectory 'mingw64/bin/openssl.exe')
+            $candidates += (Join-Path (Split-Path -Parent $gitDirectory) 'mingw64/bin/openssl.exe')
+        }
+    }
+    $seen = @{}
+    foreach ($candidate in $candidates) {
+        if (-not $candidate) { continue }
+        try { $full = [System.IO.Path]::GetFullPath($candidate) } catch { continue }
+        if ($seen.ContainsKey($full)) { continue }
+        $seen[$full] = $true
+        if (-not (Test-Path -LiteralPath $full -PathType Leaf)) { continue }
+        $version = $null
+        try { $version = (& $full version 2>$null | Select-Object -First 1) } catch { $version = $null }
+        if ($LASTEXITCODE -ne 0 -or -not $version) { continue }
+        return [ordered]@{ Path = $full; Version = [string]$version }
+    }
+    return $null
+}
+
+function New-AcceptanceTlsMaterial {
+    # Mint test-only TLS material for ONE acceptance run under the git-ignored
+    # docker/secrets/ tree. Regenerated every run so a stale certificate is never
+    # served; never a development or production certificate.
+    $openssl = Get-GitOpenSslPath
+    if (-not $openssl) {
+        Write-Host "Refusing the acceptance lane: no OpenSSL binary could be resolved from the Git installation, and the production edge refuses to serve without TLS." -ForegroundColor Red
+        return $null
+    }
+    $certificate = Join-Path $AcceptanceTlsDir 'cert.pem'
+    $keyPath = Join-Path $AcceptanceTlsDir 'key.pem'
+    foreach ($path in @($certificate, $keyPath)) {
+        if (Test-Path -LiteralPath $path -PathType Container) {
+            Write-Host "Acceptance TLS path '$path' is a directory; remove it and re-run." -ForegroundColor Red
+            return $null
+        }
+    }
+    $null = [System.IO.Directory]::CreateDirectory($AcceptanceTlsDir)
+    $arguments = @(
+        'req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '2',
+        '-keyout', ($keyPath -replace '\\', '/'),
+        '-out', ($certificate -replace '\\', '/'),
+        '-subj', '/CN=acceptance-edge',
+        '-addext', 'subjectAltName=DNS:nginx,DNS:localhost,IP:127.0.0.1'
+    )
+    & $openssl.Path @arguments 2>&1 | ForEach-Object { Write-Host $_ }
+    if ($LASTEXITCODE -ne 0 -or
+        -not (Test-Path -LiteralPath $certificate -PathType Leaf) -or
+        -not (Test-Path -LiteralPath $keyPath -PathType Leaf)) {
+        Write-Host "The acceptance TLS generator '$($openssl.Path)' failed (exit $LASTEXITCODE); the edge was not started." -ForegroundColor Red
+        return $null
+    }
+    return [ordered]@{
+        Certificate = $certificate
+        Key         = $keyPath
+        Generator   = $openssl.Path
+        Version     = $openssl.Version
+    }
+}
+
+function Get-AcceptanceCredentials {
+    # The five names the production base file requires. Generated once per
+    # checkout and reused, exactly like the development and test stacks: a
+    # restart (or `down -v`) must never rotate a credential a mounted consumer
+    # started with. ADMIN_USERNAME is a fixed, valid, non-placeholder identity.
+    $existing = Read-EnvPairs -Path $AcceptanceEnvFile
+    $credentials = [ordered]@{}
+    foreach ($name in $RequiredProductionEnv) {
+        if ($name -eq 'ADMIN_USERNAME') { continue }
+        $value = ''
+        if ($existing.Contains($name)) { $value = [string]$existing[$name] }
+        if ([string]::IsNullOrWhiteSpace($value)) { $value = New-StackSecret }
+        $credentials[$name] = $value
+    }
+    $credentials['ADMIN_USERNAME'] = 'acceptance-operator@example.org'
+    return $credentials
+}
+
+function Write-AcceptanceEnvFile {
+    # One generated, git-ignored env file. Compose reads it with `--env-file`;
+    # every value is explicit so an inherited development variable cannot supply
+    # or weaken an acceptance setting.
+    param([hashtable] $Credentials, [hashtable] $Identity, [hashtable] $Tls)
+    $lines = @(
+        '# Generated by Makefile.ps1 for the production acceptance lane (task 367).'
+        '# Do not commit. Regenerated on every run; credentials are reused so a'
+        '# restart never rotates a mounted secret.'
+        "DATABASE__PASSWORD=$($Credentials['DATABASE__PASSWORD'])"
+        "MKOBI_APP_PASSWORD=$($Credentials['MKOBI_APP_PASSWORD'])"
+        "JWT__SECRET_KEY=$($Credentials['JWT__SECRET_KEY'])"
+        "ADMIN_USERNAME=$($Credentials['ADMIN_USERNAME'])"
+        "ADMIN_PASSWORD=$($Credentials['ADMIN_PASSWORD'])"
+        'CORS_ORIGINS=["https://acceptance.mkobi.example"]'
+        'NGINX_PUBLIC_HOST=localhost'
+        "EDGE_SUBNET=$($Identity.Subnet)"
+        "NGINX_EDGE_IP=$($Identity.Address)"
+        "ACCEPTANCE_IMAGE_TAG=$($Identity.ImageTag)"
+        "NGINX_TLS_CERTIFICATE_HOST_PATH=$($Tls.Certificate)"
+        "NGINX_TLS_CERTIFICATE_KEY_HOST_PATH=$($Tls.Key)"
+    )
+    Write-EnvText -Path $AcceptanceEnvFile -Text (($lines -join "`n") + "`n")
+}
+
+function Get-AcceptanceEdgeConflicts {
+    # Compare the derived edge subnet with every Docker network on the host,
+    # ignoring this lane's own project (a leftover from a crashed run is
+    # reused by the next `up` rather than reported as a collision). Returns
+    # $null when Docker cannot be inspected: a preflight must not guess.
+    param([string] $Subnet, [string] $Project)
+    $names = @(& docker network ls --format '{{.Name}}' 2>$null)
+    if ($LASTEXITCODE -ne 0) { return $null }
+    $conflicts = @()
+    $inspected = 0
+    foreach ($name in $names) {
+        if (-not $name) { continue }
+        $labels = @(& docker network inspect $name --format '{{index .Labels "com.docker.compose.project"}}' 2>$null)
+        $owner = ''
+        if ($labels.Count -gt 0) { $owner = [string]$labels[0] }
+        if ($owner -eq $Project) { continue }
+        $raw = (& docker network inspect $name --format '{{range .IPAM.Config}}{{.Subnet}} {{end}}' 2>$null | Out-String).Trim()
+        if ($raw) { $inspected++ }
+        foreach ($existing in ($raw -split '\s+' | Where-Object { $_ })) {
+            if (Test-CidrOverlap -Left $Subnet -Right $existing) {
+                $conflicts += "$name ($existing)"
+            }
+        }
+    }
+    return [ordered]@{ Conflicts = $conflicts; Inspected = $inspected; Networks = $names.Count }
+}
+
+function Invoke-AcceptancePreflight {
+    # Measured host envelope, build-input reachability and the edge-subnet
+    # collision check. Any unavailable input refuses BEFORE the build starts and
+    # before a container is created, so the lane never hangs on an unreachable
+    # registry nor fails half-way through a build.
+    param([hashtable] $Identity)
+    $ok = $true
+    Write-Host ""
+    Write-Host "Acceptance preflight (task 367)" -ForegroundColor Cyan
+    Write-Host "  project:       $($Identity.Project)"
+    Write-Host "  image tag:     $($Identity.ImageTag)   (development tag: $($Stack.ImageTag))"
+
+    $memTotalRaw = (& docker info --format '{{.MemTotal}}' 2>$null | Select-Object -First 1)
+    if ($LASTEXITCODE -ne 0 -or -not $memTotalRaw) {
+        Write-Host "  BLOCKED: the Docker engine is unreachable; the acceptance stack cannot be measured or started." -ForegroundColor Red
+        return $false
+    }
+    $memTotalMiB = [int]([int64]$memTotalRaw / 1MB)
+
+    $workingSetMiB = 0
+    $liveNames = @(& docker stats --no-stream --format '{{.Name}}|{{.MemUsage}}' 2>$null)
+    foreach ($row in $liveNames) {
+        $parts = [string]$row -split '\|', 2
+        if ($parts.Count -lt 2) { continue }
+        $workingSetMiB += (ConvertTo-MiB -Text (($parts[1] -split '/')[0]))
+    }
+
+    $declaredMiB = 0
+    $declaredParts = @()
+    foreach ($entry in $AcceptanceDeclaredLimits.GetEnumerator()) {
+        $declaredMiB += [int]$entry.Value
+        $declaredParts += "$($entry.Key) $($entry.Value)"
+    }
+    $reservationMiB = 0
+    foreach ($value in $AcceptanceReservations.Values) { $reservationMiB += [int]$value }
+    $declaredWithRunnerMiB = $declaredMiB + $AcceptanceRunnerLimitMiB
+    $floorMiB = $reservationMiB + $AcceptanceRunnerReservationMiB
+    $availableMiB = $memTotalMiB - $workingSetMiB
+
+    Write-Host "  Docker VM memory:        $memTotalMiB MiB"
+    Write-Host "  Declared limits:         $(($declaredParts -join ', ')) + migrate (unbounded, transient) + runner $AcceptanceRunnerLimitMiB = $declaredWithRunnerMiB MiB"
+    Write-Host "  Declared reservations:   $reservationMiB MiB + runner $AcceptanceRunnerReservationMiB = $floorMiB MiB (the lane's memory floor)"
+    Write-Host "  Live container working set: $workingSetMiB MiB over $($liveNames.Count) containers (other checkouts are never stopped)"
+    Write-Host "  Available for this stack:   $availableMiB MiB"
+    Write-Host "  Measured edge subnet:    $($Identity.Subnet) (seed $($Identity.Seed), octet $($Identity.Octet))"
+    Write-Host "  Measured edge address:   $($Identity.Address)  -> FORWARDED_ALLOW_IPS"
+
+    if ($availableMiB -lt $floorMiB) {
+        Write-Host "  BLOCKED: the base production stack cannot fit the measured envelope." -ForegroundColor Red
+        Write-Host "    measured envelope: VM ${memTotalMiB} MiB, live working set ${workingSetMiB} MiB, available ${availableMiB} MiB, floor ${floorMiB} MiB (declared reservations + runner reservation)" -ForegroundColor Red
+        Write-Host "    owner: the maintainer (Docker VM memory)" -ForegroundColor Red
+        Write-Host "    missing input: ${floorMiB} MiB of Docker VM memory free while the other checkouts are resident" -ForegroundColor Red
+        return $false
+    }
+
+    $driveRoot = [System.IO.Path]::GetPathRoot($CheckoutRoot)
+    $freeGiB = 0.0
+    try {
+        $drive = [System.IO.DriveInfo]::new($driveRoot)
+        $freeGiB = [Math]::Round($drive.AvailableFreeSpace / 1GB, 2)
+    }
+    catch {
+        Write-Host "  BLOCKED: free disk on '$driveRoot' could not be measured." -ForegroundColor Red
+        return $false
+    }
+    Write-Host "  Free host disk ($driveRoot): $freeGiB GiB"
+    if ($freeGiB -lt 8) {
+        Write-Host "  BLOCKED: free host disk ${freeGiB} GiB is below the 8 GiB floor a cold prod build needs." -ForegroundColor Red
+        Write-Host "    owner: the maintainer (host disk); missing input: 8 GiB free on $driveRoot" -ForegroundColor Red
+        return $false
+    }
+
+    $basePresent = (& docker image inspect $PythonBaseImage --format '{{.Id}}' 2>$null | Select-Object -First 1)
+    if ($LASTEXITCODE -ne 0 -or -not $basePresent) {
+        Write-Host "  Docker Hub ($PythonBaseImage): absent locally; pulling ..."
+        & docker pull $PythonBaseImage 2>&1 | ForEach-Object { Write-Host "    $_" }
+        if ($LASTEXITCODE -ne 0) {
+            Write-Host "  BLOCKED: Docker Hub did not deliver the one missing base image ($PythonBaseImage)." -ForegroundColor Red
+            return $false
+        }
+        Write-Host "  Docker Hub ($PythonBaseImage): pulled" -ForegroundColor Green
+    }
+    else {
+        Write-Host "  Docker Hub ($PythonBaseImage): present in the local content store" -ForegroundColor Green
+    }
+
+    foreach ($input in $AcceptanceBuildInputs) {
+        try {
+            $response = Invoke-WebRequest -Uri $input.Url -TimeoutSec 20 -MaximumRedirection 5
+            Write-Host "  $($input.Name): HTTP $($response.StatusCode)" -ForegroundColor Green
+        }
+        catch {
+            $ok = $false
+            Write-Host "  $($input.Name): UNREACHABLE ($($_.Exception.Message))" -ForegroundColor Red
+        }
+    }
+    if (-not $ok) {
+        Write-Host "  BLOCKED: an external build input is unavailable; refusing rather than starting a build that fails mid-way." -ForegroundColor Red
+        Write-Host "    owner: the build environment; missing input: the unreachable registry named above" -ForegroundColor Red
+        return $false
+    }
+
+    $openssl = Get-GitOpenSslPath
+    if (-not $openssl) {
+        Write-Host "  BLOCKED: no TLS generator (Git-bundled OpenSSL) and the edge always terminates TLS." -ForegroundColor Red
+        Write-Host "    owner: the maintainer (host toolchain); missing input: openssl.exe under the Git installation" -ForegroundColor Red
+        return $false
+    }
+    Write-Host "  TLS generator:  $($openssl.Path) ($($openssl.Version))" -ForegroundColor Green
+
+    $edge = Get-AcceptanceEdgeConflicts -Subnet $Identity.Subnet -Project $Identity.Project
+    if ($null -eq $edge) {
+        Write-Host "  BLOCKED: existing Docker network subnets could not be inspected." -ForegroundColor Red
+        return $false
+    }
+    if ($edge.Conflicts.Count -gt 0) {
+        Write-Host "  BLOCKED: the derived edge subnet $($Identity.Subnet) overlaps an existing Docker network:" -ForegroundColor Red
+        foreach ($conflict in $edge.Conflicts) { Write-Host "    $conflict" -ForegroundColor Red }
+        Write-Host "    Set ACCEPTANCE_EDGE_SUBNET / NGINX_EDGE_IP to a free block, or remove the conflicting network." -ForegroundColor Red
+        return $false
+    }
+    Write-Host "  Edge subnet collision check: no overlap across $($edge.Networks) Docker networks ($($edge.Inspected) with a subnet)" -ForegroundColor Green
+    return $true
+}
+
+function Invoke-AcceptanceBuild {
+    # Build BEFORE the stack starts: the prod build (apt-get, uv sync, npm ci,
+    # vite build) and the running stack cannot share the remaining headroom of a
+    # small Docker VM.
+    Write-Host ""
+    Write-Host "Building the acceptance images from the production Dockerfile targets ..." -ForegroundColor Cyan
+    docker compose @AcceptanceCompose --profile acceptance build app migrate rq-worker nginx acceptance-runner 2>&1 |
+        ForEach-Object { Write-Host $_ }
+    if ($LASTEXITCODE -ne 0) {
+        Write-Host "The acceptance build failed (exit $LASTEXITCODE); the stack was not started." -ForegroundColor Red
+        return $false
+    }
+    Write-Host "Acceptance build completed at $(Get-Date -Format o); the stack has not been started yet." -ForegroundColor Green
+    return $true
+}
+
+function Invoke-AcceptanceUp {
+    # Start the base production stack under the acceptance project. The edge's
+    # host ports are Docker-assigned; nothing here allocates a fixed port.
+    Write-Host ""
+    Write-Host "Starting the base production stack as project '$AcceptanceProject' ..." -ForegroundColor Cyan
+    docker compose @AcceptanceCompose up -d --wait --wait-timeout $AcceptanceUpTimeout db redis migrate app nginx queue-metrics 2>&1 |
+        ForEach-Object { Write-Host $_ }
+    if ($LASTEXITCODE -ne 0) {
+        docker compose @AcceptanceCompose ps -a 2>&1 | ForEach-Object { Write-Host $_ }
+        Write-Host "The production-shaped services did not become ready (exit $LASTEXITCODE)." -ForegroundColor Red
+        return $false
+    }
+    # rq-worker is started but not gated: its registry probe can lag the other
+    # readiness signals, so its recorded state is reported rather than used to
+    # abort a lane whose evidence is the production ingress and the test module.
+    docker compose @AcceptanceCompose up -d rq-worker 2>&1 | ForEach-Object { Write-Host $_ }
+    if ($LASTEXITCODE -ne 0) {
+        Write-Host "The rq-worker service did not start (exit $LASTEXITCODE)." -ForegroundColor Red
+        return $false
+    }
+    docker compose @AcceptanceCompose ps 2>&1 | ForEach-Object { Write-Host $_ }
+    return $true
+}
+
+function Get-AcceptancePublishedPort {
+    # Read back the host port Docker actually assigned to a published edge port.
+    param([Parameter(Mandatory)] [int] $ContainerPort)
+    $bindings = @(& docker compose @AcceptanceCompose port nginx $ContainerPort 2>$null | Where-Object { $_ })
+    if ($LASTEXITCODE -ne 0 -or $bindings.Count -eq 0) { return 0 }
+    $parts = ([string]$bindings[0]).Split(':')
+    $port = 0
+    if (-not [int]::TryParse($parts[$parts.Count - 1].Trim(), [ref]$port)) { return 0 }
+    return $port
+}
+
+function Write-AcceptanceRuntimeEvidence {
+    # Record the ACTUAL running settings for the services the acceptance criteria
+    # name: the image reference, the user, the read-only root filesystem and the
+    # forwarded-header trust value. No secret is read or printed.
+    param([int] $HttpsPort, [int] $HttpPort)
+    Write-Host ""
+    Write-Host "Runtime evidence (actual container settings, not the render):" -ForegroundColor Cyan
+    $format = '{{.Name}} image=' + '{{.Config.Image}}' +
+        ' image_id=' + '{{.Image}}' +
+        ' user=' + '{{if .Config.User}}{{.Config.User}}{{else}}(image default){{end}}' +
+        ' read_only_rootfs=' + '{{.HostConfig.ReadonlyRootfs}}'
+    foreach ($service in @('db', 'redis', 'migrate', 'app', 'rq-worker', 'queue-metrics', 'nginx')) {
+        $ids = @(& docker compose @AcceptanceCompose ps -q $service 2>$null | Where-Object { $_ })
+        if ($ids.Count -eq 0) {
+            Write-Host "  $service`: no container"
+            continue
+        }
+        docker inspect --format $format @ids 2>&1 | ForEach-Object { Write-Host "  $_" }
+    }
+    $appIds = @(& docker compose @AcceptanceCompose ps -q app 2>$null | Where-Object { $_ })
+    if ($appIds.Count -gt 0) {
+        $forwarded = @(& docker inspect --format '{{range .Config.Env}}{{println .}}{{end}}' @appIds 2>$null |
+            Where-Object { $_ -like 'FORWARDED_ALLOW_IPS=*' } | Select-Object -First 1)
+        if ($forwarded.Count -gt 0) { Write-Host "  app environment: $($forwarded[0])" }
+    }
+    Write-Host "  edge published: https=127.0.0.1:$HttpsPort (container 443) http=127.0.0.1:$HttpPort (container 80)"
+}
+
+function Invoke-AcceptanceRun {
+    # The Dockerfile `test` stage is the runner: the prod image carries no pytest
+    # and must not. Selection is forwarded to pytest verbatim (module path or
+    # node id); no marker is introduced.
+    param([string[]] $PytestArgs)
+    Write-Host ""
+    Write-Host "Running through the test stage: pytest $($PytestArgs -join ' ')" -ForegroundColor Cyan
+    docker compose @AcceptanceCompose --profile acceptance run --rm --no-deps -e 'COVERAGE_FILE=/tmp/.coverage' acceptance-runner pytest @PytestCacheArgs @PytestArgs 2>&1 |
+        ForEach-Object { Write-Host $_ }
+    return $LASTEXITCODE
+}
+
+function Invoke-AcceptanceScenario {
+    # The reusable scenario: one request through the real nginx ingress and TLS
+    # path. The in-network service name is the primary path; the Docker-assigned
+    # loopback port is the operator path. The in-network probe verifies the run's
+    # own certificate with --cacert, so the handshake is graded, not bypassed.
+    param([string] $Name, [int] $HttpsPort, [int] $HttpPort)
+    if ($Name -ne 'edge-tls') {
+        Write-Host "Unknown acceptance scenario '$Name'. Supported: $($SupportedAcceptanceScenarios -join ', ')." -ForegroundColor Red
+        return 2
+    }
+    $script = (@(
+        'set -eu',
+        "https=`$(curl -sS --cacert /run/acceptance/tls/cert.pem -o /tmp/health.body -w '%{http_code}' https://nginx/health)",
+        "plain=`$(curl -sS -o /dev/null -w '%{http_code}' http://nginx/health)",
+        "redirect=`$(curl -sS -o /dev/null -w '%{http_code}' http://nginx/)",
+        "printf 'in-network https://nginx/health -> %s\n' `"`$https`"",
+        "printf 'in-network http://nginx/health  -> %s\n' `"`$plain`"",
+        "printf 'in-network http://nginx/        -> %s (expected 308)\n' `"`$redirect`"",
+        "grep -q healthy /tmp/health.body",
+        '[ "$https" = "200" ]',
+        '[ "$plain" = "200" ]',
+        '[ "$redirect" = "308" ]'
+    ) -join "`n")
+    Write-Host ""
+    Write-Host "Acceptance scenario '$Name': in-network edge/TLS path (service name 'nginx')" -ForegroundColor Cyan
+    docker compose @AcceptanceCompose --profile acceptance run --rm --no-deps acceptance-runner sh -c $script 2>&1 |
+        ForEach-Object { Write-Host $_ }
+    if ($LASTEXITCODE -ne 0) { return $LASTEXITCODE }
+
+    if ($HttpsPort -le 0 -or $HttpPort -le 0) {
+        Write-Host "The edge published no dynamic host port; the operator path cannot be exercised." -ForegroundColor Red
+        return 1
+    }
+    Write-Host "Acceptance scenario '$Name': operator path on the Docker-assigned loopback port" -ForegroundColor Cyan
+    $httpsCode = (& curl.exe -sS -k -o NUL -w '%{http_code}' "https://127.0.0.1:$HttpsPort/health")
+    $httpsExit = $LASTEXITCODE
+    Write-Host "  https://127.0.0.1:$HttpsPort/health -> $httpsCode"
+    if ($httpsExit -ne 0 -or $httpsCode -ne '200') { return 1 }
+    $httpCode = (& curl.exe -sS -o NUL -w '%{http_code}' "http://127.0.0.1:$HttpPort/")
+    $httpExit = $LASTEXITCODE
+    Write-Host "  http://127.0.0.1:$HttpPort/ -> $httpCode (expected 308)"
+    if ($httpExit -ne 0 -or $httpCode -ne '308') { return 1 }
+    return 0
+}
+
+function Invoke-AcceptanceDown {
+    # Remove only this acceptance project's containers, networks and volumes.
+    Write-Host ""
+    Write-Host "Tearing down project '$AcceptanceProject' (its containers, networks and volumes only) ..." -ForegroundColor Cyan
+    docker compose @AcceptanceCompose down -v --remove-orphans 2>&1 | ForEach-Object { Write-Host $_ }
+    return $LASTEXITCODE
+}
+
+function Show-AcceptanceHelp {
+    Write-Host "Production acceptance lane (task 367)"
+    Write-Host ""
+    Write-Host 'Usage: .\Makefile.ps1 test-acceptance <pytest args...>'
+    Write-Host '       .\Makefile.ps1 test-acceptance --scenario edge-tls'
+    Write-Host '       .\Makefile.ps1 test-acceptance [--no-build] <pytest args...>'
+    Write-Host ""
+    Write-Host 'Selection is forwarded to pytest verbatim: a module path or a pytest node id,'
+    Write-Host 'e.g. tests/test_container_legacy_upload_residence.py or'
+    Write-Host 'tests/test_auth_service.py::TestAuthService::test_case.'
+    Write-Host ""
+    Write-Host 'The stack is the base docker/docker-compose.yml under the production profile,'
+    Write-Host 'with docker/docker-compose.acceptance.yml layered over it. It is started under'
+    Write-Host 'this checkout''s own acceptance project, built from the prod target and torn'
+    Write-Host 'down (containers, networks, volumes) after the run, success or failure.'
+    Write-Host 'Task 282''s joint scenarios are out of scope for this lane.'
+}
+
+function Invoke-TestAcceptance {
+    param([string[]] $Argv)
+    $scenario = $null
+    $pytestArgs = @()
+    $skipBuild = $false
+    for ($index = 0; $index -lt $Argv.Count; $index++) {
+        $argument = [string]$Argv[$index]
+        if ($argument -eq '--scenario') {
+            if ($index + 1 -ge $Argv.Count) {
+                Write-Host 'Usage: .\Makefile.ps1 test-acceptance --scenario <name>' -ForegroundColor Red
+                $global:LASTEXITCODE = 2
+                return
+            }
+            $index++
+            $scenario = [string]$Argv[$index]
+            continue
+        }
+        if ($argument -eq '--no-build') { $skipBuild = $true; continue }
+        if ($argument -eq '--help' -or $argument -eq '-h') { Show-AcceptanceHelp; $global:LASTEXITCODE = 0; return }
+        $pytestArgs += $argument
+    }
+    if ($scenario -and $pytestArgs.Count -gt 0) {
+        Write-Host 'Usage: select either a named scenario or pytest arguments, not both.' -ForegroundColor Red
+        $global:LASTEXITCODE = 2
+        return
+    }
+    if (-not $scenario -and $pytestArgs.Count -eq 0) {
+        Show-AcceptanceHelp
+        $global:LASTEXITCODE = 2
+        return
+    }
+    if ($scenario -and ($SupportedAcceptanceScenarios -notcontains $scenario)) {
+        Write-Host "Unknown acceptance scenario '$scenario'. Supported: $($SupportedAcceptanceScenarios -join ', ')." -ForegroundColor Red
+        $global:LASTEXITCODE = 2
+        return
+    }
+
+    $identity = Get-AcceptanceIdentity
+    if (-not $identity) { $global:LASTEXITCODE = 1; return }
+
+    if (-not (Invoke-AcceptancePreflight -Identity $identity)) {
+        Write-Host ""
+        Write-Host "BLOCKED: the acceptance lane refused to start. Nothing was built, started or removed." -ForegroundColor Red
+        $global:LASTEXITCODE = 1
+        return
+    }
+
+    $credentials = Get-AcceptanceCredentials
+    Initialize-RedisSecrets -Target 'acceptance'
+    $tls = New-AcceptanceTlsMaterial
+    if (-not $tls) {
+        Write-Host "BLOCKED: the acceptance stack cannot serve the mandatory TLS path. Nothing was built or started." -ForegroundColor Red
+        $global:LASTEXITCODE = 1
+        return
+    }
+    Write-AcceptanceEnvFile -Credentials $credentials -Identity $identity -Tls $tls    Write-Host "  TLS material:   $($tls.Certificate) (generated by $($tls.Generator))"
+    Write-Host "  Env file:       $AcceptanceEnvFile"
+
+    $runExit = 1
+    $started = $false
+    try {
+        if (-not $skipBuild) {
+            if (-not (Invoke-AcceptanceBuild)) { return }
+        }
+        $started = $true
+        if (-not (Invoke-AcceptanceUp)) { return }
+        $httpsPort = Get-AcceptancePublishedPort -ContainerPort 443
+        $httpPort = Get-AcceptancePublishedPort -ContainerPort 80
+        Write-Host "Edge published loopback ports: https=127.0.0.1:$httpsPort http=127.0.0.1:$httpPort"
+        Write-AcceptanceRuntimeEvidence -HttpsPort $httpsPort -HttpPort $httpPort
+        if ($scenario) {
+            $runExit = Invoke-AcceptanceScenario -Name $scenario -HttpsPort $httpsPort -HttpPort $httpPort
+        }
+        else {
+            $runExit = Invoke-AcceptanceRun -PytestArgs $pytestArgs
+        }
+    }
+    finally {
+        if ($started) {
+            $downExit = Invoke-AcceptanceDown
+            if ($downExit -ne 0 -and $runExit -eq 0) { $runExit = $downExit }
+        }
+        $global:LASTEXITCODE = $runExit
+    }
+}
+
+# ---------------------------------------------------------------------------
 # Dispatch
 # ---------------------------------------------------------------------------
 
@@ -4211,6 +4980,12 @@ $TestOwnershipTargets = @(
     'test-select', 'test-shell', 'test-logs', 'test-ps', 'migration-check',
     'api-inventory', 'clean', 'fullclean', 'check'
 )
+# The acceptance project is this checkout's own derived identity, so it belongs
+# in the same ownership guard as the development and test projects: a project
+# created from another checkout's directory is refused before Compose touches it.
+$AcceptanceOwnershipTargets = @(
+    'test-acceptance'
+)
 $OwnedProjects = @()
 if ($DevOwnershipTargets -contains $TargetKey) {
     # A production-targeted backup belongs to the production project, not to
@@ -4223,6 +4998,7 @@ if ($DevOwnershipTargets -contains $TargetKey) {
     $OwnedProjects += $ownedDevProject
 }
 if ($TestOwnershipTargets -contains $TargetKey) { $OwnedProjects += $TestProject }
+if ($AcceptanceOwnershipTargets -contains $TargetKey) { $OwnedProjects += $AcceptanceProject }
 if ($TargetKey -eq 'rehearse-restore') { $OwnedProjects += @($DevProject, $TestProject) }
 if ($OwnedProjects.Count -gt 0) {
     if (-not (Assert-StackOwnership -Projects $OwnedProjects)) {
@@ -4269,6 +5045,7 @@ switch ($TargetKey) {
     'test-all'         { Invoke-TestAll }
     'test-fresh'       { Invoke-TestFresh }
     'test-select'      { Invoke-TestSelect }
+    'test-acceptance'  { Invoke-TestAcceptance -Argv $Rest }
     'test-shadow'      { Invoke-TestShadow }
     'test-shell'       { Invoke-TestShell }
     'api-inventory'    { Invoke-ApiInventory -Argv $Rest }
