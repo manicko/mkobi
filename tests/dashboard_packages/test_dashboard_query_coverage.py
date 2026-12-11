@@ -1320,21 +1320,22 @@ async def test_legacy_scatter_sums_every_fact_in_one_week_and_group(
     assert coverage.ratio_observed_weeks == 1
 
 
-# --- The refusal payload, and where coverage may ride on it -------------------
+# --- The refusal payload, and where coverage rides on it ---------------------
 #
-# A refused chart states the limit that refused it and serves no payload. Coverage
-# is attached only by the families whose census already ran *before* the limit
-# check (comparable YTD and the entity scatter); every other family attaches it on
-# the success path only, so a refusal never costs an extra scan and cannot turn a
-# truthful refusal into a 503. The absence of the object on those branches is part
-# of the contract, not a loss: the label is silent, so nothing can co-render.
+# A refused chart states the limit that refused it and serves no payload. Every
+# reachable family now attaches `metric_coverage` on a refusal by running its
+# census *on the refusal path only* (task 365 B5): the capacity changes made that
+# census cheap enough to fit `managed_query_timeout_seconds`, so a truthful
+# `output_limit` still carries the population and observation counters. The
+# success path is unchanged — the census still runs once, after the bounded fetch.
 
 #: Every chart family the packaged resource reaches that has a refusal branch.
 _REFUSAL_FAMILIES = ("G01", "G02", "G03", "G04", "G07", "G11")
 
-#: Families that attach coverage on the refusal path because their census runs
-#: before the count check: comparable YTD (G03) and the entity scatter (G11).
-_PRE_COUNT_CENSUS_FAMILIES = frozenset({"G03", "G11"})
+#: Families whose refused row count is drawn from the entity scatter, which emits
+#: no point and therefore states `measured_facts == 0` on refusal. Every other
+#: family states the census population it could not render.
+_ZERO_MEASURED_ON_REFUSAL = frozenset({"G11"})
 
 
 async def _one_chart(env: _Covered, code: str, *, budget: int) -> Any:
@@ -1350,17 +1351,17 @@ async def _one_chart(env: _Covered, code: str, *, budget: int) -> Any:
     return _chart(response, env, code)
 
 
-async def test_refusal_states_the_limit_and_coverage_follows_the_pre_count_census(
+async def test_refusal_states_the_limit_and_coverage_follows_the_census(
     covered_env: _Covered,
 ):
-    """Every refusal is exact about the limit; only pre-count censuses attach.
+    """Every refusal is exact about the limit and states its census coverage.
 
     One covered scenario, one budget of one row: each of the six reachable
     families (annual totals, annual shares, comparable YTD, weekly, profile and
     the entity scatter) is refused with its exact grouped-row count and the
-    applied limit. G03 and G11 already ran their census to count, so their
-    refusal states it; the other four carry no coverage object at all, which is
-    what keeps refusal latency where it was.
+    applied limit. Every refusal now carries the census it ran on the refusal
+    path; only the entity scatter, which emits no point, states zero measured
+    facts.
     """
     await fx.seed_observed(
         covered_env.maker,
@@ -1376,23 +1377,17 @@ async def test_refusal_states_the_limit_and_coverage_follows_the_pre_count_censu
         # to decide the refusal, so the payload states that same value.
         assert chart.output_limit == 1, code
         coverage = chart.metric_coverage
-        if code not in _PRE_COUNT_CENSUS_FAMILIES:
-            # The refusal path ran no census, so it states no coverage. This is
-            # the documented contract, not a dropped diagnostic.
-            assert coverage is None, code
-            continue
         assert coverage is not None, code
         assert coverage.measures["RtgPerSum"].observed > 0, code
         assert coverage.applicable_facts + coverage.missing_dimension_facts == (
             coverage.observed_facts
         ), code
-        if code == "G03":
-            # The comparable-YTD census measured the whole window before the
-            # count check, so the refusal states those facts, not a fixed zero.
-            assert coverage.measured_facts == coverage.applicable_facts, code
-        else:
+        if code in _ZERO_MEASURED_ON_REFUSAL:
             # The entity scatter emits no point when it refuses.
             assert coverage.measured_facts == 0, code
+        else:
+            # A bucket family states the census population it could not render.
+            assert coverage.measured_facts == coverage.applicable_facts, code
 
 
 async def test_refusal_states_the_same_coverage_as_the_complete_chart(

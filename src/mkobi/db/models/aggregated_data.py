@@ -75,6 +75,19 @@ class AggregatedData(Base):
             "graph_id",
             text("(dims ->> 'date'::text)"),
         ),
+        # Managed audience-and-period access path (task 365, revision
+        # ``000000000013``): the audience equality and the ISO-text period range
+        # become one index condition, so the channel graph's 10x scope (313,760
+        # rows of a 6.77 M-row table) is read by index instead of the whole-table
+        # sequential scan the two single-predicate indexes each priced above a
+        # sequential scan. Diagnosis: ``.ai/tmp/365/changes/D0-diagnosis.md``.
+        Index(
+            "idx_aggregated_data_dashboard_graph_audience_date",
+            "dashboard_id",
+            "graph_id",
+            text("(dims ->> 'audience'::text)"),
+            text("(dims ->> 'date'::text)"),
+        ),
         # Unique index for UPSERT support (JSONB requires cast to text for uniqueness)
         Index(
             "uq_aggregated_data_dashboard_graph_dims",

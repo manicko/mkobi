@@ -1253,10 +1253,11 @@ class DashboardQueryRepository:
         *,
         date_start: date | None = None,
         date_end: date | None = None,
-    ) -> tuple[int, int, bool]:
+    ) -> tuple[int, int, bool, int | None]:
         """The chart scope's source-fact population and its coverage state.
 
-        Returns ``(facts, covered_facts, store_covered)`` where ``facts`` is the
+        Returns ``(facts, covered_facts, store_covered, observed_facts)`` where
+        ``facts`` is the
         source-fact population of the rows the chart scopes (the stored
         ``eligible_facts``, the same unit as every chart count and as the
         measure's own ``observed`` count), ``covered_facts`` the part of it
@@ -1297,23 +1298,105 @@ class DashboardQueryRepository:
                 )
                 conditions.append(typed_day <= end)
         covered = Model.metrics[COVERAGE_KEY].is_not(None)
-        row = (
-            await db.execute(
-                select(
-                    func.sum(self._row_fact_count()).label("facts"),
-                    func.sum(
-                        case((covered, self._row_fact_count()), else_=literal(0)),
-                    ).label("covered_facts"),
-                    func.count().label("rows"),
-                ).where(*conditions)
-            )
-        ).one()
+        columns: list[Any] = [
+            func.sum(self._row_fact_count()).label("facts"),
+            func.sum(
+                case((covered, self._row_fact_count()), else_=literal(0)),
+            ).label("covered_facts"),
+            func.count().label("rows"),
+        ]
+        if scope is not None:
+            _value, observed_expr = self._measure_observation(scope.measure)
+            columns.append(func.sum(observed_expr).label("observed"))
+        row = (await db.execute(select(*columns).where(*conditions))).one()
         covered_rows = (
             int(row.covered_facts or 0) > 0
             if int(row.rows or 0) > 0
             else await self._graph_is_covered(dashboard_id, graph_id, db)
         )
-        return (int(row.facts or 0), int(row.covered_facts or 0), covered_rows)
+        observed = int(row.observed or 0) if scope is not None else None
+        return (
+            int(row.facts or 0),
+            int(row.covered_facts or 0),
+            covered_rows,
+            observed,
+        )
+
+    async def scope_census_with_missing(
+        self,
+        graph_id: UUID,
+        dashboard_id: UUID,
+        scope: RowScope,
+        segment_key: str,
+        db: AsyncSession,
+    ) -> tuple[int, int, bool, int, int]:
+        """One grouped pass for a profile chart's census and missing-dimension facts.
+
+        Returns ``(facts, covered_facts, store_covered, missing_dimension_facts,
+        observed_facts)``. It reads the chart's filtered relation exactly once and
+        derives, per display group, the source-fact population, its covered part,
+        the facts the group's segment dimension cannot place, and the selected
+        measure's observation count. The census values are exactly what
+        ``scope_census`` and ``group_missing_dimension_facts`` compute in two
+        separate scans: ``facts``/``covered_facts``/``observed_facts`` are summed
+        over every group, and ``missing_dimension_facts`` keeps only a group that
+        has a missing segment and no rendered segment at all — the same rule
+        ``group_missing_dimension_facts`` applies before the service sums it.
+        """
+        if segment_key not in _PROFILE_SEGMENT_KEYS:
+            raise ValueError(f"Unsupported segment key: {segment_key}")
+        _value, observed_expr = self._measure_observation(scope.measure)
+        typed = self._filtered_relation(
+            graph_id,
+            dashboard_id,
+            scope,
+            extra_columns={
+                "segment": self._segment_value(segment_key),
+                "fact_count": self._row_fact_count(),
+                "measure_observed": observed_expr,
+            },
+        )
+        rows = (
+            await db.execute(
+                select(
+                    typed.c.group_kind.label("group_kind"),
+                    typed.c.group_value.label("group_value"),
+                    func.sum(typed.c.fact_count).label("facts"),
+                    func.sum(
+                        case(
+                            (typed.c.row_covered, typed.c.fact_count), else_=literal(0)
+                        ),
+                    ).label("covered_facts"),
+                    func.sum(
+                        case(
+                            (typed.c.segment.is_(None), typed.c.fact_count),
+                            else_=literal(0),
+                        ),
+                    ).label("missing_facts"),
+                    func.sum(typed.c.measure_observed).label("observed_facts"),
+                    func
+                    .count()
+                    .filter(typed.c.segment.is_not(None))
+                    .label("rendered_segments"),
+                    func.count().label("rows"),
+                ).group_by(typed.c.group_kind, typed.c.group_value)
+            )
+        ).all()
+        facts = sum(int(r.facts or 0) for r in rows)
+        covered_facts = sum(int(r.covered_facts or 0) for r in rows)
+        observed_facts = sum(int(r.observed_facts or 0) for r in rows)
+        total_rows = sum(int(r.rows or 0) for r in rows)
+        missing = sum(
+            int(r.missing_facts or 0)
+            for r in rows
+            if int(r.missing_facts or 0) > 0 and int(r.rendered_segments or 0) == 0
+        )
+        store_covered = (
+            covered_facts > 0
+            if total_rows > 0
+            else await self._graph_is_covered(dashboard_id, graph_id, db)
+        )
+        return facts, covered_facts, store_covered, missing, observed_facts
 
     async def _graph_is_covered(
         self,

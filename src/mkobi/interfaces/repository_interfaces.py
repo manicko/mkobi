@@ -1022,7 +1022,16 @@ class IDashboardQueryRepository(Protocol):
         *,
         date_start: date | None = None,
         date_end: date | None = None,
-    ) -> tuple[int, int, bool]: ...
+    ) -> tuple[int, int, bool, int | None]: ...
+
+    async def scope_census_with_missing(
+        self,
+        graph_id: UUID,
+        dashboard_id: UUID,
+        scope: "RowScope",
+        segment_key: str,
+        db: AsyncSession,
+    ) -> tuple[int, int, bool, int, int]: ...
 
     async def profile_scatter(
         self,

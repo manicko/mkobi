@@ -187,14 +187,7 @@ class _ScopeCensus:
     facts: int
     covered_facts: int
     store_covered: bool
-
-    @classmethod
-    def read(cls, census: tuple[int, int, bool]) -> _ScopeCensus:
-        """Wrap the repository's ``(facts, covered_facts, store_covered)``."""
-        facts, covered_facts, store_covered = census
-        return cls(
-            facts=facts, covered_facts=covered_facts, store_covered=store_covered
-        )
+    observed: int | None = None
 
     @property
     def store_is_legacy(self) -> bool:
@@ -216,13 +209,17 @@ async def _census(
     same population the chart's buckets are drawn from and the denominator of
     "N of M facts observed" always describes the chart the user is looking at.
     """
-    return _ScopeCensus.read(
-        await repository.scope_census(
-            graph_id,
-            dashboard_id,
-            scope,
-            db,
-        )
+    facts, covered_facts, store_covered, observed = await repository.scope_census(
+        graph_id,
+        dashboard_id,
+        scope,
+        db,
+    )
+    return _ScopeCensus(
+        facts=facts,
+        covered_facts=covered_facts,
+        store_covered=store_covered,
+        observed=observed,
     )
 
 
@@ -317,6 +314,28 @@ def _measure_coverage(
         ratio_observed_weeks=ratio_observed_weeks,
         measures={measure: MeasureCoverageValue(observed=count, available=count > 0)},
         unavailable_reason=(None if count > 0 else DashboardQueryValueReason.NO_DATA),
+    )
+
+
+def _census_coverage(
+    measure: str,
+    census: _ScopeCensus,
+    *,
+    missing_dimension_facts: int = 0,
+) -> MeasureCoverage | None:
+    """Coverage a refused chart states from its census alone.
+
+    The chart was refused before its bounded fetch, so it states the census
+    population and the facts its segment dimension could place, and no bucket.
+    The status guard keeps a refusal from ever being read as a completion.
+    """
+    applicable = max(census.facts - missing_dimension_facts, 0)
+    return _measure_coverage(
+        measure,
+        _ChartFacts((), census, observed_total=census.observed),
+        relevant_facts=applicable,
+        missing_dimension_facts=missing_dimension_facts,
+        measured_facts=applicable,
     )
 
 
@@ -1474,6 +1493,10 @@ class DashboardQueryService:
                     scope,
                     remaining_budget,
                     count_override=count,
+                    metric_coverage=_census_coverage(
+                        selected_measure,
+                        await _census(self.repo, graph_id, dashboard_id, scope, db),
+                    ),
                 )
             for index, share in enumerate(shares):
                 await _assembly_checkpoint(index)
@@ -1518,6 +1541,10 @@ class DashboardQueryService:
                     scope,
                     remaining_budget,
                     count_override=count,
+                    metric_coverage=_census_coverage(
+                        selected_measure,
+                        await _census(self.repo, graph_id, dashboard_id, scope, db),
+                    ),
                 )
             for index, annual in enumerate(totals):
                 await _assembly_checkpoint(index)
@@ -1580,7 +1607,19 @@ class DashboardQueryService:
         )
         if count > budget:
             return self._finalize(
-                chart, [], [], [], [], [], scope, remaining_budget, count_override=count
+                chart,
+                [],
+                [],
+                [],
+                [],
+                [],
+                scope,
+                remaining_budget,
+                count_override=count,
+                metric_coverage=_census_coverage(
+                    selected_measure,
+                    await _census(self.repo, graph_id, dashboard_id, scope, db),
+                ),
             )
         # The baseline matches each displayed current week against the SAME week
         # in the prior ISO year, so the pairs requested are (year - 1, week). The
@@ -1743,8 +1782,35 @@ class DashboardQueryService:
             rank_segments=rank_segments,
         )
         if count > budget:
+            (
+                refusal_facts,
+                refusal_covered,
+                refusal_store_covered,
+                refusal_missing,
+                refusal_observed,
+            ) = await self.repo.scope_census_with_missing(
+                graph_id, dashboard_id, scope, chart.segment_field, db
+            )
             return self._finalize(
-                chart, [], [], [], [], [], scope, remaining_budget, count_override=count
+                chart,
+                [],
+                [],
+                [],
+                [],
+                [],
+                scope,
+                remaining_budget,
+                count_override=count,
+                metric_coverage=_census_coverage(
+                    selected_measure,
+                    _ScopeCensus(
+                        facts=refusal_facts,
+                        covered_facts=refusal_covered,
+                        store_covered=refusal_store_covered,
+                        observed=refusal_observed,
+                    ),
+                    missing_dimension_facts=refusal_missing,
+                ),
             )
         segment_order = (
             list(dict.fromkeys(item.row[2] for item in segments))
@@ -1806,16 +1872,23 @@ class DashboardQueryService:
                         value=_family_average(ratio, scale),
                     )
                 )
-        census = await _census(self.repo, graph_id, dashboard_id, scope, db)
-        buckets, missing_dimension_facts, relevant_facts = await self._profile_coverage(
-            graph_id,
-            dashboard_id,
-            scope,
-            chart,
-            segments,
-            families,
-            census,
-            db,
+        (
+            facts,
+            covered_facts,
+            store_covered,
+            missing_dimension_facts,
+            observed_facts,
+        ) = await self.repo.scope_census_with_missing(
+            graph_id, dashboard_id, scope, chart.segment_field, db
+        )
+        census = _ScopeCensus(
+            facts=facts,
+            covered_facts=covered_facts,
+            store_covered=store_covered,
+            observed=observed_facts,
+        )
+        buckets, relevant_facts = self._profile_buckets(
+            chart, segments, families, census, missing_dimension_facts
         )
         return self._finalize(
             chart,
@@ -1836,93 +1909,40 @@ class DashboardQueryService:
             ),
         )
 
-    async def _missing_segment_facts(
+    def _profile_buckets(
         self,
-        graph_id: UUID,
-        dashboard_id: UUID,
-        scope: RowScope,
-        chart: PackageChartDefinition,
-        db: AsyncSession,
-    ) -> int:
-        """Eligible facts this chart's segment dimension cannot place in a row.
-
-        A chart that groups by a dimension the retained base may not carry (a
-        blank numeric source cell becomes a missing duration) cannot render that
-        fact as a segment. The fact stays eligible for every other chart, so the
-        count is reported beside a reduced coverage instead of a zero segment.
-        """
-        if chart.segment_field is None:
-            return 0
-        missing_by_group = await self.repo.group_missing_dimension_facts(
-            graph_id,
-            dashboard_id,
-            scope,
-            chart.segment_field,
-            db,
-        )
-        return sum(missing_by_group.values())
-
-    async def _profile_coverage(
-        self,
-        graph_id: UUID,
-        dashboard_id: UUID,
-        scope: RowScope,
         chart: PackageChartDefinition,
         segments: Sequence[SegmentShare],
         families: dict[tuple[str, str | None], FamilyRatio],
         census: _ScopeCensus,
-        db: AsyncSession,
-    ) -> tuple[tuple[ObservedBucket, ...], int, int]:
-        """One profile chart's buckets, its excluded facts and its applicable facts.
+        missing_dimension_facts: int,
+    ) -> tuple[tuple[ObservedBucket, ...], int]:
+        """One profile chart's buckets and its applicable-fact population.
 
-        A chart that groups by a dimension renders one row per segment (or one
-        row per group), so a fact belongs to it only when that dimension can place
-        it: a fact whose numeric dimension is missing (a blank duration) is
-        outside the chart's population and is reported in
-        ``missing_dimension_facts`` instead of becoming a zero segment. A chart
-        that groups by nothing renders its rows per year/group and every fact in
-        its scope applies.
+        A fact the chart's segment dimension cannot place (a blank duration) is
+        outside the chart's applicable population and is already reported in
+        ``missing_dimension_facts``; a chart that groups by nothing keeps every
+        census fact. A duration chart reports the family pair's joint observation
+        per group, every other segment chart reports its own row's bucket.
 
         All counts are **source facts**: the grouped case is the source facts
         whose segment was retained, the ungrouped case the scope census.
         """
-        if chart.segment_field is None:
+        applicable = max(census.facts - missing_dimension_facts, 0)
+        if chart.show_duration_average:
             return (
-                tuple(
-                    ObservedBucket(
-                        facts=census.facts,
-                        available=True,
-                        measure=item.coverage.measure,
-                    )
-                    for item in segments
-                ),
-                0,
-                census.facts,
-            )
-        missing = await self._missing_segment_facts(
-            graph_id,
-            dashboard_id,
-            scope,
-            chart,
-            db,
-        )
-        applicable = max(census.facts - missing, 0)
-        if not chart.show_duration_average:
-            return (
-                tuple(
-                    ObservedBucket(
-                        facts=item.coverage.facts,
-                        available=item.coverage.available,
-                        measure=item.coverage.measure,
-                    )
-                    for item in segments
-                ),
-                missing,
+                tuple(_family_bucket(ratio) for ratio in families.values()),
                 applicable,
             )
         return (
-            tuple(_family_bucket(ratio) for ratio in families.values()),
-            missing,
+            tuple(
+                ObservedBucket(
+                    facts=item.coverage.facts,
+                    available=item.coverage.available,
+                    measure=item.coverage.measure,
+                )
+                for item in segments
+            ),
             applicable,
         )
 

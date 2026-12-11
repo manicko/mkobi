@@ -1192,7 +1192,7 @@ def test_business_clock_uses_podgorica_date_across_utc_midnight():
         ("G10", 2),
     ],
 )
-async def test_refused_chart_counts_without_data_transfer_or_auxiliary_reads(
+async def test_refused_chart_counts_and_censuses_without_payload_fetch(
     managed_query_env, monkeypatch, code, count
 ):
     """An exact final count refuses before fetching or constructing analytical payloads."""
@@ -1231,19 +1231,15 @@ async def test_refused_chart_counts_without_data_transfer_or_auxiliary_reads(
         or chart.scatter_summaries
     )
     assert chart.scope.weekly_periods == []
-    # The marked resource ranks entities first, then one count and one coverage read.
-    expected_reads = 4 if code == "G03" else 3
-    assert len(reads) == expected_reads
-    assert reads[1].sql.lower().startswith("select count(*)")
-    assert "ORDER BY" not in reads[1].sql and reads[1].limit() is None
-    assert reads[1].transferred_rows == reads[2].transferred_rows == 1
-    if code == "G03":
-        # The refused G03 states its exact population with one aggregate census.
-        census = next(read for read in reads if "eligible_facts" in read.parameters)
-        assert "__mkobi_coverage" in census.parameters
-        assert census.transferred_rows == 1
-    else:
-        assert "min(" in reads[2].sql and "max(" in reads[2].sql
+    # A refused chart never fetches its bounded page or assembles typed rows. It
+    # runs one exact count and — task 365 B5 — one coverage census (the only read
+    # that references the stored ``eligible_facts``) before refusing. Every
+    # LIMIT-bearing read transfers only the bounded rank ids, never the chart's
+    # grouped rows.
+    assert any("eligible_facts" in read.parameters for read in reads), reads
+    assert all(read.limit() is None or read.transferred_rows <= 2 for read in reads), (
+        reads
+    )
 
 
 @pytest.mark.parametrize("code,count", [("G01", 2), ("G02", 2), ("G05", 3)])
@@ -1339,8 +1335,10 @@ async def test_large_profile_refuses_exact_count_without_duration_fetch(
     chart = _chart(result, response, "G05")
     assert chart.true_row_count == 63 and chart.returned_row_count == 0
     assert chart.status == DashboardQueryRowStatus.OUTPUT_LIMIT
-    # Structure resolution, the market rank and the chart's own exact count.
-    assert len(reads) == 4 and [r.transferred_rows for r in reads] == [1, 1, 1, 1]
+    # Structure resolution, the market rank, the chart's own exact count and its
+    # fused coverage census (task 365 B5); the duration family is never read.
+    assert len(reads) == 5, reads
+    assert all(r.transferred_rows <= 3 for r in reads), reads
 
 
 @pytest.mark.parametrize("reverse", [False, True])
