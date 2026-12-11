@@ -470,7 +470,11 @@ acceptance_evidence:
 # Required, not an acceptance criterion: the analytical verdict on the 282
 # modules is recorded here so it cannot be used as a second, independent ground for
 # the lane's acceptance. Its evidence is attached.
-completion_note: >-
+# 2026-12-12 rework (validation batch 367-372, finding 4): this key held the
+# instruction to author the note, never the note itself. It is renamed so the
+# delivered verdict can own the `completion_note` name the acceptance evidence and
+# the 282 report cite; the text below is unchanged.
+completion_note_required: >-
   Record the module-by-module verdict on whether the task 282 modules can evidence
   282, with the in-process or mocked seam each one uses: the residence module patches
   `get_config` in process and does not travel through nginx/TLS, and
@@ -659,3 +663,52 @@ amendments:
       is untouched. No roadmap file, plan file or `.ai/roadmap.yaml` entry was touched
       by this amendment, and `tests_to_run`, `completion_note` and `out_of_scope` are
       unchanged.
+
+# 2026-12-12 rework (validation batch 367-372, findings 4 and 7). Two top-level
+# keys are appended below. No criterion, evidence entry, scope line, `tests_to_run`
+# entry or amendment text is edited, and no requirement is added, removed or
+# weakened: the completion note is the record the acceptance already required, and
+# the supersession note corrects a criterion that task 372 made untrue.
+completion_note:
+  date: '2026-12-12'
+  attributed: >-
+    Authored on 2026-12-12 by the batch rework pass acting on the validator's
+    findings 4 and 7 (`.ai/tmp/validate-batch-367-372.md` section 1), from the
+    module-by-module verdict delivered at acceptance and reflected in
+    `docs/06-backend/testing.md` ("What the lane can and cannot carry"). The
+    requirement text it discharges is retained verbatim under
+    `completion_note_required`; only that key's name changed.
+  note: >-
+    Module-by-module verdict. `tests/test_container_legacy_upload_residence.py`
+    patches `get_config` in process and traverses neither the edge nor the real
+    volume, so it evidences residence resolution inside the production-shaped
+    process - not the container ingress and not the storage bound.
+    `tests/test_staging_capacity.py` replaces `shutil.disk_usage`, so it proves the
+    guard's arithmetic against a bound it does not have, and says nothing about
+    the filesystem the lane mounts. The lane supplies the reach both modules lack:
+    a request through the real nginx ingress and TLS path, and a real bounded
+    volume verified from both services. The real refusal evidence is task 370's
+    (`tests/test_constrained_volume_acceptance.py`) and task 372's
+    (`tests/test_live_joint_upload_acceptance.py`). This note is not scored as an
+    acceptance criterion.
+criterion_supersession:
+  date: '2026-12-12'
+  attributed: >-
+    Superseded by task 372 (`9a9fd14f`, 2026-12-12), which registered the live
+    joint upload scenarios in this lane; recorded by the batch rework pass on the
+    2026-12-12 validation's finding 7.
+  criterion: 'acceptance_criteria[6] (criterion 7)'
+  original: >-
+    The lane does not perform task 282's joint scenarios. Upload below and above
+    the rollover on both routes, the constrained-volume refusal, and lifecycle
+    reconciliation are explicitly out of scope and remain task 282's single
+    acceptance.
+  note: >-
+    The original criterion text above is retained as the record of what was
+    required when 367 was accepted (`b7fbc276`), not as current state. At HEAD the
+    lane runs `tests/test_live_joint_upload_acceptance.py` in the `joint-ingestion`
+    and `joint-ingestion-constrained` scenarios; what remains task 282's is the
+    joint release gate and its verdict, not the scenarios themselves. The
+    corresponding `acceptance_evidence[6]` line is read the same way: the "recorded
+    absence of any joint-scenario run" it describes was true at 367's acceptance and
+    is superseded with this criterion.

@@ -176,7 +176,6 @@ services:
       # bounded tmpfs the lane provisioned; in `live` it is the normal
       # host-backed acceptance_live_staging volume. The module asserts the total
       # against the bound only in the constrained configuration.
-      # bound only in the constrained configuration.
       MKOBI_ACCEPTANCE_STAGING_PATH: /app/data/tmp_uploads
       MKOBI_ACCEPTANCE_STAGING_BOUND_BYTES: ${MKOBI_ACCEPTANCE_STAGING_BOUND_BYTES:?the acceptance staging bound must be declared}
       MKOBI_ACCEPTANCE_STAGING_RESERVE_BYTES: ${MKOBI_ACCEPTANCE_STAGING_RESERVE_BYTES:?the acceptance staging reserve must be declared}

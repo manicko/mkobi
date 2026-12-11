@@ -376,3 +376,35 @@ task did not stage or alter.
 * A rule that a slot refusal must also assert the `Retry-After` **header** (rather than the retry
   horizon in the problem detail) is a test-scope question for the module's owner, not a defect found
   here: the 503 body is the documented problem, and the header is asserted on the capacity refusals.
+
+---
+
+## 11. `known_observations:`
+
+Appended 2026-12-12 by the batch rework pass acting on the validator's finding 5
+(`.ai/tmp/validate-batch-367-372.md` section 1). These entries are observations, **not** passes: no
+criterion in section 5 rests on either of them, and none of the five criteria depends on the full
+suite.
+
+```yaml
+known_observations:
+  - id: full-suite-non-run
+    date: '2026-12-12'
+    artifact: '.ai/tasks/done/367-establish-production-acceptance-lane_DONE.yaml (tests_to_run)'
+    observation: >-
+      Task 367's `tests_to_run` names `.\Makefile.ps1 test`, but no artifact recorded either a
+      run or a non-run of that suite. During 367 the suite hung on
+      `tests/test_data_worker.py::TestReconcilerLoop::test_shutdown_waits_for_the_offloaded_sweep_before_the_lease_is_released`
+      and was stopped; the isolated re-run of that class was `16 passed`. The root cause: the
+      reconciler runs with `interval_seconds=0`, so it spins when cancellation is not delivered,
+      and the test's `finally: await task` waits on an uncancelled spinning loop when the sweep
+      never started.
+    status: >-
+      Not a pass. Neither a full-suite green run nor a completed full-suite non-run is claimed;
+      the isolated class re-run is the only green evidence and it is narrower than the command
+      listed.
+    owner: >-
+      The `tests/test_data_worker.py` reconciler-loop test owner - a latent test-robustness
+      defect outside the 367-372 batch (the test cannot distinguish "the sweep never started" from
+      "cancellation was never delivered"). Gate 282's criteria are unaffected.
+```

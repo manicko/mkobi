@@ -393,10 +393,14 @@ module through the Dockerfile `test` stage against those services:
   mocks a filesystem probe (`tests/test_staging_capacity.py` replaces
   `shutil.disk_usage`) does not become live-service evidence by running here: the
   lane supplies the production-shaped services, and the module still decides what
-  it exercises. Task 282's joint scenarios (upload below/above the rollover on
-  both routes, the constrained-volume refusal, lifecycle reconciliation) are out
-  of scope; the constrained-volume procedure is task 370, which extends this
-  override by mounting its bounded filesystem at `UPLOAD__TEMP_DIR`.
+  it exercises. The joint scenarios are not out of scope: the lane runs
+  `tests/test_live_joint_upload_acceptance.py` in its two registered scenarios,
+  `joint-ingestion` and `joint-ingestion-constrained` (see
+  [Joint upload acceptance](#joint-upload-acceptance-live-and-constrained)), and
+  the constrained-volume procedure is task 370, which extends this override by
+  mounting its bounded filesystem at `UPLOAD__TEMP_DIR`. What stays task 282's is
+  the joint release gate: the lane runs the scenarios, the gate assembles their
+  evidence and owns the verdict.
 
 See [Testing](../06-backend/testing.md) for what the fixtures guarantee, and what
 they do not.

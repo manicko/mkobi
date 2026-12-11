@@ -588,12 +588,14 @@ function Show-Help {
     Write-Host "                 commit, or whose tree is dirty, refuses with exit 3 and runs"
     Write-Host "                 nothing. The complete gate stays 'test'/'test-all'."
     Write-Host "  test-shell     Interactive bash inside the test image"
-    Write-Host "  test-acceptance <pytest args|--scenario edge-tls>  Run a selected module or"
-    Write-Host "                 the named edge/TLS scenario through the test stage against the"
+    Write-Host "  test-acceptance <pytest args|--scenario <name>>  Run a selected module or a"
+    Write-Host "                 registered scenario (edge-tls, joint-ingestion,"
+    Write-Host "                 joint-ingestion-constrained) through the test stage against the"
     Write-Host "                 base production stack (production profile, prod images, its own"
     Write-Host "                 worktree-derived project, tag, edge subnet, credentials and TLS)"
     Write-Host "                 --no-build  reuse images built by a previous acceptance run"
-    Write-Host "                 Task 282's joint scenarios are out of scope for this lane."
+    Write-Host "                 The lane runs the registered joint scenarios; task 282's joint"
+    Write-Host "                 release gate stays out of scope and owns the verdict."
     Write-Host ""
     Write-Host "Quality gates:" -ForegroundColor Yellow
     Write-Host "  lint           Ruff check backend + tests, then verify formatting"
@@ -4253,8 +4255,9 @@ function Invoke-WorktreePurge {
 # authoritative base compose file (`docker/docker-compose.yml`, production
 # profile) under this checkout's own acceptance project, with its own image tag,
 # credentials, TLS material and derived edge network, then runs a selected test
-# module (or the named `edge-tls` scenario) through the Dockerfile `test` stage
-# against those services.
+# module or a registered scenario (`--scenario <name>`, e.g. `edge-tls`,
+# `joint-ingestion`, `joint-ingestion-constrained`) through the Dockerfile `test`
+# stage against those services.
 #
 # Boundaries this section keeps:
 #   - the base compose file and the Dockerfile are read-only inputs;
@@ -4264,7 +4267,8 @@ function Invoke-WorktreePurge {
 #   - the edge subnet is DERIVED from the existing stack seed, never invented;
 #   - TLS material is minted test-only by the Git-bundled OpenSSL, invoked by
 #     absolute path (`openssl` is not on PATH on Windows hosts);
-#   - task 282's joint scenarios are out of scope and are not run here.
+#   - the lane runs the registered scenarios end to end; task 282's joint release
+#     gate assembles their evidence and is not performed here.
 
 $SupportedAcceptanceScenarios = @('edge-tls', 'joint-ingestion', 'joint-ingestion-constrained')
 
@@ -4506,7 +4510,9 @@ function Write-AcceptanceEnvFile {
     # configuration: `live` mounts the normal app_data volume and uses the base
     # 4 GiB reserve; `constrained` mounts the task 370 bounded tmpfs and its
     # positive reserve. The bound/mechanism are still recorded for the
-    # constrained run (the live module ignores them).
+    # constrained run (the live module ignores them). The staged volume name is
+    # always declared because the override interpolates it at render time, but in
+    # `live` that volume is never provisioned and never mounted.
     param(
         [hashtable] $Credentials,
         [hashtable] $Identity,
@@ -4574,8 +4580,11 @@ function Invoke-AcceptancePreflight {
     # Measured host envelope, build-input reachability and the edge-subnet
     # collision check. Any unavailable input refuses BEFORE the build starts and
     # before a container is created, so the lane never hangs on an unreachable
-    # registry nor fails half-way through a build.
-    param([hashtable] $Identity)
+    # registry nor fails half-way through a build. `StageMode` decides whether the
+    # bounded staging volume belongs to this run: only the constrained
+    # configuration provisions and mounts it, so only there is its size part of
+    # the envelope.
+    param([hashtable] $Identity, [string] $StageMode = 'constrained')
     $ok = $true
     Write-Host ""
     Write-Host "Acceptance preflight (task 367)" -ForegroundColor Cyan
@@ -4608,19 +4617,26 @@ function Invoke-AcceptancePreflight {
     $availableMiB = $memTotalMiB - $workingSetMiB
 
     # The bounded staging volume is a size-capped tmpfs, so its declared bound is
-    # memory this scenario can make resident. Size it from the measured headroom
+    # memory this scenario can make resident. Only the constrained configuration
+    # provisions and mounts it: the live configuration runs on the host-backed
+    # app_data bucket, so a live run must neither pay for nor be refused by a bound
+    # it never uses. When the volume is in play, size it from the measured headroom
     # between the lane's start floor and the free VM memory, in power-of-two MiB,
     # and record the decision: the bound is a measured number, not a constant
     # asserted into the envelope. Below the minimum the procedure cannot run.
     $floorWithoutStagingMiB = $reservationMiB + $AcceptanceRunnerReservationMiB
     $headroomMiB = $availableMiB - $floorWithoutStagingMiB
-    $stagingMiB = $AcceptanceStagingMaxBoundMiB
-    while ($stagingMiB -gt $AcceptanceStagingMinBoundMiB -and $stagingMiB -gt $headroomMiB) {
-        $stagingMiB = [int]($stagingMiB / 2)
+    $stagingMiB = 0
+    $reserveMiB = 0
+    if ($StageMode -eq 'constrained') {
+        $stagingMiB = $AcceptanceStagingMaxBoundMiB
+        while ($stagingMiB -gt $AcceptanceStagingMinBoundMiB -and $stagingMiB -gt $headroomMiB) {
+            $stagingMiB = [int]($stagingMiB / 2)
+        }
+        $script:AcceptanceStagingBoundBytes = [int64]$stagingMiB * 1MB
+        $script:AcceptanceStagingReserveBytes = [int64]([int]($stagingMiB / 4)) * 1MB
+        $reserveMiB = [int]($script:AcceptanceStagingReserveBytes / 1MB)
     }
-    $script:AcceptanceStagingBoundBytes = [int64]$stagingMiB * 1MB
-    $script:AcceptanceStagingReserveBytes = [int64]([int]($stagingMiB / 4)) * 1MB
-    $reserveMiB = [int]($script:AcceptanceStagingReserveBytes / 1MB)
 
     $declaredWithRunnerMiB = $declaredMiB + $AcceptanceRunnerLimitMiB
     $floorMiB = $floorWithoutStagingMiB
@@ -4629,7 +4645,12 @@ function Invoke-AcceptancePreflight {
     Write-Host "  Declared reservations:   $reservationMiB MiB + runner $AcceptanceRunnerReservationMiB = $floorMiB MiB (the lane's start floor)"
     Write-Host "  Live container working set: $workingSetMiB MiB over $($liveNames.Count) containers (other checkouts are never stopped)"
     Write-Host "  Available for this stack:   $availableMiB MiB"
-    Write-Host "  Bounded staging volume:  $AcceptanceStagingMechanism, ${stagingMiB} MiB bound + ${reserveMiB} MiB positive reserve (headroom ${headroomMiB} MiB)"
+    if ($StageMode -eq 'constrained') {
+        Write-Host "  Bounded staging volume:  $AcceptanceStagingMechanism, ${stagingMiB} MiB bound + ${reserveMiB} MiB positive reserve (headroom ${headroomMiB} MiB)"
+    }
+    else {
+        Write-Host "  Staging configuration:   live, the default app_data bucket (no bounded volume is provisioned or mounted)"
+    }
     Write-Host "  Measured edge subnet:    $($Identity.Subnet) (seed $($Identity.Seed), octet $($Identity.Octet))"
     Write-Host "  Measured edge address:   $($Identity.Address)  -> FORWARDED_ALLOW_IPS"
 
@@ -4640,7 +4661,7 @@ function Invoke-AcceptancePreflight {
         Write-Host "    missing input: ${floorMiB} MiB of Docker VM memory free while the other checkouts are resident" -ForegroundColor Red
         return $false
     }
-    if ($stagingMiB -gt $headroomMiB) {
+    if ($StageMode -eq 'constrained' -and $stagingMiB -gt $headroomMiB) {
         Write-Host "  BLOCKED: the bounded staging volume cannot fit the measured envelope." -ForegroundColor Red
         Write-Host "    measured envelope: available ${availableMiB} MiB, start floor ${floorMiB} MiB, headroom ${headroomMiB} MiB, minimum bound $AcceptanceStagingMinBoundMiB MiB" -ForegroundColor Red
         Write-Host "    owner: the maintainer (Docker VM memory)" -ForegroundColor Red
@@ -5251,7 +5272,7 @@ function Invoke-TestAcceptance {
     $identity = Get-AcceptanceIdentity
     if (-not $identity) { $global:LASTEXITCODE = 1; return }
 
-    if (-not (Invoke-AcceptancePreflight -Identity $identity)) {
+    if (-not (Invoke-AcceptancePreflight -Identity $identity -StageMode $stageMode)) {
         Write-Host ""
         Write-Host "BLOCKED: the acceptance lane refused to start. Nothing was built, started or removed." -ForegroundColor Red
         $global:LASTEXITCODE = 1
@@ -5293,12 +5314,16 @@ function Invoke-TestAcceptance {
         if (-not $skipBuild) {
             if (-not (Invoke-AcceptanceBuild)) { return }
         }
-        if (-not (Initialize-AcceptanceStagingVolume -Name $stagingName)) {
-            Write-Host ""
-            Write-Host "BLOCKED: the bounded staging volume could not be provisioned. Nothing was started." -ForegroundColor Red
-            return
+        if ($stageMode -eq 'constrained') {
+            # Only the constrained configuration mounts the bounded tmpfs; the live
+            # run uses the host-backed app_data bucket and provisions nothing.
+            if (-not (Initialize-AcceptanceStagingVolume -Name $stagingName)) {
+                Write-Host ""
+                Write-Host "BLOCKED: the bounded staging volume could not be provisioned. Nothing was started." -ForegroundColor Red
+                return
+            }
+            $provisioned = $true
         }
-        $provisioned = $true
         $started = $true
         if (-not (Invoke-AcceptanceUp)) { return }
         $httpsPort = Get-AcceptancePublishedPort -ContainerPort 443
