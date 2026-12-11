@@ -36,6 +36,11 @@ CURRENT_YEAR = 2026
 PRIOR_YEAR = 2025
 CURRENT_WINDOW = QueryDateInterval(start=date(2026, 1, 1), end=date(2026, 12, 31))
 
+#: The most rows a refused chart may transfer: the entity-rank ids, the small
+#: per-group census rows, the exact count and the observed range. It is stated
+#: here so the refusal test bounds *every* read, not only the LIMIT-bearing ones.
+_REFUSAL_CONTROL_TRANSFER_ROWS = 4
+
 
 def _service_with_frozen_clock(service):
     service.clock = FrozenClock("Europe/Podgorica", REFERENCE_DATE)
@@ -1231,15 +1236,18 @@ async def test_refused_chart_counts_and_censuses_without_payload_fetch(
         or chart.scatter_summaries
     )
     assert chart.scope.weekly_periods == []
-    # A refused chart never fetches its bounded page or assembles typed rows. It
-    # runs one exact count and — task 365 B5 — one coverage census (the only read
-    # that references the stored ``eligible_facts``) before refusing. Every
-    # LIMIT-bearing read transfers only the bounded rank ids, never the chart's
-    # grouped rows.
+    # A refused chart never fetches its grouped page or assembles typed rows. The
+    # refusal path transfers only its small control set — the entity-rank ids, the
+    # per-group census rows (the read that references ``eligible_facts``), the
+    # exact count and the observed range. The bound is stated explicitly, not
+    # derived from a LIMIT: an unbounded read that streamed the grouped relation
+    # would breach it too.
     assert any("eligible_facts" in read.parameters for read in reads), reads
-    assert all(read.limit() is None or read.transferred_rows <= 2 for read in reads), (
-        reads
-    )
+    assert all(
+        read.transferred_rows <= _REFUSAL_CONTROL_TRANSFER_ROWS for read in reads
+    ), reads
+    # The chart's grouped rows are never transferred: a refusal returns no row.
+    assert chart.returned_row_count == 0
 
 
 @pytest.mark.parametrize("code,count", [("G01", 2), ("G02", 2), ("G05", 3)])
