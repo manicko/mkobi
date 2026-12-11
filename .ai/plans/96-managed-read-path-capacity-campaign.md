@@ -82,8 +82,8 @@ path, and owns the gate named:
 | A | `.ai/tmp/365/environment-manifest.json` (limits, `SHOW` settings, settings sources, HEAD) | B, C | A owns **G-A** |
 | A | `.ai/tmp/365/workloads/` + `.ai/tmp/365/scale-declaration.md` (two axes, manipulation check) | B, C | A owns **G-A** |
 | A | `.ai/tmp/365/attribution/attribution-table.md`, `attribution/candidates.json`, `attribution/explain/` | B, C | A owns **G-A** |
-| B | `.ai/tmp/365/changes/<candidate>/before-after.json` (one per applied change, with rejected list) | C | B owns **G-B** |
-| B | `.ai/tmp/365/volume/` (1×/3×/10× run sets, medians, spread, manipulation check), `.ai/tmp/365/cardinality/` (refusals per scale), `.ai/tmp/365/refusal-census/` | C | B owns **G-B** |
+| B | `.ai/tmp/365/changes/index.md` (ranked plan + applied changes + rejected list) and `.ai/tmp/365/changes/out/` (per-change before/after run sets); `.ai/tmp/365/changes/RUN-PROVENANCE.json` names the content every post-change run executed | C | B owns **G-B** |
+| B | `.ai/tmp/365/changes/out/retake-{1x,10x,10x-503}/` (whole-read sets), `.ai/tmp/365/changes/out/card-{1x,3x,10x}/` (refusal payloads + per-branch latency), `.ai/tmp/365/changes/floor.md`, `.ai/tmp/365/attribution/residual.json` | C | B owns **G-B** |
 | C | `docs/02-dashboards/dashboards-managed-query-api.md`, `docs/09-database/indexes.md`, `.ai/research/365-managed-read-path-capacity.md` | close | C owns **G-C** |
 
 **D-4 — The environment is the acceptance baseline and is not redefined.** Measurements come only from this worktree's

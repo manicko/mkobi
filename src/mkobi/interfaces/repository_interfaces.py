@@ -985,15 +985,6 @@ class IDashboardQueryRepository(Protocol):
         rank_segments: bool = False,
     ) -> tuple[int, list["SegmentShare"]]: ...
 
-    async def group_missing_dimension_facts(
-        self,
-        graph_id: UUID,
-        dashboard_id: UUID,
-        scope: "RowScope",
-        segment_key: str,
-        db: AsyncSession,
-    ) -> dict[tuple[str, str | None], int]: ...
-
     async def duration_family_totals(
         self,
         graph_id: UUID,

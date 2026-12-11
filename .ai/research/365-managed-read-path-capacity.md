@@ -22,8 +22,12 @@ completeness, each outside this task's permitted scope.
 
 Pinned acceptance environment (`environment-manifest.json`): worktree
 `mkobi-gentle-planet-f484d788`, app and db each `cpus=1.0` / `memory=1 GiB`,
-PostgreSQL 19.0 (Debian) image defaults, HEAD `41cd01c4`; change commits in scope
-`773cfa77` (production change set) and `3438a6a8` (test tightening).
+PostgreSQL 19.0 (Debian) image defaults. The Lane A baseline was measured at
+HEAD `41cd01c4` with a clean tree; every post-change run executed the content that
+became commit `773cfa77` **before it was committed** (no commit existed at run
+time), so each such record names that content — the per-file sha256 in
+`changes/RUN-PROVENANCE.json` and the manifest `content_sha256` — and the final
+commit `773cfa77`; `3438a6a8` is the later test tightening.
 
 | PostgreSQL setting | value | `pg_settings.source` |
 | --- | --- | --- |
@@ -118,9 +122,11 @@ deadline instead of its truncated 30.16 s: the true 10× aggregate is **≈164.8
 family, G10 alone 93.6 s** (`explain-dump/10x-G10-dump.json`: `profile_segments`
 46.4 s, `group_missing_dimension_facts` 22.5 s, `scope_census` 19.9 s,
 `latest_profile_year` 2.5 s, `observed_range` 1.5 s, `market_entity_rank` 0.9 s).
-The census family across charts is ~63.6 s; reductions ~85.3 s; assembly ~2 %
-(`assembly-time.json`: 0.63 s of 30 s at 10×). The whole read was later measured
-directly at ~150 s warm (`changes/out/before/whole-10x.json`).
+The census family across charts is ~63.6 s; reductions ~85.3 s; assembly
+**0.63 s of the ~70 s measured completion (0.9 %)**, not of the 30 s refusal wall
+(`assembly-time.json` records 0.63 s against the truncated 30 s read, which
+overstates the share; the measured completion is §8). The whole read was later
+measured directly at ~150 s warm (`changes/out/before/whole-10x.json`).
 
 ## 6. Applied changes
 
@@ -143,9 +149,15 @@ family itself (`changes/out/warm-before/whole-10x.json` →
 profile_segments 42.35 → 26.05 s, census 20.41 → 17.97 s, missing-dimension
 25.14 → 13.88 s. Out-of-band
 `CREATE INDEX CONCURRENTLY` on the populated 6,773,490-row table: built twice,
-valid, **50 MB** (btree deduplication). Migration `000000000013` + model
+valid, **50 MB** (52,830,208 bytes, btree deduplication; `changes/index-inventory.json`
+records this size and the migrated schema's **49** public indexes). Migration `000000000013` + model
 `__table_args__`. Executions unchanged; the survival path removes the whole-table
-scan.
+scan. The composite's leading columns `(dashboard_id, graph_id, audience)` are
+exactly `idx_aggregated_data_dashboard_graph_audience`, so the two overlap; the
+audience index is **retained, not dropped** — dropping it is a separate measured
+decision (the composite is larger and its write path must be priced on its own),
+and the audience-only index still serves the `observed_range` and option reads
+that filter by audience without a date. This task does not drop it.
 
 ### 6.2 Fused profile census + missing-dimension — `773cfa77`
 Pre-registered (`candidates.json` C1/C4): merge the two passes over the same
@@ -176,11 +188,11 @@ the read, not the ~42 s that made attachment unaffordable in 343's record).
 | --- | --- |
 | transaction-local `random_page_cost = 1.1` | whole read 150.25 → 115.41 s (`changes/out/b2-rpc/`), but the channel census then read 899,640 W50+ rows across all dates (20.1 s, worse than 17.6 s seq) and G05 profile_segments regressed 3.56 → 6.32 s. Replaced by the composite index, which keeps the pinned cost. |
 | bitmap heap scan (`enable_indexscan=off`) | `changes/item3a-bitmap.json`, 2 reps: census default 8.87/2.88 s vs bitmap 3.54/2.07 s (direction reproduces, magnitude 5.4 s vs 0.8 s — unstable); `profile_segments` 1.88/1.90 → 3.09/3.58 s and `group_missing` 4.88/4.25 → 5.92/5.10 s (consistently slower). A blanket setting is not a clean win. |
-| fetch budget+1, count on overflow | `changes/item3b-fetch-split.json`: exact count 2.56 s vs bounded fetch 5.95 s (fetch ≈ 2.3× count, sort-dominated), so removing the count saves only ~30 % of a reduction (~16 s at 10×) and adds a full `budget+1` scan on every refusal — the 10× cardinality G02 refusal already measures 23 s, so a third scan risks the wall; it also changes the "a refusal fetches no payload" contract. |
+| fetch budget+1, count on overflow | `changes/item3b-fetch-split.json`: exact count 2.56 s vs bounded fetch 5.95 s (fetch ≈ 2.3× count, sort-dominated), so removing the count saves only ~30 % of a reduction (~16 s at 10×) — it cannot close the 30 s gap — and it changes the "a refusal fetches no payload" contract by transferring a `budget+1` probe. (The ≥3-run 10× refusals are 1.4–2.9 s, so a third scan would fit; the split, not the wall, is the decisive rejection.) |
 | shared annual-graph reduction (G01–G04) | Only G01/G02 share the `annual_relation` (G02 a superset with a `year_total` window); G03 is comparable-YTD, G04 is ISO-week current+prior. Reusing G02 for G01 saves the measured `annual_totals` pass (~1.65 s at 10×). `changes/floor.md`. |
 | statement-local `work_mem = 64 MB` | three runs 79.80/111.66/104.02 s vs 85.93/129.17 s without — medians within the host spread; per-pass split mixed (channel 18.59 → 15.45 s better, G07–G09 and comparable worse). Did not survive repetition. |
 | drop the redundant `EXTRACT(year)` term | `changes/D0-no-extract.json`: removing it lifts the estimate from 3 to 616 rows, but at `random_page_cost = 4` the channel still plans `Seq Scan`; it is not the access path. |
-| application-level assembly | `assembly-time.json`: 0.63 s of 30 s at 10× (2.1 %), 0.38 s of 3.4 s at 1× (11 %). A null result — the read is DB-bound. |
+| application-level assembly | `assembly-time.json`: 0.63 s of the ~70 s measured completion (0.9 %), 0.38 s of 3.4 s at 1× (11 %). A null result — the read is DB-bound. |
 
 ## 8. AC1 result — blocked
 
@@ -203,24 +215,39 @@ run): **0 non-numeric mismatches**, max numeric relative difference **1.18e-15**
 
 ## 9. AC2 result — met
 
-Cardinality workload (2500 brands crossing `max_rows_per_graph = 2000`), at
-1×/3×/10× source volume (`changes/out/card-1x/`, `card-3x/`, `card-10x/`):
+Cardinality workload (2500 brands crossing `max_rows_per_graph = 2000`), rebuilt
+at 1×/3×/10× source volume for this rework and measured **≥3 runs each**
+(`changes/out/r2-{1x,3x,10x}-*`). Every run: HTTP `200`, `status: output_limit`,
+`returned_row_count: 0`, `unavailable_reason: output_limit`, `metric_coverage`
+present, no partial payload.
 
-| scale | chart | status | `true_row_count` | `returned_row_count` | reason | coverage | latency |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| 1× | G02 annual shares | `output_limit` | **6395** | 0 | `output_limit` | present (obs 295,483) | 1.00 s |
-| 1× | G03 comparable YTD | `output_limit` | **6225** | 0 | `output_limit` | present | 0.32 s |
-| 3× | G02 annual shares | `output_limit` | **6395** | 0 | `output_limit` | present (obs 886,449) | 0.87 s |
-| 10× | G02 annual shares | `output_limit` | **6395** | 0 | `output_limit` | present (obs 2,954,830) | 23.07 s |
-| 10× | G03 comparable YTD | `output_limit` | **6225** | 0 | `output_limit` | present (obs 2,832,370) | 5.28 s |
+| scale | chart | `true_row_count` (each run) | coverage (obs) | wall s (each) | median |
+| --- | --- | --- | --- | --- | --- |
+| 1× | G02 annual shares | 6451 / 6451 / 6451 | present (295,483) | 0.161 / 0.189 / 0.234 | 0.189 |
+| 1× | G03 comparable YTD | 6291 / 6291 / 6291 | present (283,237) | 0.219 / 0.269 / 0.184 | 0.219 |
+| 3× | G02 annual shares | 6451 | present (886,449) | 0.328 / 0.323 / 0.287 | 0.323 |
+| 3× | G03 comparable YTD | 6291 | present (849,711) | 0.414 / 0.436 / 0.457 | 0.436 |
+| 10× | G02 annual shares | 6451 | present (2,954,830) | 2.863 / 1.832 / 1.403 | 1.832 |
+| 10× | G03 comparable YTD | 6291 | present (2,832,370) | 1.703 / 1.901 / 1.990 | 1.901 |
 
-The refusal count is identical across volume (cap on series, not rows/time); the
-covered population scales ×3/×10. Per-branch refusal census: `_annual_chart`
-shares/totals, `_weekly_chart`, `_profile_chart` now carry `metric_coverage`
-inside `managed_query_timeout_seconds`; `_scatter_chart` has **no shipped chart**,
-so it is measured at repository level only and is **never scored as a green
-branch**. (Absolute counts differ from Lane A's 6404/6285 only because
-`row_number()` re-assigned brands on the rebuilt fixture.)
+Per-branch refusal-census latency at 10×, each branch reached through a real
+refusal (`changes/out/r2-10x-*`):
+
+| branch | chart | `true_row_count` | coverage (obs) | wall s (each) | median |
+| --- | --- | --- | --- | --- | --- |
+| annual totals | G01 | 6451 | present (2,954,830) | 1.442 / 2.048 / 1.513 | 1.513 |
+| annual shares | G02 | 6451 | present (2,954,830) | 2.863 / 1.832 / 1.403 | 1.832 |
+| weekly | G04 | 11890 | present (2,954,830) | 1.769 / 1.700 / 1.636 | 1.700 |
+| profile | G07 | 3273 | present (973,360) | 1.600 / 1.636 / 1.828 | 1.636 |
+
+Every run is far inside `managed_query_timeout_seconds` (30 s); the slowest is
+2.863 s. **The earlier single 10× G02 reading of 23.07 s is not reproducible** —
+it was one contended run (the host carried a foreign CPU hog, §2); the ≥3-run set
+is 1.4–2.9 s, so a truthful refusal never becomes a `503` here. The
+`_scatter_chart` branch has no shipped chart, so it is measured at repository
+level only and is **never scored as a green branch**. (Counts differ from Lane A's
+6404/6285 only because the fixture was rebuilt and `row_number()` re-assigned
+brands; within this rebuild 1×/3×/10× counts are identical.)
 
 ## 10. Floor and the remaining option
 
@@ -231,13 +258,31 @@ position 11.05 s (15.7 %), `weekly_prior` 6.81 s (9.7 %), G05 4.77, G08 3.65, G0
 weekly_current 1.85, G02 1.79, rank+latest 1.70. The floor is per-row JSONB
 extraction/aggregation at 1 vCPU.
 
-**Remaining option — ESTIMATE, not measured, not applied.** A covering expression
-index `(dashboard_id, graph_id, (dims->>'audience'), (dims->>'date')) INCLUDE (dims,
-metrics)` would let the profile reductions run index-only instead of fetching
-313,760 heap rows. Estimated from the measured plain-index (heap read 93,572
-buffers) versus bitmap costs: 10× **~45–50 s**; **~7 GB** extra (table+indexes
-~9.5 → ~16.5 GB); every write appends to a heap-sized index (~2× write I/O). It
-still misses 30 s, so no covering-index variant of this shape closes AC1.
+**Remaining option — ESTIMATE, not measured, not applied.** The wide form is a
+covering expression index `(dashboard_id, graph_id, (dims->>'audience'),
+(dims->>'date')) INCLUDE (dims, metrics)`; it would let the profile reductions run
+index-only instead of fetching 313,760 heap rows. Estimated from the measured
+plain-index (heap read 93,572 buffers) versus bitmap costs: 10× **~45–50 s**;
+**~7 GB** extra (table+indexes ~9.5 → ~16.5 GB); every write appends to a
+heap-sized index (~2× write I/O).
+
+What each profile reduction actually projects, per row: the group key
+(`dims->>'brand'`/entity), the segment (`dims->>'channel' | 'ad_type' |
+'distribution' | 'prime_status' | 'position' | 'duration_seconds'`), the typed
+date (`(dims->>'date')::date`), the selected measure
+(`(metrics->>measure)::float`), and the coverage counts
+(`metrics->'__mkobi_coverage'->>'eligible_facts'` and
+`…->'measures'->measure->>'observed'`). No single narrow index covers all six
+profile families, because the segment expression differs per family; the widest
+shared projection is essentially the whole `dims`/`metrics` payload, which is the
+wide form above. A per-family set (six indexes, one per segment expression) would
+each be narrower than `INCLUDE (dims, metrics)` but sixfold on the write path, and
+each still leaves the per-row JSONB CPU floor — which is the dominant term, not
+the heap fetch. **So the ~7 GB figure bounds only the wide form and may overstate
+the storage of a per-family design; the ~45–50 s time estimate bounds the same
+wide form and is not a proof that nothing narrower helps. Either way the CPU floor
+remains, and neither form is shown to reach 30 s.** This is a maintainer schema
+decision, not something this lane applies.
 
 ## 11. Missing artifacts from 342
 

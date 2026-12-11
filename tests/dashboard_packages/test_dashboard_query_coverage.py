@@ -1420,3 +1420,34 @@ async def test_refusal_states_the_same_coverage_as_the_complete_chart(
     assert refused_coverage is not None
     assert refused_coverage == served
     assert served.measured_facts == served.applicable_facts > 0
+
+
+@pytest.mark.parametrize("code", ["G02", "G07"])
+async def test_refused_and_complete_charts_state_the_same_coverage_on_one_scope(
+    covered_env: _Covered, code: str
+):
+    """A refusal states exactly the coverage the complete chart states, same scope.
+
+    The annual-share (G02) and profile-share (G07) families attach coverage on the
+    refusal path from their census; the complete chart derives it from the rendered
+    buckets. Both count the same source facts, so the two objects must be equal —
+    the oracle that stops a future change from attaching a plausible but wrong
+    coverage object. The entity scatter is the documented exception
+    (``measured_facts == 0``) and is covered by its own test.
+    """
+    await fx.seed_observed(
+        covered_env.maker,
+        covered_env.result,
+        [fx.observed_row(row) for row in fx.CURRENT_ROWS + fx.PRIOR_ROWS],
+    )
+    complete = await _one_chart(covered_env, code, budget=2_000)
+    assert complete.status == DashboardQueryRowStatus.COMPLETE, code
+    refused = await _one_chart(covered_env, code, budget=complete.true_row_count - 1)
+    assert refused.status == DashboardQueryRowStatus.OUTPUT_LIMIT, code
+    assert refused.true_row_count == complete.true_row_count, code
+
+    served = complete.metric_coverage
+    refused_coverage = refused.metric_coverage
+    assert served is not None, code
+    assert refused_coverage is not None, code
+    assert refused_coverage == served, code
