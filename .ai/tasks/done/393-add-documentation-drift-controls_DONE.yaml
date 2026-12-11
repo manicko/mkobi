@@ -1,7 +1,7 @@
 id: '393'
 title: "Add documentation drift controls and the review-cadence gate"
 type: implementation
-status: pending
+status: done
 priority: medium
 risk: medium
 roadmap_milestone: PWF-01
@@ -255,3 +255,18 @@ documentation_impact:
     No `docs/` change: this task implements the classes 385 documented and reports the defects 394
     owns. Editing a normative document to make a new check pass is the failure mode the milestone
     exists to remove.
+
+closure:
+  state: done
+  closed_by: implementor
+  closed_at: 2026-12-12
+  revision: a50c389e6add6769571111a331a050fe8c4813b9
+  evidence:
+    - "uv run --no-sync pytest tests/test_planning_docs.py -q --no-cov: 33 passed"
+    - "uv run --no-sync pytest tests/test_planning_graph.py tests/test_roadmap_render.py tests/test_planning_state.py tests/test_planning_lifecycle.py -q --no-cov: 130 passed"
+    - "uv run --no-sync pytest tests/test_check_task_move.py tests/test_planning_write.py -q --no-cov: 39 passed"
+    - "uv run --no-sync ruff check .ai/tools/planning_docs.py .ai/tools/roadmap.py tests/test_planning_docs.py tests/test_planning_graph.py: All checks passed!"
+    - "uv run --no-sync python .ai/tools/roadmap.py check: 0 fail, 205 warn (exit 0), against 0 fail, 118 warn before the slug fix and the widened gate; the link and skill-link classes hold at zero findings"
+    - "uv run --no-sync python .ai/tools/roadmap.py docs-audit --due: exit 1 on the absent review record; the exit 0 current case and the four failing cases are covered by tests/test_planning_docs.py"
+    - "protected digest 483e88118ee251387184aeb83a651830930f19556408154223ceffb9d1ea1f91 is unchanged; only status and closure changed"
+

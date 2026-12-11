@@ -32,7 +32,7 @@ related:
 | [TRR-02](roadmap/r-04-theiss-row-reduction.md#trr-02) | in-progress | tech-lead | 11 | 309 - Verify Theiss aggregate optimization parity and performance |
 | [DAI-01](roadmap/r-05-dashboard-interaction-architecture.md#dai-01) | in-progress | tech-lead | 1 | 382 - Verify integrated interaction and performance |
 | [MAINT-01](roadmap/r-06-maintenance-quality.md#maint-01) | in-progress | tech-lead | 4 | 383 - Diagnose and fix the mixed-session defect that hangs `test-fresh` |
-| [PWF-01](roadmap/r-06-planning-workflow.md#pwf-01) | in-progress | tech-lead | 7 | 391 blocked - prerequisite 390 is blocked: belongs to milestone 'PERF-02', which is accepted and takes no new work |
+| [PWF-01](roadmap/r-06-planning-workflow.md#pwf-01) | in-progress | tech-lead | 6 | 394 - Document the inventory, cadence and roadmap navigation and correct the baseline drift |
 | [M03](roadmap/r-02-m03-release.md#m03) | blocked | maintainer | 2 | Maintainer publishes the PR workflow, runs the hosted pilot, and supplies the registry and rollback inputs |
 <!-- END:now -->
 <!-- BEGIN:roadmap-tree -->
@@ -51,7 +51,7 @@ related:
 | [TRR-02](roadmap/r-04-theiss-row-reduction.md#trr-02) | in-progress | tech-lead | none | 11 / 2 / 9 | 309 - Verify Theiss aggregate optimization parity and performance |
 | [DAI-01](roadmap/r-05-dashboard-interaction-architecture.md#dai-01) | in-progress | tech-lead | none | 1 / 1 / 0 | 382 - Verify integrated interaction and performance |
 | [MAINT-01](roadmap/r-06-maintenance-quality.md#maint-01) | in-progress | tech-lead | none | 4 / 3 / 0 | 383 - Diagnose and fix the mixed-session defect that hangs `test-fresh` |
-| [PWF-01](roadmap/r-06-planning-workflow.md#pwf-01) | in-progress | tech-lead | active 1 | 5 / 0 / 3 | 391 blocked - prerequisite 390 is blocked: belongs to milestone 'PERF-02', which is accepted and takes no new work |
+| [PWF-01](roadmap/r-06-planning-workflow.md#pwf-01) | in-progress | tech-lead | active 1 | 4 / 1 / 3 | 394 - Document the inventory, cadence and roadmap navigation and correct the baseline drift |
 
 ## Global milestone map
 
@@ -457,8 +457,7 @@ flowchart TD
     o_OBJ_001["OBJ-001 · active"]
     t_387["387 · done · implementation"]
     t_391["391 · blocked · implementation"]
-    t_393["393 · pending · implementation"]
-    t_394["394 · pending · documentation"]
+    t_394["394 · ready · documentation"]
     t_395["395 · blocked · implementation"]
     t_397["397 · blocked · implementation"]
     g_blocker_391 -.-> t_391
@@ -467,7 +466,6 @@ flowchart TD
     m_PWF_01 --> o_OBJ_001
     o_OBJ_001 --> t_387
     o_OBJ_001 --> t_391
-    o_OBJ_001 --> t_393
     o_OBJ_001 --> t_394
     o_OBJ_001 --> t_395
     o_OBJ_001 --> t_397
@@ -480,7 +478,7 @@ flowchart TD
     class t_387 done
     class m_PWF_01 milestone
     class o_OBJ_001 objective
-    class t_391,t_393,t_394,t_395,t_397 task
+    class t_391,t_394,t_395,t_397 task
 ```
 
 ## Dependency graph
@@ -623,8 +621,8 @@ flowchart LR
     t_390["390 · blocked · research"]
     t_391["391 · blocked · implementation"]
     t_392["392 · pending · implementation"]
-    t_393["393 · pending · implementation"]
-    t_394["394 · pending · documentation"]
+    t_393["393 · done · implementation"]
+    t_394["394 · ready · documentation"]
     t_395["395 · blocked · implementation"]
     t_397["397 · blocked · implementation"]
     t_398["398 · done · research"]
@@ -823,7 +821,6 @@ flowchart LR
     t_391 --> t_395
     t_391 --> t_397
     t_392 --> t_388
-    t_392 --> t_393
     t_392 --> t_395
     t_392 --> t_397
     t_393 --> t_391
@@ -841,8 +838,8 @@ flowchart LR
     classDef done fill:#e8f5e9,stroke:#2e7d32,color:#1b5e20
     classDef task fill:#cfe8ff,stroke:#2f6f9f,color:#000000
     class g_external_282_0,g_external_399_0,g_milestone_M03,g_unresolved_028_0,g_unresolved_106_0,g_unresolved_154_0,g_unresolved_187_0,g_unresolved_210_1,g_unresolved_216_0,g_unresolved_216_1 blocker
-    class t_028,t_106,t_154,t_187,t_208,t_209,t_248,t_251,t_259,t_260,t_262,t_263,t_264,t_265,t_267,t_268,t_269,t_270,t_271,t_273,t_274,t_275,t_276,t_277,t_278,t_279,t_280,t_281,t_282,t_283,t_284,t_289,t_290,t_293,t_294,t_295,t_296,t_301,t_302,t_306,t_307,t_308,t_310,t_311,t_312,t_313,t_318,t_319,t_320,t_321,t_322,t_323,t_324,t_325,t_326,t_327,t_328,t_329,t_330,t_331,t_332,t_333,t_334,t_335,t_336,t_337,t_340,t_341,t_342,t_343,t_344,t_345,t_346,t_347,t_348,t_349,t_350,t_351,t_352,t_353,t_354,t_355,t_356,t_357,t_363,t_364,t_366,t_367,t_368,t_369,t_370,t_371,t_372,t_373,t_374,t_375,t_376,t_377,t_378,t_379,t_380,t_381,t_387,t_398,t_399,t_401 done
-    class t_210,t_216,t_252,t_309,t_314,t_315,t_316,t_338,t_358,t_359,t_360,t_361,t_362,t_365,t_382,t_383,t_384,t_386,t_388,t_389,t_390,t_391,t_392,t_393,t_394,t_395,t_397 task
+    class t_028,t_106,t_154,t_187,t_208,t_209,t_248,t_251,t_259,t_260,t_262,t_263,t_264,t_265,t_267,t_268,t_269,t_270,t_271,t_273,t_274,t_275,t_276,t_277,t_278,t_279,t_280,t_281,t_282,t_283,t_284,t_289,t_290,t_293,t_294,t_295,t_296,t_301,t_302,t_306,t_307,t_308,t_310,t_311,t_312,t_313,t_318,t_319,t_320,t_321,t_322,t_323,t_324,t_325,t_326,t_327,t_328,t_329,t_330,t_331,t_332,t_333,t_334,t_335,t_336,t_337,t_340,t_341,t_342,t_343,t_344,t_345,t_346,t_347,t_348,t_349,t_350,t_351,t_352,t_353,t_354,t_355,t_356,t_357,t_363,t_364,t_366,t_367,t_368,t_369,t_370,t_371,t_372,t_373,t_374,t_375,t_376,t_377,t_378,t_379,t_380,t_381,t_387,t_393,t_398,t_399,t_401 done
+    class t_210,t_216,t_252,t_309,t_314,t_315,t_316,t_338,t_358,t_359,t_360,t_361,t_362,t_365,t_382,t_383,t_384,t_386,t_388,t_389,t_390,t_391,t_392,t_394,t_395,t_397 task
 ```
 
 ## Legend
@@ -862,7 +859,6 @@ Colour is an entity cue; the label carries the state.
 
 ## Integrity findings
 
-- **continuity** · `OBJ-001` — is active with no continuation: no ready task serves it and it records no planned stage, decision, gate or owned blocker. Owner `tech-lead`: supply a ready task, a planned stage with a trigger, a pending decision, an owned blocker or a ready acceptance gate.
 - **dependency** · `028` prerequisite `098` — is neither a task in either queue nor a retired id with an archive receipt. Owner `395`: resolve the reference as a durable receipt, repair it with its reason, or record the missing prerequisite as a visible blocker.
 - **dependency** · `106` prerequisite `105` — is neither a task in either queue nor a retired id with an archive receipt. Owner `395`: resolve the reference as a durable receipt, repair it with its reason, or record the missing prerequisite as a visible blocker.
 - **dependency** · `154` prerequisite `153` — is neither a task in either queue nor a retired id with an archive receipt. Owner `395`: resolve the reference as a durable receipt, repair it with its reason, or record the missing prerequisite as a visible blocker.

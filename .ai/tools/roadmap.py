@@ -51,6 +51,16 @@ repository; task state is read from ``.ai/tasks/{todo,done}`` by the
     refusal exits ``1`` with its stable code on stdout; a held lock or an
     unreadable checkout exits ``2``.
 
+``docs-audit``
+    Prints the documentation review state - owner, cadence, last review, next
+    due, overdue days, record path, report path and covered scope - and returns
+    the gate's exit code. The ``--due`` switch names the invocation a scheduler
+    or a maintainer runs. It is read-only: no lock, no journal and no write. It
+    exits ``0`` only when the record is present, the report it names exists and
+    evidences the recorded date, and the due date has not elapsed; otherwise
+    ``1``; ``2`` is a usage error. The shared ``check`` lane reports the same
+    facts as ``WARN`` so ``ci-config`` never reddens for unrelated work.
+
 Check vocabulary
 ----------------
 
@@ -78,6 +88,25 @@ FAIL (exit ``1``)
     11. The generated ``roadmap-tree`` region in ``docs/ROADMAP.md`` is absent,
         stale against the current corpus, or contains a Mermaid diagram the
         renderer's structural validator rejects.
+    12. ``docs-link``: a relative link or heading anchor in any other ``*.md``
+        under ``docs/`` does not resolve. The seven genuinely broken anchors are
+        a declared baseline that reports as ``WARN`` until task ``394`` corrects
+        the text; anything else is a ``FAIL`` here.
+    13. ``frontmatter``: a domain document lacks ``id``, ``domain``, ``tags`` or
+        ``related``, a document id repeats, or a ``related`` entry resolves to
+        neither an id nor a path. The two root entry points
+        (``docs/README.md``, ``docs/SPEC.md``) are the documented exemption; the
+        eight live dangling entries are the declared baseline owned by ``394``.
+    14. ``docs-inventory-shape`` / ``docs-review-shape``: the inventory or
+        review record exists but violates its published schema.
+    15. ``mermaid-structure``: a fenced Mermaid diagram under ``docs/`` is
+        outside the subset the renderer emits. A pass is "structurally valid,
+        render unverified", never a claimed render.
+    16. ``generated-parity``: the delegated ``config-check --offline`` lane
+        reports drift in a generated artifact it owns.
+    17. The record-schema classes of :mod:`planning_state`: a duplicate key, a
+        multi-document record, an unknown version, a duplicate id, a retired-id
+        reuse, an objective-shape violation or a malformed receipts block.
 
 WARN (printed, exit stays ``0``)
     1. A milestone's ``review_by`` is in the past (or is not a date).
@@ -98,13 +127,26 @@ WARN (printed, exit stays ``0``)
     8. ``closure-state``: a terminal record in ``done/`` whose closure block is
        incomplete, or a research or audit record without a recorded verdict.
        Promotion owner is ``395`` while the legacy closures stand.
+    9. ``docs-link``: a broken anchor on the declared
+       :data:`planning_docs.KNOWN_BROKEN_ANCHORS` baseline, with owner ``394``.
+    10. ``frontmatter``: a dangling ``related`` entry on the declared
+        :data:`planning_docs.KNOWN_FRONTMATTER_GAPS` baseline, owner ``394``.
+    11. ``docs-inventory``: a document the inventory does not classify, or an
+        inventory source that does not exist, with owner ``394``.
+    12. ``docs-review``: a missing review record, a missing report, an elapsed
+        due date or a date the report does not evidence; the finding names the
+        reviewer, the next due date and the ``docs-audit --due`` command. This
+        class is never promoted in ``check``.
+    13. The loader's declared legacy record tolerances (an absent ``type`` or
+        ``priority``, a status outside the vocabulary), owner ``395``.
 
     Classes 4-7 come from :mod:`planning_graph`, the one readiness and
-    integrity implementation this module consumes. Under the milestone's
-    temporary compatibility policy each enters as ``WARN`` with an enumerable
-    finding set and a named promotion owner (``395`` promotes the ones it
-    clears); none is hidden, and none reddens the build for a defect the
-    milestone has already scheduled.
+    integrity implementation this module consumes. Classes 9-13 and the FAIL
+    classes 12-17 come from :mod:`planning_docs`, the one documentation reader.
+    Under the milestone's temporary compatibility policy each enters as
+    ``WARN`` with an enumerable finding set and a named promotion owner (``395``
+    promotes the ones it clears); none is hidden, and none reddens the build for
+    a defect the milestone has already scheduled.
 
 Interpretation notes (deliberate, because the contract is silent):
 
@@ -144,11 +186,18 @@ Interpretation notes (deliberate, because the contract is silent):
   same slug rule. It is a separate FAIL class from the roadmap-document link
   check so a broken skill reference is never confused with a broken roadmap
   link;
-* anchors are compared with the GitHub heading algorithm: strip emphasis and
-  punctuation, lower-case, then one hyphen per space. Duplicate-heading
-  suffixes (``-1``) are not modelled;
-* the numeric prefix is the leading digits of the filename, and a duplicate is
-  a duplicate regardless of which task directory holds it.
+* anchors are compared with GitHub's heading algorithm: lower-case, drop
+  punctuation except ``-`` and ``_``, one hyphen per space, and a repeated
+  heading numbered ``-1``, ``-2`` … in document order. ``_`` survives, which is
+  what makes ``#4-idx_aggregated_data_dims_gin`` resolve. The reader lives in
+  :mod:`planning_docs` and is shared by the roadmap links, the skill links and
+  the docs-wide class, so the three cannot disagree;
+* the docs-wide class reads every other ``*.md`` under ``docs/`` - the roadmap
+  documents above are excluded because checks 7 and 10 already own them - and
+  the frontmatter, inventory, review, generated-structure and record classes
+  come from :mod:`planning_docs`; the numeric prefix is the leading digits of
+  the filename, and a duplicate is a duplicate regardless of which task
+  directory holds it.
 """
 
 from __future__ import annotations
@@ -164,8 +213,8 @@ from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
 from typing import Any
-from urllib.parse import unquote
 
+import planning_docs
 import planning_graph
 import planning_lifecycle
 import planning_render
@@ -255,14 +304,6 @@ TABLE_HEADER = ("Milestone", "Status", "Owner", "Open tasks", "Next action")
 _TASK_NUMBER = re.compile(r"^(\d+)")
 _ISO_DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 _SIMPLE_FIELD = re.compile(r"^(?P<key>[a-z_]+):[ \t]*(?P<value>.*)$")
-# ``[label](target "optional title")`` with an optional ``<...>`` target form.
-_MARKDOWN_LINK = re.compile(
-    r"\[[^\]]*\]\(\s*(<[^>]+>|[^()\s]+)(?:\s+[\"'][^\"']*[\"'])?\s*\)"
-)
-_INLINE_CODE = re.compile(r"`[^`\n]*`")
-_URL_SCHEME = re.compile(r"^[A-Za-z][A-Za-z0-9+.\-]*:")
-_HEADING = re.compile(r"^(#{1,6})\s+(.*?)\s*#*\s*$")
-_SLUG_DROP = re.compile(r"[^\w\s-]")
 
 # Reading a repository file can fail on permissions and on non-UTF-8 content;
 # both are reported where they happen, never raised into the verdict.
@@ -754,60 +795,31 @@ def render_region(
 # ---------------------------------------------------------------------------
 # Link reading
 # ---------------------------------------------------------------------------
-
-
-def _non_fenced_lines(text: str) -> list[str]:
-    """Return the document's lines with fenced code blocks removed."""
-    kept: list[str] = []
-    fenced = False
-    for line in text.splitlines():
-        stripped = line.lstrip()
-        if stripped.startswith("```") or stripped.startswith("~~~"):
-            fenced = not fenced
-            continue
-        if not fenced:
-            kept.append(line)
-    return kept
-
-
-def _without_code(text: str) -> str:
-    """Return ``text`` without fenced blocks and inline code spans."""
-    return _INLINE_CODE.sub("", "\n".join(_non_fenced_lines(text)))
+#
+# The reader, the resolver and the GitHub anchor rule live in
+# :mod:`planning_docs`, the one implementation this module and the docs-wide
+# class share. Keeping the rule in one place is what stops the roadmap links,
+# the skill links and the ``docs/**`` gate from disagreeing about an anchor.
 
 
 def link_targets(text: str) -> list[str]:
     """Return the Markdown link targets of a document, in source order."""
-    return [
-        match.group(1).strip().strip("<>").strip()
-        for match in _MARKDOWN_LINK.finditer(_without_code(text))
-    ]
+    return planning_docs.link_targets(text)
 
 
 def slugify(heading: str) -> str:
     """Return the GitHub-style anchor slug of a heading."""
-    text = re.sub(r"[*_`]", "", heading.strip().lower())
-    text = _SLUG_DROP.sub("", text)
-    return re.sub(r"\s", "-", text)
+    return planning_docs.slugify(heading)
 
 
 def heading_slugs(text: str) -> set[str]:
     """Return the anchor slugs a document defines by its headings."""
-    slugs: set[str] = set()
-    for line in _non_fenced_lines(text):
-        match = _HEADING.match(line)
-        if match:
-            slugs.add(slugify(match.group(2)))
-    return slugs
+    return set(planning_docs.heading_slugs(text))
 
 
 def relative_target(source: Path, target: str) -> tuple[Path, str] | None:
     """Return ``(path, anchor)`` for a relative link, or ``None`` to skip it."""
-    if not target or _URL_SCHEME.match(target) or target.startswith("/"):
-        return None
-    path_part, _, anchor = target.partition("#")
-    path_part = unquote(path_part)
-    resolved = (source.parent / path_part).resolve() if path_part else source.resolve()
-    return resolved, anchor
+    return planning_docs.relative_target(source, target)
 
 
 def roadmap_documents(root: Path) -> list[Path]:
@@ -1155,46 +1167,11 @@ def _check_document_links(
 
     The check name is a parameter so the roadmap documents and the skill
     documents report under their own FAIL class while sharing the reader, the
-    resolver and the anchor rule. A link target is resolved from the source
-    file's own directory; anchors are validated against the target's headings.
+    resolver and the GitHub anchor rule of :mod:`planning_docs`. A link target
+    is resolved from the source file's own directory; anchors are validated
+    against the target's headings, duplicate headings included.
     """
-    relative = source.relative_to(root).as_posix()
-    try:
-        text = source.read_text(encoding="utf-8")
-    except READ_ERRORS as exc:
-        findings.append(Finding(LEVEL_FAIL, check, f"{relative} cannot be read: {exc}"))
-        return
-    slugs: dict[Path, set[str]] = {}
-    for target in link_targets(text):
-        pair = relative_target(source, target)
-        if pair is None:
-            continue
-        resolved, anchor = pair
-        if not resolved.exists():
-            findings.append(
-                Finding(LEVEL_FAIL, check, f"{relative} links to missing {target!r}")
-            )
-            continue
-        if not anchor:
-            continue
-        if resolved not in slugs:
-            try:
-                slugs[resolved] = (
-                    heading_slugs(resolved.read_text(encoding="utf-8"))
-                    if resolved.is_file()
-                    else set()
-                )
-            except READ_ERRORS as exc:
-                logger.warning("cannot read %s: %s", resolved, exc)
-                slugs[resolved] = set()
-        if anchor not in slugs[resolved]:
-            findings.append(
-                Finding(
-                    LEVEL_FAIL,
-                    check,
-                    f"{relative} links to unknown anchor {target!r}",
-                )
-            )
+    planning_docs.check_document_links(source, root, check, findings)
 
 
 def _check_links(root: Path, findings: list[Finding]) -> None:
@@ -1207,6 +1184,22 @@ def _check_skill_links(root: Path, findings: list[Finding]) -> None:
     """Check 10: every relative link in a skill document resolves."""
     for source in skill_documents(root):
         _check_document_links(source, root, "skill-link", findings)
+
+
+def _check_docs_links(root: Path, findings: list[Finding]) -> None:
+    """Check 12: every relative link and anchor under ``docs/**`` resolves.
+
+    The roadmap documents are excluded here because checks 7 and 10 already own
+    them; every other document under ``docs/`` is read with the same GitHub
+    anchor rule. The seven anchors no algorithm resolves yet are the declared
+    :data:`planning_docs.KNOWN_BROKEN_ANCHORS` baseline and report as ``WARN``
+    with owner ``394``; anything else is a ``FAIL``.
+    """
+    planning_docs.check_docs_links(
+        root,
+        findings,
+        exclude=roadmap_documents(root),
+    )
 
 
 def _check_orphans(root: Path, findings: list[Finding]) -> None:
@@ -1437,10 +1430,16 @@ def run_checks(root: Path) -> list[Finding]:
     _check_planning_graph(graph, findings)
     _check_links(root, findings)
     _check_skill_links(root, findings)
+    _check_docs_links(root, findings)
     _check_orphans(root, findings)
     _check_review_by(registry.milestones, findings)
     _check_done_statuses(tasks, findings, corpus.tasks)
     _check_tmp_retention(root, findings)
+    planning_docs.check_frontmatter(root, findings)
+    planning_docs.check_inventory(root, findings)
+    planning_docs.check_generated_freshness(root, findings)
+    planning_docs.check_records(corpus, findings)
+    findings.extend(planning_docs.review_cadence_findings(root))
     return findings
 
 
@@ -1464,6 +1463,51 @@ def _emit_check(root: Path, findings: Sequence[Finding]) -> int:
 def command_check(root: Path) -> int:
     """Run the checks and print the verdict."""
     return _emit_check(root, run_checks(root))
+
+
+def command_docs_audit(root: Path) -> int:
+    """Print the documentation review state and return the gate's exit code.
+
+    This is the hard gate a scheduler or a maintainer runs: read-only, no lock
+    and no journal. Exit ``0`` only when the record is present, its report
+    exists and evidences the recorded date, and the next due date has not
+    elapsed; exit ``1`` on any of those defects. The shared ``check`` lane
+    reports the same facts as warnings so ``ci-config`` never reddens for
+    unrelated work.
+    """
+    result = planning_docs.docs_audit_result(root)
+    review = result.review
+    sys.stdout.write(f"roadmap docs-audit ({root})\n")
+    if review is not None:
+        state = "present" if review.present else "missing"
+        cadence = (
+            f"{review.cadence_days} days"
+            if review.cadence_days is not None
+            else "<unknown>"
+        )
+        last_review = (
+            review.last_review.isoformat()
+            if review.last_review is not None
+            else "<unknown>"
+        )
+        next_due = (
+            review.next_due.isoformat()
+            if review.next_due is not None
+            else "<unknown>"
+        )
+        sys.stdout.write(f"  record: {review.record_path} ({state})\n")
+        sys.stdout.write(f"  owner: {review.owner or '<unknown>'}\n")
+        sys.stdout.write(f"  cadence: {cadence}\n")
+        sys.stdout.write(f"  last review: {last_review}\n")
+        sys.stdout.write(f"  next due: {next_due}\n")
+        sys.stdout.write(f"  overdue: {review.overdue_days} day(s)\n")
+        sys.stdout.write(f"  scope: {review.scope or '<unknown>'}\n")
+        sys.stdout.write(f"  report: {review.report or '<unknown>'}\n")
+    for finding in result.findings:
+        sys.stdout.write(f"  [FAIL] {finding.check}: {finding.detail}\n")
+    verdict = "current" if result.current else f"{len(result.findings)} problem(s)"
+    sys.stdout.write(f"verdict: {verdict} (exit {result.exit_code})\n")
+    return result.exit_code
 
 
 def command_render(root: Path) -> int:
@@ -2001,6 +2045,10 @@ def _build_parser() -> argparse.ArgumentParser:
     for name, help_text in (
         ("check", "Verify the registry, the task queue and the roadmap documents."),
         ("render", "Regenerate the Now block and the milestone tree in docs/ROADMAP.md."),
+        (
+            "docs-audit",
+            "Report the documentation review state; --due is the read-only gate.",
+        ),
     ):
         subparser = commands.add_parser(name, help=help_text, allow_abbrev=False)
         subparser.add_argument(
@@ -2011,6 +2059,12 @@ def _build_parser() -> argparse.ArgumentParser:
             default=None,
             help="Repository root to use (default: the checkout holding this tool).",
         )
+        if name == "docs-audit":
+            subparser.add_argument(
+                "--due",
+                action="store_true",
+                help="Report the due state; the command mutates nothing either way.",
+            )
     objective = commands.add_parser(
         "objective",
         help="Plan, print and apply one objective lifecycle transition.",
@@ -2050,6 +2104,8 @@ def main(argv: Sequence[str] | None = None, *, root: Path | None = None) -> int:
             return command_render(resolved)
         if options.command == "objective":
             return command_objective(resolved, options)
+        if options.command == "docs-audit":
+            return command_docs_audit(resolved)
         return command_check(resolved)
     except RoadmapError as exc:
         logger.error("%s", exc)

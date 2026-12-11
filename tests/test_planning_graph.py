@@ -1275,6 +1275,12 @@ def test_live_check_is_green_and_enumerates_its_classes(
         "closure-state",
         "review-by",
         "tmp-retention",
+        "docs-link",
+        "frontmatter",
+        "docs-inventory",
+        "docs-review",
+        "schema-missing-field",
+        "task-status",
         *planning_graph.GRAPH_CHECKS,
     }
     assert {
