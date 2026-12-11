@@ -85,6 +85,9 @@ WARN (printed, exit stays ``0``)
        continuation or deferral is overdue.
     7. ``milestone-continuation``: a current milestone has no next action that
        is a task, a blocker, a decision or an acceptance gate.
+    8. ``closure-state``: a terminal record in ``done/`` whose closure block is
+       incomplete, or a research or audit record without a recorded verdict.
+       Promotion owner is ``395`` while the legacy closures stand.
 
     Classes 4-7 come from :mod:`planning_graph`, the one readiness and
     integrity implementation this module consumes. Under the milestone's
@@ -222,6 +225,10 @@ TERMINAL_TASK_STATUSES = frozenset({
     "archived",
     "cancelled",
 })
+#: The closure-state class and its promotion owner while legacy closures stand.
+CHECK_CLOSURE_STATE = "closure-state"
+CLOSURE_PROMOTION_OWNER = "395"
+RESEARCH_TASK_TYPES = frozenset({"research", "audit"})
 # The queues that hold unfinished work. ``done`` is finished by location, and
 # ``plan/`` is no longer a queue: open work is ``todo/`` only.
 OPEN_QUEUES = frozenset({"todo"})
@@ -1239,19 +1246,76 @@ def _check_review_by(milestones: Sequence[Milestone], findings: list[Finding]) -
             )
 
 
-def _check_done_statuses(tasks: Sequence[TaskFile], findings: list[Finding]) -> None:
-    """WARN 2: a task archived under ``done/`` still claims another status."""
+def _closure_state_reasons(record: planning_state.TaskRecord) -> list[str]:
+    """Return why a terminal record's closure state is incomplete.
+
+    This is the presence half of the closure contract: the moving helper
+    (``check_task_move.py``) enforces the per-finding research completeness at
+    closure time, and the migration task ``395`` classifies the legacy records
+    from git evidence.
+    """
+    reasons: list[str] = []
+    if record.closure is None:
+        reasons.append("carries a terminal status but no closure block")
+    kind = (record.type or "").strip().lower()
+    if kind in RESEARCH_TASK_TYPES:
+        if record.research_verdict is None:
+            reasons.append(f"is a {kind} task without research_verdict")
+        else:
+            undisposed = [
+                item.id
+                for item in record.residual_items
+                if not item.disposition.strip()
+            ]
+            if undisposed:
+                reasons.append(
+                    "has residual items without a disposition: "
+                    f"{', '.join(undisposed)}"
+                )
+    return reasons
+
+
+def _check_done_statuses(
+    tasks: Sequence[TaskFile],
+    findings: list[Finding],
+    records: Sequence[planning_state.TaskRecord] = (),
+) -> None:
+    """WARN 2 and 8: the done queue and its recorded closure state.
+
+    WARN 2 is the pre-existing rule: a task archived under ``done/`` still
+    claims a non-terminal status. WARN 8 is the closure contract's presence
+    check: a terminal record must carry a complete closure block, and a
+    research or audit record must carry its verdict. Neither rewrites a value:
+    a record whose terminal state cannot be proven keeps its visible status.
+    """
     prefix = f"{DONE_DIRECTORY.as_posix()}/"
+    by_path = {record.source_path: record for record in records}
     for task in tasks:
         if not task.path.startswith(prefix):
             continue
-        if task.status.strip().lower() != "done":
-            shown = task.status or "<missing>"
+        status = task.status.strip().lower()
+        shown = task.status or "<missing>"
+        if status not in TERMINAL_TASK_STATUSES:
             findings.append(
                 Finding(
                     LEVEL_WARN,
                     "done-status",
                     f"{task.path} sits in the done queue with status {shown!r}",
+                )
+            )
+            continue
+        record = by_path.get(task.path)
+        if record is None:
+            reasons = ["has a terminal status but its closure state could not be read"]
+        else:
+            reasons = _closure_state_reasons(record)
+        if reasons:
+            findings.append(
+                Finding(
+                    LEVEL_WARN,
+                    CHECK_CLOSURE_STATE,
+                    f"{task.path} {'; '.join(reasons)} "
+                    f"(promotion owner {CLOSURE_PROMOTION_OWNER})",
                 )
             )
 
@@ -1363,7 +1427,7 @@ def run_checks(root: Path) -> list[Finding]:
     _check_skill_links(root, findings)
     _check_orphans(root, findings)
     _check_review_by(registry.milestones, findings)
-    _check_done_statuses(tasks, findings)
+    _check_done_statuses(tasks, findings, corpus.tasks)
     _check_tmp_retention(root, findings)
     return findings
 

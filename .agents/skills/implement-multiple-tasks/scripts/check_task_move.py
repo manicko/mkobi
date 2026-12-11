@@ -1,23 +1,101 @@
-"""Verify a task move without writing to the worktree, index, or Git objects."""
+"""Verify a state-bearing task move without writing to the worktree, index, or Git objects.
+
+The move records implementation; the closure block records the terminal state
+and the evidence that proves it.  A closure may change only the five lifecycle
+fields in :data:`LIFECYCLE_FIELDS`; every other top-level field is protected and
+is proven byte-identical to the snapshot taken before the move by
+:func:`protected_digest`.
+
+``snapshot`` records two digests: the record digest over the whole file, and the
+protected digest over every top-level field except the lifecycle ones.  The
+protected projection keeps each surviving field's own text, including its
+formatting, and only removes the lifecycle fields' text spans, so formatting
+elsewhere is untouched rather than reserialised.
+
+``verify`` requires the protected digest unchanged.  A changed record digest is
+accepted only when the protected digest proves that every difference lies inside
+:data:`LIFECYCLE_FIELDS`; a protected difference fails naming the field and both
+values.  The helper never rewrites a value to make a check pass: a terminal state
+it cannot prove stays visible as a non-terminal status.
+
+Refusal and finding codes
+-------------------------
+``DESTINATION-COLLISION``      the destination path already exists
+``WRONG-DIRECTORY``            the destination is not the terminal ``done/`` queue
+``PROTECTED-FIELD``            a protected top-level field changed
+``PROTECTED-CONTENT``          protected text changed without a nameable field
+``PROTECTED-PARSE``            the record is not a YAML mapping
+``NON-TERMINAL-STATUS``        the recorded status is not a terminal status
+``MILESTONE-MISMATCH``         ``roadmap_milestone`` disagrees with the reviewed one
+``OPEN-PREREQUISITE``          ``depends_on`` names a task that is not terminal
+``INCOMPLETE-CLOSURE``         the closure block is missing or malformed
+``MISSING-VERDICT``            a research or audit closure records no verdict
+``UNDISPOSED-FINDING``         a material finding has no residual disposition
+``OWNER-DECISION-WITHOUT-OWNER`` a residual item defers without naming an owner
+``NO-GO-NOT-CANCELLED``        a ``no-go`` verdict was not recorded as a cancellation
+``VERDICT-NOT-CANCELLED``      a releasing verdict was recorded as a cancellation
+``CANCELLED-WITHOUT-REASON``   a cancellation records no reason
+``CANCELLED-WITHOUT-SOURCE-VERDICT`` a research cancellation omits its verdict
+``GO-WITH-CHANGES-UNAMENDED``  a ``go-with-changes`` adjustment has no amendment
+"""
 
 import argparse
 import hashlib
 import logging
-from pathlib import Path
 import re
 import subprocess
 import sys
+from collections.abc import Mapping, Sequence
+from datetime import date
+from pathlib import Path
+
+import yaml
 
 logger = logging.getLogger(__name__)
 
+#: Exactly the fields a closure may change.  Everything else is protected.
+LIFECYCLE_FIELDS = (
+    "status",
+    "closure",
+    "research_verdict",
+    "residual_items",
+    "amendments",
+)
+TERMINAL_STATUSES = frozenset({
+    "done",
+    "accepted",
+    "superseded",
+    "archived",
+    "cancelled",
+})
+RESEARCH_TYPES = frozenset({"research", "audit"})
+RESEARCH_VERDICTS = ("go", "go-with-changes", "no-go")
+NO_CHANGE = "no-change"
+OWNER_DECISION = "owner-decision"
+_MISSING = "<missing>"
+_DIGEST = re.compile(r"[0-9a-f]{64}")
+_COMMIT = re.compile(r"(?:[0-9a-f]{40}|[0-9a-f]{64})")
+
 
 def git(*args: str) -> bytes:
+    """Run one read-only Git command and return its stdout."""
     return subprocess.run(
         ["git", *args], check=True, capture_output=True
     ).stdout
 
 
-def task_paths(value: str) -> tuple[Path, Path]:
+def refuse(code: str, detail: str) -> ValueError:
+    """Return one coded refusal."""
+    return ValueError(f"{code}: {detail}")
+
+
+def task_paths(value: str, destination: str | None = None) -> tuple[Path, Path]:
+    """Return the todo path and its terminal ``done/`` destination.
+
+    The destination is derived from the todo path unless ``destination`` is
+    supplied.  Either way it must name the terminal queue: a move to any other
+    directory is refused rather than silently normalised.
+    """
     original = Path(value)
     if (
         original.anchor
@@ -29,29 +107,409 @@ def task_paths(value: str) -> tuple[Path, Path]:
         raise ValueError("Use a repository-relative todo task path ending in .yaml or .md.")
     if not original.resolve().is_relative_to(Path.cwd()):
         raise ValueError("The task path must stay inside the repository.")
-    done = original.parent.with_name("done") / f"{original.stem}_DONE{original.suffix}"
+    if destination is None:
+        done = original.parent.with_name("done") / f"{original.stem}_DONE{original.suffix}"
+    else:
+        done = Path(destination)
+        if done.parent.name != "done":
+            raise refuse(
+                "WRONG-DIRECTORY",
+                f"the destination directory is not the terminal queue: {done.parent}",
+            )
+        if done.suffix != original.suffix:
+            raise refuse(
+                "WRONG-DIRECTORY",
+                f"the destination suffix {done.suffix!r} differs from {original.suffix!r}",
+            )
     if not done.resolve().is_relative_to(Path.cwd()):
         raise ValueError("The done path must stay inside the repository.")
     return original, done
 
 
 def digest(path: Path) -> str:
+    """Return the SHA-256 digest of the whole file."""
     if not path.is_file() or path.is_symlink():
         raise ValueError(f"Expected a regular task file: {path}")
     with path.open("rb") as source:
         return hashlib.file_digest(source, "sha256").hexdigest()
 
 
-def verify(original: Path, done: Path, expected: str, commit: str) -> None:
-    if not re.fullmatch(r"[0-9a-f]{64}", expected):
-        raise ValueError("Expected a full SHA-256 digest from snapshot.")
-    if not re.fullmatch(r"(?:[0-9a-f]{40}|[0-9a-f]{64})", commit):
+def _read_text(path: Path) -> str:
+    """Return the file's text after refusing a missing or linked file."""
+    if not path.is_file() or path.is_symlink():
+        raise ValueError(f"Expected a regular task file: {path}")
+    return path.read_text(encoding="utf-8")
+
+
+def _field_spans(text: str) -> list[tuple[str, int, int]]:
+    """Return ``(key, start, end)`` character spans of the top-level fields.
+
+    The span starts at the field's own line and ends after its value's last
+    line, so deleting it removes the field and nothing else.  YAML is composed,
+    never constructed or reserialised.
+    """
+    try:
+        node = yaml.compose(text, Loader=yaml.SafeLoader)
+    except yaml.YAMLError as exc:
+        raise refuse("PROTECTED-PARSE", f"the record is not readable as YAML: {exc}") from exc
+    if not isinstance(node, yaml.MappingNode):
+        raise refuse("PROTECTED-PARSE", "the record must hold a YAML mapping at the top level")
+    spans: list[tuple[str, int, int]] = []
+    for key_node, value_node in node.value:
+        if not isinstance(key_node, yaml.ScalarNode):
+            raise refuse("PROTECTED-PARSE", "every top-level key must be a scalar")
+        start = text.rfind("\n", 0, key_node.start_mark.index) + 1
+        end = value_node.end_mark.index
+        if text.startswith("\r\n", end):
+            end += 2
+        elif text.startswith("\n", end):
+            end += 1
+        spans.append((str(key_node.value), start, end))
+    return spans
+
+
+def protected_text(text: str) -> str:
+    """Return ``text`` with the lifecycle fields' own spans removed."""
+    spans = sorted(
+        (
+            (name, start, end)
+            for name, start, end in _field_spans(text)
+            if name in LIFECYCLE_FIELDS
+        ),
+        key=lambda span: span[1],
+        reverse=True,
+    )
+    result = text
+    for _name, start, end in spans:
+        result = result[:start] + result[end:]
+    return result.rstrip("\r\n") + "\n"
+
+
+def protected_digest(path: Path) -> str:
+    """Return the digest of every top-level field except the lifecycle fields."""
+    return hashlib.sha256(protected_text(_read_text(path)).encode("utf-8")).hexdigest()
+
+
+def snapshot(original: Path, done: Path) -> tuple[str, str]:
+    """Return the record and protected digests, refusing a destination collision."""
+    if done.exists() or done.is_symlink():
+        raise refuse("DESTINATION-COLLISION", f"the done path already exists: {done}")
+    return digest(original), protected_digest(original)
+
+
+def _fields(text: str) -> dict[str, object]:
+    """Return one task document as a mapping, refusing a non-mapping record."""
+    try:
+        document = yaml.safe_load(text)
+    except yaml.YAMLError as exc:
+        raise refuse("PROTECTED-PARSE", f"the record is not readable as YAML: {exc}") from exc
+    if not isinstance(document, Mapping):
+        raise refuse("PROTECTED-PARSE", "the record must hold a YAML mapping")
+    return {str(key): value for key, value in document.items()}
+
+
+def _shown(value: object) -> str:
+    """Return a bounded representation of one field value for a refusal."""
+    text = repr(value)
+    return text if len(text) <= 160 else f"{text[:157]}..."
+
+
+def _protected_difference(original_text: str, done_text: str) -> str | None:
+    """Return the first protected field that differs, or ``None``."""
+    before = _fields(original_text)
+    after = _fields(done_text)
+    for key in sorted(set(before) | set(after)):
+        if key in LIFECYCLE_FIELDS:
+            continue
+        old = before.get(key, _MISSING)
+        new = after.get(key, _MISSING)
+        if old != new:
+            return (
+                f"PROTECTED-FIELD: field {key!r} changed from {_shown(old)} "
+                f"to {_shown(new)}"
+            )
+    return None
+
+
+def _original_text(original: Path, commit: str) -> str | None:
+    """Return the todo file as the move commit's parent recorded it."""
+    try:
+        raw = git("show", f"{commit}^:{original.as_posix()}")
+    except subprocess.CalledProcessError:
+        return None
+    try:
+        return raw.decode("utf-8")
+    except UnicodeDecodeError:
+        return None
+
+
+def _as_sequence(value: object) -> list[object]:
+    """Return a scalar or a list as a list."""
+    if value is None:
+        return []
+    if isinstance(value, (list, tuple)):
+        return list(value)
+    return [value]
+
+
+def _task_documents(root: Path) -> dict[str, tuple[Path, Mapping[str, object]]]:
+    """Return every task record under the queues, indexed by id and prefix."""
+    base = root / ".ai" / "tasks"
+    if not base.is_dir():
+        return {}
+    index: dict[str, tuple[Path, Mapping[str, object]]] = {}
+    for directory in sorted(
+        path
+        for path in base.iterdir()
+        if path.is_dir() and path.name not in {"templates", "validation"}
+    ):
+        for path in sorted(
+            candidate
+            for candidate in directory.iterdir()
+            if candidate.is_file() and candidate.suffix in {".yaml", ".yml"}
+        ):
+            try:
+                document = _fields(path.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            identifier = document.get("id")
+            if isinstance(identifier, (str, int)) and not isinstance(identifier, bool):
+                index[str(identifier).strip()] = (path, document)
+            match = re.match(r"^(\d+)", path.name)
+            if match:
+                index.setdefault(match.group(1), (path, document))
+    return index
+
+
+def _valid_amendment(value: object) -> bool:
+    """Return whether one amendment carries actor, date, rationale and field."""
+    if not isinstance(value, Mapping):
+        return False
+    if any(not str(value.get(name) or "").strip() for name in ("actor", "rationale", "field")):
+        return False
+    try:
+        date.fromisoformat(str(value.get("date")))
+    except (TypeError, ValueError):
+        return False
+    return True
+
+
+def _valid_amendments(value: object) -> list[Mapping[str, object]]:
+    """Return the amendments that carry their attribution."""
+    return [entry for entry in _as_sequence(value) if _valid_amendment(entry)]
+
+
+def _unamended_dependents(
+    record: Mapping[str, object],
+    index: Mapping[str, tuple[Path, Mapping[str, object]]],
+    amendments: Sequence[Mapping[str, object]],
+) -> list[str]:
+    """Return findings for open dependents missing an attributed amendment."""
+    identifier = str(record.get("id") or "").strip()
+    fields = {
+        str(amendment.get("field") or "").strip()
+        for amendment in amendments
+        if str(amendment.get("field") or "").strip()
+    }
+    problems: list[str] = []
+    for dependent_id, (_path, dependent) in sorted(index.items()):
+        if dependent_id == identifier:
+            continue
+        status = str(dependent.get("status") or "").strip().lower()
+        if status in TERMINAL_STATUSES:
+            continue
+        references = {
+            str(reference).strip()
+            for reference in _as_sequence(dependent.get("depends_on"))
+        }
+        if identifier not in references:
+            continue
+        amended = {
+            str(amendment.get("field") or "").strip()
+            for amendment in _valid_amendments(dependent.get("amendments"))
+        }
+        for field in sorted(fields - amended):
+            problems.append(
+                "GO-WITH-CHANGES-UNAMENDED: dependent "
+                f"{dependent_id!r} depends on {identifier!r} but has no attributed "
+                f"amendment for field {field!r}"
+            )
+    return problems
+
+
+def closure_findings(
+    record: Mapping[str, object],
+    index: Mapping[str, tuple[Path, Mapping[str, object]]] | None = None,
+) -> list[str]:
+    """Return every closure-completeness finding for one terminal record."""
+    problems: list[str] = []
+    closure = record.get("closure")
+    if not isinstance(closure, Mapping):
+        return ["INCOMPLETE-CLOSURE: the closure block is missing"]
+    state = str(closure.get("state") or "").strip()
+    if state not in TERMINAL_STATUSES:
+        problems.append(
+            f"INCOMPLETE-CLOSURE: closure.state {state or '<missing>'!r} is not terminal"
+        )
+    for name in ("closed_by", "revision"):
+        if not str(closure.get(name) or "").strip():
+            problems.append(f"INCOMPLETE-CLOSURE: closure.{name} is missing")
+    try:
+        date.fromisoformat(str(closure.get("closed_at")))
+    except (TypeError, ValueError):
+        problems.append(
+            f"INCOMPLETE-CLOSURE: closure.closed_at {closure.get('closed_at')!r} "
+            "is not an ISO date"
+        )
+    kind = str(record.get("type") or "").strip().lower()
+    if kind not in RESEARCH_TYPES:
+        return problems
+    verdict = record.get("research_verdict")
+    if verdict not in RESEARCH_VERDICTS:
+        problems.append(
+            f"MISSING-VERDICT: {kind} task has research_verdict {verdict!r}"
+        )
+        return problems
+    entries = _as_sequence(record.get("residual_items"))
+    disposed: set[str] = set()
+    for entry in entries:
+        if not isinstance(entry, Mapping):
+            problems.append("INCOMPLETE-CLOSURE: a residual item is not a mapping")
+            continue
+        identifier = str(entry.get("id") or "").strip()
+        disposition = str(entry.get("disposition") or "").strip()
+        if not identifier:
+            problems.append("INCOMPLETE-CLOSURE: a residual item has no id")
+        if not disposition:
+            problems.append(
+                f"UNDISPOSED-FINDING: residual item {identifier or '<missing>'} "
+                "has no disposition"
+            )
+        if disposition == OWNER_DECISION and not str(entry.get("owner") or "").strip():
+            problems.append(
+                f"OWNER-DECISION-WITHOUT-OWNER: residual item {identifier or '<missing>'} "
+                "requires an owner"
+            )
+        if identifier:
+            disposed.add(identifier)
+    for finding in _as_sequence(record.get("source_findings")):
+        name = str(finding).strip()
+        if name and name not in disposed:
+            problems.append(
+                f"UNDISPOSED-FINDING: source finding {name!r} has no residual item"
+            )
+    if verdict == "no-go":
+        if state != "cancelled":
+            problems.append(
+                "NO-GO-NOT-CANCELLED: a no-go verdict requires closure.state "
+                "'cancelled'"
+            )
+        evidence = " ".join(
+            str(item) for item in _as_sequence(closure.get("evidence"))
+        ).strip()
+        if not evidence:
+            problems.append(
+                "CANCELLED-WITHOUT-REASON: a cancelled closure requires evidence "
+                "naming its reason"
+            )
+        if "no-go" not in evidence:
+            problems.append(
+                "CANCELLED-WITHOUT-SOURCE-VERDICT: a cancelled research closure "
+                "must record its source verdict 'no-go'"
+            )
+        return problems
+    if state == "cancelled":
+        problems.append(
+            f"VERDICT-NOT-CANCELLED: research_verdict {verdict!r} cannot close as "
+            "cancelled"
+        )
+    if verdict == "go-with-changes":
+        amendments = _valid_amendments(record.get("amendments"))
+        if not amendments:
+            problems.append(
+                "GO-WITH-CHANGES-UNAMENDED: a go-with-changes verdict requires an "
+                "attributed amendment"
+            )
+        if index is not None:
+            problems.extend(_unamended_dependents(record, index, amendments))
+    return problems
+
+
+def _check_prerequisites(
+    record: Mapping[str, object],
+    index: Mapping[str, tuple[Path, Mapping[str, object]]],
+) -> None:
+    """Refuse a move whose open prerequisite is not terminal.
+
+    "Open" follows the repository's queue rule: a task is open when it sits in
+    ``todo/`` and its declared status is not terminal.  A record in ``done/`` is
+    finished by location even when a legacy move left its status non-terminal;
+    ``roadmap.py check`` reports that contradiction, and ``395`` classifies it.
+    A cancelled prerequisite satisfies nothing, whatever its queue.
+    """
+    for reference in _as_sequence(record.get("depends_on")):
+        identifier = str(reference).strip()
+        if not identifier:
+            continue
+        entry = index.get(identifier)
+        if entry is None:
+            raise refuse(
+                "OPEN-PREREQUISITE",
+                f"depends_on names {identifier!r}, which no task record resolves",
+            )
+        path, prerequisite = entry
+        status = str(prerequisite.get("status") or "").strip().lower()
+        if status == "cancelled":
+            raise refuse(
+                "OPEN-PREREQUISITE",
+                f"depends_on names {identifier!r}, which is cancelled and never "
+                "satisfies a dependent",
+            )
+        queue = path.parent.name
+        if queue == "todo" and status not in TERMINAL_STATUSES:
+            raise refuse(
+                "OPEN-PREREQUISITE",
+                f"depends_on names {identifier!r} in the open queue with "
+                f"non-terminal status {status or '<missing>'!r}",
+            )
+
+
+def verify(
+    original: Path,
+    done: Path,
+    expected_record: str,
+    expected_protected: str,
+    commit: str,
+    milestone: str | None = None,
+    root: Path | None = None,
+) -> None:
+    """Verify a state-bearing move, refusing every unproven terminal state."""
+    if not _DIGEST.fullmatch(expected_record):
+        raise ValueError("Expected the record SHA-256 digest from snapshot.")
+    if not _DIGEST.fullmatch(expected_protected):
+        raise ValueError("Expected the protected SHA-256 digest from snapshot.")
+    if not _COMMIT.fullmatch(commit):
         raise ValueError("Expected a full Git commit hash.")
     git("rev-parse", "--verify", f"{commit}^{{commit}}")
+    if done.parent.name != "done":
+        raise refuse(
+            "WRONG-DIRECTORY",
+            f"the destination directory is not the terminal queue: {done.parent}",
+        )
     if original.exists() or original.is_symlink():
         raise ValueError(f"The original task still exists: {original}")
-    if digest(done) != expected:
-        raise ValueError(f"The task contents changed: {done}")
+    actual_protected = protected_digest(done)
+    if actual_protected != expected_protected:
+        original_text = _original_text(original, commit)
+        if original_text is not None:
+            difference = _protected_difference(original_text, _read_text(done))
+            if difference is not None:
+                raise ValueError(difference)
+        raise refuse(
+            "PROTECTED-CONTENT",
+            f"the protected content of {done} changed (protected "
+            f"{actual_protected}, expected {expected_protected})",
+        )
     paths = git(
         "--literal-pathspecs", "ls-tree", "-z", "--name-only", commit, "--",
         original.as_posix(), done.as_posix(),
@@ -62,25 +520,56 @@ def verify(original: Path, done: Path, expected: str, commit: str) -> None:
     local = git("hash-object", f"--path={done.as_posix()}", "--", done.as_posix())
     if committed != local:
         raise ValueError("The committed task differs from the verified working file.")
+    document = _fields(_read_text(done))
+    status = str(document.get("status") or "").strip().lower()
+    if status not in TERMINAL_STATUSES:
+        raise refuse(
+            "NON-TERMINAL-STATUS",
+            f"the recorded status {status or '<missing>'!r} is not terminal",
+        )
+    if milestone is not None:
+        claimed = str(document.get("roadmap_milestone") or "").strip()
+        if claimed != milestone:
+            raise refuse(
+                "MILESTONE-MISMATCH",
+                f"roadmap_milestone {claimed or '<missing>'!r} disagrees with the "
+                f"reviewed {milestone!r}",
+            )
+    index = _task_documents(root if root is not None else Path.cwd())
+    _check_prerequisites(document, index)
+    problems = closure_findings(document, index)
+    if problems:
+        raise ValueError("; ".join(problems))
+    logger.info("Verified task move in %s", commit)
 
 
 def main() -> int:
+    """Run the snapshot or verify command."""
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
-    commands.add_parser("snapshot").add_argument("task")
+    snapshot_args = commands.add_parser("snapshot")
+    snapshot_args.add_argument("task")
+    snapshot_args.add_argument("--destination")
     verify_args = commands.add_parser("verify")
-    for argument in ("task", "digest", "commit"):
+    for argument in ("task", "record", "protected", "commit"):
         verify_args.add_argument(argument)
+    verify_args.add_argument("--milestone")
+    verify_args.add_argument("--destination")
     args = parser.parse_args()
     try:
-        original, done = task_paths(args.task)
+        original, done = task_paths(args.task, args.destination)
         if args.command == "snapshot":
-            if done.exists() or done.is_symlink():
-                raise ValueError(f"The done path already exists: {done}")
-            sys.stdout.write(f"{digest(original)}\n")
+            record, protected = snapshot(original, done)
+            sys.stdout.write(f"record {record}\nprotected {protected}\n")
         else:
-            verify(original, done, args.digest, args.commit)
-            logger.info("Verified task move in %s", args.commit)
+            verify(
+                original,
+                done,
+                args.record,
+                args.protected,
+                args.commit,
+                milestone=args.milestone,
+            )
     except subprocess.CalledProcessError as error:
         logger.error("%s", error.stderr.decode(errors="replace").strip() or error)
         return 1

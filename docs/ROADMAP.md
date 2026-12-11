@@ -28,11 +28,11 @@ related:
 | [PA-ING-05](roadmap/r-01-pa-ingestion.md#pa-ing-05) | in-progress | implementor | 0 | Acceptance gate: no open task; 17 delivered task(s) await acceptance |
 | [PA-ING-06](roadmap/r-01-pa-ingestion.md#pa-ing-06) | in-progress | implementor | 0 | Acceptance gate: no open task; 20 delivered task(s) await acceptance |
 | [IA-01](roadmap/r-03-identity-access.md#ia-01) | in-progress | tech-lead | 0 | Acceptance gate: no open task; 4 delivered task(s) await acceptance |
-| [TRR-01](roadmap/r-04-theiss-row-reduction.md#trr-01) | in-progress | tech-lead | 3 | 339 - Decide whether the aggregated_data dims GIN index is needed — keep, drop, or research |
+| [TRR-01](roadmap/r-04-theiss-row-reduction.md#trr-01) | in-progress | tech-lead | 3 | 389 - Make a corpus-scale APPEND startable: the append-overlap pass must not outlive the execution lease |
 | [TRR-02](roadmap/r-04-theiss-row-reduction.md#trr-02) | in-progress | tech-lead | 11 | 309 - Verify Theiss aggregate optimization parity and performance |
 | [DAI-01](roadmap/r-05-dashboard-interaction-architecture.md#dai-01) | in-progress | tech-lead | 1 | 382 - Verify integrated interaction and performance |
 | [MAINT-01](roadmap/r-06-maintenance-quality.md#maint-01) | in-progress | tech-lead | 4 | 383 - Diagnose and fix the mixed-session defect that hangs `test-fresh` |
-| [PWF-01](roadmap/r-06-planning-workflow.md#pwf-01) | in-progress | tech-lead | 9 | 391 blocked - prerequisite 390 is blocked: belongs to milestone 'PERF-02', which is accepted and takes no new work |
+| [PWF-01](roadmap/r-06-planning-workflow.md#pwf-01) | in-progress | tech-lead | 8 | 391 blocked - prerequisite 390 is blocked: belongs to milestone 'PERF-02', which is accepted and takes no new work |
 | [M03](roadmap/r-02-m03-release.md#m03) | blocked | maintainer | 2 | Maintainer publishes the PR workflow, runs the hosted pilot, and supplies the registry and rollback inputs |
 <!-- END:now -->
 <!-- BEGIN:roadmap-tree -->
@@ -47,11 +47,11 @@ related:
 | [PA-ING-06](roadmap/r-01-pa-ingestion.md#pa-ing-06) | in-progress | implementor | none | 0 / 0 / 0 | Acceptance gate: no open task; 20 delivered task(s) await acceptance |
 | [IA-01](roadmap/r-03-identity-access.md#ia-01) | in-progress | tech-lead | none | 0 / 0 / 0 | Acceptance gate: no open task; 4 delivered task(s) await acceptance |
 | [M03](roadmap/r-02-m03-release.md#m03) | blocked | maintainer | none | 2 / 0 / 2 | Maintainer publishes the PR workflow, runs the hosted pilot, and supplies the registry and rollback inputs |
-| [TRR-01](roadmap/r-04-theiss-row-reduction.md#trr-01) | in-progress | tech-lead | none | 2 / 1 / 1 | 339 - Decide whether the aggregated_data dims GIN index is needed — keep, drop, or research |
+| [TRR-01](roadmap/r-04-theiss-row-reduction.md#trr-01) | in-progress | tech-lead | none | 3 / 2 / 1 | 389 - Make a corpus-scale APPEND startable: the append-overlap pass must not outlive the execution lease |
 | [TRR-02](roadmap/r-04-theiss-row-reduction.md#trr-02) | in-progress | tech-lead | none | 11 / 2 / 9 | 309 - Verify Theiss aggregate optimization parity and performance |
 | [DAI-01](roadmap/r-05-dashboard-interaction-architecture.md#dai-01) | in-progress | tech-lead | none | 1 / 1 / 0 | 382 - Verify integrated interaction and performance |
 | [MAINT-01](roadmap/r-06-maintenance-quality.md#maint-01) | in-progress | tech-lead | none | 4 / 3 / 0 | 383 - Diagnose and fix the mixed-session defect that hangs `test-fresh` |
-| [PWF-01](roadmap/r-06-planning-workflow.md#pwf-01) | in-progress | tech-lead | active 1 | 7 / 0 / 3 | 391 blocked - prerequisite 390 is blocked: belongs to milestone 'PERF-02', which is accepted and takes no new work |
+| [PWF-01](roadmap/r-06-planning-workflow.md#pwf-01) | in-progress | tech-lead | active 1 | 6 / 0 / 3 | 391 blocked - prerequisite 390 is blocked: belongs to milestone 'PERF-02', which is accepted and takes no new work |
 
 ## Global milestone map
 
@@ -255,6 +255,7 @@ flowchart TD
     t_339["339 · ready · implementation"]
     t_364["364 · done · research"]
     t_366["366 · done · implementation"]
+    t_389["389 · ready · bugfix"]
     g_blocker_338 -.-> t_338
     m_TRR_01 --> t_319
     m_TRR_01 --> t_320
@@ -279,6 +280,7 @@ flowchart TD
     m_TRR_01 --> t_339
     m_TRR_01 --> t_364
     m_TRR_01 --> t_366
+    m_TRR_01 --> t_389
     classDef blocker fill:#fdecea,stroke:#c0392b,color:#7b241c
     classDef done fill:#e8f5e9,stroke:#2e7d32,color:#1b5e20
     classDef milestone fill:#e0e7ff,stroke:#6366f1,color:#000000
@@ -286,7 +288,7 @@ flowchart TD
     class g_blocker_338 blocker
     class t_319,t_320,t_321,t_322,t_323,t_324,t_325,t_326,t_327,t_328,t_329,t_330,t_331,t_332,t_333,t_334,t_335,t_336,t_337,t_364,t_366 done
     class m_TRR_01 milestone
-    class t_338,t_339 task
+    class t_338,t_339,t_389 task
 ```
 
 ### TRR-02 · Theiss dashboard follow-ups
@@ -454,7 +456,6 @@ flowchart TD
     m_PWF_01["PWF-01 · Outcome-driven planning workflow · in-progress"]
     o_OBJ_001["OBJ-001 · active"]
     t_387["387 · pending · implementation"]
-    t_389["389 · pending · implementation"]
     t_391["391 · blocked · implementation"]
     t_393["393 · pending · implementation"]
     t_394["394 · pending · documentation"]
@@ -465,7 +466,6 @@ flowchart TD
     g_blocker_397 -.-> t_397
     m_PWF_01 --> o_OBJ_001
     o_OBJ_001 --> t_387
-    o_OBJ_001 --> t_389
     o_OBJ_001 --> t_391
     o_OBJ_001 --> t_393
     o_OBJ_001 --> t_394
@@ -478,7 +478,7 @@ flowchart TD
     class g_blocker_391,g_blocker_395,g_blocker_397 blocker
     class m_PWF_01 milestone
     class o_OBJ_001 objective
-    class t_387,t_389,t_391,t_393,t_394,t_395,t_397 task
+    class t_387,t_391,t_393,t_394,t_395,t_397 task
 ```
 
 ## Dependency graph
@@ -614,11 +614,10 @@ flowchart LR
     t_382["382 · ready · verification"]
     t_383["383 · ready · implementation"]
     t_384["384 · ready · implementation"]
-    t_385["385 · ready · research"]
     t_386["386 · blocked · implementation"]
     t_387["387 · pending · implementation"]
     t_388["388 · blocked · implementation"]
-    t_389["389 · pending · implementation"]
+    t_389["389 · ready · bugfix"]
     t_390["390 · blocked · research"]
     t_391["391 · blocked · implementation"]
     t_392["392 · pending · implementation"]
@@ -813,7 +812,6 @@ flowchart LR
     t_383 --> t_388
     t_383 --> t_392
     t_384 --> t_387
-    t_385 --> t_389
     t_386 --> t_388
     t_387 --> t_391
     t_389 --> t_388
@@ -842,7 +840,7 @@ flowchart LR
     classDef task fill:#cfe8ff,stroke:#2f6f9f,color:#000000
     class g_external_282_0,g_external_399_0,g_milestone_M03,g_unresolved_028_0,g_unresolved_106_0,g_unresolved_154_0,g_unresolved_187_0,g_unresolved_210_1,g_unresolved_216_0,g_unresolved_216_1 blocker
     class t_028,t_106,t_154,t_187,t_208,t_209,t_248,t_251,t_259,t_260,t_262,t_263,t_264,t_265,t_267,t_268,t_269,t_270,t_271,t_273,t_274,t_275,t_276,t_277,t_278,t_279,t_280,t_281,t_282,t_283,t_284,t_289,t_290,t_293,t_294,t_295,t_296,t_301,t_302,t_306,t_307,t_308,t_310,t_311,t_312,t_313,t_318,t_319,t_320,t_321,t_322,t_323,t_324,t_325,t_326,t_327,t_328,t_329,t_330,t_331,t_332,t_333,t_334,t_335,t_336,t_337,t_340,t_341,t_342,t_343,t_344,t_345,t_346,t_347,t_348,t_349,t_350,t_351,t_352,t_353,t_354,t_355,t_356,t_357,t_363,t_364,t_366,t_367,t_368,t_369,t_370,t_371,t_372,t_373,t_374,t_375,t_376,t_377,t_378,t_379,t_380,t_381,t_398,t_399,t_401 done
-    class t_210,t_216,t_252,t_309,t_314,t_315,t_316,t_338,t_358,t_359,t_360,t_361,t_362,t_365,t_382,t_383,t_384,t_385,t_386,t_387,t_388,t_389,t_390,t_391,t_392,t_393,t_394,t_395,t_397 task
+    class t_210,t_216,t_252,t_309,t_314,t_315,t_316,t_338,t_358,t_359,t_360,t_361,t_362,t_365,t_382,t_383,t_384,t_386,t_387,t_388,t_389,t_390,t_391,t_392,t_393,t_394,t_395,t_397 task
 ```
 
 ## Legend

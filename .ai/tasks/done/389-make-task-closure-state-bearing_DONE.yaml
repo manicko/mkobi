@@ -1,7 +1,7 @@
 id: '389'
 title: "Make task closure state-bearing without weakening requirement protection"
 type: implementation
-status: pending
+status: done
 priority: high
 risk: high
 roadmap_milestone: PWF-01
@@ -171,3 +171,14 @@ documentation_impact:
     No `docs/` change here: the closure contract is written once by 385, and the caller text that
     still mandates the byte-identical move belongs to 390. Editing either from this task would create
     the second home the milestone removes.
+
+closure:
+  state: done
+  closed_by: implementor
+  closed_at: 2026-12-12
+  revision: 7da5ef93c3a6508470f6f55eeeca48fb7306b94d
+  evidence:
+    - "uv run --no-sync pytest tests/test_check_task_move.py -q --no-cov: 29 passed"
+    - "uv run --no-sync ruff check .ai/tools/roadmap.py .agents/skills/implement-multiple-tasks/scripts/check_task_move.py tests/test_check_task_move.py: All checks passed!"
+    - "uv run --no-sync python .ai/tools/roadmap.py check: 0 fail, 117 warn (exit 0)"
+    - "protected digest 84e3dbc4a6c94a98a42184f524f0a9290b6dfd783ae29ef678d07f13cb16243f is unchanged; only status and closure changed"

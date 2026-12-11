@@ -1270,7 +1270,13 @@ def test_live_check_is_green_and_enumerates_its_classes(
         counts[finding.level + " " + finding.check] = (
             counts.get(finding.level + " " + finding.check, 0) + 1
         )
-    allowed = {"done-status", "review-by", "tmp-retention", *planning_graph.GRAPH_CHECKS}
+    allowed = {
+        "done-status",
+        "closure-state",
+        "review-by",
+        "tmp-retention",
+        *planning_graph.GRAPH_CHECKS,
+    }
     assert {
         finding.check for finding in findings
     } <= allowed
