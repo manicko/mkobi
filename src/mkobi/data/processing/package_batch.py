@@ -21,7 +21,6 @@ from mkobi.dashboard_packages.models import (
 )
 from mkobi.dashboard_packages.registry import Preprocessor, get_preprocessor
 from mkobi.dashboard_packages.theiss.numeric_input import (
-    is_blank_numeric,
     numeric_fields,
     resolve_source_columns,
 )
@@ -70,6 +69,17 @@ _CONTRIBUTION_FACTS = "__mkobi_contribution_facts"
 _BLANK_ORDINAL_PREFIX = "__mkobi_record_ordinal"
 _BLANK_CELLS_COLUMN = "__mkobi_blank_cells"
 _BLANK_LABELS_COLUMN = "__mkobi_blank_labels"
+
+# Python's ``str.strip()`` whitespace class — exactly ``str.isspace()`` — which
+# the shipped ``is_blank_numeric`` strips. Polars' default ``strip_chars()``
+# follows the Unicode ``White_Space`` property, which omits the four separators
+# U+001C-U+001F that Python counts as whitespace, so the set is named explicitly
+# here and the equivalence test derives the same set from ``str.isspace()``.
+_BLANK_WHITESPACE = (
+    "\t\n\x0b\x0c\r\x1c\x1d\x1e\x1f \x85\xa0\u1680"
+    "\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a"
+    "\u2028\u2029\u202f\u205f\u3000"
+)
 
 
 class _Budget:
@@ -216,18 +226,22 @@ def _source_columns(
 def _blank_flag(raw: str, separator: str, field: str) -> pl.Expr:
     """One declared numeric column's blank flag, per record of this reader.
 
-    The shared predicate runs once per record. A null token — including the
-    blank cell of a column the reader typed as all-null — reaches the predicate
-    as exactly that, because ``skip_nulls`` keeps it visible as "no token".
+    The predicate is one vectorised expression over the materialised frame, not
+    a Python call per cell. A token is blank exactly when it is null, empty, or
+    whitespace-only under ``str.strip()`` — the same class ``is_blank_numeric``
+    strips. A column the reader typed as all-null is cast to text first so every
+    cell reads as null and keeps ``fill_null``'s "no token is blank" outcome,
+    matching the shipped predicate's ``skip_nulls=False`` treatment. The
+    separator is carried for signature parity with ``is_blank_numeric``; it never
+    changes whether a token is blank.
     """
+    del separator
     return (
         pl
         .col(raw)
-        .map_elements(
-            lambda cell, separator=separator: is_blank_numeric(cell, separator),
-            return_dtype=pl.Boolean,
-            skip_nulls=False,
-        )
+        .cast(pl.String)
+        .str.strip_chars(_BLANK_WHITESPACE)
+        .eq(pl.lit(""))
         .fill_null(pl.lit(True))
         .alias(field)
     )

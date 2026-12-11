@@ -11,6 +11,7 @@ import json
 import re
 from typing import Any
 
+import polars as pl
 import pytest
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
@@ -20,11 +21,27 @@ from sqlalchemy import select, update
 from mkobi.api.deps import get_db_dependency, get_ingestion_batch_service
 from mkobi.api.routes.ingestion_batches import router
 from mkobi.config import ManagedBatchSettings, get_config
-from mkobi.data.processing.package_batch import prepare_batch
+from mkobi.dashboard_packages.models import (
+    PackageProcessingDefinition,
+    PackageSourceField,
+)
+from mkobi.dashboard_packages.theiss.numeric_input import is_blank_numeric
+from mkobi.dashboard_packages.theiss.preprocessing import processing_definition
+from mkobi.data.processing.package_batch import (
+    _BLANK_ORDINAL_PREFIX,
+    _BLANK_WHITESPACE,
+    _blank_diagnostics,
+    _blank_evidence,
+    _blank_flag,
+    _source_columns,
+    prepare_batch,
+)
 from mkobi.db.models.ingestion_batch import IngestionBatchMember
 from mkobi.db.models.user import User
-from mkobi.models.enums import IngestionMemberStatus, UserRole
+from mkobi.models.enums import IngestionMemberStatus, PackageParser, UserRole
 from mkobi.models.ingestion_batch import (
+    BLANK_COLUMNS_MAX,
+    BLANK_SAMPLES_MAX,
     BatchStatus,
     blank_diagnostics_of,
 )
@@ -486,6 +503,10 @@ async def test_serialized_route_response_matches_the_frontend_diagnostics_shape(
         "counts",
         "error",
         "blank_numeric_cells",
+        # The stage-timing pair is part of the published member contract
+        # (optional on the wire; required here as serialised keys).
+        "preparing_started_at",
+        "prepared_at",
     }
     diagnostics = _BlankNumericCellDiagnostics.model_validate(
         member["blank_numeric_cells"]
@@ -577,3 +598,213 @@ async def test_another_user_cannot_read_the_batch_status(managed_case):
         async with maker() as db:
             await db.execute(delete(User).where(User.id == other.id))
             await db.commit()
+
+
+# --- Vectorised blank predicate: equivalence with the shipped rule -----------
+
+# One token per row, covering every class the predicate must separate: the empty
+# string and each whitespace character (the divergence U+001C-U+001F included),
+# the agreement controls NBSP and the Unicode spaces, and the value cases — a
+# supplied zero, an integer-like token, a decimal-comma value, signed values,
+# the non-finite tokens, and malformed tokens that must stay non-blank.
+_BLANK_TRUTH_SET: tuple[str | None, ...] = (
+    None,
+    "",
+    " ",
+    "\t",
+    "\n",
+    "\r",
+    "\x0b",
+    "\x0c",
+    "\x1c",
+    "\x1d",
+    "\x1e",
+    "\x1f",
+    "\xa0",
+    "\u2007",
+    "\u2028",
+    "\x85",
+    "\xa0 ",
+    " \xa0",
+    "  padded  ",
+    "0",
+    "007",
+    "1,5",
+    "-1.5",
+    "+2",
+    "nan",
+    "inf",
+    "-inf",
+    "1,2,3",
+    "abc",
+    "12..4",
+    "1 ",
+    " 1",
+)
+
+
+def _shipped_flag_expr(raw: str, separator: str, field: str) -> pl.Expr:
+    """The shipped per-cell predicate, rebuilt independently of production."""
+    return (
+        pl
+        .col(raw)
+        .map_elements(
+            lambda cell: is_blank_numeric(cell, separator),
+            return_dtype=pl.Boolean,
+            skip_nulls=False,
+        )
+        .fill_null(pl.lit(True))
+        .alias(field)
+    )
+
+
+def _numeric_columns(processing: PackageProcessingDefinition) -> dict[str, str]:
+    """Each declared numeric field's raw source, resolved exactly as production."""
+    present = pl.DataFrame({item.source: [] for item in processing.fields})
+    return _source_columns(present, processing)
+
+
+def _payload_json(payload: Any) -> str:
+    """The canonical serialised form: sorted keys, ``None`` for no diagnostics."""
+    document = None if payload is None else payload.model_dump(mode="json")
+    return json.dumps(document, sort_keys=True)
+
+
+def _assert_equivalent_diagnostics(
+    raw: pl.DataFrame, processing: PackageProcessingDefinition
+) -> None:
+    """Both predicates over the same records yield one byte-identical payload."""
+    columns = _source_columns(raw, processing)
+    separator = processing.decimal_separator
+    shipped = raw.select([
+        _shipped_flag_expr(raw_column, separator, field)
+        for field, raw_column in columns.items()
+    ]).with_row_index(_BLANK_ORDINAL_PREFIX, offset=1)
+    vectorised = _blank_evidence(raw, processing)
+    assert vectorised.equals(shipped)
+    shipped_payload = _blank_diagnostics(shipped, processing)
+    vectorised_payload = _blank_diagnostics(vectorised, processing)
+    assert vectorised_payload == shipped_payload
+    assert _payload_json(vectorised_payload) == _payload_json(shipped_payload)
+
+
+def test_blank_whitespace_is_python_strip_class():
+    """The explicit set is exactly Python's ``str.isspace()`` set, no more, no less."""
+    derived = "".join(chr(cp) for cp in range(0x110000) if chr(cp).isspace())
+    assert _BLANK_WHITESPACE == derived
+
+
+def test_vectorised_blank_flag_matches_the_shipped_predicate():
+    """Every truth-set token gets the shipped verdict, for every numeric field."""
+    processing = processing_definition()
+    separator = processing.decimal_separator
+    columns = _numeric_columns(processing)
+    assert columns, "the fixture must hold at least one declared numeric field"
+    expected = [is_blank_numeric(token, separator) for token in _BLANK_TRUTH_SET]
+    for field, raw in columns.items():
+        frame = pl.DataFrame({
+            raw: pl.Series(list(_BLANK_TRUTH_SET), dtype=pl.String)
+        })
+        vectorised = frame.select(_blank_flag(raw, separator, field))[field].to_list()
+        assert vectorised == expected, field
+
+
+def test_vectorised_blank_flag_reads_an_all_null_column_as_blank():
+    """A reader-typed all-null column stays blank, exactly as the shipped rule."""
+    processing = processing_definition()
+    separator = processing.decimal_separator
+    frame = pl.DataFrame(
+        {"RtgPerSum": [None, None, None]}, schema={"RtgPerSum": pl.Null}
+    )
+    shipped = frame.select(
+        _shipped_flag_expr("RtgPerSum", separator, "RtgPerSum")
+    )["RtgPerSum"].to_list()
+    vectorised = frame.select(
+        _blank_flag("RtgPerSum", separator, "RtgPerSum")
+    )["RtgPerSum"].to_list()
+    assert shipped == vectorised == [True, True, True]
+
+
+def _raw_payload_frame(processing: PackageProcessingDefinition) -> pl.DataFrame:
+    """Three records: two affected, every value class, under both caps."""
+    columns = list(_numeric_columns(processing).values())
+    rows = [
+        [None, "", " ", "\t", "\x1c", "\xa0"],
+        ["0", "1,5", "-1.5", "+2", "nan", "12..4"],
+        [None, "1", "2", "3", "4", "5"],
+    ]
+    return pl.DataFrame({
+        raw: pl.Series([row[index] for row in rows], dtype=pl.String)
+        for index, raw in enumerate(columns)
+    })
+
+
+def test_diagnostics_payload_is_byte_identical():
+    """A curated fixture produces equal payloads and equal sorted JSON."""
+    processing = processing_definition()
+    _assert_equivalent_diagnostics(_raw_payload_frame(processing), processing)
+
+
+def test_diagnostics_payload_agrees_when_every_token_appears():
+    """Every truth-set token in a record still yields one equal payload."""
+    processing = processing_definition()
+    frame = pl.DataFrame({
+        raw: pl.Series(list(_BLANK_TRUTH_SET), dtype=pl.String)
+        for raw in _numeric_columns(processing).values()
+    })
+    _assert_equivalent_diagnostics(frame, processing)
+
+
+def _wide_processing(width: int) -> PackageProcessingDefinition:
+    """A synthetic contract with ``width`` decimal fields, to trip the column cap."""
+    fields = [
+        PackageSourceField(
+            source=f"S{index:02d}", field=f"F{index:02d}", parser=PackageParser.DECIMAL
+        )
+        for index in range(width)
+    ]
+    fields.extend([
+        PackageSourceField(
+            source="Competitor", field="competitor", parser=PackageParser.ELIGIBILITY
+        ),
+        PackageSourceField(
+            source="researchDate", field="date", parser=PackageParser.DATE
+        ),
+    ])
+    return PackageProcessingDefinition(
+        delimiter=";",
+        encoding="utf-8",
+        decimal_separator=",",
+        date_format="%Y-%m-%d",
+        fields=fields,
+        derived_fields=[],
+        base_grain=["date"],
+        eligibility_field="competitor",
+        eligibility_value="yes",
+        channel_suffix="(Network)",
+        unknown_prime_values=["N/A"],
+        unknown_prime_label="Unknown",
+        ratings_are_supplied_sums=False,
+        multiply_ratings_by_quantity=False,
+        preserve_zero_duration=False,
+    )
+
+
+def test_diagnostics_payload_is_byte_identical_when_truncated():
+    """Both caps trip and both implementations still serialise the same payload."""
+    processing = _wide_processing(BLANK_COLUMNS_MAX + 1)
+    columns = list(_numeric_columns(processing).values())
+    rows = [
+        [None if (row + index) % 2 else " " for index in range(len(columns))]
+        for row in range(BLANK_SAMPLES_MAX + 1)
+    ]
+    raw = pl.DataFrame({
+        raw_column: pl.Series([row[index] for row in rows], dtype=pl.String)
+        for index, raw_column in enumerate(columns)
+    })
+    _assert_equivalent_diagnostics(raw, processing)
+    payload = _blank_diagnostics(_blank_evidence(raw, processing), processing)
+    assert payload is not None
+    assert len(payload.columns) == BLANK_COLUMNS_MAX
+    assert len(payload.samples) == BLANK_SAMPLES_MAX
+    assert payload.details_truncated is True
