@@ -1,6 +1,6 @@
 # Decomposition rules
 
-These are the planning heuristics this skill owns. The process document holds the rules that apply to every artifact; this file holds the split reasons, the duplicate test, the anchor taxonomy, the design boundary check, the risk signals, the research-gate protocol, the precedence order and the verification threshold.
+These are the planning heuristics the [plan-tasks procedure](../SKILL.md) applies. The [development process](../../../../docs/00-overview/development-process.md) holds the rules that apply to every artifact; this file holds the split reasons, the duplicate test, the anchor taxonomy, the design boundary check, the risk signals, the research-gate protocol, the precedence order and the verification threshold.
 
 ## When to split
 
@@ -49,15 +49,24 @@ Score every candidate against these seven; a single hit makes the task risky, an
 
 ## Research gate protocol
 
-A research task answers one question and returns one verdict:
+A research or audit task answers one question and closes with one `research_verdict` plus one `residual_items` entry per material finding. The closure fields and the actor who may write them are in [Closure](../../../../docs/00-overview/development-process.md#closure); this section governs only what each verdict releases.
 
-- `go` — the approach is sound, the implementing task proceeds as specified;
-- `go-with-changes` — the approach proceeds with the named adjustments, which are written into the implementing task before dispatch;
-- `no-go` — the approach fails; its dependents are cancelled with the reason, never left blocked.
+| Verdict | What it authorises | What the planner must do |
+| --- | --- | --- |
+| `go` | The dependent proceeds as specified — but only once the verdict and every material finding's disposition are recorded. | Release the dependent. A research or audit closure with any material finding undisposed is refused. |
+| `go-with-changes` | The dependent proceeds only with the named adjustments. | Amend the dependent's requirements with an attributed amendment before dispatch, keep the original requirements inspectable, require independent review of the amendment, then release. |
+| `no-go` | Nothing: the approach is refused. | Cancel every dependent with authority, reason, date and the source verdict id; name the rejected approach in an objective amendment; leave the objective active; release nothing. |
 
-The research task carries the exact question, the alternatives to compare, and the evidence that settles it. Its acceptance criteria name what a `go` must prove. An implementing task is `blocked_by` the research id, so a cancel propagates instead of leaving an orphan.
+Four rules keep the gate honest:
 
-A research task is not a place to park an unmade product ruling: a decision that only the owner can make goes to the [decision register](../../../../docs/00-overview/decision-register.md), and the task waits for that row.
+- **`no-go` cancels, it never deletes.** A dependent is closed `cancelled`, so its record and id stay resolvable for a retry and for the archive receipts. The objective is not cancelled; it stays `active` with the rejected approach named and the alternative recorded. A cancelled prerequisite releases no dependent.
+- **A verdict is not an implementation authorisation.** A favourable verdict, including `no-change`, says what the evidence proved, not that new code may be written. `no-change` is disposed `verified_no_change` against the criteria at the recorded revision and never reads like `no-go`.
+- **One question's `no-go` can mean "owner decision required".** When the refused approach was the only one assessed and the real question is a product ruling, the finding is a `pending_decision` with its owner and what the answer unblocks; only the refused approach's dependents are cancelled.
+- **Dispositions survive the report.** Every material finding's disposition lives in the task record, because the report that carried it is deleted with its milestone.
+
+The research task carries the exact question, the alternatives compared, the evidence that settles it, and the acceptance criteria stating what a `go` must prove. An implementing task declares the research id in `depends_on`; a `blocked_by` entry naming the task is the same gate.
+
+A research task is not a place to park an unmade product ruling: a decision that only the owner can make goes to the [decision register](../../../../docs/00-overview/decision-register.md), and the dependent waits for that row rather than for the research task.
 
 ## Precedence when heuristics disagree
 

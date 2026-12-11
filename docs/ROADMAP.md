@@ -32,7 +32,7 @@ related:
 | [TRR-02](roadmap/r-04-theiss-row-reduction.md#trr-02) | in-progress | tech-lead | 11 | 309 - Verify Theiss aggregate optimization parity and performance |
 | [DAI-01](roadmap/r-05-dashboard-interaction-architecture.md#dai-01) | in-progress | tech-lead | 1 | 382 - Verify integrated interaction and performance |
 | [MAINT-01](roadmap/r-06-maintenance-quality.md#maint-01) | in-progress | tech-lead | 4 | 383 - Diagnose and fix the mixed-session defect that hangs `test-fresh` |
-| [PWF-01](roadmap/r-06-planning-workflow.md#pwf-01) | in-progress | tech-lead | 10 | 388 blocked - prerequisite 386 is blocked: belongs to milestone 'PERF-02', which is accepted and takes no new work |
+| [PWF-01](roadmap/r-06-planning-workflow.md#pwf-01) | in-progress | tech-lead | 9 | 391 blocked - prerequisite 390 is blocked: belongs to milestone 'PERF-02', which is accepted and takes no new work |
 | [M03](roadmap/r-02-m03-release.md#m03) | blocked | maintainer | 2 | Maintainer publishes the PR workflow, runs the hosted pilot, and supplies the registry and rollback inputs |
 <!-- END:now -->
 <!-- BEGIN:roadmap-tree -->
@@ -51,7 +51,7 @@ related:
 | [TRR-02](roadmap/r-04-theiss-row-reduction.md#trr-02) | in-progress | tech-lead | none | 11 / 2 / 9 | 309 - Verify Theiss aggregate optimization parity and performance |
 | [DAI-01](roadmap/r-05-dashboard-interaction-architecture.md#dai-01) | in-progress | tech-lead | none | 1 / 1 / 0 | 382 - Verify integrated interaction and performance |
 | [MAINT-01](roadmap/r-06-maintenance-quality.md#maint-01) | in-progress | tech-lead | none | 4 / 3 / 0 | 383 - Diagnose and fix the mixed-session defect that hangs `test-fresh` |
-| [PWF-01](roadmap/r-06-planning-workflow.md#pwf-01) | in-progress | tech-lead | active 1 | 8 / 0 / 4 | 388 blocked - prerequisite 386 is blocked: belongs to milestone 'PERF-02', which is accepted and takes no new work |
+| [PWF-01](roadmap/r-06-planning-workflow.md#pwf-01) | in-progress | tech-lead | active 1 | 7 / 0 / 3 | 391 blocked - prerequisite 390 is blocked: belongs to milestone 'PERF-02', which is accepted and takes no new work |
 
 ## Global milestone map
 
@@ -448,27 +448,23 @@ flowchart TD
 
 ```mermaid
 flowchart TD
-    g_blocker_388["blocked · prerequisite 386 is blocked: belongs to milestone 'PERF-02', which is accepted and takes no new work"]
     g_blocker_391["blocked · prerequisite 390 is blocked: belongs to milestone 'PERF-02', which is accepted and takes no new work"]
     g_blocker_395["blocked · prerequisite 391 is blocked: prerequisite 390 is blocked: belongs to milestone 'PERF-02', which is accepted and takes no new work"]
     g_blocker_397["blocked · prerequisite 391 is blocked: prerequisite 390 is blocked: belongs to milestone 'PERF-02', which is accepted and takes no new work"]
     m_PWF_01["PWF-01 · Outcome-driven planning workflow · in-progress"]
     o_OBJ_001["OBJ-001 · active"]
     t_387["387 · pending · implementation"]
-    t_388["388 · blocked · documentation"]
     t_389["389 · pending · implementation"]
     t_391["391 · blocked · implementation"]
     t_393["393 · pending · implementation"]
     t_394["394 · pending · documentation"]
     t_395["395 · blocked · implementation"]
     t_397["397 · blocked · implementation"]
-    g_blocker_388 -.-> t_388
     g_blocker_391 -.-> t_391
     g_blocker_395 -.-> t_395
     g_blocker_397 -.-> t_397
     m_PWF_01 --> o_OBJ_001
     o_OBJ_001 --> t_387
-    o_OBJ_001 --> t_388
     o_OBJ_001 --> t_389
     o_OBJ_001 --> t_391
     o_OBJ_001 --> t_393
@@ -479,10 +475,10 @@ flowchart TD
     classDef milestone fill:#e0e7ff,stroke:#6366f1,color:#000000
     classDef objective fill:#fef3c7,stroke:#d97706,color:#000000
     classDef task fill:#cfe8ff,stroke:#2f6f9f,color:#000000
-    class g_blocker_388,g_blocker_391,g_blocker_395,g_blocker_397 blocker
+    class g_blocker_391,g_blocker_395,g_blocker_397 blocker
     class m_PWF_01 milestone
     class o_OBJ_001 objective
-    class t_387,t_388,t_389,t_391,t_393,t_394,t_395,t_397 task
+    class t_387,t_389,t_391,t_393,t_394,t_395,t_397 task
 ```
 
 ## Dependency graph
@@ -621,7 +617,7 @@ flowchart LR
     t_385["385 · ready · research"]
     t_386["386 · blocked · implementation"]
     t_387["387 · pending · implementation"]
-    t_388["388 · blocked · documentation"]
+    t_388["388 · blocked · implementation"]
     t_389["389 · pending · implementation"]
     t_390["390 · blocked · research"]
     t_391["391 · blocked · implementation"]
@@ -814,16 +810,19 @@ flowchart LR
     t_380 --> t_381
     t_380 --> t_382
     t_381 --> t_382
+    t_383 --> t_388
     t_383 --> t_392
     t_384 --> t_387
-    t_385 --> t_388
     t_385 --> t_389
     t_386 --> t_388
     t_387 --> t_391
+    t_389 --> t_388
     t_389 --> t_390
+    t_390 --> t_388
     t_390 --> t_391
     t_391 --> t_395
     t_391 --> t_397
+    t_392 --> t_388
     t_392 --> t_393
     t_392 --> t_395
     t_392 --> t_397
