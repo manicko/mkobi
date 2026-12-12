@@ -3,7 +3,7 @@ title: "Restore the Theiss report after a category-driven query failure"
 roadmap_milestone: TRR-02
 executor: DeepSeek
 type: implementation
-status: pending
+status: done
 priority: high
 
 depends_on:

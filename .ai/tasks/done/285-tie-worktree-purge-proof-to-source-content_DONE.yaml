@@ -4,7 +4,7 @@ title: Tie the worktree purge proof to source content instead of target movement
 executor: DeepSeek V4.1 Flash
 verification_owner: Codex
 type: implementation
-status: pending
+status: done
 validate_gate: pending
 priority: medium
 depends_on: []

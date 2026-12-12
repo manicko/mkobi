@@ -3,7 +3,7 @@ title: "Restore immediate Theiss profile-year switching on the live path"
 roadmap_milestone: TRR-02
 executor: DeepSeek
 type: implementation
-status: pending
+status: done
 priority: high
 
 depends_on:

@@ -1,6 +1,6 @@
 id: '317'
 title: Stop truncating the admitted execution duration on managed batch delivery
-status: pending
+status: done
 roadmap_milestone: PA-ING-06
 type: implementation
 priority: high

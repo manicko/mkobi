@@ -3,7 +3,7 @@ title: Map Theiss chart requirements to PostgreSQL grain and measure coarser can
 executor: DeepSeek V4.1 Flash
 verification_owner: Codex
 type: research
-status: pending
+status: done
 validate_gate: pending
 priority: high
 depends_on: []

@@ -3,7 +3,7 @@ title: "Show intermediate weekly tick labels during zoom"
 roadmap_milestone: TRR-02
 executor: DeepSeek
 type: implementation
-status: pending
+status: done
 priority: high
 
 depends_on:

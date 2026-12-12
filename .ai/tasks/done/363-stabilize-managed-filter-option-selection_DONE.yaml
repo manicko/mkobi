@@ -3,7 +3,7 @@ title: Keep managed filter options in place while selecting
 roadmap_milestone: TRR-02
 executor: DeepSeek
 type: implementation
-status: pending
+status: done
 priority: medium
 depends_on:
   - '345'

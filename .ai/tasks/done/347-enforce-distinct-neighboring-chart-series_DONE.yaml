@@ -3,7 +3,7 @@ title: "Enforce distinct neighboring series across dashboard charts"
 roadmap_milestone: TRR-02
 executor: DeepSeek
 type: implementation
-status: pending
+status: done
 priority: high
 
 depends_on:

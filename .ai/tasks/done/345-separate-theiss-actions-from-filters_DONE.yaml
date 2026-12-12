@@ -3,7 +3,7 @@ title: "Place the dashboard action panel between the header and filters"
 roadmap_milestone: TRR-02
 executor: DeepSeek
 type: implementation
-status: pending
+status: done
 priority: medium
 
 depends_on:

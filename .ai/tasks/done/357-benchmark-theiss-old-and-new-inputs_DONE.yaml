@@ -3,7 +3,7 @@ title: "Benchmark matched Theiss old and reduced inputs"
 roadmap_milestone: TRR-02
 executor: DeepSeek
 type: research
-status: pending
+status: done
 priority: high
 
 depends_on: []
