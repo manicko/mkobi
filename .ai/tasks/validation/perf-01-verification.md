@@ -14,6 +14,8 @@
 
 Signed: **Verification lane**, at `362bfa2b3f88461f7aa59076aa6e7f616ed567bb`.
 
+> **Superseded by [Re-verification (pass 2)](#re-verification-pass-2) at the end of this document.** Pass 1 is kept verbatim as the record of the state at `362bfa2b`; its verdict (`REQUIRES REWORK`) was closed by tasks `379`/`380`. The current verdict is **ACCEPTED WITH ADVISORIES** at `960a629c`.
+
 Every number below is labelled **measured** (read from a shipped signal, a
 container counter, an executed statement or a live API response during these
 runs), **derived** (arithmetic over measured values) or **assumed** (an input I
@@ -762,3 +764,175 @@ once" is refuted as measured, and the repository's `check` and
 `config-check --contracts` gates are red at this revision (five unformatted
 delivered files; a stale `openapi.json` to which `369` adds one schema
 description). All three are narrow and attributed in §0.
+
+---
+
+# Re-verification (pass 2)
+
+| Field | Value |
+| --- | --- |
+| Revision verified | `960a629c3100fd0a06a6b0690123415a1cd59c0f` (`git rev-parse HEAD`) |
+| Supersedes | **§0's verdict only.** Pass 1 is kept verbatim as the record of what was wrong at `362bfa2b`; its measurements stand where pass 2 did not re-measure (T1) and are explicitly re-measured where it did (T2, statement counts, gates). |
+| Rework judged | `f750f146` (rework authoring), `9c9fb8da` (task `379`), `960a629c` (task `380`) |
+| Measured at | 2026-12-12T04:05Z – 05:35Z |
+| Lane | Verification lane — implements nothing; this section is its only repository write |
+| **Verdict** | **ACCEPTED WITH ADVISORIES** |
+
+Signed: **Verification lane**, at `960a629c3100fd0a06a6b0690123415a1cd59c0f`.
+
+## R0. Verdict and closure of the three blocking findings
+
+| Finding | Status | Evidence |
+| --- | --- | --- |
+| **B1** — G11's reduction executed twice; condition 7 refuted | **CLOSED** | `profile_scatter` now issues **one** statement carrying the page, `count(*) FILTER (WHERE in_scope) OVER ()` and the whole-scope market tuple; measured **23→22** statements in the wide read and **6→5** for the G11 request on the same store; the pre-change and post-change G11 charts compare with **0 differences** (floats `rel_tol=1e-6`/`abs_tol=1e-9`, integers exact, 45 points in emitted order); the refusal's coverage pair is unchanged; `architecture.md` states the single execution and keeps the superseded reading attributed. |
+| **B2** — `check` red at five unformatted files | **CLOSED** | `ruff format --check src/ tests/ alembic/…` → **388 files already formatted** (0 would reformat); `.\Makefile.ps1 check` → **passed** (lint, typecheck, fe-lint, fe-test, fe-build, migration-check). |
+| **B3** — `openapi.json` stale | **CLOSED** | `config-check --contracts` → **clean**, all three lanes; the committed-vs-live document equality is the gate's own proof, so the file is exactly what the app exports; the diff is **exactly three descriptions** — `BatchCounts` (PERF-01, `369`), `GraphOverlap` and `OverlapReport` (pre-existing, `9ee6b573`) — and the commit body records that inventory with both inherited drifts named as inherited. `tests/test_openapi.py` → **38 passed**. |
+
+**No blocking finding remains.** Two non-blocking observations are carried in R7.
+
+## R1. Task `379` — one execution for the profile-scatter reduction
+
+| Criterion | Verdict | Evidence (diff, executed statements, live store, tests) |
+| --- | --- | --- |
+| 1. One execution per request on success **and** refusal, measured before/after on the real store; no statement added anywhere; refusal not more expensive | **PASS** | Code: the summary aggregate and the page are replaced by one `windowed` subquery with window aggregates and an outer `WHERE or_(in_scope, visible_count == 0) LIMIT budget + 1`; `_count_and_fetch` untouched. **My own capture** on the same store: wide **22** statements (was 23), window-total reductions **13** (11 chart reductions + 2 market ranks; was 12 because G11's pair was not windowed), G11 request **5** (was 6). No new statement: the G11 request is `latest_profile_year`, market rank, the reduction, `scope_census`, `observed_bounds`. Refusal arm executes **5** statements, the same as the success arm. |
+| 2. Payload unchanged: market tuple, both centres, points and emitted order, completeness counters; floats at the declared tolerance, counters exact | **PASS** | **Independent cross-capture comparison**: the pre-change G11 chart recorded by `379` on this dashboard (`.ai/tmp/379/before-g11.json`) vs the chart I fetched from the live app at `960a629c` (`.ai/tmp/378/deep-chart.json`) → **0 structural differences**, 45 points, **identical emitted order**, `x_center 15.511111111111111`, `y_center 81.72046147323069`, counters 97,336 / 97,336 / 97,336 / 0, `ratio_observed_weeks 698`, 16,197 bytes. The whole `metric_coverage` object of all eleven charts is also **identical** to my pass-1 capture. |
+| 3. Refusal boundary does not move; G11 keeps its coverage on refusal | **PASS** | My own boundary arms on the live store: budget 45 → complete, 45/45, coverage present; budget 44 (count = cap+1) → `output_limit`, `true_row_count 45`, `returned_row_count 0`, no rows, `output_limit 44`, **coverage present**; budget 46 → complete. `379`'s recorded arms are **byte-equal before/after**. The pinned `test_scatter_reduction_refusal_boundary_sits_at_the_true_count` and `test_scatter_refusal_states_the_same_coverage_pair_as_the_complete_chart` pass. |
+| 4. Snapshot invariant re-expressed, not deleted; raises on disagreement | **PASS** | Code: `totals` set across returned rows, one total required, `len(page) != min(count, budget + 1)` raises `RuntimeError(_SCATTER_DISAGREEMENT)`; message renamed to "Managed profile scatter page disagrees with its window total" with the reason stated in the diff. `test_scatter_invariant_raises_when_page_and_total_disagree[disagreeing-totals|page-shorter|page-longer]` — three arms, all pass. |
+| 5. Retained statements untouched: `scope_census` once, `_graph_is_covered` probe, `scatter_window_census` | **PASS** | Code diff touches neither `scope_census`, `_graph_is_covered` nor `scatter_window_census`. Executed: G11 still runs `scope_census` once; the wide read runs **0** `LIMIT 1` probes (non-empty scope); the empty-scope probe case stays green. |
+| 6. Grain-parity and coverage case sets green; `ruff`/`mypy`/`format` green on touched files | **PASS** | `379`'s exact `tests_to_run` → **186 passed, 2 skipped** (the two witness skips of A3); whole `tests/dashboard_packages` → **1,920 passed, 5 skipped**; `check` green; `ruff format --check` 388 clean. |
+| 7. Documentation claim and code agree; superseded reading attributed; no measurement restated | **PASS** | `architecture.md` now says the entity scatter's reduction is single-execution and separates that claim from the retained `scope_census` (both in the conformance paragraph and the G11 bullet); the "Superseded history" block records the double execution as true-then/false-now attributed to `PERF-01`/`379`; no number added to the page. |
+| 8. No cap/timeout/budget/index/`work_mem`/container change, no scope narrowing, no silent truncation, no `.ai/roadmap.yaml` edit, no condition re-scoping | **PASS** | `git diff --name-only 362bfa2b..HEAD` lists no `config.py`, no `alembic/`, no `docker/`, no `.ai/roadmap.yaml`; shipped caps re-read from `Settings`: 2000 / 20000 / 50 / 30 s and 250,000 / 128 MiB / 100 MiB / 900 s unchanged. No new `ORDER BY` in the diff. |
+
+## R2. Task `380` — formatter gate and contract artifacts
+
+| Criterion | Verdict | Evidence |
+| --- | --- | --- |
+| 1. `check` green; the B2 five-file inventory accounted between `379` and `380` | **PASS** | `check` → passed (six lanes named in its own output). Formatting lane now **388 files already formatted**. The five flagged-at-`362bfa2b` files: `dashboard_query_repo.py` and `test_dashboard_query_coverage.py` are clean after `379` (verified by the same tree-wide check); `test_batch_preparation.py`, `test_theiss_prepare_capacity.py`, `test_batch_blank_diagnostics.py` are this task's. |
+| 2. Formatting-only hunks in the three files; no assertion/case/docstring/import change; modules still run | **PASS** | The three diffs are line-wrapping only (`@456`, `@480`, `@1045`; `@702`, `@716`; `@245`) — inspected hunk by hunk; the assertion text is unchanged. All three modules pass in the package run (1,920 passed). |
+| 3. `openapi.json` regenerated through the container lane; diff exactly three descriptions; no path/shape/projection change; no hand edit | **PASS** | Committed diff: one added `BatchCounts/description`, two changed descriptions (`GraphOverlap`, `OverlapReport`), nothing else. The gate that proves the file is **exactly what the live app exports** (`contracts.openapi-export`) passes, which is stronger than trusting the method statement. |
+| 4. `api.ts` regenerated; `npm run generate`/`check` green; not hand-edited/reformatted | **PASS** | `npm --prefix frontend run check` → "Generated API contract is current" for **both** `api.ts` and `constraints.ts`; the `api.ts` diff is JSDoc `@description` text only, no type or shape change. |
+| 5. `config-check --contracts` green per lane; `test_openapi.py` green including the staleness case | **PASS** | `contracts.docker-engine` pass, `contracts.openapi-export` pass, `contracts.typescript-projection` pass; `test_openapi.py` **38 passed**. |
+| 6. Commands and drift inventory recorded, with the two pre-existing drifts named as inherited | **PASS** | Commit body: the one PERF-01 drift (`BatchCounts`, `369`/`10112454`) and the two pre-existing (`GraphOverlap`, `OverlapReport`, `9ee6b573`/TRR-01) are named, with the statement that the regeneration absorbs them rather than owning them. |
+| 7. No behaviour/schema/route/model/cap/timeout/migration change; no assertion relaxed | **PASS** | Diff content is formatting + generated artifacts + the task card; no `src/` logic change in `380`; no test assertion touched. |
+
+Also re-run and green: `.\Makefile.ps1 api-inventory -Check` (current), `.\Makefile.ps1 config-check --offline` (clean, 7 checks), `roadmap-check` (0 fail, 64 warn).
+
+## R3. Enumeration at `960a629c`
+
+The symbol set is unchanged from pass 1 (`rg` over `src/mkobi` returns the same 33 matches); `379` introduced **no** population statement and **removed** one reduction execution. The nine-row inventory of §7.1 stands verbatim, with this one change and no other:
+
+| # | Call site → repository method | Classification at `960a629c` | Reason present in code **and** docs |
+| --- | --- | --- | --- |
+| 1 | `_bucket_facts` (no buckets) → `scope_census` → `_graph_is_covered` | permitted refusal-path query | `_bucket_facts` + `scope_census` docstrings; architecture.md probe paragraph |
+| 2 | `_profile_scope` (G05) → `scope_census` | exception | `_profile_scope`/`profile_segments` docstrings; architecture.md G05 bullet |
+| 3 | `_missing_segment_facts` (G05) → `group_missing_dimension_facts` | exception | `_missing_segment_facts` docstring; architecture.md G05 bullet |
+| 4 | `_profile_scope` (segments empty) → `scope_census` → `_graph_is_covered` | permitted refusal-path query | `_profile_scope` docstring; architecture.md probe paragraph |
+| 5 | `_comparable_ytd_chart` → `comparable_ytd_census` | exception | `comparable_ytd_census` docstring; architecture.md G03 bullet |
+| 6 | `_profile_scatter_chart` → `census` (via `_census`) | exception (retained for `store_covered`) | `_scatter_coverage` guard; architecture.md G11 bullet, now also stating the reduction is single-execution |
+| 7 | `_scatter_chart` → `scatter_window_census` | exception (unshipped family) | `scatter_window_census` docstring; architecture.md scatter bullet |
+| 8 | `_graph_is_covered` | permitted refusal-path query | docstring; architecture.md |
+| 9 | `_profile_chart` → `duration_family_totals` | not a completeness population (G05 display reduction; the reason 2/3 are retained) | docstring; architecture.md G05 bullet |
+
+**G11's reduction: one execution** — measured. The G11 request executes 5 statements, exactly one of which is the `entities` reduction, and it carries the filtered window total; the wide read carries **13** window-total statements = **11 chart reductions (one per chart, G11 included)** + 2 market ranks.
+
+Gate result: no unlisted population statement survives; no listed entry is stale; every reason is present in code and in `377`/`379` documentation. **Pass.**
+
+## R4. T2 re-measurement on the existing store
+
+Same store as pass 1 (`56fcee0f-779e-4d02-9984-00d36009b7ed`, 677,349 rows), same scope (audience `W 30-50`, empty brand scope, no date/advertiser/category filter), app container restarted so the measured process is `960a629c`, with no gate, import or other test run concurrent. Seven wide reads across two sessions — two cold-equivalent and five warm (**measured**):
+
+| Read | Client ms | Server ms | Bytes | Rows |
+| --- | --- | --- | --- | --- |
+| 1 (cold-equivalent after restart) | 4,755.3 | 4,744.8 | 875,530 | 3,303 |
+| 2 (warm) | 1,891.5 | 1,882.5 | 875,324 | 3,303 |
+| 3 (warm) | 1,618.5 | 1,609.4 | 875,455 | 3,303 |
+| 4 (first read after ~2 min idle) | 5,099.1 | 5,089.2 | 876,390 | 3,303 |
+| 5 (warm) | 2,255.8 | 2,246.1 | 875,540 | 3,303 |
+| 6 (warm) | 1,931.8 | 1,922.6 | 875,238 | 3,303 |
+| 7 (warm) | 1,781.8 | 1,772.6 | 875,429 | 3,303 |
+
+| Measure | 370 | Pass 1 (`362bfa2b`) | Pass 2 (`960a629c`) | Δ vs pass 1 | Δ vs 370 |
+| --- | --- | --- | --- | --- | --- |
+| Warm wide, server median | 6,057.4 | 2,249.7 | **1,882.5** (min 1,609.4, max 2,246.1, spread 33.8 %) | −367.2 ms / **−16.3 %** | −4,174.9 ms / −68.9 % |
+| Cold wide, server | 10,072.3 | 4,697.2 | 4,744.8 / 5,089.2 | +1 % / +8 % | — |
+| Wide bytes | 877,003 | 876,911 | 875,238–876,390 | within band | within band |
+| Wide rows | 3,303 | 3,303 | **3,303** | 0 | 0 |
+| Per-chart isolated server median | 255.8 | 139.5 | **112.7** | −26.8 ms / −19.2 % | — |
+| G11 isolated server (single reads) | 185.0 | 127.2 | 95.6 | directional only | — |
+| Wide statements / window totals | 48 / 0 (pre-374 detector) | 23 / 12 | **22 / 13** | **−1 statement, one more chart reduction is windowed** | — |
+
+**Did the read change move anything beyond the spread?** No wall-clock claim is supported. −16.3 % is below pass 1's own 59.4 % warm spread and 370's 49.8 %, so per §8 of the baseline it is **not a finding**; the host is the same contended machine and the read path's remaining cost is dominated by the JSONB scan, not by the removed statement. What moved deterministically is the **statement count** (23→22 wide, 6→5 G11, acceptance-relevant) and **nothing in the payload**: all eleven charts `complete`, every completeness counter and every measure observation byte-equal to pass 1, 3,303 rows, no `output_limit`.
+
+## R5. T1 is unaffected — pass-1 numbers stand at `960a629c`
+
+`git diff 362bfa2b..HEAD -- src/mkobi/workers src/mkobi/data src/mkobi/models src/mkobi/config.py src/mkobi/db/models alembic docker` is **empty**. The worker path, the preparation pipeline, the publication path, the models, the settings and the migrations are byte-identical to the revision pass 1 measured, so **the pass-1 T1 table (§2: 450.3 s total, 121.8 s preparation, 311.6 s publication, 677,349 stored, 430.5 MiB peak, base-admissible 328.5 / 443.3 MiB) applies unchanged to `960a629c`.** No eleven-minute import was re-run because no code the import executes changed; the only files the rework touched are the read-path repository and service, tests, documentation and generated artifacts. The environment is also unchanged: worker `536870912` bytes / `0.5` CPU, app `1073741824` / `1.0`, images identical, all five batches on one accepted policy.
+
+## R6. The nine conditions at `960a629c`
+
+| # | Status | Change from pass 1 |
+| --- | --- | --- |
+| 1 | PROVEN | unchanged |
+| 2 | PROVEN | unchanged |
+| 3 | PROVEN | unchanged |
+| 4 | PROVEN | unchanged |
+| 5 | PROVEN | unchanged |
+| 6 | PROVEN | unchanged |
+| **7** | **PROVEN** | **was NOT PROVEN.** The clause "counts each reduction exactly once" now holds for all eleven shipped charts: G11's reduction executes once (measured 5 statements for the request, one windowed reduction), the census and missing counts are still derived from the reduction where exact derivation holds, the retained statements each carry their reason in code and in `377`+`379` documentation, the G01/G07 witnesses and `observed == applicable` semantics are green, and the one `LIMIT 1` `_graph_is_covered` probe is documented as the permitted refusal-path query with zero probes on a non-empty scope. The emitted-order half of payload identity is proven by a zero-difference comparison against the pre-change capture. |
+| 8 | PROVEN | **accounted**: `379`'s `architecture.md` edit corrects the conformance paragraph for the entity scatter and keeps the F-18 disposition intact; the one violation pass 1 found (G11's double execution) is now fixed in code, not carried as an exception; `380` restores the process gates (formatting, OpenAPI/TypeScript artifacts) without touching compliance claims. No shipped template or generic path has an untasked D1/D2 violation. |
+| 9 | PROVEN | **updated**: T1 unchanged and re-attested (§R5); T2 re-measured on the same store (§R4) with absolute and percentage deltas, the spread stated, and the wall-clock change explicitly reported as **not** a finding while the deterministic statement count is; peak memory and residuals from pass 1 stand. |
+
+## R7. Advisories carried (non-blocking)
+
+- **P1 — the measurement regime.** The acceptance rests on deterministic evidence, not on the wall clock: counters, statement counts and the zero-difference payload comparison. The host is contended and its foreign workload differs from the 370 campaign, so the −33 % / −36 % / −69 % deltas are directional. Carried into acceptance as the one residual risk: **a future quieter-host run could legitimately shift the absolute numbers without changing the verdict's evidence.**
+- **P2 — a pre-existing test-isolation defect, not attributable to the rework.** In a mixed session that combines `tests/dashboard_packages` modules with modules from `tests/`, two preparation tests that assert the process-global `_pairing` cache is cold fail (`test_pairing_resolution_is_cached_per_distinct_measure_tuple`, `test_preparation_resolves_each_distinct_chart_measure_tuple_once`). Reproduction: `test-select tests/dashboard_packages/test_theiss_grain_parity.py tests/test_aggregate_row_caps.py tests/dashboard_packages/test_batch_preparation.py --setup-show -k "pairing_resolution or resolves_each_distinct or grain_parity_per_scope or shared_graph"` → the preparation tests' fixture closure lists `_auto_mock_redis`, `_reset_config_cache`, `monkeypatch` but **not** the package conftest's autouse `_clear_pairing_cache`, so the cache stays warm and the counter reads 0/1. The same tests pass alone, in `tests/dashboard_packages` (1,920 passed) and in the pass-1 full-suite head; `package_batch.py`, the package conftest and the two test bodies are **byte-identical** between `362bfa2b` and `960a629c`, so no part of this is the rework's. Owner: test infrastructure; not a PERF-01 task.
+- **P3 — `test-all` as one process (pass-1 A8) still does not complete** in the pinned 1 GiB test container; content was proven in parts (pass 1) and the whole `tests/dashboard_packages` package is green now. Unchanged environment limitation, unchanged owner.
+- **P4 — targeted-suite hygiene.** `379`'s `tests_to_run` set is green (186 passed). Adding `test_batch_preparation.py`/`test_batch_blank_diagnostics.py`/`test_theiss_prepare_capacity.py` to the same command (a natural "also re-run the formatted files" move) surfaces P2. Run those modules inside the package suite or alone until P2 is fixed.
+- **P5 — pass-1 advisories A2–A7 and A9 stand**: whole-corpus peak at the top of the baseline range (now with a base-admissible cold figure of 328.5 MiB), two witness skips, `376`'s "by construction" wording, the inherited OpenAPI drifts (now absorbed and recorded), the pre-`373` comparison being corroboration rather than a controlled arm, and the 129 environment-gated skips.
+- **P6 — bookkeeping.** `roadmap-check` reports 64 warnings, two more than pass 1: `379`/`380` sit in `done/` with `status: pending`, the same pre-existing pattern as the other 62. Zero failures.
+
+## R8. Replay (pass 2)
+
+```powershell
+git rev-parse HEAD                     # 960a629c3100fd0a06a6b0690123415a1cd59c0f
+git diff 362bfa2b..HEAD --name-only    # 10 files: read-path repo/service, 5 tests, docs, 2 generated artifacts
+# T1 unaffected: the worker/data/model/config diff is empty
+git diff 362bfa2b..HEAD -- src/mkobi/workers src/mkobi/data src/mkobi/models src/mkobi/config.py
+
+# Restart the app so the measured process is this revision, then re-measure T2 on the existing store
+docker restart mkobi-neon-pixel-926ae853-app-1
+uv run --no-sync python .ai/tmp/378/t2_run.py --run 4 --dashboard 56fcee0f-779e-4d02-9984-00d36009b7ed
+uv run --no-sync python .ai/tmp/378/warm_reads.py --dashboard 56fcee0f-779e-4d02-9984-00d36009b7ed --count 4
+docker logs --timestamps mkobi-neon-pixel-926ae853-app-1 2>&1 | Set-Content .ai/tmp/378/run4-app.log
+uv run --no-sync python .ai/tmp/378/match_t2.py
+uv run --no-sync python .ai/tmp/378/deep_chart.py --dashboard 56fcee0f-779e-4d02-9984-00d36009b7ed
+
+# Statement count and boundary arms, in process against the same store
+Get-Content .ai/tmp/378/statements_378.py -Raw | docker exec -i -e PERF_DASHBOARD=56fcee0f-… -e PERF_ACTOR=66a96c10-… -e PERF_AUDIENCE="W 30-50" mkobi-neon-pixel-926ae853-app-1 python - > .ai/tmp/378/statements-out3.json
+Get-Content .ai/tmp/378/boundary_378.py -Raw | docker exec -i -e PERF_DASHBOARD=56fcee0f-… -e PERF_ACTOR=66a96c10-… -e PERF_AUDIENCE="W 30-50" mkobi-neon-pixel-926ae853-app-1 python - > .ai/tmp/378/boundary-out2.json
+
+# Gates
+docker compose -p mkobi-neon-pixel-926ae853 --env-file .env -f docker/docker-compose.yml -f docker/docker-compose.override.yml run --rm --no-deps tools ruff format --check src/ tests/ alembic/env.py alembic/versions/
+.\Makefile.ps1 check
+.\Makefile.ps1 config-check --contracts
+.\Makefile.ps1 api-inventory -Check
+.\Makefile.ps1 config-check --offline
+npm --prefix frontend run check
+.\Makefile.ps1 test-select tests/dashboard_packages       # 1,920 passed, 5 skipped
+.\Makefile.ps1 test-select tests/dashboard_packages/test_dashboard_query_coverage.py tests/dashboard_packages/test_dashboard_query_structure.py tests/dashboard_packages/test_dashboard_query_entity_scope.py tests/dashboard_packages/test_theiss_grain_parity.py tests/dashboard_packages/test_theiss_witness_oracle.py tests/test_aggregate_row_caps.py
+.\Makefile.ps1 test-select tests/test_openapi.py
+pwsh -NoProfile -File ./Makefile.ps1 roadmap-check
+```
+
+| Pass-2 artefact | Content |
+| --- | --- |
+| `.ai/tmp/378/run4/`, `run4-app.log` | the re-measured wide and per-chart reads on the pass-1 store |
+| `.ai/tmp/378/warm-reads.json` | five warm wide reads with per-chart rows and payload hashes |
+| `.ai/tmp/378/deep-chart.json` | the full post-change G11 and G04 payloads (centres, points, counters, hash) |
+| `.ai/tmp/378/statements-out3.json`, `boundary-out2.json` | 22-statement wide capture, 5-statement G11 capture, and the G11 boundary arms on the live store |
+| `.ai/tmp/378/r2-targeted.log`, `r2-package-suite.log`, `setup-show.log` | the gate/suite runs and the P2 fixture-chain reproduction |
+| `.ai/tmp/379/{before,after}-g11.json` | the rework's own before/after capture, inspected for the zero-difference comparison |
+
+## R9. Pass-2 statement
+
+At `960a629c`, on the same store and scope as pass 1, the shipped profile-scatter reduction executes **once** (G11 request 5 statements, wide read **22** with **13** window-total statements = one per chart plus two market ranks), its complete and refused payloads are unchanged (centres, 45 points in emitted order, counters 97,336 / 0, coverage on both arms; zero differences against the pre-change capture), the formatter gate is green over 388 files, `check` passes all six lanes, `config-check --contracts` is clean with the OpenAPI document regenerated by exactly three descriptions (one PERF-01, two inherited and recorded as inherited), and the full `tests/dashboard_packages` suite passes 1,920 cases. T1 is untouched by diff and its pass-1 numbers stand. The warm wide read measures **1,882.5 ms** server median against pass 1's 2,249.7 ms and 370's 6,057.4 ms (−16.3 % and −68.9 %), which is inside the recorded noise and is **not** claimed as an improvement; the improvement that is claimed is the deterministic one. Condition 7 is now **proven**, condition 8 accounts for both rework tasks, and no blocking finding remains.
+

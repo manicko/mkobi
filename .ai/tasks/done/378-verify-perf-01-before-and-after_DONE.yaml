@@ -17,7 +17,7 @@ validate_gate: pending
 
 type: verification
 
-status: pending
+status: done
 
 priority: high
 
