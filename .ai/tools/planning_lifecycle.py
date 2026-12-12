@@ -48,11 +48,12 @@ the classification and the authority instrument, and an authority the policy
 names *approves* it with ``state: approved``, ``approved_by`` and ``approved_at``.
 The admitted ``statement`` is never rewritten; :meth:`ObjectiveRecord
 .effective_criterion` derives the text in force from the approved history. Who
-may approve is asked of :func:`planning_acceptance.may_approve`, the same
-matrix the acceptance gate reads, so the write path and the gate cannot
-disagree. A proposer never approves its own proposal, an approval needs the
-proposal it approves, and an ``achieved`` objective is refused until it is
-reopened and the affected criterion revalidated.
+may approve is asked of the one policy :mod:`planning_acceptance` re-exports from
+the leaf :mod:`planning_authority`, the same matrix the loader and the acceptance
+gate read, so the write path and the gate cannot disagree. A proposer never
+approves its own proposal, an approval needs the proposal it approves, and an
+``achieved`` objective is refused until it is reopened and the affected criterion
+revalidated.
 
 Planning and applying are separate
 ----------------------------------
@@ -1228,11 +1229,12 @@ def _recandidate(
 def _approval_refusal(classification: str, approver: str) -> str | None:
     """Return the authority policy's refusal, or ``None`` when the approval stands.
 
-    The policy lives once in :mod:`planning_acceptance`, which imports this
-    module, so the import is deferred to the call and no second role matrix is
-    defined here. This is the only place this module asks who may approve, and
-    it asks the same function the acceptance gate asks, so the write path and
-    the gate cannot disagree about an authority.
+    The matrix lives once in the leaf :mod:`planning_authority`, which
+    :mod:`planning_acceptance` re-exports; that module imports this one, so the
+    import is deferred to the call and no second role matrix is defined here. This
+    is the only place this module asks who may approve, and it asks the same
+    function the loader and the acceptance gate ask, so the write path and the
+    gate cannot disagree about an authority.
     """
     from planning_acceptance import INSIDE_SCOPE, may_approve
 
