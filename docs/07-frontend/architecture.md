@@ -687,10 +687,10 @@ Verification task 382 owns the before/after evidence and the options-only latenc
 evaluation, and until that gate reports, this subsection states an approved
 requirement beside current behaviour and known gaps, not a compliant product.
 
-The owning milestone is `DAI-01`, tasks 369–382: tasks 369–374 and 376–380
-shipped the mechanisms, the compliance audit and the documents above, and tasks
-381 (dashboard authoring guidance) and 382 (integrated verification, which owns
-every verdict) remain, tracked in
+The owning milestone is `DAI-01`, tasks 369–382: tasks 369–374 and 376–381
+shipped the mechanisms, the compliance audit, the documentation and the authoring
+guidance above, and only task 382 (integrated verification, which owns every
+verdict) remains, tracked in
 [R-05 Dashboard interaction architecture](../roadmap/r-05-dashboard-interaction-architecture.md#dai-01).
 
 ## Cross-References
