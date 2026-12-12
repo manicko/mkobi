@@ -88,6 +88,8 @@ revision is revalidated instead of carried over. The facts are read where they a
   the R08 repair input, the task graph and the documentation obligations.
 - [`.ai/objectives.yaml`](../../.ai/objectives.yaml) — `OBJ-015` and its criteria.
 
+The contract those mechanisms implement — the amendment, the effective text and the binding of evidence to it — is stated once in the process document, under [Criterion amendments](../00-overview/development-process.md#criterion-amendments) and [Validation and rework](../00-overview/development-process.md#validation-and-rework).
+
 ## Navigation
 
 - [Roadmap entry point](../ROADMAP.md) — the generated view for every current milestone.

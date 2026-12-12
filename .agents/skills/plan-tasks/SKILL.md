@@ -80,6 +80,10 @@ If the milestone exists, confirm the id and continue. If not, the planner propos
 
 Every task carries `objective:` as a string or a list of `OBJ-NNN` ids, because membership is derived from that field and the ledger stores no task list. The one exception is the routine-maintenance task that serves no objective: it states its classification and justification in its own record.
 
+### An approved amendment is an event
+
+An approved amendment is an event, not an edit. The ledger's authorised writer records it under [Criterion amendments](../../../docs/00-overview/development-process.md#criterion-amendments); this procedure reads the change and runs an impact analysis across the objectives, tasks, batches, dependencies, documentation and verification that read the superseded text. Where the authored set is invalidated, run `REPLAN` and keep the original requirements inspectable above the amendment. An amendment never arrives as a correction inside a running review: an acceptance resting on a superseded requirement is refused at [the gate](../../../docs/00-overview/development-process.md#validation-and-rework), so the affected work returns here as a `REPLAN`.
+
 ## Decomposition
 
 Classify every selected finding or plan line before splitting it. An **independently executable unit** has its own oracle and a reviewer can accept or reject it alone. A **decision cycle** is audit, research, decision and implementation that share one decision and one consequence, so no part of it is acceptable without the others. The classification, and the reason for it, is recorded in `split_rationale` — one row per unit or cycle.

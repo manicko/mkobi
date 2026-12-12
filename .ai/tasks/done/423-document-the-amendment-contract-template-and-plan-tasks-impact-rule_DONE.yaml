@@ -1,7 +1,7 @@
 id: '423'
 title: "Document the amendment contract, the template fields and the plan-tasks impact rule"
 type: documentation
-status: pending
+status: done
 priority: high
 risk: medium
 roadmap_milestone: AMD-01
@@ -175,3 +175,42 @@ amendments:
       refusal must exist before it is documented, and a doc-to-schema assertion was added so the
       documents cannot name a field, refusal code or claim form the code does not have. The original
       requirements stay above.
+
+closure:
+  state: done
+  closed_by: docs-specialist
+  closed_at: 2026-12-12
+  revision: 8f58f0d3cdcb7daa849b0d09d187ce4a351f3377
+  evidence:
+    - >-
+      docs/00-overview/development-process.md gains the new subsection `Criterion amendments` and the
+      evidence-binding paragraph: an admitted criterion keeps its `Cn` id and admitted text, a
+      replacement appends to `amendments` with `criterion`, `replacement`, `actor`, `date`,
+      `rationale`, `classification` and `authority`, the effective text is derived from the approved
+      history in ledger order, and authority follows the classification, citing `AM-1` without
+      restating the register row.
+    - >-
+      The claim-reference rule reads: "A milestone acceptance claim never restates an objective
+      criterion. A claim that represents one is the reference `Cn · OBJ-NNN/Cn - <handle>` — the
+      claim's label, the qualified identity of the criterion it obliges, and a short stable handle —
+      and never a copy of the criterion's text, which stays in the ledger."
+    - >-
+      Evidence binds to the criterion through `criterion_fingerprint`; a row whose fingerprint differs
+      from the current effective text, or that carries none for an amended criterion, is stale, is a
+      `WARN` in `check` and blocking at the gate, and a revalidation appends a row rather than
+      rewriting the earlier one. The five check classes (`claim-shape`, the amended-criteria
+      projection, `stale-evidence`, `claim-reference`, `unauthorised-amendment`) and the `Amendment
+      history` retention row are stated where their facts live.
+    - >-
+      `.agents/skills/plan-tasks/SKILL.md` gains `An approved amendment is an event`: an approved
+      amendment runs an impact analysis across objectives, tasks, batches, dependencies,
+      documentation and verification and forces a `REPLAN` where the authored set is invalidated,
+      keeping the original requirements inspectable.
+    - >-
+      `.agents/skills/validate-implementation/SKILL.md` accepts against the effective criterion,
+      quotes the admitted/effective pair when they differ, refuses evidence recorded against the
+      replaced text, and sends a requirement change to `plan-tasks` as a `REPLAN` under `6. Planning
+      handoff`; `references/findings-and-tasks.md` states the `Effective requirement` check with its
+      `stale-evidence` and `unauthorised-amendment` refusals.
+    - "uv run --no-sync python .ai/tools/roadmap.py check -> 0 fail, 29 warn (exit 0)."
+    - "uv run --no-sync python .ai/tools/roadmap.py docs-audit --due -> current (exit 0)."

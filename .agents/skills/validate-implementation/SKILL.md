@@ -43,6 +43,8 @@ Re-resolve the pinned revision before publishing. A finding observed on a stale 
 
 A batch parent is one unit with one verdict, judged on its integrated set and never on the sum of its members' verdicts. Beyond the three axes, its acceptance checks four things at the pinned revision: every parent criterion mapped to evidence exactly once by position (`AC1…ACN`), `closed_by` independent of the batch `executor`, every research or audit member disposed, and every cancelled member covered by an owner-authorised amendment ([Execution batches](../../../docs/00-overview/development-process.md#execution-batches); the checks are spelled out in [findings and tasks](references/findings-and-tasks.md#integrated-acceptance)). The closure helper's `BATCH-*` refusals encode those conditions at write time, so a parent that closed without them was never accepted. A member's `done` is evidence toward the parent's acceptance and never a substitute for it.
 
+Every acceptance also reads the **effective** criterion, not the admitted text: when an approved amendment moved it, the criterion and every claim that references it are judged on the effective text, and evidence recorded against the text it replaced is refused rather than carried forward ([Criterion amendments](../../../docs/00-overview/development-process.md#criterion-amendments)). The check, its refusal codes and the admitted/effective report obligation are stated in [findings and tasks](references/findings-and-tasks.md#integrated-acceptance). A change to what is required is not an acceptance question: it leaves under [Planning handoff](#6-planning-handoff), because a review that restated the new requirement would be judging a rule it did not receive.
+
 ## 5. Walk every gate
 
 Before closing the review, read the gate registry: select milestones by each task's `roadmap_milestone` from `.ai/roadmap.yaml`, whose human view is [ROADMAP.md](../../../docs/ROADMAP.md) with the track files under `docs/roadmap/`; a legacy roadmap inside a plan is not authority. Scan every open gate, including gates outside the delivered batch. A gate is ready when its prerequisites hold, its evidence exists and its owner is named.
@@ -54,6 +56,7 @@ A gate may stay blocked only behind unfinished research or implementation, with 
 ## 6. Planning handoff
 
 - **Operations.** `REPLAN` when a blocking finding must become rework; `REVIEW` when the caller needs only a judgement. This skill writes no task file.
+- **Requirement change.** A change to what is required leaves as `REPLAN` carrying the amendment, its classification and the revision it was approved at; the review never absorbs it by restating the new requirement as a finding correction.
 - **Inputs.** `caller: validate-implementation` with the findings table — finding ids, `root`, severity, unit, disposition, evidence and the pinned revision — plus the reviewed scope and the decisions the rework may not reopen.
 - **Output.** Embed the returned `changed_ids`, `dependency_edges`, `dispositions` and `graph` verbatim; never re-derive an id, an edge or a disposition from prose.
 - **Permission barrier.** This review is read-only. A planning write runs only when the caller authorised rework in this session; otherwise the report and a durable handoff are the result, and no planning state changes.
