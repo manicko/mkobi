@@ -60,6 +60,7 @@ import {
 } from '../charts/managedChartConversion'
 import type { ManagedV2FigureInput } from '../charts/managedChartPalette'
 import type { ManagedExportCaptureInput } from '../../model/managedDashboardExport'
+import { coverageIsComputed } from '../../model/managedDashboardState'
 import {
   classifyMeasureCoverage,
   describeMeasureCoverage,
@@ -124,7 +125,10 @@ function isoScopeText(scope: QueryScope): string | null {
 
 /** The observed-range coverage line, never a completeness claim. */
 function coverageText(coverage: CoverageMetadata | null | undefined): string | null {
-  if (!coverage) return null
+  // Only a computed payload states a range and a count. An options-only response
+  // reports `uncomputed`: nothing was counted, so there is no line to draw and a
+  // zero must not be invented for it.
+  if (!coverageIsComputed(coverage)) return null
   const range =
     coverage.observed_start || coverage.observed_end
       ? `${coverage.observed_start ?? '—'}…${coverage.observed_end ?? '—'}`

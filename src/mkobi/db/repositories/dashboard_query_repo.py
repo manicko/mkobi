@@ -526,11 +526,16 @@ class DashboardQueryRepository:
     async def observed_range(
         self, graph_id: UUID, dashboard_id: UUID, audience: str | None, db: AsyncSession
     ) -> tuple[date | None, date | None, int]:
-        """Return observed start/end and distinct observed-date count for an audience.
+        """Observed start/end and distinct observed-date count for one audience.
 
-        ``audience`` is ``None`` only for an options-only request, where the
-        observed range spans every audience. Bounded scalar aggregate; it is
-        evidence of rows observed, never a source-completeness claim.
+        Only a chart read calls this: an options-only read performs no coverage
+        calculation and states ``uncomputed`` instead (task 372), so it never
+        reaches this statement. ``audience`` is ``None`` when the request itself
+        omitted the audience — the pre-audience discovery body today's client
+        still sends — and the range then spans every audience; it is never
+        ``None`` merely because the read was options-only. Bounded scalar
+        aggregate; it is evidence of rows observed, never a source-completeness
+        claim.
         """
         value = self._typed_date()
         conditions: list[Any] = [

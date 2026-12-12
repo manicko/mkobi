@@ -90,6 +90,7 @@ from mkobi.models.enums import (
     DashboardPackageCapability,
     DashboardPermission,
     DashboardQueryAnnotationKind,
+    DashboardQueryCoverage,
     DashboardQueryDimensionMode,
     DashboardQueryGroupKind,
     DashboardQueryRowStatus,
@@ -820,8 +821,16 @@ class DashboardQueryService:
         options = await self._option_pages(
             definition, dashboard_id, request, scope_base, graph_by_chart, db
         )
-        coverage = await self._coverage(
-            definition, dashboard_id, request, graph_by_chart, db
+        # The `chart_ids` guard (task 372, permanent for this read): an
+        # options-only request (`chart_ids` empty) computes no chart and pays for
+        # no full-relation coverage aggregate, whose result every client discards;
+        # it states that boundary explicitly instead. A request that asks for
+        # charts keeps the exact aggregate. Task 365's census work must preserve
+        # this guard rather than reinstate a coverage read on the option path.
+        coverage = (
+            await self._coverage(definition, dashboard_id, request, graph_by_chart, db)
+            if requested_chart_ids
+            else CoverageMetadata(coverage=DashboardQueryCoverage.UNCOMPUTED)
         )
         returned = sum(r.returned_row_count for r in results)
         response = DashboardPackageQueryResponse(
@@ -2826,12 +2835,19 @@ class DashboardQueryService:
         graphs: dict[str, UUID],
         db: AsyncSession,
     ) -> CoverageMetadata:
+        """The computed coverage of a chart read: exact counters, observed-only.
+
+        Only a request that asks for chart ids reaches this (task 372); an
+        options-only read states ``UNCOMPUTED`` instead and performs no
+        full-relation aggregate.
+        """
         common_graph_id = graphs[definition.layout.sections[0].chart_ids[0]]
         start, end, count = await self.repo.observed_range(
             common_graph_id, dashboard_id, request.audience, db
         )
         gaps = start is not None and end is not None and count < (end - start).days + 1
         return CoverageMetadata(
+            coverage=DashboardQueryCoverage.OBSERVED_ONLY,
             observed_start=start,
             observed_end=end,
             observed_date_count=count,

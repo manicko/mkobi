@@ -61,7 +61,7 @@ class.
 | 20 | `ErrorCode`              | `UPPER_SNAKE_CASE` API error codes              | —                     | RFC 9457 error responses          |
 | 21 | `DashboardQueryGroupKind` | `brand`, `others` | — | Managed chart display groups |
 | 22 | `DashboardQueryRowStatus` | `complete`, `empty`, `output_limit`, `unavailable` | — | Managed chart result availability |
-| 23 | `DashboardQueryCoverage` | `observed_only` | — | Managed query coverage reporting |
+| 23 | `DashboardQueryCoverage` | `observed_only`, `uncomputed` | - | Managed query coverage reporting |
 | 24 | `DashboardQueryValueReason` | `no_data`, `no_current_data`, `no_prior_data`, `zero_denominator`, `no_qualifying_weeks`, `no_defined_aww`, `missing_iso_week`, `output_limit` | — | Why a managed-query value is unavailable |
 | 25 | `OverlapLevel`         | `none`, `date_overlap`, `key_overlap`             | —                     | Managed APPEND overlap classification (`BatchStatus.overlap`) |
 | 26 | `AggregateMergePolicy` | `replace`, `additive`                            | —                     | APPEND conflict action (managed write contract) |
@@ -479,16 +479,24 @@ class DashboardQueryRowStatus(StrEnum):
 
 ### 20. `DashboardQueryCoverage`
 
-Defines how far observed stored rows can be trusted as evidence of data.
+Defines how far observed stored rows can be trusted as evidence of data, and
+whether the response's coverage counters were computed at all.
 
 ```python
 class DashboardQueryCoverage(StrEnum):
     OBSERVED_ONLY = "observed_only"
+    UNCOMPUTED = "uncomputed"
 ```
 
 | Value           | Description |
 | --------------- | ----------- |
 | `observed_only` | Coverage metadata reports only the observed date range, distinct-date count and gap flag. This is **evidence of rows observed**, never a source-completeness claim. |
+| `uncomputed`    | No coverage calculation ran for this response. An options-only read computes no chart and no full-relation aggregate, so it states this member instead: the counters are meaningless and **must never be read as an observed zero** (`uncomputed` is not `0`). |
+
+The member is required in `CoverageMetadata` (`src/mkobi/models/dashboard_query.py`),
+so a response cannot inherit a state it was not given; an omitted block serialises
+as `uncomputed`, never as `observed_only` with zeroed counters. A computed
+response keeps `observed_only` and its exact counters.
 
 **Not a PostgreSQL ENUM** — used in the managed package-query response (`src/mkobi/models/dashboard_query.py`). The frontend mirrors it in
 `frontend/src/shared/types/enums.ts` as `DashboardQueryCoverage`.

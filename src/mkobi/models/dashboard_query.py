@@ -631,9 +631,17 @@ class QueryScope(QueryContract):
 
 
 class CoverageMetadata(QueryContract):
-    """Observed eligible-range evidence, never a source-completeness claim."""
+    """Observed eligible-range evidence, never a source-completeness claim.
 
-    coverage: DashboardQueryCoverage = DashboardQueryCoverage.OBSERVED_ONLY
+    ``coverage`` is required at construction so no payload can inherit a state
+    it was not given: the counters below are only meaningful under
+    ``OBSERVED_ONLY``, and an ``UNCOMPUTED`` payload states that no calculation
+    was performed rather than that zero dates were observed. A response that
+    omits the block entirely therefore serialises as ``uncomputed``, never as
+    ``OBSERVED_ONLY`` with zeroed counters.
+    """
+
+    coverage: DashboardQueryCoverage
     observed_start: date | None = None
     observed_end: date | None = None
     observed_date_count: int = Field(default=0, ge=0)
@@ -729,7 +737,11 @@ class DashboardPackageQueryResponse(_QueryResponseContract):
     context: "QueryContext"
     charts: list[ChartResult] = Field(default_factory=list)
     options: list[OptionPage] = Field(default_factory=list)
-    coverage: CoverageMetadata = Field(default_factory=CoverageMetadata)
+    coverage: CoverageMetadata = Field(
+        default_factory=lambda: CoverageMetadata(
+            coverage=DashboardQueryCoverage.UNCOMPUTED
+        )
+    )
     total_returned_rows: int = Field(default=0, ge=0)
     output_limit_reached: bool = False
     entity_scope: QueryEntityScope | None = None

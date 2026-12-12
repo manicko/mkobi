@@ -717,9 +717,21 @@ class DashboardQueryRowStatus(StrEnum):
 
 
 class DashboardQueryCoverage(StrEnum):
-    """How far observed stored rows can be trusted as evidence of data."""
+    """How far observed stored rows can be trusted as evidence of data.
+
+    ``OBSERVED_ONLY`` states counters that were computed for this response: the
+    observed date range, its distinct-date count and its gap flag, evidence of
+    rows observed and never a source-completeness claim.
+
+    ``UNCOMPUTED`` states that no coverage calculation was performed for this
+    response. An options-only read computes no chart and no full-relation
+    aggregate, so its counters are meaningless: a consumer must read the
+    discriminator first and must never read an ``UNCOMPUTED`` count as an
+    observed zero.
+    """
 
     OBSERVED_ONLY = "observed_only"
+    UNCOMPUTED = "uncomputed"
 
 
 class DashboardQueryValueReason(StrEnum):

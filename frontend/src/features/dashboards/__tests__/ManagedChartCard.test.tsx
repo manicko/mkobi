@@ -327,6 +327,25 @@ describe('ManagedChartCard', { timeout: SUITE_TIMEOUT_MS }, () => {
     expect(cov.toLowerCase()).not.toContain('complete')
   })
 
+  it('renders no coverage line for an uncomputed payload', () => {
+    // An options-only response states `uncomputed`: nothing was counted for it,
+    // so the card prints neither a coverage line nor a "0 dates" zero.
+    const uncomputed: CoverageMetadata = {
+      coverage: 'uncomputed',
+      observed_start: null,
+      observed_end: null,
+      observed_date_count: 0,
+      observed_gaps: false,
+    }
+    renderCard({ coverage: uncomputed })
+    expect(screen.queryByText(/Coverage:/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/UNCOMPUTED/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/0 dates/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/no observed dates/)).not.toBeInTheDocument()
+    // The rest of the card is untouched by the missing coverage statement.
+    expect(screen.getByText('Audience: Adults')).toBeInTheDocument()
+  })
+
   it('shows the server ISO scope and reference date/timezone', () => {
     renderCard({
       result: result({

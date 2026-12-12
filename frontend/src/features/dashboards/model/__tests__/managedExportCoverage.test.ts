@@ -29,6 +29,7 @@ import {
   classifyMeasureCoverage,
   describeMeasureCoverage,
 } from '../managedMetricCoverage'
+import { managedPdfSnapshotContext } from '../managedDashboardPdfPlan'
 
 /** A complete covered object: every source fact rendered and observed. */
 function coverage(overrides: Partial<MeasureCoverage> = {}): MeasureCoverage {
@@ -159,6 +160,33 @@ describe('export snapshot — metric coverage projection', () => {
     const { metadata } = embedded(pdfCapture(unavailable))
     expect(metadata.charts).toEqual(declaredWith(marketVolume.id, 'unavailable', NO_OBSERVATIONS_TEXT))
     expect(JSON.stringify(metadata)).not.toContain('"note":"0"')
+  })
+
+  it('carries no zero-valued coverage statement for an uncomputed query coverage', () => {
+    // An options-only read reports its query coverage as `uncomputed`. The
+    // projection must never turn that into a line: it reads a chart's metric
+    // coverage and the request's own dates, never the response's query-coverage
+    // counters, so the same capture is byte-identical either way.
+    const computed = captureInput()
+    const uncomputed = captureInput()
+    const uncomputedCoverage = {
+      coverage: 'uncomputed' as const,
+      observed_start: null,
+      observed_end: null,
+      observed_date_count: 0,
+      observed_gaps: false,
+    }
+    const uncomputedInput = uncomputed.marketResponse
+      ? { ...uncomputed, marketResponse: { ...uncomputed.marketResponse, coverage: uncomputedCoverage } }
+      : uncomputed
+    const computedResult = embedded(captureManagedExportSnapshot(computed, { kind: 'pdf' }))
+    const uncomputedResult = embedded(captureManagedExportSnapshot(uncomputedInput, { kind: 'pdf' }))
+    expect(uncomputedResult.snapshot.serialized).toBe(computedResult.snapshot.serialized)
+    expect(uncomputedResult.metadata.charts).toEqual(DECLARED)
+    const context = managedPdfSnapshotContext(uncomputedResult.snapshot)
+    expect(context).not.toMatch(/0 dates/i)
+    expect(context).not.toMatch(/no observed dates/i)
+    expect(context).not.toMatch(/uncomputed/i)
   })
 
   it('exports an empty window over a covered store as unobserved, never as an absent fallback', () => {

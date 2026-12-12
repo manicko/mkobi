@@ -1536,11 +1536,10 @@
       },
       "CoverageMetadata": {
         "additionalProperties": false,
-        "description": "Observed eligible-range evidence, never a source-completeness claim.",
+        "description": "Observed eligible-range evidence, never a source-completeness claim.\n\n``coverage`` is required at construction so no payload can inherit a state\nit was not given: the counters below are only meaningful under\n``OBSERVED_ONLY``, and an ``UNCOMPUTED`` payload states that no calculation\nwas performed rather than that zero dates were observed. A response that\nomits the block entirely therefore serialises as ``uncomputed``, never as\n``OBSERVED_ONLY`` with zeroed counters.",
         "properties": {
           "coverage": {
-            "$ref": "#/components/schemas/DashboardQueryCoverage",
-            "default": "observed_only"
+            "$ref": "#/components/schemas/DashboardQueryCoverage"
           },
           "observed_date_count": {
             "default": 0,
@@ -1578,6 +1577,9 @@
             "title": "Observed Start"
           }
         },
+        "required": [
+          "coverage"
+        ],
         "title": "CoverageMetadata",
         "type": "object"
       },
@@ -2716,9 +2718,10 @@
         "type": "string"
       },
       "DashboardQueryCoverage": {
-        "description": "How far observed stored rows can be trusted as evidence of data.",
+        "description": "How far observed stored rows can be trusted as evidence of data.\n\n``OBSERVED_ONLY`` states counters that were computed for this response: the\nobserved date range, its distinct-date count and its gap flag, evidence of\nrows observed and never a source-completeness claim.\n\n``UNCOMPUTED`` states that no coverage calculation was performed for this\nresponse. An options-only read computes no chart and no full-relation\naggregate, so its counters are meaningless: a consumer must read the\ndiscriminator first and must never read an ``UNCOMPUTED`` count as an\nobserved zero.",
         "enum": [
-          "observed_only"
+          "observed_only",
+          "uncomputed"
         ],
         "title": "DashboardQueryCoverage",
         "type": "string"

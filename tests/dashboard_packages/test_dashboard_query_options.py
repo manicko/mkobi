@@ -26,7 +26,7 @@ from mkobi.models.dashboard_query import (
     QueryEntityScope,
     QueryOptionControl,
 )
-from mkobi.models.enums import DashboardQueryRowStatus
+from mkobi.models.enums import DashboardQueryCoverage, DashboardQueryRowStatus
 from mkobi.services.dashboard_query_service import DashboardQueryService
 from tests.dashboard_packages import query_fixtures as fx
 
@@ -428,9 +428,10 @@ async def test_sql_option_page_counts_all_candidates_and_bounds_membership_trans
         "B504",
     ]
     assert page.validity.valid == ["B610"] and page.validity.invalid == ["Missing"]
-    # One vocabulary statement plus the coverage statement; the per-control
-    # count/page/validity statements are gone.
-    assert len(reads) == 2
+    # One vocabulary statement and nothing else: the per-control
+    # count/page/validity statements are gone, and an options-only read computes
+    # no coverage aggregate (task 372).
+    assert len(reads) == 1
     option_statement = reads[0]
     assert "unnest(" in option_statement.sql
     assert (
@@ -711,8 +712,9 @@ async def test_grouped_option_pass_issues_one_statement_per_shared_context(
         )
     vocabulary = [read for read in reads if "unnest(" in read.sql]
     assert len(vocabulary) == 1
-    # The period bounds and coverage keep their own statements.
-    assert len([read for read in reads if "unnest(" not in read.sql]) == 2
+    # The period bounds keep their own statement, and no coverage aggregate runs
+    # on an options-only read (task 372).
+    assert len([read for read in reads if "unnest(" not in read.sql]) == 1
 
     # A selection clears a different own field per control, so each distinct
     # context gets one pass: category, audience, and the shared entity/year one.
@@ -834,9 +836,9 @@ async def test_full_option_store_costs_one_statement_per_predicate_context(
     """The shipped store costs three vocabulary statements and one bounds statement.
 
     ``entity_ids`` is not a row predicate, so the entity vocabulary rides the
-    same statement as ``profile-year`` instead of buying a fourth. The coverage
-    aggregate is a separate statement owned by the coverage boundary (task 372),
-    not by the option read, so it is excluded here.
+    same statement as ``profile-year`` instead of buying a fourth. An options-only
+    read also computes no coverage aggregate (task 372's guard), so the whole
+    request is exactly these four statements.
     """
     maker, _, service, result = managed_query_env
     with fx.capture_query_reads(maker) as reads:
@@ -860,14 +862,14 @@ async def test_full_option_store_costs_one_statement_per_predicate_context(
                 "rating",
             ),
         )
-    option_reads = [read for read in reads if "count(DISTINCT" not in read.sql]
-    vocabulary = [read for read in option_reads if "unnest(" in read.sql]
-    bounds = [read for read in option_reads if "unnest(" not in read.sql]
-    # 3 vocabulary groups + the period bounds statement.
+    vocabulary = [read for read in reads if "unnest(" in read.sql]
+    bounds = [read for read in reads if "unnest(" not in read.sql]
+    # 3 vocabulary groups + the period bounds statement, and nothing else.
     assert len(vocabulary) == 3
     assert len(bounds) == 1
     assert "min(" in bounds[0].sql and "max(" in bounds[0].sql
-    assert len(option_reads) == 4
+    assert len(reads) == 4
+    assert not [read for read in reads if "count(DISTINCT" in read.sql]
 
     # The year vocabulary shares its statement with the entity one: one
     # statement, two page windows, and the year expression beside the entity's.
@@ -876,3 +878,37 @@ async def test_full_option_store_costs_one_statement_per_predicate_context(
     page_expression = shared[0].sql.split(" AS in_page", 1)[0]
     assert page_expression.count("option_window.rank >") == 2
     assert "brand" in shared[0].parameters
+
+
+# --- Coverage on the option read (task 372) ----------------------------------
+
+
+async def test_options_only_read_declares_uncomputed_coverage_and_keeps_bounds(
+    managed_query_env,
+):
+    """An options-only read states `uncomputed` and still carries the period bounds.
+
+    The read asks for no chart, so no chart and no full-relation coverage
+    aggregate run: no counter on the response measures this request, and the
+    explicit discriminator - not a zero - is what says so. The period control's
+    index-supported bounds still answer from the option context.
+    """
+    maker, _, service, result = managed_query_env
+    with fx.capture_query_reads(maker) as reads:
+        response = await _options(
+            service,
+            result,
+            audience=fx.AUDIENCE,
+            entity_scope=fx.entity_scope(entities=["A"]),
+            options=_control_options("period", "entity_ids"),
+        )
+    assert response.charts == []
+    assert response.coverage.coverage is DashboardQueryCoverage.UNCOMPUTED
+    assert response.model_dump(mode="json")["coverage"]["coverage"] == "uncomputed"
+    # Nothing was counted, so nothing may be read as a range either.
+    assert response.coverage.observed_start is None
+    assert response.coverage.observed_end is None
+    # The bounds statement still ran; the coverage aggregate did not.
+    assert not [read for read in reads if "count(DISTINCT" in read.sql]
+    assert len(_page(response, "period").values) == 2
+    assert _page(response, "entity_ids").values

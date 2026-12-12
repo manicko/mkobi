@@ -32,10 +32,12 @@ import type {
 } from '../../../shared/types/api.types'
 import {
   DashboardPackageCapability,
+  DashboardQueryCoverage,
   DashboardQueryDimensionMode,
   PackageControlKind,
 } from '../../../shared/types/enums'
 import type {
+  CoverageMetadata,
   DashboardPackageQueryResponse,
   OptionPage,
   QueryDateInterval,
@@ -544,13 +546,31 @@ export interface ManagedObservedRange {
   end: string | null
 }
 
+/**
+ * Whether a response's coverage counters were computed for it.
+ *
+ * ``observed_only`` is the computed state. ``uncomputed`` (an options-only read)
+ * is not "zero dates observed": nothing was counted, so no counter may be read
+ * and no range may be derived. The discriminator is the single test every
+ * consumer of {@link CoverageMetadata} makes.
+ */
+export function coverageIsComputed(
+  coverage: Pick<CoverageMetadata, 'coverage'> | null | undefined,
+): coverage is Pick<CoverageMetadata, 'coverage'> {
+  return coverage?.coverage === DashboardQueryCoverage.OBSERVED_ONLY
+}
+
 /** Extract the observed bounds from a managed response's coverage metadata. */
 export function observedRangeFrom(
   response: Pick<DashboardPackageQueryResponse, 'coverage'> | null | undefined,
 ): ManagedObservedRange {
+  // An uncomputed payload carries no bounds; read as a range it would become a
+  // zero-width domain, so it yields none at all.
+  const coverage = response?.coverage
+  if (!coverageIsComputed(coverage)) return { start: null, end: null }
   return {
-    start: response?.coverage.observed_start ?? null,
-    end: response?.coverage.observed_end ?? null,
+    start: coverage.observed_start ?? null,
+    end: coverage.observed_end ?? null,
   }
 }
 

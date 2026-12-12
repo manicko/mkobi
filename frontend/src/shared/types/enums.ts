@@ -254,8 +254,15 @@ export const DashboardQueryRowStatus = {
 } as const
 export type DashboardQueryRowStatus = (typeof DashboardQueryRowStatus)[keyof typeof DashboardQueryRowStatus]
 
+/**
+ * How far the response's coverage counters can be trusted, mirroring the
+ * backend ``DashboardQueryCoverage``. ``UNCOMPUTED`` states that no coverage
+ * calculation ran (an options-only read); its counters are meaningless and must
+ * never be read as an observed zero.
+ */
 export const DashboardQueryCoverage = {
   OBSERVED_ONLY: 'observed_only',
+  UNCOMPUTED: 'uncomputed',
 } as const
 export type DashboardQueryCoverage = (typeof DashboardQueryCoverage)[keyof typeof DashboardQueryCoverage]
 

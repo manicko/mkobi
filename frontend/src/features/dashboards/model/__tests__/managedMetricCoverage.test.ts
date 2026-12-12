@@ -49,6 +49,27 @@ describe('classifyMeasureCoverage — legacy input never claims coverage', () =>
     expect(measureCoverageNote(result(), {})).toBeNull()
   })
 
+  it('states nothing for the shape an options-only (uncomputed) read carries', () => {
+    // An options-only response has no charts, so it carries no metric coverage,
+    // and the query coverage it reports as `uncomputed` is deliberately not this
+    // module's input: no statement and no zero line is produced from either.
+    const uncomputedEnvelope = {
+      coverage: {
+        coverage: 'uncomputed' as const,
+        observed_start: null,
+        observed_end: null,
+        observed_date_count: 0,
+        observed_gaps: false,
+      },
+      charts: [] as ChartResult[],
+    }
+    expect(uncomputedEnvelope.charts).toHaveLength(0)
+    const unstated = result()
+    expect(classifyMeasureCoverage(unstated)).toEqual({ kind: 'absent' })
+    expect(describeMeasureCoverage(unstated)).toBeNull()
+    expect(measureCoverageNote(unstated, { value: { value: 0, reason: null } })).toBeNull()
+  })
+
   it('reports an empty measures map as absent rather than complete', () => {
     expect(classifyMeasureCoverage(result({ metric_coverage: coverage({ measures: {} }) }))).toEqual({ kind: 'absent' })
   })

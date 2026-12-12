@@ -1248,10 +1248,16 @@ export interface components {
     /**
      * CoverageMetadata
      * @description Observed eligible-range evidence, never a source-completeness claim.
+     *
+     * ``coverage`` is required at construction so no payload can inherit a state
+     * it was not given: the counters below are only meaningful under
+     * ``OBSERVED_ONLY``, and an ``UNCOMPUTED`` payload states that no calculation
+     * was performed rather than that zero dates were observed. A response that
+     * omits the block entirely therefore serialises as ``uncomputed``, never as
+     * ``OBSERVED_ONLY`` with zeroed counters.
      */
     CoverageMetadata: {
-      /** @default observed_only */
-      coverage?: components["schemas"]["DashboardQueryCoverage"];
+      coverage: components["schemas"]["DashboardQueryCoverage"];
       /**
        * Observed Date Count
        * @default 0
@@ -1790,9 +1796,19 @@ export interface components {
     /**
      * DashboardQueryCoverage
      * @description How far observed stored rows can be trusted as evidence of data.
+     *
+     * ``OBSERVED_ONLY`` states counters that were computed for this response: the
+     * observed date range, its distinct-date count and its gap flag, evidence of
+     * rows observed and never a source-completeness claim.
+     *
+     * ``UNCOMPUTED`` states that no coverage calculation was performed for this
+     * response. An options-only read computes no chart and no full-relation
+     * aggregate, so its counters are meaningless: a consumer must read the
+     * discriminator first and must never read an ``UNCOMPUTED`` count as an
+     * observed zero.
      * @enum {string}
      */
-    DashboardQueryCoverage: "observed_only";
+    DashboardQueryCoverage: "observed_only" | "uncomputed";
     /**
      * DashboardQueryDimensionMode
      * @description Allowed real entity dimensions for managed queries.

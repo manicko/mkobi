@@ -31,8 +31,10 @@ from mkobi.models.dashboard_package import DashboardPackageApplyResult
 from mkobi.models.dashboard_query import (
     DashboardPackageQueryRequest,
     DashboardPackageQueryResponse,
+    QueryOptionControl,
 )
 from mkobi.models.enums import (
+    DashboardQueryCoverage,
     DashboardQueryRowStatus,
     DashboardQueryValueReason,
     PackagePeriodPolicy,
@@ -1451,3 +1453,79 @@ async def test_refused_and_complete_charts_state_the_same_coverage_on_one_scope(
     assert served is not None, code
     assert refused_coverage is not None, code
     assert refused_coverage == served, code
+
+
+# --- The coverage computation boundary (task 372) -----------------------------
+#
+# A response must say whether its coverage counters were computed. A chart read
+# computes them exactly; an options-only read computes no chart and no
+# full-relation aggregate and states `uncomputed`, which is not "zero dates
+# observed".
+
+
+async def test_options_only_read_declares_uncomputed_coverage(
+    covered_env: _Covered,
+):
+    """An options-only read computes nothing and states it explicitly.
+
+    The request asks for no chart, so it pays for no chart result and no
+    full-relation coverage aggregate: the coverage statement is gone from the
+    read while the period control still answers with its observed bounds. The
+    response's only coverage statement is the discriminator - no counter in it
+    is a measurement of this request, and none may be read as an observed zero.
+    """
+    rows = [fx.observed_row(row) for row in fx.CURRENT_ROWS + fx.PRIOR_ROWS]
+    with fx.capture_query_reads(covered_env.maker) as reads:
+        response = await _query(
+            covered_env,
+            rows=rows,
+            chart_ids=[],
+            options=[QueryOptionControl(control_id="period")],
+        )
+    payload = response.model_dump(mode="json")
+    assert payload["coverage"]["coverage"] == "uncomputed"
+    assert response.coverage.coverage is DashboardQueryCoverage.UNCOMPUTED
+    assert response.coverage.observed_start is None
+    assert response.coverage.observed_end is None
+    assert response.charts == []
+    # No full-relation aggregate ran; the option statements still did.
+    assert not [read for read in reads if "count(DISTINCT" in read.sql]
+    assert [read for read in reads if "max(" in read.sql]
+    (period,) = response.options
+    days = sorted({row.day for row in fx.CURRENT_ROWS + fx.PRIOR_ROWS})
+    assert [value.value for value in period.values] == [
+        days[0].isoformat(),
+        days[-1].isoformat(),
+    ]
+
+
+async def test_chart_read_keeps_observed_only_with_exact_counters(
+    covered_env: _Covered,
+):
+    """A chart read is unchanged: observed-only, with the exact counters.
+
+    The computation boundary does not touch the chart path. Its counters are
+    measurements of the rows the audience predicate reads, so they are derived
+    here from the seeded days rather than restated: start, end, distinct-date
+    count and the gap flag all follow from the input.
+    """
+    rows = [fx.observed_row(row) for row in fx.CURRENT_ROWS + fx.PRIOR_ROWS]
+    response = await _query(
+        covered_env,
+        rows=rows,
+        chart_ids=[covered_env.chart("G01")],
+    )
+    days = sorted({row.day for row in fx.CURRENT_ROWS + fx.PRIOR_ROWS})
+    coverage = response.coverage
+    assert coverage.coverage is DashboardQueryCoverage.OBSERVED_ONLY
+    assert coverage.observed_start == days[0]
+    assert coverage.observed_end == days[-1]
+    assert coverage.observed_date_count == len(days)
+    assert coverage.observed_gaps is True
+    assert response.model_dump(mode="json")["coverage"] == {
+        "coverage": "observed_only",
+        "observed_start": days[0].isoformat(),
+        "observed_end": days[-1].isoformat(),
+        "observed_date_count": len(days),
+        "observed_gaps": True,
+    }

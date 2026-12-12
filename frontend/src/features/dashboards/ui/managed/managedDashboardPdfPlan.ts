@@ -10,6 +10,13 @@
  *
  * This module is deliberately free of React, of the DOM and of pdfmake: the
  * dashboard header action and the shared export command set both read it.
+ *
+ * **Coverage.** The plan's only coverage input is the frozen per-chart metric
+ * coverage an accepted chart read recorded in the snapshot; the response's
+ * query-coverage metadata never enters it. That metadata states `uncomputed` on
+ * an options-only read, and neither its range nor its counters may become a line
+ * here: a printed page must never claim "zero dates observed" for a calculation
+ * nobody ran.
  */
 
 import type { DashboardPackageBinding } from '../../../../shared/types/api.types'
