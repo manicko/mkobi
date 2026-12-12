@@ -74,9 +74,11 @@ ACCEPTANCE_DIR = ".acceptance"
 #: Root-level accounting files the application owns on the staging volume. They
 #: are not upload artefacts and are excluded from the "retained partial"
 #: snapshot.
-ACCOUNTING_FILES = frozenset(
-    {".staging_volume.lock", ".staged_bytes", ".staged_bytes.tmp"}
-)
+ACCOUNTING_FILES = frozenset({
+    ".staging_volume.lock",
+    ".staged_bytes",
+    ".staged_bytes.tmp",
+})
 
 #: One capacity admission block, matching ``upload.py::CAPACITY_BLOCK_SIZE``.
 BLOCK_SIZE = 1024 * 1024
@@ -331,8 +333,7 @@ def test_the_bounded_filesystem_matches_the_declared_bound(
     )
     assert app["euid"] == 100 and worker["euid"] == 100
     assert worker["shared_proof"] == "written-by-app", (
-        "a file written by app on the bounded filesystem must be readable by "
-        "rq-worker"
+        "a file written by app on the bounded filesystem must be readable by rq-worker"
     )
 
 
@@ -487,8 +488,7 @@ async def test_freeing_space_restores_uploads_without_manual_repair(
 
     logs, members = await _row_counts(dashboard_id)
     logger.info(
-        "recovery after freeing space: status=%d free=%d total=%d logs=%d "
-        "members=%d",
+        "recovery after freeing space: status=%d free=%d total=%d logs=%d members=%d",
         response.status_code,
         available,
         total,
