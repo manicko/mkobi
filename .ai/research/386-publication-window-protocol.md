@@ -89,6 +89,19 @@ Reported: each `d_i`, the **median** `d`, `min d`, `max d`, and the raw per-side
 
 **Not licensed by acceptance.** An accepted change is accepted only for what it measured. A fresh-dashboard publication is not a re-publication (`W-4`): the append path's timings, `detect_append_overlap`'s second staging read and `_existing_metrics_by_key`'s `dims::text` join remain unmeasured by any conclusion in this file.
 
+## 5a. Pre-window inputs: the independently measured spans
+
+`S` is data, not a rule; it is recorded here **before** the set runs so that `R2` cannot be bent afterwards.
+
+| Change | `S` (removed work per publication) | How measured | Spread of `S` |
+|---|---:|---|---|
+| `L1` | **10,908.6 ms** (16.10 µs/row) | sum of 85 per-chunk `perf_counter` intervals around `_aggregate_key` over all 677,349 stored rows, 8,000-row chunks, 0.5-CPU worker container | one determination; chunk min 32.9 / max 294.0 ms |
+| `L2` | **5,049.7 – 5,747.5 ms** (7.46 – 8.49 µs/row) | the **differential** cost of `validate_additive_metrics` (pre-change minus shipped) over the corpus's own 677,349 stored metrics documents, same chunking, same container | **~13 %** across two determinations |
+
+`L2`'s span is a correction, and it matters. The licence priced `L2` at `addval_ms = 23,192.8` (9.0–9.7 % of `store_ms`) from a microbench ratio of 15.0–20.8×. The direct differential says the whole check is 25.8 µs/row today and 17.3 µs/row after the change: **a 1.49× ratio, not 15×**, because all six arms still have to be enforced over the document and only the Pydantic construction is removed. `L2`'s effect is therefore **2.6–3.2 %** of this window's `store_ms`, not 9 %. The licence's §5.4(2) arithmetic ("the smallest licensed effect") is corrected accordingly, and the record must carry the correction rather than the original figure.
+
+**Consequence for `L3`, stated before it is implemented.** The licence prices `L3` at 14–28 % of `store_ms` using the same construction: a host microbench (58.2–81 µs/row) multiplied by a 1.686 host→container bridge, against a 126.5 µs/row staging span. `L2` has now shown that this bridge overestimates by 3–4×. `L3` is therefore **not implemented** until `D-4`'s falsifier — the decode-versus-construction split inside staging — is measured directly, by the same differential method used here. If construction is not the share the licence assumes, `L3` is priced before any code is written, not after.
+
 ## 6. What this protocol cannot buy
 
 - **`L4`'s band** depends on `L3`'s result and is out of scope here.
