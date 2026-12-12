@@ -388,9 +388,12 @@ class DashboardQueryRepository:
         write path stores ``date.isoformat()``, so they cannot change the row
         set; they are emitted because only a text range on the literal
         ``dims ->> 'date'`` key is sargable against
-        ``idx_aggregated_data_dashboard_graph_date``. Both Python date limits
-        render as text no-ops (``0001-01-01`` / ``9999-12-31``), and no date is
-        ever interpolated into SQL.
+        ``idx_aggregated_data_dashboard_graph_date``. That text bound is the
+        *same* bound and not an approximation: ``YYYY-MM-DD`` ISO-8601 text
+        compares lexicographically in calendar order, so a text range over the
+        stored key selects exactly the days the typed comparison would. Both
+        Python date limits render as text no-ops (``0001-01-01`` /
+        ``9999-12-31``), and no date is ever interpolated into SQL.
         """
         conditions: list[Any] = [
             Model.dashboard_id == dashboard_id,
@@ -1633,13 +1636,37 @@ class DashboardQueryRepository:
     async def _observed_bounds(
         self, graph_id: UUID, dashboard_id: UUID, context: RowScope, db: AsyncSession
     ) -> list[str]:
-        """Observed inclusive date-range bounds under the applicable context."""
-        value = self._typed_date()
+        """Observed inclusive date-range bounds under the applicable context.
+
+        The aggregate reads the stored ISO-8601 **text** key (``dims ->> 'date'``,
+        :meth:`_date_key`) and casts only the two returned scalars to ``date``.
+        Text comparison is chronological comparison because the write path stores
+        ``date.isoformat()``, so the text minimum/maximum is the same day bound a
+        typed comparison of the same rows would give — the same bound, not an
+        approximation. Reading the text key is what lets
+        ``idx_aggregated_data_dashboard_graph_date`` answer this statement with an
+        index scan instead of a sequential scan: the row-level
+        ``(dims ->> 'date')::date`` cast is STABLE and matches no index
+        expression, while the scalar cast here applies to the single aggregate
+        result.
+
+        A stored value that is not an ISO date still surfaces as an error rather
+        than a silently produced bound, for the values this aggregate reads: the
+        text minimum and maximum *are* cast to ``date``, so a malformed extremal
+        value makes PostgreSQL refuse the cast. A malformed value that is neither
+        the text minimum nor the text maximum is not inspected by this aggregate
+        and so is not detected here; proving it absent would need a per-row
+        predicate over the whole relation, which is exactly the scan this
+        statement avoids. The stored inventory is pinned by
+        ``test_dashboard_query_date_bound.test_the_inventory_contains_no_malformed_stored_date``.
+        """
+        key = self._date_key()
         row = (
             await db.execute(
-                select(func.min(value), func.max(value)).where(
-                    *self.row_conditions(graph_id, dashboard_id, context)
-                )
+                select(
+                    cast(func.min(key), Date),
+                    cast(func.max(key), Date),
+                ).where(*self.row_conditions(graph_id, dashboard_id, context))
             )
         ).one()
         return [bound.isoformat() for bound in row if bound is not None]

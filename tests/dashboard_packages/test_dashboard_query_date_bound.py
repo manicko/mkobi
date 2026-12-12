@@ -29,7 +29,7 @@ from datetime import date
 from typing import Any
 
 import pytest
-from sqlalchemy import select, text
+from sqlalchemy import func, select, text
 from sqlalchemy.dialects import postgresql
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -262,3 +262,129 @@ async def test_a_malformed_stored_date_still_fails_explicitly(
     with pytest.raises(DBAPIError) as failure:
         await _rows(maker, conditions)
     assert "2026-02-31" in str(failure.value)
+
+
+async def test_text_key_bounds_equal_typed_comparison_bounds(
+    managed_query_env: Any,
+) -> None:
+    """The index-supported text bounds equal a typed min/max over the same rows.
+
+    The period control's bounds now aggregate the stored ISO-8601 text key and
+    cast only the two scalars, so this pins the ordering equivalence the change
+    rests on *and* fails if the row-level typed cast is reintroduced: the
+    aggregate must read ``min(dims ->> 'date')`` directly, never
+    ``min(CAST(... AS DATE))`` (which matches no index expression). The expected
+    values are literals read independently from the fixture, never from the
+    statement under test.
+    """
+    maker, _actor, _service, result = managed_query_env
+    repo = DashboardQueryRepository()
+    graph_id = next(iter(result.binding.runtime_ids.graphs.values()))
+    dashboard_id = result.dashboard_id
+    scope = RowScope(audience=fx.AUDIENCE, measure=fx.MEASURES[0])
+
+    async with maker() as db:
+        with fx.capture_query_reads(maker) as reads:
+            text_bounds = await repo._observed_bounds(graph_id, dashboard_id, scope, db)
+        typed = (
+            await db.execute(
+                select(
+                    func.min(repo._typed_date()),
+                    func.max(repo._typed_date()),
+                ).where(*repo.row_conditions(graph_id, dashboard_id, scope))
+            )
+        ).one()
+
+    typed_bounds = [bound.isoformat() for bound in typed if bound is not None]
+    assert text_bounds == typed_bounds == ["2025-01-06", "2026-01-12"]
+
+    assert len(reads) == 1, reads
+    sql = " ".join(reads[0].sql.split())
+    # Scalar cast around the aggregate result, text key inside the aggregate.
+    assert "CAST(min(dims ->> 'date') AS DATE)" in sql, sql
+    assert "CAST(max(dims ->> 'date') AS DATE)" in sql, sql
+    # A row-level cast would render as ``min(CAST(... AS DATE))`` and defeat the
+    # index; its absence is what this test protects.
+    assert "min(CAST(" not in sql and "max(CAST(" not in sql, sql
+
+
+async def test_malformed_extremal_stored_date_still_fails_explicitly(
+    managed_query_env: Any,
+) -> None:
+    """A malformed date that becomes a bound is still refused, never returned.
+
+    The bounds aggregate casts only its two scalar results, so the *extremal*
+    stored value — the one that would be returned as a bound — is still cast and
+    a malformed value raises. A malformed value that is neither the text minimum
+    nor the text maximum is not inspected by this index-supported aggregate;
+    ``test_the_inventory_contains_no_malformed_stored_date`` guards the stored
+    shape instead of a scan that would defeat the index.
+    """
+    maker, _actor, _service, result = managed_query_env
+    repo = DashboardQueryRepository()
+    graph_id = next(iter(result.binding.runtime_ids.graphs.values()))
+    dashboard_id = result.dashboard_id
+    async with maker() as db:
+        db.add(
+            AggregatedData(
+                dashboard_id=dashboard_id,
+                graph_id=graph_id,
+                dims={"date": "2026-02-31", "audience": fx.AUDIENCE, "brand": "A"},
+                metrics={fx.MEASURES[0]: 1.0},
+            )
+        )
+        await db.commit()
+
+    scope = RowScope(audience=fx.AUDIENCE, measure=fx.MEASURES[0])
+    async with maker() as db:
+        with pytest.raises(DBAPIError) as failure:
+            await repo._observed_bounds(graph_id, dashboard_id, scope, db)
+    assert "2026-02-31" in str(failure.value)
+
+
+@pytest.mark.skip(
+    reason=(
+        "Fixture has five rows per graph, so the planner chooses a sequential scan "
+        "regardless of the statement's sargability; steering it here would mean "
+        "disabling sequential scans, which proves nothing about the real planner. "
+        "The access path is pinned on the documented 269,892-row Theiss graph in "
+        ".ai/tmp/dai-01/370-observed-bounds-explain.txt: the period-control "
+        "statement is two Index Scans of idx_aggregated_data_dashboard_graph_date "
+        "(forward + backward, Buffers shared=8, ~2.7 ms) with no sequential scan, "
+        "against the typed statement's Parallel Seq Scan (Buffers 87,669). Owner: "
+        "DAI-01 implementor. Scheduled removal 2027-01-31, or when task 378 seeds "
+        "the documented row count."
+    )
+)
+async def test_period_bounds_statement_uses_the_date_index(
+    managed_query_env: Any,
+) -> None:
+    """EXPLAIN the period-control statement; it must use the date index.
+
+    Held as the exact assertion to enable once a fixture can steer the planner
+    (see the skip reason for the recorded dataset plan evidence).
+    """
+    maker, _actor, _service, result = managed_query_env
+    repo = DashboardQueryRepository()
+    graph_id = next(iter(result.binding.runtime_ids.graphs.values()))
+    dashboard_id = result.dashboard_id
+    key = repo._date_key()
+    context = RowScope(audience=None, measure=fx.MEASURES[0])
+    statement = select(
+        func.min(key),
+        func.max(key),
+    ).where(*repo.row_conditions(graph_id, dashboard_id, context))
+    sql = str(
+        statement.compile(
+            dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True}
+        )
+    )
+    async with maker() as db:
+        plan = "\n".join(
+            str(row[0])
+            for row in (
+                await db.execute(text("EXPLAIN (ANALYZE, BUFFERS) " + sql))
+            ).all()
+        )
+    assert "idx_aggregated_data_dashboard_graph_date" in plan, plan
+    assert "Seq Scan on aggregated_data" not in plan, plan
