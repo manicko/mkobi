@@ -1137,8 +1137,17 @@ export interface ManagedV2DashboardControls {
   /**
    * Record the authoritative validity of the draft's option context and prune
    * only the draft values it reports invalid. Never promotes and never writes.
+   *
+   * `pages` is the per-control evidence the caller judged fresh for the draft
+   * (a partial set is legal: the model tolerates a missing page). `evidence`
+   * names, per control, the exact context and generation each page was accepted
+   * for, so the typed record states what it was established from (task 373).
    */
-  applyValidity: (pages: readonly OptionPage[], accepts: (selections: ManagedControlSelections) => boolean) => void
+  applyValidity: (
+    pages: readonly OptionPage[],
+    accepts: (selections: ManagedControlSelections) => boolean,
+    evidence?: readonly ManagedV2ControlEvidence[],
+  ) => void
   resetAll: () => void
 }
 
@@ -1234,10 +1243,37 @@ interface ManagedV2ControlSnapshot {
   pendingRestore: boolean
 }
 
+/**
+ * The typed evidence ONE control's accepted page is authority for (task 373).
+ *
+ * A control's validity is established for its own option context only: the
+ * record names the exact context identity (`authority`) and the data generation
+ * and dashboard authority (`generationId`) the page was produced under. A page
+ * whose authority no longer equals the one the current draft produces is
+ * retained for display and is never validity authority.
+ */
+export interface ManagedV2ControlEvidence {
+  /** The declared option control this page is authority for. */
+  readonly controlId: string
+  /**
+   * The per-control option-context identity: the projection of the request onto
+   * the row-predicate context that control's vocabulary reads, that control's
+   * own selected values, and the data generation and dashboard authority.
+   */
+  readonly authority: string
+  /** The data generation and dashboard authority the page was produced under. */
+  readonly generationId: string
+}
+
 /** The pages a draft selection was authoritatively accepted against. */
 interface ManagedV2RecordedValidity {
   draft: ManagedControlSelections
   pages: readonly OptionPage[]
+  /**
+   * The per-control evidence this record was established from, naming the exact
+   * context and generation of every accepted page (task 373).
+   */
+  evidence: readonly ManagedV2ControlEvidence[]
 }
 
 /**
@@ -1395,11 +1431,15 @@ export function useManagedV2DashboardControls(
   const applyValidity = useCallback((
     pages: readonly OptionPage[],
     accepts: (selections: ManagedControlSelections) => boolean,
+    evidence: readonly ManagedV2ControlEvidence[] = [],
   ) => {
     const current = stateRef.current
     if (!accepts(current.draft)) return
     const next = revalidateSelections(filters, current.draft, pages, true)
-    validityRef.current = { draft: next.selections, pages }
+    // The typed record names the exact evidence it was established from: one
+    // entry per control, carrying that control's own context identity and the
+    // data generation/authority it was produced under (task 373).
+    validityRef.current = { draft: next.selections, pages, evidence }
     if (!Object.keys(next.removed).length) return
     // A pruned year leaves `applied` in the same update, or the structure read
     // would keep asking for a year the accepted page reported invalid. The stored

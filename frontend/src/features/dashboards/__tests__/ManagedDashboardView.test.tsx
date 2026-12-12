@@ -3697,3 +3697,155 @@ describe('ManagedDashboardView chart identity under a draft edit (task 369)', ()
     localStorage.removeItem(CHART_PALETTE_STORAGE_KEY)
   }, CONTENDED_INTERACTION_TIMEOUT_MS)
 })
+
+/**
+ * Task 373: one record per control is the validity authority.
+ *
+ * A draft edit re-reads exactly the controls whose own option context moved, the
+ * scoped answer is authority for its own control only, an unrelated searched
+ * control keeps its page and is not re-issued, and a superseded answer writes
+ * neither evidence nor a displayed page.
+ */
+describe('ManagedDashboardView per-control option authority (task 373)', () => {
+  /** Apply the audience and wait for both charts, so later reads start from a settled panel. */
+  async function renderApplied(): Promise<DashboardDetail> {
+    const dashboard = makeV2Dashboard()
+    post.mockImplementation((_url, request) => Promise.resolve({ data: makeV2Response(request, dashboard) }))
+    renderView(dashboard)
+    await screen.findByText(MANAGED_AUDIENCE_REQUIRED_MESSAGE)
+    await expectOptionStoreSettled()
+    await choose('Audience', 'Adults 18+')
+    await applyFilters()
+    await screen.findByTestId('managed-chart-card-annual')
+    await screen.findByTestId('managed-chart-card-channels')
+    await waitFor(() => expect(screen.getAllByTestId('plotly-values')).toHaveLength(2))
+    await expectOptionStoreSettled()
+    return dashboard
+  }
+
+  /** Toggle one entity through its own multiselect surface. */
+  async function toggleEntity(name: string) {
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('combobox', { name: 'Entities' }))
+    const listbox = await screen.findByRole('listbox', { name: 'Entities' })
+    await user.click(within(listbox).getByRole('option', { name }))
+    await user.keyboard('{Escape}')
+    await waitFor(() => expect(screen.queryByRole('listbox')).not.toBeInTheDocument())
+  }
+
+  const chartBodies = (from = 0) => post.mock.calls.slice(from)
+    .map(([, body]) => body).filter((body) => (body.chart_ids?.length ?? 0) > 0)
+  const optionBodies = (from = 0) => post.mock.calls.slice(from)
+    .map(([, body]) => body).filter((body) => (body.chart_ids?.length ?? 0) === 0)
+
+  it('reads exactly the edited control when its own values change, and no chart', async () => {
+    await renderApplied()
+    const baseline = post.mock.calls.length
+
+    await toggleEntity('Named')
+    await expectOptionStoreSettled()
+
+    const options = optionBodies(baseline)
+    expect(options).toHaveLength(1)
+    // The one scoped request asks for the edited control only, at its first
+    // window, with no search term: no seven-control store read.
+    expect(options[0].options).toEqual([{ control_id: 'entities', offset: 0, limit: 100 }])
+    expect(options[0].entity_scope?.entity_ids).toEqual(['Named'])
+    expect(options[0].audience).toBe('Adults 18+')
+    expect(chartBodies(baseline)).toEqual([])
+
+    // The panel is usable again and Apply still promotes the exact draft.
+    const apply = screen.getByTestId('managed-apply')
+    await waitFor(() => expect(apply).toBeEnabled())
+    expect(screen.queryByTestId('managed-apply-pending')).not.toBeInTheDocument()
+  })
+
+  it('does not re-issue a searched control whose own page context did not move', async () => {
+    await renderApplied()
+    const chartBaseline = chartBodies().length
+    const user = userEvent.setup()
+
+    // A second control carries a retained term and an accepted searched page.
+    await user.click(screen.getByRole('combobox', { name: 'Category' }))
+    const category = await screen.findByRole('listbox', { name: 'Category' })
+    await user.type(within(category).getByRole('textbox', { name: 'Category search' }), 'Ret')
+    const categoryReads = () => post.mock.calls.filter(([, body]) => body.options
+      ?.some((option) => option.control_id === 'category' && option.search === 'Ret')).length
+    await waitFor(() => expect(categoryReads()).toBe(1))
+    const labels = () => within(screen.getByRole('listbox', { name: 'Category' }))
+      .queryAllByRole('option').map((option) => option.textContent ?? '')
+    const before = labels()
+    expect(before).toContain('Retail')
+    await user.keyboard('{Escape}')
+
+    // Editing another control's own values leaves this page and its request be.
+    await toggleEntity('Named')
+    await expectOptionStoreSettled()
+    expect(categoryReads()).toBe(1)
+
+    await user.click(screen.getByRole('combobox', { name: 'Category' }))
+    await screen.findByRole('listbox', { name: 'Category' })
+    expect(labels()).toEqual(before)
+    expect(chartBodies().length).toBe(chartBaseline)
+  })
+
+  it('refuses a late scoped answer for a superseded draft and changes no displayed page', async () => {
+    const dashboard = makeV2Dashboard()
+    const heldAudience = hold<{ data: DashboardPackageQueryResponse }>()
+    const heldToggle = hold<{ data: DashboardPackageQueryResponse }>()
+    const heldRequests: DashboardPackageQueryRequest[] = []
+    let holdReads = false
+    post.mockImplementation((_url, request) => {
+      if (!holdReads || (request.chart_ids?.length ?? 0) > 0) {
+        return Promise.resolve({ data: makeV2Response(request, dashboard) })
+      }
+      heldRequests.push(request)
+      return heldRequests.length === 1 ? heldAudience.promise : heldToggle.promise
+    })
+    const user = userEvent.setup()
+    renderView(dashboard)
+    await screen.findByText(MANAGED_AUDIENCE_REQUIRED_MESSAGE)
+    await expectOptionStoreSettled()
+
+    holdReads = true
+    await choose('Audience', 'Adults 18+')
+    await waitFor(() => expect(heldRequests).toHaveLength(1))
+
+    // The mount's accepted entity page is what stays displayed.
+    await user.click(screen.getByRole('combobox', { name: 'Entities' }))
+    const surface = await screen.findByRole('listbox', { name: 'Entities' })
+    const labels = () => within(screen.getByRole('listbox', { name: 'Entities' }))
+      .queryAllByRole('option').map((option) => option.textContent ?? '')
+    expect(labels()).toContain('Named')
+    await user.click(within(surface).getByRole('option', { name: 'Named' }))
+    await user.keyboard('{Escape}')
+    await waitFor(() => expect(screen.queryByRole('listbox')).not.toBeInTheDocument())
+
+    // The scope admits one read at a time, so the toggle's scoped read waits
+    // behind the first. The first answer belongs to the draft before the toggle:
+    // arriving late, it establishes no evidence and replaces no page.
+    const stale = makeV2Response(heldRequests[0], dashboard)
+    await act(async () => {
+      heldAudience.resolve({ data: {
+        ...stale,
+        options: stale.options.map((page) => page.control_id === 'entities'
+          ? { ...page, values: [{ value: 'Sentinel', label: 'Sentinel' }, ...page.values] } : page),
+      } })
+      await heldAudience.promise
+    })
+    await waitFor(() => expect(heldRequests).toHaveLength(2))
+    expect(screen.getByTestId('managed-apply-pending')).toBeInTheDocument()
+    await user.click(screen.getByRole('combobox', { name: 'Entities' }))
+    await screen.findByRole('listbox', { name: 'Entities' })
+    expect(labels()).not.toContain('Sentinel')
+    await user.keyboard('{Escape}')
+
+    // Only the current draft's answer establishes the records behind the gate.
+    await act(async () => {
+      heldToggle.resolve({ data: makeV2Response(heldRequests[1], dashboard) })
+      await heldToggle.promise
+    })
+    await expectOptionStoreSettled()
+    expect(screen.queryByTestId('managed-apply-pending')).not.toBeInTheDocument()
+  })
+})
