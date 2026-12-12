@@ -232,7 +232,10 @@ def _share_statement(
     assert len(matched) == 1, [r.sql[:160] for r in matched]
     statement = matched[0]
     assert statement.limit() is not None, statement.sql
-    assert "count(*) over ()" in statement.sql.lower(), statement.sql
+    lower = statement.sql.lower()
+    assert "count(*) over ()" in lower or (
+        "count(*) filter (where" in lower and "over ()" in lower
+    ), statement.sql
     return statement
 
 

@@ -171,10 +171,33 @@ class WeeklyTotal:
 
 
 @dataclass(frozen=True)
+class SegmentScope:
+    """The scope-wide facts the retained null-segment row states (task 376).
+
+    ``facts`` is the whole scope's source-fact population, read as every
+    rendered segment's ``bucket_facts`` plus the null-segment row's; it is the
+    census the separate statement used to produce. ``covered_facts`` is the part
+    carried by covering buckets, ``store_covered`` whether any scope row states
+    coverage, and ``missing_facts`` the null-segment facts of the groups that
+    rendered no segment at all -- the same rule ``group_missing_dimension_facts``
+    states, but read from the one reduction. ``facts`` stays the whole scope, so
+    a group that placed some facts and left others without a segment keeps the
+    census exact even though its null row is not a dimension loss.
+    """
+
+    facts: int
+    covered_facts: int
+    store_covered: bool
+    missing_facts: int
+
+
+@dataclass(frozen=True)
 class SegmentShare:
     row: tuple[str, str | None, str, float | None, float | None]
     coverage: ObservedBucket
     group: ObservedBucket
+    #: The scope-wide totals read from the same reduction (G06-G10, task 376).
+    scope: SegmentScope | None = None
 
 
 @dataclass(frozen=True)
@@ -1032,16 +1055,22 @@ class DashboardQueryRepository:
         by canonical display ``channel`` because the segment key is the derived
         display field. Duration segments order numerically in the service.
 
-        Rows whose segment is not retained for the chart (a missing numeric
-        duration) are excluded from the segment reduction *and* from the group
-        total it is compared with, and they are reported as
-        ``missing_dimension_facts``; they are never folded in as a zero segment.
+        The null-segment row is **retained** in the grouping so the scope's rows
+        partition into rendered segments plus one null row per group, and every
+        group window is narrowed with ``FILTER (WHERE segment IS NOT NULL)`` so
+        that row reaches no segment list, no group total and no share denominator.
+        The same reduction then states the whole scope's facts
+        (``scope.facts``), the null-segment facts of the groups that rendered no
+        segment (``scope.missing_facts``) and its own coverage state, which is why
+        G06-G10 no longer issue a separate census or missing-dimension statement.
+        The rendered total is counted with ``count(*) FILTER (WHERE segment IS NOT
+        NULL)`` so the retained row never states ``true_row_count``.
 
-        The group total, group observation count, group fact population and group
-        coverage are ``SUM``/``BOOL_OR`` windows over the same per-(group, segment)
-        rows, partitioned by ``(group_kind, group_value)``. A NULL group value (the
-        pooled OTHERS rows) is its own partition, so the filtered source rows are
-        reduced once instead of joining a second group-level reduction.
+        A row whose segment is missing (a blank numeric duration) is never folded
+        in as a zero segment: when its group placed no fact it is a
+        ``missing_dimension_fact``, and when the group placed some it stays in the
+        census only. G05 keeps its separate census and missing statements because
+        ``duration_family_totals`` is limit-bounded (see the service exception).
         """
         if segment_key not in _PROFILE_SEGMENT_KEYS:
             raise ValueError(f"Unsupported segment key: {segment_key}")
@@ -1066,12 +1095,15 @@ class DashboardQueryRepository:
                 func.sum(typed.c.fact_count).label("bucket_facts"),
                 func.bool_or(typed.c.row_covered).label("covered"),
             )
-            .where(typed.c.segment.is_not(None))
             .group_by(typed.c.group_kind, typed.c.group_value, typed.c.segment)
             .subquery()
         )
         group_partition = (grouped.c.group_kind, grouped.c.group_value)
-        query = select(
+        rendered = grouped.c.segment.is_not(None)
+        # First pass: the whole-scope totals and, per row, whether its group
+        # placed any segment. Both read the retained null row, so the census and
+        # the "rendered no segment" test need no second statement.
+        flagged = select(
             grouped.c.group_kind,
             grouped.c.group_value,
             grouped.c.segment,
@@ -1079,34 +1111,96 @@ class DashboardQueryRepository:
             grouped.c.observed_facts,
             grouped.c.bucket_facts,
             grouped.c.covered,
+            func.bool_or(rendered).over(partition_by=group_partition).label(
+                "group_rendered"
+            ),
+            func.sum(grouped.c.bucket_facts).over().label("scope_facts"),
             func
-            .sum(grouped.c.segment_total)
-            .over(partition_by=group_partition)
+            .sum(case((grouped.c.covered, grouped.c.bucket_facts), else_=literal(0)))
+            .over()
+            .label("scope_covering_facts"),
+            func.bool_or(grouped.c.covered).over().label("scope_covered"),
+        ).subquery()
+        # Second pass: the null facts of a group that placed nothing are the
+        # missing-dimension facts; every group window filters the retained row out.
+        null_only = and_(
+            flagged.c.segment.is_(None),
+            ~flagged.c.group_rendered,
+        )
+        flagged_partition = (flagged.c.group_kind, flagged.c.group_value)
+        scoped = select(
+            flagged.c.group_kind,
+            flagged.c.group_value,
+            flagged.c.segment,
+            flagged.c.segment_total,
+            flagged.c.observed_facts,
+            flagged.c.bucket_facts,
+            flagged.c.covered,
+            flagged.c.scope_facts,
+            flagged.c.scope_covering_facts,
+            flagged.c.scope_covered,
+            func
+            .sum(case((null_only, flagged.c.bucket_facts), else_=literal(0)))
+            .over()
+            .label("scope_missing_facts"),
+            func
+            .sum(flagged.c.segment_total)
+            .filter(flagged.c.segment.is_not(None))
+            .over(partition_by=flagged_partition)
             .label("group_total"),
             func
-            .sum(grouped.c.observed_facts)
-            .over(partition_by=group_partition)
+            .sum(flagged.c.observed_facts)
+            .filter(flagged.c.segment.is_not(None))
+            .over(partition_by=flagged_partition)
             .label("group_observed"),
             func
-            .sum(grouped.c.bucket_facts)
-            .over(partition_by=group_partition)
+            .sum(flagged.c.bucket_facts)
+            .filter(flagged.c.segment.is_not(None))
+            .over(partition_by=flagged_partition)
             .label("group_facts"),
             func
-            .bool_or(grouped.c.covered)
-            .over(partition_by=group_partition)
+            .bool_or(flagged.c.covered)
+            .filter(flagged.c.segment.is_not(None))
+            .over(partition_by=flagged_partition)
             .label("group_covered"),
-        ).order_by(grouped.c.group_kind, grouped.c.group_value, grouped.c.segment)
+        ).subquery()
+        query = (
+            select(
+                scoped.c.group_kind,
+                scoped.c.group_value,
+                scoped.c.segment,
+                scoped.c.segment_total,
+                scoped.c.observed_facts,
+                scoped.c.bucket_facts,
+                scoped.c.covered,
+                scoped.c.scope_facts,
+                scoped.c.scope_covering_facts,
+                scoped.c.scope_covered,
+                scoped.c.scope_missing_facts,
+                scoped.c.group_total,
+                scoped.c.group_observed,
+                scoped.c.group_facts,
+                scoped.c.group_covered,
+            )
+            .where(scoped.c.segment.is_not(None))
+            .order_by(scoped.c.group_kind, scoped.c.group_value, scoped.c.segment)
+        )
         if rank_segments:
-            segment_volume = func.sum(grouped.c.segment_total).over(
-                partition_by=grouped.c.segment
+            segment_volume = func.sum(scoped.c.segment_total).over(
+                partition_by=scoped.c.segment
             )
             query = query.order_by(None).order_by(
                 segment_volume.desc().nulls_last(),
-                grouped.c.segment.collate("C"),
-                grouped.c.group_kind,
-                grouped.c.group_value,
+                scoped.c.segment.collate("C"),
+                scoped.c.group_kind,
+                scoped.c.group_value,
             )
-        count, rows = await self._count_and_fetch(query, budget, db)
+        count, rows = await self._count_and_fetch(
+            query,
+            budget,
+            db,
+            total=func.count().filter(scoped.c.segment.is_not(None)),
+        )
         return count, [
             SegmentShare(
                 row=(
@@ -1124,6 +1218,7 @@ class DashboardQueryRepository:
                     covered="group_covered",
                     facts="group_facts",
                 ),
+                scope=_segment_scope(r),
             )
             for r in rows
         ]
@@ -2098,6 +2193,25 @@ def _observed_bucket(
         facts=population,
         available=covered_rows,
         measure=ObservedMeasure(value=total, observed=count if covered_rows else None),
+    )
+
+
+def _segment_scope(row: Any) -> SegmentScope:
+    """The scope-wide totals one retained-null-row reduction carries (task 376)."""
+    values = row._mapping
+    return SegmentScope(
+        facts=0 if values["scope_facts"] is None else int(values["scope_facts"]),
+        covered_facts=(
+            0
+            if values["scope_covering_facts"] is None
+            else int(values["scope_covering_facts"])
+        ),
+        store_covered=bool(values["scope_covered"]),
+        missing_facts=(
+            0
+            if values["scope_missing_facts"] is None
+            else int(values["scope_missing_facts"])
+        ),
     )
 
 
