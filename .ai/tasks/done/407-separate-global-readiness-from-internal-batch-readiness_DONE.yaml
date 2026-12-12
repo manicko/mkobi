@@ -1,7 +1,7 @@
 id: '407'
 title: "Separate global readiness from internal batch readiness and close the scheduling rules"
 type: implementation
-status: pending
+status: done
 priority: high
 risk: high
 roadmap_milestone: EB-01
@@ -150,3 +150,18 @@ documentation_impact:
     The scheduling rules are stated once, by task 411, in the process document, and once as
     caller-facing procedure by 412; this task implements them and its docstrings describe the code, not
     the contract. A second statement here would be the duplicate-home defect the milestone removes.
+
+closure:
+  state: done
+  closed_by: implementor
+  closed_at: 2026-12-12
+  revision: 10b630d41bdfe6600fc66845a3cca3e7b47b7347
+  evidence:
+    - "uv run --no-sync pytest tests/test_planning_graph.py -q --no-cov: 62 passed (45 before, 17 added)"
+    - "uv run --no-sync ruff check .ai/tools/planning_graph.py .ai/tools/roadmap.py tests/test_planning_graph.py: All checks passed!"
+    - "uv run --no-sync python .ai/tools/roadmap.py check: 0 fail, 29 warn (exit 0) before and after; the graph publishes the same 9 findings (7 dependency, 2 milestone-continuation)"
+    - "live Now block before and after the change is byte-identical for all nine rows; docs/ROADMAP.md was not regenerated because no next action moved at zero batches"
+    - "refusals fired on fixtures only: parent->member and member->parent scheduling edges, a member prerequisite outside its batch, a batch_parent chain longer than one, a hierarchy cycle, a global cycle, an internal batch cycle and a dead batch; none fires on the live corpus, which holds 0 records with batch_parent"
+    - "a member is never in ready_tasks and resolve_entry answers a member request with its parent; internal_readiness returns no ready member for a pending parent and the declared sibling order once it is in-progress; eligibility never writes the parent state"
+    - "a batch-free fixture renders the exact pre-change Now block and next actions (asserted literally in tests/test_planning_graph.py)"
+
