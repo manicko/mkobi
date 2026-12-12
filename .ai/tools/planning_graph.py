@@ -64,6 +64,14 @@ depth is computed once over the scheduling edges: a member's chain runs inside
 its batch (an edge out of the batch is refused below) and a parent's chain runs
 over the external graph.
 
+A dependent outside a batch is released only by the parent's integrated
+acceptance, never by a member's ``done``. A prerequisite that crosses the batch
+boundary is answered through :func:`integrated_acceptance_refusal`: while the
+parent executes the dependent is ``pending`` and the reason names the missing
+acceptance, and a ``done`` parent the closure helper refuses (task 408) answers
+``blocked`` with the parent id and the helper's code. Sibling completion still
+orders the next member inside the batch, which is the internal answer.
+
 The scheduling refusals
 -----------------------
 
@@ -112,6 +120,7 @@ from datetime import date
 from typing import Any
 
 from planning_state import (
+    BATCH_TYPE,
     LEVEL_WARN,
     Corpus,
     Finding,
@@ -239,6 +248,12 @@ BATCH_DEAD_ACTION = (
 #: The kind :func:`resolve_entry` reports when a request named a member and was
 #: answered with its parent.
 ENTRY_KIND = "batch_parent"
+
+#: The settled-corpus refusal the closure helper (task 408) reports when a
+#: member of a ``done`` batch parent is open again. A parent only reaches
+#: ``done/`` after the helper accepted it, so this is the one integrated-
+#: acceptance refusal a settled corpus can newly produce.
+BATCH_MEMBER_REOPENED = "BATCH-MEMBER-REOPENED"
 
 _QUOTES = "\"'"
 _TASK_PREFIX = re.compile(r"^task[-_ ]?(\d+)$", re.IGNORECASE)
@@ -999,10 +1014,142 @@ def _unreleased_verdict(record: TaskRecord) -> str | None:
     return None
 
 
+def _is_batch_parent(record: TaskRecord) -> bool:
+    """Return whether ``record`` is a ``type: batch`` parent."""
+    return (record.type or "").strip().lower() == BATCH_TYPE
+
+
+def _batch_of(record: TaskRecord) -> str | None:
+    """Return the batch id ``record`` belongs to, member or parent."""
+    if record.batch_parent is not None:
+        return record.batch_parent
+    return record.id if _is_batch_parent(record) else None
+
+
+def _crosses_batch(record: TaskRecord, dependent: TaskRecord) -> bool:
+    """Return whether ``record``'s batch lies outside ``dependent``'s own batch.
+
+    A member's ``done`` orders its siblings inside the batch - that is the
+    internal-readiness answer - but it never proves anything to work outside the
+    batch. Membership is not scheduling, so only a crossing prerequisite is
+    answered by the parent's integrated acceptance.
+    """
+    batch = _batch_of(record)
+    if batch is None:
+        return False
+    if dependent.batch_parent == batch or dependent.id == batch:
+        return False
+    return True
+
+
+def _member_open(record: TaskRecord) -> bool:
+    """Return whether one member is still open in the settled corpus.
+
+    The closure helper's settled-corpus rule: a member is terminal only when it
+    is out of ``todo/`` *and* its declared status is terminal. This mirrors the
+    helper's own ``BATCH-MEMBER-REOPENED`` condition rather than deciding a
+    second closure rule.
+    """
+    return queue_of(record) == OPEN_QUEUE or not record.is_terminal
+
+
+def integrated_acceptance_refusal(
+    graph: TaskGraph,
+    parent: TaskRecord,
+) -> str | None:
+    """Return the closure code that refuses ``parent``'s integrated acceptance.
+
+    The parent reaches ``done/`` only because the closure helper (task 408)
+    accepted its integrated closure; every other refusal is decided at move
+    time. The one refusal a settled corpus can still produce is a member
+    reopened after the parent closed, which the helper reports as
+    :data:`BATCH_MEMBER_REOPENED`. A parent whose closure state is not ``done``
+    makes no integrated-acceptance claim, so the helper's batch rules do not
+    apply to it and this function answers ``None``.
+    """
+    closure = parent.closure
+    if closure is None or closure.state != "done":
+        return None
+    for member in graph.children_of(parent.id):
+        if _member_open(member):
+            return BATCH_MEMBER_REOPENED
+    return None
+
+
+def _batch_satisfaction(
+    graph: TaskGraph,
+    target: TaskRecord,
+) -> tuple[str, str | None]:
+    """Answer a crossing prerequisite through its parent's integrated acceptance.
+
+    A member's own terminal state is never the proof: the dependent is released
+    only when the parent records the integrated acceptance and no settled-corpus
+    refusal stands. While the parent executes the answer is ``pending`` and names
+    the missing acceptance rather than a missing task, and a ``done`` parent the
+    helper refuses answers ``blocked`` with the parent id and the code.
+    """
+    parent_id = _batch_of(target)
+    assert parent_id is not None  # a batch record always names one
+    parent = graph.tasks.get(parent_id)
+    if parent is None:
+        return (
+            "blocked",
+            f"prerequisite {target.id} belongs to batch {parent_id!r}, which is "
+            "not in either queue",
+        )
+    if parent.status.strip().lower() == "cancelled":
+        return (
+            "blocked",
+            f"prerequisite {parent_id} is cancelled and never satisfies a dependent",
+        )
+    if not _delivered(parent):
+        return "pending", f"{parent_id} integrated acceptance"
+    refusal = integrated_acceptance_refusal(graph, parent)
+    if refusal is not None:
+        return (
+            "blocked",
+            f"prerequisite {parent_id} recorded done, but its integrated "
+            f"acceptance is refused with {refusal}",
+        )
+    return "satisfied", None
+
+
+def _record_satisfaction(
+    graph: TaskGraph,
+    record: TaskRecord,
+    stack: frozenset[str],
+) -> tuple[str, str | None]:
+    """Answer one prerequisite that is not answered by a batch's acceptance."""
+    status = record.status.strip().lower()
+    if status == "cancelled":
+        return (
+            "blocked",
+            f"prerequisite {record.id} is cancelled and never satisfies a dependent",
+        )
+    if status == "superseded":
+        return (
+            "blocked",
+            f"prerequisite {record.id} is superseded and names no live successor",
+        )
+    if _delivered(record):
+        unreleased = _unreleased_verdict(record)
+        if unreleased is not None:
+            return "blocked", f"prerequisite {record.id} {unreleased}"
+        return "satisfied", None
+    if record.id in stack:
+        return "blocked", f"prerequisite {record.id} forms a dependency cycle"
+    answer = _readiness(graph, record.id, stack)
+    if answer.state == BLOCKED:
+        reason = answer.reasons[0] if answer.reasons else "it is blocked"
+        return "blocked", f"prerequisite {record.id} is blocked: {reason}"
+    return "pending", record.id
+
+
 def _satisfaction(
     graph: TaskGraph,
     resolution: Resolution,
     stack: frozenset[str],
+    dependent: TaskRecord,
 ) -> tuple[str, str | None]:
     """Return ``(satisfied|pending|blocked, detail)`` for one prerequisite."""
     if resolution.receipt is not None and resolution.resolved:
@@ -1017,29 +1164,9 @@ def _satisfaction(
     record = graph.tasks.get(target)
     if record is None:
         return "satisfied", None
-    status = record.status.strip().lower()
-    if status == "cancelled":
-        return (
-            "blocked",
-            f"prerequisite {target} is cancelled and never satisfies a dependent",
-        )
-    if status == "superseded":
-        return (
-            "blocked",
-            f"prerequisite {target} is superseded and names no live successor",
-        )
-    if _delivered(record):
-        unreleased = _unreleased_verdict(record)
-        if unreleased is not None:
-            return "blocked", f"prerequisite {target} {unreleased}"
-        return "satisfied", None
-    if target in stack:
-        return "blocked", f"prerequisite {target} forms a dependency cycle"
-    answer = _readiness(graph, target, stack)
-    if answer.state == BLOCKED:
-        reason = answer.reasons[0] if answer.reasons else "it is blocked"
-        return "blocked", f"prerequisite {target} is blocked: {reason}"
-    return "pending", target
+    if _crosses_batch(record, dependent):
+        return _batch_satisfaction(graph, record)
+    return _record_satisfaction(graph, record, stack)
 
 
 def _readiness(
@@ -1089,7 +1216,9 @@ def _readiness(
         reasons.append(milestone)
     unsatisfied: list[str] = []
     for resolution in graph.prerequisites.get(task_id, ()):
-        state, detail = _satisfaction(graph, resolution, stack | {task_id})
+        state, detail = _satisfaction(
+            graph, resolution, stack | {task_id}, record
+        )
         if state == "satisfied":
             continue
         if state == "pending":
@@ -1341,6 +1470,26 @@ def _batch_continuation(
     )
 
 
+def _refused_batch_parents(
+    graph: TaskGraph,
+    milestone_id: str,
+) -> tuple[tuple[str, str], ...]:
+    """Return each done batch parent of the milestone the helper refuses.
+
+    The pair is ``(parent id, refusal code)`` in dispatch order, so a milestone
+    whose only remaining work is a refused integrated acceptance names the
+    parent and the code rather than reporting a generic acceptance gate.
+    """
+    refused: list[tuple[str, str]] = []
+    for record in graph.milestone_tasks(milestone_id):
+        if not _is_batch_parent(record) or not _delivered(record):
+            continue
+        code = integrated_acceptance_refusal(graph, record)
+        if code is not None:
+            refused.append((record.id, code))
+    return tuple(refused)
+
+
 def milestone_continuation(
     graph: TaskGraph,
     milestone_id: str,
@@ -1366,6 +1515,17 @@ def milestone_continuation(
     if ready:
         head = ready[0]
         return Continuation("task", task_label(head), owner, (head.id,))
+    refused = _refused_batch_parents(graph, milestone_id)
+    if refused:
+        parent_id, code = refused[0]
+        return Continuation(
+            "blocker",
+            f"{parent_id} recorded done, but its integrated acceptance is "
+            f"refused with {code}; the parent must reopen or the member must "
+            "close again",
+            owner,
+            (parent_id,),
+        )
     open_members = graph.open_tasks(milestone_id=milestone_id)
     if not open_members:
         delivered = len(graph.milestone_tasks(milestone_id))

@@ -1964,3 +1964,206 @@ def test_live_graph_findings_are_pinned(
     ]) == len(findings)
     assert len([finding for finding in published if finding.level == "WARN"]) == 29
 
+
+# ---------------------------------------------------------------------------
+# Downstream release after integrated acceptance (task 409)
+# ---------------------------------------------------------------------------
+
+#: One integrated-acceptance closure a done batch parent records.
+ACCEPTED_CLOSURE = {
+    "state": "done",
+    "closed_by": "validator",
+    "closed_at": date(2026, 12, 12),
+    "revision": "abc1234",
+    "evidence": ["AC1: integrated outcome proven at the pinned revision"],
+}
+
+
+def _move(root: Path, record: dict[str, Any], target: str) -> None:
+    """Move one task record between queues, replacing its file in ``target``."""
+    source = root / ".ai/tasks/todo" / f"{record['id']}-task.yaml"
+    if source.is_file():
+        source.unlink()
+    _write(root, f".ai/tasks/{target}/{record['id']}-task.yaml", _dump(record))
+
+
+def _reopen(root: Path, record: dict[str, Any]) -> None:
+    """Return one delivered record to ``todo/`` with a pending status."""
+    delivered = root / ".ai/tasks/done" / f"{record['id']}-task.yaml"
+    delivered.unlink(missing_ok=True)
+    _write(
+        root,
+        f".ai/tasks/todo/{record['id']}-task.yaml",
+        _dump({**record, "status": "pending"}),
+    )
+
+
+def _accepted_parent(
+    root: Path,
+    identifier: str = "010",
+    *,
+    members: tuple[dict[str, Any], ...] = (),
+) -> None:
+    """Deliver a parent and its members so the parent claims integrated acceptance."""
+    _move(
+        root,
+        _batch(
+            identifier,
+            status="done",
+            closure=ACCEPTED_CLOSURE,
+            executor="implementor",
+        ),
+        "done",
+    )
+    for member in members:
+        _move(root, {**member, "status": "done"}, "done")
+
+
+def test_a_dependent_is_ready_only_after_the_parents_integrated_acceptance(
+    planning_state: types.ModuleType,
+    planning_graph: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """A crossing prerequisite waits for the acceptance, then releases normally."""
+    member = _member("011", "010")
+    root = _repository(
+        tmp_path,
+        tasks=[
+            ("todo", _batch("010", status="in-progress")),
+            ("todo", member),
+            ("todo", _member("012", "010")),
+            ("todo", _task("020", depends_on=["011"])),
+        ],
+    )
+    graph = _graph(planning_state, planning_graph, root)
+    answer = planning_graph.readiness(graph, "020")
+    assert answer.state == "pending"
+    assert not answer.is_ready
+    assert answer.unsatisfied == ("010 integrated acceptance",)
+    assert "waits on 010 integrated acceptance" in answer.reasons[0]
+    assert "020" not in [record.id for record in planning_graph.ready_tasks(graph)]
+
+    _accepted_parent(root, members=(member, _member("012", "010")))
+    graph = _graph(planning_state, planning_graph, root)
+    accepted = planning_graph.readiness(graph, "020")
+    assert accepted.state == "ready"
+    assert accepted.is_ready
+    assert [record.id for record in planning_graph.ready_tasks(graph)] == ["020"]
+
+
+def test_a_refused_parent_blocks_its_dependents_with_the_code(
+    planning_state: types.ModuleType,
+    planning_graph: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """A reopened member invalidates the claim, so the dependent stays blocked."""
+    member = _member("011", "010")
+    root = _repository(
+        tmp_path,
+        tasks=[
+            ("todo", _batch("010", status="in-progress")),
+            ("todo", member),
+            ("todo", _member("012", "010")),
+            ("todo", _task("020", depends_on=["011"])),
+        ],
+    )
+    _accepted_parent(root, members=(member, _member("012", "010")))
+    _reopen(root, member)
+    graph = _graph(planning_state, planning_graph, root)
+    assert planning_graph.integrated_acceptance_refusal(
+        graph, graph.tasks["010"]
+    ) == planning_graph.BATCH_MEMBER_REOPENED
+    answer = planning_graph.readiness(graph, "020")
+    assert answer.state == "blocked"
+    assert "010" in answer.reasons[0]
+    assert planning_graph.BATCH_MEMBER_REOPENED in answer.reasons[0]
+    assert not answer.is_ready
+
+    continuation = planning_graph.milestone_continuation(graph, "M1")
+    assert continuation.kind == "blocker"
+    assert continuation.text.startswith("010 recorded done, but its integrated acceptance is refused")
+    assert planning_graph.BATCH_MEMBER_REOPENED in continuation.text
+    assert continuation.task_ids == ("010",)
+
+
+def test_a_members_done_never_releases_an_outside_dependent(
+    planning_state: types.ModuleType,
+    planning_graph: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """A delivered member releases nothing outside its own batch."""
+    root = _repository(
+        tmp_path,
+        tasks=[
+            ("todo", _batch("010", status="in-progress")),
+            ("done", _member("011", "010", status="done")),
+            ("todo", _member("012", "010")),
+            ("todo", _task("020", depends_on=["011"])),
+        ],
+    )
+    graph = _graph(planning_state, planning_graph, root)
+    answer = planning_graph.readiness(graph, "020")
+    assert answer.state == "pending"
+    assert not answer.is_ready
+    assert "010 integrated acceptance" in answer.reasons[0]
+    # The internal answer still orders the next member by its delivered sibling.
+    assert [
+        record.id for record in planning_graph.internal_ready_tasks(graph, "010")
+    ] == ["012"]
+    assert "020" not in [record.id for record in planning_graph.ready_tasks(graph)]
+
+
+def test_a_cancelled_member_does_not_satisfy_an_outside_dependent(
+    planning_state: types.ModuleType,
+    planning_graph: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """Cancellation is not a proof: the dependent still waits for the acceptance."""
+    root = _repository(
+        tmp_path,
+        tasks=[
+            ("todo", _batch("010", status="in-progress")),
+            ("done", _member("011", "010", status="cancelled")),
+            ("todo", _member("012", "010")),
+            ("todo", _task("020", depends_on=["011"])),
+        ],
+    )
+    graph = _graph(planning_state, planning_graph, root)
+    answer = planning_graph.readiness(graph, "020")
+    assert not answer.is_ready
+    assert "010 integrated acceptance" in answer.reasons[0]
+    reasons = [
+        finding.reason
+        for finding in _details(planning_graph, graph, "dependency")
+    ]
+    assert any("is cancelled and never satisfies" in reason for reason in reasons)
+
+
+def test_a_sibling_edge_inside_the_batch_is_still_ordered_by_completion(
+    planning_state: types.ModuleType,
+    planning_graph: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """The crossing rule does not disturb the internal member order."""
+    root = _repository(
+        tmp_path,
+        tasks=[
+            ("todo", _batch("010", status="in-progress")),
+            ("done", _member("011", "010", status="done")),
+            ("todo", _member("012", "010", depends_on=["011"])),
+            ("todo", _task("020", depends_on=["010"])),
+        ],
+    )
+    graph = _graph(planning_state, planning_graph, root)
+    assert [
+        record.id for record in planning_graph.internal_ready_tasks(graph, "010")
+    ] == ["012"]
+    # A dependent that names the parent waits for the acceptance, not the file.
+    waiting = planning_graph.readiness(graph, "020")
+    assert waiting.state == "pending"
+    assert "010 integrated acceptance" in waiting.reasons[0]
+
+    _accepted_parent(root, members=(_member("011", "010"), _member("012", "010")))
+    graph = _graph(planning_state, planning_graph, root)
+    assert planning_graph.readiness(graph, "020").is_ready
+

@@ -25,6 +25,16 @@ the archive row, decision records and product documentation.
 :func:`purge_scope` asserts the second set is absent from the first by
 construction, before any file is touched.
 
+A batch is one deletion unit
+----------------------------
+An execution batch's parent, every member whose ``batch_parent`` names it and the
+validation report the parent's closure cites enter the scope together, so a
+member can never outlive its parent. The receipts record the parent and every
+member id, so a dependent on a retired member still resolves through the archive.
+The preflight refuses the set when that report has no durable home in the
+objective record at a pinned revision: the integrated outcome is never deleted
+with the batch that produced it.
+
 One write protocol, not two
 ---------------------------
 Every durable write - the archive append and the deletion manifest - goes
@@ -90,6 +100,11 @@ REFUSAL_CODES: Mapping[str, str] = {
     "cross-milestone-dependent": (
         "a dependent milestone still needs the prerequisite outcome and the receipt "
         "cannot satisfy it"
+    ),
+    "integrated-evidence-missing": (
+        "the batch parent's integrated acceptance cites a validation report that "
+        "the purge would delete, and no objective record already carries it at a "
+        "pinned revision; record the evidence first or retain the report"
     ),
     "open-task": (
         "the milestone still owns an open task; a milestone is not accepted with "
@@ -172,6 +187,7 @@ _RECEIPTS_HEADING = "## Dependency receipts"
 _YAML_FENCE = re.compile(r"^```ya?ml[ \t]*$")
 _FENCE = re.compile(r"^```")
 _RESEARCH_REFERENCE = re.compile(r"\.ai/research/[A-Za-z0-9_./-]+\.md")
+_VALIDATION_REFERENCE = re.compile(r"\.ai/tasks/validation/[A-Za-z0-9_./-]+")
 _TABLE_ID = re.compile(r"^\|\s*`([^`]+)`\s*\|")
 _OPEN_STATES = frozenset({"active", "deferred"})
 _SATISFYING = planning_state.SATISFYING_OUTCOMES
@@ -443,6 +459,11 @@ def purge_scope(
     asserted absent from it before the result is returned. A milestone whose
     declared plan is itself a retained record is refused, which is the
     construction-time proof that the purge can never select one.
+
+    An execution batch is one deletion unit: the parent, every member whose
+    ``batch_parent`` names it, and the reports they cite enter the scope
+    together, so a member can never outlive its parent. Membership is read from
+    the records, never from a stored list.
     """
     loaded = corpus or planning_state.load_corpus(root)
     artifacts: dict[str, str] = {}
@@ -515,14 +536,42 @@ def _add_research(
             artifacts[relative] = "research"
 
 
+def _batch_members(
+    corpus: planning_state.Corpus,
+    milestone_id: str,
+) -> dict[str, planning_state.TaskRecord]:
+    """Return the members of every batch parent ``milestone_id`` owns, by id.
+
+    Membership is the one join into a parent and is derived from ``batch_parent``
+    alone. A member belongs to the parent's milestone for retention purposes even
+    when its own ``roadmap_milestone`` is absent or wrong, because the parent and
+    its members are one deletion unit: the schema reports the mismatch, and the
+    purge must not delete the parent while leaving the member behind.
+    """
+    parents = {
+        task.id
+        for task in corpus.tasks
+        if task.roadmap_milestone == milestone_id
+        and (task.type or "").strip().lower() == planning_state.BATCH_TYPE
+    }
+    if not parents:
+        return {}
+    return {
+        task.id: task
+        for task in corpus.tasks
+        if task.batch_parent in parents and task.id not in parents
+    }
+
+
 def _add_done_records(
     corpus: planning_state.Corpus,
     milestone: planning_state.MilestoneRecord,
     artifacts: dict[str, str],
 ) -> None:
-    """Add the milestone's task records from the finished queue."""
+    """Add the milestone's task records from the finished queue, members included."""
+    members = _batch_members(corpus, milestone.id)
     for task in corpus.tasks:
-        if task.roadmap_milestone != milestone.id:
+        if task.roadmap_milestone != milestone.id and task.id not in members:
             continue
         if task.source_path.startswith(".ai/tasks/done/"):
             artifacts[task.source_path] = "done-record"
@@ -586,8 +635,14 @@ def _retained_inventory(
     milestone: planning_state.MilestoneRecord,
     corpus: planning_state.Corpus,
 ) -> tuple[RetainedArtifact, ...]:
-    """Return the durable facts the pass keeps, for the printed inventory."""
+    """Return the durable facts the pass keeps, for the printed inventory.
+
+    A batch validation report the ledger proves at a pinned revision is not kept
+    as a file: the objective record keeps its path and revision, so it is not
+    listed as a retained artifact of the filesystem.
+    """
     kept: list[RetainedArtifact] = []
+    durable = _pinned_integrated_evidence(corpus, milestone)
     if (root / OBJECTIVES_PATH).is_file():
         kept.append(RetainedArtifact(OBJECTIVES_PATH.as_posix(), "objective-record"))
     archive = root / ARCHIVE_DIR
@@ -608,7 +663,9 @@ def _retained_inventory(
         if objective.result is None:
             continue
         for entry in objective.result.evidence:
-            if entry.path and (root / entry.path).is_file():
+            if not entry.path or entry.path in durable:
+                continue
+            if (root / entry.path).is_file():
                 kept.append(RetainedArtifact(entry.path, "objective-evidence"))
     unique = {(artifact.path, artifact.kind): artifact for artifact in kept}
     return tuple(unique[key] for key in sorted(unique))
@@ -652,22 +709,32 @@ def cleanup_preflight(
 
     Every refusal names the artifact, the referencing entity and that entity's
     owner; a bare "unsafe" is never returned. A path not in the scope is never
-    inspected: the preflight judges exactly the deletion set it is given.
+    inspected: the preflight judges exactly the deletion set it is given. A batch
+    member is part of its parent's milestone, so it is never an "other" record
+    that its own parent's artifacts are judged against.
     """
     loaded = corpus or planning_state.load_corpus(root)
     refusals: list[PreflightRefusal] = []
+    members = _batch_members(loaded, milestone.id)
     others = [
-        task for task in loaded.tasks if task.roadmap_milestone != milestone.id
+        task
+        for task in loaded.tasks
+        if task.roadmap_milestone != milestone.id and task.id not in members
     ]
     owners = _milestone_owners(loaded)
+    scope_paths = frozenset(scope.paths)
+    durable = _pinned_integrated_evidence(loaded, milestone)
     for artifact in scope.artifacts:
         refusals.extend(
             _shared_refusals(root, artifact, loaded, milestone.id, others, owners)
         )
         refusals.extend(_live_refusals(artifact, others, owners))
         refusals.extend(_decision_refusals(root, artifact))
-        refusals.extend(_objective_refusals(artifact, loaded))
+        refusals.extend(_objective_refusals(artifact, loaded, durable))
         refusals.extend(_dependent_refusals(root, artifact, loaded, milestone))
+        refusals.extend(
+            _integrated_evidence_refusals(artifact, loaded, milestone, scope_paths)
+        )
         refusals.extend(_only_copy_refusals(artifact))
     return tuple(refusals)
 
@@ -794,13 +861,21 @@ def _decision_refusals(root: Path, artifact: DisposableArtifact) -> list[Preflig
 def _objective_refusals(
     artifact: DisposableArtifact,
     corpus: planning_state.Corpus,
+    durable: frozenset[str] = frozenset(),
 ) -> list[PreflightRefusal]:
-    """Refuse an artifact an open objective cites or a criterion proves through."""
+    """Refuse an artifact an open objective cites or a criterion proves through.
+
+    ``durable`` names the batch validation reports the ledger already proves at a
+    pinned revision. Such a report is not sole evidence: the objective record
+    keeps its path and revision, so the report stays retrievable in git history
+    after the batch is purged. Every other objective proof is still refused.
+    """
     refusals: list[PreflightRefusal] = []
     if corpus.objectives is None:
         return refusals
+    homed = artifact.path in durable
     for objective in corpus.objectives.objectives:
-        if objective.result is not None:
+        if objective.result is not None and not homed:
             for entry in objective.result.evidence:
                 if entry.path == artifact.path:
                     refusals.append(
@@ -829,6 +904,38 @@ def _objective_refusals(
     return refusals
 
 
+def _pinned_integrated_evidence(
+    corpus: planning_state.Corpus,
+    milestone: planning_state.MilestoneRecord,
+) -> frozenset[str]:
+    """Return the batch validation reports their objectives prove at a revision.
+
+    A report qualifies only when a batch parent of this milestone cites it *and*
+    an objective bound to the milestone records the same path as evidence at a
+    pinned revision. That pair is the durable home the purge requires; either
+    half alone leaves the outcome with nowhere to live.
+    """
+    cited: set[str] = set()
+    for task in corpus.tasks:
+        if task.roadmap_milestone != milestone.id:
+            continue
+        if (task.type or "").strip().lower() != planning_state.BATCH_TYPE:
+            continue
+        closure = task.closure
+        for entry in closure.evidence if closure is not None else ():
+            cited.update(_VALIDATION_REFERENCE.findall(str(entry)))
+    if not cited:
+        return frozenset()
+    pinned = {
+        entry.path
+        for objective in _milestone_objectives(corpus, milestone.id)
+        if objective.result is not None
+        for entry in objective.result.evidence
+        if entry.revision.strip()
+    }
+    return frozenset(cited & pinned)
+
+
 def _dependent_refusals(
     root: Path,
     artifact: DisposableArtifact,
@@ -837,14 +944,19 @@ def _dependent_refusals(
 ) -> list[PreflightRefusal]:
     """Refuse a prerequisite a dependent milestone cannot replace with a receipt."""
     owners = _milestone_owners(corpus)
+    members = _batch_members(corpus, milestone.id)
     owned = {
         task.id: task
         for task in corpus.tasks
-        if task.roadmap_milestone == milestone.id
+        if task.roadmap_milestone == milestone.id or task.id in members
     }
     refusals: list[PreflightRefusal] = []
     for task in corpus.tasks:
-        if task.roadmap_milestone == milestone.id or task.is_terminal:
+        if (
+            task.roadmap_milestone == milestone.id
+            or task.id in members
+            or task.is_terminal
+        ):
             continue
         for dependency in task.depends_on:
             prerequisite = owned.get(dependency)
@@ -864,6 +976,60 @@ def _dependent_refusals(
                 )
             )
     return refusals
+
+
+def _integrated_evidence_refusals(
+    artifact: DisposableArtifact,
+    corpus: planning_state.Corpus,
+    milestone: planning_state.MilestoneRecord,
+    scope_paths: frozenset[str],
+) -> list[PreflightRefusal]:
+    """Refuse a batch purge that would delete its integrated evidence for good.
+
+    A ``type: batch`` parent claims integrated acceptance through its closure
+    evidence, which names a durable report under ``.ai/tasks/validation/``. When
+    that parent and report are in the deletion set, the report's only surviving
+    home is the objective record: an evidence entry at a pinned revision naming
+    the same path. Without it the outcome would be deleted with the batch, so the
+    whole set is refused - the batch-specific reading of the ``sole-evidence``
+    rule.
+    """
+    parent = next(
+        (
+            task
+            for task in corpus.tasks
+            if task.source_path == artifact.path
+            and (task.type or "").strip().lower() == planning_state.BATCH_TYPE
+        ),
+        None,
+    )
+    if parent is None:
+        return []
+    closure = parent.closure
+    cited: set[str] = set()
+    for entry in closure.evidence if closure is not None else ():
+        cited.update(_VALIDATION_REFERENCE.findall(str(entry)))
+    doomed = sorted(cited & scope_paths)
+    if not doomed:
+        return []
+    pinned = _pinned_integrated_evidence(corpus, milestone)
+    missing = [path for path in doomed if path not in pinned]
+    if not missing:
+        return []
+    objectives = _milestone_objectives(corpus, milestone.id)
+    owner = objectives[0].owner if objectives else milestone.owner
+    ledger = OBJECTIVES_PATH.as_posix()
+    return [
+        PreflightRefusal(
+            "integrated-evidence-missing",
+            artifact.path,
+            f"the integrated acceptance of {parent.id}",
+            owner,
+            f"{missing[0]} is the batch's durable validation report and is in the "
+            f"deletion set, but no objective in {ledger} records it as evidence at "
+            "a pinned revision",
+        )
+    ]
 
 
 def _objective_cites(objective: planning_state.ObjectiveRecord, path: str) -> bool:
@@ -923,10 +1089,18 @@ def _receipt_tasks(
     corpus: planning_state.Corpus,
     milestone: planning_state.MilestoneRecord,
 ) -> tuple[planning_state.ReceiptTask, ...]:
-    """Return one receipt entry per terminal task of the milestone."""
+    """Return one receipt entry per terminal task of the milestone.
+
+    A batch's members are terminal tasks of the parent's milestone, so the block
+    records the parent and every member id; a dependent on a member therefore
+    resolves through the receipt after the ``done/`` file is gone. Each outcome
+    is the record's own terminal state and ``replaced_by`` names a superseded
+    member's successor.
+    """
+    members = _batch_members(corpus, milestone.id)
     rows: list[planning_state.ReceiptTask] = []
     for task in corpus.tasks:
-        if task.roadmap_milestone != milestone.id:
+        if task.roadmap_milestone != milestone.id and task.id not in members:
             continue
         outcome = _receipt_outcome(task)
         if outcome is None:
@@ -1141,7 +1315,13 @@ def _plan(
     today: date | None,
     checker: Any | None,
 ) -> _Plan:
-    """Evaluate one apply: the gate, the append, the scope and the preflight."""
+    """Evaluate one apply: the append, the gate, the scope and the preflight.
+
+    The acceptance gate is consulted only while the archive row is still owed. A
+    milestone the archive already records was accepted by a decision taken at that
+    revision; re-asking the gate would judge the deleted evidence rather than the
+    recorded acceptance, so a rerun is answered by the recorded row alone.
+    """
     corpus = planning_state.load_corpus(root)
     milestone = _milestone(corpus, milestone_id)
     if milestone is None:
@@ -1149,25 +1329,12 @@ def _plan(
             "unknown-milestone",
             f"the registry holds no milestone named {milestone_id!r}",
         )
-    gate = planning_acceptance.milestone_accept_check(
-        root,
-        milestone_id,
-        today=today,
-        docs_checker=checker,
-    )
-    blockers = tuple(blocker.line for blocker in gate.blockers)
-    scope = purge_scope(root, milestone, corpus=corpus)
-    refusals = (
-        *cleanup_preflight(root, milestone, scope, corpus=corpus),
-        *_open_task_refusals(milestone, corpus),
-    )
     archive = _archive_path(root, accepted_at)
     before = (
         (root / archive).read_text(encoding="utf-8")
         if (root / archive).is_file()
         else ""
     )
-    receipts = _receipt_tasks(corpus, milestone)
     after, row_status = append_archive_row(
         before,
         milestone_id=milestone.id,
@@ -1175,6 +1342,22 @@ def _plan(
         accepted_at=accepted_at,
         revision=revision,
     )
+    if row_status:
+        gate = planning_acceptance.milestone_accept_check(
+            root,
+            milestone_id,
+            today=today,
+            docs_checker=checker,
+        )
+        blockers = tuple(blocker.line for blocker in gate.blockers)
+    else:
+        blockers = ()
+    scope = purge_scope(root, milestone, corpus=corpus)
+    refusals = (
+        *cleanup_preflight(root, milestone, scope, corpus=corpus),
+        *_open_task_refusals(milestone, corpus),
+    )
+    receipts = _receipt_tasks(corpus, milestone)
     after, receipts_status = append_receipts(
         after,
         milestone_id=milestone.id,
@@ -1215,10 +1398,18 @@ def _open_task_refusals(
     milestone: planning_state.MilestoneRecord,
     corpus: planning_state.Corpus,
 ) -> tuple[PreflightRefusal, ...]:
-    """Refuse acceptance while the milestone owns an open task."""
+    """Refuse acceptance while the milestone owns an open task.
+
+    A batch member belongs to its parent's deletion unit whatever its own
+    ``roadmap_milestone`` says, so an open member refuses the acceptance as surely
+    as an open task of the milestone does.
+    """
+    members = _batch_members(corpus, milestone.id)
     refusals: list[PreflightRefusal] = []
     for task in corpus.tasks:
-        if task.roadmap_milestone != milestone.id or task.is_terminal:
+        if task.roadmap_milestone != milestone.id and task.id not in members:
+            continue
+        if task.is_terminal:
             continue
         refusals.append(
             PreflightRefusal(

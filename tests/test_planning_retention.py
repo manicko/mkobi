@@ -969,3 +969,416 @@ def test_the_cli_exit_codes(
             str(refused),
         ]
     ) == 1
+
+
+# ---------------------------------------------------------------------------
+# A37: the execution-batch retention cases
+# ---------------------------------------------------------------------------
+
+BATCH_PARENT = ".ai/tasks/done/700-batch.yaml"
+BATCH_MEMBERS = (
+    ".ai/tasks/done/701-member.yaml",
+    ".ai/tasks/done/702-member.yaml",
+    ".ai/tasks/done/703-member.yaml",
+)
+
+
+def _batch_parent_record() -> dict[str, Any]:
+    """Return one done batch parent whose integrated acceptance is complete."""
+    return {
+        "id": "700",
+        "title": "Batch seven hundred",
+        "type": "batch",
+        "status": "done",
+        "priority": "high",
+        "roadmap_milestone": "M1",
+        "objective": ["OBJ-001"],
+        "acceptance_criteria": ["The integrated outcome is accepted once."],
+        "batch_context": {"constraints": ["One implementor at a time."]},
+        "executor": "implementor",
+        "closure": {
+            "state": "done",
+            "closed_by": "validator",
+            "closed_at": date(2026, 12, 12),
+            "revision": "abc1234",
+            "evidence": [
+                f"AC1: the integrated outcome is proven by `{VALIDATION}`",
+            ],
+        },
+    }
+
+
+def _member_record(
+    identifier: str,
+    *,
+    milestone: str = "M1",
+    status: str = "done",
+    replaced_by: str | None = None,
+) -> dict[str, Any]:
+    """Return one terminal batch member of the seven-hundred batch."""
+    record: dict[str, Any] = {
+        "id": identifier,
+        "title": f"Member {identifier}",
+        "type": "implementation",
+        "status": status,
+        "priority": "high",
+        "roadmap_milestone": milestone,
+        "objective": ["OBJ-001"],
+        "batch_parent": "700",
+    }
+    if replaced_by is not None:
+        record["replaced_by"] = replaced_by
+    return record
+
+
+def _batch_repository(
+    tmp_path: Path,
+    *,
+    objective: dict[str, Any] | None = None,
+    member_milestone: str = "M1",
+) -> Path:
+    """Return a miniature repository holding one accepted execution batch."""
+    root = _repository(tmp_path, objective=objective)
+    _write(
+        root,
+        BATCH_PARENT,
+        yaml.safe_dump(_batch_parent_record(), sort_keys=False),
+    )
+    _write(
+        root,
+        BATCH_MEMBERS[0],
+        yaml.safe_dump(
+            _member_record("701", milestone=member_milestone),
+            sort_keys=False,
+        ),
+    )
+    _write(
+        root,
+        BATCH_MEMBERS[1],
+        yaml.safe_dump(
+            _member_record("702", status="superseded", replaced_by="703"),
+            sort_keys=False,
+        ),
+    )
+    _write(
+        root,
+        BATCH_MEMBERS[2],
+        yaml.safe_dump(_member_record("703"), sort_keys=False),
+    )
+    # The dependent of another milestone now waits on a member, not on 383.
+    _write(
+        root,
+        TODO_500,
+        yaml.safe_dump(
+            _task(
+                "500",
+                status="pending",
+                milestone="M2",
+                depends_on=["701"],
+                files=[{"path": SHARED, "targets": []}],
+            ),
+            sort_keys=False,
+        ),
+    )
+    return root
+
+
+def test_a37_a_batch_purge_records_the_parent_and_every_member(
+    planning_retention: types.ModuleType,
+    planning_state: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """The whole batch is one deletion unit and every id resolves afterwards."""
+    root = _batch_repository(
+        tmp_path,
+        objective=_achieved_objective(evidence=VALIDATION),
+    )
+    milestone = _milestone_record(root, planning_state)
+    corpus = planning_state.load_corpus(root)
+    scope = planning_retention.purge_scope(root, milestone, corpus=corpus)
+    expected = set(scope.paths)
+    assert {BATCH_PARENT, *BATCH_MEMBERS, VALIDATION} <= expected
+    assert planning_retention.cleanup_preflight(
+        root, milestone, scope, corpus=corpus
+    ) == ()
+
+    report = planning_retention.accept_apply(
+        root,
+        "M1",
+        accepted_by="maintainer",
+        revision="pinned-abc",
+        apply=True,
+        accepted_at=date(2026, 12, 12),
+        today=date(2026, 12, 12),
+    )
+    print("\n".join(report.lines()))
+    assert report.applied and report.permitted
+    assert expected <= set(report.deleted)
+
+    receipts = planning_state.load_receipts(root)
+    print((root / ARCHIVE_PATH).read_text(encoding="utf-8"))
+    for identifier in ("700", "701", "703"):
+        entry = receipts.resolve(identifier)
+        assert entry is not None
+        assert entry.satisfied_at == "pinned-abc"
+        assert entry.milestone == "M1"
+        assert receipts.satisfies(identifier)
+    superseded = receipts.resolve("702")
+    assert superseded is not None
+    assert superseded.outcome == "superseded"
+    assert superseded.replaced_by == "703"
+    assert not receipts.satisfies("702")
+    # The dependent of another milestone resolves through the member's receipt.
+    assert receipts.resolve("701") is not None
+    # The integrated outcome survives in the objective at the pinned revision.
+    kept = planning_state.load_corpus(root).objective("OBJ-001")
+    assert kept is not None and kept.result is not None
+    assert [(entry.path, entry.revision) for entry in kept.result.evidence] == [
+        (VALIDATION, "abc1234")
+    ]
+    assert not (root / VALIDATION).exists()
+    assert all(not (root / path).exists() for path in BATCH_MEMBERS)
+
+
+def test_a37_the_preflight_refuses_when_the_integrated_evidence_has_no_home(
+    planning_retention: types.ModuleType,
+    planning_state: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """A batch report about to be deleted must already live in the ledger."""
+    root = _batch_repository(
+        tmp_path,
+        objective=_achieved_objective(evidence=SHARED),
+    )
+    milestone = _milestone_record(root, planning_state)
+    corpus = planning_state.load_corpus(root)
+    scope = planning_retention.purge_scope(root, milestone, corpus=corpus)
+    refusals = planning_retention.cleanup_preflight(
+        root, milestone, scope, corpus=corpus
+    )
+    missing = [
+        item for item in refusals if item.code == "integrated-evidence-missing"
+    ]
+    assert missing
+    assert missing[0].artifact == BATCH_PARENT
+    assert "700" in missing[0].entity
+    assert missing[0].owner == "tech-lead"
+    assert VALIDATION in missing[0].detail
+
+    report = planning_retention.accept_apply(
+        root,
+        "M1",
+        accepted_by="maintainer",
+        revision="pinned-abc",
+        apply=True,
+        accepted_at=date(2026, 12, 12),
+        today=date(2026, 12, 12),
+    )
+    assert not report.applied
+    assert "integrated-evidence-missing" in _codes(report.refusals)
+    assert all((root / path).is_file() for path in (BATCH_PARENT, *BATCH_MEMBERS))
+    assert (root / VALIDATION).is_file()
+    assert "| `M1` |" not in (root / ARCHIVE_PATH).read_text(encoding="utf-8")
+
+
+def test_a37_the_preflight_admits_when_the_objective_proves_the_report(
+    planning_retention: types.ModuleType,
+    planning_state: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """A pinned ledger entry is the report's durable home, so the set is admitted."""
+    root = _batch_repository(
+        tmp_path,
+        objective=_achieved_objective(evidence=VALIDATION),
+    )
+    milestone = _milestone_record(root, planning_state)
+    corpus = planning_state.load_corpus(root)
+    scope = planning_retention.purge_scope(root, milestone, corpus=corpus)
+    codes = _codes(
+        planning_retention.cleanup_preflight(root, milestone, scope, corpus=corpus)
+    )
+    assert "integrated-evidence-missing" not in codes
+    # The report is not sole evidence either: its provenance is in the ledger.
+    assert "sole-evidence" not in codes
+    assert VALIDATION in scope.paths
+
+
+def test_a37_an_interruption_recovers_the_whole_batch(
+    planning_retention: types.ModuleType,
+    planning_state: types.ModuleType,
+    planning_write: types.ModuleType,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A parent deleted before its members is completed by the same plan."""
+    root = _batch_repository(
+        tmp_path,
+        objective=_achieved_objective(evidence=VALIDATION),
+    )
+    milestone = _milestone_record(root, planning_state)
+    scope = planning_retention.purge_scope(
+        root, milestone, corpus=planning_state.load_corpus(root)
+    )
+    pinned = planning_write.state_revision(root, sorted(scope.paths))
+    order = sorted(scope.paths)
+    first_member = order.index(BATCH_MEMBERS[1])
+
+    real_delete = planning_retention._delete
+    calls = {"count": 0}
+
+    def interrupt(path: Path) -> None:
+        calls["count"] += 1
+        if calls["count"] == first_member + 1:
+            raise OSError("simulated process death")
+        real_delete(path)
+
+    monkeypatch.setattr(planning_retention, "_delete", interrupt)
+    with pytest.raises(planning_write.WriteConflict) as caught:
+        planning_retention.accept_apply(
+            root,
+            "M1",
+            accepted_by="maintainer",
+            revision=pinned,
+            apply=True,
+            accepted_at=date(2026, 12, 12),
+            today=date(2026, 12, 12),
+        )
+    assert caught.value.code == "cleanup-interrupted"
+    # The dangerous partial state: the parent is gone while a member is alive.
+    assert not (root / BATCH_PARENT).exists()
+    assert any((root / path).is_file() for path in BATCH_MEMBERS)
+
+    monkeypatch.setattr(planning_retention, "_delete", real_delete)
+    assert planning_retention.recover_cleanup(root) == ("M1",)
+    assert all(not (root / path).exists() for path in BATCH_MEMBERS)
+    assert not (root / VALIDATION).exists()
+    receipts = planning_state.load_receipts(root)
+    assert receipts.satisfies("701") and receipts.satisfies("703")
+    again = planning_retention.accept_apply(
+        root,
+        "M1",
+        accepted_by="maintainer",
+        revision=pinned,
+        apply=True,
+        accepted_at=date(2026, 12, 12),
+        today=date(2026, 12, 12),
+    )
+    assert again.idempotent
+
+
+def test_a37_a_second_batch_apply_appends_nothing(
+    planning_retention: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """A rerun writes no duplicate row, receipt or deletion."""
+    root = _batch_repository(
+        tmp_path,
+        objective=_achieved_objective(evidence=VALIDATION),
+    )
+    first = planning_retention.accept_apply(
+        root,
+        "M1",
+        accepted_by="maintainer",
+        revision="pinned-abc",
+        apply=True,
+        accepted_at=date(2026, 12, 12),
+        today=date(2026, 12, 12),
+    )
+    assert first.applied
+    digest = _digest(root / ARCHIVE_PATH)
+    second = planning_retention.accept_apply(
+        root,
+        "M1",
+        accepted_by="maintainer",
+        revision="pinned-abc",
+        apply=True,
+        accepted_at=date(2026, 12, 12),
+        today=date(2026, 12, 12),
+    )
+    assert second.idempotent and not second.applied
+    assert second.deleted == ()
+    assert _digest(root / ARCHIVE_PATH) == digest
+    archive = (root / ARCHIVE_PATH).read_text(encoding="utf-8")
+    assert archive.count("milestone: M1") == 1
+    assert archive.count("id: '701'") == 1
+
+
+def test_a37_a_member_belongs_to_its_parents_deletion_unit(
+    planning_retention: types.ModuleType,
+    planning_state: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """A member whose own milestone field is wrong is still its parent's unit."""
+    root = _batch_repository(
+        tmp_path,
+        objective=_achieved_objective(evidence=VALIDATION),
+        member_milestone="M7",
+    )
+    milestone = _milestone_record(root, planning_state)
+    corpus = planning_state.load_corpus(root)
+    scope = planning_retention.purge_scope(root, milestone, corpus=corpus)
+    assert BATCH_MEMBERS[0] in scope.paths
+    assert planning_retention.cleanup_preflight(
+        root, milestone, scope, corpus=corpus
+    ) == ()
+    plan = planning_retention.accept_apply(
+        root,
+        "M1",
+        accepted_by="maintainer",
+        revision="pinned-abc",
+        apply=False,
+        accepted_at=date(2026, 12, 12),
+        today=date(2026, 12, 12),
+    )
+    assert BATCH_MEMBERS[0] in plan.planned
+    assert any(item.startswith("701 ") for item in plan.receipts)
+    assert (root / BATCH_MEMBERS[0]).is_file()
+
+
+def test_a37_a_non_batch_purge_is_byte_for_byte_unchanged(
+    planning_retention: types.ModuleType,
+    planning_state: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """A milestone with no batch keeps its exact scope, receipts and verdict."""
+    root = _repository(tmp_path)
+    milestone = _milestone_record(root, planning_state)
+    corpus = planning_state.load_corpus(root)
+    scope = planning_retention.purge_scope(root, milestone, corpus=corpus)
+    assert scope.paths == (
+        ".ai/audit/05-data-pipeline/findings.md",
+        ".ai/plans/97.md",
+        ".ai/research/r1.md",
+        ".ai/tasks/done/383-implementation.yaml",
+        ".ai/tasks/validation/m1-report.md",
+        ".ai/tmp/m1-scratch/notes.md",
+        ".ai/tmp/validate-impl/batch-1.md",
+    )
+    tasks = planning_retention._receipt_tasks(corpus, milestone)
+    assert [(task.id, task.outcome, task.replaced_by) for task in tasks] == [
+        ("383", "done", None)
+    ]
+    assert planning_retention._receipts_block(
+        "M1", "pinned-abc", tasks
+    ) == (
+        "```yaml\n"
+        "milestone: M1\n"
+        "satisfied_at: pinned-abc\n"
+        "tasks:\n"
+        "- id: '383'\n"
+        "  outcome: done\n"
+        "  replaced_by: null\n"
+        "```\n"
+    )
+    assert [
+        (artifact.path, artifact.kind) for artifact in scope.retained
+    ] == [
+        (".ai/objectives.yaml", "objective-record"),
+        ("docs/00-overview/decision-register.md", "decision-record"),
+        ("docs/roadmap/archive/2026.md", "archive-row"),
+        (EVIDENCE, "objective-evidence"),
+    ]
+    assert planning_retention.cleanup_preflight(
+        root, milestone, scope, corpus=corpus
+    ) == ()
+
