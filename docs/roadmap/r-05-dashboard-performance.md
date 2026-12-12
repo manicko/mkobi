@@ -139,3 +139,45 @@ acceptance: acceptance needs the consolidated validation report proving each con
 pinned revision, the row in [the 2026 archive](archive/2026.md) and the purge of the batch's
 artefacts, and remains the maintainer's gate. No measurement is recorded on this page — the
 measured baseline is an acceptance condition, not a claim to be restated here.
+
+## PERF-02
+
+| ID | Milestone | Status | Owner | Accepts when | Evidence | Reviewed |
+| --- | --- | --- | --- | --- | --- | --- |
+| PERF-02 | Publication phase capacity | planned | tech-lead | 6 conditions, listed below | pending | pending |
+
+Track `perf`. The row above mirrors `.ai/roadmap.yaml` (id, title, status and owner); the registry
+wins on any disagreement. The milestone has no plan pointer and no `review_by` yet: both are set at
+the `planned → in-progress` transition.
+
+**Accepts when** all of the following hold:
+
+- The publication phase's dominant term is re-derived from measurement: the internal split of
+  `publication_committed.store_ms` into document assembly, the upsert itself and index maintenance,
+  with the statement and index evidence at the recorded scale
+- Every applied change is selected from that measurement and carries its own before/after at the
+  same scope, policy and container envelope, with the rejected candidates named and the measurement
+  that rejected each
+- No forbidden substitute is used: completeness, exactness, atomicity, idempotency and the APPEND
+  additive semantics keep their meaning, and no timeout, cap, CPU, memory or budget increase is
+  offered as the remedy
+- The T1 effect is reported absolutely and in percent with the run-to-run spread as the significance
+  threshold, and whatever is not accelerated is listed with its measured share of the budget
+- The publication bimodality recorded at fixture scale is either explained at corpus scale or
+  recorded as not reproduced there, with the observation attached
+- The PERF-01 measurement environment is reused verbatim, or a re-pin records why it moved and keeps
+  every before/after inside one environment
+
+### Scope
+
+`PERF-02` owns the **publication phase** `PERF-01` measured: the finalization transaction that writes
+a batch's stored rows, taken apart into its internal split — document assembly, the upsert itself and
+index maintenance. The stage contract around that transaction, the marker written before it and the
+atomicity of the single commit, is owned by
+[Processing API → Managed batch stage and timing](../03-processing/processing-api.md#managed-batch-stage-and-timing)
+and is not redefined here.
+
+It inherits `PERF-01`'s environment rule verbatim from [that milestone](#perf-01): one recorded
+execution policy, resource limits and comparison rule govern every before/after, and a re-pin
+records why it moved. Nothing here redefines what a published row means — the row set, its
+completeness and its additive semantics are product contracts owned outside this track.

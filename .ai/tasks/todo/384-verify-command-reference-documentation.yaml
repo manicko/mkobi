@@ -1,0 +1,161 @@
+id: '384'
+title: "Verify the command-reference defect and correct it in both the SSOT and the mirror"
+roadmap_milestone: MAINT-01
+executor: DeepSeek
+type: implementation
+status: pending
+priority: medium
+depends_on: []
+
+source_reference: df0d98c9
+source_section: "PERF-01 independent verification advisory A6 - the command reference documents neither roadmap-check nor migration-check"
+source_findings: ["A6"]
+
+description: >-
+  `.ai/context/commands.md` declares itself a mirror of `.kilo/rules/commands.md` and
+  documents neither `roadmap-check` nor `migration-check`, although the task queue uses
+  both. Verify the omission against the declared source of truth, then decide: correct
+  the documentation in both files so the commands the queue uses are documented, or close
+  the finding with the reason it is not a defect. A mirror-only edit is forbidden while
+  the source of truth is readable and editable in this worktree - correct both, and say
+  which file was which.
+
+extra_context: |
+  Finding label. A6 in the PERF-01 advisory list.
+
+  The declared relationship. The header of `.ai/context/commands.md` states that
+  `C:\py_dev\mkobi\.kilo\rules\commands.md` is the canonical command reference (SSOT) and
+  that the `.ai/context` file mirrors it, with the SSOT winning on disagreement.
+  `.kilo/rules/commands.md` is tracked in this repository (`git ls-files` lists it), so a
+  copy of the SSOT lives inside this worktree at `.kilo/rules/commands.md` and is editable
+  here. The absolute path in the mirror header names the main checkout's copy of the same
+  tracked file; treat the worktree copy as the editable SSOT and record which one you
+  verified.
+
+  What the two commands actually do (from `Makefile.ps1`, which is the authority):
+    - `roadmap-check` -> `Invoke-RoadmapCheck` -> `uv run --no-sync python
+      .ai/tools/roadmap.py check`. Host Python only: no Docker and no services. Exit 0
+      means no FAIL (warnings are printed and tolerated); exit 1 means a FAIL. It verifies
+      `.ai/roadmap.yaml`, task milestone references and the generated Now block in
+      `docs/ROADMAP.md`.
+    - `migration-check` -> `Invoke-MigrationCheck` -> `docker compose ... run --rm
+      test-migrate alembic check` against the test stack. It requires the test stack
+      (`test-up`) and takes the same migration advisory lock as `upgrade` and
+      `migration-status`; a lock refusal prints "refusing to migrate", which is a lock
+      verdict, not a drift verdict. It is one lane of the `check` aggregate, but the
+      aggregate never names the target itself.
+  `roadmap-render` (the companion that regenerates the Now block before the check) may be
+  added only if the `roadmap-check` entry cannot be written coherently without it; the
+  finding is about the two named targets.
+
+  What to verify, and the two acceptable outcomes:
+    1. Check both files for `roadmap-check` and `migration-check` (and for any other
+       spelling that would mean the same target). At authoring time neither file's
+       "Quality gates" table listed them, but confirm at the revision you execute, not from
+       this note. These two targets sit in this task's `tests_to_run` precisely because
+       documenting them is the deliverable: their absence from `commands.md` before the
+       change is the defect, and their presence after it is the proof.
+    2. If they are genuinely absent, correct both files: add the two entries with the
+       behaviour above (host-only vs test-stack requirement, exit contract, lock caveat).
+       Keep the mirror's structure (its Quality gates table) and the SSOT's.
+    3. If either command is already documented under a name, a table or a section that the
+       mirror faithfully reflects, close the finding and state the exact location and why
+       it is not a defect. Do not add a duplicate.
+    4. If the declared SSOT cannot be read or written from this worktree, record that
+       fact, correct the mirror, and say plainly that the SSOT was unavailable - do not
+       pretend both were corrected.
+
+  Known adjacent drift, deliberately not fixed here: the two files have diverged well
+  beyond these two commands (the mirror is substantially longer and documents targets the
+  SSOT does not, for example `api-inventory` and `config-check`). Record the drift as
+  an observation with one or two examples; do not reconcile the rest. This task adds the
+  queue-used commands, it does not rewrite the reference.
+
+  Registration side effect to report, not to fix. Both track documents for the two new
+  milestones exist at authoring time (`docs/roadmap/r-05-dashboard-performance.md` carries
+  `PERF-02`, `docs/roadmap/r-06-maintenance-quality.md` carries `MAINT-01`), so
+  `roadmap-check` is expected to pass. Run it and report the output verbatim. If it fails
+  for a milestone-registration or link reason, that is a maintainer-owned registration
+  defect, not a documentation defect in these two files: record it and do not create or
+  edit files under `docs/roadmap/`.
+
+files:
+  - path: .kilo/rules/commands.md
+    targets:
+      - type: section
+        name: "Quality gates"
+  - path: .ai/context/commands.md
+    targets:
+      - type: section
+        name: "Quality gates"
+
+changes:
+  - >-
+    Verify the omission at the executed revision in both files, recording the grep/read
+    evidence and which physical file (worktree `.kilo/rules/commands.md` versus the
+    absolute main-checkout path) the verification used.
+  - >-
+    Decide per the four cases in `extra_context`: correct both files, close as not a
+    defect with the location, or (SSOT unavailable) correct the mirror with the
+    unavailability stated. Never edit only the mirror while the SSOT is reachable.
+  - >-
+    Write the entries accurately: `roadmap-check` as the host-only registry/task/Now-block
+    check with its 0/1 exit contract, and `migration-check` as the test-stack Alembic
+    drift check with its stack requirement and lock-verdict caveat. Match each file's
+    existing table style; do not add secrets or resolved-config warnings.
+  - >-
+    Run both commands once to prove the documented entries are true, and run
+    `tests/test_agent_entry_documentation.py` to prove the edits reference no dead path.
+  - >-
+    Record the adjacent drift observation and any `roadmap-check` registration failure
+    verbatim, without fixing them.
+
+acceptance_criteria:
+  - >-
+    The verification result is stated per file: whether each command was missing, where
+    it is now documented (or why the finding is closed as not a defect), and which
+    physical file was treated as the SSOT.
+  - >-
+    If the omission is real, both the SSOT and the mirror document `roadmap-check` and
+    `migration-check`; a mirror-only edit is accepted only with the SSOT unavailability
+    recorded.
+  - >-
+    The entries are accurate against `Makefile.ps1`: host/Docker requirement, exit or
+    failure contract, lock caveat for `migration-check`, and the fact that `check` includes
+    it without naming it.
+  - >-
+    Both documented commands run successfully at the delivered revision, or a failure is
+    attributed to a named external cause and recorded verbatim rather than worked around;
+    a registration or environment cause is not fixed by this task.
+  - >-
+    `tests/test_agent_entry_documentation.py` passes.
+  - >-
+    The adjacent drift is recorded with examples and explicitly left unfixed.
+
+acceptance_evidence:
+  - "Criterion 1: the before/after excerpts of both files and the statement of which file is the SSOT."
+  - "Criterion 2: the diff touching both files (or the unavailability record plus the mirror diff)."
+  - "Criterion 3: the added rows quoted beside the `Makefile.ps1` functions that implement them."
+  - "Criterion 4: the `roadmap-check` and `migration-check` runs, with any failure attributed verbatim."
+  - "Criterion 5: the `tests/test_agent_entry_documentation.py` run output."
+  - "Criterion 6: the drift observation naming the examples."
+
+tests_to_run:
+  - '.\Makefile.ps1 test-select tests/test_agent_entry_documentation.py'
+  - '.\Makefile.ps1 roadmap-check'
+  - '.\Makefile.ps1 migration-check'
+
+out_of_scope:
+  - >-
+    Reconciling the rest of the divergence between the SSOT and the mirror (missing
+    `api-inventory`, `config-check`, `test-shadow`, `test-up` semantics, and similar). One
+    observation with examples is recorded; the reconciliation is not absorbed.
+  - >-
+    Creating or editing `docs/roadmap/r-06-maintenance-quality.md`, the roadmap registry,
+    or any `docs/` milestone page - maintainer-owned registration.
+  - >-
+    The test container memory and environment strategy (381/382), the isolation defect
+    (383), and the read/publication findings (385-387).
+  - >-
+    Changing `Makefile.ps1` targets or their behaviour; this task documents the shipped
+    targets, it does not alter them.

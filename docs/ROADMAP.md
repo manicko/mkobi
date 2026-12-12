@@ -33,6 +33,8 @@ related:
 | [DAI-01](roadmap/r-05-dashboard-interaction-architecture.md#dai-01) | in-progress | tech-lead | 1 | 382 - Verify integrated interaction and performance |
 | [PERF-01](roadmap/r-05-dashboard-performance.md#perf-01) | in-progress | tech-lead | 0 | - |
 | [M03](roadmap/r-02-m03-release.md#m03) | blocked | maintainer | 2 | Maintainer publishes the PR workflow, runs the hosted pilot, and supplies the registry and rollback inputs |
+| [PERF-02](roadmap/r-05-dashboard-performance.md#perf-02) | planned | tech-lead | 2 | 386 - Re-derive the publication phase's dominant term at corpus scale |
+| [MAINT-01](roadmap/r-06-maintenance-quality.md#maint-01) | planned | tech-lead | 5 | 381 - Raise the test-app container memory so the full gate runs in one process |
 <!-- END:now -->
 
 ## Tracks
@@ -45,6 +47,7 @@ related:
 | [Theiss row reduction and append (TRR)](roadmap/r-04-theiss-row-reduction.md) | Theiss stored-grain reduction and additive APPEND for managed dashboards. |
 | [Dashboard interaction (DAI)](roadmap/r-05-dashboard-interaction-architecture.md) | Draft/applied interaction standard, render isolation and options-only computation for dashboards. |
 | [Dashboard performance (PERF)](roadmap/r-05-dashboard-performance.md) | One canonical transformation per member and derived completeness for every dashboard template. |
+| [Test environment and queue hygiene (MAINT)](roadmap/r-06-maintenance-quality.md) | Test harness and isolation defects, command documentation drift, and one census field's necessity. |
 
 ## Gates
 

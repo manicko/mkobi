@@ -1,0 +1,200 @@
+id: '385'
+title: "Decide whether _ScopeCensus.covered_facts is architecturally needed"
+roadmap_milestone: MAINT-01
+executor: Codex
+type: research
+status: pending
+priority: medium
+depends_on: []
+
+source_reference: df0d98c9
+source_section: "PERF-01 independent verification, R7 residuals - covered_facts computed and unread (F-17 in the residual table)"
+source_findings: ["B5"]
+
+description: >-
+  `_ScopeCensus.covered_facts` is computed by the read path - by the census statement, by
+  the bucket sums, and by the profile segment reduction - and stored on the dataclass, but
+  no consumer reads the value: the only decisions use `store_covered`, and the second
+  aggregate is used solely as `> 0` to decide that boolean. The field is documented in the
+  dataclass and has been carried as an advisory since task 376 recorded it as dead. Decide
+  from the actual consumers whether it is architecturally needed, and **apply** the
+  decision: remove the field and every projection that exists only to feed it, with the
+  tests updated, or keep it and document why it is part of the contract. A verdict with no
+  application is not acceptable.
+
+extra_context: |
+  Finding label. B5 in this batch's advisory list; the PERF-01 residual table calls it
+  F-17 ("_ScopeCensus.covered_facts computed and unread"). Task 376 recorded it as dead
+  and left it in `out_of_scope`; this task is the ruling that was deferred.
+
+  The consumers as they stand at the delivered revision (verify every one at your
+  execution revision; do not trust this list as complete without re-greping):
+    - `src/mkobi/services/dashboard_query_service.py`:
+      - `_ScopeCensus` (dataclass) declares `facts`, `covered_facts`, `store_covered`;
+      - `_ScopeCensus.read` unpacks the repository's 3-tuple;
+      - `_bucket_facts` constructs it with `covered_facts=sum(bucket.facts for bucket in
+        buckets if bucket.available)`, and its own comment says "Nothing reads this field
+        (audit F-17)";
+      - the annual/weekly fallbacks and `_empty_scope` construct it with
+        `covered_facts=facts`;
+      - `_profile_scope` constructs it from `derived.covered_facts`, which comes from the
+        profile reduction's `SegmentScope`;
+      - its docstring states it is "source facts ... the same unit as every chart count".
+    - `src/mkobi/db/repositories/dashboard_query_repo.py`:
+      - `SegmentScope` declares `covered_facts`, populated by `_segment_scope` from the
+        `scope_covering_facts` column of the profile reduction;
+      - `scope_census` selects `sum(case(covered, _row_fact_count(), 0)) AS covered_facts`
+        and returns `(facts, covered_facts, store_covered)`. Note carefully: the **value**
+        is also used inside that function as `int(row.covered_facts or 0) > 0` to decide
+        `store_covered` when the scope has rows. That boolean use is the coverage
+        contract and is not the dead field;
+      - the profile reduction's `scope_covering_facts` projection feeds only
+        `SegmentScope.covered_facts`.
+    - `tests/dashboard_packages/test_dashboard_query_coverage.py` constructs
+      `_ScopeCensus(...)` with `covered_facts=` at four sites (complete, empty, and the
+      two partial cases). No test reads the attribute for a decision.
+  Enumerate with a real search across `src/` and `tests/` (`covered_facts`,
+  `scope_covering_facts`, `SegmentScope`, `_ScopeCensus`) and report every hit with its
+  symbol, not just these.
+
+  The question to settle. Is `covered_facts` a contract another component or a future
+  consumer needs - for example a coverage diagnostic ("X of Y facts carry coverage"), an
+  operator-facing metric, or a second chart population statement - or is it a projection
+  kept alive only because the census tuple already carried it? State what a future
+  consumer would need it for, and whether the existing three-state contract
+  (`facts`, `store_covered`, `store_is_legacy`) already answers every question the read
+  path or an operator can ask. "It might be useful later" is not a contract.
+
+  If the decision is REMOVE:
+    - drop `covered_facts` from `_ScopeCensus` and from `_ScopeCensus.read`'s tuple (the
+      repository return shape becomes `(facts, store_covered)`), updating docstrings;
+    - drop `SegmentScope.covered_facts` and the `scope_covering_facts` projection if - and
+      only if - it has no other consumer after the change (prove it by search);
+    - update the four test constructions and any assertion that names the field;
+    - keep `store_covered` decision-identical: the census must still answer "does this
+      scope read any covered row" with the same three states (covered store with rows,
+      covered store with an empty window, legacy store), and the empty-scope `_graph_is_covered`
+      probe must stay exactly as it is. The `sum(case(...))` aggregate may remain as the
+      boolean witness for that decision; replacing it with a cheaper boolean form is
+      optional and only if the coverage tests prove identical behaviour.
+  If the decision is KEEP:
+    - document why it is part of the contract in the dataclass and in the coverage section
+      of `docs/06-backend/architecture.md`;
+    - make it non-dead by pinning the promised consumer - a test that reads it and asserts
+      the value it promises, or a named consumer that uses it. A documented dead field is
+      still dead.
+
+  Invariants that must not move, whichever way the decision goes: the `metric_coverage`
+  payload shape and values, `observed_facts` / `applicable_facts` / `missing_dimension_facts`
+  semantics, the G05 retained-census exception, the G11 census exception, and the
+  empty-scope probe. `tests/dashboard_packages` is the guard.
+
+files:
+  - path: src/mkobi/services/dashboard_query_service.py
+    targets:
+      - type: class
+        name: "_ScopeCensus"
+      - type: method
+        name: "read"
+      - type: function
+        name: "_census"
+      - type: function
+        name: "_bucket_facts"
+      - type: method
+        name: "_profile_scope"
+  - path: src/mkobi/db/repositories/dashboard_query_repo.py
+    targets:
+      - type: class
+        name: "SegmentScope"
+      - type: method
+        name: "scope_census"
+      - type: function
+        name: "_segment_scope"
+      - type: module
+        name: "profile reduction's scope_covering_facts projection"
+  - path: tests/dashboard_packages/test_dashboard_query_coverage.py
+    targets:
+      - type: module
+        name: "the four _ScopeCensus constructions and the coverage contract tests"
+  - path: docs/06-backend/architecture.md
+    targets:
+      - type: section
+        name: "Single-pass transformation and derived completeness (PERF-R1, PERF-R2)"
+
+changes:
+  - >-
+    Enumerate every read and construction of `_ScopeCensus.covered_facts` and
+    `SegmentScope.covered_facts` across `src/` and `tests/`, with symbol and file:line, and
+    classify each as: decision-bearing (changes a value or payload), construction-only
+    (feeds the dead field), or test fixture. Include the `int(row.covered_facts or 0) > 0`
+    use inside `scope_census` and explain that it is the `store_covered` witness, not a
+    consumer of the dataclass field.
+  - >-
+    State what a future consumer would need the value for and whether the existing
+    three-state contract already covers that need. Record the decision (remove or keep)
+    with that reasoning.
+  - >-
+    Apply the decision. REMOVE: delete the field, the tuple element, and every projection
+    that exists only to feed it (including `SegmentScope.covered_facts` and
+    `scope_covering_facts` when no other consumer remains), update the four test
+    constructions, keep the `store_covered` derivation and the empty-scope probe
+    decision-identical. KEEP: document the contract in the dataclass and the architecture
+    coverage section and pin it with a reading consumer/test.
+  - >-
+    Prove the invariants: the coverage contract tests are green, the `metric_coverage`
+    payload is unchanged for a covered and a legacy store, the G05/G11 retained statements
+    are untouched, and the empty-scope probe still runs exactly there.
+
+acceptance_criteria:
+  - >-
+    Every read and construction of both `covered_facts` fields is enumerated with symbol
+    and file:line, and classified; the `scope_census` boolean use is correctly separated
+    from the dataclass field.
+  - >-
+    The decision (remove or keep) is stated with the consumer evidence and the future-need
+    argument, and it is applied in the same delivery - not left as a verdict.
+  - >-
+    If removed: the field, its tuple element and every projection that existed only to
+    feed it are gone; the tests are updated; no production symbol or test references it
+    remain (proved by search).
+  - >-
+    If kept: the contract is documented in the dataclass and
+    `docs/06-backend/architecture.md`, and a real consumer or test reads the value so it is
+    not dead.
+  - >-
+    Coverage semantics are unchanged: `metric_coverage` payload shape and values,
+    observed/applicable/missing counts, G05's retained census and G11's exception, and the
+    empty-scope `_graph_is_covered` probe.
+  - >-
+    `.\Makefile.ps1 test-select tests/dashboard_packages` is green, and `lint` / `typecheck`
+    pass.
+
+acceptance_evidence:
+  - "Criterion 1: the consumer table (symbol, file:line, classification) and the search output."
+  - "Criterion 2: the decision paragraph and the diff that applies it."
+  - "Criterion 3 (remove): the search showing no remaining references, plus the updated test constructions."
+  - "Criterion 4 (keep): the quoted documentation and the test/consumer that reads the value."
+  - "Criterion 5: the coverage-contract test run and a payload comparison for a covered and a legacy store."
+  - "Criterion 6: the `tests/dashboard_packages` totals, lint and typecheck output."
+
+tests_to_run:
+  - '.\Makefile.ps1 test-select tests/dashboard_packages/test_dashboard_query_coverage.py'
+  - '.\Makefile.ps1 test-select tests/dashboard_packages'
+  - '.\Makefile.ps1 lint'
+  - '.\Makefile.ps1 typecheck'
+
+out_of_scope:
+  - >-
+    The census statements themselves: G05's retained `scope_census` +
+    `group_missing_dimension_facts` and G11's retained census are decisions of PERF-R2 and
+    are not re-opened. Only the dead projection is at issue.
+  - >-
+    Reworking the reduction or removing the `sum(case(...))` aggregate beyond its role as
+    the `store_covered` witness; any SQL rewrite must leave the three-state coverage
+    contract identical and is optional.
+  - >-
+    The test-isolation defect (383), the environment work (381/382), the command reference
+    (384) and the publication path (386/387).
+  - >-
+    Adding a new operator-facing coverage metric or API surface: if a consumer does not
+    exist today, inventing one to justify the field is not in scope.

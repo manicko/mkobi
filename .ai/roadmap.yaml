@@ -22,6 +22,7 @@ tracks:
   trr: docs/roadmap/r-04-theiss-row-reduction.md
   dai: docs/roadmap/r-05-dashboard-interaction-architecture.md
   perf: docs/roadmap/r-05-dashboard-performance.md
+  maint: docs/roadmap/r-06-maintenance-quality.md
 
 milestones:
   - id: PA-ING-05
@@ -152,3 +153,29 @@ milestones:
       - The read path counts each reduction exactly once and derives the completeness census and missing-dimension counts from that same result, holding the G01/G07 witnesses, exact observed-equals-applicable semantics and one bounded refusal-path query, and every chart that keeps a separate population statement carries a stated reason why exact derivation is not provable
       - Cross-template compliance with D1/D2 is audited on every shipped template and the generic path, and every violation is either tasked or accepted with a recorded rationale
       - T1 and T2 are compared before and after under identical conditions, reporting absolute timings, percentage improvements, peak memory and residual bottlenecks, with measured improvements distinguished from estimates
+
+  - id: PERF-02
+    track: perf
+    title: Publication phase capacity
+    status: planned
+    owner: tech-lead
+    accepts_when:
+      - The publication phase's dominant term is re-derived from measurement: the internal split of `publication_committed.store_ms` into document assembly, the upsert itself and index maintenance, with the statement and index evidence at the recorded scale
+      - Every applied change is selected from that measurement and carries its own before/after at the same scope, policy and container envelope, with the rejected candidates named and the measurement that rejected each
+      - No forbidden substitute is used: completeness, exactness, atomicity, idempotency and the APPEND additive semantics keep their meaning, and no timeout, cap, CPU, memory or budget increase is offered as the remedy
+      - The T1 effect is reported absolutely and in percent with the run-to-run spread as the significance threshold, and whatever is not accelerated is listed with its measured share of the budget
+      - The publication bimodality recorded at fixture scale is either explained at corpus scale or recorded as not reproduced there, with the observation attached
+      - The PERF-01 measurement environment is reused verbatim, or a re-pin records why it moved and keeps every before/after inside one environment
+
+  - id: MAINT-01
+    track: maint
+    title: Test environment and queue hygiene
+    status: planned
+    owner: tech-lead
+    accepts_when:
+      - The full test gate runs in the shipped test container, or the limitation is resolved and its resulting command recorded, or the residual is bounded with evidence and a named owner
+      - The test-isolation defect carries a recorded reproducer, a diagnosis, and a fix or an explicit bound, and the mixed-session failure no longer depends on fixture closure by accident
+      - The test-environment optimisation options are researched, a product-owner decision is recorded, and the chosen option is applied or explicitly deferred with that decision named
+      - The `commands.md` documentation defect is verified against the source of truth and corrected, or closed with the stated reason it is not a defect
+      - The necessity of `_ScopeCensus.covered_facts` is decided from its actual consumers and the decision is applied, not left as a dead field with no ruling
+      - Every delivered task is backed by evidence at a pinned revision, and no limit, cap or timeout is raised as a substitute for a fix

@@ -1,0 +1,246 @@
+id: '386'
+title: "Re-derive the publication phase's dominant term at corpus scale"
+roadmap_milestone: PERF-02
+executor: DeepSeek
+type: research
+status: pending
+priority: high
+depends_on: []
+
+source_reference: df0d98c9
+source_section: "PERF-01 residuals B1 and R7 - publication is 69 % of T1 and its internal split is unmeasured"
+source_findings: ["B1a"]
+
+description: >-
+  Publication is now the dominant cost of the managed import: on the PERF-01 corpus it is
+  311.6 s of a 450.3 s T1 (69.2 %), and what sits inside `publication_committed.store_ms`
+  has never been measured - the JSONB document assembly over 85 flushes of 8,000 rows, the
+  upsert itself, the maintenance of seven indexes including a GIN, the staging read, the
+  per-row validation and the lease renewals. Re-derive the phase's internal split from
+  measurement at the recorded corpus scale, on the recorded policy and container envelope,
+  and return a ranked candidate list in which each candidate is priced by the measurement
+  that would justify or reject it. Apply nothing; the downstream gate is task 387.
+
+  No number in this task is an acceptance target: the acceptance is that the split exists,
+  reconciles to the recorded `store_ms`, carries statement and index evidence, and that
+  every candidate is ranked by a measured share rather than by plausibility.
+
+extra_context: |
+  Finding label. B1 in this batch's advisory list. This task owns **B1a** (measure and
+  rank). **B1b** - selecting and applying a change - is task 387, which is `blocked_by`
+  this task and whose plan is written from this verdict.
+
+  Shared surface and serialisation. The publication path -
+  `src/mkobi/workers/ingestion_batch_worker.py`,
+  `src/mkobi/data/storage/manager.py`, `src/mkobi/models/ingestion_batch.py` and
+  `src/mkobi/db/models/aggregated_data.py` - is **read-only** for this task: per-flush
+  timing, the captured statements and any clone experiments live in `.ai/tmp/386/`, and no
+  instrumentation is committed under `src/`. Task 387 is the sole writer of that path and
+  is blocked by this task, so the two never run concurrently. If a measurement needs a
+  temporary branch of the code, it is a scratch copy under `.ai/tmp/386/`, never a commit
+  on the publication files.
+
+  The recorded baseline (PERF-01 verification at 960a629c, cited by commit df0d98c9; no
+  PERF-01 file needs to survive for these facts):
+    - T1 (11-archive managed import, n=3, one process): median 450.317 s, range
+      433.483-472.185 s, spread 8.6 %;
+    - publication (`publication_committed.store_ms`): median 311.558 s, range
+      305.605-330.878 s, spread 8.1 %; 69.2 % of T1;
+    - preparation (`preparation_completed.duration_ms`): median 121.812 s, range
+      115.078-123.527 s;
+    - `options_ms`: median 0.899 s (0.406-2.287 s); `overlap_ms`: median 0.010 s
+      (0.005-0.011 s); neither is a finding, both are measured separately from `store_ms`;
+    - derived, not measured: 677,349 stored rows / 85 flushes of 8,000 = 3.665 s per flush
+      on average (the pre-change baseline was 5.75 s). No per-flush timing ships, so the
+      fixture-scale bimodality (1.4-1.6 s versus 3.1-3.7 s per write, recorded in earlier
+      research at fixture scale) was not observed at corpus scale and remains unexplained;
+    - peak worker RSS: 405.7 MiB before, 430.5 MiB after (427.7-441.3), against a shipped
+      512 MiB worker ceiling - the ceiling is binding and is not raised.
+  The exact `store_ms` boundaries are in `publish_prepared`: the timer starts before the
+  one `graphs_empty_at_start` gate query and ends after `store_prepared` returns; the
+  single atomic commit happens later and is not inside `store_ms`.
+
+  Corpus and counters (the same run set):
+    - 1,044,533 source rows, 886,198 eligible rows, 158,335 excluded, 677,349 stored
+      aggregate rows, 683,911 member-pass rows, `expanded_bytes` 451,412,832,
+      `intermediate_bytes` ~67.1 MB against the 128 MiB intermediate budget;
+    - 11 archives, 34,220,706 compressed bytes.
+
+  Accepted execution policy (byte-identical on all five batches at the baseline):
+    `max_aggregate_rows` 1,400,000; `max_intermediate_bytes` 134,217,728;
+    `max_total_expanded_bytes` 536,870,912; `max_member_expanded_bytes` 104,857,600;
+    `execution_duration_seconds` 3600; `max_total_compressed_bytes` 536,870,912;
+    `max_member_compressed_bytes` 104,857,600. Job deadline 3,600 s (the shipped 900 s
+    refuses this corpus under load).
+
+  Container envelope (fixed; the acceptance environment):
+    worker `NanoCpus=500000000` (0.5 CPU), `Memory=536870912`, `MemorySwap=1073741824`;
+    app and db each 1.0 CPU / 1 GiB; Redis 0.5 CPU / 256 MiB; PostgreSQL 19.0 with
+    `shared_buffers=128MB`, `work_mem=4MB`, `effective_cache_size=4GB`, `jit=off`,
+    `max_connections=100`; host Ryzen 7 250, 16 logical CPUs, 15,645 MiB. Re-read the
+    actual cgroup values at run time rather than trusting this list.
+
+  Environment rule to reuse verbatim: one fresh disposable `theiss` dashboard per run;
+  one managed batch of eleven members declared `extension: "csv.gz"`, uploaded
+  sequentially, finalized, polled to terminal; all three runs on one attempt; the same
+  images and the same accepted policy; a restart of a process is recorded. If the
+  environment must move, re-pin it in the report with the reason and keep every
+  before/after comparison inside one environment.
+
+  The code shape whose cost must be split (all inside `store_ms` unless stated):
+    - `src/mkobi/workers/ingestion_batch_worker.py::publish_prepared` owns the single
+      transaction and the timers; `graphs_empty_at_start` is one gate query per
+      publication; `rebuild_options` (`options_ms`) and `detect_append_overlap`
+      (`overlap_ms`) are timed outside `store_ms`;
+    - `store_prepared` reads staging chunks off-thread (`iter_prepared_graph_chunks` /
+      `next_chunk`), buffers per graph up to `PUBLICATION_ROWS_PER_WRITE = 8000`, calls
+      `renew_publication` before each chunk read and before each flush (lease round trips
+      are inside `store_ms`), and builds the per-row dicts (`graph_id`, `dims`, `metrics`);
+    - `StorageManager.save_aggregates` -> `_validate_aggregates` (per-row
+      `validate_additive_metrics`, the store-independent value-and-count invariant that
+      stays in force) -> `_validate_graphs_exist` (one statement per flush, retained by
+      decision) -> `_bulk_upsert`, which binds one JSONB document and expands it with
+      `jsonb_to_recordset` inside a single `INSERT ... ON CONFLICT DO UPDATE` per flush;
+    - `src/mkobi/models/ingestion_batch.py::validate_additive_metrics` is the per-row
+      Python check;
+    - `src/mkobi/db/models/aggregated_data.py::AggregatedData.__table_args__` declares
+      seven index relations maintained by every write:
+      `idx_aggregated_data_graph_id`, `idx_aggregated_data_dashboard_id`,
+      `idx_aggregated_data_dashboard_graph`,
+      `idx_aggregated_data_dashboard_graph_audience` (expression on `dims->>'audience'`),
+      `idx_aggregated_data_dashboard_graph_date` (expression on `dims->>'date'`),
+      `idx_aggregated_data_dims_gin` (GIN on `dims`), and the unique
+      `uq_aggregated_data_dashboard_graph_dims` (`dims::text`, the UPSERT conflict target);
+      the primary key on `id` is maintained too and must be counted separately.
+  The split to produce must reconcile: (1) staging chunk reads, (2) Python document
+  assembly and per-row validation, (3) the upsert statement itself (client round trip and
+  server execution separated if possible), (4) index maintenance, (5) lease renewals,
+  (6) the one gate query - plus an explicit unattributed remainder. Anything that cannot be
+  separated is reported as unattributed, never assigned by guess.
+
+  How to price index maintenance (in-statement, so not free to isolate): run the same
+  publication workload against a disposable clone with the six non-unique indexes dropped
+  (keeping the unique conflict target), and separately with only the GIN dropped, timing
+  the same flushes, and report the difference as a **diagnostic** measurement, not as a
+  proposed change; corroborate with `pg_stat_user_indexes.idx_tup_write` / index sizes
+  before and after and with the captured statement's `EXPLAIN (ANALYZE, BUFFERS)` where
+  meaningful. Dropping indexes on a clone is not an acceptance environment and nothing is
+  shipped.
+
+  Instrumentation rules: per-flush timestamps and any harness live in `.ai/tmp/386/`; do
+  not ship instrumentation into `src/` in this task. Record per-flush durations so the
+  bimodality question can be answered (three modes? none? one slow flush class?) at corpus
+  scale. If the modes do not reproduce, record that observation with the per-flush
+  distribution that shows it.
+
+  Forbidden substitutes (PERF-R3): no CPU, memory, timeout, cap, budget or worker-ceiling
+  increase, no job-deadline change, no schema/contract relaxation, no reduction of
+  atomicity, idempotency, completeness or the APPEND additive semantics, and no change to
+  the per-row additive validation's meaning. A candidate that only works by spending more
+  resources is reported as such and ranked as rejected.
+
+  Deliverable: `.ai/research/386-publication-phase-split.md` containing the environment
+  manifest, the measured split with its reconciliation, the statement/index evidence, the
+  per-flush distribution and the bimodality observation, and the ranked candidate list.
+  Each candidate states: the measured component it attacks and that component's share;
+  the expected ceiling of improvement; the write-path, schema, migration and read-path
+  costs; and the experiment that would prove or reject it in 387. Ranking is by measured
+  share and cost, not by novelty.
+
+files:
+  - path: .ai/research/386-publication-phase-split.md
+    targets:
+      - type: document
+        name: "environment manifest, measured split, per-flush distribution, ranked candidates"
+  - path: .ai/tmp/386/
+    targets:
+      - type: file
+        name: "harness, per-flush captures, EXPLAIN output, index statistics, clone experiments"
+
+changes:
+  - >-
+    Re-establish the recorded environment before the first measured run: images, host,
+    compose project, cgroup values, PostgreSQL settings, corpus checksum, accepted policy,
+    and the fresh-dashboard rule. Record the manifest and any deviation with its reason.
+  - >-
+    Run the 11-archive managed import and capture the full `store_ms` decomposition:
+    per-flush durations, per-chunk staging read time, Python assembly and per-row
+    validation time, each upsert statement's client round trip and (via a captured
+    statement) server execution, index-maintenance attribution, lease renewal time, and
+    the gate query. Reconcile the parts to `store_ms` and state the unattributed remainder.
+  - >-
+    Capture statement and index evidence at the recorded scale: the executed upsert text,
+    `EXPLAIN (ANALYZE, BUFFERS)` on the same store, `pg_stat_user_indexes` tuple writes and
+    index sizes (including the GIN and the unique conflict target), and the diagnostic
+    clone comparison with secondary indexes dropped.
+  - >-
+    Answer the bimodality question at corpus scale from the per-flush distribution: either
+    explain the modes with the data that separates them, or record that they do not
+    reproduce at this scale, with the distribution attached.
+  - >-
+    Build the ranked candidate list from the measured shares: for each candidate, name the
+    component it attacks, its measured share, the ceiling of improvement it could deliver,
+    its costs (write path, schema/migration, read path, operational), and the experiment
+    that would settle it. Reject candidates whose target share is too small, with the
+    measurement that rejects them.
+  - >-
+    State plainly what this task did not change: no production code, no index, no setting,
+    no cap, no test. The verdict hands a ranked list and a recommended first experiment to
+    task 387; it does not pre-approve an implementation.
+
+acceptance_criteria:
+  - >-
+    The publication phase is split by measurement at the recorded corpus scale into
+    document assembly, the upsert itself, index maintenance, staging reads, lease renewals
+    and the gate query - with `options_ms` and `overlap_ms` reported separately - and the
+    parts reconcile to `store_ms` with an explicit unattributed remainder.
+  - >-
+    The measurement runs on the re-established PERF-01 environment (policy, container
+    envelope, corpus and fresh-dashboard rule), with the manifest recorded; any re-pin is
+    justified and all comparisons stay inside one environment.
+  - >-
+    Statement and index evidence exists at the recorded scale: the executed upsert, its
+    plan where meaningful, per-index tuple writes and sizes, and the diagnostic
+    index-dropped comparison, labelled diagnostic.
+  - >-
+    The per-flush distribution is captured and the fixture-scale bimodality is either
+    explained at corpus scale or recorded as not reproduced, with the observation attached.
+  - >-
+    The ranked candidate list prices every candidate by a measured component share and
+    states its cost and the experiment that would settle it; rejected candidates carry the
+    measurement that rejected them.
+  - >-
+    Nothing was applied: no production code, index, setting, cap, timeout or budget change,
+    and no shipped instrumentation.
+  - >-
+    The worker stayed inside its 512 MiB ceiling throughout, and no increase was used to
+    make a measurement fit.
+
+acceptance_evidence:
+  - "Criterion 1: the split table with per-component seconds, shares of `store_ms` and the reconciliation arithmetic including the remainder."
+  - "Criterion 2: the environment manifest (images, cgroups, PostgreSQL settings, corpus, policy) and the fresh-dashboard run protocol."
+  - "Criterion 3: the captured upsert statement, EXPLAIN output, `pg_stat_user_indexes`/size captures, and the clone comparison with indexes dropped, labelled diagnostic."
+  - "Criterion 4: the per-flush duration distribution and the bimodality statement."
+  - "Criterion 5: the ranked candidate table with share, ceiling, cost and the deciding experiment, plus the rejected list."
+  - "Criterion 6: `git status`/diff showing no production change and the harness confined to `.ai/tmp/386/`."
+  - "Criterion 7: the measured peak worker RSS per run against the 512 MiB ceiling."
+
+tests_to_run: []
+
+out_of_scope:
+  - >-
+    Applying any optimisation, index change, migration, constant change or setting change -
+    task 387 is the implementation gate and its changes are written from this verdict.
+  - >-
+    Raising the worker's 512 MiB ceiling, the job deadline, the aggregate/intermediate
+    budgets, any timeout or any cap, and reducing atomicity, idempotency, completeness or
+    the APPEND additive semantics.
+  - >-
+    The preparation phase's remaining cost, the read path, the completeness derivation and
+    the `_ScopeCensus` ruling (task 385).
+  - >-
+    The test gate, test environment and test isolation (tasks 381-383) and the command
+    reference (384).
+  - >-
+    Re-opening the PERF-01 accepted conditions or the 69.2 % share as a finding: this task
+    explains the share, it does not dispute it.

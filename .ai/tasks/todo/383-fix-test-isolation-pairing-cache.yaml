@@ -1,0 +1,183 @@
+id: '383'
+title: "Diagnose and fix the test-isolation defect in a mixed pytest session"
+roadmap_milestone: MAINT-01
+executor: DeepSeek
+type: implementation
+status: pending
+priority: high
+depends_on: []
+
+source_reference: df0d98c9
+source_section: "PERF-01 independent verification, R7 P2 - the pre-existing test-isolation defect at 960a629c"
+source_findings: ["A4"]
+
+description: >-
+  In a mixed session that combines `tests/dashboard_packages` modules with modules from
+  `tests/`, two preparation tests fail because the package's autouse
+  `_clear_pairing_cache` fixture is absent from their fixture closure, so the
+  process-global `_pairing` cache stays warm and their counters read 0/1. The same tests
+  pass alone and inside `tests/dashboard_packages`, and the defect predates the work that
+  surfaced it. Deliver a minimal reproducer, a mechanism-level diagnosis of why the
+  fixture is absent from the closure, and a fix that declares the fixture where the tests
+  that need it can see it - then prove the previously failing mixed session is green
+  while `tests/dashboard_packages` alone stays green. Fix the isolation, not the tests'
+  behaviour: the assertions and the counters they read stay exactly as they are.
+
+extra_context: |
+  Finding label. A4/P2 in the PERF-01 advisory list (P2 in the pass-2 re-verification).
+  It is pre-existing and not attributable to PERF-01: `package_batch.py`, the package
+  conftest and the two test bodies are byte-identical between 362bfa2b and 960a629c.
+  It is also the cause of the P4 workaround ("run those modules inside the package or
+  alone") that task 382 must later dispose of.
+
+  The failing tests (node ids):
+    - `tests/dashboard_packages/test_batch_preparation.py::test_pairing_resolution_is_cached_per_distinct_measure_tuple`
+    - `tests/dashboard_packages/test_batch_preparation.py::test_preparation_resolves_each_distinct_chart_measure_tuple_once`
+  Both assert the process-global `package_batch._pairing` cache is cold around the test;
+  the second counts distinct measure tuples resolved and reads 0/1 when the cache is warm.
+
+  The fixture that is missing from their closure:
+    - `tests/dashboard_packages/conftest.py::_clear_pairing_cache`, declared
+      `@pytest.fixture(autouse=True)`, calls `package_batch._pairing.cache_clear()`
+      before and after every package test.
+  Observed closure in the failing mixed session (from `--setup-show`): `_auto_mock_redis`,
+  `_reset_config_cache`, `monkeypatch` - and **not** `_clear_pairing_cache`. Alone and in
+  the package suite the fixture is present and the tests pass.
+
+  The reproduction command (recorded verbatim; it is the regression check):
+    `.\Makefile.ps1 test-select tests/dashboard_packages/test_theiss_grain_parity.py tests/test_aggregate_row_caps.py tests/dashboard_packages/test_batch_preparation.py --setup-show -k "pairing_resolution or resolves_each_distinct or grain_parity_per_scope or shared_graph"`
+
+  Reference results at 960a629c:
+    - `tests/dashboard_packages` alone: 1,920 passed, 5 skipped;
+    - the two tests alone: pass;
+    - the mixed command above: the two preparation tests fail.
+
+  Environment facts to investigate, not conclusions:
+    - `pyproject.toml` pins `addopts = "--import-mode=importlib -ra -v --strict-markers -m 'not release'"`;
+    - neither `tests/` nor `tests/dashboard_packages/` has an `__init__.py`;
+    - many modules in the directory import siblings as `tests.dashboard_packages.<module>`
+      (e.g. `test_batch_preparation.py` imports
+      `tests.dashboard_packages.test_package_lifecycle` and
+      `tests.dashboard_packages.test_theiss_preprocessing`; the package conftest imports
+      `tests.dashboard_packages.query_fixtures`), while pytest also collects those same
+      files under importlib mode;
+    - the root `tests/conftest.py` defines no `pytest_collection_modifyitems`, no
+      `collect_ignore` and no `pytest_plugins` that would explain the omission.
+  Determine the actual mechanism - conftest loading, module identity/re-import, or
+  collection ordering - and prove it. A diagnosis that says "pytest behaves oddly" is not
+  a diagnosis.
+
+  What a fix looks like. The fixture must be declared where every test that needs it can
+  see it, unconditionally, without relying on collection order or on which module a mixed
+  session happens to import first. The obvious candidate is the root `tests/conftest.py`,
+  with the package conftest either removing its duplicate or delegating; the executor
+  chooses after the diagnosis and states why. Do not move the tests, do not change their
+  assertions, and do not add markers that skip them in mixed sessions.
+
+  Do not "fix" this by making `_clear_pairing_cache` non-autouse and requesting it in the
+  two failing tests. It is autouse by design - it is a process-global cache clear, not a
+  database fixture - and the defect is where it is declared, not that it is forced. A fix
+  that only helps the two tests leaves the next mixed session with the same accident.
+
+  Regression check. The reproduction command above must fail at the pre-fix revision and
+  pass after. Record both runs. Add a second mixed pairing (for example
+  `tests/test_aggregate_row_caps.py` with `tests/dashboard_packages/test_batch_preparation.py`)
+  so the proof does not depend on one particular module ordering. Record the reproduction
+  command in `docs/06-backend/testing.md` where the suite's fixture behaviour is described,
+  so a recurrence is detectable without rediscovering it.
+
+files:
+  - path: tests/conftest.py
+    targets:
+      - type: module
+        name: "root conftest fixture surface"
+  - path: tests/dashboard_packages/conftest.py
+    targets:
+      - type: function
+        name: "_clear_pairing_cache"
+  - path: docs/06-backend/testing.md
+    targets:
+      - type: section
+        name: "Isolation and Migrations"
+
+changes:
+  - >-
+    Confirm the defect at the current revision with the recorded reproduction command,
+    saving the `--setup-show` output that lists the two tests' fixture closure. Record
+    that the closure omits `_clear_pairing_cache` and that the same tests pass alone.
+  - >-
+    Diagnose the mechanism: determine why the directory conftest's autouse fixture is not
+    in the item's closure in a mixed session. Use evidence (the item's resolved conftest
+    list, module `__name__`/`__file__` at collection, collection order with and without
+    the interleaved `tests/` module) rather than inference. State the pytest rule that is
+    being violated and why the observed ordering triggers it.
+  - >-
+    Fix the isolation by declaring the fixture where the tests can see it unconditionally
+    (root `tests/conftest.py` is the leading candidate; the package conftest then either
+    drops the duplicate or delegates to one definition). Keep the body identical in
+    effect: `package_batch._pairing.cache_clear()` before and after. Do not touch the two
+    test bodies, their assertions, or the modules they import.
+  - >-
+    Prove both directions: the reproduction command is green, the second mixed pairing is
+    green, and `tests/dashboard_packages` alone is still 1,920 passed / 5 skipped (or its
+    current green totals). Record the before/after runs at the same revision pair.
+  - >-
+    Record the reproduction command and the one-line invariant ("the pairing cache is
+    cleared around every test that asserts it is cold, in any session shape") in
+    `docs/06-backend/testing.md` under "Isolation and Migrations", which owns the
+    isolation contract, and note that the P4 workaround is no longer required.
+
+acceptance_criteria:
+  - >-
+    A minimal reproducer is recorded and reproduces the failure at the pre-fix revision:
+    the two preparation tests fail in the mixed session and pass alone, with the
+    `--setup-show` closure showing `_clear_pairing_cache` missing.
+  - >-
+    The diagnosis names the mechanism that removes the fixture from the closure, with
+    collection/inspection evidence, and explains why the same tests pass alone and inside
+    the package.
+  - >-
+    The fix declares the pairing-cache isolation where the tests that need it can see it,
+    unconditionally; no test body, assertion or skipped/marked selection is changed, and
+    the fixture's effect is unchanged.
+  - >-
+    The previously failing mixed session is green, a second independent mixed pairing is
+    green, and `tests/dashboard_packages` alone remains green with its recorded totals.
+  - >-
+    The reproduction command and the invariant are recorded in `docs/06-backend/testing.md`
+    so a recurrence is detectable.
+  - >-
+    `.\Makefile.ps1 lint` and `.\Makefile.ps1 typecheck` pass on the changed conftest(s).
+
+acceptance_evidence:
+  - "Criterion 1: the pre-fix reproduction log and the `--setup-show` fixture-closure capture."
+  - "Criterion 2: the diagnosis paragraph naming the mechanism, with the collected module/conftest evidence."
+  - "Criterion 3: the conftest diff showing the fixture's new declaration and no change to test bodies."
+  - "Criterion 4: the post-fix logs of the reproduction command, the second mixed pairing, and `test-select tests/dashboard_packages` with its totals."
+  - "Criterion 5: the quoted `docs/06-backend/testing.md` addition."
+  - "Criterion 6: the lint and typecheck output."
+
+tests_to_run:
+  - '.\Makefile.ps1 test-select tests/dashboard_packages/test_theiss_grain_parity.py tests/test_aggregate_row_caps.py tests/dashboard_packages/test_batch_preparation.py --setup-show -k "pairing_resolution or resolves_each_distinct or grain_parity_per_scope or shared_graph"'
+  - '.\Makefile.ps1 test-select tests/test_aggregate_row_caps.py tests/dashboard_packages/test_batch_preparation.py -q'
+  - '.\Makefile.ps1 test-select tests/dashboard_packages'
+  - '.\Makefile.ps1 lint'
+  - '.\Makefile.ps1 typecheck'
+
+out_of_scope:
+  - >-
+    The test container's memory ceiling and the one-process gate (task 381), and the
+    environment strategy and lane decision (task 382). The full `test` / `test-all` gate
+    is not a required proof here because it is the artifact those tasks are fixing.
+  - >-
+    Any production code, including `package_batch._pairing`'s memoisation design: it is
+    the intended process-global cache; only its clearing discipline is defective.
+  - >-
+    Rewriting or reordering the two tests, weakening their counters, or skipping them in
+    mixed sessions.
+  - >-
+    The command-reference correction (task 384), the `_ScopeCensus.covered_facts` ruling
+    (task 385) and the publication path (386/387).
+  - >-
+    General test-suite performance or fixture-scan cost; only the isolation defect and its
+    reproduction are in scope.

@@ -1,0 +1,192 @@
+id: '381'
+title: "Raise the test-app container memory so the full gate runs in one process"
+roadmap_milestone: MAINT-01
+executor: DeepSeek
+type: implementation
+status: pending
+priority: high
+depends_on: []
+
+source_reference: df0d98c9
+source_section: "PERF-01 independent verification, R7 P3 - the full coverage gate did not complete as one process at 960a629c"
+source_findings: ["A3a"]
+
+description: >-
+  `.\Makefile.ps1 test-all` does not finish as one coverage-instrumented process in the
+  shipped test container. The measured run reached 3,206 passed / 10 skipped, then six
+  `tests/test_data_worker.py::TestReconcilerLoop` cases failed under memory pressure and
+  the pytest process was terminated mid-module with the `test-app` container at
+  **1,022 MiB of its fixed 1 GiB ceiling**. The same module alone is 128 passed in
+  17.08 s, so the failures are pressure, not code. This task raises the **test-harness**
+  memory ceiling on the service that runs the gate to a value derived from a measured
+  peak, proves the gate completes in one process with the 65 % coverage floor intact,
+  and records the value in the guide that owns the test stack.
+
+  This is a test-harness limit approved by the maintainer. It is **not** a
+  product-envelope increase and is **not** a performance remedy. `PERF-R3` forbids
+  closing a performance finding by spending more CPU, memory, timeouts, caps or budgets;
+  this task must not be read as precedent for that rule and must say so in its own
+  record. It changes nothing about how fast the suite runs - it lets the existing gate
+  finish at all.
+
+extra_context: |
+  Finding label. A3/P3 in the PERF-01 advisory list (P3 in the pass-2 re-verification).
+  This task owns the **A3a** half: make the shipped gate complete as one process now.
+  The **A3b** half - the long-term test-environment strategy, researched and decided by
+  the product owner - is task 382 and is deliberately not absorbed here.
+
+  Where the ceiling lives. `docker/docker-compose.test.yml` declares, on service
+  `test-app`:
+    - `deploy.resources.limits.memory: 1G` (the effective ceiling the run hit);
+    - `deploy.resources.reservations.memory: 512M`.
+  `test-db` in the same file also declares `memory: 1G`; that is a different service and
+  must not be touched. The Makefile seam that runs the gate is
+  `Makefile.ps1::Invoke-TestAppPytest` (`docker compose run --rm --no-deps -e
+  COVERAGE_FILE=/tmp/.coverage test-app pytest ...`), called by `Invoke-Test` and
+  `Invoke-TestAll` with `--cov=src/mkobi --cov-report=term-missing`. The floor is
+  `[tool.coverage.report] fail_under = 65` in `pyproject.toml`. `test` and `test-all` are
+  currently the same covered run; this task leaves that relationship to task 382.
+
+  The measured observation to record (from the PERF-01 verification at 960a629c, commit
+  df0d98c9):
+    - single-process run: 3,206 passed, 10 skipped, then six `TestReconcilerLoop` cases
+      failed and the log ended mid-test;
+    - `docker stats` immediately before the last line: 1,022 MiB / 1 GiB; the container
+      was `--rm`-removed, so the OOM flag could not be re-read;
+    - `tests/test_data_worker.py` alone: 128 passed in 17.08 s;
+    - the 1,934-test tail in its own process: 1,804 passed, 129 skipped, 1 failed - the
+      stale-OpenAPI test, since fixed by task 380.
+  The 1,022 MiB figure is a **floored** observation: the process died at the ceiling, so
+  the true peak is at least that and is unknown. Measure it, do not infer it.
+
+  How to measure the true peak. Run the same gate at the same revision against a
+  disposable high-limit one-off (a local override file or a one-off `docker run` with a
+  generous `--memory`) and read the cgroup `memory.peak` for the container, or the
+  `docker stats` peak. `docs/06-backend/testing.md` already documents the cgroup
+  `memory.peak` sizing method for bounded runs; reuse that method rather than inventing
+  one. Record: the measured peak, the method, the revision, the host free RAM at the
+  time, and the headroom you chose. The host is a 16-logical-CPU / 15,645 MiB machine
+  that was carrying 2.6-2.7 GiB free during the PERF-01 campaign - a different workload,
+  so re-measure free RAM rather than quoting that figure.
+
+  What "complete" means here. One `pytest` process, exit 0, coverage report printed, the
+  65 % floor satisfied, and no test deselected, skipped-by-selection or marked xfail to
+  get there. Record the totals (passed / skipped / failed) and the coverage percentage.
+
+  If the required ceiling cannot be reached on the maintainer's host, do not fake it:
+  record the measured peak, the attempted value, why the host cannot carry it, and hand
+  the residual bound to task 382 with the environment decision named as its owner. That
+  is the third branch of the milestone bullet and is an acceptable outcome for this task.
+
+  Documentation home. Record the value and its reason in `docs/11-guides/docker.md`
+  under **Quick Start → Testing** (anchor `#testing`), which owns the test stack shape.
+  That is the single home: the later top-level `## Testing` section (`#testing-1`) must
+  not also be edited, or a later reader will find two values. Do **not** duplicate it into
+  `docs/06-backend/testing.md` either; that page owns the gate semantics and already links
+  to the Docker guide. One home, one value.
+
+files:
+  - path: docker/docker-compose.test.yml
+    targets:
+      - type: configuration_key
+        name: "services.test-app.deploy.resources.limits.memory"
+      - type: configuration_key
+        name: "services.test-app.deploy.resources.reservations.memory"
+  - path: docs/11-guides/docker.md
+    targets:
+      - type: section
+        name: "Quick Start → Testing (#testing)"
+
+changes:
+  - >-
+    Confirm the effective ceiling before changing it: read the compose declaration and
+    inspect a running/one-shot `test-app` container (`docker inspect` memory limit) so
+    the change targets the limit that actually killed the run, not a declaration that is
+    overridden somewhere else.
+  - >-
+    Measure the true peak of the single-process gate at the current revision with the
+    ceiling removed or raised on a disposable override, using the cgroup `memory.peak`
+    method. Record the peak, the method, the revision and the host free RAM at the time.
+  - >-
+    Set `test-app`'s memory limit to a value justified by that peak (peak plus stated
+    headroom, rounded to a conventional value) and keep the reservation consistent with
+    the new limit. Change no other service: `test-db`, `test-redis` and `test-migrate`
+    keep their declared limits.
+  - >-
+    Run `.\Makefile.ps1 test-all` and record one-process completion: exit code, totals
+    (passed / skipped / failed), coverage percentage against the 65 % floor, and
+    confirmation that the `TestReconcilerLoop` cases that failed under memory pressure
+    passed in that same process.
+  - >-
+    Record the value, the measured peak, the headroom and the date in
+    `docs/11-guides/docker.md` under **Quick Start → Testing** (anchor `#testing`; the
+    later `## Testing` section `#testing-1` is not edited), with the explicit statement
+    that this is a test-harness limit approved by the maintainer and not a product
+    envelope, and that `PERF-R3` keeps its force: no performance finding may be closed
+    this way.
+
+acceptance_criteria:
+  - >-
+    The `test-app` memory limit is raised from the declared 1 GiB to a value derived from
+    the measured single-process peak, and a `docker inspect` of the actual run container
+    shows the new ceiling is the effective one. No other service's limit changed.
+  - >-
+    The true peak is measured, not inferred from the 1,022 MiB floor, and the observation
+    (peak, method, revision, host free RAM, chosen headroom) is recorded in the commit or
+    the task record.
+  - >-
+    `.\Makefile.ps1 test-all` completes as one `pytest` process with exit 0, the 65 %
+    coverage floor satisfied, and the totals recorded; the `TestReconcilerLoop` cases that
+    failed under memory pressure pass in that run. No test was deselected, skipped by
+    selection, marked xfail, or moved out of the gate to achieve it.
+  - >-
+    The value and its reason are recorded in `docs/11-guides/docker.md` under **Quick
+    Start → Testing** (`#testing`) and nowhere else - the later `## Testing` (`#testing-1`)
+    section is left unchanged - with the explicit test-harness / not-a-product-envelope /
+    not-a-PERF-R3-precedent statement.
+  - >-
+    If the ceiling cannot be raised enough on the maintainer's host, the task instead
+    records the measured peak, the attempted value, the host constraint and the residual
+    bound, and names task 382 as the owner of the environment decision - with no test
+    dropped and no floor lowered.
+  - >-
+    `.\Makefile.ps1 test-select tests/test_config.py` passes, so the compose/quality-gate
+    wiring the suite asserts about itself is unchanged.
+
+acceptance_evidence:
+  - "Criterion 1: the compose diff for `services.test-app.deploy.resources` and the `docker inspect` memory limit of the run container."
+  - "Criterion 2: the cgroup `memory.peak` (or docker stats peak) capture, with the method, revision and host free-RAM reading."
+  - "Criterion 3: the `test-all` log with the final summary, coverage percentage, exit code and the `TestReconcilerLoop` results in the same process."
+  - "Criterion 4: the quoted `docs/11-guides/docker.md` paragraph under Quick Start → Testing (`#testing`), with the `## Testing` (`#testing-1`) section shown unchanged."
+  - "Criterion 5 (only if applicable): the measured peak, the failed attempt, the host constraint and the hand-off sentence naming task 382."
+  - "Criterion 6: the `tests/test_config.py` run output."
+
+tests_to_run:
+  - '.\Makefile.ps1 test-all'
+  - '.\Makefile.ps1 test-select tests/test_config.py'
+
+out_of_scope:
+  - >-
+    The test-environment strategy: splitting the gate into lanes, xdist, a combined
+    coverage report, or any option comparison - task 382 owns that decision and runs
+    after this task.
+  - >-
+    The `test-db` service's own 1 GiB limit and every other service limit in the test
+    stack.
+  - >-
+    Production and development limits: the 512 MiB worker ceiling, app/db limits, job
+    deadlines, aggregate budgets, timeouts and caps. None of them is a test-harness
+    limit and none is changed here.
+  - >-
+    The six `TestReconcilerLoop` failures: they are timing-sensitive under memory
+    pressure and pass alone; no test change is authorised by this task.
+  - >-
+    The stale `.ai/context/openapi.json` (closed by task 380) and any other gate that was
+    red at the same revision.
+  - >-
+    `.ai/context/commands.md` and `.kilo/rules/commands.md` - task 384 owns the command
+    reference.
+  - >-
+    Host-level tuning (Docker Desktop memory allocation, Windows page file) beyond
+    reading available RAM; if the host cannot carry the measured peak, report it rather
+    than reconfiguring the machine.

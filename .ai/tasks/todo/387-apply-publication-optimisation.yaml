@@ -1,0 +1,279 @@
+id: '387'
+title: "Apply the publication optimisation selected by the dominant-term measurement"
+roadmap_milestone: PERF-02
+executor: DeepSeek
+type: implementation
+status: blocked
+priority: high
+blocked_by: ['386']
+depends_on:
+  - '386'
+
+source_reference: df0d98c9
+source_section: "PERF-02 accepts_when 2-4; PERF-01 residual B1 (publication is 69 % of T1)"
+source_findings: ["B1b"]
+
+description: >-
+  The implementation half of the publication-phase milestone. Task 386 measures the
+  internal split of `publication_committed.store_ms` and returns a ranked candidate list;
+  this task applies only what that measurement selected, one change at a time, with a
+  before/after at the same scope, policy and container envelope for each change, and
+  reports the T1 effect absolutely and in percent against the run-to-run spread. The
+  concrete change list is written **after** the verdict, not before it: at authoring time
+  this file carries only the frame, the invariants and the reporting contract.
+
+  This task is `blocked` until 386 returns `go` or `go-with-changes`; only then is code
+  written. A `no-go` releases no implementation, but it is a valid terminal outcome under
+  the decision clause below - not a failed task.
+
+  Decision clause (advisory A7). A measured `no-go` is a valid terminal outcome for this
+  task and satisfies `PERF-02`'s acceptance on a rigorous negative result: 69 % of T1 sits
+  in a phase whose dominant component may be index maintenance inside a fixed envelope, so
+  any effect below the measured spread is reverted and "nothing was accelerated" is a
+  legitimate result. It is valid only when (a) 386's internal split is reproducible, (b)
+  the residual is reported with its measured share of the publication phase and of T1, and
+  (c) the next decision is named. This does not relax the obligation to measure: a `no-go`
+  without 386's split is not acceptable.
+
+extra_context: |
+  Finding label. B1. Task 386 owns B1a (measure and rank); this task owns B1b (select and
+  apply). The dependency is deliberate: nothing here may be implemented before the split
+  exists, because PERF-02 requires every applied change to be selected from that
+  measurement.
+
+  Shared-file rule. The publication path is the shared surface: 386 reads it (and writes
+  only `.ai/research/386-publication-phase-split.md` and `.ai/tmp/386/`), this task is its
+  sole writer. There is no concurrent writer. If the verdict names a file outside the
+  expected set, this task records it in the appended plan before editing it.
+
+  Expected control points (the verdict may narrow or extend them):
+    - `src/mkobi/workers/ingestion_batch_worker.py`: `publish_prepared` (the single atomic
+      transaction and the `store_ms`/`options_ms`/`overlap_ms` timers), `store_prepared`
+      (staging reads, per-graph buffering, `PUBLICATION_ROWS_PER_WRITE = 8000`, lease
+      renewals, per-row dict assembly), `graphs_empty_at_start` (one gate query per
+      publication);
+    - `src/mkobi/data/storage/manager.py`: `StorageManager.save_aggregates` ->
+      `_validate_aggregates` (per-row `validate_additive_metrics`) ->
+      `_validate_graphs_exist` (per flush) -> `_bulk_upsert` (one JSONB document expanded
+      by `jsonb_to_recordset` in one `INSERT ... ON CONFLICT DO UPDATE`);
+    - `src/mkobi/models/ingestion_batch.py::validate_additive_metrics`;
+    - `src/mkobi/db/models/aggregated_data.py::AggregatedData.__table_args__` and an
+      `alembic/versions/` revision - only if the verdict selects an index change, and then
+      under `docs/09-database/migration-index-policy.md` including the out-of-band build
+      for a populated table.
+  If a candidate changes an index, its read-path benefit and cost are a separate concern:
+  this milestone may remove redundant write work, but it may not silently degrade a read
+  path that PERF-01 measured. The verdict must state the read-path evidence; if it does
+  not, the index candidate is rejected here.
+
+  The recorded environment every before/after must reuse verbatim (PERF-01, commit
+  df0d98c9):
+    - one fresh disposable `theiss` dashboard per run; one managed batch of eleven members
+      declared `extension: "csv.gz"`, uploaded sequentially, finalized, polled to terminal;
+    - 11 archives / 34,220,706 compressed bytes; 1,044,533 source rows / 886,198 eligible
+      / 677,349 stored aggregate rows; `expanded_bytes` 451,412,832; `intermediate_bytes`
+      ~67.1 MB against 128 MiB;
+    - accepted policy: `max_aggregate_rows` 1,400,000, `max_intermediate_bytes` 134,217,728,
+      `max_total_expanded_bytes` 536,870,912, `max_member_expanded_bytes` 104,857,600,
+      `execution_duration_seconds` 3600, `max_total_compressed_bytes` 536,870,912,
+      `max_member_compressed_bytes` 104,857,600; job deadline 3,600 s;
+    - worker 0.5 CPU / 512 MiB (swap total 1 GiB), app and db 1 CPU / 1 GiB, Redis 0.5 CPU
+      / 256 MiB, PostgreSQL 19.0 (`shared_buffers` 128MB, `work_mem` 4MB,
+      `effective_cache_size` 4GB, `jit` off);
+    - T1 baseline to compare against: median 450.317 s (433.483-472.185 s, spread 8.6 %),
+      publication `store_ms` 311.558 s (305.605-330.878 s, spread 8.1 %), peak worker RSS
+      430.5 MiB.
+  A re-pin is allowed only if recorded with its reason, and every before/after stays inside
+  one environment.
+
+  Significance rule. The run-to-run spread is the threshold: a change whose measured
+  effect does not exceed the spread of the runs it compares is reported as not
+  demonstrated and is reverted, not kept. 386 records its own spread; use it, not the
+  PERF-01 figures, for the comparison at the same revision.
+
+  Decision clause (advisory A7). A measured `no-go` is a valid terminal outcome for this
+  task and for `PERF-02`'s acceptance, not a failed task: 69 % of T1 sits in a phase whose
+  dominant component may be index maintenance inside a fixed envelope, so an effect below
+  the measured spread must be reverted and the result may legitimately be "nothing was
+  accelerated". It is valid only when 386's split is reproducible, the residual is reported
+  with its measured share of the phase and of T1, and the next decision is named. This does
+  not relax the obligation to measure - a `no-go` without 386's reproducible split is not
+  acceptable.
+
+  Invariants that must remain true after every change (pinned by tests, not prose):
+    - the publication is still one atomic transaction with the single commit after the
+      stage timers, and a failure rolls back and settles through the owned failure path;
+    - the stored row set and counts are identical (677,349 on this corpus), the revision
+      increments once, and `complete_publication` receives the same result shape;
+    - idempotency and the revision/confirmation semantics are unchanged;
+    - APPEND additive semantics and the per-row value-and-count validation keep their
+      meaning (`validate_additive_metrics` is store-independent and is never skipped);
+    - `options_ms` and `overlap_ms` keep their measured meaning, and the stage event keeps
+      its fields unless a change deliberately alters them (then `docs/06-backend/logging.md`
+      is updated in the same delivery);
+    - peak worker RSS stays inside the 512 MiB ceiling.
+
+  Forbidden substitutes (PERF-R3): raising the worker ceiling, the job deadline, the
+  aggregate/intermediate budgets, any timeout or cap; reducing atomicity or idempotency;
+  dropping the per-row additive validation; sampling or truncating; narrowing the
+  supported corpus; moving work outside the transaction to make the timer look better.
+  A candidate that only wins by spending more resources is reported as rejected.
+
+  Reporting contract: the T1 effect is reported absolutely (seconds) and in percent, with
+  the run-to-run spread stated as the significance threshold, and every component that was
+  not accelerated is listed with its measured share of the budget (from 386's split). The
+  research record is `.ai/research/387-publication-optimisation.md`; it carries the verdict
+  plan, one before/after block per applied change, the rejected candidates with the
+  measurement that rejected each, and the residual list. Operator/architecture documents
+  are updated only where the measured behaviour or its documented envelope changed
+  (`docs/03-processing/processing-api.md#managed-batch-stage-and-timing` owns the stage
+  contract; `docs/06-backend/logging.md` owns the stage-event fields). `.ai/roadmap.yaml`
+  is never edited.
+
+files:
+  - path: src/mkobi/workers/ingestion_batch_worker.py
+    targets:
+      - type: function
+        name: "publish_prepared"
+      - type: function
+        name: "store_prepared"
+      - type: attribute
+        name: "PUBLICATION_ROWS_PER_WRITE"
+  - path: src/mkobi/data/storage/manager.py
+    targets:
+      - type: method
+        name: "save_aggregates"
+      - type: method
+        name: "_bulk_upsert"
+      - type: method
+        name: "_validate_aggregates"
+      - type: method
+        name: "_existing_metrics_by_key"
+  - path: src/mkobi/models/ingestion_batch.py
+    targets:
+      - type: function
+        name: "validate_additive_metrics"
+  - path: src/mkobi/db/models/aggregated_data.py
+    targets:
+      - type: attribute
+        name: "AggregatedData.__table_args__"
+  - path: alembic/versions/
+    targets:
+      - type: module
+        name: "an index revision, only when the verdict selects one"
+  - path: docs/03-processing/processing-api.md
+    targets:
+      - type: section
+        name: "Managed batch stage and timing"
+  - path: docs/06-backend/logging.md
+    targets:
+      - type: section
+        name: "the publication_committed stage-event fields"
+  - path: .ai/research/387-publication-optimisation.md
+    targets:
+      - type: document
+        name: "verdict plan, per-change before/after, rejected candidates, residual list"
+
+changes:
+  - >-
+    Do not write code on dispatch. First append a `verdict_plan` block to this task from
+    386's verdict: the named changes in order, the rejected candidates with the
+    measurement that rejected each, the experiment that settles each accepted change, and
+    the files each change touches. If 386 returns `no-go`, append the withdrawal statement -
+    with 386's reproducible split, the residual and its measured shares of the phase and of
+    T1, and the next decision named - return the finding unresolved and stop.
+  - >-
+    For each accepted change, one at a time: state the component and its measured share
+    from 386, implement the minimal change, and run the recorded 11-archive import at the
+    recorded policy and envelope. Record before/after for `store_ms` and each internal
+    component the change touches, plus T1 absolute and percent against the run-to-run
+    spread. Revert the change if the effect does not exceed the spread or if any invariant
+    moves.
+  - >-
+    Re-run each applied change at least three times and report median and range, so the
+    accepted effect is distinguishable from the spread. Do not stack a second change on an
+    unverified first one.
+  - >-
+    Prove the invariants on every accepted change: stored row counts identical, one
+    revision increment, one atomic commit, idempotency/revision/confirmation unchanged,
+    APPEND additive semantics and per-row validation unchanged, peak worker RSS inside
+    512 MiB, and the stage event fields consistent with the code (update
+    `docs/06-backend/logging.md` only if they changed).
+  - >-
+    Report the result: absolute and percent T1 effect with the spread threshold, every
+    applied change with its own before/after, every rejected candidate with the
+    measurement that rejected it, and every component not accelerated with its measured
+    share. State plainly which improvements are measured and which are estimates.
+  - >-
+    Update the owning documentation only where measured behaviour or its documented
+    envelope changed (`processing-api.md` stage/timing; `logging.md` stage-event fields).
+    Record the applied-change evidence in `.ai/research/387-publication-optimisation.md`.
+    No `.ai/roadmap.yaml` edit and no milestone status change from this task.
+
+acceptance_criteria:
+  - >-
+    The `verdict_plan` block exists before the first code change, names the changes drawn
+    from 386's measurement and the rejected candidates with their rejecting measurements,
+    and no change outside that plan is implemented.
+  - >-
+    Every applied change carries its own before/after at the same scope, policy and
+    container envelope, with at least three runs and the spread stated; an effect that does
+    not exceed the spread is reported as not demonstrated and reverted.
+  - >-
+    The T1 effect is reported absolutely and in percent with the run-to-run spread as the
+    significance threshold, and every component not accelerated is listed with its measured
+    share of the budget.
+  - >-
+    The invariants hold after every change: one atomic commit, identical stored row counts,
+    one revision increment, unchanged idempotency/revision/confirmation semantics,
+    unchanged APPEND additive semantics and per-row validation, peak worker RSS inside
+    512 MiB, and consistent stage-event fields.
+  - >-
+    No forbidden substitute is used - no CPU, memory, timeout, cap or budget increase, no
+    deadline change, no relaxation of atomicity/idempotency, no dropped validation, no
+    sampling, no truncation, no scope narrowing.
+  - >-
+    Documentation is updated only where measured behaviour changed; `.ai/roadmap.yaml` is
+    untouched; the measurement record is complete at
+    `.ai/research/387-publication-optimisation.md`.
+  - >-
+    If 386 returns `no-go`, the task records the withdrawal, applies nothing, and returns
+    the finding unresolved with the reason; it does not silently stay blocked. A measured
+    `no-go` is a valid terminal outcome, provided 386's split is reproducible, the residual
+    carries its measured share of the phase and of T1, and the next decision is named; a
+    `no-go` without 386's split is not acceptable.
+
+acceptance_evidence:
+  - "Criterion 1: the quoted `verdict_plan` block and the diff against it."
+  - "Criterion 2: one before/after block per change with median, range and spread, and the accept/revert decision."
+  - "Criterion 3: the T1 table (absolute, percent, spread) and the residual list with measured shares."
+  - "Criterion 4: the invariant test run (publication, stage timing, preparation, additive merge modules) and the peak RSS capture per run."
+  - "Criterion 5: the diff review showing no cap/timeout/budget/deadline change and no validation removal."
+  - "Criterion 6: the docs diff (only where behaviour moved), the research record, and proof `.ai/roadmap.yaml` is untouched."
+  - "Criterion 7 (if applicable): the `no-go` withdrawal statement with 386's reproducible split, the residual's measured shares of the phase and of T1, and the named next decision."
+
+tests_to_run:
+  - '.\Makefile.ps1 test-select tests/dashboard_packages/test_batch_publication.py tests/dashboard_packages/test_batch_stage_timing.py tests/dashboard_packages/test_batch_preparation.py tests/dashboard_packages/test_batch_null_aggregates.py'
+  - '.\Makefile.ps1 test-select tests/dashboard_packages'
+  - '.\Makefile.ps1 lint'
+  - '.\Makefile.ps1 typecheck'
+  - '.\Makefile.ps1 check'
+
+out_of_scope:
+  - >-
+    Re-measuring the internal split or inventing candidates not in 386's ranked list; the
+    measurement is 386's deliverable and this task applies its result.
+  - >-
+    The preparation phase, the read path, completeness derivation, `_ScopeCensus`
+    (385), the test environment and isolation (381-383) and the command reference (384).
+  - >-
+    Any resource-envelope change (worker 512 MiB, job deadline, aggregate/intermediate
+    budgets, timeouts, caps) and any change to the atomicity, idempotency or APPEND
+    additive semantics.
+  - >-
+    The full `test` / `test-all` gate as a required proof while the one-process limitation
+    is owned by 381/382; the targeted publication modules and the package suite are the
+    proof here.
+  - >-
+    Milestone status, plan pointers and `.ai/roadmap.yaml`; acceptance is the maintainer's
+    gate.
