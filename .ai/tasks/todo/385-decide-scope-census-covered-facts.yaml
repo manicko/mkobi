@@ -116,10 +116,6 @@ files:
         name: "_segment_scope"
       - type: module
         name: "profile reduction's scope_covering_facts projection"
-  - path: tests/dashboard_packages/test_dashboard_query_coverage.py
-    targets:
-      - type: module
-        name: "the four _ScopeCensus constructions and the coverage contract tests"
   - path: docs/06-backend/architecture.md
     targets:
       - type: section

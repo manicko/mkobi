@@ -77,7 +77,10 @@ extra_context: |
   payload bytes compared with the baseline in commit `df0d98c9`; the harness is recreated
   under `.ai/tmp/386/` because the report was purged at acceptance. An index revision also
   follows `docs/09-database/migration-index-policy.md` - including the out-of-band build on
-  a populated table - and keeps `tests/test_migration_index_policy.py` green.
+  a populated table - and keeps `tests/test_migration_index_policy.py` green. That policy
+  page is frozen in this task: if a licensed index candidate needs the out-of-band operator
+  section the policy mandates (§5/§8/§10 conventions), the planner authors a separate task
+  after the Phase C decision, and that amendment is outside `386`'s write scope.
 
   The measured internal split of `publication_committed.store_ms` at corpus scale belongs
   to Phase A, under the environment PERF-01 recorded (same policy, same container
@@ -433,10 +436,13 @@ acceptance_criteria:
     ceiling.
   - >-
     Phase A criterion A6: at the end of Phase A, and again at the end of Phase B, before
-    Phase C, `git diff --quiet -- src tests alembic` exits 0 and `git status --porcelain --
-    src tests alembic` is empty. On each success, append `git rev-parse HEAD` and a UTC
-    timestamp to `.ai/tmp/386/phase-a-b-tree-checks.log`; the log is append-only and holds
-    exactly two entries. `.\Makefile.ps1 test-select
+    Phase C, run `git diff --quiet -- src tests alembic`; if `$LASTEXITCODE -ne 0`, stop.
+    Run `git status --porcelain -- src tests alembic`; if non-empty, stop. On each success,
+    append a UTC timestamp and `git rev-parse HEAD` to the monotonic append-only record
+    `.ai/tmp/386/phase-a-b-tree-checks.log`; a later re-checkpoint is appended, never
+    overwritten, and the delivery check reads the **last entry before Phase C** as its
+    baseline. This is a recorded checkpoint, not a delivery-time `tests_to_run` clean-tree
+    assertion. `.\Makefile.ps1 test-select
     tests/dashboard_packages/test_batch_publication.py` is green on that unmodified tree.
     The audit records the eleven-archive corpus import as the **manual measurement
     protocol**, with its corpus checksum, policy and cgroup readings as the reproducibility
@@ -527,15 +533,29 @@ acceptance_criteria:
     including the out-of-band build on a populated table, and
     `tests/test_migration_index_policy.py` is green.
   - >-
-    Phase D criterion D7: at delivery, the gate files and policy page are byte-identical to
-    the first Phase A revision in `.ai/tmp/386/phase-a-b-tree-checks.log`:
-    `git diff --stat <first-phase-a-revision> -- tests/test_aggregate_row_caps.py
-    tests/test_migration_index_policy.py docs/09-database/migration-index-policy.md` is
-    empty. A changed gate file fails this task regardless of whether the suite is green.
-    The reviewer also reads `git log --oneline <last-phase-a-b-baseline>..HEAD`, using the
-    **second** (end-of-Phase-B) log entry as the pre-Phase-C baseline so Phase B research
-    commits are inside it: every commit after that baseline is either the standalone Phase C
-    decision-register commit or a Phase D code commit; any other commit fails.
+    Phase D criterion D7: at delivery, the four gate artefacts -
+    `tests/test_aggregate_row_caps.py`, `tests/test_migration_index_policy.py`,
+    `tests/dashboard_packages/test_dashboard_query_coverage.py` and
+    `docs/09-database/migration-index-policy.md` - are byte-identical to commit
+    `df0d98c9`, the accepted `PERF-01` verdict at which the read-path gates were accepted;
+    no commit since has touched those paths. The proof is `git diff --quiet df0d98c9 --
+    <the four paths>` exiting 0, with an explicit non-zero check. The delivery tree is
+    clean over `src tests alembic`: `git diff --quiet -- src tests alembic` exits 0 and
+    `git status --porcelain -- src tests alembic` is empty. Outside those paths,
+    `git status --porcelain` may show only the task's own artefacts, listed as exempt:
+    `.ai/research/386-publication-architecture.md`,
+    `.ai/research/386-publication-research/`,
+    `.ai/research/386-publication-validation.md`,
+    `.ai/research/386-publication-optimisation.md`, `.ai/tmp/386/` and
+    `.ai/tasks/todo/386-re-derive-publication-dominant-term.yaml`; any other path fails.
+    Every `git diff`/`git status`/`git log` check in this task asserts - an explicit
+    `$LASTEXITCODE` check after `git diff --quiet`, an empty status, or a validated log; no
+    `if ($diff)` that ignores the exit code. The reviewer validates `git log --format=%s
+    <last-entry-before-Phase-C>..HEAD`: the first commit is the standalone Phase C register
+    commit `decision(PERF-02):` whose `git show --name-only --format=` is exactly
+    `docs/00-overview/decision-register.md`; every later commit is a Phase C artefacts
+    commit `research(PERF-02):` or a Phase D code commit `perf(PERF-02):`; any other commit
+    fails.
   - >-
     Completion criterion G1: the task is complete only when Phase D lands or Phase C
     records the `no-go` - not before. A `no-go` without Phase A's reproducible split is a
@@ -562,7 +582,7 @@ acceptance_evidence:
   - "Phase D criterion D4: the diff review showing no cap/timeout/budget/deadline change, no validation removal, and the rejected-candidate list with rejecting measurements."
   - "Phase D criterion D5: the docs diff (only where behaviour moved), the research record, and proof `.ai/roadmap.yaml` is untouched."
   - "Phase D criterion D6 (if an index change is licensed): the named coverage/refusal cases in `tests/dashboard_packages/test_dashboard_query_coverage.py` and `tests/test_aggregate_row_caps.py::TestAggregateRowCaps` green with no regression, the reconstructed T2 protocol's `duration_ms` and payload bytes against the `df0d98c9` baseline, plus `test_migration_index_policy.py` green and the policy-following revision/out-of-band build evidence."
-  - "Phase D criterion D7: the empty `git diff --stat <first-phase-a-revision> -- tests/test_aggregate_row_caps.py tests/test_migration_index_policy.py docs/09-database/migration-index-policy.md`, and the `git log --oneline <last-phase-a-b-baseline>..HEAD` listing only the standalone Phase C register commit and Phase D code commits."
+  - "Phase D criterion D7: the empty `git diff --quiet df0d98c9 -- tests/test_aggregate_row_caps.py tests/test_migration_index_policy.py tests/dashboard_packages/test_dashboard_query_coverage.py docs/09-database/migration-index-policy.md` (explicit non-zero check), the clean `src tests alembic` delivery check with only the listed task artefacts exempt, and the validated `git log --format=%s <last-entry-before-Phase-C>..HEAD` showing the standalone `decision(PERF-02):` register commit first, then only `research(PERF-02):` or `perf(PERF-02):` commits."
   - "Completion criterion G1: the delivery record showing Phase D landed or the `no-go` was recorded at Phase C."
 
 # Phases A and B are measurement phases: their proof is the harness and captures under
@@ -574,7 +594,8 @@ acceptance_evidence:
 # the reviewer; the remaining commands are the Phase D code gate, all documented in
 # `.ai/context/commands.md`.
 tests_to_run:
-  - '$log = Get-Content .ai/tmp/386/phase-a-b-tree-checks.log; $phaseA = ($log | Select-Object -First 1).Split()[0]; $phaseB = ($log | Select-Object -Last 1).Split()[0]; $diff = git diff --stat $phaseA -- tests/test_aggregate_row_caps.py tests/test_migration_index_policy.py docs/09-database/migration-index-policy.md; if ($diff) { throw "gate files changed since Phase A: $diff" }; git log --oneline "$phaseB..HEAD"'
+  - 'git diff --quiet df0d98c9 -- tests/test_aggregate_row_caps.py tests/test_migration_index_policy.py tests/dashboard_packages/test_dashboard_query_coverage.py docs/09-database/migration-index-policy.md; if ($LASTEXITCODE -ne 0) { throw "gate artefacts changed since df0d98c9" }; git diff --quiet -- src tests alembic; if ($LASTEXITCODE -ne 0) { throw "src/tests/alembic tree is dirty at delivery" }; $status = git status --porcelain -- src tests alembic; if ($status) { throw "uncommitted src/tests/alembic paths: $status" }; $all = git status --porcelain; $exempt = "^(.. )?(\.ai/research/386-publication-(architecture|validation|optimisation)\.md|\.ai/research/386-publication-research/|\.ai/tmp/386/|\.ai/tasks/todo/386-re-derive-publication-dominant-term\.yaml)"; $outside = $all | Where-Object { $_ -notmatch $exempt }; if ($outside) { throw "tree dirty outside the listed task artefacts: $outside" }'
+  - '$baseline = (Get-Content .ai/tmp/386/phase-a-b-tree-checks.log | Select-Object -Last 1).Split()[0]; $commits = git log --format=%s "$baseline..HEAD"; if ($LASTEXITCODE -ne 0) { throw "git log failed" }; if (-not $commits) { throw "no Phase C/D commits" }; $first = $commits | Select-Object -First 1; if ($first -notmatch "^decision\(PERF-02\):") { throw "first commit after the baseline is not the Phase C register commit" }; $sha = (git rev-list --reverse "$baseline..HEAD" | Select-Object -First 1); $files = git show --name-only --format= $sha; if ($files -ne "docs/00-overview/decision-register.md") { throw "the Phase C register commit is not alone: $files" }; $later = $commits | Select-Object -Skip 1; $bad = $later | Where-Object { $_ -notmatch "^(research|perf)\(PERF-02\):" }; if ($bad) { throw "commit outside the allowed Phase C/D classes: $bad" }'
   - '.\Makefile.ps1 test-select tests/dashboard_packages/test_batch_publication.py tests/dashboard_packages/test_batch_stage_timing.py tests/dashboard_packages/test_batch_preparation.py tests/dashboard_packages/test_batch_null_aggregates.py'
   - '.\Makefile.ps1 test-select tests/dashboard_packages'
   - '.\Makefile.ps1 test-select tests/dashboard_packages/test_dashboard_query_coverage.py tests/test_aggregate_row_caps.py tests/test_migration_index_policy.py'
@@ -606,3 +627,8 @@ out_of_scope:
   - >-
     Applying any index, migration, schema, constant or setting change that Phase C did not
     license, and the preparation phase's remaining cost.
+  - >-
+    Amending `docs/09-database/migration-index-policy.md`. The page is frozen and
+    byte-identical to `df0d98c9`; if a licensed index candidate requires the out-of-band
+    operator section the policy mandates, the planner authors a separate task after the
+    Phase C decision.
