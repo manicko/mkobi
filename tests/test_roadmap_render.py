@@ -665,7 +665,6 @@ def test_validator_accepts_the_emitted_subset(
     [
         ('flowchart TD\n    A["x"', "unbalanced"),
         ('flowchart TD\n    A["x]', "unbalanced"),
-        ("flowchart TD\n    A ==> B", "unknown arrow"),
         ('flowchart TD\n    A["x"]\n    A["y"]', "duplicate node id"),
         (
             'flowchart TD\n    A["x"]\n    classDef a fill:#fff\n    class A b',
@@ -674,6 +673,11 @@ def test_validator_accepts_the_emitted_subset(
         ('flowchart TD\n    A["one\n    two"]', "unbalanced"),
         ("flowchart TD\n    subgraph one\n    end", "subgraphs"),
         ('flowchart TD\n    A["<b>html</b>"]', "HTML"),
+        ("flowchart TD\n    A --- B", "unknown arrow"),
+        (
+            'flowchart TD\n    A["x"]\n    B["y"]\n    A ==>|carries| B',
+            "outside [A-Za-z0-9_]",
+        ),
     ],
 )
 def test_validator_rejects_each_injected_defect(
@@ -877,3 +881,412 @@ def test_live_check_reports_no_tree_failure(
         for finding in findings
         if finding.check in {"roadmap-tree", planning_render.CHECK_MERMAID}
     ] == []
+
+
+# ---------------------------------------------------------------------------
+# Execution-batch hierarchy, internal graph and next actions (task 410)
+# ---------------------------------------------------------------------------
+
+#: SHA-256 of the live ``roadmap-tree`` region, captured at the pinned baseline.
+#: Zero batches are live, so the batch level is dormant and the region must not
+#: move by a single byte; this constant is that promise, byte for byte.
+LIVE_REGION_SHA256 = (
+    "ef4762097507f3cefe5a08d7d38dadc520fdb94deb8544922473b943f979b79c"
+)
+
+
+def _batch_parent(**overrides: Any) -> dict[str, Any]:
+    """Return one batch parent in the shape the schema asks an author for."""
+    record = _task(
+        "010",
+        title="Batch ten",
+        type="batch",
+        status="in-progress",
+        roadmap_milestone="M1",
+        objective=["OBJ-001", "OBJ-002"],
+        executor="tech-lead",
+        acceptance_criteria=["The integrated outcome is accepted once."],
+        batch_context={"constraints": ["One implementor at a time."]},
+    )
+    record.update(overrides)
+    return record
+
+
+def _member(identifier: str, **overrides: Any) -> dict[str, Any]:
+    """Return one batch member naming its parent."""
+    record = _task(
+        identifier,
+        title=f"Member {identifier}",
+        roadmap_milestone="M1",
+        objective="OBJ-001",
+        batch_parent="010",
+    )
+    record.update(overrides)
+    return record
+
+
+def _batch_repository(
+    tmp_path: Path,
+    *,
+    members_done: bool = False,
+    independents: bool = True,
+) -> Path:
+    """Return a milestone with one two-objective batch and two independent tasks.
+
+    The batch has four members: a three-task chain (``011 -> 012 -> 013``) and
+    an independent member ``014`` whose only prerequisite is the external
+    ``Maintainer input``. The two independent tasks are ``020`` (objective
+    ``OBJ-002``) and ``021`` (no objective, so it attaches to the milestone).
+    """
+    member_status = "done" if members_done else "pending"
+    tasks: list[tuple[str, dict[str, Any]]] = [
+        ("todo", _batch_parent()),
+        (
+            "todo",
+            _member("011", status=member_status, objective="OBJ-001"),
+        ),
+        (
+            "todo",
+            _member(
+                "012",
+                status=member_status,
+                objective="OBJ-001",
+                depends_on=["011"],
+            ),
+        ),
+        (
+            "todo",
+            _member(
+                "013",
+                status=member_status,
+                objective="OBJ-002",
+                depends_on=["012"],
+            ),
+        ),
+        (
+            "todo",
+            _member(
+                "014",
+                status=member_status,
+                objective="OBJ-002",
+                blocked_by=["Maintainer input"],
+            ),
+        ),
+    ]
+    if independents:
+        tasks.extend([
+            (
+                "todo",
+                _task("020", title="Independent two", objective="OBJ-002"),
+            ),
+            (
+                "todo",
+                _task("021", title="Independent leftover"),
+            ),
+        ])
+    return _repository(
+        tmp_path,
+        objectives=[
+            _objective(id="OBJ-001", milestone="M1"),
+            _objective(id="OBJ-002", milestone="M1"),
+        ],
+        tasks=tasks,
+    )
+
+
+def _milestone_diagrams(
+    planning_state: types.ModuleType,
+    planning_graph: types.ModuleType,
+    planning_render: types.ModuleType,
+    root: Path,
+) -> list[Any]:
+    """Return the views of one milestone's hierarchy and internal graphs."""
+    graph = _graph(planning_state, planning_graph, root)
+    lines = planning_render.render_milestone_hierarchy(
+        graph, graph.milestones["M1"]
+    )
+    return [
+        planning_render.diagram_view(diagram)
+        for diagram in planning_render.mermaid_diagrams(lines)
+    ]
+
+
+def test_batch_hierarchy_draws_parent_members_and_membership_edges(
+    planning_state: types.ModuleType,
+    planning_graph: types.ModuleType,
+    planning_render: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """The hierarchy is ``M1 -> objectives -> batch parent =>> members``."""
+    root = _batch_repository(tmp_path)
+    views = _milestone_diagrams(
+        planning_state, planning_graph, planning_render, root
+    )
+    hierarchy = views[0]
+    expected_nodes = {
+        "m_M1",
+        "o_OBJ_001",
+        "o_OBJ_002",
+        "b_010",
+        "t_011",
+        "t_012",
+        "t_013",
+        "t_014",
+        "t_020",
+        "t_021",
+        "g_external_014_0",
+    }
+    expected_edges = {
+        # Membership: a milestone or objective holds what belongs to it.
+        ("m_M1", "-->", "o_OBJ_001"),
+        ("m_M1", "-->", "o_OBJ_002"),
+        ("o_OBJ_001", "-->", "b_010"),
+        ("o_OBJ_002", "-->", "t_020"),
+        ("m_M1", "-->", "t_021"),
+        # Orchestration: the parent is the dispatch entry for each member.
+        ("b_010", "==>", "t_011"),
+        ("b_010", "==>", "t_012"),
+        ("b_010", "==>", "t_013"),
+        ("b_010", "==>", "t_014"),
+        # External gate: a member's non-task prerequisite.
+        ("g_external_014_0", "-.->", "t_014"),
+    }
+    assert set(hierarchy.nodes) == expected_nodes
+    assert len(hierarchy.nodes) == len(set(hierarchy.nodes)), (
+        "a node is defined twice"
+    )
+    assert set(hierarchy.edges) == expected_edges
+    # A member is rendered exactly once, under its parent, never at the
+    # objective level.
+    assert hierarchy.nodes.count("t_014") == 1
+    assert hierarchy.nodes.count("b_010") == 1
+    assert not any(
+        edge[2] == "t_014" and edge[1] == "-->" for edge in hierarchy.edges
+    )
+
+
+def test_the_three_edge_forms_appear_exactly_where_specified(
+    planning_state: types.ModuleType,
+    planning_graph: types.ModuleType,
+    planning_render: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """Membership, orchestration and scheduling are each in their own diagram."""
+    root = _batch_repository(tmp_path)
+    views = _milestone_diagrams(
+        planning_state, planning_graph, planning_render, root
+    )
+    hierarchy, internal = views[0], views[1]
+    # Orchestration is only a thick edge from a parent to its own members.
+    orchestration = {
+        (source, target)
+        for source, arrow, target in hierarchy.edges
+        if arrow == "==>"
+    }
+    assert orchestration == {
+        ("b_010", "t_011"),
+        ("b_010", "t_012"),
+        ("b_010", "t_013"),
+        ("b_010", "t_014"),
+    }
+    assert not any(
+        arrow == "==>" and source != "b_010"
+        for source, arrow, target in hierarchy.edges
+    ), "orchestration never leaves a member or runs between siblings"
+
+    # Membership is only a solid edge; no member is placed at the objective level.
+    membership = {
+        (source, target)
+        for source, arrow, target in hierarchy.edges
+        if arrow == "-->"
+    }
+    assert ("o_OBJ_001", "b_010") in membership
+    assert ("m_M1", "o_OBJ_001") in membership
+
+    # The independent-member external gate is drawn in the internal graph.
+    assert ("g_external_014_0", "-.->", "t_014") in internal.edges
+    assert {"t_011", "t_012", "t_013", "t_014"} <= set(internal.nodes)
+    assert ("t_011", "-->", "t_012") in internal.edges
+    assert ("t_012", "-->", "t_013") in internal.edges
+    assert not any(
+        node.startswith(("b_", "m_", "o_")) for node in internal.nodes
+    ), "the internal graph uses the dependency convention, not the hierarchy one"
+    assert not any(
+        arrow == "==>" for _source, arrow, _target in internal.edges
+    )
+
+
+def test_dependency_graph_draws_scheduling_only_and_not_member_gates(
+    planning_state: types.ModuleType,
+    planning_graph: types.ModuleType,
+    planning_render: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """Scheduling edges only; a member's external gate is not a dependency."""
+    root = _batch_repository(tmp_path)
+    corpus = _corpus(planning_state, root)
+    graph = planning_graph.build_graph(corpus)
+    lines = planning_render.render_dependency_graphs(corpus, graph)
+    view = planning_render.diagram_view(
+        planning_render.mermaid_diagrams(lines)[0]
+    )
+    assert ("t_011", "-->", "t_012") in view.edges
+    assert ("t_012", "-->", "t_013") in view.edges
+    assert not any(
+        node.startswith(("b_", "m_", "o_")) for node in view.nodes
+    ), "no membership or orchestration node enters the dependency graph"
+    assert not any(
+        arrow == "==>" for _source, arrow, _target in view.edges
+    )
+    assert "g_external_014_0" not in view.nodes
+    assert ("g_external_014_0", "-.->", "t_014") not in view.edges
+
+
+def test_a_ready_member_is_the_next_action(
+    planning_state: types.ModuleType,
+    planning_graph: types.ModuleType,
+    planning_render: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """An executing batch's next action names its first ready member."""
+    root = _batch_repository(tmp_path, independents=False)
+    graph = _graph(planning_state, planning_graph, root)
+    continuation = planning_graph.milestone_continuation(graph, "M1")
+    assert continuation.kind == "task"
+    assert "010" in continuation.text
+    assert "011" in continuation.text
+    rendered = planning_render.render_next_actions(
+        graph, [graph.milestones["M1"]]
+    )
+    assert rendered == [continuation.text]
+
+
+def test_all_members_terminal_render_the_acceptance_gate(
+    planning_state: types.ModuleType,
+    planning_graph: types.ModuleType,
+    planning_render: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """When every member is delivered, the batch waits on integrated acceptance."""
+    root = _batch_repository(tmp_path, members_done=True, independents=False)
+    graph = _graph(planning_state, planning_graph, root)
+    continuation = planning_graph.milestone_continuation(graph, "M1")
+    assert continuation.kind == "acceptance_gate"
+    assert "010" in continuation.text
+    assert "acceptance" in continuation.text.lower()
+    rendered = planning_render.render_next_actions(
+        graph, [graph.milestones["M1"]]
+    )
+    assert rendered == [continuation.text]
+
+
+def test_batch_legend_states_the_three_edge_classes(
+    planning_state: types.ModuleType,
+    planning_graph: types.ModuleType,
+    planning_render: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """The legend names membership, orchestration, scheduling and the batch."""
+    root = _batch_repository(tmp_path)
+    corpus = _corpus(planning_state, root)
+    graph = planning_graph.build_graph(corpus)
+    text = "\n".join(planning_render.render_legend(graph))
+    for fragment in (
+        "Membership (`-->`)",
+        "Orchestration (`==>`)",
+        "Scheduling (`-->`)",
+        "External gate (`-.->`)",
+        "`batch`",
+        "colour is an entity cue",
+    ):
+        assert fragment.lower() in text.lower(), fragment
+
+
+def test_batch_render_is_byte_identical_on_a_second_pass(
+    planning_state: types.ModuleType,
+    planning_graph: types.ModuleType,
+    planning_render: types.ModuleType,
+    roadmap: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """Two renders of the batch fixture are byte-identical and structurally valid."""
+    root = _batch_repository(tmp_path)
+    corpus = _corpus(planning_state, root)
+    graph = planning_graph.build_graph(corpus)
+    first = planning_render.render_regions(corpus, graph)
+    second = planning_render.render_regions(corpus, graph)
+    assert first == second
+    # Every emitted diagram (including each internal batch graph) passes.
+    assert planning_render.validate_region(first) == ()
+    assert _render(roadmap, root) == 0
+    digest = _digest(root / ROADMAP_DOC)
+    assert _render(roadmap, root) == 0
+    assert _digest(root / ROADMAP_DOC) == digest
+
+
+def test_large_batch_splits_without_dropping_a_member(
+    planning_state: types.ModuleType,
+    planning_graph: types.ModuleType,
+    planning_render: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """A 62-task batch crosses the panel threshold and loses no member."""
+    members = [
+        ("todo", _member(f"{index:03d}", objective="OBJ-001"))
+        for index in range(100, 161)
+    ]
+    root = _repository(
+        tmp_path,
+        objectives=[_objective(id="OBJ-001", milestone="M1")],
+        tasks=[("todo", _batch_parent(objective="OBJ-001")), *members],
+    )
+    graph = _graph(planning_state, planning_graph, root)
+    lines = planning_render.render_milestone_hierarchy(
+        graph, graph.milestones["M1"]
+    )
+    raw = planning_render.mermaid_diagrams(lines)
+    hierarchy_diagrams = [
+        planning_render.diagram_view(diagram)
+        for diagram in raw
+        if diagram.lstrip().startswith("flowchart TD")
+    ]
+    member_nodes = {f"t_{index:03d}" for index in range(100, 161)}
+    seen: list[str] = []
+    for view in hierarchy_diagrams:
+        seen.extend(node for node in view.nodes if node.startswith("t_"))
+    assert set(seen) == member_nodes
+    assert len(seen) == len(set(seen)), "a member appears in more than one panel"
+    assert sum(view.nodes.count("b_010") for view in hierarchy_diagrams) == 1
+
+
+def test_live_region_bytes_are_pinned_to_the_baseline(
+    roadmap: types.ModuleType,
+    planning_render: types.ModuleType,
+) -> None:
+    """Zero live batches, so the whole ``roadmap-tree`` region is unchanged.
+
+    A snapshot of the exact region bytes is the regression control: any drift in
+    the batch-free hierarchy, dependency graph or legend fails here, not only in
+    a "render succeeds" smoke test.
+    """
+    lines, _newline, _trailing = roadmap.read_document(_REPO_ROOT / ROADMAP_DOC)
+    region = roadmap.region_between(
+        lines, planning_render.BEGIN_MARKER, planning_render.END_MARKER
+    )
+    assert region is not None, "the live document must carry the generated region"
+    body = "\n".join(lines[region.start : region.stop])
+    assert hashlib.sha256(body.encode("utf-8")).hexdigest() == LIVE_REGION_SHA256
+
+
+def test_validator_accepts_the_orchestration_arrow(
+    planning_render: types.ModuleType,
+) -> None:
+    """A well-formed ``==>`` edge is inside the emitted subset."""
+    diagram = (
+        'flowchart TD\n'
+        '    b_010["010 batch"]\n'
+        '    t_011["011"]\n'
+        "    b_010 ==> t_011\n"
+    )
+    assert planning_render.validate_mermaid_structure(diagram) == ()
+

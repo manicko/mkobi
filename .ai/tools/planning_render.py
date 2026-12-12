@@ -19,25 +19,31 @@ Determinism
 Milestones keep registry order, objectives sort by ``OBJ-NNN``, tasks sort by
 numeric id then path, and every edge set sorts by ``(source, target)``. Node ids
 are derived from the entity id through :func:`node_id`: only ``[A-Za-z0-9_]``
-survives, a kind prefix (``m_``, ``o_``, ``t_``, ``d_``, ``g_``) prevents a
+survives, a kind prefix (``m_``, ``o_``, ``t_``, ``d_``, ``g_``, ``b_``) prevents a
 cross-kind collision, and a deterministic numeric suffix resolves two entities
 that sanitise to the same id. The display label goes in ``["..."]`` with ``"``
 escaped, so a quote, a Unicode character, an emoji or a duplicate title can
 never produce an invalid or colliding node. A second render is byte-identical.
 
-Membership versus scheduling
-----------------------------
-Hierarchy edges are membership edges (milestone -> objective -> task, or
-milestone -> unassigned task). The dependency graph contains scheduling edges
-only: a solid ``-->`` for a live task prerequisite, and a dashed ``-.->`` for a
-non-task gate (an external ``blocked_by``, a milestone blocker, an unresolved
-reference, or a retired prerequisite that an archive receipt satisfies).
+Membership, orchestration and scheduling
+----------------------------------------
+The hierarchy draws membership and orchestration. A membership edge is a solid
+``-->`` from a milestone or an objective to the entity it holds. An
+orchestration edge is a thick ``==>`` from a batch parent to each of its members,
+because the parent is the dispatch entry for the member; it is never drawn from
+a member to its parent or between siblings. The dependency graph and each
+per-batch internal graph draw scheduling only: a solid ``-->`` for a live task
+prerequisite, and a dashed ``-.->`` for a non-task gate (an external
+``blocked_by``, a milestone blocker, an unresolved reference, or a retired
+prerequisite that an archive receipt satisfies). Membership and scheduling are
+both solid because they live in different diagrams; orchestration is thick so a
+reader never has to infer it.
 
 Mermaid structure
 -----------------
 :func:`validate_mermaid_structure` checks exactly the subset this module emits:
 a ``flowchart TD|LR`` header, ids from the allowed charset, ``["label"]``
-labels, ``-->`` and ``-.->`` arrows, and ``classDef``/``class`` lines. It rejects
+labels, ``-->``, ``==>`` and ``-.->`` arrows, and ``classDef``/``class`` lines. It rejects
 an unbalanced bracket or quote, an unknown arrow, a duplicate node id, a
 ``class`` that names an undefined ``classDef`` and a label containing a
 newline. Its verdict is "structurally valid, render unverified": a structural
@@ -97,6 +103,11 @@ PALETTE = {
         "stroke": "#2f6f9f",
         "color": "#000000",
     },
+    "batch": {
+        "fill": "#cffafe",
+        "stroke": "#0891b2",
+        "color": "#000000",
+    },
     "decision": {
         "fill": "#dcfce7",
         "stroke": "#16a34a",
@@ -129,6 +140,7 @@ CLASS_MEANING = {
     "milestone": "purple: a current milestone",
     "objective": "amber: a durable objective",
     "task": "light blue: open task work",
+    "batch": "teal: a batch parent that dispatches its members",
     "decision": "green: a decision that gates a continuation",
     "blocker": "red: an owned blocker or an unresolved reference",
     "gate": "dashed white: an external gate, receipt or planned stage",
@@ -155,7 +167,7 @@ MERMAID_RESERVED_IDS = frozenset({
 })
 
 #: The only arrows this renderer is allowed to emit.
-ALLOWED_EDGE_FORMS = ("-->", "-.->")
+ALLOWED_EDGE_FORMS = ("-->", "==>", "-.->")
 
 CHECK_MERMAID = "mermaid-structure"
 STRUCTURAL_VERDICT = "structurally valid, render unverified"
@@ -173,10 +185,11 @@ KIND_PREFIX = {
     "task": "t",
     "decision": "d",
     "gate": "g",
+    "batch": "b",
 }
 
 _ID_ILLEGAL = re.compile(r"[^A-Za-z0-9_]")
-_ARROW = re.compile(r"-\.->|-->|->|=>|==>|<--|--x|--o|---")
+_ARROW = re.compile(r"-\.->|==>|-->|->|=>|<--|--x|--o|---")
 _HTML_TAG = re.compile(r"<[A-Za-z/][^>]*>")
 _NODE_DEFINITION = re.compile(r'^(?P<id>[A-Za-z0-9_]+)\["(?P<label>[^"]*)"\]$')
 _PLAIN_ID = re.compile(r"^[A-Za-z0-9_]+$")
@@ -368,6 +381,18 @@ def _task_label(graph: planning_graph.TaskGraph, record: TaskRecord) -> str:
     state = task_state(graph, record)
     kind = record.type or "unknown"
     return f"{record.id} \u00b7 {state} \u00b7 {kind}"
+
+
+def _batch_label(graph: planning_graph.TaskGraph, record: TaskRecord) -> str:
+    """Return ``id . batch . state . executor`` for one batch parent node.
+
+    The literal ``batch`` names the node kind so a parent is never mistaken for
+    an ordinary task, and the executor names the lane that dispatches its
+    members. Colour is only an entity cue; the label carries the facts.
+    """
+    state = task_state(graph, record)
+    executor = " ".join((record.executor or "").split()) or "unassigned"
+    return f"{record.id} \u00b7 batch \u00b7 {state} \u00b7 {executor}"
 
 
 def _objective_label(record: ObjectiveRecord) -> str:
@@ -672,13 +697,89 @@ def _task_blocker_node(
     diagram.edge(node, "-.->", task_node)
 
 
+def _is_batch_parent(graph: planning_graph.TaskGraph, record: TaskRecord) -> bool:
+    """Return whether ``record`` dispatches at least one member."""
+    return bool(graph.batch_children.get(record.id))
+
+
+def _batch_owner_objective(
+    graph: planning_graph.TaskGraph,
+    tasks: Sequence[TaskRecord],
+    objectives: Sequence[ObjectiveRecord],
+) -> dict[str, str | None]:
+    """Return each batch parent in ``tasks`` mapped to its one panel objective.
+
+    A parent declares the objectives its members serve. It is placed under the
+    first declared objective present in this diagram (sorted by id), so a parent
+    and all its members stay one panel group and no member is duplicated across
+    objective panels. ``None`` means no declared objective is present here, so
+    the batch attaches to the milestone itself.
+    """
+    present = {objective.id for objective in objectives}
+    owners: dict[str, str | None] = {}
+    for record in tasks:
+        if not _is_batch_parent(graph, record):
+            continue
+        declared = sorted(name for name in record.objective if name in present)
+        owners[record.id] = declared[0] if declared else None
+    return owners
+
+
+def _members_in_selection(
+    graph: planning_graph.TaskGraph,
+    parent_id: str,
+    selection: dict[str, TaskRecord],
+) -> list[TaskRecord]:
+    """Return one parent's members that are in this diagram's task selection."""
+    return [
+        record
+        for record in graph.children_of(parent_id)
+        if record.id in selection
+    ]
+
+
+def _panel_tasks(
+    graph: planning_graph.TaskGraph,
+    tasks: Sequence[TaskRecord],
+    objective: ObjectiveRecord,
+    owners: dict[str, str | None],
+) -> list[TaskRecord]:
+    """Return the records one objective panel owns, batches kept as one group.
+
+    A member is selected only in its parent's panel and a batch parent only in
+    its own; an ordinary task follows its objective as before. This is what
+    keeps a batch on one panel when a large milestone splits.
+    """
+    selected: list[TaskRecord] = []
+    for record in tasks:
+        if record.batch_parent is not None:
+            if owners.get(record.batch_parent) == objective.id:
+                selected.append(record)
+            continue
+        if _is_batch_parent(graph, record):
+            if owners.get(record.id) == objective.id:
+                selected.append(record)
+            continue
+        if objective.id in record.objective:
+            selected.append(record)
+    return selected
+
+
 def _hierarchy_diagram(
     graph: planning_graph.TaskGraph,
     milestone: MilestoneRecord,
     objectives: Sequence[ObjectiveRecord],
     tasks: Sequence[TaskRecord],
 ) -> _Diagram:
-    """Return one hierarchy diagram for one milestone and one task selection."""
+    """Return one hierarchy diagram for one milestone and one task selection.
+
+    The hierarchy is ``Milestone -> Objective -> [batch parent =>> members |
+    independent tasks]``. Membership is the solid ``-->`` from a milestone or an
+    objective to what it holds; orchestration is the thick ``==>`` from a batch
+    parent to its own members, never from a member to its parent and never
+    between siblings. A batch parent is placed under one objective and every
+    member is drawn once, under that parent, never again at the objective level.
+    """
     diagram = _Diagram("TD")
     milestone_node = diagram.node(
         "milestone",
@@ -695,7 +796,32 @@ def _hierarchy_diagram(
         )
         diagram.edge(blocker, "-.->", milestone_node)
 
+    selection = {record.id: record for record in tasks}
+    owners = _batch_owner_objective(graph, tasks, objectives)
     assigned: set[str] = set()
+
+    def _place_parent(parent: TaskRecord, source: str) -> None:
+        """Place one batch parent under ``source`` and its members beneath it."""
+        if parent.id in assigned:
+            return
+        parent_node = diagram.node(
+            "batch",
+            parent.id,
+            _batch_label(graph, parent),
+            "batch",
+        )
+        diagram.edge(source, "-->", parent_node)
+        assigned.add(parent.id)
+        for member in _members_in_selection(graph, parent.id, selection):
+            member_node = diagram.node(
+                "task",
+                member.id,
+                _task_label(graph, member),
+                _task_class(task_state(graph, member)),
+            )
+            diagram.edge(parent_node, "==>", member_node)
+            assigned.add(member.id)
+
     for objective in objectives:
         objective_node = diagram.node(
             "objective",
@@ -705,6 +831,16 @@ def _hierarchy_diagram(
         )
         diagram.edge(milestone_node, "-->", objective_node)
         for record in tasks:
+            if not _is_batch_parent(graph, record):
+                continue
+            if owners.get(record.id) != objective.id:
+                continue
+            _place_parent(record, objective_node)
+        for record in tasks:
+            if record.batch_parent is not None:
+                continue
+            if _is_batch_parent(graph, record):
+                continue
             if objective.id not in record.objective:
                 continue
             assigned.add(record.id)
@@ -720,6 +856,22 @@ def _hierarchy_diagram(
     for record in tasks:
         if record.id in assigned:
             continue
+        if record.batch_parent is not None:
+            # The parent is outside this selection; render the member on its own
+            # so it is never dropped. A missing parent is a schema FAIL, not a
+            # rendering error, so the renderer degrades rather than guesses.
+            node = diagram.node(
+                "task",
+                record.id,
+                _task_label(graph, record),
+                _task_class(task_state(graph, record)),
+            )
+            diagram.edge(milestone_node, "-->", node)
+            assigned.add(record.id)
+            continue
+        if _is_batch_parent(graph, record):
+            _place_parent(record, milestone_node)
+            continue
         node = diagram.node(
             "task",
             record.id,
@@ -727,16 +879,89 @@ def _hierarchy_diagram(
             _task_class(task_state(graph, record)),
         )
         diagram.edge(milestone_node, "-->", node)
+        assigned.add(record.id)
 
     for record in tasks:
-        task_node = diagram.node(
-            "task",
-            record.id,
-            _task_label(graph, record),
-            _task_class(task_state(graph, record)),
-        )
+        if _is_batch_parent(graph, record):
+            task_node = diagram.node(
+                "batch",
+                record.id,
+                _batch_label(graph, record),
+                "batch",
+            )
+        else:
+            task_node = diagram.node(
+                "task",
+                record.id,
+                _task_label(graph, record),
+                _task_class(task_state(graph, record)),
+            )
         _task_blocker_node(diagram, graph, milestone, record, task_node)
     return diagram
+
+
+def _render_internal_batch_graphs(
+    graph: planning_graph.TaskGraph,
+    records: Sequence[TaskRecord],
+) -> list[str]:
+    """Return one internal scheduling graph per batch parent in ``records``.
+
+    The graph uses the dependency convention, not the hierarchy one: a member's
+    sibling prerequisite is a solid ``-->`` (a cancelled one is dashed) and an
+    external ``blocked_by`` is a dashed ``-.->`` gate. Only the batch's own
+    members appear and no parent-to-member orchestration edge is drawn, so a
+    reader sees the order of the cycle without reading the hierarchy.
+    """
+    present = {record.id for record in records}
+    lines: list[str] = []
+    for parent in sorted(
+        (record for record in records if _is_batch_parent(graph, record)),
+        key=lambda record: (
+            record.number is None,
+            record.number or 0,
+            record.id,
+            record.source_path,
+        ),
+    ):
+        members = [
+            member
+            for member in graph.children_of(parent.id)
+            if member.id in present
+        ]
+        member_ids = {member.id for member in members}
+        diagram = _Diagram("LR")
+        for member in members:
+            member_node = _dependency_task_node(diagram, graph, member)
+            for resolution in graph.prerequisites.get(member.id, ()):
+                if (
+                    resolution.resolved
+                    and resolution.kind == "task"
+                    and resolution.receipt is None
+                    and resolution.target in member_ids
+                ):
+                    source = graph.tasks.get(resolution.target or "")
+                    if source is None:
+                        continue
+                    source_node = _dependency_task_node(diagram, graph, source)
+                    arrow = (
+                        "-.->"
+                        if source.status.strip().lower() in CANCELLED_STATES
+                        else "-->"
+                    )
+                    diagram.edge(source_node, arrow, member_node)
+            for index, text in enumerate(_external_blockers(member)):
+                gate = diagram.node(
+                    "gate",
+                    f"external_{member.id}_{index}",
+                    f"blocked_by \u00b7 {text}",
+                    "blocker",
+                )
+                diagram.edge(gate, "-.->", member_node)
+        lines.append(f"#### Batch {parent.id} internal order")
+        lines.append("")
+        lines.extend(_fence(diagram.lines()))
+        lines.append("")
+    return lines
 
 
 def _milestone_heading(milestone: MilestoneRecord) -> str:
@@ -752,9 +977,10 @@ def render_milestone_hierarchy(
 
     A milestone with more than :data:`MAX_PANEL_TASKS` task nodes renders one
     panel per objective that owns tasks plus a final "unassigned to an
-    objective" panel. Every task appears in at least one panel; a shared task
-    appears under each of its objectives but is defined once per diagram, so it
-    is never duplicated as an execution.
+    objective" panel. Every task appears in at least one panel; a batch parent
+    and its members stay one panel group, and a shared task is defined once per
+    diagram, so it is never duplicated as an execution. Each batch parent's
+    internal scheduling graph follows the panel that carries it.
     """
     objectives = _milestone_objectives(graph, milestone.id)
     tasks = _milestone_tasks(graph, milestone.id)
@@ -763,11 +989,13 @@ def render_milestone_hierarchy(
         diagram = _hierarchy_diagram(graph, milestone, objectives, tasks)
         lines.extend(_fence(diagram.lines()))
         lines.append("")
+        lines.extend(_render_internal_batch_graphs(graph, tasks))
         return lines
 
+    owners = _batch_owner_objective(graph, tasks, objectives)
     covered: set[str] = set()
     for objective in objectives:
-        owned = [record for record in tasks if objective.id in record.objective]
+        owned = _panel_tasks(graph, tasks, objective, owners)
         if not owned:
             continue
         covered.update(record.id for record in owned)
@@ -779,12 +1007,14 @@ def render_milestone_hierarchy(
         diagram = _hierarchy_diagram(graph, milestone, [objective], owned)
         lines.extend(_fence(diagram.lines()))
         lines.append("")
+        lines.extend(_render_internal_batch_graphs(graph, owned))
     leftover = [record for record in tasks if record.id not in covered]
     lines.append("#### Unassigned to an objective")
     lines.append("")
     diagram = _hierarchy_diagram(graph, milestone, [], leftover)
     lines.extend(_fence(diagram.lines()))
     lines.append("")
+    lines.extend(_render_internal_batch_graphs(graph, leftover))
     return lines
 
 
@@ -829,8 +1059,10 @@ def render_dependency_graphs(
     prerequisite is dashed and carries its terminal class, so it can never read
     as satisfied. A reference resolved by an archive receipt is a dashed receipt
     gate; a reference that resolves to nothing is a dashed unresolved blocker.
-    An external ``blocked_by`` and a milestone blocker are dashed gates. No
-    membership edge appears here.
+    An external ``blocked_by`` and a milestone blocker are dashed gates. A
+    member's external gate is drawn in the batch's internal graph instead, so
+    the dependency graph never attributes a batch's gate to one member. No
+    membership or orchestration edge appears here.
     """
     diagram = _Diagram("LR")
     for dependent in _sort_tasks(list(graph.tasks.values())):
@@ -877,6 +1109,10 @@ def render_dependency_graphs(
                 )
             diagram.edge(node, "-.->", dependent_node)
         for index, text in enumerate(_external_blockers(dependent)):
+            if dependent.batch_parent is not None:
+                # A member's external gate belongs to its batch's internal graph,
+                # never to the member as an independent dependency.
+                continue
             if dependent_node is None:
                 dependent_node = _dependency_task_node(diagram, graph, dependent)
             node = diagram.node(
@@ -913,8 +1149,22 @@ def render_dependency_graphs(
 # ---------------------------------------------------------------------------
 
 
-def render_legend() -> list[str]:
-    """Return the palette and state legend, one line each."""
+def _batch_present(graph: planning_graph.TaskGraph) -> bool:
+    """Return whether the graph holds any batch parent with members."""
+    return any(
+        graph.batch_children.get(record.id) for record in graph.tasks.values()
+    )
+
+
+def render_legend(graph: planning_graph.TaskGraph) -> list[str]:
+    """Return the palette and state legend, one line each.
+
+    The batch entity and the three distinct edge classes are stated only when a
+    batch exists. A batch-free corpus therefore renders byte-identically to the
+    pinned baseline: the extra lines describe a level the document does not
+    contain, so they would be noise rather than a legend.
+    """
+    batch_present = _batch_present(graph)
     lines = [
         "## Legend",
         "",
@@ -922,15 +1172,35 @@ def render_legend() -> list[str]:
         "",
     ]
     for klass, meaning in CLASS_MEANING.items():
+        if klass == "batch" and not batch_present:
+            continue
         lines.append(f"- `{klass}` \u2014 {meaning}.")
-    lines.extend((
+    lines.append(
         "- Task states: `pending`, `ready`, `blocked`, `in_progress`, "
         "`awaiting_acceptance`, `awaiting_decision`, `done`, `accepted`, "
-        "`cancelled`, `superseded`.",
-        "- Arrows: `-->` a live task prerequisite; `-.->` a non-task gate, an "
-        "external input, or an unresolved or retired prerequisite.",
-        "",
-    ))
+        "`cancelled`, `superseded`."
+    )
+    if batch_present:
+        lines.extend((
+            "- Membership (`-->`): a milestone or objective holds its children; "
+            "drawn only in the milestone hierarchy.",
+            "- Orchestration (`==>`): a batch parent is the dispatch entry for "
+            "each member; drawn only in the hierarchy, from the parent to its "
+            "members.",
+            "- Scheduling (`-->`): a task cannot start before another; drawn "
+            "only in the dependency graph and each batch's internal graph.",
+            "- External gate (`-.->`): a non-task prerequisite; drawn only in "
+            "the dependency graph and each batch's internal graph.",
+            "- Membership and scheduling both use a solid arrow because they "
+            "live in different diagrams; orchestration is thick so a reader "
+            "never has to infer it.",
+        ))
+    else:
+        lines.append(
+            "- Arrows: `-->` a live task prerequisite; `-.->` a non-task gate, "
+            "an external input, or an unresolved or retired prerequisite."
+        )
+    lines.append("")
     return lines
 
 
@@ -994,7 +1264,7 @@ def render_regions(
     lines.extend(render_global_map(corpus, graph))
     lines.extend(render_hierarchies(corpus, graph))
     lines.extend(render_dependency_graphs(corpus, graph))
-    lines.extend(render_legend())
+    lines.extend(render_legend(graph))
     lines.extend(render_integrity_findings(corpus, graph))
     lines.append(END_MARKER)
     problems = validate_region(lines)
@@ -1035,12 +1305,12 @@ def validate_mermaid_structure(text: str) -> tuple[Finding, ...]:
 
     This validates exactly the subset the renderer emits - a ``flowchart TD``
     or ``flowchart LR`` header, node ids from ``[A-Za-z0-9_]``, ``["label"]``
-    quoted labels, ``-->`` and ``-.->`` arrows, and ``classDef``/``class``
-    lines - and fails closed on anything else. It rejects an unbalanced bracket
-    or quote, an unknown arrow, a duplicate node id, a ``class`` naming an
-    undefined ``classDef`` and a label containing a newline. A pass is
-    "structurally valid, render unverified": structure is not a render, and no
-    render is claimed.
+    quoted labels, ``-->``, ``==>`` and ``-.->`` arrows, and
+    ``classDef``/``class`` lines - and fails closed on anything else. It rejects
+    an unbalanced bracket or quote, an unknown arrow, an edge label, a duplicate
+    node id, a ``class`` naming an undefined ``classDef`` and a label containing
+    a newline. A pass is "structurally valid, render unverified": structure is
+    not a render, and no render is claimed.
     """
     findings: list[Finding] = []
     lines = text.splitlines()
