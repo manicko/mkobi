@@ -308,6 +308,35 @@ CASES: list[tuple[str, dict[str, Any], tuple[Any, ...]]] = [
         ),
         MODEL,
     ),
+    (
+        "two arms: population overrun and a pair with sums but no joint count",
+        _metrics(
+            _coverage(
+                eligible_facts=1,
+                measures={
+                    "RtgPerSum": {"observed": 2},
+                    "StandRtgPerSum": {"observed": 1},
+                },
+                pairs={PAIR: {"raw_sum": 1.0}},
+            )
+        ),
+        BARE,
+    ),
+    (
+        "two arms: two pairs, one without a joint count and one missing a sum",
+        _metrics(
+            _coverage(
+                pairs={
+                    PAIR: {"raw_sum": 1.0},
+                    "SalesRtgPerSum__StandSalesRtgPerSum": {
+                        "joint_observed": 1,
+                        "raw_sum": 1.0,
+                    },
+                }
+            )
+        ),
+        BARE,
+    ),
 ]
 
 
@@ -433,3 +462,66 @@ def test_an_already_validated_coverage_takes_the_model_path() -> None:
     """A model instance in the document is accepted without re-validation."""
     coverage = AggregateCoverage.model_validate(_coverage())
     validate_additive_metrics(_metrics(coverage))
+
+
+def test_two_arms_at_once_name_the_same_arm_on_both_paths() -> None:
+    """A population overrun beside a sums-without-joint pair refuses on the pair arm.
+
+    The model builds nested pair models before the coverage validator runs, so the
+    pair arm pre-empts the population arm there too; the fast path makes the same
+    choice. The verdicts agree and both sentences name the pair rule -- the
+    population arm is named by neither, which is the model's own order, not a
+    difference the fast path introduced.
+    """
+    metrics = _metrics(
+        _coverage(
+            eligible_facts=1,
+            measures={
+                "RtgPerSum": {"observed": 2},
+                "StandRtgPerSum": {"observed": 1},
+            },
+            pairs={PAIR: {"raw_sum": 1.0}},
+        )
+    )
+    with pytest.raises(ValueError) as shipped:
+        validate_additive_metrics(metrics)
+    assert type(shipped.value) is ValueError
+    assert str(shipped.value) == "A pair without a joint observation has no pair sums"
+
+    with pytest.raises(ValidationError) as reference:
+        _reference_validate(metrics)
+    reference_text = str(reference.value)
+    assert "A pair without a joint observation has no pair sums" in reference_text
+    assert "Observed count exceeds eligible facts" not in reference_text
+
+
+def test_two_arm_case_verdict_matches_while_the_model_aggregates() -> None:
+    """Two bad pairs: the model lists both arms, the fast path names the first.
+
+    This is the one place the two paths' messages differ in *which* arms they
+    name, and it changes no verdict: both refuse. The fast path stops at the first
+    offending pair it meets, as it must without constructing a model; the model
+    collects one error per pair. Recorded here so the divergence cannot drift
+    silently.
+    """
+    metrics = _metrics(
+        _coverage(
+            pairs={
+                PAIR: {"raw_sum": 1.0},
+                "SalesRtgPerSum__StandSalesRtgPerSum": {
+                    "joint_observed": 1,
+                    "raw_sum": 1.0,
+                },
+            }
+        )
+    )
+    with pytest.raises(ValueError) as shipped:
+        validate_additive_metrics(metrics)
+    assert type(shipped.value) is ValueError
+    assert str(shipped.value) == "A pair without a joint observation has no pair sums"
+
+    with pytest.raises(ValidationError) as reference:
+        _reference_validate(metrics)
+    reference_text = str(reference.value)
+    assert "A pair without a joint observation has no pair sums" in reference_text
+    assert "A jointly observed pair states both of its sums" in reference_text
