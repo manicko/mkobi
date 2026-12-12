@@ -2514,9 +2514,10 @@ class DashboardQueryService:
                 page_request,
                 self._data_vocabulary_key(control, request),
             ))
-        # Controls whose own field is cleared share an identical row context; one
-        # statement serves each such context group, and a control whose context
-        # differs (because a different own dimension is dropped) gets its own.
+        # One statement serves every control whose rendered row predicate is
+        # equal: a control that clears its own predicate gets its own group, and
+        # a control whose slots are not predicates at all (the entity selection,
+        # the dimension mode) shares the group its predicate belongs to.
         group_contexts: dict[tuple[object, ...], tuple[RowScope, bool]] = {}
         grouped: dict[tuple[object, ...], list[int]] = {}
         for index, (control, _, dim_key) in enumerate(resolved):
@@ -2659,14 +2660,33 @@ class DashboardQueryService:
     def _option_context_key(
         context: RowScope, finite_date_bounds: bool
     ) -> tuple[object, ...]:
-        """The exact row-predicate identity of one option context.
+        """The identity of the row predicate ``row_conditions`` renders.
 
-        Two controls may share a statement only when every field
-        ``row_conditions`` reads is equal. ``finite_date_bounds`` is part of the
-        identity only when it changes the rendered statement: at an infinite
-        endpoint the year control binds a typed literal instead of relying on
-        the driver's infinity mapping, which still matches the same rows as the
-        other controls, so the caller normalizes the flag before keying.
+        Two controls share one statement exactly when the predicate rendered for
+        them is equal, so the key carries every slot that predicate reads:
+        audience, the legacy ``category`` and ``advertisers`` selections, the
+        ``entity_scope.category_ids`` selection, the date interval
+        (``date_start``/``date_end``) and ``profile_year``.
+
+        It deliberately leaves out ``entity_scope.entity_ids`` and
+        ``entity_scope.dimension_mode``: ``row_conditions`` never reads them —
+        they only shape a chart's grouping and the entity control's own value
+        expression — so a brand toggle cannot change any option vocabulary and
+        must not re-key a context. ``display_brands`` is omitted for the same
+        reason, and because ``_option_context`` clears it for every control
+        anyway. ``profile_year`` is likewise ``None`` for every option context,
+        but it stays in the key because the predicate does read it, so a context
+        that ever carried a year cannot silently merge with one that does not.
+
+        ``finite_date_bounds`` is part of the identity only when it changes the
+        rendered statement: at an infinite endpoint the year control binds a
+        typed literal instead of relying on the driver's infinity mapping, which
+        still matches the same rows as the other controls, so the caller
+        normalizes the flag before keying.
+
+        An absent ``entity_scope`` and a present one with no ``category_ids``
+        render the same predicate — no category condition — and so do share one
+        context.
         """
         entity_scope = context.entity_scope
         return (
@@ -2676,14 +2696,7 @@ class DashboardQueryService:
             context.date_start,
             context.date_end,
             context.profile_year,
-            tuple(context.display_brands),
-            None
-            if entity_scope is None
-            else (
-                entity_scope.dimension_mode.value,
-                tuple(entity_scope.category_ids),
-                tuple(entity_scope.entity_ids),
-            ),
+            () if entity_scope is None else tuple(entity_scope.category_ids),
             finite_date_bounds,
         )
 

@@ -10,16 +10,24 @@ true complete-relation total alongside a bounded sorted page.
 from __future__ import annotations
 
 from dataclasses import replace
+from datetime import date
+from uuid import UUID
 
 import pytest
 from sqlalchemy import delete
 
 from mkobi.db.models.aggregated_data import AggregatedData
+from mkobi.db.repositories.dashboard_query_repo import (
+    DashboardQueryRepository,
+    RowScope,
+)
 from mkobi.models.dashboard_query import (
     DashboardPackageQueryRequest,
+    QueryEntityScope,
     QueryOptionControl,
 )
 from mkobi.models.enums import DashboardQueryRowStatus
+from mkobi.services.dashboard_query_service import DashboardQueryService
 from tests.dashboard_packages import query_fixtures as fx
 
 pytestmark = pytest.mark.usefixtures("setup_test_database")
@@ -278,7 +286,6 @@ async def test_small_per_graph_budget_refuses_overflow_with_true_count(
     managed_query_env,
 ):
     """A chart larger than the per-graph budget is OUTPUT_LIMIT with its true count."""
-    from mkobi.services.dashboard_query_service import DashboardQueryService
 
     maker, actor, service, result = managed_query_env
     bounded = DashboardQueryService(
@@ -307,7 +314,6 @@ async def test_small_per_graph_budget_refuses_overflow_with_true_count(
 
 async def test_complete_later_chart_still_fits_after_an_overflow(managed_query_env):
     """An OUTPUT_LIMIT chart consumes no budget, so a later small chart completes."""
-    from mkobi.services.dashboard_query_service import DashboardQueryService
 
     _, _, service, result = managed_query_env
     bounded = DashboardQueryService(
@@ -727,3 +733,146 @@ async def test_grouped_option_pass_issues_one_statement_per_shared_context(
             ),
         )
     assert len([read for read in selected if "unnest(" in read.sql]) == 3
+
+
+# --- row-predicate identity of the option context (task 371) -----------------
+
+#: Fixed identities: the predicate signature below compiles SQL without a session.
+_GRAPH_ID = UUID("00000000-0000-0000-0000-000000000371")
+_DASHBOARD_ID = UUID("00000000-0000-0000-0000-000000000372")
+
+
+def _predicate_signature(scope: RowScope) -> tuple[tuple[str, tuple[object, ...]], ...]:
+    """What ``row_conditions`` renders for one scope: SQL text and bound values."""
+    rendered = []
+    for condition in DashboardQueryRepository().row_conditions(
+        _GRAPH_ID, _DASHBOARD_ID, scope
+    ):
+        compiled = condition.compile()
+        rendered.append((str(compiled), tuple(compiled.params.values())))
+    return tuple(rendered)
+
+
+def _entity_scope(
+    *, mode: str = "brand", categories: tuple[str, ...] = ("Cat",), entities=("A",)
+) -> QueryEntityScope:
+    return QueryEntityScope(
+        dimension_mode=mode,
+        category_ids=list(categories),
+        entity_ids=list(entities),
+    )
+
+
+def _option_scope(**overrides) -> RowScope:
+    values: dict[str, object] = {
+        "audience": "A1",
+        "measure": "RtgPerSum",
+        "entity_scope": _entity_scope(),
+    }
+    values.update(overrides)
+    return RowScope(**values)
+
+
+def test_option_context_key_ignores_the_entity_selection_and_dimension_mode():
+    """A brand toggle cannot re-key a vocabulary: neither slot is a predicate."""
+    key = DashboardQueryService._option_context_key
+    base = _option_scope()
+    brand_changed = _option_scope(entity_scope=_entity_scope(entities=("B", "Z")))
+    mode_changed = _option_scope(entity_scope=_entity_scope(mode="advertiser"))
+
+    assert key(brand_changed, False) == key(base, False)
+    assert key(mode_changed, False) == key(base, False)
+    # Equal keys stand for equal SQL: the rendered predicate is byte-identical.
+    assert _predicate_signature(base) == _predicate_signature(brand_changed)
+    assert _predicate_signature(base) == _predicate_signature(mode_changed)
+
+    # An absent scope and a present one without categories render no category
+    # condition either, so they are one context too.
+    empty = _option_scope(entity_scope=_entity_scope(categories=()))
+    assert key(_option_scope(entity_scope=None), False) == key(empty, False)
+    assert _predicate_signature(_option_scope(entity_scope=None)) == (
+        _predicate_signature(empty)
+    )
+
+
+@pytest.mark.parametrize(
+    ("slot", "scope"),
+    [
+        (
+            "category_ids",
+            _option_scope(entity_scope=_entity_scope(categories=("Cat", "Dog"))),
+        ),
+        ("audience", _option_scope(audience="A2")),
+        ("legacy_category", _option_scope(category="Other")),
+        ("advertisers", _option_scope(advertisers=("Adv",))),
+        ("date_start", _option_scope(date_start=date(2025, 1, 1))),
+        ("date_end", _option_scope(date_end=date(2026, 1, 1))),
+        ("profile_year", _option_scope(profile_year=2026)),
+        ("finite_date_bounds", None),
+    ],
+    ids=lambda value: value if isinstance(value, str) else None,
+)
+def test_option_context_key_moves_exactly_with_the_rendered_predicate(slot, scope):
+    """The key is the predicate identity, not a signature of the slots.
+
+    Every slot ``row_conditions`` reads moves the key and the rendered SQL; the
+    normalized ``finite_date_bounds`` flag moves the key alone, because it
+    chooses how an infinite endpoint is bound rather than which rows match.
+    """
+    key = DashboardQueryService._option_context_key
+    base = _option_scope()
+    if slot == "finite_date_bounds":
+        assert key(base, True) != key(base, False)
+        return
+    assert _predicate_signature(scope) != _predicate_signature(base)
+    assert key(scope, False) != key(base, False)
+
+
+async def test_full_option_store_costs_one_statement_per_predicate_context(
+    managed_query_env,
+):
+    """The shipped store costs three vocabulary statements and one bounds statement.
+
+    ``entity_ids`` is not a row predicate, so the entity vocabulary rides the
+    same statement as ``profile-year`` instead of buying a fourth. The coverage
+    aggregate is a separate statement owned by the coverage boundary (task 372),
+    not by the option read, so it is excluded here.
+    """
+    maker, _, service, result = managed_query_env
+    with fx.capture_query_reads(maker) as reads:
+        await _options(
+            service,
+            result,
+            audience=fx.AUDIENCE,
+            entity_scope={
+                "dimension_mode": "brand",
+                "category_ids": [fx.CATEGORY],
+                "entity_ids": ["A"],
+            },
+            profile_year=2026,
+            options=_control_options(
+                "category",
+                "audience",
+                "entity_ids",
+                "profile-year",
+                "period",
+                "dimension_mode",
+                "rating",
+            ),
+        )
+    option_reads = [read for read in reads if "count(DISTINCT" not in read.sql]
+    vocabulary = [read for read in option_reads if "unnest(" in read.sql]
+    bounds = [read for read in option_reads if "unnest(" not in read.sql]
+    # 3 vocabulary groups + the period bounds statement.
+    assert len(vocabulary) == 3
+    assert len(bounds) == 1
+    assert "min(" in bounds[0].sql and "max(" in bounds[0].sql
+    assert len(option_reads) == 4
+
+    # The year vocabulary shares its statement with the entity one: one
+    # statement, two page windows, and the year expression beside the entity's.
+    shared = [read for read in vocabulary if "EXTRACT(year FROM" in read.sql]
+    assert len(shared) == 1
+    page_expression = shared[0].sql.split(" AS in_page", 1)[0]
+    assert page_expression.count("option_window.rank >") == 2
+    assert "brand" in shared[0].parameters
