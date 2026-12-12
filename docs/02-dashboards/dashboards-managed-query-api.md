@@ -234,7 +234,11 @@ with no object at all: it has no coverage to state, which is the same rule as th
 > ([decision register → Performance and single-pass processing](../00-overview/decision-register.md#performance-and-single-pass-processing)).
 > A refusal still makes no completeness claim and keeps its truthful `output_limit`; what a
 > chart family attaches on refusal is re-decided against that rule, not against a scan count.
-> The field meanings, the three states and the refusal's `true_row_count` are unchanged.
+> The field meanings, the three states and the refusal's `true_row_count` are unchanged. The
+> `PERF-01` read-path changes implement that rule here: each reduction is counted once, and the
+> census is derived from the reduction wherever exact equivalence holds. The statements that
+> still read a population separately, with the reason each remains, are listed once in
+> [Backend Architecture → Single-pass transformation and derived completeness](../06-backend/architecture.md#single-pass-transformation-and-derived-completeness-perf-r1-perf-r2).
 
 ```json
 {"strict":true,"observed_facts":120,"applicable_facts":100,"measured_facts":100,

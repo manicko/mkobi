@@ -39,10 +39,12 @@ What the shipped product does is owned by the domain documents and is not restat
 [processing schema](../09-database/schema-processing.md).
 
 **Theiss is the reference implementation and the benchmark, not the boundary of the rule.** The
-shipped Theiss pipeline executed its canonical transformation once per aggregate graph instead
-of once per member, and its read path recomputed a population it already held; both were
-measured as material shares of their stage. That is why the rule exists and what a future
-template must not repeat — not a licence for other templates to behave differently.
+Theiss pipeline executed its canonical transformation once per aggregate graph instead of once
+per member, and its read path recomputed a population it already held; both were measured as
+material shares of their stage. That is why the rule exists and what a future template must not
+repeat — not a licence for other templates to behave differently. The `PERF-01` batch removed
+both defects; what the code does now, and the history of what it replaced, are owned by
+[Backend Architecture → Single-pass transformation and derived completeness](../06-backend/architecture.md#single-pass-transformation-and-derived-completeness-perf-r1-perf-r2).
 
 ## PERF-01
 
@@ -104,6 +106,17 @@ carries the dispatch order, the fixed decisions and the gates the batch is measu
 carries no task status. Task state lives in the task files and is joined through
 `roadmap_milestone`. The registry row carries no `review_by` yet: it is set at the
 `planned → in-progress` transition.
+
+**Evidence state.** The implementation tasks this plan sequences (`369`–`376`) have landed in the
+tree: the aggregate-row accounting, the single materialised transformation per member, the
+vectorised blank diagnostics, the publication probe gate, and the read path's one execution per
+reduction with its derived census. The synchronisation of the pages those changes rewrote is
+`377`. Independent verification (`378`) is the remaining lane, and it is the only one that may
+score the batch — the lane that executes a change never judges it — so nothing on this page is a
+verdict. The evidence homes are named, not reproduced: the T1/T2 before record is
+`.ai/research/370-perf-01-baseline.md`, and the independent verification report is
+`.ai/tasks/validation/perf-01-verification.md`. No measurement is copied onto this page, and
+nothing here is an acceptance claim; [Status](#status) owns that boundary.
 
 ### Scope
 

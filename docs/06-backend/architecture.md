@@ -138,14 +138,69 @@ owned by [the processing API](../03-processing/processing-api.md#aggregation-arc
 [data flow](../00-overview/data-flow.md#aggregation-architecture) and
 [the managed package-query API](../02-dashboards/dashboards-managed-query-api.md).
 
-**Current conformance is not assumed.** Theiss is the reference implementation of a template, and
-at the registration of `PERF-01` the shipped managed preparation is also where both redundancies
-were observed: it built one lazy canonical plan per member and executed it once per stored graph,
-and the managed read path computed a separate population census for some chart families.
-`PERF-01` owns closing both and auditing every shipped template and the generic path; this
-subsection states the rule those changes are measured against, and a new template is bound by it
-from its first upload
+**Current conformance is not assumed.** The shipped code is where the rules are checked, so this
+paragraph states what it does rather than what it intends. Preparation materialises each member's
+canonical frame once and hands that one frame to every stored graph's reduction, so the
+projection, casts, eligibility filter and derived fields are paid once per member; a second
+execution of that step is the D1 defect, wherever it appears. The admitted row ceiling is
+compared with what the batch will publish — the merged rows it stores — while member parts are
+accounted as intermediate work bounded by the intermediate budget, and the stored-row probe that
+merges an additive key is skipped for a graph that provably held no stored rows when the
+publication transaction began, while a populated graph still probes and still merges. Retrieval
+executes each managed chart reduction once and carries its exact total in that same execution, and
+derives the chart's completeness from the result it already holds: the annual and weekly family
+sums the source facts of its own buckets, and the segment family takes its scope total and its
+missing-dimension count from one segment reduction that retains the null-segment row, so the
+scope's rows partition into rendered segments plus that row — and the retained row is excluded
+from every group window, where it could otherwise reach a segment list, a group total, a share
+denominator or a group's coverage.
+
+**Every retained population statement, with its reason.** The read-path condition permits a chart
+to keep its own population statement only where exact derivation cannot be proven, and requires
+that reason to be stated. The statements that remain are:
+
+- **G03 — `comparable_ytd_census`.** The comparable-YTD window is set by a separate bounds
+  subquery, and the display reduction does not carry that window's facts; the census therefore
+  reads the population over that bounded window instead of deriving it from its own buckets.
+- **G05 — `scope_census` and `group_missing_dimension_facts`.** Both remain because
+  `duration_family_totals` is limit-bounded by the group budget: a group whose facts are all
+  null-duration can be cut, so a sum of the remaining buckets would under-state the population,
+  and the missing-dimension count cannot be closed against a bucket set the reduction does not
+  have.
+- **G11 — `scope_census`.** Retained for `store_covered` alone: the coverage state G11 reports is
+  **scope-local**, while the bounded `_graph_is_covered` witness is **graph-wide**, so that probe
+  would answer a different question.
+- **The scatter family — `scatter_window_census`.** Its windowed reduction returns positions, not
+  facts, so no derivation exists. The family is not reachable by the shipped package today; it is
+  listed so the reason is on record before a template reaches it.
+
+**The permitted refusal-path query is not one of those statements.** The single bounded
+`_graph_is_covered` probe answers whether a store carries coverage at all when the chart's own
+scope folded no row — an empty window over a covered store, or a scope with no stored row. No
+bucket can answer it: with no row there is nothing to say whether coverage exists, and "covered
+store, empty window" would otherwise collapse into "no rows at all". It is an existence read, not
+a population statement — the one bounded refusal-path query the rule allows. Treating it as an
+exception invents one; treating an unproven derivation as this probe excuses one.
+
+**Cross-template disposition.** Only `theiss` ships as a package — the reference implementation of
+a template — with one processor per version over identical declarative resources, both consumed by
+the same generic managed pipeline. The D1 violation therefore belonged to that generic pipeline,
+not to a template: it re-executed each member's canonical plan once per stored graph, and a claim
+of the form "theiss re-runs the transform" names the site imprecisely. D2 is a property of the
+managed read path; the legacy generic upload path is already D1-compliant — one materialised
+frame, one transformation pipeline applied to it, one group-by per graph — and has no census
+concept at all, so D2 does not apply to it. Its own redundancy is different: it holds every
+aggregate record in memory before one set-based write, bounded by the legacy row caps. The
+delivered changes bind every template, because they sit in the shared pipeline and the shared read
+path, and a new template is bound by the rule from its first upload
 ([Create Dashboard → Plan the processing path](../11-guides/create-dashboard.md#plan-the-processing-path)).
+
+**Superseded history, kept on purpose.** At the registration of `PERF-01` the shipped managed
+preparation built one lazy canonical plan per member and executed it once per stored graph, and
+the managed read path computed a separate population census for some chart families. Both
+statements were true of the code then and are false now. They stay here, attributed to `PERF-01`,
+because a page that rewrites its own history cannot show the next template author what changed,
+and a reviewer cannot tell whether the new statement was verified or merely edited.
 
 #### Loader Memory Ceiling and `.csv.gz` Expansion (`PRF-8`)
 

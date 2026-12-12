@@ -581,8 +581,9 @@ DB_CPUS=2.0
 - **Do not change only `UPLOAD__MAX_FILE_SIZE_MB`.** For a new admission the cap
   also becomes its version 2 per-member bound, but the managed envelope still
   binds a full import: member/batch compressed and expanded bytes, intermediate
-  bytes, cumulative rows and the managed deadline. Raising the legacy upload size
-  alone does not widen those bounds, and it never widens an accepted batch.
+  bytes, the published-row ceiling and the managed deadline. Raising the legacy
+  upload size alone does not widen those bounds, and it never widens an accepted
+  batch.
 - A batch that failed and was cleaned up is **terminal**. Its member transfer
   cannot be resumed or replayed; apply the settings, then create a new batch and
   transfer the files again.
