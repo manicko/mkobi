@@ -138,9 +138,10 @@ milestones:
   - id: PERF-01
     track: perf
     title: Dashboard performance and single-pass architecture
-    status: planned
+    status: in-progress
     owner: tech-lead
     plan: .ai/plans/96-dashboard-performance-and-single-pass-architecture.md
+    review_by: 2026-12-24
     accepts_when:
       - D1 (single canonical transformation) and D2 (derived completeness) are recorded as mandatory rules for every existing and future dashboard template, with the rejected alternative and the memory escape hatch stated, and every conflicting document superseded rather than silently rewritten
       - Aggregate-row budget accounting compares the admitted ceiling against the aggregate rows the batch will publish, not against the sum of its member and merged passes, intermediate work stays bounded by the existing intermediate budget, a regression test pins it, and an already-admitted batch keeps its outcome
