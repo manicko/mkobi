@@ -31,7 +31,7 @@ One comparison per licensed change, and one control, in **one** calendar window:
 |---|---|---|
 | **V0** | `42016391` | Unchanged baseline. Also serves as the §7.3 drift control: it is measured in the same window as every variant, interleaved with them, so no cross-window inference is made anywhere in this set. |
 | **V1** | `3f81f492` | `L1` — the empty-map guard in `_merge_additive_chunk`. |
-| **V2** | `L1 + L2` | `L2` — the dict-level additive check with all four refusals. |
+| **V2** | `L1 + L2` | `L2` — the dict-level additive check with all six refusals. *Corrected 2026-12-12: this row said "four"; the store boundary's surface is six arms (see the §1.2 correction in the validation record). Nothing else in this protocol changes.* |
 
 `L3` and `L4` are **not** in this set (not implemented; `L4` deferred on RSS headroom). They require their own pre-registered window.
 
