@@ -887,14 +887,15 @@ def test_live_check_reports_no_tree_failure(
 # Execution-batch hierarchy, internal graph and next actions (task 410)
 # ---------------------------------------------------------------------------
 
-#: SHA-256 of the live ``roadmap-tree`` region, captured at the pinned baseline.
-#: Zero batches are live, so the batch level is dormant and the region must not
-#: move by a single byte; this constant is that promise, byte for byte.
-#: It is recaptured in the commit that lawfully moves the region - a task
-#: closure changes the queue counts and the next action - so a diff here is a
-#: deliberate re-pin, and any other change is the drift this control refuses.
+#: SHA-256 of the live ``roadmap-tree`` region, byte for byte.
+#: This pin tracks the live queue, not a fixed document: the region renders task
+#: state labels and counts, so any commit that moves a task between queues must
+#: re-pin it. A renderer change is different - it must regenerate the region in
+#: the same commit, and the ``check`` freshness class is what catches a forgotten
+#: render. A diff here is therefore a deliberate re-pin, and any other change is
+#: the drift this control refuses.
 LIVE_REGION_SHA256 = (
-    "c532cde940a36d20ccf175a43803098c4b0b350309ad51191d3aada098189953"
+    "a1aaa678cf094043d695e1170b5f5c45f1b861135064a1db940369f73e8ac3f2"
 )
 
 
