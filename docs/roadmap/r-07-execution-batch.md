@@ -36,6 +36,11 @@ alternatives and its consequences are owned by ruling
 [`EB-1`](../00-overview/decision-register.md#process-and-toolchain) in
 [the decision register](../00-overview/decision-register.md) and are not restated here.
 
+The contract itself — what a batch is, who may write each fact, what acceptance requires and what
+retention keeps — is stated in
+[the development process § Execution batches](../00-overview/development-process.md#execution-batches).
+This page navigates to it and never becomes a second home for it.
+
 The authoritative records are read at their source:
 
 - [`.ai/roadmap.yaml`](../../.ai/roadmap.yaml) — the `EB-01` row: identity, state, owner, review date

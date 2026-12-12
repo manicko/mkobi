@@ -159,7 +159,7 @@ the claim and the monthly sweep reads the document against its source of truth.
 | --- | --- | --- | --- | --- |
 | Product specification | tech-lead | docs/SPEC.md | `roadmap-check` (docs-link; the root entry point is frontmatter-exempt) | 31 days |
 | Documentation hub and reading guide | tech-lead | docs/README.md | `roadmap-check` (docs-link; the root entry point is frontmatter-exempt) | 31 days |
-| Overview, process and documentation governance | tech-lead | docs/00-overview/ | `roadmap-check` (docs-link, frontmatter, inventory and review shape); `docs-audit --due` for the record below | 31 days |
+| Overview, process and documentation governance | tech-lead | docs/00-overview/ | `roadmap-check` (docs-link, frontmatter, inventory and review shape); `semantic review` for the execution-batch contract; `docs-audit --due` for the record below | 31 days |
 | Architecture decision records | tech-lead | docs/90-adr/ | `roadmap-check` (docs-link, frontmatter); `semantic review` for supersession and the rejected alternative | 31 days |
 | Authentication contracts | tech-lead | docs/01-auth/ | `api-inventory -Check` (operation coverage); `roadmap-check` (docs-link, frontmatter) | 31 days |
 | Dashboard contracts | tech-lead | docs/02-dashboards/ | `api-inventory -Check`; `roadmap-check` | 31 days |
@@ -179,7 +179,7 @@ the claim and the monthly sweep reads the document against its source of truth.
 | Objective ledger | tech-lead | .ai/objectives.yaml | `roadmap-check` (typed loader shape, disposition rules) | 31 days |
 | Repository agent instructions | tech-lead | AGENTS.md | `semantic review` | 31 days |
 | Scoped agent configuration and skills | tech-lead | .agents/ | `roadmap-check` (skill link and anchor resolution) | 31 days |
-| Task schema and templates | tech-lead | .ai/tasks/templates/ | `roadmap-check` (record schema, task fields) | 31 days |
+| Task schema and templates | tech-lead | .ai/tasks/templates/ | `roadmap-check` (record schema including the batch shape, task fields) | 31 days |
 | API contracts and generated client types | tech-lead | .ai/context/openapi.json | `config-check --contracts` (OpenAPI to TypeScript); `npm run check` | 31 days |
 | Configuration catalog and repository context standards | tech-lead | .ai/context/ | `config-check --offline`; `api-inventory -Check` (the inventory artifact) | 31 days |
 
@@ -200,7 +200,7 @@ must not redden for a cadence defect (see [Checks](development-process.md#checks
 
 | owner | cadence_days | last_review | next_due | scope | report |
 | --- | --- | --- | --- | --- | --- |
-| tech-lead | 31 | 2026-12-11 | 2027-01-11 | The key normative categories of the inventory above: the product specification, the overview and process documents, the decision register, the architecture decision records, the five API contract sets, the backend, frontend, security and database standards, deployment, the operator guides and the roadmap views | docs/00-overview/doc-review-2026-12.md |
+| tech-lead | 31 | 2026-12-11 | 2027-01-11 | The key normative categories of the inventory above: the product specification, the overview and process documents (including the execution-batch contract), the decision register, the architecture decision records, the five API contract sets, the backend, frontend, security and database standards, deployment, the operator guides and the roadmap views | docs/00-overview/doc-review-2026-12.md |
 
 The sweep log is append-only and lives here with the record, so the policy never needs a document per
 month. Each row names the sweep date, what it actually covered, how many findings it raised and where

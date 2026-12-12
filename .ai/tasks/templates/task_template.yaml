@@ -35,6 +35,37 @@ depends_on:
   - task_003
   - task_007
 
+# ── Execution batch (only for a coordinated decision cycle) ──
+# A batch is never the default: independent work stays a set of independent tasks,
+# and a decision cycle - work decided together and accepted as one outcome - is the
+# case for one. `type: batch` marks the single parent; `batch_parent` names that
+# parent from a member and is the only join between them, so the parent keeps no
+# member list. A member names at least one objective, its objectives are a subset of
+# its parent's, the members together cover every parent objective, and nested
+# batches are refused. Membership is not a scheduling dependency: order stays in
+# `depends_on`, and an external prerequisite attaches to the parent.
+type:
+
+batch_parent:
+
+# The shared context the parent hands to every member. It exists only on a
+# `type: batch` record and is refused elsewhere. It carries the six facts a member
+# needs - objectives, integrated acceptance criteria, constraints, preceding
+# findings, decisions and expected evidence - plus the append-only `updates[]`
+# sequence. Every fact is optional, but a block that states none of them is refused.
+# Each update appends a revision-stamped entry instead of rewriting the one it
+# follows, so an interrupted execution resumes from the durable record alone.
+batch_context:
+#   objectives: []
+#   acceptance_criteria: []
+#   constraints: []
+#   findings: []
+#   decisions: []
+#   expected_evidence: []
+#   updates:
+#     - revision: <commit>
+#       note: <what changed in the shared context>
+
 # ── Plan/Audit report source (REQUIRED when task originates from a plan or audit) ──
 # source_reference names the plan, audit or validation report that asked for the task.
 # source_section names the section or finding id inside it. Every task created from a

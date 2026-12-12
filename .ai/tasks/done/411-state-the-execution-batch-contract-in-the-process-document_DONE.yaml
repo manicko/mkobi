@@ -1,7 +1,7 @@
 id: '411'
 title: "State the execution-batch contract once in the process document and keep it checked"
 type: documentation
-status: pending
+status: done
 priority: high
 risk: medium
 roadmap_milestone: EB-01
@@ -150,3 +150,17 @@ documentation_impact:
       action: update
     - path: docs/roadmap/r-07-execution-batch.md
       action: update
+
+closure:
+  state: done
+  closed_by: docs-specialist
+  closed_at: 2026-12-12
+  revision: c095a876d16ec96a611e6efa03231398eaaefa46
+  evidence:
+    - "The section diff of `docs/00-overview/development-process.md`: the task-queue artifact row names `type`, `batch_parent` and `batch_context` and refuses a member list or a second store, and the new clauses sit in the sections that own their facts - Task lifecycle (`Execution batches`), Closure, Retention and hygiene, and Checks."
+    - "One-home search over `docs/`: 'sole external entry point' resolves once and 'no second store' once, so each rule is stated where its fact lives; the track page restates none of them."
+    - "The R08 claim in `.ai/roadmap.yaml`, the Roadmap paragraph and the rendered hierarchy agree on `Milestone -> Objective -> [Optional Batch Parent] -> Task`; the `EB-1` row in `docs/00-overview/decision-register.md` is cited by anchor and its text is not restated."
+    - "uv run --no-sync pytest tests/test_planning_docs.py tests/test_roadmap_render.py -q --no-cov: 69 passed - the inventory cases inject a contradiction and assert the reported finding, and the batch hierarchy renders as claimed."
+    - "uv run --no-sync python .ai/tools/roadmap.py check: 0 fail, 29 warn (exit 0); uv run --no-sync python .ai/tools/roadmap.py docs-audit --due: current (exit 0), owner tech-lead, last review 2026-12-11, next due 2027-01-11."
+    - "`docs/roadmap/r-07-execution-batch.md` gains one navigation paragraph pointing at the process section and states no status, claim or task list."
+    - "`.ai/tasks/templates/task_template.yaml` carries `type`, `batch_parent` and `batch_context` with the six shared-context facts and the append-only `updates[]`."
