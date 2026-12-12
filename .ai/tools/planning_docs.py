@@ -54,7 +54,8 @@ Classes and verdicts
       ``391``'s acceptance gate.
     * the loader's declared legacy tolerances (an absent ``type`` or
       ``priority``, a status outside the vocabulary), reported unchanged with
-      their promotion owner ``395``.
+      their owner ``maintainer``: task 395 deliberately does not rewrite a
+      record's requirements to clear them.
 
 The compatibility rule
 ======================
@@ -175,7 +176,7 @@ CHECK_PARITY = "generated-parity"
 #: The task that corrects the text; every baseline row names it.
 PROMOTION_OWNER = "394"
 #: The task that classifies the legacy records and promotes the record classes.
-LEGACY_RECORD_OWNER = "395"
+LEGACY_RECORD_OWNER = "maintainer"
 
 #: ``docs/README.md`` is the index and ``docs/SPEC.md`` the cross-cutting root
 #: entry point; ``doc-maintenance-rules.md`` requires frontmatter of every

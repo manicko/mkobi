@@ -124,3 +124,759 @@ objectives:
         section: "milestones.PWF-01.accepts_when"
         findings: [PWF-01]
     amendments: []
+
+  # ---------------------------------------------------------------------------
+  # Backfilled by task 395 (PWF-01), 2026-12-12. One objective per current
+  # milestone, plus the recoverable historical residuals research 383 and the
+  # planning review traced to no owner. A milestone objective's statement is the
+  # registry title copied verbatim; its criteria mirror that milestone's
+  # `accepts_when` items one-to-one. Membership stays derived from each task's
+  # `objective:` field and is not stored here.
+  # ---------------------------------------------------------------------------
+
+  - id: OBJ-002
+    statement: >
+      Ingestion correctness and typed boundaries
+    owner: implementor
+    milestone: PA-ING-05
+    kind: product
+    scope: >
+      The ingestion-artifact batch's correctness outcomes for this milestone: one domain code per failure
+      class, declared group-by keys driving year-over-year identity, graph preflight, one bounded
+      vocabulary rebuild, APPEND's stored measure-key compatibility refusal, one shared numeric renderer,
+      the legacy-job lifecycle, and operator documentation that matches the shipped keys. It does not
+      absorb staging capacity, locks or residence (OBJ-003), identity and access (OBJ-004), the Theiss
+      stored grain or the APPEND overlap contract (OBJ-006), any product gap this reconciliation uncovers,
+      or a change to the milestone's status.
+    state: active
+    criteria:
+      - id: C1
+        statement: >
+          Every failure class carries one domain code from source through admission and durable detail
+        mandatory: true
+        requires_discovery: false
+      - id: C2
+        statement: >
+          Year-over-year entity keys derive from the declared group-by keys
+        mandatory: true
+        requires_discovery: false
+      - id: C3
+        statement: >
+          Graph preflight blocks both write tables being cleared when a declared dimension or measure is
+          missing
+        mandatory: true
+        requires_discovery: false
+      - id: C4
+        statement: >
+          One bounded vocabulary rebuild runs unconditionally in both write modes
+        mandatory: true
+        requires_discovery: false
+      - id: C5
+        statement: >
+          APPEND refuses an incompatible stored measure-key set before any mutation
+        mandatory: true
+        requires_discovery: false
+      - id: C6
+        statement: >
+          Writer and reader share one numeric renderer; no legacy data repair is required because no
+          legacy data exists
+        mandatory: true
+        requires_discovery: false
+      - id: C7
+        statement: >
+          Legacy jobs carry a deterministic identity, refusal is inspected, claim is conditional and
+          settlement is cohort-gated
+        mandatory: true
+        requires_discovery: false
+      - id: C8
+        statement: >
+          Operator documentation matches the shipped keys, expressions and field list
+        mandatory: true
+        requires_discovery: false
+    sources:
+      - source: .ai/roadmap.yaml
+        section: "milestones.PA-ING-05.accepts_when"
+        findings: [PA-ING-05]
+      - source: .ai/plans/86-ingestion-artifacts-execution-plan.md
+        section: "the ingestion-artifacts batch this milestone's tasks were dispatched from"
+        findings: [PA-ING-05]
+    continuation:
+      kind: acceptance_gate
+      title: >
+        PA-ING-05 acceptance review: prove the eight accepts_when items at a pinned revision and
+        record whether the milestone is awaiting acceptance or abandoned (research 383 F65)
+      owner: tech-lead
+
+  - id: OBJ-003
+    statement: >
+      Ingestion capacity, locks and residence
+    owner: implementor
+    milestone: PA-ING-06
+    kind: product
+    scope: >
+      The capacity, lock and residence outcomes of the ingestion stack: one volume guard with a positive
+      reserve, refusal above the reserve without a partial, stripe-scoped serialization with a
+      non-blocking per-batch mutex, bounded lock retirement, the same reserve for managed members and
+      worker intermediates, one configured staging root with a non-creating resolver for the sweep, and
+      the capacity runbooks with their counters. It does not absorb PA-ING-05's correctness outcomes
+      (OBJ-002), the container acceptance that needs evidence no longer in-tree (C9 is the discovery
+      item), or any product gap this reconciliation uncovers.
+    state: active
+    criteria:
+      - id: C1
+        statement: >
+          UPLOAD_STORAGE_UNAVAILABLE is published across every tier
+        mandatory: true
+        requires_discovery: false
+      - id: C2
+        statement: >
+          One volume guard primitive with a positive reserve setting
+        mandatory: true
+        requires_discovery: false
+      - id: C3
+        statement: >
+          Legacy uploads refuse above the reserve without leaving a partial
+        mandatory: true
+        requires_discovery: false
+      - id: C4
+        statement: >
+          Fixed stripes serialize open and acquire only; the per-batch mutex stays non-blocking
+        mandatory: true
+        requires_discovery: false
+      - id: C5
+        statement: >
+          Lock retirement is bounded and the historical pass is cursored and counted
+        mandatory: true
+        requires_discovery: false
+      - id: C6
+        statement: >
+          Managed members and worker intermediates respect the same reserve and leave no partial
+        mandatory: true
+        requires_discovery: false
+      - id: C7
+        statement: >
+          Staging residence resolves under the single configured root, with a non-creating resolver for the
+          sweep
+        mandatory: true
+        requires_discovery: false
+      - id: C8
+        statement: >
+          Capacity and lock runbooks exist and the counters are published on the existing component
+        mandatory: true
+        requires_discovery: false
+      - id: C9
+        statement: >
+          Container and constrained-volume acceptance passes with plan 10 and plan 11
+        mandatory: true
+        requires_discovery: true
+        resolution_action: >
+          Re-establish the two inputs the acceptance needs: a live constrained-volume stack (the real
+          non-root read-only image with the multipart spool and the staging reserve both provisioned) and
+          the plan 11 capacity measurement, which no longer exists in-tree. Task 282 records the same
+          missing input; until it is supplied this criterion is reported as blocked with its owner, never
+          as passed.
+    sources:
+      - source: .ai/roadmap.yaml
+        section: "milestones.PA-ING-06.accepts_when"
+        findings: [PA-ING-06]
+      - source: .ai/plans/86-ingestion-artifacts-execution-plan.md
+        section: "the ingestion-artifacts batch this milestone's tasks were dispatched from"
+        findings: [PA-ING-06]
+    continuation:
+      kind: blocker
+      title: >
+        PA-ING-06 blocker: task 282 is the only open task and it is blocked; nothing else is ready
+      owner: implementor
+      missing_input: >
+        A live constrained-volume stack (the real non-root read-only image with the multipart spool and the
+        staging reserve both provisioned) plus the plan 11 capacity measurement evidence, which no longer
+        exists in-tree; plan 10 OPS-017 has shipped, so it is no longer a blocker.
+
+  - id: OBJ-004
+    statement: >
+      Identity and access remediation
+    owner: tech-lead
+    milestone: IA-01
+    kind: product
+    scope: >
+      The four remediation families the milestone's source plans enumerate, with the coverage audit that
+      closes them: database concurrency, authentication, authorization and the security baseline. It is
+      admitted as one objective rather than four because the registry states one acceptance over the four
+      and names one rework owner, so a reviewer accepts or rejects them at that single gate; a split would
+      fabricate acceptance gates the registry does not have. It does not absorb ingestion outcomes
+      (OBJ-002, OBJ-003), dashboard behaviour (OBJ-007, OBJ-008), or the maintained ruling ADR-007 waits
+      for, which TRR-01 owns.
+    state: active
+    criteria:
+      - id: C1
+        statement: >
+          Database concurrency remediation lands with its isolation and lock evidence
+        mandatory: true
+        requires_discovery: false
+      - id: C2
+        statement: >
+          Authentication remediation lands: token handling, refresh, logout and session boundaries
+          enforced
+        mandatory: true
+        requires_discovery: false
+      - id: C3
+        statement: >
+          Authorization remediation lands: dashboard access, admin audience and refusal normalisation
+        mandatory: true
+        requires_discovery: false
+      - id: C4
+        statement: >
+          Security baseline remediation lands: rate limits, headers, secret handling and admin gating
+        mandatory: true
+        requires_discovery: false
+      - id: C5
+        statement: >
+          Every numbered step of the four source plans is accounted for, with deferred items named and
+          owned
+        mandatory: true
+        requires_discovery: false
+    sources:
+      - source: .ai/roadmap.yaml
+        section: "milestones.IA-01.accepts_when"
+        findings: [IA-01]
+      - source: .ai/plans/86-identity-access-remediation-execution.md
+        section: "the four remediation plans this milestone's tasks execute"
+        findings: [IA-01]
+    continuation:
+      kind: acceptance_gate
+      title: >
+        IA-01 acceptance review: prove the five accepts_when items at a pinned revision and record
+        whether the milestone is awaiting acceptance or abandoned (research 383 F65)
+      owner: tech-lead
+
+  - id: OBJ-005
+    statement: >
+      Hosted CI, dependency reports and release qualification
+    owner: maintainer
+    milestone: M03
+    kind: product
+    scope: >
+      The three hosted outcomes the milestone accepts: a pull-request release-gate run that reports a
+      receipt, an automatic weekly dependency-candidate workflow, and a release-image qualification with a
+      recorded rollback. It does not absorb dependency policy values, runtime-tree consolidation, or any
+      claim that a workflow nobody has run is proven: hosted execution stays unproven until the registry's
+      blocker is supplied.
+    state: active
+    criteria:
+      - id: C1
+        statement: >
+          The hosted workflow runs the release gate on a pull request and reports a receipt
+        mandatory: true
+        requires_discovery: false
+      - id: C2
+        statement: >
+          Weekly dependency candidates are produced by an automatic workflow
+        mandatory: true
+        requires_discovery: false
+      - id: C3
+        statement: >
+          The release images qualify and roll back on a recorded run
+        mandatory: true
+        requires_discovery: false
+    sources:
+      - source: .ai/roadmap.yaml
+        section: "milestones.M03.accepts_when"
+        findings: [M03]
+      - source: .ai/plans/codex/78-dependency-upgrade-roadmap.md
+        section: "the dependency and toolchain roadmap this milestone qualifies"
+        findings: [M03]
+    continuation:
+      kind: blocker
+      title: >
+        M03 blocker: the registry records the milestone as blocked and no open task is ready
+      owner: maintainer
+      missing_input: >
+        Maintainer publishes the PR workflow, runs the hosted pilot, and supplies the registry and rollback
+        inputs.
+
+  - id: OBJ-006
+    statement: >
+      Theiss row reduction and additive APPEND
+    owner: tech-lead
+    milestone: TRR-01
+    kind: product
+    scope: >
+      The retained-grain reduction and the additive APPEND contract: the retained-grain specification and
+      every document that states APPEND adds while RESET + LOAD replaces, the shipped definition with no
+      stored `source_channel` and one base graph for G01-G04, managed additive merge with the pinned
+      legacy/generic asymmetry, set-based overlap detection at the segment grain with its recorded plan and
+      wall-clock bound, the Level 3 confirmation with its digest and re-confirmation, the test-proved
+      idempotency and atomicity, the clean gate set, and the end-to-end APPEND verification. It does not
+      absorb TRR-02's dashboard follow-ups (OBJ-007), the unapproved upload-contract extensions O3 (OBJ-009)
+      and O4 (OBJ-010), or the coarsening decisions ADR-008 refused (OBJ-013).
+    state: active
+    criteria:
+      - id: C1
+        statement: >
+          The retained-grain specification, the decision register and every contract, operator, schema,
+          index, data-flow, frontend and reference document state APPEND adds and RESET + LOAD replaces,
+          with three overlap levels and no channel-completeness rule
+        mandatory: true
+        requires_discovery: false
+      - id: C2
+        statement: >
+          The shipped Theiss definition stores no `source_channel` and publishes one base graph for
+          G01-G04 after its apply, with no additional re-upload for the collapse and every chart returning
+          the same values as before at the documented tolerance
+        mandatory: true
+        requires_discovery: false
+      - id: C3
+        statement: >
+          Managed APPEND merges additively with per-component proof; legacy and generic APPEND still
+          replace and a test pins the asymmetry
+        mandatory: true
+        requires_discovery: false
+      - id: C4
+        statement: >
+          Overlap detection is set-based at the segment-graph grain, its plan is recorded, and its
+          wall-clock meets the pre-registered bound or the batch reports that it does not
+        mandatory: true
+        requires_discovery: false
+      - id: C5
+        statement: >
+          Level 3 stops in AWAITING_CONFIRMATION with a required digest and re-confirms when the revision
+          moved; a stale digest returns the refreshed report as problem+json; Level 2 auto-proceed exists
+          only after the merge
+        mandatory: true
+        requires_discovery: false
+      - id: C6
+        statement: >
+          Idempotency, atomicity, freshness and reset/overwrite are proved by tests rather than asserted in
+          prose
+        mandatory: true
+        requires_discovery: false
+      - id: C7
+        statement: >
+          test-all, check, migration-check, config-check --offline/--contracts, api-inventory -Check and the
+          frontend build are clean at the pinned revision
+        mandatory: true
+        requires_discovery: false
+      - id: C8
+        statement: >
+          The APPEND path is verified end to end: every level loads, duplication never permanently blocks,
+          Append anyway completes an additive load, and the appended totals equal a single full load
+        mandatory: true
+        requires_discovery: false
+    sources:
+      - source: .ai/roadmap.yaml
+        section: "milestones.TRR-01.accepts_when"
+        findings: [TRR-01]
+      - source: .ai/plans/91-theiss-row-reduction-and-additive-append.md
+        section: "the delivered row-reduction and APPEND batch this milestone accepts"
+        findings: [TRR-01]
+      - source: .ai/research/364-managed-append-duplicate-detection-and-correction-semantics.md
+        section: "6.2 owner decisions O1-O6 and 8. Verdict, whose O1 and O2 the TRR-R8 ruling settles"
+        findings: [O1, O2]
+
+  - id: OBJ-007
+    statement: >
+      Theiss dashboard follow-ups
+    owner: tech-lead
+    milestone: TRR-02
+    kind: product
+    scope: >
+      The six independent verification outcomes the registry accepts: the read and filter path on a
+      populated fixture, neighbour-distinguishable series with deterministic styles, the profile-year switch
+      inside the applied scope with V2 G11 following the selected year, the weekly axis labelled by ISO week
+      start, the aggregate path changing no chart value with its measured cost recorded, and completeness on
+      both read branches with exact "Showing N of M" counters. Task 365 is the only proof of the 10x
+      capacity clause, and its own objective OBJ-011 owns the remediation that produces that proof. It does
+      not absorb TRR-01's stored grain or APPEND contract (OBJ-006), the visible-dimension decision
+      (OBJ-012), or the recovered THEISS-03 residual, which is carried here as a source and not as a second
+      objective because it re-entered as THF-02 and its coverage outcome is criterion C6.
+    state: active
+    criteria:
+      - id: C1
+        statement: >
+          The Theiss read and filter path is verified on a populated fixture: request counts per
+          interaction, multi-select controls, saved and empty audience states, and a matched timing campaign,
+          with every blocked scenario reported rather than assumed
+        mandatory: true
+        requires_discovery: false
+      - id: C2
+        statement: >
+          Neighboring chart series are distinguishable on the rendered and exported surfaces, with
+          deterministic styles for identical ordered data
+        mandatory: true
+        requires_discovery: false
+      - id: C3
+        statement: >
+          A profile-year switch applies immediately inside the last applied main filter scope, leaves
+          unrelated draft edits on Apply, and V2 G11 follows the selected profile_year intersected with the
+          applied date interval
+        mandatory: true
+        requires_discovery: false
+      - id: C4
+        statement: >
+          The weekly axis labels the start date of each week at the accepted density and geometry, with
+          exact ISO alignment across the long and the short range
+        mandatory: true
+        requires_discovery: false
+      - id: C5
+        statement: >
+          The verified aggregate path changes no chart value at the documented tolerance and its measured
+          cost is recorded, or the gate reports that it does not
+        mandatory: true
+        requires_discovery: false
+      - id: C6
+        statement: >
+          Completeness is verified on both read branches: managed V1/V2 charts and exports present no
+          Partial coverage statement while source and dimension diagnostics remain machine-readable, and the
+          ordinary path returns every matching row inside the confirmed capacity with exact 'Showing N of M'
+          counters beyond it; the full-dashboard managed 10x capacity criterion is satisfied by task 365,
+          and single-chart or ordinary-branch results never stand in for it
+        mandatory: true
+        requires_discovery: false
+    sources:
+      - source: .ai/roadmap.yaml
+        section: "milestones.TRR-02.accepts_when"
+        findings: [TRR-02]
+      - source: .ai/plans/92-theiss-dashboard-followups-acceptance.md
+        section: "0. Original verification scope and 1. Gates in the batch"
+        findings: [TRR-02]
+      - source: .ai/research/303-theiss-partial-metric-coverage.md
+        section: >
+          8. research_gate verdict: no-go for 304/305 on genuine source gaps; the same subject re-entered as
+          THF-02 and its user-facing outcome is carried by criterion C6, so THEISS-03 is traced here rather
+          than re-admitted as a second objective
+        findings: [THEISS-03]
+
+  - id: OBJ-008
+    statement: >
+      Dashboard interaction architecture and filter performance
+    owner: tech-lead
+    milestone: DAI-01
+    kind: product
+    scope: >
+      The interaction rules the milestone makes normative and their regression protection: a draft edit
+      dispatching no chart read, figure reconstruction or Plotly render, options-only reads without chart or
+      coverage calculation, backend-declared filter dependencies, Apply availability following established
+      validity, generation fencing with applied-only chart reads, the normative documents, the automated
+      regression protection across every dashboard template, and integrated before/after evidence against
+      the 200 ms p95 target. It does not absorb Theiss-specific chart or filter behaviour (OBJ-007) or any
+      product gap a later verification uncovers.
+    state: active
+    criteria:
+      - id: C1
+        statement: >
+          A draft filter edit dispatches no chart data read, reconstructs no chart figure and produces no
+          Plotly render while the applied selection and every legitimate chart input are unchanged; a local
+          control responds within 100 ms and no draft-attributable main-thread long task exceeds 150 ms
+        mandatory: true
+        requires_discovery: false
+      - id: C2
+        statement: >
+          Options-only reads perform no chart calculation and no full-relation coverage calculation;
+          observed bounds are served from index-supportable predicates, and an uncomputed coverage value is
+          explicitly distinguishable from a computed one and never reported as zero
+        mandatory: true
+        requires_discovery: false
+      - id: C3
+        statement: >
+          Filter dependencies are declared by the backend on the option control contract and consumed by
+          the client without inferring semantics locally; an edit revalidates only the controls whose
+          declared context changed, and established validity evidence is reused while its authoritative
+          context and data generation are unchanged
+        mandatory: true
+        requires_discovery: false
+      - id: C4
+        statement: >
+          Apply availability follows established selection validity rather than the existence of a pending
+          request: an invalid or not-yet-established potentially affected selection still blocks Apply,
+          while a pending revalidation of an unaffected control does not
+        mandatory: true
+        requires_discovery: false
+      - id: C5
+        statement: >
+          Generation fencing, complete-relation validity and applied-only chart reads are preserved, and a
+          stale or out-of-order response can never overwrite newer filter state or validity evidence
+        mandatory: true
+        requires_discovery: false
+      - id: C6
+        statement: >
+          The rules are normative in the decision register, the frontend architecture, the managed query
+          contract and the dashboard template guidance, each distinguishing approved requirement, current
+          behaviour, known gap and planned remediation
+        mandatory: true
+        requires_discovery: false
+      - id: C7
+        statement: >
+          Automated regression protection fails when a later change reintroduces a draft-driven chart read,
+          a draft-driven chart render, a whole-store option invalidation or a pending-request Apply block,
+          on every dashboard template rather than on Theiss alone
+        mandatory: true
+        requires_discovery: false
+      - id: C8
+        statement: >
+          Integrated verification on the documented harness and representative datasets reports
+          before/after evidence for every criterion and evaluates the 200 ms p95 options-only latency target
+          reproducibly
+        mandatory: true
+        requires_discovery: false
+    sources:
+      - source: .ai/roadmap.yaml
+        section: "milestones.DAI-01.accepts_when"
+        findings: [DAI-01]
+      - source: .ai/plans/96-dashboard-interaction-and-render-isolation.md
+        section: "the interaction and render-isolation plan this milestone's tasks execute"
+        findings: [DAI-01]
+
+  - id: OBJ-009
+    statement: >
+      Whether an exact re-upload should be detected and warned about. Reliable identity is available only at
+      file level today (member sha256, not stored). Requires storing member digests and comparing with prior
+      publications; catches exact replays, not re-exports, partial overlaps or corrections.
+    owner: maintainer
+    milestone: TRR-01
+    kind: product
+    scope: >
+      The exact-replay signal in the managed upload contract and nothing else: whether a member digest is
+      stored and compared with prior publications, and whether that raises a new warning class as an
+      addendum to TRR-R8's overlap rule. It does not absorb O4's base-key confirmation question (OBJ-010),
+      O1 and O2, which the TRR-R8 ruling of 2026-12-10 settled, fact-identity idempotency across batches,
+      or any upload behaviour this milestone's APPEND contract already fixes. Research 383 F49 records why
+      this residual had no home: 366 excluded it in an `out_of_scope` line that goes with the task file at
+      acceptance, so the ledger is now its only durable record.
+    state: active
+    criteria:
+      - id: C1
+        statement: >
+          The maintainer records one ruling: an exact-replay warning class exists with its trigger, its
+          storage cost and its register addendum, or it is refused with the reason stated
+        mandatory: true
+        requires_discovery: false
+      - id: C2
+        statement: >
+          If the warning is adopted, a byte-identical re-upload raises the distinct warning while a
+          re-export, a partial overlap and a correction do not, pinned by a test at a named revision
+        mandatory: true
+        requires_discovery: false
+    sources:
+      - source: .ai/research/364-managed-append-duplicate-detection-and-correction-semantics.md
+        section: "6.2 owner decisions O1-O6, row O3, and A4 in the candidate table"
+        findings: [O3]
+      - source: .ai/research/383-planning-workflow-model.md
+        section: "3. Finding disposition table, row F49"
+        findings: [F49]
+    continuation:
+      kind: pending_decision
+      title: >
+        Exact-replay warning: no task, no register row and no gate has ever owned O3
+      owner: maintainer
+      decision_request: >
+        Rule whether an exact re-upload is detected and warned about — store a member sha256 per admitted
+        member and raise a distinct warning on a byte-identical replay, or refuse the warning class as
+        outside the upload contract. Either ruling is a register addendum to TRR-R8; no artifact states one
+        today.
+
+  - id: OBJ-010
+    statement: >
+      Whether a base-key collision should raise Level 2 to a confirmation. It would catch base-dimension
+      corrections and base-key top-ups, at the cost of confirming legitimate segment top-ups like S5.
+    owner: maintainer
+    milestone: TRR-01
+    kind: product
+    scope: >
+      The overlap trigger for a collision visible only at a coarser key than the dashboard's declared
+      grain, and nothing else. It does not absorb O3's exact-replay signal (OBJ-009) or O1 and O2, which
+      TRR-R8 settled; it also does not reopen TRR-R8's grain rule, which fixes where overlaps are decided.
+      Research 383 F50 records that no artifact states this ruling, which is why it is admitted as a pending
+      decision rather than disposed from TRR-R8's text.
+    state: active
+    criteria:
+      - id: C1
+        statement: >
+          The maintainer records one ruling on the trigger, stated as an addendum to TRR-R8's grain rule or
+          as a refusal that names the over-warning it avoids
+        mandatory: true
+        requires_discovery: false
+      - id: C2
+        statement: >
+          If the trigger is extended, a base-dimension correction raises a confirmation while a legitimate
+          segment top-up that shares only a base key still publishes at Level 2 without one, both pinned by
+          a test at a named revision
+        mandatory: true
+        requires_discovery: false
+    sources:
+      - source: .ai/research/364-managed-append-duplicate-detection-and-correction-semantics.md
+        section: "6.2 owner decisions O1-O6, row O4, and A2 in the candidate table"
+        findings: [O4]
+      - source: .ai/research/383-planning-workflow-model.md
+        section: "3. Finding disposition table, row F50 (explicit unknown: no artifact states the ruling)"
+        findings: [F50]
+      - source: docs/00-overview/decision-register.md
+        section: "TRR-R8, the grain that decides an overlap and the no-confirmation Level 2 rule"
+        findings: [TRR-R8]
+    continuation:
+      kind: pending_decision
+      title: >
+        Base-key confirmation: implicit only, so the ledger holds the question until an owner rules
+      owner: maintainer
+      decision_request: >
+        Decide whether a base-key-only collision raises an upload from Level 2 to a Level 3 confirmation.
+        TRR-R8 fixes the deciding grain as the most detailed grain the dashboard declares and states that
+        Level 2 needs no confirmation, while TRR-R4 refused date-only over-warning; a ruling is an addendum
+        to TRR-R8, not an inference from it.
+
+  - id: OBJ-011
+    statement: >
+      Remediate managed read-path capacity for the full-dashboard 10x read
+    owner: tech-lead
+    milestone: TRR-02
+    kind: product
+    scope: >
+      The capacity residual research 342 measured and plan 95 gave a home: the census family and the channel
+      graph's dashboard-wide scan, which make a full-dashboard managed read at 10x miss the budget, together
+      with the truthful refusal past the per-chart series cap. Task 365 is its ready work and carries two
+      independent claims. It does not restate TRR-02's completeness criterion (OBJ-007 C6), which names 365
+      as the only proof of the 10x capacity clause: delivery here satisfies that reference and neither
+      objective absorbs the other's remaining claims.
+    state: active
+    criteria:
+      - id: C1
+        statement: >
+          A full-dashboard managed read at 10x the representative real baseline completes inside the
+          existing 30 s budget with complete and correct results, and repeatable benchmark evidence proves
+          it
+        mandatory: true
+        requires_discovery: false
+      - id: C2
+        statement: >
+          A cardinality-growth scenario that crosses the per-chart series cap refuses truthfully with exact
+          counters
+        mandatory: true
+        requires_discovery: false
+    sources:
+      - source: .ai/research/342-complete-chart-results-and-capacity.md
+        section: "0. Verdict and 4.4 consequences for OI-3's ordering"
+        findings: [OI-3]
+      - source: .ai/tasks/todo/365-remediate-managed-read-path-capacity.yaml
+        section: "description and source_findings"
+        findings: [OI-3]
+      - source: .ai/plans/95-complete-chart-results-and-input-benchmark.md
+        section: "the row that created task 365 because OI-3's capacity work had no task"
+        findings: [OI-3]
+
+  - id: OBJ-012
+    statement: >
+      A visible dimension notice is a separate decision (OI-5), not an accident of the coverage formatter.
+      Under the shipped rule `missing_dimension_facts` disappears from the screen because its clause lives
+      in the suppressed sentence, so the count survives in the API payload and in nothing visible.
+    owner: maintainer
+    milestone: TRR-02
+    kind: product
+    scope: >
+      Whether the managed dashboard shows a visible dimension notice, and nothing else. It does not reopen
+      the source-gap classification that 342 settled, the removal of the Partial coverage statement, or
+      TRR-02's requirement that source and dimension diagnostics stay machine-readable; a visible notice is
+      additive to that requirement if it is approved. It is admitted here because research 342 §5.3 leaves
+      the question with the maintainer and the planning review names OI-5 among the residuals that had no
+      owner.
+    state: active
+    criteria:
+      - id: C1
+        statement: >
+          The maintainer records one ruling: a visible dimension notice exists with its surface, its wording
+          and its interaction with the machine-readable diagnostics, or it is refused with the reason stated
+        mandatory: true
+        requires_discovery: false
+      - id: C2
+        statement: >
+          Whatever is ruled, `missing_dimension_facts` stays available in the API payload and neither the
+          managed chart nor the export presents a Partial coverage statement, so TRR-02's completeness
+          criterion is not weakened by the decision
+        mandatory: true
+        requires_discovery: false
+    sources:
+      - source: .ai/research/342-complete-chart-results-and-capacity.md
+        section: "5.3 the coverage contract, where the missing-dimension count leaves the visible surface"
+        findings: [OI-5]
+      - source: .ai/research/planning-workflow-review-2026-12-11.md
+        section: "3.4 chains and 9.4, the review that names OI-5 among the lost residuals"
+        findings: [OI-5]
+    continuation:
+      kind: pending_decision
+      title: >
+        Visible dimension notice: the machine-readable count exists, the visible one is undecided
+      owner: maintainer
+      decision_request: >
+        Decide whether the managed dashboard shows a visible dimension notice for `missing_dimension_facts`
+        or keeps the count machine-readable only. TRR-02's completeness criterion requires the diagnostics
+        to stay machine-readable, so an approved notice is additive and a refusal leaves the shipped
+        behaviour unchanged.
+      due: 2026-12-24
+
+  - id: OBJ-013
+    statement: >
+      Product decisions a coarsening candidate would require — named exactly, because a contract change
+      needs a decision-register ruling.
+    owner: maintainer
+    milestone: TRR-01
+    kind: product
+    scope: >
+      The five business-visible decisions a coarsened Theiss store would have required, admitted as one
+      objective because they share one premise: a month-split weekly store. ADR-008's first rejected
+      alternative refuses that premise, and TRR-R2 keeps the daily base for exactly the reason it fails, so
+      a reviewer would not rule the five separately. It does not absorb the index-and-predicate read-path
+      improvement 307 recommended and 308 delivered, any future coarsening proposal — that re-enters as a
+      new objective under ADR-008's "When to revisit" — or the upload-contract residuals OBJ-009 and OBJ-010.
+    state: rejected
+    criteria:
+      - id: C1
+        statement: >
+          May the dashboard's period control accept only whole ISO weeks, ISO weeks plus month boundaries,
+          or must it keep exact days and therefore keep a daily base
+        mandatory: true
+        requires_discovery: false
+      - id: C2
+        statement: >
+          For a partial current week, does G11 exclude the week (changing its Y value) or serve the whole
+          week (over-reporting), and is the beta or label change acceptable
+        mandatory: true
+        requires_discovery: false
+      - id: C3
+        statement: >
+          Is week-level coverage acceptable in the chart metadata and the "Partial coverage" banner, where
+          `observed_date_count` and `observed_gaps` are day-level today
+        mandatory: true
+        requires_discovery: false
+      - id: C4
+        statement: >
+          Is a week-granular overlap warning acceptable in place of the day-exact
+          `represented_dates_for_graph`
+        mandatory: true
+        requires_discovery: false
+      - id: C5
+        statement: >
+          Must a partial-week upload be refused, or re-aggregated against stored daily data — which
+          requires storing days again and defeats the purpose
+        mandatory: true
+        requires_discovery: false
+    sources:
+      - source: .ai/research/307-theiss-dashboard-storage-grain.md
+        section: "0. Verdict in one page and 9. Product decisions a coarsening candidate would require"
+        findings: [THEISS-05]
+      - source: docs/90-adr/adr-008-theiss-row-reduction-grain-and-collapse.md
+        section: "Rejected alternatives, item 1 (time-grain coarsening) and When to revisit"
+        findings: [TRR-R2]
+      - source: docs/00-overview/decision-register.md
+        section: "TRR-R2, which keeps the daily base because arbitrary period endpoints can cut a week or year"
+        findings: [TRR-R2]
+    disposition:
+      decided_by: maintainer
+      decided_at: 2026-12-10
+      rationale: >
+        Time-grain coarsening is refused, so the five decisions it would have required have no subject and
+        are disposed as one refusal rather than five separate ones. The evidence is ADR-008's first rejected
+        alternative (accepted 2026-12-10, owner rulings dated 2026-12-09): a month-split ISO-week store is
+        non-exact and dominated, because it breaks the period control, G03's day cutoff, G04/G11 partial
+        weeks, the coverage counts, the day-exact overlap warning and APPEND slice identity, while the
+        week-by-month base is already larger than the exact base. TRR-R2 records the same ruling in the
+        register, and research 307 carried the exact index-and-predicate candidate into task 308 instead of
+        a grain change. A future coarsening proposal is a new objective under ADR-008's "When to revisit",
+        with the decisions above as its mandatory criteria.

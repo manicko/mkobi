@@ -147,10 +147,11 @@ GRAPH_CHECKS = (
     CHECK_MILESTONE_CONTINUATION,
 )
 #: The class -> owner that promotes it once its findings are removed. The
-#: migration task owns every live finding this window inherits.
+#: migration task cleared what it could; the precondition defects it reconciles
+#: without rewriting stay with the maintainer who decides them.
 PROMOTION_OWNERS: Mapping[str, str] = {
-    CHECK_DEPENDENCY: "395",
-    CHECK_PRIORITY: "395",
+    CHECK_DEPENDENCY: "maintainer",
+    CHECK_PRIORITY: "maintainer",
     CHECK_CONTINUITY: "395",
     CHECK_MILESTONE_CONTINUATION: "395",
 }

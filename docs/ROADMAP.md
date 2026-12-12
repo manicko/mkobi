@@ -43,13 +43,13 @@ related:
 
 | Milestone | Status | Owner | Objectives | Tasks open / ready / blocked | Next action |
 | --- | --- | --- | --- | --- | --- |
-| [PA-ING-05](roadmap/r-01-pa-ingestion.md#pa-ing-05) | in-progress | implementor | none | 0 / 0 / 0 | Acceptance gate: no open task; 17 delivered task(s) await acceptance |
-| [PA-ING-06](roadmap/r-01-pa-ingestion.md#pa-ing-06) | in-progress | implementor | none | 0 / 0 / 0 | Acceptance gate: no open task; 21 delivered task(s) await acceptance |
-| [IA-01](roadmap/r-03-identity-access.md#ia-01) | in-progress | tech-lead | none | 0 / 0 / 0 | Acceptance gate: no open task; 4 delivered task(s) await acceptance |
-| [M03](roadmap/r-02-m03-release.md#m03) | blocked | maintainer | none | 2 / 0 / 2 | Maintainer publishes the PR workflow, runs the hosted pilot, and supplies the registry and rollback inputs |
-| [TRR-01](roadmap/r-04-theiss-row-reduction.md#trr-01) | in-progress | tech-lead | none | 3 / 2 / 1 | 389 - Make a corpus-scale APPEND startable: the append-overlap pass must not outlive the execution lease |
-| [TRR-02](roadmap/r-04-theiss-row-reduction.md#trr-02) | in-progress | tech-lead | none | 11 / 2 / 9 | 309 - Verify Theiss aggregate optimization parity and performance |
-| [DAI-01](roadmap/r-05-dashboard-interaction-architecture.md#dai-01) | in-progress | tech-lead | none | 1 / 1 / 0 | 382 - Verify integrated interaction and performance |
+| [PA-ING-05](roadmap/r-01-pa-ingestion.md#pa-ing-05) | in-progress | implementor | active 1 | 0 / 0 / 0 | Acceptance gate: no open task; 17 delivered task(s) await acceptance |
+| [PA-ING-06](roadmap/r-01-pa-ingestion.md#pa-ing-06) | in-progress | implementor | active 1 | 0 / 0 / 0 | Acceptance gate: no open task; 21 delivered task(s) await acceptance |
+| [IA-01](roadmap/r-03-identity-access.md#ia-01) | in-progress | tech-lead | active 1 | 0 / 0 / 0 | Acceptance gate: no open task; 4 delivered task(s) await acceptance |
+| [M03](roadmap/r-02-m03-release.md#m03) | blocked | maintainer | active 1 | 2 / 0 / 2 | Maintainer publishes the PR workflow, runs the hosted pilot, and supplies the registry and rollback inputs |
+| [TRR-01](roadmap/r-04-theiss-row-reduction.md#trr-01) | in-progress | tech-lead | active 3, rejected 1 | 3 / 2 / 1 | 389 - Make a corpus-scale APPEND startable: the append-overlap pass must not outlive the execution lease |
+| [TRR-02](roadmap/r-04-theiss-row-reduction.md#trr-02) | in-progress | tech-lead | active 3 | 11 / 2 / 9 | 309 - Verify Theiss aggregate optimization parity and performance |
+| [DAI-01](roadmap/r-05-dashboard-interaction-architecture.md#dai-01) | in-progress | tech-lead | active 1 | 1 / 1 / 0 | 382 - Verify integrated interaction and performance |
 | [MAINT-01](roadmap/r-06-maintenance-quality.md#maint-01) | in-progress | tech-lead | none | 4 / 3 / 0 | 383 - Diagnose and fix the mixed-session defect that hangs `test-fresh` |
 | [PWF-01](roadmap/r-06-planning-workflow.md#pwf-01) | in-progress | tech-lead | active 1 | 1 / 0 / 0 | 395 waits on 392, 394 |
 
@@ -67,11 +67,35 @@ flowchart TD
     m_TRR_01["TRR-01 · Theiss row reduction and additive APPEND · in-progress"]
     m_TRR_02["TRR-02 · Theiss dashboard follow-ups · in-progress"]
     o_OBJ_001["OBJ-001 · active"]
+    o_OBJ_002["OBJ-002 · active"]
+    o_OBJ_003["OBJ-003 · active"]
+    o_OBJ_004["OBJ-004 · active"]
+    o_OBJ_005["OBJ-005 · active"]
+    o_OBJ_006["OBJ-006 · active"]
+    o_OBJ_007["OBJ-007 · active"]
+    o_OBJ_008["OBJ-008 · active"]
+    o_OBJ_009["OBJ-009 · active"]
+    o_OBJ_010["OBJ-010 · active"]
+    o_OBJ_011["OBJ-011 · active"]
+    o_OBJ_012["OBJ-012 · active"]
+    o_OBJ_013["OBJ-013 · rejected"]
+    m_DAI_01 --> o_OBJ_008
+    m_IA_01 --> o_OBJ_004
+    m_M03 --> o_OBJ_005
+    m_PA_ING_05 --> o_OBJ_002
+    m_PA_ING_06 --> o_OBJ_003
     m_PWF_01 --> o_OBJ_001
+    m_TRR_01 --> o_OBJ_006
+    m_TRR_01 --> o_OBJ_009
+    m_TRR_01 --> o_OBJ_010
+    m_TRR_01 --> o_OBJ_013
+    m_TRR_02 --> o_OBJ_007
+    m_TRR_02 --> o_OBJ_011
+    m_TRR_02 --> o_OBJ_012
     classDef milestone fill:#e0e7ff,stroke:#6366f1,color:#000000
     classDef objective fill:#fef3c7,stroke:#d97706,color:#000000
     class m_DAI_01,m_IA_01,m_M03,m_MAINT_01,m_PA_ING_05,m_PA_ING_06,m_PWF_01,m_TRR_01,m_TRR_02 milestone
-    class o_OBJ_001 objective
+    class o_OBJ_001,o_OBJ_002,o_OBJ_003,o_OBJ_004,o_OBJ_005,o_OBJ_006,o_OBJ_007,o_OBJ_008,o_OBJ_009,o_OBJ_010,o_OBJ_011,o_OBJ_012,o_OBJ_013 objective
 ```
 
 ## Milestone hierarchies
@@ -80,7 +104,9 @@ flowchart TD
 
 ```mermaid
 flowchart TD
+    g_acceptance_OBJ_002["acceptance · PA-ING-05 acceptance review: prove the eight accepts_when items at a pinned revision and record whether the milestone is awaiting acceptance or ab…"]
     m_PA_ING_05["PA-ING-05 · Ingestion correctness and typed boundaries · in-progress"]
+    o_OBJ_002["OBJ-002 · active"]
     t_259["259 · done · implementation"]
     t_260["260 · done · implementation"]
     t_261["261 · done · implementation"]
@@ -98,6 +124,8 @@ flowchart TD
     t_284["284 · done · implementation"]
     t_291["291 · done · implementation"]
     t_297["297 · done · implementation"]
+    g_acceptance_OBJ_002 -.-> o_OBJ_002
+    m_PA_ING_05 --> o_OBJ_002
     m_PA_ING_05 --> t_259
     m_PA_ING_05 --> t_260
     m_PA_ING_05 --> t_261
@@ -116,18 +144,24 @@ flowchart TD
     m_PA_ING_05 --> t_291
     m_PA_ING_05 --> t_297
     classDef done fill:#e8f5e9,stroke:#2e7d32,color:#1b5e20
+    classDef gate fill:#ffffff,stroke:#2f6f9f,stroke-dasharray:4 3,color:#000000
     classDef milestone fill:#e0e7ff,stroke:#6366f1,color:#000000
+    classDef objective fill:#fef3c7,stroke:#d97706,color:#000000
     class t_259,t_260,t_261,t_262,t_263,t_264,t_265,t_266,t_267,t_268,t_269,t_270,t_271,t_272,t_284,t_291,t_297 done
+    class g_acceptance_OBJ_002 gate
     class m_PA_ING_05 milestone
+    class o_OBJ_002 objective
 ```
 
 ### PA-ING-06 · Ingestion capacity, locks and residence
 
 ```mermaid
 flowchart TD
+    g_blocker_OBJ_003["blocked · PA-ING-06 blocker: task 282 is the only open task and it is blocked; nothing else is ready (missing: A live constrained-volume stack (the real non-ro…"]
     g_external_282_0["blocked_by · Nothing external blocks this task's own behavioural gate. The two remaining outstanding inputs — plan 11's reserve derivation (how the 4 GiB defau…"]
     g_external_399_0["blocked_by · Task 367 — the `test-acceptance` entry point and the acceptance override this procedure extends, which do not exist until that task lands; this is…"]
     m_PA_ING_06["PA-ING-06 · Ingestion capacity, locks and residence · in-progress"]
+    o_OBJ_003["OBJ-003 · active"]
     t_273["273 · done · implementation"]
     t_274["274 · done · implementation"]
     t_275["275 · done · implementation"]
@@ -149,8 +183,10 @@ flowchart TD
     t_398["398 · done · research"]
     t_399["399 · done · implementation"]
     t_401["401 · done · implementation"]
+    g_blocker_OBJ_003 -.-> o_OBJ_003
     g_external_282_0 -.-> t_282
     g_external_399_0 -.-> t_399
+    m_PA_ING_06 --> o_OBJ_003
     m_PA_ING_06 --> t_273
     m_PA_ING_06 --> t_274
     m_PA_ING_06 --> t_275
@@ -175,43 +211,57 @@ flowchart TD
     classDef blocker fill:#fdecea,stroke:#c0392b,color:#7b241c
     classDef done fill:#e8f5e9,stroke:#2e7d32,color:#1b5e20
     classDef milestone fill:#e0e7ff,stroke:#6366f1,color:#000000
-    class g_external_282_0,g_external_399_0 blocker
+    classDef objective fill:#fef3c7,stroke:#d97706,color:#000000
+    class g_blocker_OBJ_003,g_external_282_0,g_external_399_0 blocker
     class t_273,t_274,t_275,t_276,t_277,t_278,t_279,t_280,t_281,t_282,t_283,t_293,t_294,t_295,t_317,t_318,t_367,t_397,t_398,t_399,t_401 done
     class m_PA_ING_06 milestone
+    class o_OBJ_003 objective
 ```
 
 ### IA-01 · Identity and access remediation
 
 ```mermaid
 flowchart TD
+    g_acceptance_OBJ_004["acceptance · IA-01 acceptance review: prove the five accepts_when items at a pinned revision and record whether the milestone is awaiting acceptance or abandon…"]
     m_IA_01["IA-01 · Identity and access remediation · in-progress"]
+    o_OBJ_004["OBJ-004 · active"]
     t_287["287 · done · implementation"]
     t_289["289 · done · implementation"]
     t_290["290 · done · implementation"]
     t_296["296 · done · implementation"]
+    g_acceptance_OBJ_004 -.-> o_OBJ_004
+    m_IA_01 --> o_OBJ_004
     m_IA_01 --> t_287
     m_IA_01 --> t_289
     m_IA_01 --> t_290
     m_IA_01 --> t_296
     classDef done fill:#e8f5e9,stroke:#2e7d32,color:#1b5e20
+    classDef gate fill:#ffffff,stroke:#2f6f9f,stroke-dasharray:4 3,color:#000000
     classDef milestone fill:#e0e7ff,stroke:#6366f1,color:#000000
+    classDef objective fill:#fef3c7,stroke:#d97706,color:#000000
     class t_287,t_289,t_290,t_296 done
+    class g_acceptance_OBJ_004 gate
     class m_IA_01 milestone
+    class o_OBJ_004 objective
 ```
 
 ### M03 · Hosted CI, dependency reports and release qualification
 
 ```mermaid
 flowchart TD
+    g_blocker_OBJ_005["blocked · M03 blocker: the registry records the milestone as blocked and no open task is ready (missing: Maintainer publishes the PR workflow, runs the hosted…"]
     g_milestone_M03["blocked · Maintainer publishes the PR workflow, runs the hosted pilot, and supplies the registry and rollback inputs"]
     m_M03["M03 · Hosted CI, dependency reports and release qualification · blocked"]
+    o_OBJ_005["OBJ-005 · active"]
     t_208["208 · done · implementation"]
     t_209["209 · done · implementation"]
     t_210["210 · blocked · verification"]
     t_248["248 · done · implementation"]
     t_251["251 · done · implementation"]
     t_252["252 · blocked · implementation"]
+    g_blocker_OBJ_005 -.-> o_OBJ_005
     g_milestone_M03 -.-> m_M03
+    m_M03 --> o_OBJ_005
     m_M03 --> t_208
     m_M03 --> t_209
     m_M03 --> t_210
@@ -221,10 +271,12 @@ flowchart TD
     classDef blocker fill:#fdecea,stroke:#c0392b,color:#7b241c
     classDef done fill:#e8f5e9,stroke:#2e7d32,color:#1b5e20
     classDef milestone fill:#e0e7ff,stroke:#6366f1,color:#000000
+    classDef objective fill:#fef3c7,stroke:#d97706,color:#000000
     classDef task fill:#cfe8ff,stroke:#2f6f9f,color:#000000
-    class g_milestone_M03 blocker
+    class g_blocker_OBJ_005,g_milestone_M03 blocker
     class t_208,t_209,t_248,t_251 done
     class m_M03 milestone
+    class o_OBJ_005 objective
     class t_210,t_252 task
 ```
 
@@ -232,8 +284,14 @@ flowchart TD
 
 ```mermaid
 flowchart TD
+    d_OBJ_009["decision · Exact-replay warning: no task, no register row and no gate has ever owned O3"]
+    d_OBJ_010["decision · Base-key confirmation: implicit only, so the ledger holds the question until an owner rules"]
     g_blocker_338["blocked · prerequisite 321 is a research task whose research_verdict is not recorded, so its dependent is not released"]
     m_TRR_01["TRR-01 · Theiss row reduction and additive APPEND · in-progress"]
+    o_OBJ_006["OBJ-006 · active"]
+    o_OBJ_009["OBJ-009 · active"]
+    o_OBJ_010["OBJ-010 · active"]
+    o_OBJ_013["OBJ-013 · rejected"]
     t_319["319 · done · implementation"]
     t_320["320 · done · implementation"]
     t_321["321 · done · research"]
@@ -258,7 +316,13 @@ flowchart TD
     t_364["364 · done · research"]
     t_366["366 · done · implementation"]
     t_389["389 · ready · bugfix"]
+    d_OBJ_009 -.-> o_OBJ_009
+    d_OBJ_010 -.-> o_OBJ_010
     g_blocker_338 -.-> t_338
+    m_TRR_01 --> o_OBJ_006
+    m_TRR_01 --> o_OBJ_009
+    m_TRR_01 --> o_OBJ_010
+    m_TRR_01 --> o_OBJ_013
     m_TRR_01 --> t_319
     m_TRR_01 --> t_320
     m_TRR_01 --> t_321
@@ -284,12 +348,16 @@ flowchart TD
     m_TRR_01 --> t_366
     m_TRR_01 --> t_389
     classDef blocker fill:#fdecea,stroke:#c0392b,color:#7b241c
+    classDef decision fill:#dcfce7,stroke:#16a34a,color:#000000
     classDef done fill:#e8f5e9,stroke:#2e7d32,color:#1b5e20
     classDef milestone fill:#e0e7ff,stroke:#6366f1,color:#000000
+    classDef objective fill:#fef3c7,stroke:#d97706,color:#000000
     classDef task fill:#cfe8ff,stroke:#2f6f9f,color:#000000
     class g_blocker_338 blocker
+    class d_OBJ_009,d_OBJ_010 decision
     class t_319,t_320,t_321,t_322,t_323,t_324,t_325,t_326,t_327,t_328,t_329,t_330,t_331,t_332,t_333,t_334,t_335,t_336,t_337,t_364,t_366 done
     class m_TRR_01 milestone
+    class o_OBJ_006,o_OBJ_009,o_OBJ_010,o_OBJ_013 objective
     class t_338,t_339,t_389 task
 ```
 
@@ -297,6 +365,7 @@ flowchart TD
 
 ```mermaid
 flowchart TD
+    d_OBJ_012["decision · Visible dimension notice: the machine-readable count exists, the visible one is undecided"]
     g_blocker_216["blocked · prerequisite '214' is neither a task in either queue nor a retired id with an archive receipt"]
     g_blocker_314["blocked · prerequisite 346 is a research task whose research_verdict is not recorded, so its dependent is not released"]
     g_blocker_316["blocked · prerequisite 355 is a research task whose research_verdict is not recorded, so its dependent is not released"]
@@ -307,6 +376,9 @@ flowchart TD
     g_blocker_362["blocked · prerequisite 342 is a research task whose research_verdict is not recorded, so its dependent is not released"]
     g_blocker_365["blocked · prerequisite 342 is a research task whose research_verdict is not recorded, so its dependent is not released"]
     m_TRR_02["TRR-02 · Theiss dashboard follow-ups · in-progress"]
+    o_OBJ_007["OBJ-007 · active"]
+    o_OBJ_011["OBJ-011 · active"]
+    o_OBJ_012["OBJ-012 · active"]
     t_216["216 · blocked · verification"]
     t_309["309 · ready · verification"]
     t_314["314 · blocked · verification"]
@@ -338,6 +410,7 @@ flowchart TD
     t_363["363 · done · implementation"]
     t_365["365 · blocked · implementation"]
     t_368["368 · done · implementation"]
+    d_OBJ_012 -.-> o_OBJ_012
     g_blocker_216 -.-> t_216
     g_blocker_314 -.-> t_314
     g_blocker_316 -.-> t_316
@@ -347,6 +420,9 @@ flowchart TD
     g_blocker_361 -.-> t_361
     g_blocker_362 -.-> t_362
     g_blocker_365 -.-> t_365
+    m_TRR_02 --> o_OBJ_007
+    m_TRR_02 --> o_OBJ_011
+    m_TRR_02 --> o_OBJ_012
     m_TRR_02 --> t_216
     m_TRR_02 --> t_309
     m_TRR_02 --> t_314
@@ -379,12 +455,16 @@ flowchart TD
     m_TRR_02 --> t_365
     m_TRR_02 --> t_368
     classDef blocker fill:#fdecea,stroke:#c0392b,color:#7b241c
+    classDef decision fill:#dcfce7,stroke:#16a34a,color:#000000
     classDef done fill:#e8f5e9,stroke:#2e7d32,color:#1b5e20
     classDef milestone fill:#e0e7ff,stroke:#6366f1,color:#000000
+    classDef objective fill:#fef3c7,stroke:#d97706,color:#000000
     classDef task fill:#cfe8ff,stroke:#2f6f9f,color:#000000
     class g_blocker_216,g_blocker_314,g_blocker_316,g_blocker_358,g_blocker_359,g_blocker_360,g_blocker_361,g_blocker_362,g_blocker_365 blocker
+    class d_OBJ_012 decision
     class t_340,t_341,t_342,t_343,t_344,t_345,t_346,t_347,t_348,t_349,t_350,t_351,t_352,t_353,t_354,t_355,t_356,t_357,t_363,t_368 done
     class m_TRR_02 milestone
+    class o_OBJ_007,o_OBJ_011,o_OBJ_012 objective
     class t_216,t_309,t_314,t_315,t_316,t_358,t_359,t_360,t_361,t_362,t_365 task
 ```
 
@@ -393,6 +473,7 @@ flowchart TD
 ```mermaid
 flowchart TD
     m_DAI_01["DAI-01 · Dashboard interaction architecture and filter performance · in-progress"]
+    o_OBJ_008["OBJ-008 · active"]
     t_369["369 · done · implementation"]
     t_370["370 · done · implementation"]
     t_371["371 · done · implementation"]
@@ -407,6 +488,7 @@ flowchart TD
     t_380["380 · done · documentation"]
     t_381["381 · done · documentation"]
     t_382["382 · ready · verification"]
+    m_DAI_01 --> o_OBJ_008
     m_DAI_01 --> t_369
     m_DAI_01 --> t_370
     m_DAI_01 --> t_371
@@ -423,9 +505,11 @@ flowchart TD
     m_DAI_01 --> t_382
     classDef done fill:#e8f5e9,stroke:#2e7d32,color:#1b5e20
     classDef milestone fill:#e0e7ff,stroke:#6366f1,color:#000000
+    classDef objective fill:#fef3c7,stroke:#d97706,color:#000000
     classDef task fill:#cfe8ff,stroke:#2f6f9f,color:#000000
     class t_369,t_370,t_371,t_372,t_373,t_374,t_375,t_376,t_377,t_378,t_379,t_380,t_381 done
     class m_DAI_01 milestone
+    class o_OBJ_008 objective
     class t_382 task
 ```
 
@@ -847,13 +931,17 @@ Colour is an entity cue; the label carries the state.
 ## Integrity findings
 
 - **continuity** · `OBJ-001` — is active with no continuation: no ready task serves it and it records no planned stage, decision, gate or owned blocker. Owner `tech-lead`: supply a ready task, a planned stage with a trigger, a pending decision, an owned blocker or a ready acceptance gate.
-- **dependency** · `028` prerequisite `098` — is neither a task in either queue nor a retired id with an archive receipt. Owner `395`: resolve the reference as a durable receipt, repair it with its reason, or record the missing prerequisite as a visible blocker.
-- **dependency** · `106` prerequisite `105` — is neither a task in either queue nor a retired id with an archive receipt. Owner `395`: resolve the reference as a durable receipt, repair it with its reason, or record the missing prerequisite as a visible blocker.
-- **dependency** · `154` prerequisite `153` — is neither a task in either queue nor a retired id with an archive receipt. Owner `395`: resolve the reference as a durable receipt, repair it with its reason, or record the missing prerequisite as a visible blocker.
-- **dependency** · `187` prerequisite `186` — is neither a task in either queue nor a retired id with an archive receipt. Owner `395`: resolve the reference as a durable receipt, repair it with its reason, or record the missing prerequisite as a visible blocker.
-- **dependency** · `210` prerequisite `234` — is neither a task in either queue nor a retired id with an archive receipt. Owner `395`: resolve the reference as a durable receipt, repair it with its reason, or record the missing prerequisite as a visible blocker.
-- **dependency** · `216` prerequisite `214` — is neither a task in either queue nor a retired id with an archive receipt. Owner `395`: resolve the reference as a durable receipt, repair it with its reason, or record the missing prerequisite as a visible blocker.
-- **dependency** · `216` prerequisite `215` — is neither a task in either queue nor a retired id with an archive receipt. Owner `395`: resolve the reference as a durable receipt, repair it with its reason, or record the missing prerequisite as a visible blocker.
+- **continuity** · `OBJ-006` — is active with no continuation: no ready task serves it and it records no planned stage, decision, gate or owned blocker. Owner `tech-lead`: supply a ready task, a planned stage with a trigger, a pending decision, an owned blocker or a ready acceptance gate.
+- **continuity** · `OBJ-007` — is active with no continuation: no ready task serves it and it records no planned stage, decision, gate or owned blocker. Owner `tech-lead`: supply a ready task, a planned stage with a trigger, a pending decision, an owned blocker or a ready acceptance gate.
+- **continuity** · `OBJ-008` — is active with no continuation: no ready task serves it and it records no planned stage, decision, gate or owned blocker. Owner `tech-lead`: supply a ready task, a planned stage with a trigger, a pending decision, an owned blocker or a ready acceptance gate.
+- **continuity** · `OBJ-011` — is active with no continuation: no ready task serves it and it records no planned stage, decision, gate or owned blocker. Owner `tech-lead`: supply a ready task, a planned stage with a trigger, a pending decision, an owned blocker or a ready acceptance gate.
+- **dependency** · `028` prerequisite `098` — is neither a task in either queue nor a retired id with an archive receipt. Owner `maintainer`: resolve the reference as a durable receipt, repair it with its reason, or record the missing prerequisite as a visible blocker.
+- **dependency** · `106` prerequisite `105` — is neither a task in either queue nor a retired id with an archive receipt. Owner `maintainer`: resolve the reference as a durable receipt, repair it with its reason, or record the missing prerequisite as a visible blocker.
+- **dependency** · `154` prerequisite `153` — is neither a task in either queue nor a retired id with an archive receipt. Owner `maintainer`: resolve the reference as a durable receipt, repair it with its reason, or record the missing prerequisite as a visible blocker.
+- **dependency** · `187` prerequisite `186` — is neither a task in either queue nor a retired id with an archive receipt. Owner `maintainer`: resolve the reference as a durable receipt, repair it with its reason, or record the missing prerequisite as a visible blocker.
+- **dependency** · `210` prerequisite `234` — is neither a task in either queue nor a retired id with an archive receipt. Owner `maintainer`: resolve the reference as a durable receipt, repair it with its reason, or record the missing prerequisite as a visible blocker.
+- **dependency** · `216` prerequisite `214` — is neither a task in either queue nor a retired id with an archive receipt. Owner `maintainer`: resolve the reference as a durable receipt, repair it with its reason, or record the missing prerequisite as a visible blocker.
+- **dependency** · `216` prerequisite `215` — is neither a task in either queue nor a retired id with an archive receipt. Owner `maintainer`: resolve the reference as a durable receipt, repair it with its reason, or record the missing prerequisite as a visible blocker.
 - **milestone-continuation** · `IA-01` — is in-progress with no open task, so nothing distinguishes acceptance from abandonment. Owner `tech-lead`: accept the milestone or record the next stage.
 - **milestone-continuation** · `PA-ING-05` — is in-progress with no open task, so nothing distinguishes acceptance from abandonment. Owner `implementor`: accept the milestone or record the next stage.
 - **milestone-continuation** · `PA-ING-06` — is in-progress with no open task, so nothing distinguishes acceptance from abandonment. Owner `implementor`: accept the milestone or record the next stage.

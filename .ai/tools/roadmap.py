@@ -51,6 +51,15 @@ repository; task state is read from ``.ai/tasks/{todo,done}`` by the
     refusal exits ``1`` with its stable code on stdout; a held lock or an
     unreadable checkout exits ``2``.
 
+``migrate``
+    Plans, applies or rolls back the live migration of
+    :mod:`planning_migrate`. Without ``--apply`` it prints every planned action
+    with its reason and writes nothing; with ``--apply`` it writes the corpus as
+    one journaled transaction, regenerates the views, measures the check and
+    records the tracked migration report; ``--rollback REVISION`` restores the
+    pre-migration bytes from the revision the report pins. A rerun plans no
+    write and leaves the report byte-identical.
+
 ``docs-audit``
     Prints the documentation review state - owner, cadence, last review, next
     due, overdue days, record path, report path and covered scope - and returns
@@ -130,7 +139,9 @@ FAIL (exit ``1``)
 
 WARN (printed, exit stays ``0``)
     1. A milestone's ``review_by`` is in the past (or is not a date).
-    2. A file in ``.ai/tasks/done/`` does not carry ``status: done``.
+    2. A file in ``.ai/tasks/done/`` does not carry ``status: done``. Task 395
+       classified the class from git evidence; a record it could not prove stays
+       here, owned by ``maintainer``, until the class is empty and is promoted.
     3. A file in ``.ai/tmp/`` is older than 14 days and its name is not
        referenced by any tracked file.
     4. ``dependency``: a prerequisite is dangling, self-referential, cyclic,
@@ -146,7 +157,8 @@ WARN (printed, exit stays ``0``)
        is a task, a blocker, a decision or an acceptance gate.
     8. ``closure-state``: a terminal record in ``done/`` whose closure block is
        incomplete, or a research or audit record without a recorded verdict.
-       Promotion owner is ``395`` while the legacy closures stand.
+       After task 395 every remaining finding is a record the migration could not
+       prove; it stays visible, owned by ``maintainer``.
     9. ``docs-link``: a broken anchor on the declared
        :data:`planning_docs.KNOWN_BROKEN_ANCHORS` baseline, with owner ``394``.
     10. ``frontmatter``: a dangling ``related`` entry on the declared
@@ -158,15 +170,18 @@ WARN (printed, exit stays ``0``)
         reviewer, the next due date and the ``docs-audit --due`` command. This
         class is never promoted in ``check``.
     13. The loader's declared legacy record tolerances (an absent ``type`` or
-        ``priority``, a status outside the vocabulary), owner ``395``.
+        ``priority``, a status outside the vocabulary), owner ``maintainer``:
+        after task 395 these are records the migration deliberately did not
+        rewrite.
 
     Classes 4-7 come from :mod:`planning_graph`, the one readiness and
     integrity implementation this module consumes. Classes 9-13 and the FAIL
     classes 12-17 come from :mod:`planning_docs`, the one documentation reader.
     Under the milestone's temporary compatibility policy each enters as
-    ``WARN`` with an enumerable finding set and a named promotion owner (``395``
-    promotes the ones it clears); none is hidden, and none reddens the build for
-    a defect the milestone has already scheduled.
+    ``WARN`` with an enumerable finding set and a named promotion owner; task 395
+    cleared and promoted the classes it could prove, and every finding it left
+    names the owner who removes it. None is hidden, and none reddens the build
+    for a defect the milestone has already scheduled.
 
 Interpretation notes (deliberate, because the contract is silent):
 
@@ -238,6 +253,7 @@ import planning_acceptance
 import planning_docs
 import planning_graph
 import planning_lifecycle
+import planning_migrate
 import planning_render
 import planning_retention
 import planning_state
@@ -310,7 +326,14 @@ TERMINAL_TASK_STATUSES = frozenset({
 })
 #: The closure-state class and its promotion owner while legacy closures stand.
 CHECK_CLOSURE_STATE = "closure-state"
-CLOSURE_PROMOTION_OWNER = "395"
+#: The done-queue contradiction class. Task 395 proved every record it could
+#: prove, so the class holds no finding and is a blocking invariant from the
+#: cutover commit; the closure-state class stays ``WARN`` for the records the
+#: migration could not prove, and each names the maintainer who owns them.
+CHECK_DONE_STATUS = "done-status"
+DONE_STATUS_LEVEL = LEVEL_WARN
+CLOSURE_STATE_LEVEL = LEVEL_WARN
+CLOSURE_PROMOTION_OWNER = "maintainer"
 RESEARCH_TASK_TYPES = frozenset({"research", "audit"})
 # The queues that hold unfinished work. ``done`` is finished by location, and
 # ``plan/`` is no longer a queue: open work is ``todo/`` only.
@@ -1309,11 +1332,15 @@ def _check_done_statuses(
 ) -> None:
     """WARN 2 and 8: the done queue and its recorded closure state.
 
-    WARN 2 is the pre-existing rule: a task archived under ``done/`` still
-    claims a non-terminal status. WARN 8 is the closure contract's presence
-    check: a terminal record must carry a complete closure block, and a
-    research or audit record must carry its verdict. Neither rewrites a value:
-    a record whose terminal state cannot be proven keeps its visible status.
+    WARN 2 was the pre-existing rule: a task archived under ``done/`` still
+    claims a non-terminal status. Task 395 classified the whole set from git
+    evidence; the class holds only the records it could not prove, each owned by
+    the maintainer, and it is promoted to ``FAIL`` in the commit that empties it.
+    WARN 8 is the closure contract's presence check: a terminal record must carry
+    a complete closure block, and a research or audit record must carry its
+    verdict. Every remaining closure-state finding is a record the migration could
+    not prove; it stays visible, owned by the maintainer, and no value is
+    rewritten to make it pass.
     """
     prefix = f"{DONE_DIRECTORY.as_posix()}/"
     by_path = {record.source_path: record for record in records}
@@ -1325,9 +1352,10 @@ def _check_done_statuses(
         if status not in TERMINAL_TASK_STATUSES:
             findings.append(
                 Finding(
-                    LEVEL_WARN,
-                    "done-status",
-                    f"{task.path} sits in the done queue with status {shown!r}",
+                    DONE_STATUS_LEVEL,
+                    CHECK_DONE_STATUS,
+                    f"{task.path} sits in the done queue with status {shown!r} "
+                    f"(owner {CLOSURE_PROMOTION_OWNER})",
                 )
             )
             continue
@@ -1339,10 +1367,10 @@ def _check_done_statuses(
         if reasons:
             findings.append(
                 Finding(
-                    LEVEL_WARN,
+                    CLOSURE_STATE_LEVEL,
                     CHECK_CLOSURE_STATE,
                     f"{task.path} {'; '.join(reasons)} "
-                    f"(promotion owner {CLOSURE_PROMOTION_OWNER})",
+                    f"(owner {CLOSURE_PROMOTION_OWNER})",
                 )
             )
 
@@ -2141,6 +2169,94 @@ def command_objective(root: Path, options: argparse.Namespace) -> int:
 # ---------------------------------------------------------------------------
 
 
+def _finding_counts(findings: Sequence[Finding]) -> dict[str, int]:
+    """Return the ``fail``/``warn`` counts of the check verdict."""
+    return {
+        "fail": sum(1 for finding in findings if finding.level == LEVEL_FAIL),
+        "warn": sum(1 for finding in findings if finding.level == LEVEL_WARN),
+    }
+
+
+def _class_counts(findings: Sequence[Finding]) -> dict[str, int]:
+    """Return one count per warning class, for the report's owner table."""
+    counts: dict[str, int] = {}
+    for finding in findings:
+        if finding.level != LEVEL_WARN:
+            continue
+        counts[finding.check] = counts.get(finding.check, 0) + 1
+    return counts
+
+
+def command_migrate(root: Path, options: argparse.Namespace) -> int:
+    """Run the live migration, its report or its rollback.
+
+    Without ``--apply`` the planned actions and their reasons are printed and no
+    tracked file is touched. With ``--apply`` the corpus is written as one
+    journaled transaction, the generated views are regenerated, the check is
+    measured, and the tracked migration report records both verdicts. A rerun on
+    a migrated corpus plans no write and leaves the report byte-identical.
+    ``--rollback`` restores the pre-migration bytes from the pinned revision.
+    """
+    try:
+        if options.rollback:
+            result = planning_migrate.rollback(root, options.rollback)
+            _write_stdout(
+                f"roadmap migrate: rolled back {len(result.applied)} file(s) from "
+                f"{options.rollback[:8]}\n"
+            )
+            return EXIT_OK
+        before = run_checks(root)
+        plan = planning_migrate.plan_migration(root)
+        if not options.apply:
+            _write_stdout(
+                planning_migrate.render_dry_run(plan, _finding_counts(before))
+            )
+            return EXIT_OK
+        result = planning_migrate.apply_migration(root, plan)
+        if result.noop:
+            after = before
+            idempotent = True
+        else:
+            if (root / ROADMAP_DOC).is_file() and command_render(root) != EXIT_OK:
+                _write_stdout(
+                    "roadmap migrate: the corpus is migrated; the generated view "
+                    "could not be regenerated\n"
+                )
+            after = run_checks(root)
+            idempotent = not planning_migrate.plan_migration(root).writes
+        written = planning_migrate.write_report(
+            root,
+            plan,
+            transaction=result.transaction,
+            before=_finding_counts(before),
+            after=_finding_counts(after),
+            after_classes=_class_counts(after),
+            findings=[(f.level, f.check, f.detail) for f in after],
+            idempotent=idempotent,
+        )
+    except planning_migrate.MigrationRefused as exc:
+        _write_stdout(f"roadmap migrate: refused: {exc.detail}\n")
+        return EXIT_FAIL
+    except planning_write.WriterLockTimeout as exc:
+        _write_stdout(f"roadmap migrate: {exc.code}: {exc.detail}\n")
+        return EXIT_USAGE
+    except planning_write.WriteConflict as exc:
+        _write_stdout(f"roadmap migrate: {exc.code}: {exc.detail}\n")
+        return EXIT_FAIL
+    _write_stdout(
+        f"roadmap migrate: {len(result.applied)} file(s) in transaction "
+        f"{result.transaction or '<no-op>'}; check "
+        f"{_finding_counts(after)['fail']} fail, "
+        f"{_finding_counts(after)['warn']} warn\n"
+    )
+    _write_stdout(
+        "roadmap migrate: report "
+        f"{written or planning_migrate.REPORT_PATH} "
+        f"({'written' if written else 'unchanged'})\n"
+    )
+    return EXIT_FAIL if _finding_counts(after)["fail"] else EXIT_OK
+
+
 def _build_parser() -> argparse.ArgumentParser:
     """Return the CLI parser, accepting both PowerShell and POSIX spellings."""
     parser = argparse.ArgumentParser(
@@ -2233,6 +2349,30 @@ def _build_parser() -> argparse.ArgumentParser:
                 default=None,
                 help="The acceptance date as ISO YYYY-MM-DD (default: today).",
             )
+    migrate = commands.add_parser(
+        "migrate",
+        help="Plan, apply or roll back the live planning migration.",
+        allow_abbrev=False,
+    )
+    migrate.add_argument(
+        "-Root",
+        "--root",
+        dest="root",
+        type=Path,
+        default=None,
+        help="Repository root to use (default: the checkout holding this tool).",
+    )
+    migrate.add_argument(
+        "--apply",
+        action="store_true",
+        help="Write the planned state transition; without it nothing is written.",
+    )
+    migrate.add_argument(
+        "--rollback",
+        default=None,
+        metavar="REVISION",
+        help="Restore the pre-migration bytes recorded at REVISION.",
+    )
     return parser
 
 
@@ -2257,6 +2397,8 @@ def main(argv: Sequence[str] | None = None, *, root: Path | None = None) -> int:
             return command_objective(resolved, options)
         if options.command == "milestone":
             return command_milestone(resolved, options)
+        if options.command == "migrate":
+            return command_migrate(resolved, options)
         if options.command == "docs-audit":
             return command_docs_audit(resolved)
         return command_check(resolved)
