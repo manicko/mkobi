@@ -157,6 +157,7 @@ milestones:
     title: Publication phase capacity
     status: in-progress
     owner: tech-lead
+    plan: .ai/plans/97-publication-capacity-and-test-environment.md
     review_by: 2026-12-24
     accepts_when:
       - The publication phase's dominant term is re-derived from measurement: the internal split of `publication_committed.store_ms` into document assembly, the upsert itself and index maintenance, with the statement and index evidence at the recorded scale
@@ -171,6 +172,7 @@ milestones:
     title: Test environment and queue hygiene
     status: planned
     owner: tech-lead
+    plan: .ai/plans/97-publication-capacity-and-test-environment.md
     accepts_when:
       - The full test gate runs in the shipped test container, or the limitation is resolved and its resulting command recorded, or the residual is bounded with evidence and a named owner
       - The test-isolation defect carries a recorded reproducer, a diagnosis, and a fix or an explicit bound, and the mixed-session failure no longer depends on fixture closure by accident
