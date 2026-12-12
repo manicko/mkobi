@@ -25,10 +25,39 @@ description: >-
   actually renders, corrects the contradicting docstring, and lets the controls whose
   predicate identity is now equal share one statement, with pages and validity unchanged.
 
+# ── Addendum 2026-12-12 · tech-lead · statement-count premise corrected after measurement ──
+# Evidence: `.ai/tmp/dai-01/371-statement-count.txt`, measured on the shipped `theiss` package at
+# source commit `ef2843bd`; this card was reopened by `62ab423a` after its source work was accepted.
+#
+# What was measured: one full options-only read costs 5 statements BEFORE the key change and 5
+# AFTER — 3 vocabulary statements, 1 `_observed_bounds` for the period control and 1 coverage
+# aggregate in both revisions — with pages, page order, validity and totals byte-identical. The
+# expected "4 vocabulary groups; `entity_ids` and `profile-year` share one group; 5 -> 4" did not
+# reproduce and cannot: `entity_scope.entity_ids` and `entity_scope.dimension_mode` are constant for
+# every control within one request, so they never split a statement inside a request. The old key
+# was a slot signature that partitioned finer than the SQL *across* requests, which is exactly the
+# false dependency a declaration built from it would have published. The committed
+# `test_grouped_option_pass_issues_one_statement_per_shared_context` already asserted three
+# vocabulary groups before this task, and
+# `test_full_option_store_costs_one_statement_per_predicate_context` pins the corrected shape.
+#
+# Therefore this task's product is the key, not a per-request statement reduction: the key equals
+# the identity of the predicate `row_conditions` renders, so a brand or dimension-mode edit no longer
+# claims to invalidate a vocabulary — the basis `374`'s declaration rests on. The 5 -> 4 total
+# belongs to `372`'s `chart_ids` guard, which removes the coverage statement.
+#
+# Wording above the goals, in `extra_context` ("4 vocabulary groups ... = 4 statements") and in the
+# `merge_equal_contexts` change ("taking the full store from 5 statements to 4") is preserved as
+# provenance and is superseded wherever it conflicts with this addendum. The key requirement, the
+# parity requirement, `depends_on`, `files`, `out_of_scope` and the rest of the `changes` list are
+# unchanged.
+
 goals:
   - the grouping key equals the identity of the predicate `row_conditions` renders
   - '`entity_ids` and `dimension_mode` no longer re-key a context'
-  - the Theiss full option store drops from 5 statements to 4
+  - the key equals the identity of the predicate `row_conditions` renders; the shipped full store's
+    option reads are pinned at 3 vocabulary + 1 bounds; the fifth (coverage) statement is removed by
+    372's `chart_ids` guard, not by this card
   - pages and validity are parity-identical before and after
 
 extra_context: |-
@@ -104,8 +133,13 @@ acceptance_criteria:
     A unit test proves that a brand-selection change leaves the option-context key unchanged
     while a category change moves it.
   - >-
-    The Theiss full option store executes 4 statements instead of 5, measured on the same
-    request and dataset.
+    The option-context key is the identity of the predicate `row_conditions` renders: an `entity_ids`
+    or `dimension_mode` change leaves it unchanged, while a `category_ids`, audience, legacy
+    `category`, `advertisers`, date-interval or `profile_year` change moves it together with the SQL
+    the predicate composes. On the shipped `theiss` package a full-store request is measured and
+    pinned at 3 vocabulary statements plus 1 bounds statement (4 option reads); the 4-statement
+    total, with the coverage aggregate removed, is delivered by 372's `chart_ids` guard and is not
+    claimed here.
   - >-
     Pages and validity are parity-identical before and after on the fixture: same values, same
     totals, same `validity` payloads, same page order.
@@ -116,9 +150,18 @@ acceptance_evidence:
   - >-
     Criterion 1: the added unit tests, named, with their passing output.
   - >-
-    Criterion 2: the statement count captured with the existing connection-level
-    `before_cursor_execute` listener (`tests/test_aggregated_read_path.py`) for one full-store request
-    before and after, under `.ai/tmp/dai-01/371-statement-count.txt`.
+    Criterion 2: the before/after measurement in `.ai/tmp/dai-01/371-statement-count.txt` (source
+    commit `ef2843bd`), captured with `tests.dashboard_packages.query_fixtures.capture_query_reads`
+    (`after_cursor_execute`, `aggregated_data` SELECTs only): `full_selected` reads 5 statements on
+    both sides of the change with the identical composition — 3 vocabulary + 1 `_observed_bounds` +
+    1 coverage — and the same composition holds for every recorded scenario. The same file carries
+    the parity diff (identifiers normalised to `<uuid>`; pages, page order, per-control
+    `exclude_values`/validity, `total_count` and `coverage` byte-identical). The pin is
+    `test_full_option_store_costs_one_statement_per_predicate_context` (3 vocabulary + 1 bounds = 4
+    option reads), with `test_option_context_key_ignores_the_entity_selection_and_dimension_mode` and
+    `test_option_context_key_moves_exactly_with_the_rendered_predicate` asserting that the key equals
+    the rendered predicate identity. The 5 -> 4 total is 372's coverage boundary and is not claimed
+    here.
   - >-
     Criterion 3: the recorded before/after response bodies for the fixture request with a diff
     that is limited to statement grouping and carries no page or validity difference.
