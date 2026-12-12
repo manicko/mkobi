@@ -207,7 +207,7 @@ milestones:
   - id: EB-01
     track: eb
     title: Execution batches for coordinated decision cycles
-    status: planned
+    status: in-progress
     owner: tech-lead
     plan: .ai/plans/98-execution-batch.md
     review_by: 2027-01-15
