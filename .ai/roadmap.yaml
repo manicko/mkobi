@@ -155,8 +155,9 @@ milestones:
   - id: PERF-02
     track: perf
     title: Publication phase capacity
-    status: planned
+    status: in-progress
     owner: tech-lead
+    review_by: 2026-12-24
     accepts_when:
       - The publication phase's dominant term is re-derived from measurement: the internal split of `publication_committed.store_ms` into document assembly, the upsert itself and index maintenance, with the statement and index evidence at the recorded scale
       - Every applied change is selected from that measurement and carries its own before/after at the same scope, policy and container envelope, with the rejected candidates named and the measurement that rejected each
