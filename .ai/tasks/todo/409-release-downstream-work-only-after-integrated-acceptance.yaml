@@ -1,0 +1,145 @@
+id: '409'
+title: "Release downstream work only after integrated acceptance and keep batch retention safe"
+type: implementation
+status: pending
+priority: high
+risk: high
+roadmap_milestone: EB-01
+objective: OBJ-014
+executor: implementor
+verification_owner: validator
+
+depends_on:
+  - "408"
+
+source_reference: .ai/plans/98-execution-batch.md
+source_section: >-
+  "Decisions already fixed" items 13 and 15 - downstream readiness only after integrated acceptance,
+  and the retention rule that preserves integrated outcome evidence while keeping retired ids
+  resolvable.
+source_findings: ["EB-01"]
+
+description: >-
+  Close the two edges of a batch's life that surround closure. Downstream: a task that depends on a
+  batch depends on the parent's accepted outcome, not on the last member that happened to finish, so its
+  readiness changes only when the integrated acceptance is recorded, and a member's own `done` never
+  releases anything. Retention: when the accepted milestone is cleaned up, the batch's integrated
+  outcome evidence survives in the objective record and the receipts, the retired child ids stay
+  resolvable, and a later reader can still answer what the batch delivered without the deleted files.
+  The cleanup refuses to delete the only copy of an integrated outcome, refuses to delete an artifact a
+  live dependent still resolves through, and a second apply appends no duplicate receipt row. The
+  existing receipts block and the existing purge preflight are the mechanism; this task teaches them
+  about membership rather than adding a second cleanup path. Retention for milestones with no batch
+  behaves exactly as it does today.
+
+goals:
+  - make a dependent on a batch wait for the parent's accepted outcome, not a member's completion
+  - keep a member's independent `done` from releasing any downstream task
+  - preserve the integrated outcome evidence in the objective record across cleanup
+  - keep every retired child id resolvable through the archive receipts after deletion
+  - refuse a deletion that would leave a live dependent unresolvable or destroy the only copy
+  - keep the whole batch retention path idempotent and interruption-safe
+
+changes:
+  - action: modify
+    description: >-
+      Teach the receipt writer and the purge preflight that an accepted batch's children are satisfied
+      through the parent's integrated outcome, so each child id is recorded and resolvable after the
+      files are gone.
+    code_hint: |
+      receipts: one entry per child id, outcome naming the parent acceptance
+      preflight: refuse when the artifact is the sole copy of the integrated outcome
+                refuse when a live dependent resolves through it
+  - action: modify
+    description: >-
+      Make the dependent's readiness key the parent's acceptance record rather than any member's status,
+      and report a dependent that would otherwise release early as a finding.
+
+files:
+  - path: .ai/tools/planning_retention.py
+    targets:
+      - type: function
+        name: purge_scope
+      - type: function
+        name: cleanup_preflight
+      - type: function
+        name: accept_apply
+      - type: function
+        name: _receipt_tasks
+      - type: function
+        name: _dependent_refusals
+      - type: function
+        name: _objective_refusals
+    semantic_anchors:
+      preserve:
+        - "the archive-then-delete order and the journal recovery between the two"
+        - "the duplicate receipt row refusal"
+  - path: .ai/tools/planning_graph.py
+    targets:
+      - type: function
+        name: _satisfaction
+      - type: function
+        name: milestone_continuation
+  - path: tests/test_planning_retention.py
+    targets:
+      - type: section
+        name: "execution-batch retention cases"
+  - path: tests/test_planning_graph.py
+    targets:
+      - type: section
+        name: "downstream release after integrated acceptance"
+
+acceptance_criteria:
+  - >-
+    A dependent on a batch parent is not ready while the parent is executing, and becomes ready only
+    after the integrated acceptance is recorded; the intermediate state names the missing acceptance,
+    not a missing task. Evidence: the readiness sequence before, during and after acceptance.
+  - >-
+    A member completing `done` releases no dependent and changes no downstream readiness. Evidence: the
+    member-completion case with unchanged downstream readiness.
+  - >-
+    Cleaning up an accepted batch records one receipt entry per child id, and every retired id still
+    resolves after the task files are deleted; a query naming a deleted child answers from the receipt,
+    not by inventing a record. Evidence: the post-cleanup resolution case.
+  - >-
+    The integrated outcome evidence survives in the objective record, so a reader can answer what the
+    batch delivered at the acceptance revision after the plan, the reports and the `done/` files are
+    gone. Evidence: the objective record read after cleanup.
+  - >-
+    Cleanup refuses to delete the only copy of an integrated outcome and refuses to delete an artifact a
+    live dependent still resolves through, naming the dependent. Evidence: the two preflight refusal
+    cases.
+  - >-
+    A second apply appends no duplicate archive row or receipt and deletes nothing new, and an
+    interruption between the archive write and the deletions recovers with the evidence retrievable at
+    the pre-deletion revision. Evidence: the double-apply and interrupt-and-retry cases.
+  - >-
+    A milestone with no batch cleans up exactly as before: purge scope, refusals and receipts are
+    unchanged against a fixture at the pinned revision. Evidence: the unchanged non-batch case.
+
+acceptance_evidence:
+  - "`tests/test_planning_retention.py` batch cases: receipt per child, post-cleanup resolution, preserved outcome, two refusals, double apply, interrupted apply."
+  - "`tests/test_planning_graph.py` readiness sequence around integrated acceptance."
+  - "The unchanged non-batch purge and receipt comparison."
+  - "The objective record read after cleanup, with the acceptance revision."
+
+tests_to_run:
+  - "uv run --no-sync pytest tests/test_planning_retention.py tests/test_planning_graph.py -q --no-cov"
+  - "uv run --no-sync ruff check .ai/tools/planning_retention.py .ai/tools/planning_graph.py"
+  - "uv run --no-sync python .ai/tools/roadmap.py check"
+
+out_of_scope:
+  - >-
+    The acceptance gate itself. Task 408 decides whether a batch may close; this task acts after that
+    decision.
+  - >-
+    Rendering the hierarchy and the internal graph; task 410 owns the projection.
+  - >-
+    Deleting anything live. The task is proved on fixtures and a disposable worktree; the real cleanup
+    happens at the milestone's own acceptance by its authorised actor.
+
+documentation_impact:
+  no_impact_reason: >-
+    The retention rule for a batch is one clause of the retention section task 411 writes once; this
+    task implements it and cites that clause rather than restating it. The receipts block format is
+    already normative in the process document, and this task does not change its shape.

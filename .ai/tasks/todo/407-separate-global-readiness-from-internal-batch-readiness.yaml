@@ -1,0 +1,152 @@
+id: '407'
+title: "Separate global readiness from internal batch readiness and close the scheduling rules"
+type: implementation
+status: pending
+priority: high
+risk: high
+roadmap_milestone: EB-01
+objective: OBJ-014
+executor: implementor
+verification_owner: validator
+
+depends_on:
+  - "406"
+
+source_reference: .ai/plans/98-execution-batch.md
+source_section: >-
+  "Decisions already fixed" items 6 to 9 - the parent as sole external entry point, the two readiness
+  answers, membership is not a scheduling dependency, and the scheduling rules the graph must refuse.
+source_findings: ["EB-01"]
+
+description: >-
+  Give the dependency graph two readiness answers instead of one. Globally, a batch is one dispatchable
+  unit: a request naming any child resolves to its parent, and no child is ever offered as independently
+  dispatchable. Internally, a child is ready when its sibling prerequisites are satisfied and the parent
+  is executing, which is a different question asked by a different consumer. Enforce the scheduling
+  rules the ruling fixes: a parent and its own children never carry a scheduling `depends_on` edge in
+  either direction, a child's `depends_on` references only siblings in the same batch, an external
+  dependency is expressed on the parent rather than on a child, membership alone never schedules
+  anything, and the hierarchy and dependency graphs are acyclic. The parent becomes `in-progress` when
+  execution actually starts, never when it becomes eligible, so eligibility and execution state stay
+  distinguishable. The existing corpus is the regression control: with no batch present, every
+  readiness answer, ordering key, cycle finding and next action must be identical to the pinned
+  baseline.
+
+goals:
+  - resolve a child request to its parent and keep the parent the sole external entry point
+  - answer global readiness and internal child readiness separately, from one implementation
+  - refuse scheduling edges between a parent and its own children in both directions
+  - refuse a child `depends_on` outside its sibling set and an external dependency expressed on a child
+  - prove hierarchy and dependency acyclicity, including a batch whose children form a cycle
+  - keep the pre-batch readiness result identical on the full live corpus
+
+changes:
+  - action: modify
+    description: >-
+      Resolve membership before resolution, expose the batch as one dispatchable node globally, and
+      compute child readiness against the sibling set only when the parent is executing.
+    code_hint: |
+      global readiness: batch parent as one node; a child reference returns its parent
+      internal readiness: child ready iff every sibling prerequisite is satisfied
+      scheduling: parent -> child and child -> parent edges are findings, not dependencies
+  - action: modify
+    description: >-
+      Report the new refusals through the existing dependency and cycle check classes so `check` names
+      each one with the owning task, the offending reference and the next action.
+
+files:
+  - path: .ai/tools/planning_graph.py
+    targets:
+      - type: class
+        name: TaskGraph
+      - type: function
+        name: build_graph
+      - type: function
+        name: _resolve
+      - type: function
+        name: _satisfaction
+      - type: function
+        name: _readiness
+      - type: function
+        name: readiness
+      - type: function
+        name: ready_tasks
+      - type: function
+        name: _dependency_findings
+      - type: function
+        name: _cycle_findings
+      - type: function
+        name: _objective_findings
+      - type: constant
+        name: CHECK_DEPENDENCY
+    semantic_anchors:
+      preserve:
+        - "the retired-id receipt resolution and the cancelled/superseded refusal"
+        - "the existing ordering key and priority findings"
+  - path: .ai/tools/roadmap.py
+    targets:
+      - type: function
+        name: _check_planning_graph
+  - path: tests/test_planning_graph.py
+    targets:
+      - type: section
+        name: "execution-batch readiness and scheduling cases"
+
+acceptance_criteria:
+  - >-
+    One request interface answers both questions: asking for a child returns its parent as the dispatch
+    target, and asking for the parent returns the internal child order; a child is never listed as an
+    independent next action. Evidence: the resolution cases and the rendered next-actions output.
+  - >-
+    A `depends_on` edge between a parent and its own child, in either direction, is refused with a
+    named finding, and a child `depends_on` naming a task outside its sibling set is refused the same
+    way. Evidence: the four negative cases and the finding text `check` prints.
+  - >-
+    Membership alone schedules nothing: completing a sibling does not make an unrelated sibling ready,
+    and a parent with no internal edges still reports its children as internally ready in declaration
+    order once execution starts. Evidence: the membership-is-not-scheduling case.
+  - >-
+    A child has no external `depends_on`; a dependency on something outside the batch is expressed on
+    the parent and gates the whole batch, which the global readiness answer proves. Evidence: the
+    external-dependency case and the global readiness result.
+  - >-
+    A hierarchy cycle (a batch that is its own ancestor) and a dependency cycle that runs through a
+    batch member are each reported by the class that owns them, with the cycle path in the finding.
+    Evidence: the two cyclic fixtures.
+  - >-
+    The parent is reported eligible and `pending` until execution starts, and its `in-progress`
+    transition is a dispatch-time write, not a readiness side effect: eligibility never mutates state.
+    Evidence: the state-before/state-after test around the readiness call.
+  - >-
+    With no batch in the corpus, readiness, ordering, cycle findings and the generated next actions are
+    identical to the pinned baseline over every live task record. Evidence: the recorded before/after
+    render and check output.
+
+acceptance_evidence:
+  - "`tests/test_planning_graph.py` batch cases: child-to-parent resolution, internal order, parent/child edge in both directions, external child dependency, membership-is-not-scheduling, two cycles, state-before/after readiness."
+  - "The check output naming each new refusal with its owner and next action."
+  - "The byte-identical pre-batch next-actions and readiness comparison at the pinned revision."
+  - "The scoped diff of `planning_graph.py` and `roadmap.py`."
+
+tests_to_run:
+  - "uv run --no-sync pytest tests/test_planning_graph.py -q --no-cov"
+  - "uv run --no-sync ruff check .ai/tools/planning_graph.py .ai/tools/roadmap.py"
+  - "uv run --no-sync python .ai/tools/roadmap.py check"
+  - "uv run --no-sync python .ai/tools/roadmap.py render"
+
+out_of_scope:
+  - >-
+    The structural membership rules and the shared-context block. Task 406 owns them and this task
+    consumes their output.
+  - >-
+    Integrated acceptance and parent closure. Task 408 owns the gate.
+  - >-
+    Downstream release after acceptance and retention semantics; task 409 owns them.
+  - >-
+    Rendering the three dependency classes; task 410 owns the projection.
+
+documentation_impact:
+  no_impact_reason: >-
+    The scheduling rules are stated once, by task 411, in the process document, and once as
+    caller-facing procedure by 412; this task implements them and its docstrings describe the code, not
+    the contract. A second statement here would be the duplicate-home defect the milestone removes.

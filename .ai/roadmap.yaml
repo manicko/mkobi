@@ -24,6 +24,7 @@ tracks:
   pwf: docs/roadmap/r-06-planning-workflow.md
   perf: docs/roadmap/r-05-dashboard-performance.md
   maint: docs/roadmap/r-06-maintenance-quality.md
+  eb: docs/roadmap/r-07-execution-batch.md
 
 milestones:
   - id: PA-ING-05
@@ -202,3 +203,23 @@ milestones:
       - C8 · docs/ROADMAP.md renders a global map of every current milestone and, per current milestone, one top-down Milestone to Objective to Task hierarchy that includes retained done and cancelled tasks with task type, id and state labels, plus separate dependency graphs with prerequisite-to-dependent arrows and dashed external gates, and a second render is byte-identical with hand prose preserved (R08)
       - C9 · Objective and milestone acceptance is refused while a mandatory criterion is unproven, a material finding is undisposed or mandatory documentation has drifted; an accepted milestone's archive row and durable objective outcome evidence survive cleanup at the revision they actually exist in, and a cancelled prerequisite never satisfies a dependent (R09)
       - C10 · One authorized writer per operation under a single-writer and optimistic revision guard; a multi-file state transition recovers from interruption, a duplicate invocation is safe, no partially applied state is ever reported or accepted, and bounded session authority is preserved (R10)
+
+  - id: EB-01
+    track: eb
+    title: Execution batches for coordinated decision cycles
+    status: planned
+    owner: tech-lead
+    plan: .ai/plans/98-execution-batch.md
+    review_by: 2027-01-15
+    accepts_when:
+      - C1 · A batch is a body of task records joined by `batch_parent` to one existing parent task of the batch type, with no separate membership registry; the loader and the graph refuse a nested batch, a second parent, a parent that is not a batch, a cross-milestone member, a hierarchy cycle and a global or internal dependency cycle, and every refusal is demonstrated on a deliberately invalid fixture graph rather than asserted
+      - C2 · A batch declares two or more objectives; every child's `objective` set is a subset of its parent's, every child names at least one parent objective, the children together cover every declared parent objective, and a batch whose coverage is incomplete is refused
+      - C3 · A request for a child resolves to its parent, which is the sole external execution entry point; global readiness and internal child readiness are separate answers, the parent enters `in-progress` when execution starts rather than when it becomes eligible, and no independent child dispatch or premature downstream execution is possible
+      - C4 · Every subagent receives the shared batch context - objectives, integrated acceptance criteria, constraints, preceding findings, decisions and expected evidence - and an actual multiagent run demonstrates the propagation rather than asserting it
+      - C5 · Safe parallelism is preserved and conflicting findings are reconciled before dependent work proceeds, evidenced by a concurrent execution whose conflicting results are resolved rather than serialised away or silently dropped
+      - C6 · The batch context is persisted and progressively updated, so an interrupted execution is resumed by a fresh agent from durable state alone without reconstructing intent from conversation or git history
+      - C7 · Newly discovered work and failed verification re-enter through `plan-tasks` as a REPLAN within the batch, and the created or amended ids, the new edges and the preserved original requirements are recorded rather than left as a chat decision
+      - C8 · A parent cannot record `done` until every mandatory child obligation is satisfied, every parent acceptance criterion is mapped to its evidence, research findings and residuals are disposed, documentation and architectural constraints are verified, and an independent Validator accepts at a pinned revision; the Tech Lead cannot self-accept, a `no-go` rejects the approach rather than the objective, and premature parent closure is refused on a fixture
+      - C9 · Downstream work becomes ready only after the parent's integrated acceptance is recorded; a member's independent completion never releases a dependent, and a cancelled prerequisite never satisfies one
+      - C10 · `roadmap render` produces the batch hierarchy, the internal batch graph and the real next actions automatically, with membership, orchestration and scheduling dependencies visibly distinct; retention preserves the integrated outcome evidence in the objective records while keeping retired ids resolvable; and independent task execution outside a batch shows no regression
+

@@ -1,0 +1,162 @@
+id: '413'
+title: "Migrate PERF-02's monolithic task into a batch and prove PERF-01 stays independent"
+type: implementation
+status: pending
+priority: medium
+risk: high
+roadmap_milestone: EB-01
+objective: OBJ-014
+executor: implementor
+verification_owner: validator
+ownership: planning-state
+
+blocked_by: >-
+  Owner `maintainer`. The maintainer has not ruled how the `neon-pixel` worktree is reconciled with
+  this branch. PERF-01's twelve accepted tasks and PERF-02's monolithic task `386` exist only in
+  `C:\py_dev\mkobi\.worktrees\neon-pixel`, which diverged 30 commits each way from this branch and
+  independently reused task ids `381`-`386`, plan number `97` and track `r-06`. Task `386` on this
+  branch is `done/386-implement-shared-readiness-and-integrity_DONE.yaml`, an unrelated planning task,
+  and plan `97` here is the outcome-driven planning workflow. The migration cannot name a record it
+  cannot resolve, and inventing a parallel copy would create the second state this milestone exists to
+  remove.
+
+unblocked: >-
+  Re-entry condition, in full: the maintainer records one ruling in the decision register that names
+  how the two branches are reconciled - either `neon-pixel` is rebased or merged onto this branch and
+  its `381`-`386` ids are renumbered to the next free ids with the mapping recorded, or PERF-01 and
+  PERF-02 are re-admitted here under fresh ids and fresh plan and track numbers - and the ruling names
+  the exact ids the twelve PERF-01 records and the PERF-02 parent and members carry in this branch at a
+  named revision. Migration resumes only when those records resolve in this branch's `.ai/tasks/` and
+  the id collision with `381`-`386`, plan `97` and track `r-06` is gone. Until then this task stays
+  blocked and is reported as blocked with owner `maintainer`, never as passed by omission.
+
+depends_on:
+  - "406"
+  - "407"
+  - "408"
+  - "409"
+  - "410"
+
+source_reference: .ai/plans/98-execution-batch.md
+source_section: >-
+  "Decisions already fixed" item 21 and "Risks and limits" - the live migration, its negative control
+  and the branch decision that gates it.
+source_findings: ["EB-01"]
+
+description: >-
+  Prove the mechanism on real work that already exists rather than on a fixture. PERF-02 is a decision
+  cycle that was planned as one monolithic task; it becomes one batch parent whose children are the
+  actual units of work, with the objectives it declares, the integrated acceptance criteria it promises
+  and the context every subagent needs. PERF-01 is the negative control: its twelve accepted tasks are
+  not a batch, gain no `batch_parent`, and must remain independent - ready, dispatchable and closable
+  one by one exactly as they are today. The migration is a data change, not a redesign: it rewrites no
+  original requirement, cancels nothing, renumbers nothing by itself, and leaves a record a later reader
+  can diff. It runs through the planning write protocol so an interruption recovers, and it is a no-op
+  when re-run. Both PERF cycles live in another worktree and collide with this branch's ids, so the
+  task does not run until the maintainer's branch ruling resolves them; that blocker is stated above in
+  full and is not a placeholder.
+
+goals:
+  - convert PERF-02's monolithic task into one batch parent with real child units of work
+  - give the parent its objectives, integrated acceptance criteria and shared context
+  - keep PERF-01's twelve accepted tasks independent, with no `batch_parent` and no changed readiness
+  - preserve every original requirement and cancel nothing
+  - make the migration idempotent and interruption-safe through the existing write protocol
+  - record the before/after state so a reviewer can diff it without trusting prose
+
+changes:
+  - action: migrate
+    description: >-
+      Split the PERF-02 record into a parent carrying `type: batch`, its declared objectives and the
+      shared context, and one child per actual unit of work, each naming the same-milestone parent and
+      the parent objective it serves.
+  - action: assert
+    description: >-
+      Leave PERF-01 untouched and record the assertion: twelve records, no `batch_parent`, unchanged
+      readiness, unchanged next actions.
+
+files:
+  - path: .ai/tasks/todo/<PERF-02 parent record>
+    targets:
+      - type: field
+        name: "type"
+      - type: section
+        name: "batch_context"
+      - type: field
+        name: "objective"
+    semantic_anchors:
+      preserve:
+        - "the original description, acceptance criteria and source findings, verbatim"
+  - path: .ai/tasks/todo/<PERF-02 child records>
+    targets:
+      - type: field
+        name: "batch_parent"
+      - type: field
+        name: "objective"
+      - type: field
+        name: "depends_on"
+  - path: .ai/tasks/todo/<PERF-01 twelve records>
+    targets:
+      - type: field
+        name: "batch_parent"
+    semantic_anchors:
+      preserve:
+        - "every field; the negative control is proved by an unchanged record, not by an edited one"
+
+acceptance_criteria:
+  - >-
+    The branch ruling exists and the ids it names resolve in this branch at a recorded revision; the
+    migration report quotes the ruling id and the mapping. Evidence: the decision-register row and the
+    resolved records.
+  - >-
+    PERF-02 is one batch parent with one child per actual unit of work; each child names the parent,
+    shares its milestone, and its objectives are a subset of the parent's; the parent declares at least
+    two objectives and the children cover all of them. Evidence: the migrated records and the check
+    verdict.
+  - >-
+    Every original PERF-02 requirement, criterion and source finding survives verbatim; the diff adds
+    fields and records and rewrites no protected text, which the closure helper's protected digest
+    proves. Evidence: the scoped diff and the protected-digest result.
+  - >-
+    PERF-01's twelve records carry no `batch_parent`, and their readiness, ordering and next actions are
+    identical to the pre-migration state. Evidence: the twelve-record assertion and the before/after
+    next actions.
+  - >-
+    The rendered hierarchy shows the PERF batch as `Milestone -> Objective -> Batch parent -> Task` and
+    PERF-01 as independent tasks. Evidence: the rendered excerpt.
+  - >-
+    Re-running the migration is a no-op and an interruption recovers: the second run writes nothing and
+    reports no change, and an interrupted run replays to the same state. Evidence: the idempotence and
+    interruption cases on a disposable worktree.
+  - >-
+    Nothing is cancelled and nothing is renumbered by the migration itself. Evidence: the cancelled-set
+    and id-set diff, both empty.
+
+acceptance_evidence:
+  - "The decision-register row that removes the blocker, with the id mapping."
+  - "The migrated PERF-02 parent and child records and their check verdict."
+  - "The scoped diff with the protected-digest result."
+  - "The twelve-record PERF-01 assertion and the before/after next actions."
+  - "The rendered hierarchy excerpt."
+  - "The no-op second run and the interrupted-run replay."
+
+tests_to_run:
+  - "uv run --no-sync python .ai/tools/roadmap.py check"
+  - "uv run --no-sync python .ai/tools/roadmap.py render"
+  - "uv run --no-sync pytest tests/test_check_task_move.py tests/test_planning_graph.py -q --no-cov"
+
+out_of_scope:
+  - >-
+    Deciding the branch question. That is the maintainer's ruling recorded in the decision register;
+    this task consumes it.
+  - >-
+    Merging the `neon-pixel` worktree, renumbering its records or authoring a parallel copy of them.
+  - >-
+    Converting any other milestone's work into a batch. One real cycle and one negative control are the
+    proof; a second conversion would add risk without adding evidence.
+
+documentation_impact:
+  no_impact_reason: >-
+    The migration report is working evidence under `.ai/tmp` cited by the closing commit, and the
+    normative shape it produces is already stated by 411 and implemented by 406 to 410. No `docs/`
+    statement changes because a real record adopts a documented shape.

@@ -123,7 +123,20 @@ objectives:
       - source: .ai/roadmap.yaml
         section: "milestones.PWF-01.accepts_when"
         findings: [PWF-01]
-    amendments: []
+    amendments:
+      - actor: product-owner
+        date: 2026-12-12
+        field: accepts_when
+        rationale: >-
+          R08 (PWF-01 C8) amended by the Product Owner ruling of 2026-12-12, delegated to the
+          execution-batch planning lane: the rendered hierarchy reads
+          Milestone -> Objective -> [Optional Batch Parent] -> Task, and membership, orchestration and
+          scheduling dependencies are visibly distinct. The claim's accepted text stays in
+          `.ai/roadmap.yaml` and only gains the amendment clause; this entry is the attributed record.
+          The authoritative contract is written once in the process document by task 411 and rendered
+          by task 410. A milestone row itself cannot carry an `amendments` key - the loader's
+          `MilestoneRecord` forbids extra fields - which is why the amendment lives with the objective
+          bound to that milestone.
 
   # ---------------------------------------------------------------------------
   # Backfilled by task 395 (PWF-01), 2026-12-12. One objective per current
@@ -880,3 +893,114 @@ objectives:
         register, and research 307 carried the exact index-and-predicate candidate into task 308 instead of
         a grain change. A future coarsening proposal is a new objective under ADR-008's "When to revisit",
         with the decisions above as its mandatory criteria.
+
+  - id: OBJ-014
+    statement: >
+      Execution batches make a decision cycle one coordinated, independently accepted unit.
+    owner: tech-lead
+    milestone: EB-01
+    kind: product
+    scope: >
+      The planning model, tooling, documentation and live migration for a coordinated execution and
+      acceptance boundary: membership derived from child `batch_parent` references in `.ai/roadmap.yaml`
+      and `.ai/tasks/**` with no separate registry; `.ai/tools/planning_state.py`,
+      `planning_graph.py`, `planning_acceptance.py`, `planning_lifecycle.py`,
+      `planning_retention.py`, `planning_render.py` and the `roadmap.py` check, render and CLI surface;
+      the planning skills and agent instructions that author, execute and validate a batch;
+      `docs/00-overview/development-process.md`, the decision-register row the documentation lane
+      records, the `eb` track document and the generated `docs/ROADMAP.md`; and the migration that
+      converts PERF-02's monolithic task into a batch with PERF-01's accepted tasks as the negative
+      control. It does not absorb product runtime behaviour, a new entity, a new lifecycle status, a
+      nested batch, a second membership store or an independent child dispatch path, and it does not
+      decide the branch reconciliation PERF-01 and PERF-02 need in the `neon-pixel` worktree: that
+      stays a maintainer decision the migration task is blocked on.
+    state: active
+    criteria:
+      - id: C1
+        statement: >
+          A batch is a body of task records joined by `batch_parent` to one existing parent task of the
+          batch type, with no separate membership registry, and a deliberately invalid graph is refused:
+          a nested batch, a second parent, a parent that is not a batch, a cross-milestone member, a
+          hierarchy cycle and a global or internal dependency cycle.
+        mandatory: true
+        requires_discovery: false
+      - id: C2
+        statement: >
+          A batch declares two or more objectives; every child's objective set is a subset of its
+          parent's, every child names at least one parent objective, the children together cover every
+          declared parent objective, and incomplete coverage is refused.
+        mandatory: true
+        requires_discovery: false
+      - id: C3
+        statement: >
+          A request for a child resolves to its parent as the sole external execution entry point;
+          global readiness is separate from internal child readiness, the parent enters `in-progress`
+          when execution starts rather than when it is eligible, and no independent child dispatch or
+          premature downstream execution is possible.
+        mandatory: true
+        requires_discovery: false
+      - id: C4
+        statement: >
+          Every subagent receives the shared batch context - objectives, integrated acceptance criteria,
+          constraints, preceding findings, decisions and expected evidence - and an actual multiagent run
+          demonstrates the propagation rather than asserting it.
+        mandatory: true
+        requires_discovery: false
+      - id: C5
+        statement: >
+          Safe parallelism is preserved and conflicting findings are reconciled before dependent work
+          proceeds, evidenced by a concurrent execution whose conflicting results are resolved rather
+          than serialised away or silently dropped.
+        mandatory: true
+        requires_discovery: false
+      - id: C6
+        statement: >
+          The batch context is persisted and progressively updated, so an interrupted execution is
+          resumed by a fresh agent from durable state alone without reconstructing intent from
+          conversation or git history.
+        mandatory: true
+        requires_discovery: false
+      - id: C7
+        statement: >
+          Newly discovered work and failed verification re-enter through `plan-tasks` as a REPLAN within
+          the batch, with the created or amended ids, the new edges and the preserved original
+          requirements recorded rather than left as a chat decision.
+        mandatory: true
+        requires_discovery: false
+      - id: C8
+        statement: >
+          The parent's `closure.state: done` is refused until every mandatory child obligation is
+          satisfied, every parent acceptance criterion is mapped to evidence, findings and residuals are
+          disposed, documentation and architectural constraints are verified, and an independent
+          Validator accepts at a pinned revision; the Tech Lead cannot self-accept, a `no-go` rejects the
+          approach rather than the objective, and premature parent closure is refused on a fixture.
+        mandatory: true
+        requires_discovery: false
+      - id: C9
+        statement: >
+          Downstream work becomes ready only after the parent's integrated acceptance is recorded; a
+          member's independent completion never releases a dependent, and a cancelled prerequisite never
+          satisfies one.
+        mandatory: true
+        requires_discovery: false
+      - id: C10
+        statement: >
+          `roadmap render` produces the batch hierarchy, the internal batch graph and the real next
+          actions automatically with membership, orchestration and scheduling dependencies visibly
+          distinct; retention preserves the integrated outcome evidence in the objective records while
+          keeping retired ids resolvable; and independent task execution outside a batch shows no
+          regression.
+        mandatory: true
+        requires_discovery: false
+    sources:
+      - source: docs/00-overview/decision-register.md
+        section: >-
+          the `EB-1` ruling the documentation lane records on 2026-12-12 from the Product Owner's
+          approved architecture: one batch is a coordinated execution and acceptance boundary inside the
+          existing task schema, not a new entity or lifecycle status
+        findings: [EB-01]
+      - source: .ai/plans/98-execution-batch.md
+        section: >-
+          "Authority" - the Product Owner ruling of 2026-12-12 quoted verbatim, and the boundaries this
+          planning lane may and may not write
+        findings: [EB-01]

@@ -1,0 +1,140 @@
+id: '406'
+title: "Extend the typed task schema with the batch type, batch_parent and the shared batch context"
+type: implementation
+status: pending
+priority: high
+risk: high
+roadmap_milestone: EB-01
+objective: OBJ-014
+executor: implementor
+verification_owner: validator
+
+depends_on:
+  - "405"
+
+source_reference: .ai/plans/98-execution-batch.md
+source_section: >-
+  "Decisions already fixed" items 1 to 5 - membership derived from `batch_parent`, no new entity, no
+  nested batch, no second membership store, and the persisted shared context.
+source_findings: ["EB-01"]
+
+description: >-
+  Teach the typed loader that a batch is an ordinary task record with `type: batch` whose children point
+  at it through `batch_parent`, and enforce the structural half of the ruling: exactly one parent, the
+  parent exists, the parent is a batch, no batch is a child of another batch, a child shares its
+  parent's `roadmap_milestone`, a child's `objective` set is a non-empty subset of its parent's, the
+  children together cover every declared parent objective, and a batch declares at least two objectives.
+  Because these are new fields, the loader must also keep the existing corpus working: a record without
+  `batch_parent` is not a member and is validated exactly as it is today. The parent record is also the
+  only home of the shared batch context - objectives, integrated acceptance criteria, constraints,
+  preceding findings, decisions, expected evidence and the revision each was recorded at - persisted as
+  a typed block with an append-only update list, so an interrupted execution resumes from durable state
+  alone. No new file, no second store and no new lifecycle status is introduced: `status`, `closure` and
+  `objective` keep their current meaning and their current writers.
+
+goals:
+  - accept `type: batch` and `batch_parent` as typed fields with a documented shape
+  - refuse a nested batch, a second parent, a missing parent, a non-batch parent and a cross-milestone member
+  - enforce objective subset, non-empty membership and full coverage of the parent's declared objectives
+  - expose one typed, append-only shared-context block on the parent record
+  - keep every record without `batch_parent` byte-for-byte equivalent in behaviour and finding count
+  - pin each refusal with a negative fixture that fails before the rule exists
+
+changes:
+  - action: modify
+    description: >-
+      Add the batch fields to the typed task record and its accepted-field set, and validate them in the
+      corpus pass with one finding per refusal class rather than one aggregate error.
+    code_hint: |
+      batch_parent = a reference to one parent task id; a batch declares no parent
+      batch_context = {objectives, acceptance_criteria, constraints, findings, decisions,
+                       expected_evidence, recorded_at, updates[]}
+  - action: modify
+    description: >-
+      Register the new keys in the accepted-field set so a batch record is never reported as an unknown
+      field, and record the template shape for the fields so a later author copies the right keys.
+
+files:
+  - path: .ai/tools/planning_state.py
+    targets:
+      - type: class
+        name: TaskRecord
+      - type: constant
+        name: _TYPED_TASK_FIELDS
+      - type: constant
+        name: TASK_FIELDS
+      - type: class
+        name: Corpus
+      - type: function
+        name: check_corpus
+    semantic_anchors:
+      preserve:
+        - "the existing status, closure, objective, depends_on, verifies and documentation_impact semantics"
+        - "the compatibility rule that a missing batch_parent is not a finding"
+  - path: .ai/tasks/templates/task_template.yaml
+    targets:
+      - type: field
+        name: batch_parent
+      - type: section
+        name: "Fields in use beyond this template"
+  - path: tests/test_planning_state.py
+    targets:
+      - type: section
+        name: "execution-batch schema cases"
+
+acceptance_criteria:
+  - >-
+    A task record with `type: batch`, `batch_parent` and `batch_context` validates, and a child whose
+    parent is an ordinary task, a child of a child, a child with two parents, a cross-milestone member
+    and a child naming no parent objective each produce exactly one named refusal. Evidence: the
+    positive and negative cases in `tests/test_planning_state.py`.
+  - >-
+    Objective membership is enforced both ways: a child objective outside its parent's set is refused,
+    and a parent objective no child names is refused, with the uncovered objective id in the finding.
+    Evidence: the subset and coverage cases, including a batch that declares two objectives and covers
+    both.
+  - >-
+    The parent record carries the shared context as one typed block with an append-only update list, and
+    an update appends a revision-stamped entry instead of rewriting the original: a second update leaves
+    the first entry inspectable. Evidence: the round-trip test that persists, reloads and appends.
+  - >-
+    Every record without `batch_parent` keeps its current verdict: the full-corpus finding count and the
+    finding texts for the untouched classes are identical before and after the change at the pinned
+    revision. Evidence: the recorded check output before and after.
+  - >-
+    An unknown batch field, an integer `batch_parent` and a `batch_parent` naming a task that does not
+    exist are refused with the finding class that owns them, not swallowed into `legacy`. Evidence: the
+    three refusal cases.
+  - >-
+    No new entity, status or store exists: `status`, `closure` and the objective lifecycle are unchanged,
+    and the only home of membership is each child's `batch_parent`. Evidence: the scoped diff and the
+    unchanged `TASK_STATUSES` set.
+
+acceptance_evidence:
+  - "The scoped diff of `.ai/tools/planning_state.py` limited to the batch fields and their validation."
+  - "`tests/test_planning_state.py` batch cases: positive, nested, second parent, non-batch parent, cross-milestone member, objective subset, coverage, context append."
+  - "The before/after `roadmap.py check` counts recorded in the closing commit body."
+  - "The unchanged `TASK_STATUSES` and closure contract, shown by the diff."
+
+tests_to_run:
+  - "uv run --no-sync pytest tests/test_planning_state.py -q --no-cov"
+  - "uv run --no-sync ruff check .ai/tools/planning_state.py"
+  - "uv run --no-sync python .ai/tools/roadmap.py check"
+
+out_of_scope:
+  - >-
+    Dependency, cycle and readiness semantics for a batch. Task 407 owns every scheduling rule; this
+    task only refuses a structurally invalid member.
+  - >-
+    Integrated acceptance and parent closure. Task 408 owns the gate; this task ships no gate.
+  - >-
+    Rendering, the process contract, the skills and the live migration.
+  - >-
+    A new lifecycle status or a new state file. The ruling forbids both.
+
+documentation_impact:
+  no_impact_reason: >-
+    The normative field contract is written once, by task 411, in
+    `docs/00-overview/development-process.md`; duplicating it in this task would create the second home
+    this milestone exists to remove. The module docstring and the task template are the code-level
+    reference, and 411's acceptance checks that they agree.

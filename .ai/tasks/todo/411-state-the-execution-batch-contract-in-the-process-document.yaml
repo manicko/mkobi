@@ -1,0 +1,152 @@
+id: '411'
+title: "State the execution-batch contract once in the process document and keep it checked"
+type: documentation
+status: pending
+priority: high
+risk: medium
+roadmap_milestone: EB-01
+objective: OBJ-014
+executor: docs-specialist
+verification_owner: validator
+
+depends_on:
+  - "405"
+  - "406"
+  - "407"
+  - "408"
+  - "409"
+  - "410"
+
+source_reference: .ai/plans/98-execution-batch.md
+source_section: >-
+  "Decisions already fixed" items 17 to 20 - the R08 hierarchy, the single authoritative home per rule,
+  the documentation and decision-register updates, and the continuous documentation checks.
+source_findings: ["EB-01"]
+
+description: >-
+  Write the executable contract down once, where a maintainer and a validator will look for it, and make
+  the documentation checks keep it true. The process document gains the batch boundary as a clause of
+  the sections that already own the facts it touches - artifact ownership, the objective and task
+  lifecycles, gates, validation and rework, retention and the checks - rather than a new handbook page
+  that restates them. The clause distinguishes the three boundaries the ruling separates: decomposition
+  (who may author a batch), execution (the parent is the single external entry point, context is shared
+  and persisted, findings route back through planning) and acceptance (integrated, independent and
+  required before the parent closes). It states that membership is not a scheduling dependency, that no
+  nested batch and no second membership store exist, and that the `batch_parent` reference is the single
+  join. The decision register row the documentation lane records in parallel is cited, never duplicated;
+  the R08 claim in the registry already carries the amended hierarchy and this task makes the process
+  document agree with it. The documentation inventory and the ownership/cadence table gain the entries
+  that make the new rules subject to the existing drift checks, so a later change that contradicts them
+  fails acceptance instead of ageing quietly.
+
+goals:
+  - state the batch contract in the sections that already own each fact
+  - keep the three boundaries distinct: decomposition, execution and acceptance
+  - cite the decision-register row instead of writing a second copy of the ruling
+  - make the R08 hierarchy, the registry claim and the renderer agree
+  - add the inventory and cadence entries that put the new rules under the drift checks
+  - leave no rule with two authoritative homes
+
+changes:
+  - action: update
+    description: >-
+      Add the batch clause to the artifact-ownership, lifecycle, gate, validation, retention and check
+      sections, each in the paragraph that already owns the subject.
+  - action: update
+    description: >-
+      Register the new normative statements in the documentation inventory so their drift is a finding,
+      and cite the decision-register row rather than restating it.
+
+files:
+  - path: docs/00-overview/development-process.md
+    targets:
+      - type: section
+        name: "Artifacts and their single owners"
+      - type: section
+        name: "Objective lifecycle"
+      - type: section
+        name: "Task lifecycle"
+      - type: section
+        name: "Gates"
+      - type: section
+        name: "Validation and rework"
+      - type: section
+        name: "Retention and hygiene"
+      - type: section
+        name: "Checks"
+  - path: docs/00-overview/decision-register.md
+    targets:
+      - type: row
+        name: "EB-1"
+    semantic_anchors:
+      preserve:
+        - "the row the documentation lane records; this task cites it and rewrites none of its text"
+  - path: docs/00-overview/doc-maintenance-rules.md
+    targets:
+      - type: section
+        name: "Documentation inventory"
+      - type: section
+        name: "Ownership and review cadence"
+  - path: docs/roadmap/r-07-execution-batch.md
+    targets:
+      - type: section
+        name: "EB-01"
+    semantic_anchors:
+      preserve:
+        - "navigation only: no milestone status, no claim text and no task list is restated in the track page"
+
+acceptance_criteria:
+  - >-
+    The process document states the batch boundary in the sections that already own its facts, and a
+    search finds exactly one authoritative statement per rule: parent as sole external entry point,
+    membership is not scheduling, no nested batch, no second membership store, integrated acceptance
+    before parent closure, and retention preserving the integrated outcome. Evidence: the section diff
+    and the one-home search.
+  - >-
+    The three boundaries are distinguishable in the text: decomposition, execution and acceptance each
+    name who acts, what evidence they produce and what they may not do. Evidence: the three paragraphs.
+  - >-
+    The decision-register row is cited by id and never restated; the R08 claim in `.ai/roadmap.yaml`,
+    the process document and the rendered hierarchy agree on
+    `Milestone -> Objective -> [Optional Batch Parent] -> Task`. Evidence: the three texts side by side.
+  - >-
+    The documentation inventory and the ownership/cadence table carry the new normative statements, so
+    a deliberate contradiction injected into one of them is reported by `roadmap.py docs-audit --due`
+    and by `roadmap.py check`. Evidence: the injected-drift case and both verdicts.
+  - >-
+    The track page stays navigation: it restates no status, claim or task list, and its `EB-01` heading
+    resolves from the registry link. Evidence: the page content and the resolved link.
+  - >-
+    Link and anchor integrity is clean across every document touched. Evidence: the `check` verdict for
+    the link and anchor classes.
+
+acceptance_evidence:
+  - "The section-by-section diff of `docs/00-overview/development-process.md`."
+  - "The one-home search showing a single authoritative statement per rule."
+  - "The registry claim, the process text and the rendered hierarchy compared."
+  - "The injected-drift case with the `docs-audit --due` and `check` verdicts."
+  - "The link and anchor verdict for every touched document."
+
+tests_to_run:
+  - "uv run --no-sync python .ai/tools/roadmap.py check"
+  - "uv run --no-sync python .ai/tools/roadmap.py docs-audit --due"
+  - "uv run --no-sync python .ai/tools/roadmap.py render"
+
+out_of_scope:
+  - >-
+    Rewriting the decision-register ruling the documentation lane records; this task cites it.
+  - >-
+    Editing the skills and agent instructions; task 412 owns them.
+  - >-
+    Changing the rendered output by hand. `docs/ROADMAP.md` is regenerated by `roadmap render`.
+  - >-
+    Product documentation outside the planning contract.
+
+documentation_impact:
+  affected:
+    - path: docs/00-overview/development-process.md
+      action: update
+    - path: docs/00-overview/doc-maintenance-rules.md
+      action: update
+    - path: docs/roadmap/r-07-execution-batch.md
+      action: update

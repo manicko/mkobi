@@ -1,0 +1,143 @@
+id: '410'
+title: "Render the batch hierarchy, the internal batch graph and the three dependency classes"
+type: implementation
+status: pending
+priority: high
+risk: medium
+roadmap_milestone: EB-01
+objective: OBJ-014
+executor: implementor
+verification_owner: validator
+
+depends_on:
+  - "406"
+  - "407"
+
+source_reference: .ai/plans/98-execution-batch.md
+source_section: >-
+  "Decisions already fixed" items 10 and 16 - the rendered hierarchy
+  `Milestone -> Objective -> [Optional Batch Parent] -> Task`, the internal batch graph, the real next
+  actions, and the three dependency classes staying visually distinct.
+source_findings: ["EB-01"]
+
+description: >-
+  Project the new model without letting a human read it wrong. The milestone hierarchy grows one
+  optional level: a batch parent sits between the objective and its members, and a milestone with no
+  batch renders exactly as it does today. The dependency views separate three things that are easy to
+  confuse - membership (a child belongs to a parent), orchestration (the parent coordinates its
+  children) and scheduling (`depends_on` between tasks) - so a member is never mistaken for a
+  prerequisite and a parent is never drawn as a scheduling edge to its own children. The internal batch
+  graph is emitted per batch from the same build the check consumes, and the next actions are the real
+  ones the readiness engine answers, never a hand-written ordering. Rendering stays deterministic: two
+  renders of the same state are byte-identical, the generated regions keep their markers, and the
+  Mermaid structural validator accepts the emitted subset before the text is written. The renderer
+  writes nothing it cannot regenerate, so the roadmap synchronises automatically rather than needing a
+  hand edit after every state change.
+
+goals:
+  - add the optional batch level to the hierarchy and leave batch-free milestones byte-identical
+  - distinguish membership, orchestration and scheduling visually and in the legend
+  - emit the internal batch graph from the same graph the check reads
+  - emit real next actions from the readiness engine, never a stored order
+  - keep rendering deterministic and structurally valid
+
+changes:
+  - action: modify
+    description: >-
+      Extend the hierarchy builder and the dependency panel with the batch level and the three edge
+      classes, each with its own style and one legend entry.
+    code_hint: |
+      membership:     parent -.-> child   (dotted, orchestration legend entry)
+      orchestration:  parent --> child    (solid, parent coordinates)
+      scheduling:     task   --> task     (solid, depends_on)
+  - action: modify
+    description: >-
+      Regenerate the internal batch graph per batch and keep the structural validator strict over the
+      emitted subset, so a malformed graph fails the render instead of being written.
+
+files:
+  - path: .ai/tools/planning_render.py
+    targets:
+      - type: function
+        name: _hierarchy_diagram
+      - type: function
+        name: render_milestone_hierarchy
+      - type: function
+        name: render_dependency_graphs
+      - type: function
+        name: render_legend
+      - type: function
+        name: render_regions
+      - type: function
+        name: validate_mermaid_structure
+      - type: constant
+        name: PALETTE
+      - type: constant
+        name: CLASS_MEANING
+    semantic_anchors:
+      preserve:
+        - "the generated-region markers and the byte-stability of a second render"
+        - "the retained done and cancelled task labels and the task type, id and state labels"
+  - path: .ai/tools/roadmap.py
+    targets:
+      - type: function
+        name: _check_tree_block
+      - type: function
+        name: _check_now_block
+  - path: tests/test_roadmap_render.py
+    targets:
+      - type: section
+        name: "execution-batch hierarchy and dependency cases"
+
+acceptance_criteria:
+  - >-
+    A milestone with a batch renders `Milestone -> Objective -> Batch parent -> Task`, and a milestone
+    with no batch renders byte-identically to the pinned baseline. Evidence: the two rendered regions
+    compared at the pinned revision.
+  - >-
+    Membership, orchestration and scheduling are separately visible: the hierarchy shows the parent and
+    its members, the dependency panel draws `depends_on` only between tasks that actually depend, and
+    no parent-to-child scheduling edge is drawn. Evidence: the rendered blocks and their legend.
+  - >-
+    Each batch has its own internal graph built from the same graph the check reads, and the next
+    actions list the parent as one dispatchable unit with its internal order, never a child as an
+    independent action. Evidence: the internal-graph block and the next-actions block.
+  - >-
+    Two consecutive renders of an unchanged state are byte-identical, the markers survive, and hand
+    prose outside the regions is preserved. Evidence: the render digests and the diff of the document.
+  - >-
+    An injected malformed batch diagram fails the structural validator and is not written; the verdict
+    reads "structurally valid, render unverified" only where it did pass, never as a render. Evidence:
+    the injected-failure case and the verdict text.
+  - >-
+    The freshness checks accept the regenerated regions and report a stale or tampered region as a
+    finding with its owner and the next action. Evidence: the fresh, stale and tampered cases.
+
+acceptance_evidence:
+  - "`tests/test_roadmap_render.py` batch cases: hierarchy, legend, internal graph, next actions, byte-identical second render, malformed diagram, stale and tampered regions."
+  - "The rendered `docs/ROADMAP.md` excerpt for a batch milestone and for a batch-free milestone."
+  - "The two render digests."
+  - "The structural validator verdict."
+
+tests_to_run:
+  - "uv run --no-sync pytest tests/test_roadmap_render.py -q --no-cov"
+  - "uv run --no-sync ruff check .ai/tools/planning_render.py .ai/tools/roadmap.py"
+  - "uv run --no-sync python .ai/tools/roadmap.py render"
+  - "uv run --no-sync python .ai/tools/roadmap.py check"
+
+out_of_scope:
+  - >-
+    The readiness answers the renderer consumes. Task 407 owns them; the renderer invents no order.
+  - >-
+    Acceptance and retention semantics; tasks 408 and 409 own them, and the renderer only shows their
+    state.
+  - >-
+    A real Mermaid render for visual confirmation. No offline renderer exists; the structural validator
+    is the deliverable and a real render is reported unverified, never claimed.
+
+documentation_impact:
+  no_impact_reason: >-
+    The rendered output is generated, not authored: `docs/ROADMAP.md` is regenerated by `roadmap
+    render` and is never hand-edited. The normative description of the three dependency classes is
+    written once by task 411 in the process document, which this task's legend cites rather than
+    duplicates.

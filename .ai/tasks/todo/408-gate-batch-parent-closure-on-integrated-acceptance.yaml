@@ -1,0 +1,164 @@
+id: '408'
+title: "Gate a batch parent's closure on integrated acceptance by an independent Validator"
+type: implementation
+status: pending
+priority: high
+risk: high
+roadmap_milestone: EB-01
+objective: OBJ-014
+executor: implementor
+verification_owner: validator
+
+depends_on:
+  - "407"
+
+source_reference: .ai/plans/98-execution-batch.md
+source_section: >-
+  "Decisions already fixed" items 11 to 14 - integrated acceptance before the parent's
+  `closure.state: done`, the reuse of the existing closure helper, the independent Validator, and the
+  rules for a `no-go` and for weakening mandatory scope.
+source_findings: ["EB-01"]
+
+description: >-
+  Make a batch parent's closure an integrated acceptance rather than a per-task verdict. A member may
+  close `done` on its own evidence, but the parent may not: its `closure.state: done` is refused unless
+  every mandatory child obligation is satisfied, every acceptance criterion the parent declares is
+  mapped to pinned evidence, every research finding and residual it carries is disposed, the
+  documentation and architectural constraints it promised are verified, and an independent Validator
+  recorded acceptance at a pinned revision. The Tech Lead who executed the batch cannot supply that
+  acceptance, and the gate says so instead of trusting the actor field. The gate is reached through the
+  existing closure helper - the same `closure_findings` path every task move already runs - so a batch
+  parent cannot be closed by an alternate route that skips it. A `no-go` verdict rejects the approach,
+  never the objective: the objective stays `active` with the rejected approach named, and only the
+  refused approach's dependents are cancelled. Mandatory scope cannot be weakened, rejected or deferred
+  without an attributed owner authorisation, which the gate reads from the amendment record it already
+  understands. Existing `verifies` semantics are preserved unchanged, and a parent verifying its own
+  children is not an acceptance.
+
+goals:
+  - refuse a parent's `done` while any mandatory child obligation is unsatisfied
+  - require one pinned evidence entry per parent acceptance criterion
+  - refuse while a material finding or residual is undisposed
+  - refuse a self-acceptance by the executing Tech Lead and require a different independent lane
+  - keep the objective `active` on a `no-go`, cancelling only the refused approach's dependents
+  - make the new refusal reachable only through the existing closure helper
+
+changes:
+  - action: modify
+    description: >-
+      Extend the closure findings with the batch parent's integrated acceptance conditions, reusing the
+      existing prerequisite and amendment readers rather than adding a parallel gate.
+    code_hint: |
+      parent closure refused unless:
+        every child obligation satisfied
+        every parent acceptance criterion has pinned evidence
+        findings/residuals disposed
+        documentation and architecture constraints verified
+        validator acceptance recorded at a pinned revision by an actor != executor
+  - action: modify
+    description: >-
+      Classify the batch acceptance conditions on the objective/milestone side so an accept-check names
+      the missing condition, its owner and the input that removes it.
+
+files:
+  - path: .agents/skills/implement-multiple-tasks/scripts/check_task_move.py
+    targets:
+      - type: function
+        name: closure_findings
+      - type: function
+        name: _check_prerequisites
+      - type: function
+        name: verify
+    semantic_anchors:
+      preserve:
+        - "the protected-field digest that proves original requirements unchanged"
+        - "the research completeness and amendment reading already applied to every move"
+  - path: .ai/tools/planning_acceptance.py
+    targets:
+      - type: function
+        name: criterion_evidence_table
+      - type: function
+        name: acceptance_gate
+      - type: function
+        name: _objective_blockers
+      - type: constant
+        name: DISPOSITION_CLASSES
+      - type: constant
+        name: AMENDMENT_SCOPE_FIELDS
+  - path: .ai/tools/planning_lifecycle.py
+    targets:
+      - type: function
+        name: achieve_objective
+      - type: function
+        name: _check_result
+  - path: tests/test_planning_acceptance.py
+    targets:
+      - type: section
+        name: "execution-batch integrated acceptance cases"
+  - path: tests/test_check_task_move.py
+    targets:
+      - type: section
+        name: "batch parent closure cases"
+
+acceptance_criteria:
+  - >-
+    A batch parent cannot be moved to `done` while any mandatory child is open or closed without its
+    evidence, and the refusal names the child, the unmet obligation and the owner. Evidence: the
+    refusal case and the finding text.
+  - >-
+    The parent's `done` is refused while any declared acceptance criterion has no pinned evidence entry,
+    while any material finding or residual is undisposed, or while a mandatory documentation obligation
+    is drifted - each condition separately, each with its own finding. Evidence: three independent
+    refusal cases.
+  - >-
+    The parent's `done` is refused when the recorded acceptance actor is the batch's executing Tech Lead,
+    and accepted only when an independent Validator records it at a pinned revision; the refusal names
+    the required lane. Evidence: the self-acceptance case and the accepted case.
+  - >-
+    A `no-go` on a member's approach leaves the parent objective `active`, names the rejected approach
+    in an attributed amendment, cancels only that approach's dependents and satisfies no dependent.
+    Evidence: the `no-go` case with the dependent's readiness before and after.
+  - >-
+    Weakening, rejecting or deferring mandatory scope without an owner-attributed authorisation is
+    refused; with the authorisation the gate quotes the amendment in its report. Evidence: the
+    unauthorised and authorised cases.
+  - >-
+    The gate is reachable only through the existing closure helper: a direct status edit that skips the
+    helper is reported by `check`, and the helper's protected-field digest still proves the original
+    requirements unchanged. Evidence: the bypass case and the unchanged protected digest.
+  - >-
+    Existing `verifies` semantics are unchanged: a member's `verifies` still names the tasks it
+    verifies, and a parent verifying its own children produces no acceptance. Evidence: the unchanged
+    `verifies` cases and the parent-verifies-child case.
+  - >-
+    The full pre-batch corpus closes exactly as before: every non-batch task's closure findings are
+    identical at the pinned revision. Evidence: the before/after closure-finding comparison.
+
+acceptance_evidence:
+  - "`tests/test_check_task_move.py` batch closure cases: mandatory child, missing criterion evidence, undisposed finding, drifted documentation, self-acceptance, independent acceptance, no-go, mandatory scope, bypass, parent-verifies-child."
+  - "`tests/test_planning_acceptance.py` batch cases for the accept-check rows and their owners."
+  - "The before/after closure-finding comparison over the live corpus."
+  - "The scoped diff over the closure helper and the acceptance modules."
+
+tests_to_run:
+  - "uv run --no-sync pytest tests/test_check_task_move.py tests/test_planning_acceptance.py tests/test_planning_lifecycle.py -q --no-cov"
+  - "uv run --no-sync ruff check .ai/tools/planning_acceptance.py .ai/tools/planning_lifecycle.py .agents/skills/implement-multiple-tasks/scripts/check_task_move.py"
+  - "uv run --no-sync python .ai/tools/roadmap.py check"
+
+out_of_scope:
+  - >-
+    Readiness and scheduling rules. Task 407 owns them; this task consumes its answers.
+  - >-
+    Downstream release after acceptance and retention cleanup; task 409 owns them.
+  - >-
+    Authoring or repairing the batch itself. A failed verification re-enters planning through
+    `plan-tasks` REPLAN; this task ships the gate, not the rework.
+  - >-
+    Deciding whether a claimed acceptance is sincere. The gate reads a recorded, attributable,
+    revision-pinned acceptance; judging it belongs to the qualification lane.
+
+documentation_impact:
+  no_impact_reason: >-
+    The acceptance contract is stated once by task 411 in the process document and once as a caller rule
+    by 412; this task implements it. The gate's own report is its code-level reference, and 411's
+    acceptance checks the two agree rather than restating either.

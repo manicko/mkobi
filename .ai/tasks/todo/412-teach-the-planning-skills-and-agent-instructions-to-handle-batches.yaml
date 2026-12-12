@@ -1,0 +1,164 @@
+id: '412'
+title: "Teach the planning skills and agent instructions to author, execute and validate a batch"
+type: documentation
+status: pending
+priority: high
+risk: medium
+roadmap_milestone: EB-01
+objective: OBJ-014
+executor: docs-specialist
+verification_owner: validator
+
+depends_on:
+  - "411"
+
+source_reference: .ai/plans/98-execution-batch.md
+source_section: >-
+  "Decisions already fixed" items 15 to 19 - the affected skills, the caller contract, the shared
+  context a subagent receives, replanning inside a batch and the agent-instruction lines.
+source_findings: ["EB-01"]
+
+description: >-
+  Make the procedure a batch can actually be run by. `plan-tasks` learns that a batch is authored and
+  repaired through the operations it already owns: `EXTEND` adds a member, `REPLAN` absorbs a finding or
+  a failed verification, and `RECONCILE` repairs a membership or an edge; it gains the membership rules
+  as decomposition heuristics and the rule that a batch is authored only against a registered parent
+  with two or more objectives. `implement-multiple-tasks` learns the execution side: the parent is the
+  external entry point, the shared context is delivered to every subagent, a conflict between findings
+  is reconciled before dependent work proceeds, and an interruption resumes from the persisted context
+  rather than from conversation. `validate-implementation` learns the acceptance side: it judges the
+  integrated unit, it cannot accept what it implemented, and its findings route back through
+  `plan-tasks`. `implement-plan-multiagent` learns that a plan block may be a batch and that a block is
+  invalidated as a whole. Each caller states its caller, mode, inputs, output contract and permission
+  barrier, and none restates a rule the process document owns: each cites the process section instead,
+  so the contract keeps one home. The agent role definitions gain the line that a batch parent cannot be
+  self-accepted by its executing lane.
+
+goals:
+  - let `plan-tasks` author, extend, replan and reconcile a batch through its existing operations
+  - state the execution contract each implementer subagent receives, once
+  - make `validate-implementation` judge the integrated unit and refuse self-acceptance
+  - make a plan block able to be a batch and be invalidated as a whole
+  - cite the process document instead of restating its rules
+  - carry the instruction into the agent role definitions that dispatch the work
+
+changes:
+  - action: update
+    description: >-
+      Add the batch membership and acceptance rules to the procedure and its decomposition heuristics,
+      each naming the process section it implements.
+  - action: update
+    description: >-
+      Add the execution-side contract to the implementing callers and the acceptance-side contract to
+      the validation caller, with the permission barrier each already declares.
+
+files:
+  - path: .agents/skills/plan-tasks/SKILL.md
+    targets:
+      - type: section
+        name: "Decomposition"
+      - type: section
+        name: "Research gates"
+      - type: section
+        name: "Delegation fallback and composition"
+    semantic_anchors:
+      preserve:
+        - "the invocation contract, the operation table and the return payload shape"
+  - path: .agents/skills/plan-tasks/references/decomposition-rules.md
+    targets:
+      - type: section
+        name: "When to split"
+      - type: section
+        name: "Shared files and serialization"
+      - type: section
+        name: "Design boundary check"
+  - path: .agents/skills/implement-multiple-tasks/SKILL.md
+    targets:
+      - type: section
+        name: "Batch selection"
+      - type: section
+        name: "Execution"
+  - path: .agents/skills/validate-implementation/SKILL.md
+    targets:
+      - type: section
+        name: "Verdicts and gates"
+      - type: section
+        name: "Rework"
+  - path: .agents/skills/validate-implementation/references/findings-and-tasks.md
+    targets:
+      - type: section
+        name: "Task graph"
+  - path: .agents/skills/implement-plan-multiagent/SKILL.md
+    targets:
+      - type: section
+        name: "Block dispatch"
+  - path: AGENTS.md
+    targets:
+      - type: section
+        name: "Objectives Close by Outcome"
+
+acceptance_criteria:
+  - >-
+    `plan-tasks` states how a batch is authored and repaired through `PLAN`, `EXTEND`, `REPLAN` and
+    `RECONCILE`, including the parent requirement and the two-or-more-objectives rule, and its
+    invocation contract and return payload are unchanged. Evidence: the section diff and the unchanged
+    contract table.
+  - >-
+    `implement-multiple-tasks` states the execution contract: the parent is the sole external entry
+    point, every subagent receives the shared context, conflicting findings are reconciled before
+    dependent work, and an interruption resumes from the persisted context. Evidence: the execution
+    section.
+  - >-
+    `validate-implementation` states that it judges the integrated unit against the parent's acceptance
+    criteria, that it cannot accept what it implemented, and that blocking findings route through
+    `plan-tasks`. Evidence: the verdict and rework sections.
+  - >-
+    `implement-plan-multiagent` states that a block may be a batch and is invalidated as a whole.
+    Evidence: the block-dispatch section.
+  - >-
+    Every live caller still declares caller, mode, inputs, output contract and permission barrier, and
+    no skill restates a rule the process document owns: each cites the process section by anchor.
+    Evidence: the caller table and the anchor links.
+  - >-
+    At least one composition trace exists per touched caller in which the skill was loaded and the
+    state delta was returned, rather than a link being offered as proof. Evidence: the recorded traces.
+  - >-
+    The agent instructions carry the self-acceptance rule for a batch parent, and the skill-link check
+    resolves every new link. Evidence: the instruction diff and the `check` verdict.
+
+acceptance_evidence:
+  - "The section diffs for the four skills and the decomposition reference."
+  - "The caller table with caller, mode, inputs, output contract and permission barrier per row."
+  - "One composition trace per touched caller, with its state delta."
+  - "The `AGENTS.md` line and the resolved link verdict."
+
+tests_to_run:
+  - "uv run --no-sync python .ai/tools/roadmap.py check"
+  - "uv run --no-sync python .ai/tools/roadmap.py docs-audit --due"
+
+out_of_scope:
+  - >-
+    Rewriting the process contract; task 411 owns it and this task cites it.
+  - >-
+    Changing a caller's runtime behaviour by editing its tooling. The deliverable is the stated
+    contract; the mechanism is 406 to 410.
+  - >-
+    Adding a skill that duplicates an existing one. A new name needs its own justification and does not
+    belong here.
+
+documentation_impact:
+  affected:
+    - path: .agents/skills/plan-tasks/SKILL.md
+      action: update
+    - path: .agents/skills/plan-tasks/references/decomposition-rules.md
+      action: update
+    - path: .agents/skills/implement-multiple-tasks/SKILL.md
+      action: update
+    - path: .agents/skills/validate-implementation/SKILL.md
+      action: update
+    - path: .agents/skills/validate-implementation/references/findings-and-tasks.md
+      action: update
+    - path: .agents/skills/implement-plan-multiagent/SKILL.md
+      action: update
+    - path: AGENTS.md
+      action: update

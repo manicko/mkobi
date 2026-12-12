@@ -1,0 +1,150 @@
+id: '405'
+title: "Audit the execution-batch blast radius across every consumer"
+type: audit
+status: pending
+priority: high
+risk: low
+roadmap_milestone: EB-01
+objective: OBJ-014
+executor: auditor
+verification_owner: tech-lead
+
+depends_on: []
+
+source_reference: .ai/plans/98-execution-batch.md
+source_section: >-
+  "Scope", "Decisions already fixed" and "Task graph" - the consumer inventory this milestone's
+  implementation tasks divide between them.
+source_findings: ["EB-01"]
+
+description: >-
+  Inventory every place in the repository that reads, writes, renders, gates or documents task
+  dependency state, and report exactly what each one must change for a batch to exist without a new
+  entity, a new lifecycle status or a second membership store. The deliverable is a report, not a code
+  change: `.ai/research/405-execution-batch-blast-radius.md`. It is the gate for the whole milestone,
+  because 406, 407, 408, 409, 410, 411, 412 and 413 each own a slice of this inventory and a slice
+  nobody named is the defect this audit exists to prevent. The report is read against the pinned
+  revision and states, per consumer, the current behaviour, the required behaviour, the exact symbol
+  that changes and the task id that owns it. It also fixes the compatibility surface: the live corpus
+  carries tasks that predate the field, and no consumer may start requiring `batch_parent`.
+
+goals:
+  - inventory every consumer by file and symbol, not by directory
+  - state the current behaviour at the pinned revision and the minimal required change per consumer
+  - name the single field membership is derived from and prove no store duplicates it
+  - map every place that would silently accept a contradictory batch to the task that must refuse it
+  - fix the compatibility surface for records without `batch_parent` with a measured count, not a remembered one
+  - map each of the ten `EB-01` claims to at least one consumer, and report a claim with none as a coverage gap
+
+files:
+  - path: .ai/research/405-execution-batch-blast-radius.md
+    targets:
+      - type: section
+        name: "Pinned baseline and method"
+      - type: section
+        name: "Consumer inventory"
+      - type: section
+        name: "Membership derivation"
+      - type: section
+        name: "Dependency, cycle and readiness surface"
+      - type: section
+        name: "Acceptance, closure and retention surface"
+      - type: section
+        name: "Renderer and generated-view surface"
+      - type: section
+        name: "Caller, skill and agent-instruction surface"
+      - type: section
+        name: "Documentation surface"
+      - type: section
+        name: "Compatibility surface for records without batch_parent"
+      - type: section
+        name: "Blast-radius map"
+
+research_gate:
+  question: >-
+    Which consumers must change for `type: batch` plus `batch_parent` membership to be enforced,
+    rendered, accepted, retained and documented, and what is the minimal change to each one that
+    introduces no new entity, lifecycle status or membership store?
+  alternatives:
+    - >-
+      Derive membership from each child's `batch_parent` reference and keep every existing join.
+    - >-
+      Add a batch registry or a parent-side member list, which the Product Owner ruling refuses
+      because it duplicates a fact that already has one home.
+
+acceptance_criteria:
+  - >-
+    The report names every consumer as one row with file, symbol, current behaviour, required
+    behaviour and owning task id, and covers at minimum: `.ai/tools/planning_state.py`
+    (`TaskRecord`, `_TYPED_TASK_FIELDS`, `TASK_FIELDS`, `check_corpus`, `Corpus`);
+    `.ai/tools/planning_graph.py` (`TaskGraph`, `build_graph`, `_resolve`, `_satisfaction`,
+    `_readiness`, `ready_tasks`, `_dependency_findings`, `_cycle_findings`, `_objective_findings`);
+    `.ai/tools/planning_acceptance.py` (`criterion_evidence_table`, `acceptance_gate`,
+    `_objective_blockers`, `DISPOSITION_CLASSES`, `AMENDMENT_SCOPE_FIELDS`);
+    `.ai/tools/planning_lifecycle.py` (`achieve_objective`, `_check_result`);
+    `.ai/tools/planning_retention.py` (`purge_scope`, `cleanup_preflight`, `accept_apply`,
+    `_receipt_tasks`, `_dependent_refusals`);
+    `.ai/tools/planning_render.py` (`_hierarchy_diagram`, `render_milestone_hierarchy`,
+    `render_dependency_graphs`, `render_legend`, `PALETTE`, `CLASS_MEANING`);
+    `.agents/skills/implement-multiple-tasks/scripts/check_task_move.py` (`closure_findings`,
+    `_check_prerequisites`); the `roadmap.py` check, render and milestone CLI surface; the
+    `plan-tasks`, `implement-multiple-tasks`, `validate-implementation` and
+    `implement-plan-multiagent` skills; `docs/00-overview/development-process.md`,
+    `docs/00-overview/decision-register.md`, `docs/ROADMAP.md`, `docs/roadmap/r-07-execution-batch.md`
+    and `.ai/tasks/templates/task_template.yaml`. Evidence: the consumer inventory table.
+  - >-
+    Each row pins the revision it was observed at and names the call site or consumer chain that reads
+    the symbol, so a later reader can re-run the observation instead of trusting the sentence.
+    Evidence: the revision column and one call site per row.
+  - >-
+    The membership derivation is proven: `batch_parent` is the only join, the parent record is the only
+    home of the batch's own context, and no consumer reads a member list from the parent. Evidence: the
+    membership section naming every current join and the grep or test that shows no second store.
+  - >-
+    Every place that would currently accept a contradictory batch is listed with the contradiction it
+    would accept - a nested batch, a second parent, a non-batch parent, a cross-milestone member, a
+    child naming no parent objective, a child objective outside its parent's set, a parent/child
+    scheduling edge in either direction, a child `depends_on` outside its siblings, a global or internal
+    dependency cycle, an independent child dispatch, and a dependent released before integrated
+    acceptance - each mapped to the owning task. Evidence: the dependency, acceptance, closure and
+    retention sections.
+  - >-
+    The compatibility surface is measured, not assumed: the report states how many records exist at the
+    pinned revision and that none of them carries `batch_parent`, and it names every consumer that must
+    keep behaving exactly as today for those records. Evidence: the compatibility section with the
+    measured counts and the per-consumer statement.
+  - >-
+    Each of the ten `EB-01` claims is mapped to at least one consumer row, and a claim no consumer
+    implements is reported as a coverage gap rather than omitted. Evidence: the blast-radius map table
+    with a claim column.
+  - >-
+    The report names what it could not observe (a runtime, a hosted service, a document another lane
+    owns) with the owner and the exact re-run step, rather than asserting it. Evidence: the limits
+    paragraph in the method section.
+
+acceptance_evidence:
+  - "`.ai/research/405-execution-batch-blast-radius.md` at a pinned revision, with the consumer inventory table."
+  - "The membership-derivation section proving one join and no second store."
+  - "The contradiction list, each row naming the owning task id."
+  - "The measured compatibility counts and the per-consumer compatibility statement."
+  - "The blast-radius map with a claim column covering C1 to C10."
+
+tests_to_run:
+  - "uv run --no-sync python .ai/tools/roadmap.py check"
+  - "uv run --no-sync python .ai/tools/roadmap.py render"
+
+out_of_scope:
+  - >-
+    Implementing any change it identifies. Each row names the owning task; this lane edits no tool, no
+    skill, no document and no task record.
+  - >-
+    Deciding the branch question PERF-01 and PERF-02 need in the `neon-pixel` worktree. Task 413 carries
+    that blocker and its owner.
+  - >-
+    Reopening the Product Owner's architecture: a new entity, a nested batch, a second membership store
+    or a new lifecycle status is out of scope by ruling, not by preference.
+
+documentation_impact:
+  affected:
+    - path: .ai/research/405-execution-batch-blast-radius.md
+      action: create

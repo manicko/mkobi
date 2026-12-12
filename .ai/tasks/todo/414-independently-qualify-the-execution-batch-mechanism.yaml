@@ -1,0 +1,193 @@
+id: '414'
+title: "Independently qualify the execution-batch mechanism with a real multiagent cycle"
+type: verification
+status: pending
+priority: high
+risk: high
+roadmap_milestone: EB-01
+objective: OBJ-014
+executor: validator
+verification_owner: validator
+
+depends_on:
+  - "405"
+  - "406"
+  - "407"
+  - "408"
+  - "409"
+  - "410"
+  - "411"
+  - "412"
+  - "413"
+
+verifies:
+  - "405"
+  - "406"
+  - "407"
+  - "408"
+  - "409"
+  - "410"
+  - "411"
+  - "412"
+  - "413"
+
+source_reference: .ai/plans/98-execution-batch.md
+source_section: >-
+  "The ten claims", "Verification strategy" and "Risks and limits".
+source_findings: ["EB-01"]
+
+description: >-
+  The mandatory independent qualification. This lane implemented none of the batch mechanism and
+  accepts nothing: it runs the deterministic checks and the semantic demonstrations at pinned revisions
+  and records one verdict per claim, so the maintainer can accept or reject on evidence alone. The
+  deterministic half covers structural validation on deliberately invalid fixture graphs, membership and
+  coverage refusals, scheduling-edge refusals, cycle detection, the closure gate's refusal paths, the
+  readiness/release ordering, retention and the byte-stability of two renders. The semantic half is a
+  real end-to-end cycle: one batch parent with two or more objectives, dispatched through its parent,
+  executed by at least two subagent lanes that each receive the shared context, one lane interrupted and
+  resumed by a fresh agent from durable state, one conflict between findings reconciled before dependent
+  work, one newly discovered item routed through `plan-tasks` REPLAN, and an integrated acceptance
+  recorded by a lane that did not execute the batch. Every claim is reported separately with its fixture
+  or run, its command, its revision, its expected and actual result, its evidence and its verdict;
+  nothing unrun is reported as passed. Because task 413 is blocked on a maintainer ruling, the migration
+  scenario is reported `BLOCKED` with owner `maintainer` and the exact re-entry condition unless the
+  ruling lands first - blocked is a verdict, not a pass.
+
+goals:
+  - demonstrate a real multiagent batch execution and capture the traces
+  - separate the deterministic checks from the semantic demonstrations, and report both
+  - prove each of the ten claims with its own fixture or run at a pinned revision
+  - prove the negative cases fail before the correction and pass after it
+  - report every unrun or blocked scenario with its owner and re-entry condition
+  - produce one report the maintainer can decide on, without accepting anything
+
+verification_steps:
+  - plan: >-
+      Re-read the ten claims in `.ai/roadmap.yaml`, `OBJ-014` and `.ai/plans/98-execution-batch.md`, and
+      record the pinned baseline and the final revision before running anything.
+  - fixture: >-
+      Build a disposable-worktree fixture set: a batch with two objectives and three children; a batch
+      with one objective; a nested batch; a second parent; a non-batch parent; a cross-milestone member;
+      a child objective outside its parent's set; a parent objective no child covers; a parent/child
+      `depends_on` in each direction; a child edge outside its siblings; a hierarchy cycle; a dependency
+      cycle through a member; a member closed `done` with the parent still open; a parent with an
+      undisposed finding; a parent whose acceptance names its own executor.
+  - deterministic: >-
+      Run `roadmap.py check`, `roadmap.py render` twice, the planning test modules and the scoped
+      `ruff` check, and record each command, exit code and count.
+  - execute: "uv run --no-sync pytest tests/test_planning_state.py tests/test_planning_graph.py tests/test_planning_acceptance.py tests/test_planning_lifecycle.py tests/test_planning_retention.py tests/test_roadmap_render.py tests/test_check_task_move.py -q --no-cov"
+  - execute: "uv run --no-sync ruff check .ai/tools/planning_state.py .ai/tools/planning_graph.py .ai/tools/planning_acceptance.py .ai/tools/planning_lifecycle.py .ai/tools/planning_retention.py .ai/tools/planning_render.py .agents/skills/implement-multiple-tasks/scripts/check_task_move.py"
+  - execute: "uv run --no-sync python .ai/tools/roadmap.py check"
+  - execute: "uv run --no-sync python .ai/tools/roadmap.py render"
+  - multagent: >-
+      Run one real batch end to end on the fixture: dispatch only through the parent, give at least two
+      subagent lanes the same shared context, interrupt one lane mid-flight and resume it with a fresh
+      agent that reads only durable state, force one finding conflict and record the reconciliation
+      before the dependent child proceeds, and route one newly discovered item through `plan-tasks`
+      REPLAN with its created and amended ids. Capture the child-session traces, the context each lane
+      actually received, and the state delta each returned. A prompt claiming a run is not a trace.
+  - negative: >-
+      For every fixture graph, record the failure the mechanism produces, and for every guard that was
+      corrected in 406 to 409, record the failing-before and passing-after pair at their revisions.
+  - retention: >-
+      Accept a fixture batch, clean it up, and confirm the integrated outcome survives in the objective
+      record, every retired child id resolves, a live dependent still resolves, a second apply is a
+      no-op and an interrupted apply recovers.
+  - report: >-
+      Write `.ai/tasks/validation/EB-01-independent-acceptance.md` with the ten-row claim table, the
+      deterministic section, the semantic section with traces, the negative-case matrix, the checks-run
+      and checks-not-run inventory, the migration scenario's status and the final verdict.
+
+pass_criteria:
+  - >-
+    Each of the ten claims carries a verdict of passed, failed or blocked with owner and re-entry
+    condition, and no claim is unlisted or passed by omission.
+  - >-
+    The semantic half contains a real multiagent execution with child-session traces, the context each
+    lane received, and the state delta it returned; a link, a prompt or a mocked orchestration is not
+    accepted as proof.
+  - >-
+    The interrupted lane is resumed by a fresh agent that reconstructs the promise, the rulings, the
+    constraints and the remaining obligations from durable state alone.
+  - >-
+    Each guard was demonstrated failing before its correction and passing after, at the recorded
+    revisions.
+  - >-
+    The migration scenario is reported honestly: passed when the maintainer's ruling has landed and the
+    real records were converted, otherwise `BLOCKED` with owner `maintainer` and the exact re-entry
+    condition.
+  - >-
+    The final live revision has zero check failure apart from a failure attributable to a parallel lane
+    that is named, and two renders are byte-identical.
+  - >-
+    The report states one verdict of ACCEPTED, ACCEPTED WITH ADVISORIES, REQUIRES REWORK or BLOCKED,
+    routes every blocking finding through `plan-tasks` with an id, and states that the acceptance
+    decision remains the maintainer's.
+
+acceptance_criteria:
+  - >-
+    The report carries a ten-row claim table, each row with fixture or run, command or invocation,
+    pinned revision, expected, actual, evidence and verdict. Evidence: the claim table.
+  - >-
+    The deterministic section records every check with its command, exit code and count, and the
+    semantic section records the multiagent run with its traces, context delivery and state deltas.
+    Evidence: both sections.
+  - >-
+    The interrupted-and-resumed lane is proved by a fresh session's reconstruction from durable state
+    alone. Evidence: the interruption transcript and the fresh-session query result.
+  - >-
+    The conflict reconciliation and the REPLAN are both evidenced: the conflicting findings, the
+    decision that resolved them, and the replan's created and amended ids with the preserved originals.
+    Evidence: the reconciliation and replan sections.
+  - >-
+    Premature parent closure is refused on a fixture, and downstream readiness changes only after the
+    integrated acceptance is recorded. Evidence: the two ordering cases with their before/after states.
+  - >-
+    Retention and roadmap sync are proved: the accepted fixture's outcome survives cleanup, retired ids
+    resolve, a second apply is a no-op, and two renders are byte-identical with the batch hierarchy
+    visible. Evidence: the retention section and the render digests.
+  - >-
+    Independent task execution shows no regression: a batch-free task's readiness, closure and next
+    actions are unchanged against the pinned baseline. Evidence: the no-regression comparison.
+  - >-
+    The report states one verdict and names the acceptance decision as the maintainer's. Evidence: the
+    final verdict section.
+
+acceptance_evidence:
+  - "`.ai/tasks/validation/EB-01-independent-acceptance.md` with the ten-row claim table."
+  - "The deterministic inventory: commands, exit codes and counts."
+  - "The multiagent traces, the delivered context and the returned state deltas."
+  - "The interruption and fresh-session reconstruction."
+  - "The conflict reconciliation and the REPLAN ids."
+  - "The premature-closure refusal and the downstream-release ordering."
+  - "The retention and render-digest evidence."
+  - "The no-regression comparison for independent tasks."
+  - "The final verdict paragraph naming the remaining blockers and the required next action."
+
+tests_to_run:
+  - "uv run --no-sync pytest tests/test_planning_state.py tests/test_planning_graph.py tests/test_planning_acceptance.py tests/test_planning_lifecycle.py tests/test_planning_retention.py tests/test_roadmap_render.py tests/test_check_task_move.py -q --no-cov"
+  - "uv run --no-sync ruff check .ai/tools/planning_state.py .ai/tools/planning_graph.py .ai/tools/planning_acceptance.py .ai/tools/planning_lifecycle.py .ai/tools/planning_retention.py .ai/tools/planning_render.py .agents/skills/implement-multiple-tasks/scripts/check_task_move.py"
+  - "uv run --no-sync python .ai/tools/roadmap.py check"
+  - "uv run --no-sync python .ai/tools/roadmap.py render"
+  - "uv run --no-sync python .ai/tools/roadmap.py docs-audit --due"
+
+out_of_scope:
+  - >-
+    Fixing anything it finds. A blocking finding returns an owning task through `plan-tasks` with the
+    reproduced failure and its revision; this lane edits no unit it reviews.
+  - >-
+    Accepting the milestone, writing `accepted`, or appending the archive row. The report is evidence
+    for the maintainer's decision.
+  - >-
+    Deciding the branch question. Task 413's blocker is reported, not resolved, by this lane.
+  - >-
+    Injecting corruption into live state or converting a real product milestone to make a scenario run.
+  - >-
+    Claiming a real Mermaid render. The structural verdict is reported as "structurally valid, render
+    unverified", and a real render that cannot be produced is recorded `BLOCKED` with owner and the
+    exact re-run steps.
+
+documentation_impact:
+  affected:
+    - path: .ai/tasks/validation/EB-01-independent-acceptance.md
+      action: create
