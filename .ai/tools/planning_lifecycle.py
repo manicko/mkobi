@@ -970,7 +970,9 @@ def amend_objective(
     unchanged = [{**entry, "findings": list(entry["findings"])} for entry in sources]
     for source_name, finding in findings:
         _attach_finding(sources, record.id, source_name, finding)
-    recorded = [item.model_dump() for item in record.amendments]
+    recorded = [
+        item.model_dump(exclude_none=True) for item in record.amendments
+    ]
     proposal = {"actor": who, "date": decided, "rationale": why, "field": name}
     if proposal in recorded and sources == unchanged:
         return _transition("amend", record.id, snapshot, objectives)

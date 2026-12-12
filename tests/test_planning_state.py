@@ -18,6 +18,12 @@ objective can fall off its canonical shape.
 Layer 4 is the execution-batch schema of task 406: one negative fixture per
 structural refusal class, the batch context block, and the compatibility proof
 that a record without ``batch_parent`` is not a finding.
+
+Layer 5 is the criterion-replacement amendment of task 416: the legacy
+four-field amendment stays a scope authorisation, a replacement is its own kind
+that refuses ``field``, every refusal names the criterion and the next action,
+and the effective text and its fingerprint are derived from the admitted text
+plus the ordered history rather than from the date.
 """
 
 from __future__ import annotations
@@ -266,6 +272,37 @@ def _member(identifier: str, parent: str, **overrides: Any) -> dict[str, Any]:
         objective=["OBJ-001"],
         batch_parent=parent,
     )
+    record.update(overrides)
+    return record
+
+
+def _amendment(**overrides: Any) -> dict[str, Any]:
+    """Return one legacy scope amendment in the live shape."""
+    record: dict[str, Any] = {
+        "actor": "tech-lead",
+        "date": date(2026, 12, 12),
+        "rationale": "Scope reduced until the dependency lands.",
+        "field": "criteria",
+    }
+    record.update(overrides)
+    return record
+
+
+def _replacement(**overrides: Any) -> dict[str, Any]:
+    """Return one approved criterion replacement carrying every fact it needs."""
+    record: dict[str, Any] = {
+        "actor": "tech-lead",
+        "date": date(2026, 12, 12),
+        "rationale": "The batch reading needs an explicit clause.",
+        "kind": "replacement",
+        "state": "approved",
+        "criterion": "C1",
+        "replacement": "One criterion the objective is accepted against, revised.",
+        "classification": "clarifies",
+        "authority": "validator",
+        "approved_by": "validator",
+        "approved_at": date(2026, 12, 12),
+    }
     record.update(overrides)
     return record
 
@@ -1411,6 +1448,429 @@ def test_batch_context_round_trips_and_appends(
 
 
 # ---------------------------------------------------------------------------
+# Layer 5: the criterion-replacement amendment (task 416)
+# ---------------------------------------------------------------------------
+
+
+def _amendment_failure(
+    planning_state: types.ModuleType,
+    tmp_path: Path,
+    amendments: list[dict[str, Any]],
+) -> str:
+    """Return the one objective-shape refusal a ledger with ``amendments`` reports."""
+    root = _repository(
+        tmp_path,
+        objectives={"objectives": [_objective(amendments=amendments)]},
+    )
+    details = _objective_findings(planning_state, root)
+    assert len(details) == 1, details
+    return details[0]
+
+
+def _objective_with(
+    planning_state: types.ModuleType,
+    amendments: list[dict[str, Any]],
+) -> Any:
+    """Return the validated objective that carries ``amendments`` in memory."""
+    return planning_state.ObjectiveRecord.model_validate(
+        _objective(amendments=amendments)
+    )
+
+
+def test_a_legacy_amendment_is_a_scope_authorisation(
+    planning_state: types.ModuleType,
+) -> None:
+    """The two live amendment shapes keep their four fields and gain no kind."""
+    for field_name in ("accepts_when", "criteria"):
+        amendment = planning_state.AmendmentRecord.model_validate(
+            _amendment(field=field_name)
+        )
+        assert amendment.kind is None
+        assert amendment.state is None
+        assert amendment.is_replacement is False
+        assert amendment.model_dump(exclude_none=True) == {
+            "actor": "tech-lead",
+            "date": date(2026, 12, 12),
+            "rationale": "Scope reduced until the dependency lands.",
+            "field": field_name,
+        }
+
+
+def test_a_replacement_with_every_fact_validates(
+    planning_state: types.ModuleType,
+) -> None:
+    """A replacement is its own kind and carries no ``field``."""
+    amendment = planning_state.AmendmentRecord.model_validate(_replacement())
+    assert amendment.kind == "replacement"
+    assert amendment.state == "approved"
+    assert amendment.criterion == "C1"
+    assert amendment.replacement == (
+        "One criterion the objective is accepted against, revised."
+    )
+    assert amendment.classification == "clarifies"
+    assert amendment.authority == "validator"
+    assert amendment.field is None
+    assert amendment.is_replacement is True
+
+
+def test_replacement_without_its_criterion_is_refused(
+    planning_state: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """A replacement text with no criterion id is refused before it is recorded."""
+    detail = _amendment_failure(
+        planning_state,
+        tmp_path,
+        [_replacement(criterion=None)],
+    )
+    assert "'replacement' is present without 'criterion'" in detail
+    assert "next:" in detail
+
+
+def test_criterion_without_its_replacement_text_is_refused(
+    planning_state: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """A named criterion with no text is refused rather than stored as a no-op."""
+    detail = _amendment_failure(
+        planning_state,
+        tmp_path,
+        [_replacement(replacement=None)],
+    )
+    assert "criterion 'C1'" in detail
+    assert "without a 'replacement' text" in detail
+    assert "next:" in detail
+
+
+def test_replacement_without_classification_is_refused(
+    planning_state: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """The classification is not optional: a change without one is unreviewable."""
+    detail = _amendment_failure(
+        planning_state,
+        tmp_path,
+        [_replacement(classification=None)],
+    )
+    assert "requires classification" in detail
+    assert "next:" in detail
+
+
+def test_replacement_without_authority_is_refused(
+    planning_state: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """The approving authority is not optional either."""
+    detail = _amendment_failure(
+        planning_state,
+        tmp_path,
+        [_replacement(authority=None)],
+    )
+    assert "requires authority" in detail
+    assert "next:" in detail
+
+
+def test_replacement_naming_an_undeclared_criterion_is_refused(
+    planning_state: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """Referential integrity: the criterion must exist on the owning objective."""
+    detail = _amendment_failure(
+        planning_state,
+        tmp_path,
+        [_replacement(criterion="C9")],
+    )
+    assert "OBJ-001" in detail
+    assert "'C9'" in detail
+    assert "no such criterion" in detail
+    assert "next:" in detail
+
+
+def test_replacement_carrying_a_field_is_refused(
+    planning_state: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """One field keeps one meaning: a replacement never overloads ``field``."""
+    detail = _amendment_failure(
+        planning_state,
+        tmp_path,
+        [_replacement(field="criteria")],
+    )
+    assert "also carries 'field'" in detail
+    assert "one field carries one meaning" in detail
+    assert "next:" in detail
+
+
+def test_weakening_approved_by_a_validator_is_refused(
+    planning_state: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """Only the maintainer may approve a weakening (``AM-1``)."""
+    detail = _amendment_failure(
+        planning_state,
+        tmp_path,
+        [_replacement(classification="weakens")],
+    )
+    assert "weakens" in detail
+    assert "'maintainer'" in detail
+    assert "next:" in detail
+
+
+def test_weakening_approved_by_the_maintainer_validates(
+    planning_state: types.ModuleType,
+) -> None:
+    """The maintainer's authority is what makes a weakening admissible."""
+    record = _objective_with(
+        planning_state,
+        [
+            _replacement(
+                classification="weakens",
+                authority="maintainer",
+                approved_by="maintainer",
+            )
+        ],
+    )
+    amendment = record.amendments[0]
+    assert amendment.classification == "weakens"
+    assert amendment.authority == "maintainer"
+
+
+def test_replacement_stored_as_a_scope_reduction_is_refused(
+    planning_state: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """A replacement that hides behind ``kind: scope`` is refused, not reinterpreted."""
+    detail = _amendment_failure(
+        planning_state,
+        tmp_path,
+        [_amendment(kind="scope", criterion="C1", replacement="Revised text.")],
+    )
+    assert "its own kind" in detail
+    assert "next:" in detail
+
+
+def test_legacy_entry_carrying_a_classification_is_refused(
+    planning_state: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """An absent kind means scope, so it cannot carry a replacement fact either."""
+    detail = _amendment_failure(
+        planning_state,
+        tmp_path,
+        [_amendment(classification="clarifies")],
+    )
+    assert "classification" in detail
+    assert "its own kind" in detail
+
+
+def test_scope_amendment_without_a_field_is_refused(
+    planning_state: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """A scope authorisation names the field it authorises."""
+    detail = _amendment_failure(planning_state, tmp_path, [_amendment(field=None)])
+    assert "requires 'field'" in detail
+    assert "next:" in detail
+
+
+def test_empty_replacement_text_is_refused(
+    planning_state: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """Whitespace is not a statement."""
+    detail = _amendment_failure(
+        planning_state,
+        tmp_path,
+        [_replacement(replacement="   \n  ")],
+    )
+    assert "the replacement text is empty" in detail
+    assert "next:" in detail
+
+
+def test_duplicate_replacements_of_one_criterion_are_refused(
+    planning_state: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """An ambiguous history is refused instead of one entry being picked."""
+    detail = _amendment_failure(
+        planning_state,
+        tmp_path,
+        [_replacement(), _replacement(replacement="A second text.")],
+    )
+    assert "OBJ-001" in detail
+    assert "criterion 'C1'" in detail
+    assert "ambiguous" in detail
+    assert "next:" in detail
+
+
+def test_approved_replacement_needs_the_approval_facts(
+    planning_state: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """An approval is an act: it names who approved the entry and when."""
+    detail = _amendment_failure(
+        planning_state,
+        tmp_path,
+        [_replacement(approved_by=None, approved_at=None)],
+    )
+    assert "'approved_by'" in detail
+    assert "'approved_at'" in detail
+    assert "next:" in detail
+
+
+def test_proposed_replacement_carries_no_approval(
+    planning_state: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """A proposal cannot claim the approval it has not received."""
+    detail = _amendment_failure(
+        planning_state,
+        tmp_path,
+        [_replacement(state="proposed")],
+    )
+    assert "carries no approval" in detail
+    assert "next:" in detail
+
+
+def test_the_last_replacement_is_effective_and_the_admitted_text_is_unchanged(
+    planning_state: types.ModuleType,
+) -> None:
+    """The derivation keeps the admitted promise and returns the last revision."""
+    record = _objective_with(
+        planning_state,
+        [
+            _amendment(),
+            _replacement(replacement="The first revised statement."),
+            _replacement(
+                replacement="The second revised statement.",
+                rationale="A later rationale.",
+            ),
+        ],
+    )
+    text = record.effective_criterion("C1")
+    assert text.criterion == "C1"
+    assert text.admitted == "One criterion the objective is accepted against."
+    assert text.effective == "The second revised statement."
+    assert text.amended is True
+    assert [item.replacement for item in text.replacements] == [
+        "The first revised statement.",
+        "The second revised statement.",
+    ]
+    assert record.criteria[0].statement == text.admitted
+
+
+def test_replacements_sharing_a_date_are_ordered_by_the_ledger(
+    planning_state: types.ModuleType,
+) -> None:
+    """List order decides, never the date: two amendments may share one."""
+    record = _objective_with(
+        planning_state,
+        [
+            _replacement(replacement="Earlier text."),
+            _replacement(replacement="Later text.", rationale="A later rationale."),
+        ],
+    )
+    assert record.amendments[0].date == record.amendments[1].date
+    assert record.effective_criterion("C1").effective == "Later text."
+
+
+def test_a_proposed_replacement_does_not_move_the_effective_text(
+    planning_state: types.ModuleType,
+) -> None:
+    """A proposal is recorded but is not effective until it is approved."""
+    record = _objective_with(
+        planning_state,
+        [_replacement(state="proposed", approved_by=None, approved_at=None)],
+    )
+    text = record.effective_criterion("C1")
+    assert text.effective == text.admitted
+    assert text.amended is False
+    assert text.replacements == ()
+
+
+def test_no_replacement_returns_the_admitted_text_and_its_fingerprint(
+    planning_state: types.ModuleType,
+) -> None:
+    """An unchanged criterion derives exactly as it did before this schema."""
+    record = _objective_with(planning_state, [_amendment()])
+    text = record.effective_criterion("C1")
+    assert text.effective == text.admitted
+    assert text.fingerprint == planning_state.criterion_fingerprint(text.admitted)
+    assert text.amended is False
+
+
+def test_the_derivation_refuses_a_criterion_the_objective_does_not_declare(
+    planning_state: types.ModuleType,
+) -> None:
+    """The one derivation cannot answer for a criterion that does not exist."""
+    record = _objective_with(planning_state, [])
+    with pytest.raises(LookupError):
+        record.effective_criterion("C9")
+
+
+def test_the_fingerprint_collapses_whitespace_and_follows_the_text(
+    planning_state: types.ModuleType,
+) -> None:
+    """The fingerprint is a pure function of the normalised effective text."""
+    fingerprint = planning_state.criterion_fingerprint
+    assert fingerprint("One  criterion\nhere.") == fingerprint(
+        " One criterion here. "
+    )
+    assert fingerprint("caf\u00e9") == fingerprint("cafe\u0301")
+    assert fingerprint("One criterion here.") != fingerprint("One criterion here!")
+    assert len(fingerprint("anything")) == planning_state.FINGERPRINT_LENGTH
+
+
+def test_the_fingerprint_survives_a_re_serialised_ledger(
+    planning_state: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """Reordering and re-serialising the history cannot move a content value."""
+    root = _repository(
+        tmp_path,
+        objectives={"objectives": [_objective(amendments=[_replacement()])]},
+    )
+    findings: list[Any] = []
+    ledger = planning_state.load_objectives(root, findings)
+    assert findings == []
+    objective = ledger.objectives[0]
+    before = objective.effective_criterion("C1")
+
+    again = tmp_path / "again"
+    _write(
+        again,
+        OBJECTIVES_PATH,
+        _dump(
+            {
+                "version": 1,
+                "objectives": [objective.model_dump(exclude_none=True)],
+            }
+        ),
+    )
+    after = planning_state.load_objectives(again).objectives[0].effective_criterion(
+        "C1"
+    )
+    assert after.effective == before.effective
+    assert after.admitted == before.admitted
+    assert after.fingerprint == before.fingerprint
+
+
+def test_the_fingerprint_changes_when_the_effective_text_changes(
+    planning_state: types.ModuleType,
+) -> None:
+    """A different revision is a different content value."""
+    first = _objective_with(planning_state, [_replacement()])
+    second = _objective_with(
+        planning_state,
+        [_replacement(replacement="A different statement.")],
+    )
+    assert (
+        first.effective_criterion("C1").fingerprint
+        != second.effective_criterion("C1").fingerprint
+    )
+
+
+# ---------------------------------------------------------------------------
 # The live corpus
 # ---------------------------------------------------------------------------
 
@@ -1566,4 +2026,42 @@ def test_live_task_365_keeps_its_two_objectives(
         for finding in corpus.findings
         if "365" in finding.detail
     ] == []
+
+
+def test_the_live_ledger_keeps_its_two_legacy_amendments(
+    planning_state: types.ModuleType,
+) -> None:
+    """The pre-schema amendments load unchanged: two entries, four fields each.
+
+    Deliberately growth-tolerant, like the ledger test above: an appended
+    replacement is lawful, so the count pinned here is the count of
+    *non-replacement* entries, which this schema must never gain, rewrite or
+    reinterpret (``AM-1``).
+    """
+    findings: list[Any] = []
+    ledger = planning_state.load_objectives(_REPO_ROOT, findings)
+    assert findings == []
+    amendments = [
+        amendment for objective in ledger.objectives for amendment in objective.amendments
+    ]
+    legacy = [amendment for amendment in amendments if not amendment.is_replacement]
+    assert len(legacy) == 2
+    assert {(item.actor, item.field) for item in legacy} == {
+        ("product-owner", "accepts_when"),
+        ("planner", "criteria"),
+    }
+    for amendment in legacy:
+        assert amendment.kind is None
+        assert set(amendment.model_dump(exclude_none=True)) == {
+            "actor",
+            "date",
+            "rationale",
+            "field",
+        }
+    seeded = next(
+        objective for objective in ledger.objectives if objective.id == "OBJ-001"
+    )
+    unamended = seeded.effective_criterion("C1")
+    assert unamended.effective == unamended.admitted
+    assert unamended.amended is False
 

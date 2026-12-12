@@ -111,8 +111,10 @@ warning, never a refused record. No existing value is renamed or migrated.
 
 from __future__ import annotations
 
+import hashlib
 import logging
 import re
+import unicodedata
 from collections.abc import Callable, Hashable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date
@@ -746,13 +748,222 @@ class ContinuationRecord(_Record):
         return self
 
 
+AmendmentKind = Literal["scope", "replacement", "waiver"]
+AmendmentState = Literal["proposed", "approved"]
+AmendmentClassification = Literal["clarifies", "strengthens", "weakens"]
+
+#: The one authority allowed to approve a weakening of a criterion (``AM-1``).
+WEAKENING_AUTHORITY = "maintainer"
+#: How many hex characters of the ``sha256`` digest a fingerprint keeps.
+FINGERPRINT_LENGTH = 16
+
+
 class AmendmentRecord(_Record):
-    """One attributed, append-only amendment to an admitted objective."""
+    """One attributed, append-only amendment to an admitted objective.
+
+    ``actor``, ``date`` and ``rationale`` are required for every kind. A legacy
+    entry carries ``field`` and no ``kind``; it is an authorisation to reduce or
+    defer mandatory scope, which is the one meaning ``field`` keeps. A
+    ``kind: replacement`` entry carries the exact criterion and its complete new
+    text instead, refuses ``field`` so the two meanings never share a key, and
+    is appended beside the admitted text it supersedes rather than written over
+    it (``AM-1``). Every other field is optional, so the entries written before
+    this schema re-render unchanged and no migration is needed.
+    """
 
     actor: str = Field(min_length=1)
     date: Dates
     rationale: str = Field(min_length=1)
-    field: str = Field(min_length=1)
+    field: str | None = None
+    kind: AmendmentKind | None = None
+    state: AmendmentState | None = None
+    criterion: str | None = Field(default=None, pattern=_CRITERION_ID)
+    replacement: str | None = None
+    classification: AmendmentClassification | None = None
+    authority: str | None = None
+    approved_by: str | None = None
+    approved_at: OptionalDate = None
+
+    @model_validator(mode="after")
+    def _check_kind(self) -> AmendmentRecord:
+        """Refuse an entry that mixes the two meanings or omits a required fact."""
+        refusals = _amendment_refusals(self)
+        if refusals:
+            raise ValueError(" ".join(refusals))
+        return self
+
+    @property
+    def is_replacement(self) -> bool:
+        """Return whether this entry replaces a criterion's statement."""
+        return self.kind == "replacement"
+
+
+def _amendment_refusals(
+    amendment: AmendmentRecord,
+    *,
+    objective_id: str | None = None,
+    declared: frozenset[str] | None = None,
+) -> list[str]:
+    """Return every way one amendment breaks the amendment contract.
+
+    ``declared`` is the set of criterion ids the owning objective admits. The
+    rule that needs the owner - a criterion the objective does not declare -
+    runs in :meth:`ObjectiveRecord._check_amendments`, which calls this same
+    function so the objective's identity joins the message instead of a second
+    implementation. The rest are decidable from the entry alone, so the record
+    refuses them at construction. Every refusal names the criterion it is about
+    and the next action, in the same shape as the loader's other findings.
+    """
+    where = f"objective {objective_id!r}, " if objective_id else ""
+    subject = (
+        f"{where}criterion {amendment.criterion!r}"
+        if amendment.criterion
+        else f"{where}amendment"
+    )
+    named = amendment.criterion is not None
+    written = amendment.replacement is not None
+    problems: list[str] = []
+    if named and not written:
+        problems.append(
+            f"{subject}: 'criterion' is named without a 'replacement' text - "
+            "next: write the complete statement the criterion becomes, or drop "
+            "'criterion'"
+        )
+    elif written and not named:
+        problems.append(
+            "'replacement' is present without 'criterion' - next: name the "
+            "criterion the replacement targets, or drop 'replacement'"
+        )
+    elif not named and not written and amendment.kind == "replacement":
+        problems.append(
+            f"{subject}: 'kind: replacement' requires 'criterion' and "
+            "'replacement' - next: name the criterion and write its complete new "
+            "text, or record the legacy scope amendment instead"
+        )
+    if amendment.kind == "replacement":
+        if amendment.field is not None:
+            problems.append(
+                f"{subject}: a replacement also carries 'field' "
+                f"({amendment.field!r}); 'field' means 'authorisation to reduce "
+                "scope' and one field carries one meaning - next: drop 'field' "
+                "from the replacement"
+            )
+        missing = [
+            name
+            for name, value in (
+                ("state", amendment.state),
+                ("classification", amendment.classification),
+                ("authority", amendment.authority),
+            )
+            if not value
+        ]
+        if missing:
+            problems.append(
+                f"{subject}: 'kind: replacement' requires {', '.join(missing)} - "
+                "next: record whether it is proposed or approved, what the change "
+                "is classified as, and who approved it"
+            )
+        if written and not amendment.replacement.strip():
+            problems.append(
+                f"{subject}: the replacement text is empty - next: write the "
+                "complete effective statement"
+            )
+        if (
+            amendment.classification == "weakens"
+            and amendment.authority != WEAKENING_AUTHORITY
+        ):
+            problems.append(
+                f"{subject}: a 'weakens' replacement is approved by "
+                f"{amendment.authority!r}; only {WEAKENING_AUTHORITY!r} may "
+                "approve a weakening - next: obtain the maintainer's approval, or "
+                "record the truthful classification"
+            )
+        if amendment.state == "approved" and not (
+            amendment.approved_by and amendment.approved_at
+        ):
+            problems.append(
+                f"{subject}: an approved replacement requires 'approved_by' and "
+                "'approved_at' - next: record who approved it and when"
+            )
+        if amendment.state == "proposed" and (
+            amendment.approved_by or amendment.approved_at
+        ):
+            problems.append(
+                f"{subject}: a proposed replacement carries no approval - next: "
+                "drop 'approved_by' and 'approved_at' until it is approved"
+            )
+        if (
+            declared is not None
+            and amendment.criterion
+            and amendment.criterion not in declared
+        ):
+            problems.append(
+                f"{subject}: the objective declares no such criterion - next: use "
+                f"one of {', '.join(sorted(declared))}, or admit the criterion "
+                "before replacing it"
+            )
+        return problems
+    if not amendment.field:
+        problems.append(
+            f"{subject}: a scope amendment requires 'field' - next: name the "
+            "field it authorises, or make it a replacement"
+        )
+    carried = [
+        name
+        for name, value in (
+            ("state", amendment.state),
+            ("criterion", amendment.criterion),
+            ("replacement", amendment.replacement),
+            ("classification", amendment.classification),
+            ("authority", amendment.authority),
+            ("approved_by", amendment.approved_by),
+            ("approved_at", amendment.approved_at),
+        )
+        if value is not None
+    ]
+    if carried and named == written:
+        verb = "belongs" if len(carried) == 1 else "belong"
+        problems.append(
+            f"{subject}: {', '.join(carried)} {verb} only to a replacement, which "
+            "is its own kind - next: set 'kind: replacement' and keep 'field' off "
+            "the entry, or drop the replacement fields"
+        )
+    return problems
+
+
+def criterion_fingerprint(text: str) -> str:
+    """Return the content fingerprint of one criterion statement.
+
+    The value is pure: NFC-normalised, its whitespace runs collapsed to one
+    space, ``sha256`` of the UTF-8 bytes and the first
+    :data:`FINGERPRINT_LENGTH` hex characters. Re-serialising or reordering the
+    ledger cannot change it, no clock enters it and no counter has to be kept in
+    step with the text.
+    """
+    normalised = " ".join(unicodedata.normalize("NFC", text).split())
+    return hashlib.sha256(normalised.encode("utf-8")).hexdigest()[:FINGERPRINT_LENGTH]
+
+
+@dataclass(frozen=True)
+class CriterionText:
+    """One criterion's admitted and effective text, and what produced them.
+
+    ``admitted`` is ``CriterionRecord.statement`` and never moves. ``effective``
+    is the last replacement in amendment order, or the admitted text when no
+    replacement exists. ``fingerprint`` is derived from ``effective`` alone, so
+    it is recomputable from the ledger and cannot drift from the text.
+    """
+
+    criterion: str
+    admitted: str
+    effective: str
+    fingerprint: str
+    replacements: tuple[AmendmentRecord, ...] = ()
+
+    @property
+    def amended(self) -> bool:
+        """Return whether a replacement is in force for this criterion."""
+        return bool(self.replacements)
 
 
 class ObjectiveRecord(_Record):
@@ -790,6 +1001,7 @@ class ObjectiveRecord(_Record):
         self._check_admission()
         self._check_lifecycle()
         self._check_result()
+        self._check_amendments()
         return self
 
     def _check_admission(self) -> None:
@@ -863,6 +1075,78 @@ class ObjectiveRecord(_Record):
             raise ValueError(
                 f"mandatory criteria without evidence: {', '.join(unproven)}"
             )
+
+    def _check_amendments(self) -> None:
+        """Refuse an amendment that names no declared criterion or repeats itself."""
+        declared = frozenset(criterion.id for criterion in self.criteria)
+        identified: set[tuple[str | None, date, str, str]] = set()
+        for amendment in self.amendments:
+            refusals = _amendment_refusals(
+                amendment,
+                objective_id=self.id,
+                declared=declared,
+            )
+            if refusals:
+                raise ValueError(" ".join(refusals))
+            if not amendment.is_replacement:
+                continue
+            identity = (
+                amendment.criterion,
+                amendment.date,
+                amendment.actor,
+                amendment.rationale,
+            )
+            if identity in identified:
+                raise ValueError(
+                    f"objective {self.id!r}, criterion {amendment.criterion!r}: "
+                    "two replacements share the date, the actor and the rationale "
+                    "with different text, so the history is ambiguous - next: keep "
+                    "one entry, because an ambiguous history cannot be resolved by "
+                    "choosing one arbitrarily"
+                )
+            identified.add(identity)
+
+    def effective_criterion(self, criterion_id: str) -> CriterionText:
+        """Return one criterion's admitted and effective text in this objective.
+
+        Amendment order is the ledger order, never the date: two entries may
+        share a date, and a later replacement supersedes an earlier one for the
+        same criterion. Only an ``approved`` replacement moves the text, and
+        ``statement`` is never rewritten, so the admitted promise survives the
+        amendment that supersedes it.
+        """
+        criterion = next(
+            (item for item in self.criteria if item.id == criterion_id),
+            None,
+        )
+        if criterion is None:
+            raise LookupError(
+                f"{self.id} declares no criterion {criterion_id!r}; the admitted "
+                f"criteria are {', '.join(item.id for item in self.criteria)}"
+            )
+        applied = tuple(
+            amendment
+            for amendment in self.amendments
+            if amendment.is_replacement
+            and amendment.criterion == criterion_id
+            and amendment.state == "approved"
+        )
+        effective = criterion.statement
+        for amendment in applied:
+            if amendment.replacement is None:
+                raise ValueError(
+                    f"{self.id} holds a replacement for criterion "
+                    f"{criterion_id!r} with no text; the amendment schema refuses "
+                    "such an entry, so this record did not come through the loader"
+                )
+            effective = amendment.replacement
+        return CriterionText(
+            criterion=criterion_id,
+            admitted=criterion.statement,
+            effective=effective,
+            fingerprint=criterion_fingerprint(effective),
+            replacements=applied,
+        )
 
 
 class ObjectiveLedger(_Record):

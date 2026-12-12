@@ -890,8 +890,11 @@ def test_live_check_reports_no_tree_failure(
 #: SHA-256 of the live ``roadmap-tree`` region, captured at the pinned baseline.
 #: Zero batches are live, so the batch level is dormant and the region must not
 #: move by a single byte; this constant is that promise, byte for byte.
+#: It is recaptured in the commit that lawfully moves the region - a task
+#: closure changes the queue counts and the next action - so a diff here is a
+#: deliberate re-pin, and any other change is the drift this control refuses.
 LIVE_REGION_SHA256 = (
-    "fe4e21112d60ceb75b3ce480a67ff10cbe992cf489f1499bb899a1127bb86864"
+    "c532cde940a36d20ccf175a43803098c4b0b350309ad51191d3aada098189953"
 )
 
 
