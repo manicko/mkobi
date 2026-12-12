@@ -1,0 +1,245 @@
+id: '415'
+title: "Audit the requirement-amendment blast radius and recover the original R08 wording"
+type: audit
+status: done
+priority: high
+risk: low
+roadmap_milestone: AMD-01
+objective: OBJ-015
+executor: auditor
+verification_owner: tech-lead
+
+depends_on: []
+
+source_reference: .ai/plans/99-requirement-amendments.md
+source_section: >-
+  "Scope", "Decisions already fixed", "R08 repair input" and "Task graph" - the consumer inventory
+  this milestone's implementation tasks divide between them.
+source_findings: ["AM-1"]
+
+description: >-
+  Inventory every place in the repository that reads, writes, derives, gates, renders, retains or
+  documents an objective criterion, a milestone acceptance claim or per-criterion evidence, and report
+  exactly what each one must change for an amendment to be representable, authorised, revalidated and
+  visible without editing admitted text. The deliverable is a report, not a code change:
+  `.ai/research/415-requirement-amendment-blast-radius.md`. It is the gate for the whole milestone,
+  because 416 to 423 each own a slice of this inventory and a slice nobody named is the defect this
+  audit exists to prevent. The report states, per consumer, the current behaviour at the pinned
+  revision, the required behaviour, the exact symbol that changes and the owning task id. It also
+  recovers from Git history the original `R08` wording that the 2026-12-12 hierarchy amendment
+  replaced, and states the exact authorised amendment that should have been recorded through the new
+  mechanism, separating recovered evidence from any reconstruction.
+
+goals:
+  - inventory every consumer by file and symbol, not by directory
+  - state the current behaviour at the pinned revision and the minimal required change per consumer
+  - prove that no consumer derives its own effective criterion text
+  - map every place that would accept an unauthorised weakening or stale evidence to the task that must refuse it
+  - recover the original R08 wording from Git history and name the commit it is read from
+  - state the exact authorised amendment that should have been recorded, as distinct from the inline edit that was made
+  - fix the compatibility surface for the 14 existing objectives and 165 task records with measured counts
+
+files:
+  - path: .ai/research/415-requirement-amendment-blast-radius.md
+    targets:
+      - type: section
+        name: "Pinned baseline and method"
+      - type: section
+        name: "Consumer inventory"
+      - type: section
+        name: "Admitted text, effective text and derivation"
+      - type: section
+        name: "Amendment schema and replacement kind"
+      - type: section
+        name: "Evidence binding surface"
+      - type: section
+        name: "Acceptance gate and authority surface"
+      - type: section
+        name: "Registry claim and reference surface"
+      - type: section
+        name: "Lifecycle amend CLI surface"
+      - type: section
+        name: "Renderer, retention and generated-view surface"
+      - type: section
+        name: "Documentation and skill surface"
+      - type: section
+        name: "Recovered R08 wording and the authorised amendment"
+      - type: section
+        name: "Compatibility surface for existing objectives and tasks"
+      - type: section
+        name: "Blast-radius map"
+
+research_gate:
+  question: >-
+    Which consumers must change for an objective criterion to keep its admitted text while an
+    authorised replacement produces a derived effective criterion, and what is the minimal change to
+    each one that introduces no second state store and rewrites no admitted text?
+  alternatives:
+    - >-
+      Store the replacement as an append-only amendment and derive the effective criterion once in
+      `planning_state`, consumed by the gate and the renderer.
+    - >-
+      Edit the criterion text in place or overload the existing `field`-scoped amendment, which loses
+      the admitted promise and lets one field carry two meanings - refused by the ruling.
+
+acceptance_criteria:
+  - >-
+    The report names every consumer as one row with file, symbol, current behaviour, required
+    behaviour and owning task id, and covers at minimum: `.ai/tools/planning_state.py`
+    (`AmendmentRecord`, `ObjectiveRecord`, `CriterionRecord`, `EvidenceRecord`, `MilestoneRecord`);
+    `.ai/tools/planning_acceptance.py` (`AMENDMENT_SCOPE_FIELDS`, `ScopeAmendment`,
+    `scope_amendment`, `criterion_evidence_table`, `_evidence_index`, `_criterion_ids`,
+    `milestone_accept_check`, `_objective_blockers`); `.ai/tools/planning_lifecycle.py`
+    (`amend_objective`, `PROTECTED_FIELDS`, `TransitionRefusal`); `.ai/tools/planning_render.py`
+    (`_milestone_cell`, `render_milestone_hierarchy`, `render_dependency_graphs`);
+    `.ai/tools/planning_retention.py` (`purge_scope`, `cleanup_preflight`, `accept_apply`,
+    `_objective_refusals`); the `roadmap.py` objective CLI (`OBJECTIVE_VERB_HELP`,
+    `_add_objective_arguments`) and check/render surface; the `plan-tasks`,
+    `implement-multiple-tasks` and `validate-implementation` skills; `docs/00-overview/development-process.md`,
+    `docs/00-overview/decision-register.md`, `.ai/tasks/templates/task_template.yaml`,
+    `.ai/roadmap.yaml` and `.ai/objectives.yaml`. Evidence: the consumer inventory table.
+  - >-
+    Each row pins the revision it was observed at and names the call site or consumer chain that reads
+    the symbol, so a later reader can re-run the observation instead of trusting the sentence.
+    Evidence: the revision column and one call site per row.
+  - >-
+    The derivation is proven single: no consumer computes an effective criterion independently, and
+    the report names the one function that must own it and every consumer that must call it instead of
+    re-deriving. Evidence: the derivation section naming current joins and the search that shows no
+    second implementation.
+  - >-
+    Every place that would currently accept an unauthorised weakening, a replacement stored as a scope
+    reduction, a stale evidence row, or acceptance against a superseded requirement is listed with the
+    contradiction it would accept and the owning task. Evidence: the schema, evidence, acceptance and
+    registry sections.
+  - >-
+    The original `R08` wording is recovered from Git history with the commit it was read from and the
+    exact pre-amendment sentence, and the report states the authorised amendment (criterion,
+    replacement text, actor, date, rationale, classification, authority) that should have been
+    recorded. Recovered text and reconstruction are labelled separately and no evidence is invented.
+    Evidence: the recovered R08 section with the commit and the verbatim sentence.
+  - >-
+    The compatibility surface is measured, not assumed: the report states that 14 objectives and 165
+    task records exist at the pinned revision, that none carries the new amendment fields, and every
+    consumer that must keep behaving exactly as today for them. Evidence: the compatibility section
+    with measured counts.
+  - >-
+    Each of the eight `AMD-01` claims is mapped to at least one consumer row, and a claim no consumer
+    implements is reported as a coverage gap rather than omitted. Evidence: the blast-radius map with a
+    claim column.
+
+acceptance_evidence:
+  - "`.ai/research/415-requirement-amendment-blast-radius.md` with the consumer inventory and blast-radius map."
+  - "The recovered R08 wording with its commit and the separately labelled authorised amendment."
+  - "The measured 14-objective and 165-task compatibility counts."
+
+tests_to_run:
+  - "uv run --no-sync python .ai/tools/roadmap.py check"
+  - "git log -S \"hierarchy amended to include an optional batch parent\" -- .ai/roadmap.yaml"
+
+out_of_scope:
+  - >-
+    Implementing any change it identifies. Each finding names the owning task; this lane edits no
+    module it inventories.
+  - >-
+    Reconstructing the R08 amendment in the ledger. It states what should have been recorded; 419
+    records it through the mechanism.
+  - >-
+    Accepting the milestone or declaring the compatibility claim proved. The report is evidence.
+
+documentation_impact:
+  affected:
+    - path: .ai/research/415-requirement-amendment-blast-radius.md
+      action: create
+
+research_verdict: go
+
+residual_items:
+  - id: "AM-1"
+    disposition: "verified_no_change"
+    owner: "tech-lead"
+    detail: >-
+      The ruling's replacement kind, authority barrier, revision-aware evidence and claim-reference
+      rule each map to a consumer row and an owning task in the report's blast-radius map (section 13);
+      no work is authored from the finding itself. Evidence:
+      `.ai/research/415-requirement-amendment-blast-radius.md` section 13, observed at 253edc92.
+  - id: "F1"
+    disposition: "new task"
+    owner: "implementor"
+    detail: "Carried by 425, which refuses a non-text claim at load and names the milestone and position."
+  - id: "F2"
+    disposition: "new task"
+    owner: "implementor"
+    detail: "Carried by 419, which widens the migration set to the 40 measured duplicates across seven milestones."
+  - id: "F3"
+    disposition: "new task"
+    owner: "implementor"
+    detail: "Carried by 419, which quotes every claim it rewrites, AMD-01's eight included."
+  - id: "F4"
+    disposition: "new task"
+    owner: "implementor"
+    detail: "Carried by 417, which qualifies the evidence index on OBJ-NNN/Cn with the two-objective fixture."
+  - id: "F5"
+    disposition: "new task"
+    owner: "implementor"
+    detail: "Carried by 417, whose revision-aware binding leaves prior evidence stale after an amendment."
+  - id: "F6"
+    disposition: "new task"
+    owner: "implementor"
+    detail: "Carried by 418, whose exported authority policy the gate enforces on the recorded authority."
+  - id: "F7"
+    disposition: "new task"
+    owner: "implementor"
+    detail: "Carried by 416, which refuses field on a replacement so one field keeps one meaning."
+  - id: "F8"
+    disposition: "new task"
+    owner: "implementor"
+    detail: "Carried by 421, re-targeted to the one render site that carries requirement text."
+  - id: "F9"
+    disposition: "new task"
+    owner: "docs-specialist"
+    detail: "Carried by 423, which adds validate-implementation's SKILL.md and references/findings-and-tasks.md."
+  - id: "F10"
+    disposition: "verified_no_change"
+    owner: "tech-lead"
+    detail: >-
+      The closure helper validates task amendments only and no task record carries an objective
+      replacement; evidence `check_task_move.py:314-329` and planning_state.AmendmentRecord, observed
+      at 253edc92.
+  - id: "F11"
+    disposition: "new task"
+    owner: "implementor"
+    detail: "Carried by 416, which gives every new field a None default and pins the byte-identical re-render."
+  - id: "F12"
+    disposition: "bounded_deferred"
+    owner: "implementor"
+    detail: >-
+      417 lands before 421 and 421 regenerates the region once, in its own commit; re-entry: the first
+      stale-evidence class lands, review 2027-01-15.
+  - id: "F13"
+    disposition: "bounded_deferred"
+    owner: "implementor"
+    detail: >-
+      422 states the absence: no amendment carries a path field today; re-entry: an amendment path
+      field is introduced, review 2027-01-15.
+  - id: "F14"
+    disposition: "new task"
+    owner: "implementor"
+    detail: "Carried by 418, which requires a scope authorisation to name the criterion it covers."
+  - id: "F15"
+    disposition: "verified_no_change"
+    owner: "tech-lead"
+    detail: >-
+      The AMD-01 heading is present at docs/roadmap/r-06-planning-workflow.md:77 and check reports
+      0 fail, 29 warn; observed at 253edc92.
+
+closure:
+  state: done
+  closed_by: auditor
+  closed_at: 2026-12-12
+  revision: 253edc92a8c78b9930b2038686174e905a400f8b
+  evidence:
+    - ".ai/research/415-requirement-amendment-blast-radius.md - the consumer inventory and blast-radius map"
+    - "53 consumer units measured: 44 symbol-level across 6 planning modules, 3 skills, 6 document/artifact surfaces"
+    - "the recovered R08 admitted/effective pair read from 472886e8, with the authorised amendment in report section 11.2"
+    - "uv run --no-sync python .ai/tools/roadmap.py check -> 0 fail, 29 warn (exit 0)"
