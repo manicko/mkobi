@@ -32,11 +32,54 @@ What the engine decides
 * :func:`ready_tasks` and :func:`ordering_key` order ready work by the closed
   priority table, then by dependency depth, then by numeric id, then by path -
   never by the numeric prefix alone.
+* :func:`global_readiness` and :func:`internal_readiness` answer the two
+  different questions an execution batch creates: what may be dispatched, and
+  which member of one batch may start next.
 * :func:`objective_continuation` and :func:`milestone_continuation` answer what
   continues an active objective or a current milestone, including a real
   blocker, decision or acceptance action when nothing is ready.
 * :func:`integrity_findings` reports every invalid edge, unknown priority and
   missing continuation through the shape ``roadmap.Finding`` already prints.
+
+The two readiness answers
+-------------------------
+
+A batch is an ordinary task record with ``type: batch``; its members are the
+records whose ``batch_parent`` names it (task 406 owns that schema). Membership
+is derived here once, into :attr:`TaskGraph.batch_children`, and is never a
+scheduling edge: neither ``depends_on`` nor ``blocked_by`` is derived from it.
+
+* :func:`global_readiness` is the dispatch answer. Its unit is the *entry*: a
+  batch parent or an independent task. A request that names a member resolves
+  through :func:`resolve_entry` to its parent, and :func:`ready_tasks` never
+  lists a member, so no member is ever offered as an independent next action.
+* :func:`internal_readiness` is the sibling-order answer, asked only of one
+  batch. A member is ready when its sibling prerequisites are satisfied and the
+  parent has started; a ``pending`` parent has not been dispatched, so it has no
+  internal ready work.
+
+Both answers read the same :func:`_readiness` core and the same
+:func:`ordering_key`, so the two lists cannot order work differently. Dependency
+depth is computed once over the scheduling edges: a member's chain runs inside
+its batch (an edge out of the batch is refused below) and a parent's chain runs
+over the external graph.
+
+The scheduling refusals
+-----------------------
+
+:func:`integrity_findings` reports these beside the existing edge defects, all
+under :data:`CHECK_DEPENDENCY` while the compatibility window is open, each
+naming the record, the offending reference and the owner/action:
+
+* a parent and its own member carrying a scheduling edge in either direction -
+  orchestration is not a dependency;
+* a member whose prerequisite lies outside its own batch - an external
+  dependency attaches to the parent, which gates the whole batch;
+* a ``batch_parent`` chain longer than one, and a hierarchy cycle;
+* a dependency cycle, reported with its path and classified as internal when
+  every member of the path belongs to one batch;
+* an ``in-progress`` parent with every member still ``pending`` and no member
+  ready - a dead batch, which is a defect rather than readiness.
 
 Finding classes
 ---------------
@@ -48,7 +91,7 @@ owner, so the published verdict never hides a defect and never reddens the build
 for one the milestone has already scheduled:
 
 ===========================  =======  =========================================
-``dependency``               WARN     an invalid prerequisite edge
+``dependency``               WARN     an invalid edge or a batch refusal
 ``priority``                 WARN     a priority the closed table does not know
 ``continuity``               WARN     an active objective without a continuation
 ``milestone-continuation``   WARN     a current milestone without a next action
@@ -146,6 +189,7 @@ GRAPH_CHECKS = (
     CHECK_CONTINUITY,
     CHECK_MILESTONE_CONTINUATION,
 )
+
 #: The class -> owner that promotes it once its findings are removed. The
 #: migration task cleared what it could; the precondition defects it reconciles
 #: without rewriting stay with the maintainer who decides them.
@@ -172,6 +216,29 @@ MILESTONE_ACTION = (
 PRIORITY_ACTION = (
     "map the value onto critical|major|high|medium|normal or remove it"
 )
+#: Why a scheduling edge between a parent and its own member is refused, in
+#: either direction, and the action that repairs it.
+BATCH_EDGE_ACTION = (
+    "drop the scheduling edge: membership already orders the work, and the "
+    "parent coordinates its members rather than depending on them"
+)
+#: Why a member's prerequisite outside its own batch is refused, and the action.
+BATCH_EXTERNAL_ACTION = (
+    "move the dependency onto the batch parent, which gates the whole batch, or "
+    "point the member at a sibling"
+)
+#: Why a hierarchy chain longer than one is refused, and the action.
+BATCH_HIERARCHY_ACTION = (
+    "flatten the chain to one parent and let each member name it directly"
+)
+#: Why an executing batch with no startable member is a defect, and the action.
+BATCH_DEAD_ACTION = (
+    "dispatch the next member, record the internal blocker, or close the batch; "
+    "an in-progress parent with no startable work is not readiness"
+)
+#: The kind :func:`resolve_entry` reports when a request named a member and was
+#: answered with its parent.
+ENTRY_KIND = "batch_parent"
 
 _QUOTES = "\"'"
 _TASK_PREFIX = re.compile(r"^task[-_ ]?(\d+)$", re.IGNORECASE)
@@ -263,7 +330,13 @@ def priority_weight(value: str | None) -> int:
 
 @dataclass(frozen=True)
 class Resolution:
-    """One prerequisite reference and what, if anything, it resolves to."""
+    """One prerequisite reference and what, if anything, it resolves to.
+
+    ``kind`` is ``task``, ``receipt``, ``batch_parent``, ``self``,
+    ``ambiguous`` or ``unresolved``. A ``depends_on`` reference always resolves
+    to the exact record it names; only :func:`resolve_entry` rewrites a member
+    reference to its parent, because only dispatch asks for an entry.
+    """
 
     reference: str
     target: str | None = None
@@ -342,7 +415,13 @@ class IntegrityFinding:
 
 @dataclass(frozen=True)
 class TaskGraph:
-    """The derived graph: task nodes, edges, milestones, objectives, receipts."""
+    """The derived graph: task nodes, edges, milestones, objectives, receipts.
+
+    ``batch_children`` is the one derived membership index: parent id -> the ids
+    of the records whose ``batch_parent`` names it, in corpus order. The parent
+    stores no member list, so this index and every member's own field cannot
+    disagree, and no edge is derived from it.
+    """
 
     tasks: Mapping[str, TaskRecord] = field(default_factory=dict)
     numbers: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
@@ -358,10 +437,27 @@ class TaskGraph:
     problems: Mapping[str, tuple[Resolution, ...]] = field(default_factory=dict)
     depths: Mapping[str, int] = field(default_factory=dict)
     cycles: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
+    batch_children: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
 
     def resolve(self, reference: str) -> Resolution:
         """Resolve one reference against the loaded graph."""
         return _resolve(self.tasks, self.numbers, self.receipts, reference, 0)
+
+    def children_of(self, parent_id: str) -> tuple[TaskRecord, ...]:
+        """Return one batch's members in dispatch order.
+
+        Membership is read from the derived index, never from the parent, and
+        the members are ordered by the same :func:`ordering_key` the global list
+        uses, so the two answers cannot order work differently.
+        """
+        members = (
+            self.tasks[child_id]
+            for child_id in self.batch_children.get(parent_id, ())
+            if child_id in self.tasks
+        )
+        return tuple(
+            sorted(members, key=lambda record: ordering_key(self, record))
+        )
 
     def milestone_of(self, record: TaskRecord) -> MilestoneRecord | None:
         """Return the registry row a task claims, when it claims a known one."""
@@ -643,6 +739,17 @@ def build_graph(corpus: Corpus) -> TaskGraph:
     objectives = (
         corpus.objectives.objectives if corpus.objectives is not None else ()
     )
+    parent_ids = sorted(
+        {
+            record.batch_parent
+            for record in corpus.tasks
+            if record.batch_parent is not None
+        }
+    )
+    batch_children = {
+        parent_id: tuple(child.id for child in corpus.children_of(parent_id))
+        for parent_id in parent_ids
+    }
 
     prereq: dict[str, tuple[Resolution, ...]] = {}
     verified: dict[str, tuple[Resolution, ...]] = {}
@@ -718,6 +825,94 @@ def build_graph(corpus: Corpus) -> TaskGraph:
         problems=problems,
         depths=depths,
         cycles=cycles,
+        batch_children=batch_children,
+    )
+
+
+# ---------------------------------------------------------------------------
+# Batches: the entry, the members and the two readiness answers
+# ---------------------------------------------------------------------------
+
+
+def _is_member(record: TaskRecord) -> bool:
+    """Return whether a record belongs to a batch rather than being an entry."""
+    return record.batch_parent is not None
+
+
+def _has_members(graph: TaskGraph, record: TaskRecord) -> bool:
+    """Return whether ``record`` is the parent of at least one member."""
+    return bool(graph.batch_children.get(record.id))
+
+
+def _batch_started(record: TaskRecord) -> bool:
+    """Return whether a batch parent has been dispatched.
+
+    A ``pending`` parent has not started, so its members have no internal ready
+    work. ``in-progress`` is the dispatch-time state; a terminal parent has
+    finished executing, so the members answer for themselves.
+    """
+    status = record.status.strip().lower()
+    return status == "in-progress" or status in TERMINAL_STATUSES
+
+
+def resolve_entry(graph: TaskGraph, reference: str) -> Resolution:
+    """Resolve a dispatch request to the record that owns it.
+
+    A request that names a batch member resolves to its parent, because the
+    parent is the only dispatchable unit of a batch. A request that names an
+    independent task, or a parent, resolves to itself. Prerequisite resolution
+    stays exact: only a dispatch answered through here is rewritten.
+    """
+    resolution = graph.resolve(reference)
+    target = resolution.target
+    if not resolution.resolved or target is None or resolution.receipt is not None:
+        return resolution
+    record = graph.tasks.get(target)
+    parent_id = record.batch_parent if record is not None else None
+    if parent_id is None:
+        return resolution
+    return Resolution(reference, parent_id, None, ENTRY_KIND, resolution.receipt)
+
+
+def internal_readiness(
+    graph: TaskGraph,
+    parent_id: str,
+) -> tuple[Readiness, ...]:
+    """Return each member of one batch with its own readiness, in dispatch order.
+
+    This is the sibling-order answer, not the dispatch answer: it is asked of
+    one batch and never lists anything outside it. A member is ready when its
+    sibling prerequisites are satisfied and the parent has started, so a
+    ``pending`` parent has no internal ready work - it has not been dispatched.
+    """
+    members = graph.children_of(parent_id)
+    parent = graph.tasks.get(parent_id)
+    if parent is None or not _batch_started(parent):
+        reason = (
+            f"waits for batch {parent_id!r} to start; members are dispatched by "
+            "their parent and never independently"
+        )
+        return tuple(
+            Readiness(record.id, PENDING, (reason,)) for record in members
+        )
+    return tuple(
+        _readiness(graph, record.id, frozenset()) for record in members
+    )
+
+
+def internal_ready_tasks(
+    graph: TaskGraph,
+    parent_id: str,
+) -> tuple[TaskRecord, ...]:
+    """Return the members of one batch that may start next, in dispatch order."""
+    answers = {
+        answer.task_id: answer
+        for answer in internal_readiness(graph, parent_id)
+    }
+    return tuple(
+        record
+        for record in graph.children_of(parent_id)
+        if answers[record.id].is_ready
     )
 
 
@@ -931,9 +1126,40 @@ def _readiness(
     return Readiness(task_id, READY, ())
 
 
+def global_readiness(graph: TaskGraph, task_id: str) -> Readiness:
+    """Return the dispatch answer for a request naming ``task_id``.
+
+    The unit of the global answer is the entry: a batch parent or an independent
+    task. A request that names a member answers with its parent's state and says
+    so, because only the parent is dispatchable; a member is therefore never
+    ready in this answer. The internal answer for a member is
+    :func:`internal_readiness`, which is a different question.
+    """
+    record = graph.tasks.get(task_id)
+    parent_id = record.batch_parent if record is not None else None
+    if parent_id is None or parent_id == task_id:
+        return _readiness(graph, task_id, frozenset())
+    parent = _readiness(graph, parent_id, frozenset())
+    return Readiness(
+        task_id,
+        PENDING,
+        (
+            f"is a member of batch {parent_id!r}, whose readiness is "
+            f"{parent.state}; only the parent is dispatchable",
+            *parent.reasons,
+        ),
+        parent.unsatisfied,
+        parent.external_blockers,
+    )
+
+
 def readiness(graph: TaskGraph, task_id: str) -> Readiness:
-    """Return the one readiness answer for ``task_id``."""
-    return _readiness(graph, task_id, frozenset())
+    """Return the global (dispatch) readiness answer for ``task_id``.
+
+    Kept as the public name every consumer already calls; it delegates to
+    :func:`global_readiness` so the dispatch rule has one implementation.
+    """
+    return global_readiness(graph, task_id)
 
 
 def ready_tasks(
@@ -942,14 +1168,19 @@ def ready_tasks(
     milestone_id: str | None = None,
     objective_id: str | None = None,
 ) -> tuple[TaskRecord, ...]:
-    """Return the dispatchable tasks in the deterministic order."""
+    """Return the dispatchable entries in the deterministic order.
+
+    This is the single choke point for batch membership: only an entry - a batch
+    parent or an independent task - is ever listed, so a member cannot reach the
+    Now block, an objective continuation or dispatch selection by any consumer.
+    """
     return tuple(
         record
         for record in graph.open_tasks(
             milestone_id=milestone_id,
             objective_id=objective_id,
         )
-        if readiness(graph, record.id).is_ready
+        if not _is_member(record) and readiness(graph, record.id).is_ready
     )
 
 
@@ -1047,6 +1278,69 @@ def objective_continuation(
     return Continuation("acceptance_gate", stored.title, stored.owner)
 
 
+def _batch_continuation(
+    graph: TaskGraph,
+    parent: TaskRecord,
+    owner: str,
+) -> Continuation:
+    """Return what an executing batch waits for, always naming the parent.
+
+    The parent is the only dispatchable unit, so the milestone's next action
+    names it and never a member as if the member were independent. The internal
+    order is still the answer to "which member starts next", so it is quoted
+    beside the parent rather than in place of it.
+    """
+    answers = internal_readiness(graph, parent.id)
+    ready = [answer for answer in answers if answer.is_ready]
+    if ready:
+        member = graph.tasks.get(ready[0].task_id)
+        label = task_label(member) if member is not None else ready[0].task_id
+        return Continuation(
+            "task",
+            f"{parent.id} in progress; next member {label}",
+            owner,
+            (parent.id, ready[0].task_id),
+        )
+    blocked = [answer for answer in answers if answer.state == BLOCKED]
+    if blocked:
+        answer = blocked[0]
+        if answer.external_blockers:
+            text = answer.external_blockers[0]
+        elif answer.reasons:
+            text = answer.reasons[0]
+        else:
+            text = "its prerequisites are not met"
+        return Continuation(
+            "blocker",
+            f"{parent.id} blocked - member {answer.task_id}: {text}",
+            owner,
+            (parent.id,),
+            answer.unsatisfied,
+        )
+    members = graph.children_of(parent.id)
+    remaining = [record for record in members if _is_open(record)]
+    if members and not remaining:
+        return Continuation(
+            "acceptance_gate",
+            f"Acceptance gate: all {len(members)} member(s) of {parent.id} are "
+            "delivered; the integrated acceptance is pending",
+            owner,
+            (parent.id,),
+        )
+    first = answers[0] if answers else None
+    waiting = (
+        ", ".join(first.unsatisfied) if first is not None and first.unsatisfied
+        else "open work"
+    )
+    return Continuation(
+        "pending_work",
+        f"{parent.id} in progress; members wait on {waiting}",
+        owner,
+        (parent.id,),
+        () if first is None else first.unsatisfied,
+    )
+
+
 def milestone_continuation(
     graph: TaskGraph,
     milestone_id: str,
@@ -1055,7 +1349,8 @@ def milestone_continuation(
 
     A milestone never renders an empty cell while it holds current work: when
     nothing is ready the answer is the owning blocker, the pending decision or
-    the acceptance gate, with the milestone owner named.
+    the acceptance gate, with the milestone owner named. The scan runs over
+    entries only, so a batch is answered by its parent and never by a member.
     """
     milestone = graph.milestones.get(milestone_id)
     owner = milestone.owner if milestone is not None else ""
@@ -1087,8 +1382,18 @@ def milestone_continuation(
             "the decision",
             owner,
         )
+    entries = [record for record in open_members if not _is_member(record)]
+    if not entries:
+        parent_id = open_members[0].batch_parent or ""
+        return Continuation(
+            "pending_work",
+            f"{parent_id} is no longer open while its members are; the owner must "
+            "reconcile the batch",
+            owner,
+            (parent_id,),
+        )
     reports = [
-        (record, readiness(graph, record.id)) for record in open_members
+        (record, readiness(graph, record.id)) for record in entries
     ]
     blocked = [
         (record, answer) for record, answer in reports if answer.state == BLOCKED
@@ -1112,6 +1417,8 @@ def milestone_continuation(
             answer.unsatisfied,
         )
     record, answer = min(reports, key=lambda pair: ordering_key(graph, pair[0]))
+    if answer.state == IN_PROGRESS and _has_members(graph, record):
+        return _batch_continuation(graph, record, owner)
     waiting = ", ".join(answer.unsatisfied) if answer.unsatisfied else "open work"
     return Continuation(
         "pending_work",
@@ -1127,11 +1434,55 @@ def milestone_continuation(
 # ---------------------------------------------------------------------------
 
 
+def _batch_edge_reason(
+    source: TaskRecord,
+    parent_id: str | None,
+    target: TaskRecord,
+) -> tuple[str | None, str]:
+    """Return why one scheduling edge crosses a batch boundary, if it does.
+
+    ``None`` means the edge is inside one batch or between independent tasks and
+    is an ordinary prerequisite. A parent and its own member never schedule each
+    other, and an external dependency belongs on the parent, which gates the
+    whole batch.
+    """
+    if parent_id is None:
+        if target.batch_parent == source.id:
+            return (
+                "is a member of this batch; a parent coordinates its members "
+                "through membership, never through a scheduling edge",
+                BATCH_EDGE_ACTION,
+            )
+        return None, ""
+    if target.batch_parent == parent_id or target.id == source.id:
+        return None, ""
+    if target.id == parent_id:
+        return (
+            f"is the batch parent {parent_id!r}; a member schedules work with "
+            "its siblings, never with its parent",
+            BATCH_EDGE_ACTION,
+        )
+    return (
+        f"is outside batch {parent_id!r}; an external dependency attaches to the "
+        "parent, which gates the whole batch",
+        BATCH_EXTERNAL_ACTION,
+    )
+
+
 def _dependency_findings(graph: TaskGraph) -> list[IntegrityFinding]:
-    """Return one finding per invalid prerequisite reference."""
+    """Return one finding per invalid prerequisite reference.
+
+    A batch adds three scheduling refusals to the same class: an edge between a
+    parent and its own member in either direction, and a member's reference
+    outside its own batch. Membership is not a dependency, so an external
+    dependency is expressed on the parent and never on a member.
+    """
     findings: list[IntegrityFinding] = []
     seen: set[tuple[str, str]] = set()
+    batch_seen: set[tuple[str, str]] = set()
     for task_id in sorted(graph.tasks):
+        source = graph.tasks[task_id]
+        parent_id = source.batch_parent
         for resolution in graph.problems.get(task_id, ()):
             key = (task_id, resolution.reference)
             if key in seen:
@@ -1148,12 +1499,27 @@ def _dependency_findings(graph: TaskGraph) -> list[IntegrityFinding]:
                 )
             )
         for resolution in graph.prerequisites.get(task_id, ()):
-            if not resolution.resolved or resolution.receipt is not None:
+            if not resolution.resolved:
                 continue
-            record = graph.tasks.get(resolution.target or "")
-            if record is None:
+            target = graph.tasks.get(resolution.target or "")
+            if target is not None and resolution.receipt is None:
+                reason, action = _batch_edge_reason(source, parent_id, target)
+                key = (task_id, resolution.reference)
+                if reason is not None and key not in batch_seen:
+                    batch_seen.add(key)
+                    findings.append(
+                        IntegrityFinding(
+                            CHECK_DEPENDENCY,
+                            task_id,
+                            reason,
+                            PROMOTION_OWNERS[CHECK_DEPENDENCY],
+                            action,
+                            resolution.reference,
+                        )
+                    )
+            if target is None or resolution.receipt is not None:
                 continue
-            status = record.status.strip().lower()
+            status = target.status.strip().lower()
             if status not in {"cancelled", "superseded"}:
                 continue
             key = (task_id, resolution.reference)
@@ -1178,8 +1544,25 @@ def _dependency_findings(graph: TaskGraph) -> list[IntegrityFinding]:
     return findings
 
 
+def _cycle_batch(graph: TaskGraph, path: tuple[str, ...]) -> str | None:
+    """Return the batch a cycle stays inside, or ``None`` for a global cycle."""
+    parents = {
+        graph.tasks[member].batch_parent
+        for member in path[:-1]
+        if member in graph.tasks
+    }
+    if len(parents) != 1:
+        return None
+    return parents.pop()
+
+
 def _cycle_findings(graph: TaskGraph) -> list[IntegrityFinding]:
-    """Return one finding per dependency cycle, naming the cycle path."""
+    """Return one finding per dependency cycle, naming the cycle path.
+
+    A cycle whose every node belongs to one batch is reported as an internal
+    batch cycle: it orders no member inside that batch and is repaired by a
+    different owner than a cycle in the external graph. Both name the path.
+    """
     findings: list[IntegrityFinding] = []
     reported: set[tuple[str, ...]] = set()
     for task_id in sorted(graph.cycles):
@@ -1187,13 +1570,131 @@ def _cycle_findings(graph: TaskGraph) -> list[IntegrityFinding]:
         if path in reported:
             continue
         reported.add(path)
+        parent_id = _cycle_batch(graph, path)
+        reason = (
+            f"forms the dependency cycle {' -> '.join(path)}"
+            if parent_id is None
+            else f"forms the internal batch cycle {' -> '.join(path)} inside "
+            f"batch {parent_id!r}"
+        )
         findings.append(
             IntegrityFinding(
                 CHECK_DEPENDENCY,
                 path[0],
-                f"forms the dependency cycle {' -> '.join(path)}",
+                reason,
                 PROMOTION_OWNERS[CHECK_DEPENDENCY],
                 "break the cycle by repairing one edge with its reason",
+            )
+        )
+    return findings
+
+
+def _hierarchy_cycles(
+    tasks: Mapping[str, TaskRecord],
+) -> dict[str, tuple[str, ...]]:
+    """Return one ``batch_parent`` chain per hierarchy cycle, keyed by member.
+
+    The walk keeps its own visited set, so a chain that closes is reported and
+    the traversal terminates: no `batch_parent` fixture can make the graph
+    recurse through a hierarchy cycle.
+    """
+    cycles: dict[str, tuple[str, ...]] = {}
+    for start in sorted(tasks):
+        path: list[str] = []
+        positions: dict[str, int] = {}
+        node: str | None = start
+        while node is not None and node in tasks:
+            if node in positions:
+                cycle = tuple(path[positions[node] :] + [node])
+                for member in cycle:
+                    cycles.setdefault(member, cycle)
+                break
+            positions[node] = len(path)
+            path.append(node)
+            node = tasks[node].batch_parent
+    return cycles
+
+
+def _hierarchy_findings(graph: TaskGraph) -> list[IntegrityFinding]:
+    """Return one finding per invalid ``batch_parent`` chain.
+
+    A chain longer than one parent is refused even when it does not close: the
+    schema keeps one level, and a member of a member hides which batch owns the
+    work. A chain that closes is a hierarchy cycle and is reported with its path
+    instead of as two nested members.
+    """
+    findings: list[IntegrityFinding] = []
+    cycles = _hierarchy_cycles(graph.tasks)
+    reported: set[tuple[str, ...]] = set()
+    for task_id in sorted(cycles):
+        path = cycles[task_id]
+        if path in reported:
+            continue
+        reported.add(path)
+        findings.append(
+            IntegrityFinding(
+                CHECK_DEPENDENCY,
+                path[0],
+                f"forms the batch hierarchy cycle {' -> '.join(path)}; a "
+                "batch_parent chain longer than one is refused",
+                PROMOTION_OWNERS[CHECK_DEPENDENCY],
+                BATCH_HIERARCHY_ACTION,
+            )
+        )
+    for task_id in sorted(graph.tasks):
+        if task_id in cycles:
+            continue
+        parent_id = graph.tasks[task_id].batch_parent
+        parent = graph.tasks.get(parent_id) if parent_id is not None else None
+        if parent is None or parent.batch_parent is None:
+            continue
+        findings.append(
+            IntegrityFinding(
+                CHECK_DEPENDENCY,
+                task_id,
+                f"is a member of {parent_id!r}, which is itself a member of "
+                f"{parent.batch_parent!r}; a batch_parent chain longer than one "
+                "is refused",
+                PROMOTION_OWNERS[CHECK_DEPENDENCY],
+                BATCH_HIERARCHY_ACTION,
+            )
+        )
+    return findings
+
+
+def _dead_batch_findings(graph: TaskGraph) -> list[IntegrityFinding]:
+    """Return one finding per executing batch that can start no member.
+
+    A parent is ``in-progress`` because dispatch started it. If every member is
+    still ``pending`` and no member is ready, the batch was dispatched into a
+    state where nothing can run: that is a defect, not a readiness answer, and
+    the milestone's next action must not present it as pending work.
+    """
+    findings: list[IntegrityFinding] = []
+    for parent_id in sorted(graph.batch_children):
+        parent = graph.tasks.get(parent_id)
+        if parent is None or parent.status.strip().lower() != "in-progress":
+            continue
+        members = graph.children_of(parent_id)
+        if not members:
+            continue
+        if any(
+            member.status.strip().lower() != "pending" for member in members
+        ):
+            continue
+        if any(
+            answer.is_ready for answer in internal_readiness(graph, parent_id)
+        ):
+            continue
+        milestone = graph.milestone_of(parent)
+        findings.append(
+            IntegrityFinding(
+                CHECK_DEPENDENCY,
+                parent_id,
+                "is in progress while every member is pending and no member is "
+                "ready, so the batch has no internal work to start",
+                milestone.owner if milestone is not None else "planner",
+                BATCH_DEAD_ACTION,
             )
         )
     return findings
@@ -1324,6 +1825,8 @@ def integrity_findings(graph: TaskGraph) -> tuple[IntegrityFinding, ...]:
     findings: list[IntegrityFinding] = [
         *_dependency_findings(graph),
         *_cycle_findings(graph),
+        *_hierarchy_findings(graph),
+        *_dead_batch_findings(graph),
         *_priority_findings(graph),
         *_objective_findings(graph),
         *_milestone_findings(graph),

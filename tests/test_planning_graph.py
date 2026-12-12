@@ -15,6 +15,15 @@ prerequisites, a retired id with and without a receipt - plus a stranded
 objective beside a healthy sibling, a stale placeholder, an overdue deferral, a
 research task that releases nothing until its verdict is recorded, and the live
 corpus rows the task names by id.
+
+The execution-batch layer (task 407) adds the second question: one batch is one
+dispatchable parent, its members are ordered inside it, and a parent and its own
+member never schedule each other. Its fixtures prove that a member is never in
+the global list, that a request for a member resolves to its parent, that a
+pending parent starts nothing while an executing one does, that the four
+scheduling refusals, the hierarchy and dependency cycles and a dead batch are
+reported with their paths, and that a batch-free corpus still renders exactly the
+Now block it rendered before.
 """
 
 from __future__ import annotations
@@ -1319,3 +1328,639 @@ def test_check_mutates_nothing(roadmap: types.ModuleType) -> None:
     roadmap.run_checks(_REPO_ROOT)
     after = {path: digest(path) for path in watched}
     assert before == after
+
+
+# ---------------------------------------------------------------------------
+# Execution-batch readiness and scheduling cases (task 407)
+# ---------------------------------------------------------------------------
+
+
+def _batch(identifier: str = "010", **overrides: Any) -> dict[str, Any]:
+    """Return one batch parent in the shape the schema asks an author for."""
+    record = _task(
+        identifier,
+        title=f"Batch {identifier}",
+        type="batch",
+        status="in-progress",
+        objective="OBJ-001",
+        acceptance_criteria=["The integrated outcome is accepted once."],
+        batch_context={"constraints": ["One implementor at a time."]},
+    )
+    record.update(overrides)
+    return record
+
+
+def _member(identifier: str, parent: str, **overrides: Any) -> dict[str, Any]:
+    """Return one batch member naming its parent."""
+    record = _task(
+        identifier,
+        title=f"Member {identifier}",
+        objective="OBJ-001",
+        batch_parent=parent,
+    )
+    record.update(overrides)
+    return record
+
+
+def _rewrite(
+    root: Path,
+    queue: str,
+    record: dict[str, Any],
+) -> None:
+    """Replace one task file in place with ``record``."""
+    _write(root, f".ai/tasks/{queue}/{record['id']}-task.yaml", _dump(record))
+
+
+def test_batch_membership_is_derived_once_and_schedules_nothing(
+    planning_state: types.ModuleType,
+    planning_graph: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """The graph derives membership from ``batch_parent`` and no edge from it."""
+    root = _repository(
+        tmp_path,
+        tasks=[
+            ("todo", _batch("010", status="pending")),
+            ("todo", _member("011", "010")),
+            ("todo", _member("012", "010", depends_on=["011"])),
+            ("todo", _member("013", "010")),
+        ],
+    )
+    corpus = planning_state.load_corpus(root)
+    graph = planning_graph.build_graph(corpus)
+    expected = {
+        parent_id: tuple(
+            child.id for child in corpus.tasks if child.batch_parent == parent_id
+        )
+        for parent_id in {
+            child.batch_parent
+            for child in corpus.tasks
+            if child.batch_parent is not None
+        }
+    }
+    assert dict(graph.batch_children) == expected
+    assert [record.id for record in graph.children_of("010")] == [
+        "011",
+        "013",
+        "012",
+    ]
+    # A member with no ``depends_on`` has no prerequisite and no depth: the
+    # membership itself is not a scheduling edge.
+    assert graph.prerequisites["011"] == ()
+    assert graph.depths["011"] == 0
+    assert graph.depths["012"] == 1
+
+
+def test_the_global_list_is_entries_only_and_names_the_parent(
+    planning_state: types.ModuleType,
+    planning_graph: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """A batch is one dispatchable node: no member is ever in the global list."""
+    root = _repository(
+        tmp_path,
+        tasks=[
+            ("todo", _batch("010", status="pending")),
+            ("todo", _member("011", "010")),
+            ("todo", _member("012", "010")),
+            ("todo", _member("013", "010", depends_on=["011"])),
+        ],
+    )
+    graph = _graph(planning_state, planning_graph, root)
+    ready = planning_graph.ready_tasks(graph)
+    assert [record.id for record in ready] == ["010"]
+    assert all(record.batch_parent is None for record in ready)
+    member = planning_graph.readiness(graph, "012")
+    assert member.state == "pending"
+    assert not member.is_ready
+    assert "is a member of batch '010'" in member.reasons[0]
+    assert "ready" in member.reasons[0]
+
+
+def test_a_member_request_resolves_to_its_parent(
+    planning_state: types.ModuleType,
+    planning_graph: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """Asking for a member answers the parent; asking for the parent answers it."""
+    root = _repository(
+        tmp_path,
+        tasks=[
+            ("todo", _batch("010")),
+            ("todo", _member("011", "010")),
+            ("todo", _member("012", "010", depends_on=["011"])),
+            ("todo", _member("013", "010")),
+        ],
+    )
+    graph = _graph(planning_state, planning_graph, root)
+    entry = planning_graph.resolve_entry(graph, "012")
+    assert entry.resolved
+    assert entry.target == "010"
+    assert entry.kind == planning_graph.ENTRY_KIND
+    parent = planning_graph.resolve_entry(graph, "010")
+    assert parent.target == "010"
+    assert parent.kind == "task"
+    # The parent's request answers the internal child order, never the global one.
+    assert [answer.task_id for answer in planning_graph.internal_readiness(graph, "010")] == [
+        "011",
+        "013",
+        "012",
+    ]
+    # A prerequisite reference is still resolved exactly, so the graph can name
+    # the member it refused.
+    assert graph.resolve("012").target == "012"
+
+
+def test_a_pending_parent_has_no_internal_ready_work(
+    planning_state: types.ModuleType,
+    planning_graph: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """Internal readiness needs a started parent; a pending one starts nothing."""
+    root = _repository(
+        tmp_path,
+        tasks=[
+            ("todo", _batch("010", status="pending")),
+            ("todo", _member("011", "010")),
+            ("todo", _member("012", "010")),
+        ],
+    )
+    graph = _graph(planning_state, planning_graph, root)
+    assert planning_graph.internal_ready_tasks(graph, "010") == ()
+    answers = planning_graph.internal_readiness(graph, "010")
+    assert [answer.state for answer in answers] == ["pending", "pending"]
+    assert all("waits for batch '010' to start" in answer.reasons[0] for answer in answers)
+
+    _rewrite(root, "todo", _batch("010", status="in-progress"))
+    graph = _graph(planning_state, planning_graph, root)
+    assert [record.id for record in planning_graph.internal_ready_tasks(graph, "010")] == [
+        "011",
+        "012",
+    ]
+
+
+def test_eligibility_never_mutates_the_parent_state(
+    planning_state: types.ModuleType,
+    planning_graph: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """Eligibility is a question; only dispatch writes ``in-progress``."""
+    root = _repository(
+        tmp_path,
+        tasks=[("todo", _batch("010", status="pending")), ("todo", _member("011", "010"))],
+    )
+    parent_file = root / ".ai/tasks/todo/010-task.yaml"
+    before = parent_file.read_bytes()
+    graph = _graph(planning_state, planning_graph, root)
+    assert planning_graph.readiness(graph, "010").is_ready
+    assert graph.tasks["010"].status == "pending"
+    assert [record.id for record in planning_graph.ready_tasks(graph)] == ["010"]
+    assert planning_graph.internal_ready_tasks(graph, "010") == ()
+    assert parent_file.read_bytes() == before
+
+
+def test_parent_and_member_scheduling_edges_are_refused_in_both_directions(
+    planning_state: types.ModuleType,
+    planning_graph: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """Orchestration is not a dependency, whichever record declares the edge."""
+    root = _repository(
+        tmp_path,
+        tasks=[
+            ("todo", _batch("010", depends_on=["011"])),
+            ("todo", _member("011", "010")),
+            ("todo", _member("012", "010", depends_on=["010"])),
+        ],
+    )
+    graph = _graph(planning_state, planning_graph, root)
+    findings = {
+        finding.subject: finding
+        for finding in _details(planning_graph, graph, "dependency")
+    }
+    owner = planning_graph.PROMOTION_OWNERS[planning_graph.CHECK_DEPENDENCY]
+    parent_edge = findings["010"]
+    assert parent_edge.reference == "011"
+    assert "is a member of this batch" in parent_edge.reason
+    assert parent_edge.owner == owner
+    assert "membership" in parent_edge.action
+    member_edge = findings["012"]
+    assert member_edge.reference == "010"
+    assert "is the batch parent '010'" in member_edge.reason
+    assert member_edge.owner == owner
+    assert "membership" in member_edge.action
+    # Neither record is dispatchable while the refused edge stands.
+    assert not planning_graph.readiness(graph, "010").is_ready
+    assert not planning_graph.readiness(graph, "012").is_ready
+
+
+def test_a_member_with_an_external_dependency_is_refused(
+    planning_state: types.ModuleType,
+    planning_graph: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """An external dependency belongs on the parent, which gates the batch."""
+    root = _repository(
+        tmp_path,
+        tasks=[
+            ("todo", _batch("010")),
+            ("todo", _member("011", "010", depends_on=["020"])),
+            ("todo", _task("020")),
+        ],
+    )
+    graph = _graph(planning_state, planning_graph, root)
+    details = {
+        (finding.subject, finding.reference): finding
+        for finding in _details(planning_graph, graph, "dependency")
+    }
+    detail = details[("011", "020")]
+    assert "is outside batch '010'" in detail.reason
+    assert "parent" in detail.action
+    assert planning_graph.internal_ready_tasks(graph, "010") == ()
+    # An executing batch nothing can start is reported as a dead batch, not as
+    # pending work.
+    dead = details[("010", "")]
+    assert "no member is ready" in dead.reason
+    assert dead.owner == "tech-lead"
+    assert dead.action == planning_graph.BATCH_DEAD_ACTION
+
+    # On the parent the same dependency gates the whole batch.
+    moved = _repository(
+        tmp_path / "moved",
+        tasks=[
+            ("todo", _batch("010", depends_on=["020"])),
+            ("todo", _member("011", "010")),
+            ("todo", _task("020")),
+        ],
+    )
+    graph = _graph(planning_state, planning_graph, moved)
+    assert [
+        record.id for record in planning_graph.ready_tasks(graph)
+    ] == ["020"]
+    assert planning_graph.readiness(graph, "010").state == "pending"
+    assert [record.id for record in planning_graph.internal_ready_tasks(graph, "010")] == [
+        "011"
+    ]
+
+
+def test_a_two_level_parent_chain_is_refused_by_the_graph_too(
+    planning_state: types.ModuleType,
+    planning_graph: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """A member of a member is refused by the schema and by the graph."""
+    root = _repository(
+        tmp_path,
+        tasks=[
+            ("todo", _batch("010")),
+            ("todo", _batch("011", batch_parent="010")),
+            ("todo", _member("012", "011")),
+        ],
+    )
+    corpus = planning_state.load_corpus(root)
+    schema_checks = {finding.check for finding in corpus.findings}
+    assert planning_state.CHECK_BATCH_IS_CHILD in schema_checks
+    assert planning_state.CHECK_BATCH_PARENT_NESTED in schema_checks
+
+    graph = planning_graph.build_graph(corpus)
+    detail = _details(planning_graph, graph, "dependency")[0]
+    assert detail.subject == "012"
+    assert "is a member of '011', which is itself a member of '010'" in detail.reason
+    assert "chain longer than one" in detail.reason
+    assert detail.owner == planning_graph.PROMOTION_OWNERS[
+        planning_graph.CHECK_DEPENDENCY
+    ]
+
+
+def test_a_hierarchy_cycle_cannot_recurse(
+    planning_state: types.ModuleType,
+    planning_graph: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """A ``batch_parent`` chain that closes is reported, not followed forever."""
+    root = _repository(
+        tmp_path,
+        tasks=[
+            ("todo", _batch("010", batch_parent="011")),
+            ("todo", _batch("011", batch_parent="010")),
+        ],
+    )
+    graph = _graph(planning_state, planning_graph, root)
+    assert dict(graph.batch_children) == {"010": ("011",), "011": ("010",)}
+    reasons = [finding.reason for finding in _details(planning_graph, graph, "dependency")]
+    assert any("010 -> 011 -> 010" in reason for reason in reasons), reasons
+    assert any("hierarchy cycle" in reason for reason in reasons), reasons
+    # The traversal terminates for every consumer that reads the hierarchy.
+    assert planning_graph.internal_readiness(graph, "010")
+    assert planning_graph.integrity_findings(graph)
+
+
+def test_a_global_cycle_and_an_internal_cycle_each_name_their_path(
+    planning_state: types.ModuleType,
+    planning_graph: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """The class that owns cycles classifies them and prints the path."""
+    root = _repository(
+        tmp_path,
+        tasks=[
+            ("todo", _batch("010")),
+            ("todo", _member("011", "010", depends_on=["012"])),
+            ("todo", _member("012", "010", depends_on=["011"])),
+            ("todo", _task("020", depends_on=["021"])),
+            ("todo", _task("021", depends_on=["020"])),
+        ],
+    )
+    graph = _graph(planning_state, planning_graph, root)
+    reasons = [finding.reason for finding in _details(planning_graph, graph, "dependency")]
+    assert any(
+        "internal batch cycle 011 -> 012 -> 011 inside batch '010'" in reason
+        for reason in reasons
+    ), reasons
+    assert any("dependency cycle 020 -> 021 -> 020" in reason for reason in reasons), reasons
+    assert any("forms the dependency cycle 020" in reason for reason in reasons), reasons
+    internal = {
+        answer.task_id: answer
+        for answer in planning_graph.internal_readiness(graph, "010")
+    }
+    assert internal["011"].state == "blocked"
+    assert "dependency cycle" in internal["011"].reasons[0]
+
+
+def test_a_cancelled_sibling_never_satisfies(
+    planning_state: types.ModuleType,
+    planning_graph: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """A cancelled member releases no sibling, exactly as a cancelled task does."""
+    root = _repository(
+        tmp_path,
+        tasks=[
+            ("todo", _batch("010")),
+            ("done", _member("011", "010", status="cancelled")),
+            ("todo", _member("012", "010", depends_on=["011"])),
+        ],
+    )
+    graph = _graph(planning_state, planning_graph, root)
+    answers = {
+        answer.task_id: answer
+        for answer in planning_graph.internal_readiness(graph, "010")
+    }
+    assert answers["012"].state == "blocked"
+    assert "cancelled" in answers["012"].reasons[0]
+    assert planning_graph.internal_ready_tasks(graph, "010") == ()
+    reasons = [finding.reason for finding in _details(planning_graph, graph, "dependency")]
+    assert any("is cancelled and never satisfies" in reason for reason in reasons)
+    # A blocked member is reported through its parent, never as an independent
+    # blocker of the milestone.
+    continuation = planning_graph.milestone_continuation(graph, "M1")
+    assert continuation.kind == "blocker"
+    assert continuation.text.startswith("010 blocked - member 012:")
+    assert "cancelled" in continuation.text
+
+
+def test_a_member_whose_prerequisites_are_done_is_internally_ready(
+    planning_state: types.ModuleType,
+    planning_graph: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """A member left ``pending`` beside a delivered sibling is ready to start."""
+    root = _repository(
+        tmp_path,
+        tasks=[
+            ("todo", _batch("010")),
+            ("done", _member("011", "010", status="done")),
+            ("todo", _member("012", "010", depends_on=["011"])),
+        ],
+    )
+    graph = _graph(planning_state, planning_graph, root)
+    assert [record.id for record in planning_graph.internal_ready_tasks(graph, "010")] == [
+        "012"
+    ]
+    assert planning_graph.internal_readiness(graph, "010")[1].unsatisfied == ()
+
+
+def test_a_batch_next_action_names_the_parent_and_never_a_member(
+    planning_state: types.ModuleType,
+    planning_graph: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """An executing batch continues through its parent, not through a member."""
+    root = _repository(
+        tmp_path,
+        tasks=[
+            ("todo", _batch("010")),
+            ("todo", _member("011", "010")),
+            ("todo", _member("012", "010", depends_on=["011"])),
+        ],
+    )
+    graph = _graph(planning_state, planning_graph, root)
+    continuation = planning_graph.milestone_continuation(graph, "M1")
+    assert continuation.kind == "task"
+    assert continuation.text.startswith("010 in progress")
+    assert "next member 011 - Member 011" in continuation.text
+    assert not continuation.text.startswith("011")
+    assert continuation.task_ids[0] == "010"
+    assert planning_graph.ready_tasks(graph, milestone_id="M1") == ()
+
+    # Once every member is delivered the parent answers the integrated gate, so
+    # the milestone never falls back to an unnamed "pending work".
+    for identifier in ("011", "012"):
+        (root / f".ai/tasks/todo/{identifier}-task.yaml").unlink()
+        _write(
+            root,
+            f".ai/tasks/done/{identifier}-task.yaml",
+            _dump(_member(identifier, "010", status="done")),
+        )
+    graph = _graph(planning_state, planning_graph, root)
+    gate = planning_graph.milestone_continuation(graph, "M1")
+    assert gate.kind == "acceptance_gate"
+    assert gate.text == (
+        "Acceptance gate: all 2 member(s) of 010 are delivered; the integrated "
+        "acceptance is pending"
+    )
+
+
+def test_both_readiness_answers_share_the_one_ordering_key(
+    planning_state: types.ModuleType,
+    planning_graph: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """The priority matrix and the dependency depth order both lists."""
+    root = _repository(
+        tmp_path,
+        tasks=[
+            ("todo", _batch("010", status="pending", priority="high")),
+            ("todo", _member("011", "010", priority="normal")),
+            ("todo", _member("012", "010", priority="critical")),
+            ("todo", _task("020", priority="critical")),
+        ],
+    )
+    graph = _graph(planning_state, planning_graph, root)
+    assert [record.id for record in planning_graph.ready_tasks(graph)] == [
+        "020",
+        "010",
+    ]
+    _rewrite(root, "todo", _batch("010", status="in-progress", priority="high"))
+    graph = _graph(planning_state, planning_graph, root)
+    assert [record.id for record in planning_graph.internal_ready_tasks(graph, "010")] == [
+        "012",
+        "011",
+    ]
+    assert planning_graph.priority_weight("critical") > planning_graph.priority_weight(
+        "high"
+    )
+
+
+#: The exact Now block a batch-free corpus rendered before the two readiness
+#: answers existed. It is the compatibility control: at zero batches the global
+#: answer, the ordering key, the continuation fallback and the check verdict must
+#: reproduce these rows byte for byte.
+ZERO_BATCH_NOW_BLOCK = [
+    "<!-- BEGIN:now -->",
+    "<!-- Generated by `.ai/tools/roadmap.py render` from `.ai/roadmap.yaml` and "
+    "open tasks. Do not edit inside the markers. -->",
+    "",
+    "| Milestone | Status | Owner | Open tasks | Next action |",
+    "| --- | --- | --- | --- | --- |",
+    "| [M1](roadmap/r-pwf.md#m1) | in-progress | tech-lead | 1 | 001 - Task 001 |",
+    "| [M2](roadmap/r-pwf.md#m2) | in-progress | tech-lead | 0 | Acceptance gate: "
+    "no open task; 1 delivered task(s) await acceptance |",
+    "| [M3](roadmap/r-pwf.md#m3) | in-progress | tech-lead | 1 | 003 blocked - the "
+    "maintainer rules on the rollout |",
+    "| [M5](roadmap/r-pwf.md#m5) | in-progress | tech-lead | 2 | 007 waits on open "
+    "work |",
+    "| [M4](roadmap/r-pwf.md#m4) | blocked | tech-lead | 1 | the maintainer "
+    "supplies the input |",
+    "<!-- END:now -->",
+]
+
+
+def test_zero_batch_render_is_byte_identical(
+    planning_state: types.ModuleType,
+    planning_graph: types.ModuleType,
+    roadmap: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """Every continuation shape renders the exact row it rendered before."""
+    root = _repository(
+        tmp_path,
+        milestones=[
+            _milestone(id="M1"),
+            _milestone(id="M2"),
+            _milestone(id="M3"),
+            _milestone(
+                id="M4",
+                status="blocked",
+                blocked_by="the maintainer supplies the input",
+            ),
+            _milestone(id="M5"),
+        ],
+        tasks=[
+            ("todo", _task("001")),
+            ("done", _task("002", status="done", roadmap_milestone="M2")),
+            (
+                "todo",
+                _task(
+                    "003",
+                    roadmap_milestone="M3",
+                    blocked_by=["the maintainer rules on the rollout"],
+                ),
+            ),
+            ("todo", _task("004", roadmap_milestone="M4")),
+            ("todo", _task("005", roadmap_milestone="M5", depends_on=["007"])),
+            ("todo", _task("007", roadmap_milestone="M5", status="in-progress")),
+        ],
+    )
+    registry = roadmap.load_registry(root)
+    corpus = planning_state.load_corpus(root)
+    graph = planning_graph.build_graph(corpus)
+    block = roadmap.render_region(
+        registry,
+        roadmap.load_tasks(root, corpus.tasks),
+        graph,
+    )
+    assert block == ZERO_BATCH_NOW_BLOCK
+    assert {
+        milestone.identifier: roadmap.next_action(graph, milestone.identifier)
+        for milestone in registry.milestones
+    } == {
+        "M1": "001 - Task 001",
+        "M2": "Acceptance gate: no open task; 1 delivered task(s) await acceptance",
+        "M3": "003 blocked - the maintainer rules on the rollout",
+        "M4": "the maintainer supplies the input",
+        "M5": "007 waits on open work",
+    }
+    assert [
+        (finding.check, finding.subject, finding.reference)
+        for finding in planning_graph.integrity_findings(graph)
+    ] == [
+        ("milestone-continuation", "M2", ""),
+        ("milestone-continuation", "M5", ""),
+    ]
+    assert planning_graph.ready_tasks(graph) and all(
+        record.batch_parent is None for record in graph.tasks.values()
+    )
+
+
+def test_live_now_block_is_the_generated_document(
+    planning_state: types.ModuleType,
+    planning_graph: types.ModuleType,
+    roadmap: types.ModuleType,
+) -> None:
+    """With no batch, the live Now block is exactly the committed region."""
+    registry = roadmap.load_registry(_REPO_ROOT)
+    corpus = planning_state.load_corpus(_REPO_ROOT)
+    graph = planning_graph.build_graph(corpus)
+    tasks = roadmap.load_tasks(_REPO_ROOT, corpus.tasks)
+    rendered = roadmap.render_region(registry, tasks, graph)
+    document = (_REPO_ROOT / ROADMAP_DOC).read_text(encoding="utf-8").splitlines()
+    start = document.index("<!-- BEGIN:now -->")
+    end = document.index("<!-- END:now -->")
+    assert rendered == document[start : end + 1]
+    for milestone in registry.milestones:
+        if milestone.status not in roadmap.NOW_STATUS_ORDER:
+            continue
+        prefix = f"| [{milestone.identifier}]("
+        cell = next(line for line in rendered if line.startswith(prefix))
+        assert cell.rsplit(" | ", 1)[-1].rstrip(" |") == (
+            planning_graph.milestone_continuation(graph, milestone.identifier).text
+        )
+    assert [task for task in corpus.tasks if task.batch_parent is not None] == []
+    assert dict(graph.batch_children) == {}
+
+
+def test_live_graph_findings_are_pinned(
+    planning_state: types.ModuleType,
+    planning_graph: types.ModuleType,
+    roadmap: types.ModuleType,
+) -> None:
+    """The live corpus publishes the same graph classes and findings as before."""
+    graph = _live(planning_state, planning_graph)
+    findings = planning_graph.integrity_findings(graph)
+    assert [
+        (finding.check, finding.subject, finding.reference)
+        for finding in findings
+    ] == [
+        ("dependency", "028", "098"),
+        ("dependency", "106", "105"),
+        ("dependency", "154", "153"),
+        ("dependency", "187", "186"),
+        ("dependency", "210", "234"),
+        ("dependency", "216", "214"),
+        ("dependency", "216", "215"),
+        ("milestone-continuation", "IA-01", ""),
+        ("milestone-continuation", "PA-ING-05", ""),
+    ]
+    published = roadmap.run_checks(_REPO_ROOT)
+    assert [finding for finding in published if finding.level == "FAIL"] == []
+    # The compatibility control for the check wiring: the graph publishes the
+    # same nine findings it published before the split, and the full verdict
+    # stays at its pinned 0 fail, 29 warn.
+    assert len([
+        finding
+        for finding in published
+        if finding.check in planning_graph.GRAPH_CHECKS
+    ]) == len(findings)
+    assert len([finding for finding in published if finding.level == "WARN"]) == 29
+
