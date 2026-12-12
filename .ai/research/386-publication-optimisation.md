@@ -337,3 +337,129 @@ pre-change image against the `L1` image differs in exactly two entries —
 `l1-readiness-oracle-{A,B}-{detail,flat,package}.json`, `l1-oracle-reset-{A,A2,B}.txt`,
 `l1-rss-*.txt`, `l1-oracle-corpus`-slice scripts and the sliced corpus under `oracle-corpus/`.
 Scratch only; none of it is shipped.
+
+# Phase D window: the gate, the interference, and the spans
+
+**No run of the set was taken.** The pre-registered gate failed before the first import and the set
+was not started. This part records, as analysis of the gate and **not as a result of the set**: the
+gate reading, the three pinned images, the two-arm differential, the characterisation of the
+interference the gate mis-measured, and `L1`'s span spread. The protocol
+(`.ai/research/386-publication-window-protocol.md`) was **not amended**; its rules are the judge's.
+
+## 17. The gate reading, verbatim
+
+Probe: `.ai/tmp/386/window_calibration.py`, pure stdlib, no `mkobi` import — a fixed 200-key
+`json.dumps` × 20,000 plus a fixed integer loop × 28,000,000, three repetitions, the minimum
+recorded, run through `docker exec` in the worker container under its declared
+`NanoCpus=500000000` / `Memory=536870912`.
+
+| # | time (UTC) | min (s) |
+|---|---|---:|
+| 1 | 22:06:53 | 2.690 |
+| 2 | 22:07:22 | 2.713 |
+| 3 | 22:07:51 | **3.014** |
+| 4 | 22:08:20 | 2.699 |
+| 5 | 22:08:48 | 2.701 |
+| 6 | 22:09:13 | 2.690 |
+
+min 2.690 / max 3.014 / median 2.700 → `(max − min) / median` = **12.02 %** (`/min` = 12.07 %).
+Five of the six minima lie within **0.86 %** of one another; the sixth is 11.6 % above the median.
+The pre-gate sizing run had already shown the same shape: `2.716288, 2.687135, 4.590869` (a 4.59 s
+repetition). **No import was taken, no run of the set was started.** Evidence:
+`.ai/tmp/386/window-gate.txt`, `stall-characterisation-raw.txt`.
+
+## 18. The three pinned images (verified by content, not by tag)
+
+| variant | revision | image ID | `src/mkobi` content check |
+|---|---|---|---|
+| **V0** | `42016391` | `sha256:706b4f033f4af51217c9206fd89910f74a45f7ea70de21668cd455903a974ac7` | 161 `.py` files, 0 missing, 0 extra, **0 content differences** (2 files differ only CRLF↔LF) |
+| **V1** | `3f81f492` manager + `42016391` models | `sha256:7b0b263755da4237a5c35b590038b038eddab2e82f3fa0adef3739f5c3fce8b7` | 161 files, **0 content differences** (1 encoding-only) |
+| **V2** | `dfb368e4` (`src` of HEAD `7ffbf893`) | `sha256:cc27b93a6b11a583f2c726588d2771043b491ca62123fd23a6d8bd077b031acb` | 161 files, **0 content differences** (2 encoding-only) |
+
+Outside `src/mkobi` the three are identical — `frontend/dist`, `alembic`, `pyproject.toml`,
+`uv.lock`, the full `site-packages` listing and every distribution's `METADATA` hash compare equal
+across V0/V1/V2 — so they differ only in the `mkobi` source layer. The raw CRLF↔LF differences are
+an encoding artefact of building from LF working copies over a CRLF checkout; normalised, the trees
+are equal to the revisions.
+
+## 19. The two-arm differential (`7ffbf893`)
+
+Two cases violate two arms at once. **Verdicts agree (both refuse) in both; the messages narrow.**
+
+- **A population overrun beside a pair with sums but no joint count.** The model builds nested pair
+  models *before* the coverage validator runs, so the pair arm pre-empts the population arm on both
+  sides: the old text names `A pair without a joint observation has no pair sums` only, the new text
+  is that sentence bare, and `Observed count exceeds eligible facts` appears in **neither**.
+- **Two pairs, one without a joint count and one missing a sum.** The old path reports
+  `2 validation errors` naming **both** pair sentences; the fast path raises the **first** pair's
+  sentence only. Verdict equal, message narrower.
+
+No test depended on message aggregation; the divergence is pinned by two tests rather than fixed,
+and the 28-case differential still has **0 verdict differences**.
+
+## 20. The interference the gate measured — and why its threshold is dimensionally wrong
+
+Same probe, unchanged, **40 invocations back to back** (2026-12-13 22:13:27–22:20:22 UTC, 422.9 s,
+worker container on image V1, `NanoCpus=500000000`); every invocation logs its three repetition
+durations and its minimum.
+
+**Minima distribution (n = 40):** median **2.693 s**, min **2.630**, max **3.276**, p10 **2.632**,
+p90 **2.722** (nearest rank); 36 of 40 lie within 3.8 % of the floor; **4 of 40 (10.0 %) exceed
+median + 2 %** (2.766, 2.788, 3.136, 3.276).
+
+**Implied stall magnitude and the bias on a run** — the judge's arithmetic:
+
+- `Δ = max − median = 3.276 − 2.693 = 0.583 s`;
+- `k = 4 events / (422.9 s / 3600) = 34.05 per hour`;
+- **bias on a 200 s run** = `k × Δ / 200 = 34.05 × 0.583 / 200 = 0.0992 s = 0.050 %`.
+
+**The repetition-level view, which the minimum hides.** 120 repetitions: median 2.744 s, **mean
+3.433 s**, floor 2.630 s, max 5.392 s; **42 of 120 (35 %) exceed 3.5 s** and 35 exceed 4 s; the mean
+excess over the floor is 0.803 s, i.e. **96.3 s of the 422.9 s (22.8 %) of probe wall time is lost to
+discrete stalls**. The stalls are ~2 s long and hit roughly one window in three; the minimum of three
+repetitions discards a single stalled repetition by construction, which is why the minima sit at the
+floor while a third of the windows do not.
+
+**Episodic, not continuous.** The floor is stable — 36/40 minima inside a 3.8 % band, no drift across
+seven minutes — and the interruptions are discrete. That is the first kind the protocol names: a
+stable floor with discrete interruptions, absorbed by a long run and controlled by the pair rule,
+not a drifting floor. But at ~0.57 interruption per minute the duty cycle is high, so the reading
+that matters for a 200 s run is the raw one, not the minima one: if the run met the probe's duty
+cycle it would be inflated by up to `200 × (3.433 / 2.630 − 1) ≈ 61 s (30.5 %)`, and if it met only
+the minima tail it would be inflated by 0.05 %.
+
+**The inflated and the false verdict.** The gate **failed** on a 0.32 s exceedance of one 2.7 s
+minimum, whose effect on a 200 s run is `0.32 / 200 = 0.16 %` — 74 % of the probe's 12.02 %, and
+far inside 5 %. At the same time, five of its six minima agreed to 0.86 % while the probe was losing
+22.8 % of its wall time to stalls the minimum hides. So on this host the gate is **falsely rejecting
+a run-level jitter of 0.16 % and blind to a probe-level loss of 22.8 %**: it certifies short-window
+jitter, not the set's noise floor. That is the measurement's conclusion about the rule, and it is
+the reason the answer to "is this host runnable" belongs to the paired, interleaved set — not to a
+2.7 s probe.
+
+## 21. `L1`'s span: three determinations and their spread
+
+Identical method (sum of 85 per-chunk `perf_counter` intervals around `_aggregate_key`, 8,000-row
+chunks, the corpus's own 677,349 stored rows of dashboard `abdbac62`, no publication), same
+container, image **V1** `7b0b2637…` for the new determinations so the function is the pre-guard one:
+
+| determination | `S` (ms) | µs/row | chunk min / max ms | image |
+|---|---:|---:|---|---|
+| original (Phase D) | **10,908.6** | 16.10 | 32.9 / 294.0 | `c10f1b1e…` |
+| new 1 | **9,968.5** | 14.72 | 39.0 / 202.9 | `7b0b2637…` |
+| new 2 | **9,113.4** | 13.45 | 25.7 / 201.3 | `7b0b2637…` |
+| new 3 (extra replicate) | **8,848.0** | 13.06 | 42.9 / 200.0 | `7b0b2637…` |
+
+The three the protocol needs (original + the two requested) give **median 9,968.5 ms, spread 18.01 %**;
+all four give **median 9,540.95 ms, spread 21.60 %**; the three V1 determinations alone give median
+9,113.4 ms, spread 12.30 %. The values fall monotonically over about an hour of measurements
+(10.91 → 8.85 s), which is a window property, not a code property. `S` is therefore a **band,
+8.85–10.91 s, median 9.54 s** (or 9.97 s on the prescribed three), and `R2`'s ratio inherits that
+±10 % denominator.
+
+## 22. The defect, named
+
+*The gate's 5 % threshold is applied to a 2.7 s probe and was never normalised to the duration of
+the runs it certifies; as written it is ~74× stricter than the same 5 % applied to a 200 s run.*
+
+The protocol is not amended here — its rules are the judge's to change before anything is re-run.
