@@ -1,7 +1,7 @@
 id: '405'
 title: "Audit the execution-batch blast radius across every consumer"
 type: audit
-status: pending
+status: done
 priority: high
 risk: low
 roadmap_milestone: EB-01
@@ -148,3 +148,72 @@ documentation_impact:
   affected:
     - path: .ai/research/405-execution-batch-blast-radius.md
       action: create
+
+closure:
+  state: done
+  closed_by: auditor
+  closed_at: 2026-12-12
+  revision: 05d2e26b6798ec67416d3133e2075d35774f3e4e
+  evidence:
+    - "the report is durable at `.ai/research/405-execution-batch-blast-radius.md` (the task's declared `files:` home) with the `go` verdict and the disposition pointer at its head"
+    - "consumer count: 51 consumer units - 40 symbol-level units across the 8 planning modules (7 under `.ai/tools` plus `check_task_move.py`), 4 skills, 2 active agent-runtime trees and 5 document/artifact surfaces"
+    - "risk 1 (406): turning the loader's deliberate legacy tolerance into a FAIL drops records and breaks the 0-fail baseline; control is the no-batch corpus verdict being identical"
+    - "risk 2 (407): a child leaking into global readiness becomes an independent next action and changes every milestone render; control is the `ready_tasks` exclusion plus a no-batch byte-identical comparison"
+    - "risk 3 (408): a batch branch in the shared `closure_findings` blocks normal closure or lets a parent self-accept; control is the 165-record non-batch comparison and the self-acceptance/independent-acceptance pair"
+    - "check verdict: `uv run --no-sync python .ai/tools/roadmap.py check` -> 0 fail, 29 warn (exit 0) at the pinned revision and on the live 165-record corpus"
+
+research_verdict: go
+
+residual_items:
+  - id: "EB-01"
+    disposition: "verified_no_change"
+    owner: "tech-lead"
+    detail: >-
+      The ruling's C1 to C10 claims each map to a consumer row and an owning task in the report's
+      blast-radius map (section 10); no work is authored from the finding itself. Evidence:
+      `.ai/research/405-execution-batch-blast-radius.md` section 10, observed at
+      05d2e26b6798ec67416d3133e2075d35774f3e4e (live corpus 472886e8).
+  - id: "G1"
+    disposition: "new task"
+    owner: "implementor"
+    detail: "`batch_parent` has no field; carried by 406, which types the membership reference."
+  - id: "G2"
+    disposition: "new task"
+    owner: "implementor"
+    detail: "`type` has no closed vocabulary; carried by 406, which pins the accepted values."
+  - id: "G3"
+    disposition: "new task"
+    owner: "docs-specialist"
+    detail: >-
+      A milestone row has no amendment home (`MilestoneRecord` inherits `extra="forbid"`); carried by
+      411, which documents the objective-ledger amendment path.
+  - id: "G4"
+    disposition: "pending_decision"
+    owner: "tech-lead"
+    detail: >-
+      A criterion cannot be replaced: the amendment path records a scope change and never rewrites the
+      statement. Needs a ruling on replacement semantics; until then the append-never-replace rule
+      stands.
+  - id: "G5"
+    disposition: "new task"
+    owner: "implementor"
+    detail: >-
+      A batch parent and a child cannot be distinguished in `verifies`; carried by 408, which confines
+      parent acceptance to the parent node.
+  - id: "G6"
+    disposition: "new task"
+    owner: "implementor"
+    detail: "`batch_context` has no field; carried by 406, which types the shared context block."
+  - id: "G7"
+    disposition: "new task"
+    owner: "implementor"
+    detail: >-
+      Closure lacks a typed independent-Validator fact; carried by 408, which enforces
+      `closed_by != executor` instead of adding a field.
+  - id: "G8"
+    disposition: "new task"
+    owner: "implementor"
+    detail: >-
+      Orchestration is not a stored fact; carried by 410, which defines it from `type: batch`,
+      membership and parent status.
+
