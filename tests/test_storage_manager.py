@@ -10,7 +10,6 @@ from uuid import uuid4
 
 import pytest
 from asyncpg.exceptions import CardinalityViolationError
-from pydantic import ValidationError
 from sqlalchemy import select, text
 from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -1016,7 +1015,7 @@ MALFORMED_METRICS: list[tuple[str, dict[str, object], type[Exception], str]] = [
                 pairs={},
             ),
         },
-        ValidationError,
+        ValueError,
         "Observed count exceeds eligible facts",
     ),
     (
@@ -1039,7 +1038,7 @@ MALFORMED_METRICS: list[tuple[str, dict[str, object], type[Exception], str]] = [
                 },
             ),
         },
-        ValidationError,
+        ValueError,
         "A joint pair count exceeds its measure observation count",
     ),
 ]
@@ -1058,17 +1057,21 @@ async def test_additive_validation_refuses_malformed_rows_before_the_guard(
     error: type[Exception],
     message: str,
 ):
-    """The four refusals run before the empty-map guard, on a fresh graph.
+    """The value/count arms run before the empty-map guard, on a fresh graph.
 
     The guard removes the identity render, not the validation: it sits after the
     per-row ``validate_additive_metrics`` loop, so a malformed row is refused on
     the very path where no stored row was read -- the case where an early return
-    would otherwise accept it. Verdict and message are the unchanged ones.
+    would otherwise accept it. The rule sentences are unchanged; since the
+    dict-level check (PERF-02 L2) the population arms are raised as the sentence
+    itself rather than inside a Pydantic wrapper, so the expected class is
+    ``ValueError`` throughout. The complete six-arm differential lives in
+    ``tests/test_additive_coverage_contract.py``.
     """
     dashboard = await DashboardRepository().create(
         db=async_db_session,
         name=f"key_guard_refusal_{uuid4().hex[:12]}",
-        description="four refusals before the guard",
+        description="value/count arms before the guard",
     )
     await async_db_session.commit()
     graph = await GraphRepository().create(

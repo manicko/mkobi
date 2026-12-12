@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import math
 from collections.abc import Mapping
 from datetime import date, datetime
 from enum import StrEnum
@@ -569,6 +570,36 @@ class MeasureObservation(BatchContract):
     observed: int | None = Field(default=None, ge=0)
 
 
+def enforce_pair_sum_parity(
+    joint_observed: int | None,
+    raw_sum: float | None,
+    standard_sum: float | None,
+) -> None:
+    """Refuse a pair whose sums and joint count do not state the same facts.
+
+    The single implementation of two arms of the ``__mkobi_coverage`` contract: a
+    pair that was never jointly observed (a null *or zero* joint count) states no
+    sums, and a jointly observed pair states both of them. ``PairObservation``'s
+    validator and the dict-level store check both call this function, so the rule
+    cannot fork between the model and the write boundary.
+
+    Args:
+        joint_observed: The pair's joint count, or ``None`` when unstated.
+        raw_sum: The raw-duration sum over the jointly observed facts.
+        standard_sum: The standard-duration sum over the same facts.
+
+    Raises:
+        ValueError: With the arm's sentence, unchanged from the model validator.
+    """
+    sums = (raw_sum, standard_sum)
+    if not joint_observed:
+        if any(value is not None for value in sums):
+            raise ValueError("A pair without a joint observation has no pair sums")
+        return
+    if any(value is None for value in sums):
+        raise ValueError("A jointly observed pair states both of its sums")
+
+
 class PairObservation(BatchContract):
     """How many facts observed both measures of one raw/standard duration pair.
 
@@ -586,14 +617,56 @@ class PairObservation(BatchContract):
 
     @model_validator(mode="after")
     def sums_state_exactly_the_joint_observation(self) -> "PairObservation":
-        sums = (self.raw_sum, self.standard_sum)
-        if not self.joint_observed:
-            if any(sum is not None for sum in sums):
-                raise ValueError("A pair without a joint observation has no pair sums")
-            return self
-        if any(sum is None for sum in sums):
-            raise ValueError("A jointly observed pair states both of its sums")
+        enforce_pair_sum_parity(self.joint_observed, self.raw_sum, self.standard_sum)
         return self
+
+
+def _pair_measures(key: str, measures: Mapping[str, Any]) -> tuple[str, ...]:
+    """The marginal measures a stored ``<raw>__<standard>`` pair key names."""
+    raw, separator, standard = key.partition("__")
+    if not separator:
+        return ()
+    return tuple(name for name in (raw, standard) if name in measures)
+
+
+def enforce_population_invariants(
+    *,
+    eligible_facts: int | None,
+    observed: Mapping[str, int | None],
+    joints: Mapping[str, int | None],
+) -> None:
+    """Refuse a coverage object whose counts contradict its population.
+
+    The single implementation of two arms of the contract: no observed or joint
+    count exceeds ``eligible_facts``, and no joint pair count exceeds either of
+    its marginal measure counts. ``AggregateCoverage``'s validator and the
+    dict-level store check both call this function over the same extracted
+    counts, so the two cannot drift apart.
+
+    Args:
+        eligible_facts: The row's stated population, or ``None`` when unstated.
+        observed: Each measure's observed count, by measure name.
+        joints: Each pair's joint count, by pair key.
+
+    Raises:
+        ValueError: With the arm's sentence, unchanged from the model validator.
+    """
+    if eligible_facts is not None:
+        for count in observed.values():
+            if count is not None and count > eligible_facts:
+                raise ValueError("Observed count exceeds eligible facts")
+        for count in joints.values():
+            if count is not None and count > eligible_facts:
+                raise ValueError("Observed count exceeds eligible facts")
+    for key, joint in joints.items():
+        if joint is None:
+            continue
+        for measure in _pair_measures(key, observed):
+            marginal = observed.get(measure)
+            if marginal is not None and joint > marginal:
+                raise ValueError(
+                    "A joint pair count exceeds its measure observation count"
+                )
 
 
 class AggregateCoverage(BatchContract):
@@ -620,37 +693,12 @@ class AggregateCoverage(BatchContract):
 
     @model_validator(mode="after")
     def counts_within_their_population(self) -> "AggregateCoverage":
-        marginals = [
-            item.observed
-            for item in self.measures.values()
-            if item.observed is not None
-        ]
-        joints = [
-            item.joint_observed
-            for item in self.pairs.values()
-            if item.joint_observed is not None
-        ]
-        if self.eligible_facts is not None and any(
-            count > self.eligible_facts for count in map(int, [*marginals, *joints])
-        ):
-            raise ValueError("Observed count exceeds eligible facts")
-        for key, pair in self.pairs.items():
-            if pair.joint_observed is None:
-                continue
-            for measure in self._pair_measures(key):
-                observed = self.measures[measure].observed
-                if observed is not None and pair.joint_observed > observed:
-                    raise ValueError(
-                        "A joint pair count exceeds its measure observation count"
-                    )
+        enforce_population_invariants(
+            eligible_facts=self.eligible_facts,
+            observed={name: item.observed for name, item in self.measures.items()},
+            joints={key: pair.joint_observed for key, pair in self.pairs.items()},
+        )
         return self
-
-    def _pair_measures(self, key: str) -> tuple[str, ...]:
-        """The marginal measures a stored ``<raw>__<standard>`` pair key names."""
-        raw, separator, standard = key.partition("__")
-        if not separator:
-            return ()
-        return tuple(name for name in (raw, standard) if name in self.measures)
 
 
 def coverage_of(metrics: dict[str, Any]) -> AggregateCoverage | None:
@@ -708,8 +756,106 @@ def _validate_measure_value(measure: str, value: Any, observed: int | None) -> N
         )
 
 
+_COVERAGE_FIELDS = frozenset({"eligible_facts", "measures", "pairs"})
+_OBSERVATION_FIELDS = frozenset({"observed"})
+_PAIR_FIELDS = frozenset({"joint_observed", "raw_sum", "standard_sum"})
+
+
+def _is_count(value: Any) -> bool:
+    """A count the coverage contract admits: ``None`` or a non-negative int."""
+    return value is None or (type(value) is int and value >= 0)
+
+
+def _is_sum(value: Any) -> bool:
+    """A pair sum the coverage contract admits: ``None``, an int, or a finite float."""
+    if value is None or type(value) is int:
+        return True
+    return type(value) is float and math.isfinite(value)
+
+
+def _is_shape_certain_coverage(stored: Any) -> bool:
+    """Whether a stored coverage document can be checked without Pydantic.
+
+    "Certain" is deliberately narrow: a mapping with exactly the contract's keys,
+    observation mappings with exactly ``observed``, pair mappings with a non-empty
+    subset of their three fields, counts that are non-negative ints (never a
+    ``bool``) and sums that are finite numbers. Anything else -- a missing or
+    extra key, a wrong type, a negative count, a bool, a non-finite sum, a nested
+    surprise -- is not certain and takes the model path, so its verdict and its
+    error stay Pydantic's by construction.
+    """
+    if not isinstance(stored, dict) or stored.keys() != _COVERAGE_FIELDS:
+        return False
+    if not _is_count(stored["eligible_facts"]):
+        return False
+    measures = stored["measures"]
+    if not isinstance(measures, dict):
+        return False
+    for name, observation in measures.items():
+        if not isinstance(name, str):
+            return False
+        if not isinstance(observation, dict):
+            return False
+        if observation.keys() != _OBSERVATION_FIELDS:
+            return False
+        if not _is_count(observation["observed"]):
+            return False
+    pairs = stored["pairs"]
+    if not isinstance(pairs, dict):
+        return False
+    for key, pair in pairs.items():
+        if not isinstance(key, str) or not isinstance(pair, dict):
+            return False
+        if not pair or not pair.keys() <= _PAIR_FIELDS:
+            return False
+        if "joint_observed" in pair and not _is_count(pair["joint_observed"]):
+            return False
+        for field in ("raw_sum", "standard_sum"):
+            if field in pair and not _is_sum(pair[field]):
+                return False
+    return True
+
+
+def _validate_certain_coverage(stored: dict[str, Any]) -> None:
+    """Run the coverage arms over a shape-certain document, constructing nothing.
+
+    Order is the model's: nested pair models are built before the coverage object,
+    so every pair's sums are checked first, then the population invariants.
+    """
+    pairs = stored["pairs"]
+    for pair in pairs.values():
+        enforce_pair_sum_parity(
+            pair.get("joint_observed"), pair.get("raw_sum"), pair.get("standard_sum")
+        )
+    enforce_population_invariants(
+        eligible_facts=stored["eligible_facts"],
+        observed={
+            name: observation["observed"]
+            for name, observation in stored["measures"].items()
+        },
+        joints={key: pair.get("joint_observed") for key, pair in pairs.items()},
+    )
+
+
 def validate_additive_metrics(metrics: Mapping[str, Any]) -> None:
-    """Refuse one row whose stored values disagree with its coverage counts."""
+    """Refuse one row whose stored values disagree with its coverage counts.
+
+    One contract, two paths. A coverage document that is shape-certain is checked
+    by the same shared functions the models use, over the values read out of the
+    dict, with nothing constructed; every other shape -- a legacy row with no
+    coverage, an already-validated model instance, or a document the model would
+    have to coerce or refuse -- takes the unchanged ``coverage_of`` path, so its
+    verdict and its error are the model's.
+    """
+    stored = metrics.get(COVERAGE_KEY)
+    if isinstance(stored, dict) and _is_shape_certain_coverage(stored):
+        _validate_certain_coverage(stored)
+        observations = stored["measures"]
+        for measure in _measure_keys(metrics):
+            observation = observations.get(measure)
+            observed = None if observation is None else observation["observed"]
+            _validate_measure_value(measure, metrics.get(measure), observed)
+        return
     coverage = coverage_of(dict(metrics))
     for measure in _measure_keys(metrics):
         _validate_measure_value(
