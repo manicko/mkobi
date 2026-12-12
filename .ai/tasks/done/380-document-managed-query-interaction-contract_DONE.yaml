@@ -4,7 +4,7 @@ roadmap_milestone: DAI-01
 executor: docs-specialist
 validate_gate: pending
 type: documentation
-status: pending
+status: done
 priority: high
 depends_on:
   - "372"
