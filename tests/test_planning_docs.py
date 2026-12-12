@@ -678,7 +678,8 @@ def test_structurally_invalid_mermaid_fails_and_never_claims_a_render(
         "docs/00-overview/diagram.md",
         _document(
             "diagram",
-            "```mermaid\nflowchart TD\n    A[\"x\"]\n    A ==> B\n```\n",
+            # `---` is a plain link, outside ALLOWED_EDGE_FORMS; `==>` is an allowed orchestration arrow since 410.
+            "```mermaid\nflowchart TD\n    A[\"x\"]\n    A --- B\n```\n",
         ),
     )
     findings: list[Any] = []
