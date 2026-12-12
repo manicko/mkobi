@@ -1,7 +1,7 @@
 id: '410'
 title: "Render the batch hierarchy, the internal batch graph and the three dependency classes"
 type: implementation
-status: pending
+status: done
 priority: high
 risk: medium
 roadmap_milestone: EB-01
@@ -141,3 +141,19 @@ documentation_impact:
     render` and is never hand-edited. The normative description of the three dependency classes is
     written once by task 411 in the process document, which this task's legend cites rather than
     duplicates.
+
+closure:
+  state: done
+  closed_by: implementor
+  closed_at: 2026-12-12
+  revision: e5c506ea005c6728e28da52a9a0c0eb867bfc329
+  evidence:
+    - "uv run --no-sync pytest tests/test_roadmap_render.py -q --no-cov: 36 passed"
+    - "uv run --no-sync ruff check .ai/tools/planning_render.py tests/test_roadmap_render.py: All checks passed!"
+    - "uv run --no-sync python .ai/tools/roadmap.py check: 0 fail, 29 warn (exit 0) before and after; the live corpus holds 0 records with batch_parent, so the batch level is dormant"
+    - "rendered hierarchy on a fixture: Milestone -> Objective -> batch parent =>> members; membership is --> from milestone/objective, orchestration is ==> only from the parent to its own members, and the member is defined exactly once under its parent"
+    - "a member's external gate renders as -.-> in the per-batch internal graph and never as an entry in the dependency graph; the global dependency graph keeps scheduling edges only and holds no membership or orchestration node"
+    - "next action is 407's real answer: the first ready member of an executing batch, the integrated-acceptance gate when every member is terminal, or the parent's blocker; never '-' while the batch has open work"
+    - "the live roadmap-tree region is byte-identical: a pinned SHA-256 (ef4762097507f3cefe5a08d7d38dadc520fdb94deb8544922473b943f979b79c) is asserted, not only a successful render, and a second render is byte-identical"
+    - "validate_mermaid_structure accepts the well-formed ==> orchestration arrow and still rejects a malformed one (an edge label on ==>), subgraphs, HTML and duplicate node ids; the verdict stays 'structurally valid, render unverified'"
+

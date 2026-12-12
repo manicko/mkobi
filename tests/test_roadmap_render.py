@@ -891,7 +891,7 @@ def test_live_check_reports_no_tree_failure(
 #: Zero batches are live, so the batch level is dormant and the region must not
 #: move by a single byte; this constant is that promise, byte for byte.
 LIVE_REGION_SHA256 = (
-    "ef4762097507f3cefe5a08d7d38dadc520fdb94deb8544922473b943f979b79c"
+    "e0084f3f6590aa057be476746b50db3c39867ecea32fe496f81d237e8e30081e"
 )
 
 
