@@ -3015,11 +3015,25 @@ export interface components {
       standardized: boolean;
     };
     /**
+     * OptionContextSlot
+     * @description A request slot a control's own option context can read (task 374).
+     *
+     * Publish the vocabulary, not a per-package transcription: ``_context`` derives
+     * each control's set by evaluating the same two functions the option read
+     * executes, so a future predicate change moves the declaration with it.
+     * ``category`` is the legacy V1 spelling of ``category_ids``; both exist so a
+     * V1 package's declaration stays truthful.
+     * @enum {string}
+     */
+    OptionContextSlot: "audience" | "category" | "category_ids" | "advertisers" | "display_brands" | "date_interval" | "dimension_mode" | "entity_ids" | "measure" | "profile_year";
+    /**
      * OptionControl
      * @description A declared control's effective context and resolved default.
      */
     OptionControl: {
       binding: components["schemas"]["PackageBindingKind"];
+      /** Context Slots */
+      context_slots: components["schemas"]["OptionContextSlot"][];
       /** Control Id */
       control_id: string;
       /** Default */

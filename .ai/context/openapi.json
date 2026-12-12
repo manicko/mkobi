@@ -4844,12 +4844,36 @@
         "title": "MeasureOption",
         "type": "object"
       },
+      "OptionContextSlot": {
+        "description": "A request slot a control's own option context can read (task 374).\n\nPublish the vocabulary, not a per-package transcription: ``_context`` derives\neach control's set by evaluating the same two functions the option read\nexecutes, so a future predicate change moves the declaration with it.\n``category`` is the legacy V1 spelling of ``category_ids``; both exist so a\nV1 package's declaration stays truthful.",
+        "enum": [
+          "audience",
+          "category",
+          "category_ids",
+          "advertisers",
+          "display_brands",
+          "date_interval",
+          "dimension_mode",
+          "entity_ids",
+          "measure",
+          "profile_year"
+        ],
+        "title": "OptionContextSlot",
+        "type": "string"
+      },
       "OptionControl": {
         "additionalProperties": false,
         "description": "A declared control's effective context and resolved default.",
         "properties": {
           "binding": {
             "$ref": "#/components/schemas/PackageBindingKind"
+          },
+          "context_slots": {
+            "items": {
+              "$ref": "#/components/schemas/OptionContextSlot"
+            },
+            "title": "Context Slots",
+            "type": "array"
           },
           "control_id": {
             "title": "Control Id",
@@ -4911,7 +4935,8 @@
           "label",
           "kind",
           "scope",
-          "binding"
+          "binding",
+          "context_slots"
         ],
         "title": "OptionControl",
         "type": "object"

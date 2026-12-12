@@ -15,6 +15,7 @@ average, a missing ISO week). See
 """
 
 from datetime import date
+from enum import StrEnum
 from typing import Annotated, Literal, cast
 from uuid import UUID
 
@@ -674,6 +675,28 @@ class OptionPage(QueryContract):
     validity: SelectedValueValidity | None = None
 
 
+class OptionContextSlot(StrEnum):
+    """A request slot a control's own option context can read (task 374).
+
+    Publish the vocabulary, not a per-package transcription: ``_context`` derives
+    each control's set by evaluating the same two functions the option read
+    executes, so a future predicate change moves the declaration with it.
+    ``category`` is the legacy V1 spelling of ``category_ids``; both exist so a
+    V1 package's declaration stays truthful.
+    """
+
+    AUDIENCE = "audience"
+    CATEGORY = "category"
+    CATEGORY_IDS = "category_ids"
+    ADVERTISERS = "advertisers"
+    DISPLAY_BRANDS = "display_brands"
+    DATE_INTERVAL = "date_interval"
+    DIMENSION_MODE = "dimension_mode"
+    ENTITY_IDS = "entity_ids"
+    MEASURE = "measure"
+    PROFILE_YEAR = "profile_year"
+
+
 class OptionControl(QueryContract):
     """A declared control's effective context and resolved default."""
 
@@ -686,6 +709,10 @@ class OptionControl(QueryContract):
     default: str | float | list[str] | None = None
     multiple: bool = False
     required: bool = False
+    # The request slots this control's own option context reads, own slot
+    # excluded. Derived by ``DashboardQueryService._option_context_slots`` and
+    # never hand-written; the client builds its invalidation set from it alone.
+    context_slots: tuple[OptionContextSlot, ...]
 
 
 class DashboardQueryGeneration(QueryContract):

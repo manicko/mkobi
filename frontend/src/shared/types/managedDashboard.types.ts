@@ -22,6 +22,7 @@ import type {
   DashboardQueryGroupKind,
   DashboardQueryRowStatus,
   DashboardQueryValueReason,
+  OptionContextSlot,
   PackageControlKind,
 } from './enums'
 import type {
@@ -405,6 +406,12 @@ export interface OptionControl {
   default: string | number | string[] | null
   multiple: boolean
   required: boolean
+  /**
+   * The request slots this control's own option context reads, own slot
+   * excluded (task 374). The backend derives it from the executed option read;
+   * the client builds its invalidation set from it alone.
+   */
+  context_slots: OptionContextSlot[]
 }
 
 /** The one complete generation every result in a response belongs to. */

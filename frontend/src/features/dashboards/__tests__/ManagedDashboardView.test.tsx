@@ -6,8 +6,8 @@ import userEvent from '@testing-library/user-event'
 import { focusManager, onlineManager, QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { Data } from 'plotly.js'
 import type { DashboardDetail, PackageChartDefinition } from '../../../shared/types/api.types'
-import type { ChartResult, DashboardPackageQueryRequest, DashboardPackageQueryResponse } from '../../../shared/types/managedDashboard.types'
-import { ErrorCode } from '../../../shared/types/enums'
+import type { ChartResult, DashboardPackageQueryRequest, DashboardPackageQueryResponse, OptionControl } from '../../../shared/types/managedDashboard.types'
+import { ErrorCode, type OptionContextSlot } from '../../../shared/types/enums'
 import { authIdentityQueryKey } from '../../../shared/auth/identity'
 import { revokeLocalAuthenticatedSession } from '../../../shared/auth/actions'
 import { clearAuthenticatedSessionStorage } from '../../../shared/auth/sessionStorage'
@@ -208,6 +208,37 @@ const v2Candidates: Record<string, string[]> = {
   entities: ['Named', 'Other named', ...Array.from({ length: 100 }, (_, i) => `Competitor ${i}`)], profile: ['2026', '2025'],
 }
 
+/**
+ * The fixture's published `context_slots` (the shipped derivation, task 374).
+ *
+ * The server derives these from the executed option read; the fixture restates
+ * the shipped outcome so frontend tests exercise the declaration the wire
+ * carries instead of the fail-safe.
+ */
+const V2_CONTEXT_SLOT_DECLARATIONS: Record<string, readonly OptionContextSlot[]> = {
+  audience: ['category_ids', 'date_interval'],
+  category: ['audience', 'date_interval'],
+  mode: [],
+  entities: ['audience', 'category_ids', 'date_interval', 'dimension_mode'],
+  profile: ['audience', 'category_ids', 'date_interval'],
+}
+
+/** The response `context.controls` the fixture publishes, declaration included. */
+function v2OptionControls(dashboard: DashboardDetail): OptionControl[] {
+  return dashboard.config.package_binding!.snapshot.filters.map((filter) => ({
+    control_id: filter.id,
+    label: filter.label,
+    kind: filter.kind,
+    scope: filter.scope,
+    binding: filter.binding,
+    default_policy: filter.default_policy ?? null,
+    default: filter.default ?? null,
+    multiple: filter.multiple ?? false,
+    required: filter.required ?? false,
+    context_slots: [...(V2_CONTEXT_SLOT_DECLARATIONS[filter.id] ?? [])],
+  }))
+}
+
 function makeV2Response(request: DashboardPackageQueryRequest, dashboard: DashboardDetail): DashboardPackageQueryResponse {
   const response = makeResponse({ ...request, chart_ids: ['annual'] })
   const binding = dashboard.config.package_binding!
@@ -218,6 +249,7 @@ function makeV2Response(request: DashboardPackageQueryRequest, dashboard: Dashbo
   }
   return {
     ...response, entity_scope: scope ?? undefined,
+    context: { ...response.context, controls: v2OptionControls(dashboard) },
     generation: buildManagedGeneration(dashboard.id, binding, dashboard.config.package_data_state),
     charts: (request.chart_ids ?? []).map((id) => {
       const original = response.charts[0]
@@ -1606,11 +1638,10 @@ describe('ManagedDashboardView V2 request and authority integration', () => {
     renderView(dashboard)
     const chartBodies = () => post.mock.calls.map(([, body]) => body)
       .filter((body) => (body.chart_ids?.length ?? 0) > 0)
-    // The invalid values are pruned through their own option contexts; wait for
-    // the clean context (no entity or year left) before applying.
-    await waitFor(() => expect(post.mock.calls.map(([, body]) => body).some((body) =>
-      (body.chart_ids?.length ?? 0) === 0 && (body.entity_scope?.entity_ids.length ?? 0) === 0 &&
-      body.profile_year == null)).toBe(true))
+    // The invalid values are pruned through their own declared option contexts:
+    // the mount read reports them, the context it moves re-reads its dependents,
+    // and the gate settles once no affected selection is unknown.
+    await expectOptionStoreSettled()
     expect(chartBodies()).toEqual([])
     expect(await screen.findByText(MANAGED_AUDIENCE_REQUIRED_MESSAGE)).toBeInTheDocument()
 
@@ -3847,5 +3878,183 @@ describe('ManagedDashboardView per-control option authority (task 373)', () => {
     })
     await expectOptionStoreSettled()
     expect(screen.queryByTestId('managed-apply-pending')).not.toBeInTheDocument()
+  })
+})
+
+/**
+ * Task 374: the backend publishes the request slots each control's own option
+ * context reads, and the client builds its invalidation set from that declaration
+ * alone. An edit revalidates exactly the declared dependents; Apply is blocked
+ * only while an affected selected value's validity is unknown, or when a known
+ * invalid value would be dispatched. The declaration is mandatory: absent, the
+ * client falls back to every control (slow but correct).
+ */
+describe('ManagedDashboardView declared filter dependencies (task 374)', () => {
+  /** Apply the audience and wait for both charts, so later reads start settled. */
+  async function renderApplied(): Promise<DashboardDetail> {
+    const dashboard = makeV2Dashboard()
+    post.mockImplementation((_url, request) => Promise.resolve({ data: makeV2Response(request, dashboard) }))
+    renderView(dashboard)
+    await screen.findByText(MANAGED_AUDIENCE_REQUIRED_MESSAGE)
+    await expectOptionStoreSettled()
+    await choose('Audience', 'Adults 18+')
+    await applyFilters()
+    await screen.findByTestId('managed-chart-card-annual')
+    await screen.findByTestId('managed-chart-card-channels')
+    await waitFor(() => expect(screen.getAllByTestId('plotly-values')).toHaveLength(2))
+    await expectOptionStoreSettled()
+    return dashboard
+  }
+
+  async function toggleEntity(name: string) {
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('combobox', { name: 'Entities' }))
+    const listbox = await screen.findByRole('listbox', { name: 'Entities' })
+    await user.click(within(listbox).getByRole('option', { name }))
+    await user.keyboard('{Escape}')
+    await waitFor(() => expect(screen.queryByRole('listbox')).not.toBeInTheDocument())
+  }
+
+  async function chooseCategory(name: string) {
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('combobox', { name: 'Category' }))
+    const listbox = await screen.findByRole('listbox', { name: 'Category' })
+    await user.click(within(listbox).getByRole('option', { name }))
+    await user.keyboard('{Escape}')
+    await waitFor(() => expect(screen.queryByRole('listbox')).not.toBeInTheDocument())
+  }
+
+  const optionBodies = (from = 0) => post.mock.calls.slice(from)
+    .map(([, body]) => body).filter((body) => (body.chart_ids?.length ?? 0) === 0)
+  const chartBodies = (from = 0) => post.mock.calls.slice(from)
+    .map(([, body]) => body).filter((body) => (body.chart_ids?.length ?? 0) > 0)
+
+  it('revalidates no declared dependent on a brand toggle and keeps Apply available', async () => {
+    await renderApplied()
+    const baseline = post.mock.calls.length
+
+    await toggleEntity('Named')
+    await expectOptionStoreSettled()
+
+    const reads = optionBodies(baseline)
+    // The edit moves no declared context, so no dependent is revalidated; the
+    // multiselect's own candidate page is the one scoped read.
+    expect(reads).toHaveLength(1)
+    expect(reads[0].options).toEqual([{ control_id: 'entities', offset: 0, limit: 100 }])
+    expect(reads[0].entity_scope?.entity_ids).toEqual(['Named'])
+    expect(chartBodies(baseline)).toEqual([])
+    expect(screen.getByTestId('managed-apply')).toBeEnabled()
+    expect(screen.queryByTestId('managed-apply-pending')).not.toBeInTheDocument()
+
+    // Charts are built from the applied selection: the edit alone reads no chart,
+    // and the promotion sends the new ids exactly once.
+    await applyFilters()
+    await waitFor(() => expect(chartBodies(baseline)).toHaveLength(2))
+    for (const body of chartBodies(baseline)) {
+      expect(body.entity_scope?.entity_ids).toEqual(['Named'])
+    }
+  })
+
+  it('revalidates exactly the declared dependents of a category toggle and blocks while unknown', async () => {
+    const dashboard = await renderApplied()
+    const held = hold<{ data: DashboardPackageQueryResponse }>()
+    let holdReads = false
+    post.mockImplementation((_url, request) => (holdReads && (request.chart_ids?.length ?? 0) === 0)
+      ? held.promise : Promise.resolve({ data: makeV2Response(request, dashboard) }))
+    const baseline = post.mock.calls.length
+    holdReads = true
+
+    await chooseCategory('Retail')
+    await waitFor(() => expect(optionBodies(baseline)).toHaveLength(1))
+    const [read] = optionBodies(baseline)
+    // Exactly the controls whose published declaration names the edited slot.
+    expect(read.options?.map((option) => option.control_id)).toEqual(['audience', 'entities', 'profile'])
+    expect(read.options?.some((option) => option.control_id === 'category')).toBe(false)
+    expect(read.entity_scope?.category_ids).toEqual(['Retail'])
+    expect(chartBodies(baseline)).toEqual([])
+
+    // The affected selected value (the audience) is unknown, so Apply is blocked;
+    // nothing else is pending.
+    expect(screen.getByTestId('managed-apply-pending')).toBeInTheDocument()
+    expect(screen.getByTestId('managed-apply')).toBeDisabled()
+
+    await act(async () => {
+      held.resolve({ data: makeV2Response(read, dashboard) })
+      await held.promise
+    })
+    await expectOptionStoreSettled()
+    expect(screen.getByTestId('managed-apply')).toBeEnabled()
+  })
+
+  it('revalidates exactly the entity control on a dimension-mode edit', async () => {
+    await renderApplied()
+    const baseline = post.mock.calls.length
+
+    await choose('Entity type', 'advertiser')
+    await expectOptionStoreSettled()
+
+    const reads = optionBodies(baseline)
+    expect(reads).toHaveLength(1)
+    expect(reads[0].options?.map((option) => option.control_id)).toEqual(['entities'])
+    expect(reads[0].entity_scope).toMatchObject({ dimension_mode: 'advertiser', entity_ids: [] })
+    expect(chartBodies(baseline)).toEqual([])
+    expect(screen.getByTestId('managed-apply')).toBeEnabled()
+  })
+
+  it('treats every control as affected when the wire omits the declaration', async () => {
+    const dashboard = makeV2Dashboard()
+    post.mockImplementation((_url, request) => {
+      const data = makeV2Response(request, dashboard)
+      return Promise.resolve({ data: { ...data, context: { ...data.context, controls: [] } } })
+    })
+    renderView(dashboard)
+    await screen.findByText(MANAGED_AUDIENCE_REQUIRED_MESSAGE)
+    await expectOptionStoreSettled()
+    await choose('Audience', 'Adults 18+')
+    await applyFilters()
+    await screen.findByTestId('managed-chart-card-annual')
+    await screen.findByTestId('managed-chart-card-channels')
+    await expectOptionStoreSettled()
+    const baseline = post.mock.calls.length
+
+    await toggleEntity('Named')
+    await expectOptionStoreSettled()
+
+    // Without a declaration every control depends on every slot: the fail-safe
+    // re-reads the whole set (slow but correct) instead of trusting a subset.
+    const reads = optionBodies(baseline)
+    expect(reads).toHaveLength(1)
+    expect(reads[0].options?.map((option) => option.control_id))
+      .toEqual(['audience', 'category', 'mode', 'entities', 'profile'])
+    expect(reads[0].entity_scope?.entity_ids).toEqual(['Named'])
+    expect(chartBodies(baseline)).toEqual([])
+    expect(screen.getByTestId('managed-apply')).toBeEnabled()
+  })
+
+  it('blocks Apply when an affected value is reported invalid', async () => {
+    const dashboard = await renderApplied()
+    const held = hold<{ data: DashboardPackageQueryResponse }>()
+    let holdReads = false
+    post.mockImplementation((_url, request) => (holdReads && (request.chart_ids?.length ?? 0) === 0)
+      ? held.promise : Promise.resolve({ data: makeV2Response(request, dashboard) }))
+    const baseline = post.mock.calls.length
+    holdReads = true
+    await chooseCategory('Retail')
+    await waitFor(() => expect(optionBodies(baseline)).toHaveLength(1))
+    const [read] = optionBodies(baseline)
+    const stale = makeV2Response(read, dashboard)
+    stale.options = stale.options.map((page) => page.control_id === 'audience'
+      ? { ...page, validity: { control_id: 'audience', valid: [], invalid: [read.audience!] } }
+      : page)
+
+    await act(async () => {
+      held.resolve({ data: stale })
+      await held.promise
+    })
+    // A known-invalid affected value blocks the button outright; it is not a
+    // pending check (the answer already arrived).
+    await waitFor(() => expect(screen.queryByTestId('managed-apply-pending')).not.toBeInTheDocument())
+    expect(screen.getByTestId('managed-apply')).toBeDisabled()
+    expect(chartBodies(baseline)).toEqual([])
   })
 })

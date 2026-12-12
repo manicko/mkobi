@@ -298,6 +298,29 @@ export const PackageControlKind = {
 export type PackageControlKind = (typeof PackageControlKind)[keyof typeof PackageControlKind]
 
 /**
+ * A request slot a control's own option context can read, mirroring the backend
+ * ``OptionContextSlot`` (``src/mkobi/models/dashboard_query.py``).
+ *
+ * The server publishes each control's exact set as ``context_slots``; the client
+ * only maps a slot to its value in the request context and never infers which
+ * slots feed which control (task 374). An unknown slot must fall back to the
+ * all-slots fail-safe, never to an optimistic subset.
+ */
+export const OptionContextSlot = {
+  AUDIENCE: 'audience',
+  CATEGORY: 'category',
+  CATEGORY_IDS: 'category_ids',
+  ADVERTISERS: 'advertisers',
+  DISPLAY_BRANDS: 'display_brands',
+  DATE_INTERVAL: 'date_interval',
+  DIMENSION_MODE: 'dimension_mode',
+  ENTITY_IDS: 'entity_ids',
+  MEASURE: 'measure',
+  PROFILE_YEAR: 'profile_year',
+} as const
+export type OptionContextSlot = (typeof OptionContextSlot)[keyof typeof OptionContextSlot]
+
+/**
  * Declarative chart capability of a packaged chart, mirroring the backend
  * ``PackageChartKind`` (``src/mkobi/models/enums.py``). Mirrored client-visible
  * by THEISS-B05-C1 so the managed chart renderer dispatches on a typed value

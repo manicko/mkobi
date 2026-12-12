@@ -71,12 +71,14 @@ from mkobi.models.dashboard_query import (
     MeasureCoverage,
     MeasureCoverageValue,
     MeasureOption,
+    OptionContextSlot,
     OptionControl,
     OptionPage,
     OptionValue,
     ProfileScatter,
     ProfileScatterPoint,
     QueryContext,
+    QueryEntityScope,
     QueryOptionControl,
     QueryScope,
     QueryWeekScope,
@@ -148,6 +150,37 @@ _V2_PROFILE_SHARE_SEGMENTS = frozenset({
 })
 # The four distinct rating measures, in resource order.
 _DURATION_SCALE_DEFAULT = 20.0
+
+# Task 374: the request slots an option context can read, per package shape. A
+# V2 request carries ``entity_scope`` and refuses the legacy entity fields; a V1
+# request has no entity scope. ``_option_context_slots`` probes exactly these
+# candidates and publishes the subset that moves the executed read.
+_OPTION_CONTEXT_SLOTS_V2 = (
+    OptionContextSlot.AUDIENCE,
+    OptionContextSlot.CATEGORY_IDS,
+    OptionContextSlot.DATE_INTERVAL,
+    OptionContextSlot.DIMENSION_MODE,
+    OptionContextSlot.ENTITY_IDS,
+    OptionContextSlot.MEASURE,
+    OptionContextSlot.PROFILE_YEAR,
+)
+_OPTION_CONTEXT_SLOTS_V1 = (
+    OptionContextSlot.AUDIENCE,
+    OptionContextSlot.CATEGORY,
+    OptionContextSlot.ADVERTISERS,
+    OptionContextSlot.DISPLAY_BRANDS,
+    OptionContextSlot.DATE_INTERVAL,
+    OptionContextSlot.MEASURE,
+    OptionContextSlot.PROFILE_YEAR,
+)
+# Two distinct sentinel values per probed slot, so changing a slot always changes
+# the rendered predicate when the predicate reads it.
+_PROBE_DATE_A = date(2001, 1, 1)
+_PROBE_DATE_B = date(2002, 2, 2)
+_PROBE_DATE_C = date(2001, 12, 31)
+_PROBE_DATE_D = date(2002, 12, 30)
+_PROBE_YEAR_A = 2001
+_PROBE_YEAR_B = 2002
 
 # PostgreSQL SQLSTATE for a cancelled statement (``query_canceled``). The
 # transaction-local ``statement_timeout`` aborts a running query with exactly
@@ -1179,6 +1212,12 @@ class DashboardQueryService:
             )
             for m in definition.metrics.measures
         ]
+        # The declaration is published per control, derived from the executed
+        # option read rather than transcribed (task 374).
+        entity_scope_mode = (
+            DashboardPackageCapability.ENTITY_SCOPE_V2
+            in definition.manifest.required_capabilities
+        )
         controls = [
             OptionControl(
                 control_id=c.id,
@@ -1190,6 +1229,11 @@ class DashboardQueryService:
                 default=c.default,
                 multiple=c.multiple,
                 required=c.required,
+                context_slots=self._option_context_slots(
+                    c,
+                    entity_scope_mode=entity_scope_mode,
+                    measure=selected_measure,
+                ),
             )
             for c in definition.filters
         ]
@@ -2521,7 +2565,7 @@ class DashboardQueryService:
             resolved.append((
                 control,
                 page_request,
-                self._data_vocabulary_key(control, request),
+                self._data_vocabulary_key(control, request.entity_scope),
             ))
         # One statement serves every control whose rendered row predicate is
         # equal: a control that clears its own predicate gets its own group, and
@@ -2606,7 +2650,7 @@ class DashboardQueryService:
     ) -> OptionPage:
         """Page alternative candidates and validate selections against the full context."""
         selected = self._own_selections(control, request)
-        dim_key = self._data_vocabulary_key(control, request)
+        dim_key = self._data_vocabulary_key(control, request.entity_scope)
         if dim_key is None:
             if (
                 request.entity_scope is not None
@@ -2733,10 +2777,10 @@ class DashboardQueryService:
             ),
         )
 
+    @staticmethod
     def _data_vocabulary_key(
-        self,
         control: PackageFilterDefinition,
-        request: DashboardPackageQueryRequest,
+        entity_scope: QueryEntityScope | None,
     ) -> str | None:
         """The data-derived option key of a control, or ``None`` for a static one.
 
@@ -2744,11 +2788,11 @@ class DashboardQueryService:
         dimension-mode control enumerates its enum under a marked scope; neither
         runs SQL. Every other control selects an observed data vocabulary.
         """
-        if request.entity_scope is not None and control.parameter == "dimension_mode":
+        if entity_scope is not None and control.parameter == "dimension_mode":
             return None
         if control.parameter == "measure" or control.options_from_data is False:
             return None
-        return self._option_dim_key(control, request)
+        return DashboardQueryService._option_dim_key(control, entity_scope)
 
     @staticmethod
     def _static_option_values(control: PackageFilterDefinition) -> list[str]:
@@ -2764,11 +2808,11 @@ class DashboardQueryService:
 
     @staticmethod
     def _option_dim_key(
-        control: PackageFilterDefinition, request: DashboardPackageQueryRequest
+        control: PackageFilterDefinition, entity_scope: QueryEntityScope | None
     ) -> str:
         """The allowlisted JSONB/derived key for a data-derived control."""
-        if request.entity_scope is not None and control.parameter == "entity_ids":
-            return str(request.entity_scope.dimension_mode.value)
+        if entity_scope is not None and control.parameter == "entity_ids":
+            return str(entity_scope.dimension_mode.value)
         if control.field == "year":
             return "year"
         if control.field == "date":
@@ -2798,8 +2842,9 @@ class DashboardQueryService:
             return tuple(request.display_brands)
         return ()
 
+    @staticmethod
     def _option_context(
-        self, control: PackageFilterDefinition, scope_base: RowScope
+        control: PackageFilterDefinition, scope_base: RowScope
     ) -> RowScope:
         """Applicable row context with the control's own field excluded.
 
@@ -2809,6 +2854,10 @@ class DashboardQueryService:
         excluding the year itself so its own selection cannot hide alternatives.
         Measure/display-brand selection never restricts eligibility, so display
         brands are cleared here.
+
+        Task 374 derives each control's ``context_slots`` by evaluating this
+        function one slot at a time, so this is the only place that decides what
+        a control's own option context reads.
         """
         entity_scope = scope_base.entity_scope
         if entity_scope is not None and control.field == "category":
@@ -2823,6 +2872,133 @@ class DashboardQueryService:
             profile_year=None,
             display_brands=(),
             entity_scope=entity_scope,
+        )
+
+    @classmethod
+    def _option_context_slots(
+        cls,
+        control: PackageFilterDefinition,
+        *,
+        entity_scope_mode: bool,
+        measure: str,
+    ) -> tuple[OptionContextSlot, ...]:
+        """The request slots this control's own option read actually varies with.
+
+        Derived, never transcribed: the two functions the option read executes —
+        the row context :meth:`_option_context` (compared through
+        :meth:`_option_context_key`) and the value-expression key
+        :meth:`_option_dim_key` — are evaluated once per candidate slot with a
+        sentinel value, and a slot is declared exactly when changing it moves one
+        of those answers. The control's own slot is excluded by construction:
+        ``_option_context`` clears it, so its probe yields the base answer.
+        ``entity_scope_mode`` selects the V2 candidate vocabulary (the legacy
+        ``category``/``advertisers``/``display_brands`` request fields are
+        refused for such a package, so they cannot vary).
+        """
+        candidates = (
+            _OPTION_CONTEXT_SLOTS_V2
+            if entity_scope_mode
+            else _OPTION_CONTEXT_SLOTS_V1
+        )
+
+        def read(vary: OptionContextSlot | None) -> tuple[object, ...]:
+            entity_scope = cls._probe_entity_scope(entity_scope_mode, vary)
+            dim_key = cls._data_vocabulary_key(control, entity_scope)
+            if dim_key is None:
+                # A static vocabulary (rating, dimension mode) runs no SQL and
+                # never consults the row context, so no slot can move it.
+                return ("static",)
+            scope = cls._probe_row_scope(measure, entity_scope_mode, vary)
+            return (
+                cls._option_context_key(cls._option_context(control, scope), False),
+                dim_key,
+            )
+
+        base = read(None)
+        return tuple(slot for slot in candidates if read(slot) != base)
+
+    @staticmethod
+    def _probe_entity_scope(
+        entity_scope_mode: bool, vary: OptionContextSlot | None
+    ) -> QueryEntityScope | None:
+        if not entity_scope_mode:
+            return None
+        return QueryEntityScope(
+            dimension_mode=(
+                DashboardQueryDimensionMode.ADVERTISER
+                if vary is OptionContextSlot.DIMENSION_MODE
+                else DashboardQueryDimensionMode.BRAND
+            ),
+            category_ids=(
+                ["probe-category-b"]
+                if vary is OptionContextSlot.CATEGORY_IDS
+                else ["probe-category-a"]
+            ),
+            entity_ids=(
+                ["probe-entity-b"]
+                if vary is OptionContextSlot.ENTITY_IDS
+                else ["probe-entity-a"]
+            ),
+        )
+
+    @staticmethod
+    def _probe_row_scope(
+        measure: str, entity_scope_mode: bool, vary: OptionContextSlot | None
+    ) -> RowScope:
+        """One sentinel scope; ``vary`` moves exactly one slot off its base value."""
+
+        def pick(slot: OptionContextSlot, base: str, moved: str) -> str:
+            return moved if vary is slot else base
+
+        # A V2 request cannot carry the legacy entity fields, so its probe keeps
+        # them constant; a V1 request has no entity scope at all.
+        advertisers = (
+            ()
+            if entity_scope_mode
+            else (
+                pick(OptionContextSlot.ADVERTISERS, "probe-adv-a", "probe-adv-b"),
+            )
+        )
+        return RowScope(
+            audience=pick(
+                OptionContextSlot.AUDIENCE, "probe-audience-a", "probe-audience-b"
+            ),
+            measure=measure,
+            category=(
+                None
+                if entity_scope_mode
+                else pick(OptionContextSlot.CATEGORY, "probe-cat-a", "probe-cat-b")
+            ),
+            advertisers=advertisers,
+            date_start=(
+                _PROBE_DATE_B
+                if vary is OptionContextSlot.DATE_INTERVAL
+                else _PROBE_DATE_A
+            ),
+            date_end=(
+                _PROBE_DATE_D
+                if vary is OptionContextSlot.DATE_INTERVAL
+                else _PROBE_DATE_C
+            ),
+            profile_year=(
+                _PROBE_YEAR_B
+                if vary is OptionContextSlot.PROFILE_YEAR
+                else _PROBE_YEAR_A
+            ),
+            display_brands=(
+                ()
+                if entity_scope_mode
+                else (
+                    pick(
+                        OptionContextSlot.DISPLAY_BRANDS,
+                        "probe-brand-a",
+                        "probe-brand-b",
+                    ),
+                )
+            ),
+            entity_scope=DashboardQueryService._probe_entity_scope(
+                entity_scope_mode, vary
+            ),
         )
 
     # --- Coverage -----------------------------------------------------------

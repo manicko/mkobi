@@ -250,6 +250,36 @@ async def test_options_only_request_without_audience(api_env):
     assert payload["options"][0]["total_count"] == 2
 
 
+async def test_context_controls_publish_context_slots(api_env):
+    """Every control publishes the request slots its option context reads (374)."""
+    client, _, _, _, result = api_env
+    response = await client.post(
+        f"/dashboards/{result.dashboard_id}/package-query",
+        json={"chart_ids": [], "entity_scope": fx.entity_scope()},
+    )
+    assert response.status_code == 200
+    controls = {
+        control["control_id"]: control
+        for control in response.json()["context"]["controls"]
+    }
+    assert controls["category"]["context_slots"] == ["audience", "date_interval"]
+    assert controls["audience"]["context_slots"] == ["category_ids", "date_interval"]
+    assert controls["entity_ids"]["context_slots"] == [
+        "audience",
+        "category_ids",
+        "date_interval",
+        "dimension_mode",
+    ]
+    assert controls["profile-year"]["context_slots"] == [
+        "audience",
+        "category_ids",
+        "date_interval",
+    ]
+    assert controls["period"]["context_slots"] == ["audience", "category_ids"]
+    assert controls["rating"]["context_slots"] == []
+    assert controls["dimension_mode"]["context_slots"] == []
+
+
 async def test_statement_timeout_is_rfc7807_503(api_env):
     """A managed statement timeout is an RFC 7807 503, never a generic 500.
 

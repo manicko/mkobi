@@ -15,6 +15,7 @@ import type {
   DashboardPackageQueryRequest,
   DashboardPackageQueryResponse,
 } from '../../../shared/types/managedDashboard.types'
+import type { OptionContextSlot } from '../../../shared/types/enums'
 import {
   clampPageLimit,
   type ManagedQueryWireRequest,
@@ -47,8 +48,12 @@ interface SchemaNode {
   default?: number
   maxItems?: number
   maxLength?: number
+  required?: string[]
   properties?: Record<string, SchemaNode>
   items?: SchemaNode
+  enum?: string[]
+  description?: string
+  $ref?: string
 }
 
 interface OpenApiDocument {
@@ -128,5 +133,26 @@ describe('generated wire shape parity', () => {
   it('keeps the decoded request/response structurally compatible with the schema', () => {
     expectTypeOf<DashboardPackageQueryRequest>().toMatchTypeOf<ManagedQueryWireRequest>()
     expectTypeOf<DashboardPackageQueryResponse>().toMatchTypeOf<ManagedQueryWireResponse>()
+  })
+
+  it('publishes the option-context slot declaration on every control (task 374)', () => {
+    const document = readOpenApiDocument()
+    const slots = document.components.schemas.OptionContextSlot
+    // The vocabulary the server derives from the executed option read.
+    expect(slots?.enum).toEqual([
+      'audience', 'category', 'category_ids', 'advertisers', 'display_brands',
+      'date_interval', 'dimension_mode', 'entity_ids', 'measure', 'profile_year',
+    ])
+    const control = document.components.schemas.OptionControl
+    // The declaration is part of the contract, not an optional hint: a control
+    // without it cannot be read as "no dependencies".
+    expect(control?.required).toContain('context_slots')
+    expect(control?.properties?.context_slots?.items?.$ref)
+      .toBe('#/components/schemas/OptionContextSlot')
+    // The client mirror names the same slots (compile-time check).
+    expectTypeOf<OptionContextSlot>().toEqualTypeOf<
+      'audience' | 'category' | 'category_ids' | 'advertisers' | 'display_brands'
+      | 'date_interval' | 'dimension_mode' | 'entity_ids' | 'measure' | 'profile_year'
+    >()
   })
 })

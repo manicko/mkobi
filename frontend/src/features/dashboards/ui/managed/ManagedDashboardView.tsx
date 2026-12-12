@@ -2,8 +2,8 @@ import { useCallback, useEffect, useId, useMemo, useReducer, useRef, useState, t
 import { Alert, Box, Button, CircularProgress, FormControl, InputLabel, MenuItem, Paper, Select, Stack, Typography } from '@mui/material'
 import { useQuery, useQueryClient, type QueryKey } from '@tanstack/react-query'
 import type { DashboardDetail } from '../../../../shared/types/api.types'
-import type { DashboardPackageBinding, PackageChartDefinition } from '../../../../shared/types/api.types'
-import { ErrorCode } from '../../../../shared/types/enums'
+import type { PackageChartDefinition } from '../../../../shared/types/api.types'
+import { ErrorCode, OptionContextSlot } from '../../../../shared/types/enums'
 import { AuthSessionSupersededError, subscribeToken } from '../../../../shared/auth/tokenStore'
 import {
   DEFAULT_OPTION_PAGE_LIMIT,
@@ -11,6 +11,7 @@ import {
   MAX_VALUE_LENGTH,
   type ChartResult,
   type DashboardPackageQueryResponse,
+  type OptionControl,
   type OptionPage,
   type QueryOptionControl,
 } from '../../../../shared/types/managedDashboard.types'
@@ -61,6 +62,7 @@ import {
   type ManagedControlSelections,
   type ManagedControlValue,
   type ManagedV2ControlEvidence,
+  type ManagedV2QueryContext,
 } from '../../model/managedDashboardState'
 import {
   MANAGED_SELECT_ALL_FAILED_MESSAGE,
@@ -761,29 +763,97 @@ function firstOptionWindow(controlId: string): QueryOptionControl {
 }
 
 /**
- * The row-predicate context identity the server keys an option context by.
+ * One control's published dependency declaration (task 374).
  *
- * Task 373 types each control's evidence by the projection of the request onto
- * this context. The varying slots `_option_context_key` renders for a V2 request
- * are the audience, `entity_scope.category_ids` and the date interval (its finite
- * bounds follow from the interval); the legacy `category`/`advertisers` slots and
- * `profile_year` are constants for every V2 option context, so they add nothing
- * here. `dimension_mode` is included although the key drops it, because it picks
- * the entity control's own value expression; over-invalidating on that one field
- * is the slow-but-correct side. `entity_ids` and `measure` are not part of it: the
- * server never reads them into the option predicate.
+ * `null` means the declaration is absent or unknown — before the first response
+ * and for any control the response does not declare — and the projection falls
+ * back to every slot. The client never infers which slots feed a control.
  */
-function optionContextIdentity(
-  binding: DashboardPackageBinding,
-  selections: ManagedControlSelections,
+type ManagedOptionDeclaration = readonly OptionContextSlot[] | null
+
+/** A request context value that cannot be expressed for the current shape. */
+const OPTION_SLOT_UNKNOWN = Symbol('unknown-option-slot')
+
+/**
+ * The every-slot projection the fail-safe uses.
+ *
+ * The V2 request slots, in one canonical order. When a declaration is absent or
+ * unknown, any context change invalidates the control: slow but correct, never
+ * stale authority.
+ */
+const FAIL_SAFE_OPTION_SLOTS: readonly OptionContextSlot[] = [
+  OptionContextSlot.AUDIENCE,
+  OptionContextSlot.CATEGORY_IDS,
+  OptionContextSlot.DATE_INTERVAL,
+  OptionContextSlot.DIMENSION_MODE,
+  OptionContextSlot.ENTITY_IDS,
+  OptionContextSlot.MEASURE,
+  OptionContextSlot.PROFILE_YEAR,
+]
+
+/** The request-context fields a published slot can be projected onto. */
+interface ManagedOptionSlotContext {
+  readonly measure?: string | null
+  readonly audience?: string | null
+  readonly date_interval?: { readonly start: string; readonly end: string } | null
+  readonly profile_year?: number | null
+  readonly entity_scope?: {
+    readonly dimension_mode?: string
+    readonly category_ids?: readonly string[]
+    readonly entity_ids?: readonly string[]
+  } | null
+}
+
+/** One slot's value in the request context, or {@link OPTION_SLOT_UNKNOWN}. */
+function optionSlotValue(
+  context: ManagedOptionSlotContext,
+  slot: OptionContextSlot,
+): string | null | typeof OPTION_SLOT_UNKNOWN {
+  switch (slot) {
+    case OptionContextSlot.AUDIENCE:
+      return context.audience ?? null
+    case OptionContextSlot.CATEGORY_IDS:
+      return JSON.stringify(normalizeManagedV2Ids(context.entity_scope?.category_ids ?? []))
+    case OptionContextSlot.DATE_INTERVAL:
+      return context.date_interval
+        ? JSON.stringify([context.date_interval.start, context.date_interval.end])
+        : null
+    case OptionContextSlot.DIMENSION_MODE:
+      return context.entity_scope?.dimension_mode ?? null
+    case OptionContextSlot.ENTITY_IDS:
+      return JSON.stringify(normalizeManagedV2Ids(context.entity_scope?.entity_ids ?? []))
+    case OptionContextSlot.MEASURE:
+      return context.measure ?? null
+    case OptionContextSlot.PROFILE_YEAR:
+      return context.profile_year == null ? null : String(context.profile_year)
+    default:
+      // A declared slot this request shape cannot express (a V1-only field):
+      // the declaration is unknown here, never an optimistic "no dependency".
+      return OPTION_SLOT_UNKNOWN
+  }
+}
+
+/**
+ * One control's declared context projection.
+ *
+ * Exactly the published slots, so two drafts that differ only outside them
+ * produce the same projection and reuse the established evidence (task 374).
+ * An absent declaration, or one naming a slot this request shape cannot
+ * express, projects every slot.
+ */
+function controlContextProjection(
+  context: ManagedOptionSlotContext,
+  declaration: ManagedOptionDeclaration,
 ): string {
-  const { audience, date_interval, entity_scope } = normalizeManagedV2Context(binding, selections)
-  return JSON.stringify({
-    audience: audience ?? null,
-    category_ids: normalizeManagedV2Ids(entity_scope.category_ids ?? []),
-    dimension_mode: entity_scope.dimension_mode,
-    date_interval: date_interval ? { start: date_interval.start, end: date_interval.end } : null,
-  })
+  if (declaration === null) {
+    return JSON.stringify(FAIL_SAFE_OPTION_SLOTS.map((slot) => [slot, optionSlotValue(context, slot)]))
+  }
+  const slots = [...declaration].sort()
+  const values = slots.map((slot) => optionSlotValue(context, slot))
+  if (values.some((value) => value === OPTION_SLOT_UNKNOWN)) {
+    return controlContextProjection(context, null)
+  }
+  return JSON.stringify(slots.map((slot, index) => [slot, values[index]]))
 }
 
 /** One control's own selected values, in canonical order, for its authority. */
@@ -800,29 +870,74 @@ function controlSelectionIdentity(
 }
 
 /**
- * The per-control authority the current draft produces for one control.
+ * The declared-slot context authority of one control (task 374).
  *
- * It names the predicate context identity, the control's own selected values and
- * the data generation and dashboard authority. A record is admissibly fresh for
- * a draft exactly when its authority equals this value (task 373).
+ * It names the data generation and dashboard authority plus exactly the published
+ * slot projection. A record whose context authority equals this value was read
+ * under the current declared context and is reusable evidence.
  */
-function controlAuthority(
+function optionContextAuthority(
   dashboardId: string,
   authority: ManagedV2RequestAuthority,
-  contextId: string,
-  selections: ManagedControlSelections,
+  projection: string,
   controlId: string,
 ): string {
   return JSON.stringify([
-    'managed-v2-option-authority',
+    'managed-v2-option-context',
     dashboardId,
     authority.actorId,
     authority.sessionRevision,
     managedGenerationSignature(authority.generation),
-    contextId,
     controlId,
-    controlSelectionIdentity(selections, controlId),
+    projection,
   ])
+}
+
+/** One control's authority triple the current draft produces. */
+interface ManagedOptionAuthority {
+  /** The published-slot context identity (declared dependencies only). */
+  readonly contextAuthority: string
+  /** The evidence authority: context plus the required audience's own value. */
+  readonly authority: string
+  /** The display identity: context plus the control's own selected values. */
+  readonly displayAuthority: string
+}
+
+/**
+ * One control's authority triple.
+ *
+ * The required audience also names its own selected value in the evidence
+ * authority: the options-first rule validates that exact value, so a new audience
+ * selection is not established until its page answers again. Every other
+ * control's own selection is display-only — its own option context excludes it by
+ * construction — so it does not stale the evidence and does not block Apply. The
+ * display identity always carries the own selection, because a data-derived
+ * control's candidate list excludes it.
+ */
+function optionAuthority(
+  dashboardId: string,
+  authority: ManagedV2RequestAuthority,
+  projection: string,
+  selections: ManagedControlSelections,
+  controlId: string,
+  requiresOwnValue: boolean,
+): ManagedOptionAuthority {
+  const contextAuthority = optionContextAuthority(dashboardId, authority, projection, controlId)
+  const ownValue = JSON.stringify([contextAuthority, controlSelectionIdentity(selections, controlId)])
+  return {
+    contextAuthority,
+    authority: requiresOwnValue ? ownValue : contextAuthority,
+    displayAuthority: ownValue,
+  }
+}
+
+/** The declared context projection of one control from one draft context. */
+function controlProjectionFor(
+  context: ManagedV2QueryContext,
+  declarations: Readonly<Record<string, ManagedOptionDeclaration>> | null,
+  controlId: string,
+): string {
+  return controlContextProjection(context, declarations?.[controlId] ?? null)
 }
 
 /**
@@ -830,14 +945,38 @@ function controlAuthority(
  *
  * The page is always the control's first window with no search term: validity is
  * complete-relation on the server, so the candidate list a search narrows down is
- * evidence for a display overlay, never for this record. The record therefore
- * names the window it answers as part of its typed identity (task 373).
+ * evidence for a display overlay, never for this record.
  */
 interface ManagedOptionEvidence extends ManagedV2ControlEvidence {
+  /** The declared context projection this page was read for. */
+  readonly projection: string
+  /** The declared-slot context authority (own values excluded). */
+  readonly contextAuthority: string
   /** The page window (offset, limit, search) the authority page was read at. */
   readonly window: { readonly offset: number; readonly limit: number; readonly search: string }
   /** The authority page for that window. */
   readonly page: OptionPage
+}
+
+/** The per-control declarations one response published, or `null` when absent. */
+function optionDeclarationsFrom(
+  controls: readonly OptionControl[],
+): Record<string, ManagedOptionDeclaration> {
+  const declarations: Record<string, ManagedOptionDeclaration> = {}
+  for (const control of controls) {
+    declarations[control.control_id] = Array.isArray(control.context_slots)
+      ? [...control.context_slots]
+      : null
+  }
+  return declarations
+}
+
+/** Whether a control's current selection has any value to validate. */
+function controlHasSelection(value: ManagedControlValue | undefined): boolean {
+  if (Array.isArray(value)) return value.length > 0
+  if (value === null || value === undefined) return false
+  if (typeof value === 'string') return value.length > 0
+  return true
 }
 
 function v2Terminal(error: unknown, failure: ManagedQueryFailure): boolean {
@@ -1104,7 +1243,7 @@ function ManagedV2DashboardView({
    * carry an option block, so the panel keeps offering values while no chart read
    * is possible at all.
    */
-  const optionStoreControls = filters
+  const optionControls = filters
     .filter((control) => isSupportedControl(control, true) && control.kind !== 'number')
     .map((control) => option(control.id))
   /** Chart bodies derive from `applied` only and never carry an option block. */
@@ -1121,18 +1260,31 @@ function ManagedV2DashboardView({
   // (task 369 criterion 2).
   const marketRequest = useMemo(() => chartRequest('market'), [chartRequest])
   const structureRequest = useMemo(() => chartRequest('structure'), [chartRequest])
-  /**
-   * The row-predicate option context the current draft produces (task 373).
-   *
-   * It replaces the whole-draft option-store key this host used to derive: it
-   * names the fields the server keys a control's option context by, so a page or
-   * a search answer stays display-valid across an edit that leaves them alone and
-   * is re-read only when they move.
-   */
-  const optionContextId = useMemo(
-    () => optionContextIdentity(binding, draft),
+  /** The request context the current draft produces: every declared slot's source. */
+  const draftContext = useMemo(
+    () => normalizeManagedV2Context(binding, draft),
     [binding, draft],
   )
+  /**
+   * The coarse row-predicate display context (task 374).
+   *
+   * It only decides when cached overlay pages are dropped in bulk; whether a
+   * control is re-read or stays authority is decided per control by its published
+   * declaration, never by this key.
+   */
+  const optionContextId = useMemo(
+    () => JSON.stringify([
+      draftContext.audience ?? null,
+      normalizeManagedV2Ids(draftContext.entity_scope.category_ids ?? []),
+      draftContext.date_interval
+        ? [draftContext.date_interval.start, draftContext.date_interval.end]
+        : null,
+    ]),
+    [draftContext],
+  )
+  /** The current draft, readable from stable callbacks written after a commit. */
+  const draftRef = useRef(draft)
+  draftRef.current = draft
   const dimensionMode = marketRequest.entity_scope.dimension_mode
   const marketKey = managedV2DashboardQueryKey(dashboardId, scopedAuthority, marketRequest)
   const structureKey = managedV2DashboardQueryKey(dashboardId, scopedAuthority, structureRequest)
@@ -1156,18 +1308,31 @@ function ManagedV2DashboardView({
   const inFlight = useRef(new Map<string, { generation: string; key: QueryKey; controller: AbortController }>())
   const [activeOperation, setActiveOperation] = useState<V2OptionOperation | null>(null)
   /**
-   * The per-control option evidence (task 373).
+   * The per-control option evidence (tasks 373, 374).
    *
-   * One record per control, naming the exact context identity and data
+   * One record per control, naming the declared context projection and data
    * generation its authority page answers. A record is validity authority for its
-   * own control only: the first mount's scoped read writes one record per page it
-   * returns, an edit's scoped read writes its own control's record, and a record
-   * whose authority no longer equals the one the current draft produces stays on
-   * screen for values and labels but stops being authority.
+   * own control only: a scoped read writes one record per page it returns, and a
+   * record whose context authority no longer equals the one the current draft
+   * produces stays on screen for values and labels but stops being authority.
    */
   const [optionEvidence, setOptionEvidence] = useState<Record<string, ManagedOptionEvidence>>({})
+  /**
+   * The published dependency declaration per control, scoped to the generation
+   * that published it. `null` before the first response: the fail-safe treats
+   * every control as depending on every slot until the contract answers.
+   */
+  const [optionDeclarations, setOptionDeclarations] = useState<{
+    generationId: string
+    byControl: Readonly<Record<string, ManagedOptionDeclaration>>
+  } | null>(null)
+  const currentDeclarations = optionDeclarations?.generationId === generationId
+    ? optionDeclarations.byControl
+    : null
   /** Whether the last settled restore rejected the saved audience value. */
   const [audienceRejected, setAudienceRejected] = useState(false)
+  /** The multiselect whose own selection changed: its candidate page must refresh. */
+  const [pageRefreshFor, setPageRefreshFor] = useState<string | null>(null)
   /**
    * The reader's active search text per control.
    *
@@ -1334,32 +1499,55 @@ function ManagedV2DashboardView({
   }
 
   // The per-control evidence read is defined with the evidence it feeds, below:
-  // it asks for exactly the controls whose record no longer answers the current
-  // draft, so an edit is one scoped request rather than a seven-control store read.
+  // it asks for exactly the controls whose declared context no longer answers the
+  // current draft, so an edit is one scoped request over its dependents.
   /** The declared option controls, in declared order: the evidence universe. */
   const optionControlIds = useMemo(
-    () => optionStoreControls.map((control) => control.control_id),
-    [optionStoreControls],
+    () => optionControls.map((control) => control.control_id),
+    [optionControls],
   )
   /**
-   * The authority the current draft produces for every control (task 373).
+   * The authority the current draft produces for every control (task 374).
    *
-   * A record is admissibly fresh exactly when its authority equals this value:
-   * the same row-predicate context, the same own selected values, the same data
-   * generation and the same dashboard authority.
+   * A record is admissibly fresh exactly when its evidence authority equals this
+   * value: the declared-slot context, the required audience's own value, the data
+   * generation and the dashboard authority. Display identity additionally names
+   * the control's own selection for the overlay pages.
    */
   const optionAuthorities = useMemo(() => {
-    const byControl = new Map<string, string>()
+    const byControl = new Map<string, ManagedOptionAuthority>()
     for (const controlId of optionControlIds) {
-      byControl.set(controlId, controlAuthority(dashboardId, scopedAuthority, optionContextId, draft, controlId))
+      byControl.set(controlId, optionAuthority(
+        dashboardId,
+        scopedAuthority,
+        controlProjectionFor(draftContext, currentDeclarations, controlId),
+        draft,
+        controlId,
+        controlId === audienceControl?.id,
+      ))
     }
     return byControl
-  }, [optionControlIds, dashboardId, scopedAuthority, optionContextId, draft])
+  }, [optionControlIds, dashboardId, scopedAuthority, draftContext, currentDeclarations, draft, audienceControl])
   const optionAuthoritiesRef = useRef(optionAuthorities)
   optionAuthoritiesRef.current = optionAuthorities
   /** The controls whose record does not answer the current draft, in declared order. */
   const staleOptionControls = useMemo(
-    () => optionControlIds.filter((controlId) => optionEvidence[controlId]?.authority !== optionAuthorities.get(controlId)),
+    () => optionControlIds.filter(
+      (controlId) => optionEvidence[controlId]?.authority !== optionAuthorities.get(controlId)?.authority,
+    ),
+    [optionControlIds, optionEvidence, optionAuthorities],
+  )
+  /**
+   * The controls whose declared context moved, in declared order.
+   *
+   * These are the dependents an edit revalidates. A control absent from this set
+   * may still have a stale *display* page (its own selection changed), but its
+   * established validity is reusable and it never blocks Apply.
+   */
+  const contextStaleOptionControls = useMemo(
+    () => optionControlIds.filter(
+      (controlId) => optionEvidence[controlId]?.contextAuthority !== optionAuthorities.get(controlId)?.contextAuthority,
+    ),
     [optionControlIds, optionEvidence, optionAuthorities],
   )
   /**
@@ -1479,11 +1667,43 @@ function ManagedV2DashboardView({
     }
   }, [metadataError, terminalMetadata, generationId, queryClient])
 
-  // The draft's option context is established when every control's record answers
-  // it. This is the same blocking rule as the whole-store snapshot applied, now
-  // satisfiable by scoped evidence; the declared-dependency narrowing is task 374.
-  const optionStoreCurrent = optionControlIds.length > 0 && staleOptionControls.length === 0
-  const optionStoreFailed = !!optionEvidenceQuery.error
+  /**
+   * The records the current draft may use as authority.
+   *
+   * Only a record whose evidence authority equals the one the draft produces now
+   * is fresh; a control whose affected check is still in flight has none, and the
+   * model helpers read that as `null` — pending, never a rejection.
+   */
+  const freshOptionEvidence = useMemo(
+    () => optionControlIds
+      .map((controlId) => optionEvidence[controlId])
+      .filter((record): record is ManagedOptionEvidence => record !== undefined)
+      .filter((record) => record.authority === optionAuthorities.get(record.controlId)?.authority),
+    [optionControlIds, optionEvidence, optionAuthorities],
+  )
+  /**
+   * The evidence gate (task 374, Tier A).
+   *
+   * Apply is blocked only when a required audience is missing or its validity is
+   * not established under the current context, when a known-invalid value would
+   * be dispatched, or when a control with a non-empty selection whose declared
+   * context moved has no fresh page. A pending read for an unaffected control
+   * never disables Apply; it refreshes labels and counts in the background.
+   */
+  const optionGate = useMemo(() => {
+    const freshPages = freshOptionEvidence.map((record) => record.page)
+    const audienceValidity = audienceSelectionValidity(filters, draft, freshPages)
+    const affectedSelected = contextStaleOptionControls.some(
+      (controlId) => controlHasSelection(draft[controlId]),
+    )
+    return {
+      pending: audienceValidity === null || affectedSelected,
+      invalidAudience: audienceValidity === false,
+      invalidValues: invalidSelectionValues(filters, draft, freshPages).length > 0,
+    }
+  }, [contextStaleOptionControls, freshOptionEvidence, filters, draft])
+  const optionEvidenceComplete = staleOptionControls.length === 0
+  const optionEvidenceFailed = !!optionEvidenceQuery.error
   const overlays = optionResults
   // The accepted pages, one per control, exactly as accepted: a record for a
   // superseded context still supplies values and labels, never authority.
@@ -1509,27 +1729,55 @@ function ManagedV2DashboardView({
    *
    * Fencing is the one the snapshot path used: the caller has already refused a
    * superseded context, a superseded data generation and a dashboard authority
-   * that is not current, and each page is written only while the authority the
-   * current draft produces for its control still equals the one recorded here.
+   * that is not current. The published declaration of the same response types
+   * every record, so the declaration that decides invalidation is the one the
+   * executed read answered.
    */
   const acceptOptionEvidence = useCallback((
     request: ManagedV2QueryRequest,
     pages: readonly OptionPage[],
+    declarations: Readonly<Record<string, ManagedOptionDeclaration>>,
   ) => {
     const windows = new Map((request.options ?? []).map((window) => [window.control_id, {
       offset: window.offset, limit: window.limit, search: window.search ?? '',
     }] as const))
+    const selections = draftRef.current
+    setOptionDeclarations((previous) => {
+      if (previous?.generationId === generationId &&
+          Object.keys(previous.byControl).length === Object.keys(declarations).length &&
+          Object.entries(declarations).every(([controlId, declaration]) => {
+            const known = previous.byControl[controlId]
+            return known === declaration || (
+              Array.isArray(known) && Array.isArray(declaration) &&
+              known.length === declaration.length &&
+              known.every((slot, index) => slot === declaration[index])
+            )
+          })) {
+        return previous
+      }
+      return { generationId, byControl: declarations }
+    })
     setOptionEvidence((previous) => {
       const next: Record<string, ManagedOptionEvidence> = { ...previous }
       let changed = false
       for (const page of pages) {
-        const authority = optionAuthoritiesRef.current.get(page.control_id)
-        if (authority === undefined) continue
+        const declaration = declarations[page.control_id] ?? null
+        const projection = controlContextProjection(request, declaration)
+        const authority = optionAuthority(
+          dashboardId,
+          scopedAuthority,
+          projection,
+          selections,
+          page.control_id,
+          page.control_id === audienceControl?.id,
+        )
         const existing = next[page.control_id]
-        if (existing !== undefined && existing.authority === authority && existing.page === page) continue
+        if (existing !== undefined && existing.authority === authority.authority && existing.page === page) continue
         next[page.control_id] = {
           controlId: page.control_id,
-          authority,
+          projection,
+          contextAuthority: authority.contextAuthority,
+          authority: authority.authority,
           generationId,
           window: windows.get(page.control_id) ?? { offset: 0, limit: DEFAULT_OPTION_PAGE_LIMIT, search: '' },
           page,
@@ -1538,7 +1786,7 @@ function ManagedV2DashboardView({
       }
       return changed ? next : previous
     })
-  }, [generationId])
+  }, [generationId, dashboardId, scopedAuthority, audienceControl])
 
   // One scoped answer becomes authority for its own controls: the first mount's
   // read writes every record, an edit's scoped read writes the controls it asked
@@ -1549,51 +1797,43 @@ function ManagedV2DashboardView({
     if (frameRef.current.optionReadId !== optionEvidenceId) return
     if (!ownsDashboardAuthority(queryClient, authority)) return
     if (managedGenerationSignature(data.generation) !== generationId) return
-    acceptOptionEvidence(optionEvidenceRequest, data.options)
+    acceptOptionEvidence(
+      optionEvidenceRequest,
+      data.options,
+      optionDeclarationsFrom(data.context.controls),
+    )
   // The read id, the request and the response are the transitions.
   }, [optionEvidenceQuery.data, optionEvidenceRequest, optionEvidenceId, generationId,
     queryClient, authority, acceptOptionEvidence])
 
-  /**
-   * The records the current draft may use as authority.
-   *
-   * Only a record whose authority equals the one the draft produces now is
-   * fresh; a control whose check is still in flight has none and is read by the
-   * model helpers as absent — `null`, pending, never a rejection.
-   */
-  const freshOptionEvidence = useMemo(
-    () => optionControlIds
-      .map((controlId) => optionEvidence[controlId])
-      .filter((record): record is ManagedOptionEvidence => record !== undefined)
-      .filter((record) => record.authority === optionAuthorities.get(record.controlId)),
-    [optionControlIds, optionEvidence, optionAuthorities],
-  )
-
-  // Feed the model the fresh per-control records — and only a complete set. The
-  // gate rule is unchanged (task 374 narrows it): a draft whose edited control is
-  // still awaiting its scoped answer has no record, so `apply()` keeps returning
-  // `pending_validity` rather than promoting an unvalidated value. The record the
-  // model stores names this exact draft and, per control, the context identity and
-  // data generation every accepted page was established for.
+  // Feed the model the fresh per-control records. The record the model stores
+  // names this exact draft; a control whose declared context moved and has a
+  // selected value is not fresh, so the view keeps Apply blocked until its read
+  // answers, while an unaffected background refresh never blocks it.
   useEffect(() => {
     if (!ownsDashboardAuthority(queryClient, authority)) return
-    if (staleOptionControls.length > 0 || freshOptionEvidence.length === 0) return
+    if (freshOptionEvidence.length === 0) return
     applyValidity(
       freshOptionEvidence.map((record) => record.page),
-      (current) => freshOptionEvidence.every((record) => record.authority === controlAuthority(
-        dashboardId, scopedAuthority, optionContextIdentity(binding, current), current, record.controlId)),
+      (current) => freshOptionEvidence.every((record) => optionAuthority(
+        dashboardId,
+        scopedAuthority,
+        record.projection,
+        current,
+        record.controlId,
+        record.controlId === audienceControl?.id,
+      ).authority === record.authority),
       freshOptionEvidence.map(({ controlId, authority: recordAuthority, generationId: recordGeneration }) => ({
         controlId, authority: recordAuthority, generationId: recordGeneration,
       })),
     )
-  }, [staleOptionControls, freshOptionEvidence, applyValidity, binding, dashboardId, scopedAuthority,
-    queryClient, authority])
+  }, [freshOptionEvidence, applyValidity, dashboardId, scopedAuthority, queryClient, authority, audienceControl])
 
   // Options-first restore: the saved audience reaches `applied` only after its own
   // fresh record reports it valid. A missing or invalid one clears the selector
   // and waits for an explicit choice and Apply.
   useEffect(() => {
-    if (!restorePending || !optionStoreCurrent) return
+    if (!restorePending || optionGate.pending) return
     const freshPages = freshOptionEvidence.map((record) => record.page)
     const validity = audienceSelectionValidity(filters, draft, freshPages)
     if (validity === null) return
@@ -1604,12 +1844,12 @@ function ManagedV2DashboardView({
     }
     // A value the evidence still reports invalid is never admitted: the pruned
     // context is revalidated first, and the restore settles on its evidence.
-    if (invalidSelectionValues(filters, draft, freshPages).length > 0) return
+    if (optionGate.invalidValues) return
     setAudienceRejected(false)
     controls.settleRestore(true)
-  // `settleRestore` is stable; the fresh evidence and the draft are the transitions.
+  // `settleRestore` is stable; the gate and the fresh evidence are the transitions.
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [restorePending, optionStoreCurrent, freshOptionEvidence, filters, draft])
+  }, [restorePending, optionGate, freshOptionEvidence, filters, draft])
 
   function fetchOptions(controlId: string, offset: number, search: string): Promise<void> {
     // Option paging and search are their own reads: they do not depend on any
@@ -1620,7 +1860,7 @@ function ManagedV2DashboardView({
     }
     stopOption()
     const context = optionContextId
-    const authorityKey = optionAuthoritiesRef.current.get(controlId) ?? ''
+    const authorityKey = optionAuthoritiesRef.current.get(controlId)?.displayAuthority ?? ''
     const request = optionRequest(draft, [{ ...option(controlId), offset, ...(search ? { search } : {}) }])
     const key = managedV2OptionPageQueryKey(dashboardId, scopedAuthority, request)
     const pending: V2OptionOperation = { controlId, context, authority: authorityKey, search, offset, key,
@@ -1643,7 +1883,7 @@ function ManagedV2DashboardView({
       const live = frameRef.current
       return operation.current === pending && !pending.controller.signal.aborted && !live.blocked &&
         pending.context === live.optionContextId &&
-        pending.authority === (optionAuthoritiesRef.current.get(controlId) ?? '') &&
+        pending.authority === (optionAuthoritiesRef.current.get(controlId)?.displayAuthority ?? '') &&
         ownsDashboardAuthority(queryClient, authority)
     }
     // The returned promise settles with this operation, so the retained-term pass
@@ -1671,48 +1911,53 @@ function ManagedV2DashboardView({
   fetchOptionsRef.current = fetchOptions
 
   /**
-   * Re-issue a retained search term for the controls whose page context moved.
+   * Refresh the display pages an edit moved, one at a time.
    *
-   * A search page is display, never authority, so it is not part of the scoped
-   * evidence read and Apply never waits for one. The overlay keeps a same-term
-   * page across a context change so the list is not blanked, but that page was
-   * answered by a superseded context: it is re-issued only for the control whose
-   * own page context moved — the row predicate, or that control's own selected
-   * values, which the server excludes from its page. A control that did not move
-   * keeps its page and is not re-read on another control's edit (task 373). The
-   * pass is bounded and sequential because `fetchOptions` owns the one option
-   * operation.
+   * Two page reads are display-only and never block Apply (task 374): the edited
+   * multiselect's own page (its candidate list excludes its own selection), and a
+   * retained search term whose control's page context moved. The pass is bounded
+   * and sequential because `fetchOptions` owns the one option operation, and it
+   * is triggered by the authority map or the edit signal — never by its own
+   * overlay writes, which would abort the pass it is running.
    */
+  const lastRefreshAuthorities = useRef<Map<string, ManagedOptionAuthority> | null>(null)
+  const refreshRun = useRef(0)
+  const optionResultsRef = useRef(optionResults)
+  optionResultsRef.current = optionResults
   useEffect(() => {
+    const scheduled = pageRefreshFor !== null
+    if (!scheduled && lastRefreshAuthorities.current === optionAuthorities) return
+    lastRefreshAuthorities.current = optionAuthorities
+    if (scheduled) setPageRefreshFor(null)
     if (blocked || fenced.current.has(generationId)) return
-    const staleSearch = optionControlIds.filter((controlId) => {
+    const current = optionAuthoritiesRef.current
+    const results = optionResultsRef.current
+    const revalidating = contextStaleOptionControls.length > 0
+    const targets = optionControlIds.filter((controlId) => {
+      // The edited control's own page is one scoped read when the edit moves no
+      // declared context; when it does, the revalidation read is the edit's one
+      // request and its selected values are re-merged into the list meanwhile.
+      if (controlId === pageRefreshFor) return !revalidating
       const term = optionSearchTextRef.current[controlId] ?? ''
-      if (!term) return false
-      const result = optionResults[controlId]
-      return result === undefined || result.authority !== optionAuthoritiesRef.current.get(controlId)
+      return term.length > 0 &&
+        (results[controlId] === undefined ||
+          results[controlId].authority !== current.get(controlId)?.displayAuthority)
     })
-    if (staleSearch.length === 0) return
-    let cancelled = false
+    if (targets.length === 0) return
+    const run = ++refreshRun.current
     void (async () => {
-      for (const controlId of staleSearch) {
-        if (cancelled) return
-        const term = optionSearchTextRef.current[controlId] ?? ''
-        if (!term) continue
-        await fetchOptionsRef.current(controlId, 0, term)
+      for (const controlId of targets) {
+        if (run !== refreshRun.current) return
+        await fetchOptionsRef.current(controlId, 0, optionSearchTextRef.current[controlId] ?? '')
       }
     })()
-    return () => { cancelled = true }
-  // The authorities and the retained pages are the transitions; the terms are
-  // read from their ref so typing never restarts the pass.
-  }, [optionAuthorities, optionResults, optionControlIds, blocked, generationId])
+  }, [optionAuthorities, pageRefreshFor, optionControlIds, contextStaleOptionControls, blocked, generationId])
 
   // The draft edit handler is stable: every control holds it, so a new identity
   // per render would re-render the whole panel on any draft change (task 369
   // criterion 2). It reads the current draft, accepted pages and option context
   // through refs written every render, exactly as the option callbacks do.
   const labelScope = selectionLabelScope(authority, dashboardId, generationId)
-  const draftRef = useRef(draft)
-  draftRef.current = draft
   const acceptedPagesRef = useRef<readonly OptionPage[]>([])
   const setSelection = controls.setSelection
   const commitProfileYear = controls.commitProfileYear
@@ -1733,13 +1978,19 @@ function ManagedV2DashboardView({
     // An explicit audience choice replaces any rejected saved value.
     if (audienceControl && id === audienceControl.id) setAudienceRejected(false)
     // A main-filter edit only mutates the draft; it never dispatches a chart
-    // read. The edit's one scoped option request is derived from the evidence
-    // (the controls whose context the edit moved), so nothing is queued here.
-    // The profile year is the one exception: it commits its own applied slot
-    // immediately (one structure read, no market read, no Apply click) while the
-    // other draft edits stay pending.
+    // read. Its revalidation request is derived from the published declarations
+    // (the controls whose context the edit moved). A multiselect additionally
+    // needs its own page re-read for display, because its candidate list excludes
+    // its own selection; that read never blocks Apply (task 374). The profile year
+    // is the one exception: it commits its own applied slot immediately (one
+    // structure read, no market read, no Apply click) while the other draft edits
+    // stay pending.
+    const edited = filters.find((control) => control.id === id)
     if (operation.current) stopOption()
     setApplyNotice(null)
+    setPageRefreshFor(
+      edited?.kind === 'multiselect' && edited.options_from_data !== false ? id : null,
+    )
     if (yearControl && id === yearControl.id) {
       commitProfileYear(value)
     } else {
@@ -1952,12 +2203,12 @@ function ManagedV2DashboardView({
   }, [discardSelections])
   const applyAction = useMemo<ManagedApplyAction>(() => ({
     dirty: controls.dirty,
-    disabled: !optionStoreCurrent || !audienceSelected,
-    pending: !optionStoreCurrent,
+    disabled: !audienceSelected || optionGate.pending || optionGate.invalidAudience || optionGate.invalidValues,
+    pending: optionGate.pending,
     notice: applyNotice,
     onApply,
     onDiscard,
-  }), [controls.dirty, optionStoreCurrent, audienceSelected, applyNotice, onApply, onDiscard])
+  }), [controls.dirty, audienceSelected, optionGate, applyNotice, onApply, onDiscard])
   const visibleGeneration = marketView && structureView &&
     managedGenerationSignature(marketView.response.generation) === generationId &&
     managedGenerationSignature(structureView.response.generation) === generationId
@@ -2176,9 +2427,9 @@ function ManagedV2DashboardView({
   )
   // The four distinct pre-chart states, in the order a user meets them: no
   // published data, no option authority because the option read failed, no
-  // choice, then a validity check still in flight.
+  // choice, then an affected validity check still in flight.
   else if (!dataPublished) state = <Alert severity="info">{MANAGED_NO_PUBLISHED_DATA_MESSAGE}</Alert>
-  else if (optionStoreFailed && !optionStoreCurrent) state = (
+  else if (optionEvidenceFailed && !optionEvidenceComplete) state = (
     <Alert
       severity="error"
       data-testid="managed-options-error"
@@ -2190,7 +2441,7 @@ function ManagedV2DashboardView({
   else if (audienceRejected) state = <Alert severity="warning">{MANAGED_INVALID_AUDIENCE_MESSAGE}</Alert>
   else if (!audienceSelected) state = <Alert severity="info">{MANAGED_AUDIENCE_REQUIRED_MESSAGE}</Alert>
   else if (loading) state = <Alert severity="info">{MANAGED_LOADING_MESSAGE}</Alert>
-  else if (!optionStoreCurrent) state = <Alert severity="info">{MANAGED_VALIDITY_PENDING_MESSAGE}</Alert>
+  else if (optionGate.pending) state = <Alert severity="info">{MANAGED_VALIDITY_PENDING_MESSAGE}</Alert>
 
   if (!owned) return <Alert severity="error">{MANAGED_ACCESS_DENIED_MESSAGE}</Alert>
   // The action panel is its own region between the dashboard header and the

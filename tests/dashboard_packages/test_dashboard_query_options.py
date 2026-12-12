@@ -23,10 +23,15 @@ from mkobi.db.repositories.dashboard_query_repo import (
 )
 from mkobi.models.dashboard_query import (
     DashboardPackageQueryRequest,
+    OptionContextSlot,
     QueryEntityScope,
     QueryOptionControl,
 )
-from mkobi.models.enums import DashboardQueryCoverage, DashboardQueryRowStatus
+from mkobi.models.enums import (
+    DashboardQueryCoverage,
+    DashboardQueryDimensionMode,
+    DashboardQueryRowStatus,
+)
 from mkobi.services.dashboard_query_service import DashboardQueryService
 from tests.dashboard_packages import query_fixtures as fx
 
@@ -912,3 +917,143 @@ async def test_options_only_read_declares_uncomputed_coverage_and_keeps_bounds(
     assert not [read for read in reads if "count(DISTINCT" in read.sql]
     assert len(_page(response, "period").values) == 2
     assert _page(response, "entity_ids").values
+
+
+# --- Declared option-context slots (task 374) --------------------------------
+
+#: The request slots a V2 option context can vary with, in vocabulary order.
+_SLOT_CANDIDATES = (
+    OptionContextSlot.AUDIENCE,
+    OptionContextSlot.CATEGORY_IDS,
+    OptionContextSlot.DATE_INTERVAL,
+    OptionContextSlot.DIMENSION_MODE,
+    OptionContextSlot.ENTITY_IDS,
+    OptionContextSlot.MEASURE,
+    OptionContextSlot.PROFILE_YEAR,
+)
+
+
+def _slot_probe(service, control, slot, measures):
+    """The executed option read's answer for one probe value of ``slot``.
+
+    An independent oracle: it drives ``_option_context`` (through
+    ``_option_context_key``) and ``_data_vocabulary_key`` with its own sentinel
+    values, so it does not call the derivation it is checking.
+    """
+    entity_scope = QueryEntityScope(
+        dimension_mode=(
+            DashboardQueryDimensionMode.ADVERTISER
+            if slot is OptionContextSlot.DIMENSION_MODE
+            else DashboardQueryDimensionMode.BRAND
+        ),
+        category_ids=["probe-b"] if slot is OptionContextSlot.CATEGORY_IDS else ["probe-a"],
+        entity_ids=["probe-b"] if slot is OptionContextSlot.ENTITY_IDS else ["probe-a"],
+    )
+    dim_key = service._data_vocabulary_key(control, entity_scope)
+    if dim_key is None:
+        return ("static",)
+    scope = RowScope(
+        audience="probe-b" if slot is OptionContextSlot.AUDIENCE else "probe-a",
+        measure=measures[1] if slot is OptionContextSlot.MEASURE else measures[0],
+        category=None,
+        advertisers=(),
+        date_start=(
+            date(2020, 3, 3)
+            if slot is OptionContextSlot.DATE_INTERVAL
+            else date(2020, 1, 1)
+        ),
+        date_end=(
+            date(2020, 4, 4)
+            if slot is OptionContextSlot.DATE_INTERVAL
+            else date(2020, 12, 31)
+        ),
+        profile_year=(
+            2024 if slot is OptionContextSlot.PROFILE_YEAR else 2023
+        ),
+        display_brands=(),
+        entity_scope=entity_scope,
+    )
+    return (
+        service._option_context_key(service._option_context(control, scope), False),
+        dim_key,
+    )
+
+
+def _expected_slots(service, control, measures) -> set[OptionContextSlot]:
+    base = _slot_probe(service, control, None, measures)
+    return {
+        slot
+        for slot in _SLOT_CANDIDATES
+        if _slot_probe(service, control, slot, measures) != base
+    }
+
+
+#: The declaration the shipped Theiss package must reproduce. ``entity_ids``
+#: additionally reads ``dimension_mode`` because that slot selects its value
+#: expression, which the option read itself decides (see the derivation).
+_EXPECTED_THEISS_SLOTS = {
+    "category": {"audience", "date_interval"},
+    "period": {"audience", "category_ids"},
+    "rating": set(),
+    "audience": {"category_ids", "date_interval"},
+    "dimension_mode": set(),
+    "entity_ids": {"audience", "category_ids", "date_interval", "dimension_mode"},
+    "profile-year": {"audience", "category_ids", "date_interval"},
+}
+
+
+async def test_context_slots_are_derived_from_the_executed_option_read(
+    managed_query_env,
+):
+    """Every published declaration equals an independent recomputation.
+
+    The test drives the same two functions the option read executes with its own
+    sentinel values, so a hand-written table, an omission or a stale matrix fails
+    here; the pinned matrix then states the shipped outcome.
+    """
+    _, _, service, result = managed_query_env
+    definition = result.binding.snapshot
+    measures = [measure.id for measure in definition.metrics.measures]
+    response = await _options(
+        service,
+        result,
+        options=_control_options(*(control.id for control in definition.filters)),
+    )
+    published = {
+        control.control_id: set(control.context_slots)
+        for control in response.context.controls
+    }
+    for control in definition.filters:
+        assert published[control.id] == _expected_slots(service, control, measures)
+    assert {
+        control_id: {slot.value for slot in slots}
+        for control_id, slots in published.items()
+    } == _EXPECTED_THEISS_SLOTS
+
+
+async def test_context_slots_appear_on_the_wire_and_change_no_option_page(
+    managed_query_env,
+):
+    """The declaration is contract-visible and value-neutral for the pages."""
+    _, _, service, result = managed_query_env
+    definition = result.binding.snapshot
+    page_requests = _control_options(*(control.id for control in definition.filters))
+    response = await _options(service, result, options=page_requests)
+    payload = response.model_dump(mode="json")
+    wire = {control["control_id"]: control["context_slots"] for control in payload["context"]["controls"]}
+    assert wire["entity_ids"] == [
+        "audience",
+        "category_ids",
+        "date_interval",
+        "dimension_mode",
+    ]
+    assert wire["rating"] == []
+    # The preserved per-control read remains the page oracle: the declaration
+    # lives on the context, and no option page changed.
+    request = DashboardPackageQueryRequest(
+        chart_ids=[], entity_scope=fx.entity_scope(), options=page_requests
+    )
+    for page_request, page in zip(page_requests, response.options, strict=True):
+        legacy = await _legacy_page(service, result, request, page_request)
+        assert page.model_dump() == legacy.model_dump()
+

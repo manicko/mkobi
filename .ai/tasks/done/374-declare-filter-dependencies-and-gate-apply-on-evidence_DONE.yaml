@@ -55,9 +55,12 @@ extra_context: |-
   Today the client's only safe assumption is "everything": the store is keyed by the whole draft
   and the Apply row waits for the entire store. The gate exists twice; the model is the binding
   one, because `apply()` refuses unless a validity record exists for the exact draft. The current
-  documented rule ("a draft is promoted only when the recorded option snapshot describes that
-  exact draft") is the safety argument for the options-first design and is rewritten by this
-  commit, not left beside a second account.
+  documented account — as the `### Filter staging, Apply and options-first restore` table's two
+  "Current behaviour, not the standard" rows state it — is that promotion is additionally gated by
+  the whole-draft option snapshot and that one edit invalidates every control's vocabulary. That
+  account is the safety argument for the options-first design and is rewritten by this commit inside
+  that section, not left beside a second account. The normative subsection and its known-gaps list
+  belong to task 379.
 
   Fail-safe: when the declaration is absent or unknown for a control, the client must treat every
   control as affected. The failure mode is slow-but-correct, never stale authority.
@@ -114,6 +117,41 @@ files:
       - type: section
         name: "Filter staging, Apply and options-first restore"
 
+# ── Addendum 2026-12-11 · tech-lead · premise correction (batch audit blocker B1) ──
+# The `state_the_rule` change and its description named the sentence "the recorded
+# option snapshot describes that exact draft" as the text this commit supersedes, and
+# attributed it to `docs/07-frontend/architecture.md`. That wording is withdrawn by this
+# addendum. That sentence is not in the file: a repository-wide search finds it only in the
+# research note, the batch audit and this card. The `extra_context` above repeated the same
+# attribution; the `extra_context` provenance sentence is corrected in place here rather
+# than left as a phantom quote, so no implementor can cite it as the supersession target.
+# The rule this task must supersede is real and verifiable, it is just worded differently.
+#
+# What the document actually carries, in the section `### Filter staging, Apply and
+# options-first restore`, is a table with two rows whose "**Current behaviour, not the
+# standard:**" sentence states exactly the whole-store account this task replaces:
+#   · "Draft/applied state and promotion" — promotion is additionally gated by the
+#     option snapshot for the whole draft context (`optionStoreCurrent`), so Apply stays
+#     disabled for every new draft context even when the edit cannot change a vocabulary;
+#   · "Option store" — the key is the whole draft option context, so one edit
+#     invalidates every control's vocabulary and only the newest snapshot is a validity
+#     authority.
+# The two rows are the only text in that section that states the whole-store account as
+# current: the prose above the table states the draft/applied boundary and the profile-year
+# exception and states no whole-store rule, so it is checked but not a target unless a
+# sentence there states the whole-store account. Both rows are marked "current behaviour,
+# not the standard", which is precisely why leaving them unrewritten would publish two
+# accounts: this commit makes the declared, per-control, evidence-based rule the shipped
+# rule.
+#
+# Scope of the obligation (Validator R4 / findings E-3, F4): criterion 5 and the
+# `state_the_rule` change are bounded to `### Filter staging, Apply and options-first
+# restore`. The normative `### Dashboard interaction standard (normative)` subsection and its
+# `#### Current implementation and known gaps` list are task `379`'s — it is dispatched
+# after this task and is the owner of that reconciliation — and `374` must not rewrite
+# them. Within the scoped section the strength is unchanged: the new rule is stated in the
+# same commit and no contradictory sentence or row survives there.
+
 changes:
   - action: publish_declaration
     description: >-
@@ -147,10 +185,23 @@ changes:
       authority.
   - action: state_the_rule
     description: >-
-      Rewrite the filter-staging rule in `docs/07-frontend/architecture.md` in the same commit —
-      superseding the "the recorded option snapshot describes that exact draft" sentence and
-      naming the declaration, the fail-safe and the evidence rule — instead of adding a second
-      account beside it.
+      Rewrite the filter-staging rule in `docs/07-frontend/architecture.md` in the same commit.
+      The account this commit supersedes is the current-behaviour column of that section's
+      table: the "Draft/applied state and promotion" row, whose "Current behaviour, not the
+      standard" sentence states that promotion is additionally gated by the option snapshot
+      for the whole draft context (`optionStoreCurrent`), so Apply stays disabled for every
+      new draft context even when the edit cannot change a vocabulary; and the "Option store"
+      row, whose same-labelled sentence states that the key is the whole draft option context,
+      so one edit invalidates every control's vocabulary and only the newest snapshot is a
+      validity authority. Inside `### Filter staging, Apply and options-first restore`, rewrite
+      both rows and any other sentence in that section that states the whole-store gate or the
+      whole-store option store as current, so that the per-control, declared-dependency,
+      evidence-based rule — the backend `context_slots` declaration, the absent-declaration
+      fail-safe and established, reusable validity — is the only account. Do not leave the old
+      account beside the new one, and do not add a second account elsewhere in the page. The
+      normative `### Dashboard interaction standard (normative)` subsection and its
+      `#### Current implementation and known gaps` list are task 379's and are not rewritten
+      here.
 
 acceptance_criteria:
   - >-
@@ -164,8 +215,9 @@ acceptance_criteria:
   - >-
     The regenerated OpenAPI document is clean under the drift check.
   - >-
-    `docs/07-frontend/architecture.md` states the new rule in the same commit, and no contradictory
-    sentence survives.
+    The `### Filter staging, Apply and options-first restore` section of
+    `docs/07-frontend/architecture.md` states the new rule in the same commit, and no
+    contradictory sentence or row survives in that section.
 
 acceptance_evidence:
   - >-
@@ -181,7 +233,14 @@ acceptance_evidence:
     Criterion 4: the container export of `.ai/context/openapi.json`, then
     `npm --prefix frontend run generate`, then `config-check --contracts`, all clean.
   - >-
-    Criterion 5: the architecture-document diff naming the superseded sentence beside the new one.
+    Criterion 5: the architecture-document diff quoting the two superseded
+    "Current behaviour, not the standard" rows of the `### Filter staging, Apply and
+    options-first restore` table — "Draft/applied state and promotion" and "Option store" —
+    beside the new text, together with any other sentence the commit rewrote in that section,
+    so a reader sees the old account and the replacement side by side and no whole-store
+    sentence or row is left standing in that section. The diff shows no edit to the normative
+    `### Dashboard interaction standard (normative)` subsection or its
+    `#### Current implementation and known gaps` list, which belong to task 379.
 
 tests_to_run:
   - ".\\Makefile.ps1 test-select tests/dashboard_packages/test_dashboard_query_options.py tests/dashboard_packages/test_dashboard_query_api.py"
