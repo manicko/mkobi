@@ -1042,5 +1042,98 @@ def test_the_gate_is_read_only_by_digest(
     after = {path: _digest(path) for path in watched}
     assert before == after
     assert not (root / ".ai/tmp/planning-writes").exists()
+
+
+# ---------------------------------------------------------------------------
+# The execution-batch integrated acceptance
+# ---------------------------------------------------------------------------
+
+BATCH_REPORT_PATH = ".ai/tasks/validation/408-report.md"
+
+
+def _batch_parent(
+    *,
+    closed_by: str = "validator",
+    executor: str = "tech-lead",
+) -> dict[str, Any]:
+    """Return one done batch parent whose closure names a durable report."""
+    return {
+        "id": "408",
+        "title": "Batch parent",
+        "type": "batch",
+        "status": "done",
+        "priority": "high",
+        "roadmap_milestone": "M1",
+        "objective": "OBJ-001",
+        "executor": executor,
+        "acceptance_criteria": ["The integrated outcome is proven."],
+        "closure": {
+            "state": "done",
+            "closed_by": closed_by,
+            "closed_at": date(2026, 12, 12),
+            "revision": "a" * 40,
+            "evidence": [f"AC1: {BATCH_REPORT_PATH} at {'a' * 40} proves it"],
+        },
+    }
+
+
+def _batch_member(identifier: str) -> dict[str, Any]:
+    """Return one terminal member of the batch parent 408."""
+    return {
+        "id": identifier,
+        "title": "Batch member",
+        "type": "implementation",
+        "status": "done",
+        "priority": "high",
+        "roadmap_milestone": "M1",
+        "objective": "OBJ-001",
+        "batch_parent": "408",
+        "executor": "implementor",
+    }
+
+
+def test_a_self_accepted_batch_parent_blocks_the_milestone(
+    planning_acceptance: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """A done batch parent accepted by its executor is a BLOCKED precondition."""
+    root = _repository(
+        tmp_path / "refused",
+        objective=_achieved_objective(),
+        tasks=(
+            ("done", "408-batch", _batch_parent(closed_by="tech-lead")),
+            ("done", "500-member", _batch_member("500")),
+        ),
+    )
+    _write(root, BATCH_REPORT_PATH, "proof\n")
+
+    result = planning_acceptance.milestone_accept_check(root, "M1")
+
+    blockers = _blockers(result, planning_acceptance.BATCH_ACCEPTANCE)
+    assert len(blockers) == 1
+    assert blockers[0].subject == "408"
+    assert "BATCH-SELF-ACCEPTANCE" in blockers[0].reason
+    assert not result.permitted
+
+
+def test_an_independently_accepted_batch_parent_passes_the_cross_check(
+    planning_acceptance: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """A done parent whose helper answer is empty adds no batch blocker."""
+    root = _repository(
+        tmp_path / "permitted",
+        objective=_achieved_objective(),
+        tasks=(
+            ("done", "408-batch", _batch_parent()),
+            ("done", "500-member", _batch_member("500")),
+        ),
+    )
+    _write(root, BATCH_REPORT_PATH, "proof\n")
+
+    result = planning_acceptance.milestone_accept_check(root, "M1")
+
+    assert _blockers(result, planning_acceptance.BATCH_ACCEPTANCE) == []
+    assert result.permitted
     assert not (root / ".ai/tmp/planning-journal").exists()
     assert not (root / ".ai/tmp").exists()

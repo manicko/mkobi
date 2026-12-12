@@ -24,8 +24,8 @@ the ledger's ``result.evidence`` and never from a task status. A task that is
 ``done`` proves nothing here. The same table carries one row per ``accepts_when``
 item, so ``396`` records a verdict per claim rather than one bundled row.
 
-The six refusals
-================
+The seven refusals
+==================
 Each refusal names the offending item, its owner and the action the owner must
 take, and prints one evidence row per requirement:
 
@@ -60,6 +60,13 @@ take, and prints one evidence row per requirement:
     A ``milestone: null`` objective without a recorded authorisation, or a task
     that omits objective membership without a routine-maintenance classification
     and its justification.
+``batch-acceptance``
+    A ``type: batch`` parent in ``done/`` whose ``closure.state: done`` the one
+    closure helper refuses: an open member, an unmapped acceptance criterion, an
+    acceptor that is not the independent Validator, a missing durable validation
+    report, an undisposed research member, a verifier of the same executor, or a
+    cancelled member with no owner amendment. The helper is loaded and called,
+    never re-implemented, so the gate has one acceptance path rather than two.
 
 Advisory versus required
 ========================
@@ -75,8 +82,11 @@ forward and block nothing by themselves.
 
 from __future__ import annotations
 
+import importlib.util
 import logging
 import re
+import sys
+import types
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date
@@ -104,6 +114,19 @@ DOCUMENTATION_REVIEW = "documentation-review"
 UNAUTHORISED_OBJECTIVE = "unauthorised-objective"
 UNCLASSIFIED_MAINTENANCE = "unclassified-maintenance"
 UNKNOWN_MILESTONE = "unknown-milestone"
+BATCH_ACCEPTANCE = "batch-acceptance"
+
+#: The one closure helper every task move already runs.  The batch cross-check
+#: loads and calls it; it never re-implements a closure rule.
+_CLOSURE_HELPER_PATH = (
+    Path(__file__).resolve().parents[2]
+    / ".agents"
+    / "skills"
+    / "implement-multiple-tasks"
+    / "scripts"
+    / "check_task_move.py"
+)
+_CLOSURE_HELPER_MODULE = "_batch_closure_helper"
 
 #: The roles ``387`` allows to decide an objective transition, named so a
 #: refusal tells the owner who can clear it rather than restating the rule.
@@ -148,6 +171,11 @@ BLOCKER_CODES: Mapping[str, str] = {
     ),
     UNKNOWN_MILESTONE: (
         "register the milestone in .ai/roadmap.yaml before asking for acceptance"
+    ),
+    BATCH_ACCEPTANCE: (
+        "record the independent Validator's integrated acceptance at a pinned "
+        "revision; a batch parent's done is refused until the closure helper "
+        "accepts it"
     ),
 }
 
@@ -1111,6 +1139,115 @@ def _admission_blockers(
     return tuple(blockers)
 
 
+def _closure_helper() -> types.ModuleType | None:
+    """Return the one closure helper every task move runs, or ``None`` if absent.
+
+    The helper ships beside the planning modules in this repository; it is loaded
+    by path and cached so the gate calls the same code a task move calls rather
+    than keeping a second copy of the closure rules.
+    """
+    if not _CLOSURE_HELPER_PATH.is_file():
+        return None
+    cached = sys.modules.get(_CLOSURE_HELPER_MODULE)
+    if cached is not None:
+        return cached
+    spec = importlib.util.spec_from_file_location(
+        _CLOSURE_HELPER_MODULE, _CLOSURE_HELPER_PATH
+    )
+    if spec is None or spec.loader is None:
+        return None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[_CLOSURE_HELPER_MODULE] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+def _is_done_batch_parent(record: planning_state.TaskRecord) -> bool:
+    """Return whether ``record`` is a batch parent that already claimed ``done``."""
+    if (record.type or "").strip().lower() != planning_state.BATCH_TYPE:
+        return False
+    if record.closure is None or record.closure.state != "done":
+        return False
+    return record.source_path.startswith(".ai/tasks/done/")
+
+
+def _batch_documents(
+    root: Path,
+    graph: planning_graph.TaskGraph,
+) -> dict[str, tuple[Path, Mapping[str, object]]]:
+    """Return the graph's records in the closure helper's raw document shape."""
+    documents: dict[str, tuple[Path, Mapping[str, object]]] = {}
+    for record in graph.tasks.values():
+        path = root / record.source_path if record.source_path else root
+        documents[record.id] = (path, record.model_dump(mode="python"))
+    return documents
+
+
+def batch_closure_findings(
+    root: Path,
+    graph: planning_graph.TaskGraph,
+) -> Mapping[str, tuple[str, ...]]:
+    """Return each ``done`` batch parent the closure helper refuses, by parent id.
+
+    This is the one read-only cross-check the acceptance cascade gains: it loads
+    the same ``closure_findings`` every task move runs and never re-implements a
+    rule.  It answers only for a parent that records ``closure.state: done`` in
+    ``done/``; an independent task, an open batch and a corpus with no batch
+    produce nothing, so a batch-free milestone is unaffected.
+    """
+    parents = [
+        record for record in graph.tasks.values() if _is_done_batch_parent(record)
+    ]
+    if not parents:
+        return {}
+    helper = _closure_helper()
+    if helper is None:
+        return {
+            record.id: (
+                "BATCH-VALIDATION-ARTEFACT-MISSING: the closure helper is absent at "
+                f"{_CLOSURE_HELPER_PATH.as_posix()}; integrated acceptance cannot "
+                "be proven",
+            )
+            for record in parents
+        }
+    documents = _batch_documents(root, graph)
+    return {
+        record.id: tuple(
+            helper.closure_findings(documents[record.id][1], documents, root=root)
+        )
+        for record in parents
+    }
+
+
+def _batch_blockers(
+    milestone: planning_state.MilestoneRecord,
+    graph: planning_graph.TaskGraph,
+    refusals: Mapping[str, tuple[str, ...]],
+) -> tuple[AcceptanceBlocker, ...]:
+    """Return one refusal per done batch parent of the milestone that fails."""
+    owned = {task.id for task in graph.milestone_tasks(milestone.id)}
+    blockers: list[AcceptanceBlocker] = []
+    for parent_id in sorted(refusals):
+        if parent_id not in owned:
+            continue
+        problems = refusals[parent_id]
+        if not problems:
+            continue
+        blockers.append(
+            AcceptanceBlocker(
+                code=BATCH_ACCEPTANCE,
+                requirement=milestone.id,
+                subject=parent_id,
+                reason=(
+                    "the done batch parent does not satisfy integrated acceptance: "
+                    + "; ".join(problems)
+                ),
+                owner="validator",
+            )
+        )
+    return tuple(blockers)
+
+
 def milestone_accept_check(
     root: Path,
     milestone_id: str,
@@ -1153,6 +1290,7 @@ def milestone_accept_check(
     )
     drift = documentation_drift(root, corpus, checker=docs_checker)
     review, review_missing = _review_gate(root, today or _today(), docs_checker)
+    batch_refusals = batch_closure_findings(root, graph)
 
     blockers = [
         *_objective_blockers(milestone, objectives),
@@ -1160,6 +1298,7 @@ def milestone_accept_check(
         *_evidence_blockers(milestone, evidence),
         *_documentation_blockers(milestone, drift, review, review_missing),
         *_admission_blockers(milestone, graph),
+        *_batch_blockers(milestone, graph, batch_refusals),
     ]
     amendments = [
         amendment

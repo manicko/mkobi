@@ -1375,6 +1375,35 @@ def _check_done_statuses(
             )
 
 
+def _check_batch_closure_state(
+    root: Path,
+    graph: planning_graph.TaskGraph,
+    findings: list[Finding],
+) -> None:
+    """WARN 8 for a done batch parent whose integrated acceptance no longer holds.
+
+    The moving helper refuses a parent's ``done`` at closure time.  This runs the
+    same helper over a settled corpus, so a member reopened after the parent
+    closed invalidates the parent's claim and stays visible at the closure-state
+    class.  A corpus with no batch parent produces no finding.
+    """
+    refusals = planning_acceptance.batch_closure_findings(root, graph)
+    for parent_id in sorted(refusals):
+        problems = refusals[parent_id]
+        if not problems:
+            continue
+        record = graph.tasks.get(parent_id)
+        path = record.source_path if record is not None else parent_id
+        findings.append(
+            Finding(
+                CLOSURE_STATE_LEVEL,
+                CHECK_CLOSURE_STATE,
+                f"{path} {'; '.join(problems)} "
+                f"(owner {CLOSURE_PROMOTION_OWNER})",
+            )
+        )
+
+
 def _git_grep_candidates(root: Path, names: Sequence[str]) -> list[str] | None:
     """Return tracked files that contain one of ``names``, or ``None`` if unknown."""
     if not names:
@@ -1484,6 +1513,7 @@ def run_checks(root: Path) -> list[Finding]:
     _check_orphans(root, findings)
     _check_review_by(registry.milestones, findings)
     _check_done_statuses(tasks, findings, corpus.tasks)
+    _check_batch_closure_state(root, graph, findings)
     _check_tmp_retention(root, findings)
     planning_docs.check_frontmatter(root, findings)
     planning_docs.check_inventory(root, findings)

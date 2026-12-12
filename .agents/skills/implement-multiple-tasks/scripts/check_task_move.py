@@ -37,6 +37,28 @@ Refusal and finding codes
 ``CANCELLED-WITHOUT-REASON``   a cancellation records no reason
 ``CANCELLED-WITHOUT-SOURCE-VERDICT`` a research cancellation omits its verdict
 ``GO-WITH-CHANGES-UNAMENDED``  a ``go-with-changes`` adjustment has no amendment
+
+A ``type: batch`` parent is refused through the same list, because its
+``closure.state: done`` is an integrated acceptance rather than one task's
+verdict.  Membership is derived from every member's ``batch_parent``; the parent
+stores no list, so no second store can disagree about who is in the batch.  The
+eight refusals are:
+
+``BATCH-MEMBER-OPEN``            a member is still in the open queue or non-terminal
+``BATCH-CRITERION-UNMAPPED``     an acceptance criterion is not mapped exactly once
+``BATCH-SELF-ACCEPTANCE``        the acceptor is not independent of the executor
+``BATCH-VALIDATION-ARTEFACT-MISSING`` no evidence names a durable validation report
+``BATCH-MEMBER-UNDISPOSED``      a research or audit member is not disposed
+``BATCH-VERIFIER-NOT-INDEPENDENT`` a member verifies a member of the same executor
+``BATCH-CANCELLED-UNAMENDED``    a cancelled member has no owner-authorised amendment
+``BATCH-MEMBER-REOPENED``        a member is open while the parent already records done
+
+The first seven are decided from the parent record and the task index alone.
+The last is the same rule as the first, reported when the helper re-runs over a
+settled corpus (``roadmap.py check``) instead of over a move.  Whether the
+documentation and architectural constraints a batch promised were verified is
+not decided here: that answer lives in the acceptance gate, which reads the
+documentation checker, so this helper never invents a documentation field.
 """
 
 import argparse
@@ -72,9 +94,17 @@ RESEARCH_TYPES = frozenset({"research", "audit"})
 RESEARCH_VERDICTS = ("go", "go-with-changes", "no-go")
 NO_CHANGE = "no-change"
 OWNER_DECISION = "owner-decision"
+BATCH_TYPE = "batch"
+#: The only actors that may record a batch parent's integrated acceptance.
+ACCEPTOR_ROLES = frozenset({"validator", "maintainer"})
+#: The evidence prefix that authorises narrowing a batch's mandatory scope.
+AMENDMENT_EVIDENCE = "AMENDMENT:"
+#: The one durable home of a validation report; a tmp lane report never stands in.
+VALIDATION_REPORT_PREFIX = ".ai/tasks/validation/"
 _MISSING = "<missing>"
 _DIGEST = re.compile(r"[0-9a-f]{64}")
 _COMMIT = re.compile(r"(?:[0-9a-f]{40}|[0-9a-f]{64})")
+_CRITERION_EVIDENCE = re.compile(r"^\s*AC(\d+)\s*:")
 
 
 def git(*args: str) -> bytes:
@@ -337,11 +367,297 @@ def _unamended_dependents(
     return problems
 
 
+def _batch_members(
+    record: Mapping[str, object],
+    index: Mapping[str, tuple[Path, Mapping[str, object]]],
+) -> list[tuple[str, Path, Mapping[str, object]]]:
+    """Return one batch's members, derived from ``batch_parent`` alone.
+
+    The parent stores no member list, so this one join is the only answer: a
+    record is a member when its own ``batch_parent`` names this parent.  The
+    index may hold the same document under its declared id and its numeric file
+    prefix; the first path wins so a document is never counted twice.
+    """
+    identifier = str(record.get("id") or "").strip()
+    if not identifier:
+        return []
+    members: dict[str, tuple[Path, Mapping[str, object]]] = {}
+    for path, document in index.values():
+        if str(document.get("batch_parent") or "").strip() != identifier:
+            continue
+        member_id = str(document.get("id") or "").strip() or path.stem
+        members.setdefault(member_id, (path, document))
+    return [
+        (member_id, path, document)
+        for member_id, (path, document) in sorted(members.items())
+    ]
+
+
+def _open_member_findings(
+    members: Sequence[tuple[str, Path, Mapping[str, object]]],
+    during_move: bool,
+) -> list[str]:
+    """Return one refusal per member that is not terminal or sits in ``todo/``."""
+    code = "BATCH-MEMBER-OPEN" if during_move else "BATCH-MEMBER-REOPENED"
+    problems: list[str] = []
+    for member_id, path, document in members:
+        status = str(document.get("status") or "").strip().lower()
+        if path.parent.name != "todo" and status in TERMINAL_STATUSES:
+            continue
+        problems.append(
+            f"{code}: member {member_id!r} sits in {path.parent.name!r} with status "
+            f"{status or '<missing>'!r}; the parent cannot claim integrated "
+            "acceptance while a member is open"
+        )
+    return problems
+
+
+def _criterion_findings(
+    record: Mapping[str, object],
+    closure: Mapping[str, object],
+) -> list[str]:
+    """Return one refusal per acceptance criterion not mapped exactly once.
+
+    Acceptance criteria are prose without ids, so position is the stable join:
+    ``AC1`` is the first criterion, ``AC2`` the second, and each ``evidence``
+    entry that proves one begins ``AC<n>:``.  A missing, duplicated or
+    out-of-range index is refused with the index and the criterion it names.
+    """
+    criteria = [str(item) for item in _as_sequence(record.get("acceptance_criteria"))]
+    if not criteria:
+        return []
+    counts: dict[int, int] = {}
+    problems: list[str] = []
+    for entry in _as_sequence(closure.get("evidence")):
+        match = _CRITERION_EVIDENCE.match(str(entry))
+        if match is None:
+            continue
+        position = int(match.group(1))
+        if not 1 <= position <= len(criteria):
+            problems.append(
+                f"BATCH-CRITERION-UNMAPPED: evidence names AC{position}, which is "
+                f"outside the parent's {len(criteria)} acceptance criteria"
+            )
+            continue
+        counts[position] = counts.get(position, 0) + 1
+    for position, criterion in enumerate(criteria, start=1):
+        text = " ".join(criterion.split())
+        seen = counts.get(position, 0)
+        if seen == 0:
+            problems.append(
+                f"BATCH-CRITERION-UNMAPPED: acceptance criterion AC{position} "
+                f"({text!r}) has no evidence entry prefixed 'AC{position}:'"
+            )
+        elif seen > 1:
+            problems.append(
+                f"BATCH-CRITERION-UNMAPPED: acceptance criterion AC{position} "
+                f"({text!r}) is mapped {seen} times; each index proves once"
+            )
+    return problems
+
+
+def _acceptance_actor_findings(
+    record: Mapping[str, object],
+    closure: Mapping[str, object],
+) -> list[str]:
+    """Return the refusals for an acceptor that is not independent of the batch."""
+    actor = str(closure.get("closed_by") or "").strip()
+    executor = str(record.get("executor") or "").strip()
+    problems: list[str] = []
+    if actor not in ACCEPTOR_ROLES:
+        problems.append(
+            f"BATCH-SELF-ACCEPTANCE: closed_by {actor or '<missing>'!r} is not an "
+            "acceptance role; an independent Validator or the maintainer must "
+            "record the acceptance"
+        )
+    if not executor:
+        problems.append(
+            "BATCH-SELF-ACCEPTANCE: the batch records no executor, so independence "
+            f"from closed_by {actor or '<missing>'!r} cannot be proven"
+        )
+    elif actor and actor == executor:
+        problems.append(
+            f"BATCH-SELF-ACCEPTANCE: closed_by {actor!r} equals the batch executor "
+            f"{executor!r}; the acceptance must come from an independent lane"
+        )
+    return problems
+
+
+def _validation_report(entry: object) -> str | None:
+    """Return the durable validation path one evidence entry names, if any."""
+    text = str(entry)
+    start = text.find(VALIDATION_REPORT_PREFIX)
+    if start < 0:
+        return None
+    token = text[start:].split()[0]
+    return token.rstrip(".,;:)]}>`'\"")
+
+
+def _validation_artefact_findings(
+    closure: Mapping[str, object],
+    root: Path | None,
+) -> list[str]:
+    """Refuse a closure that names no existing report under ``.ai/tasks/validation/``."""
+    base = root if root is not None else Path.cwd()
+    for entry in _as_sequence(closure.get("evidence")):
+        report = _validation_report(entry)
+        if report is not None and (base / report).is_file():
+            return []
+    return [
+        "BATCH-VALIDATION-ARTEFACT-MISSING: no closure evidence names an existing "
+        f"report under {VALIDATION_REPORT_PREFIX!r}; a tmp lane report never stands "
+        "in for the durable validation artefact"
+    ]
+
+
+def _member_disposition_findings(
+    member_id: str,
+    document: Mapping[str, object],
+) -> list[str]:
+    """Return the refusals for a research or audit member that is not disposed."""
+    kind = str(document.get("type") or "").strip().lower()
+    if kind not in RESEARCH_TYPES:
+        return []
+    problems: list[str] = []
+    verdict = document.get("research_verdict")
+    if verdict not in RESEARCH_VERDICTS:
+        problems.append(
+            f"BATCH-MEMBER-UNDISPOSED: {kind} member {member_id!r} records "
+            f"research_verdict {verdict!r}; a closed research member carries go, "
+            "go-with-changes or no-go"
+        )
+    disposed: set[str] = set()
+    for item in _as_sequence(document.get("residual_items")):
+        if not isinstance(item, Mapping):
+            problems.append(
+                f"BATCH-MEMBER-UNDISPOSED: {kind} member {member_id!r} has a "
+                "residual item that is not a mapping"
+            )
+            continue
+        item_id = str(item.get("id") or "").strip()
+        if not str(item.get("disposition") or "").strip():
+            problems.append(
+                f"BATCH-MEMBER-UNDISPOSED: {kind} member {member_id!r} leaves "
+                f"residual item {item_id or '<missing>'} without a disposition"
+            )
+        if item_id:
+            disposed.add(item_id)
+    for finding in _as_sequence(document.get("source_findings")):
+        name = str(finding).strip()
+        if name and name not in disposed:
+            problems.append(
+                f"BATCH-MEMBER-UNDISPOSED: {kind} member {member_id!r} leaves "
+                f"source finding {name!r} without a residual item"
+            )
+    return problems
+
+
+def _verifier_findings(
+    members: Sequence[tuple[str, Path, Mapping[str, object]]],
+) -> list[str]:
+    """Refuse a member whose ``verifies`` names a member it is not independent of.
+
+    ``verifies`` stays a semantic edge: this refusal reads it, it never rewrites
+    it, and a parent verifying its own children records no acceptance here.
+    """
+    executors = {
+        member_id: str(document.get("executor") or "").strip()
+        for member_id, _path, document in members
+    }
+    problems: list[str] = []
+    for member_id, _path, document in members:
+        for reference in _as_sequence(document.get("verifies")):
+            target = str(reference).strip()
+            if target in ("", member_id) or target not in executors:
+                continue
+            verifier = executors[member_id]
+            verified = executors[target]
+            if verifier and verified and verifier != verified:
+                continue
+            problems.append(
+                f"BATCH-VERIFIER-NOT-INDEPENDENT: member {member_id!r} verifies "
+                f"member {target!r}, but their executors "
+                f"{verifier or '<missing>'!r} and {verified or '<missing>'!r} are "
+                "not independent"
+            )
+    return problems
+
+
+def _amendment_evidence(closure: Mapping[str, object]) -> bool:
+    """Return whether the closure quotes an owner-authorised scope amendment."""
+    for entry in _as_sequence(closure.get("evidence")):
+        text = str(entry).strip()
+        if not text.startswith(AMENDMENT_EVIDENCE):
+            continue
+        if text[len(AMENDMENT_EVIDENCE) :].strip():
+            return True
+    return False
+
+
+def _cancelled_member_findings(
+    members: Sequence[tuple[str, Path, Mapping[str, object]]],
+    closure: Mapping[str, object],
+) -> list[str]:
+    """Refuse a cancelled member unless the closure carries its authorisation."""
+    if _amendment_evidence(closure):
+        return []
+    return [
+        f"BATCH-CANCELLED-UNAMENDED: member {member_id!r} is cancelled, and the "
+        "parent closure carries no 'AMENDMENT: <path-or-id>' evidence citing the "
+        "owner authorisation that narrowed scope"
+        for member_id, _path, document in members
+        if str(document.get("status") or "").strip().lower() == "cancelled"
+    ]
+
+
+def _batch_closure_findings(
+    record: Mapping[str, object],
+    index: Mapping[str, tuple[Path, Mapping[str, object]]],
+    root: Path | None,
+    *,
+    during_move: bool,
+) -> list[str]:
+    """Return every integrated-acceptance refusal for a ``type: batch`` parent.
+
+    The rules are read only when the parent records ``closure.state: done``: a
+    cancelled or superseded parent made a different claim, and the refusals
+    below exist to stop a premature ``done``.  Every rule names the member,
+    criterion or actor that must change; none rewrites a record to pass.
+    """
+    closure = record.get("closure")
+    if not isinstance(closure, Mapping):
+        return []
+    if str(closure.get("state") or "").strip() != "done":
+        return []
+    members = _batch_members(record, index)
+    problems = _open_member_findings(members, during_move)
+    problems.extend(_criterion_findings(record, closure))
+    problems.extend(_acceptance_actor_findings(record, closure))
+    problems.extend(_validation_artefact_findings(closure, root))
+    for member_id, _path, document in members:
+        problems.extend(_member_disposition_findings(member_id, document))
+    problems.extend(_verifier_findings(members))
+    problems.extend(_cancelled_member_findings(members, closure))
+    return problems
+
+
 def closure_findings(
     record: Mapping[str, object],
     index: Mapping[str, tuple[Path, Mapping[str, object]]] | None = None,
+    root: Path | None = None,
+    *,
+    during_move: bool = False,
 ) -> list[str]:
-    """Return every closure-completeness finding for one terminal record."""
+    """Return every closure-completeness finding for one terminal record.
+
+    A ``type: batch`` record is refused through its integrated-acceptance
+    rules; a record of any other type keeps exactly the base and research/audit
+    findings it had before, so a batch-free corpus is unaffected.  ``root`` is
+    the checkout whose ``.ai/tasks/validation/`` artefacts are read; it defaults
+    to the current directory.  ``during_move`` selects the closure-time code for
+    an open member (``BATCH-MEMBER-OPEN``) over the settled-corpus one
+    (``BATCH-MEMBER-REOPENED``).
+    """
     problems: list[str] = []
     closure = record.get("closure")
     if not isinstance(closure, Mapping):
@@ -362,6 +678,16 @@ def closure_findings(
             "is not an ISO date"
         )
     kind = str(record.get("type") or "").strip().lower()
+    if kind == BATCH_TYPE:
+        problems.extend(
+            _batch_closure_findings(
+                record,
+                index or {},
+                root,
+                during_move=during_move,
+            )
+        )
+        return problems
     if kind not in RESEARCH_TYPES:
         return problems
     verdict = record.get("research_verdict")
@@ -537,7 +863,7 @@ def verify(
             )
     index = _task_documents(root if root is not None else Path.cwd())
     _check_prerequisites(document, index)
-    problems = closure_findings(document, index)
+    problems = closure_findings(document, index, root, during_move=True)
     if problems:
         raise ValueError("; ".join(problems))
     logger.info("Verified task move in %s", commit)

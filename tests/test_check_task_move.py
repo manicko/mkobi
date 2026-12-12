@@ -47,6 +47,8 @@ _SCRIPT = (
 _TOOLS = _REPO_ROOT / ".ai" / "tools"
 _ROADMAP = _TOOLS / "roadmap.py"
 _STATE = _TOOLS / "planning_state.py"
+_GRAPH = _TOOLS / "planning_graph.py"
+_VALIDATION_REPORT = ".ai/tasks/validation/408-report.md"
 
 _TASK_RELATIVE = ".ai/tasks/todo/389-test-task.yaml"
 _DIGEST = re.compile(r"^[0-9a-f]{64}$")
@@ -118,12 +120,16 @@ def _base_text(
     )
 
 
-def _closure(state: str = "done", evidence: list[str] | None = None) -> dict[str, object]:
+def _closure(
+    state: str = "done",
+    evidence: list[str] | None = None,
+    closed_by: str = "implementor",
+) -> dict[str, object]:
     """Return one closure block shaped like ``planning_state.ClosureRecord``."""
     return {
         "closure": {
             "state": state,
-            "closed_by": "implementor",
+            "closed_by": closed_by,
             "closed_at": "2026-12-12",
             "revision": "a" * 40,
             "evidence": list(evidence if evidence is not None else ["the test output"]),
@@ -136,6 +142,99 @@ def _residual(identifier: str, disposition: str, **extra: object) -> dict[str, o
     item: dict[str, object] = {"id": identifier, "disposition": disposition}
     item.update(extra)
     return item
+
+
+def _batch_text(
+    *,
+    task_id: str = "389",
+    executor: str = "tech-lead",
+    criteria: tuple[str, ...] = ("The integrated behaviour is proven.",),
+) -> str:
+    """Return one ``type: batch`` parent whose acceptance criteria are positional."""
+    lines = [
+        f"id: '{task_id}'",
+        'title: "Batch parent"',
+        "type: batch",
+        "status: pending",
+        "priority: high",
+        "roadmap_milestone: PWF-01",
+        f"executor: {executor}",
+        "depends_on: []",
+        "source_findings: []",
+        "",
+        "acceptance_criteria:",
+    ]
+    lines.extend(f'  - "{criterion}"' for criterion in criteria)
+    lines.extend(["", "tests_to_run:", '  - "pytest"'])
+    return "\n".join(lines) + "\n"
+
+
+def _batch_closure(
+    evidence: list[str],
+    *,
+    closed_by: str = "validator",
+    state: str = "done",
+) -> dict[str, object]:
+    """Return one batch parent closure block with an independent acceptor."""
+    return _closure(state=state, evidence=evidence, closed_by=closed_by)
+
+
+def _mapped_evidence(
+    count: int,
+    *,
+    report: str = _VALIDATION_REPORT,
+) -> list[str]:
+    """Return one ``AC<n>:`` evidence entry per acceptance criterion."""
+    return [
+        f"AC{index}: {report} at {'a' * 40} proves criterion {index}"
+        for index in range(1, count + 1)
+    ]
+
+
+def _member_text(
+    member_id: str,
+    *,
+    batch_parent: str = "389",
+    status: str = "done",
+    task_type: str = "implementation",
+    executor: str = "implementor",
+    verifies: tuple[str, ...] = (),
+    research_verdict: str | None = None,
+    source_findings: tuple[str, ...] = (),
+    residual_ids: tuple[str, ...] = (),
+    milestone: str = "PWF-01",
+    objective: str | None = None,
+) -> str:
+    """Return one batch member document with only the fields a case needs."""
+    lines = [
+        f"id: '{member_id}'",
+        'title: "Batch member"',
+        f"type: {task_type}",
+        f"status: {status}",
+        "priority: high",
+        f"roadmap_milestone: {milestone}",
+        f"batch_parent: '{batch_parent}'",
+        f"executor: {executor}",
+    ]
+    if objective is not None:
+        lines.append(f"objective: {objective}")
+    if verifies:
+        lines.append('verifies: ["' + '", "'.join(verifies) + '"]')
+    if research_verdict is not None:
+        lines.append(f"research_verdict: {research_verdict}")
+    if source_findings:
+        lines.append('source_findings: ["' + '", "'.join(source_findings) + '"]')
+    if residual_ids:
+        lines.append("residual_items:")
+        for identifier in residual_ids:
+            lines.append(f"  - id: '{identifier}'")
+            lines.append("    disposition: implemented")
+    return "\n".join(lines) + "\n"
+
+
+def _write_valid_validation_report(repo: Path) -> None:
+    """Write the one durable validation artefact a valid closure names."""
+    _write(repo, _VALIDATION_REPORT, "# Validation report\n\nAccepted.\n")
 
 
 def _closed(text: str, lifecycle: dict[str, object] | None, *, status: str = "done") -> str:
@@ -189,7 +288,7 @@ def _commit(repo: Path, message: str) -> str:
 def _repository(tmp_path: Path) -> Path:
     """Create one empty Git repository with a local identity."""
     repo = tmp_path / "repo"
-    repo.mkdir()
+    repo.mkdir(parents=True)
     _git(repo, "init", "-q", "-b", "main")
     _git(repo, "config", "user.name", "Move Test")
     _git(repo, "config", "user.email", "move@example.com")
@@ -724,6 +823,302 @@ def test_go_with_changes_conflicting_dependent_needs_the_amendment(
 
 
 # ---------------------------------------------------------------------------
+# Batch parent closure is an integrated acceptance
+# ---------------------------------------------------------------------------
+
+
+def _batch_move(
+    repo: Path,
+    *,
+    criteria: tuple[str, ...] = ("The integrated behaviour is proven.",),
+    evidence: list[str] | None = None,
+    closed_by: str = "validator",
+    executor: str = "tech-lead",
+) -> tuple[subprocess.CompletedProcess[str], Path]:
+    """Move one batch parent whose closure block is the accepted evidence."""
+    original = _batch_text(executor=executor, criteria=criteria)
+    if evidence is None:
+        evidence = _mapped_evidence(len(criteria))
+    done = _closed(original, _batch_closure(evidence, closed_by=closed_by))
+    result, done_path, _record, _protected, _commit = _move(repo, original, done)
+    return result, done_path
+
+
+def test_a_valid_batch_parent_closes_with_integrated_acceptance(tmp_path: Path) -> None:
+    """Terminal members, mapped criteria, a validator and a durable report pass."""
+    repo = _repository(tmp_path)
+    _write_valid_validation_report(repo)
+    _write(repo, ".ai/tasks/done/500-member_DONE.yaml", _member_text("500"))
+    _write(repo, ".ai/tasks/done/501-member_DONE.yaml", _member_text("501"))
+
+    result, _done_path = _batch_move(
+        repo,
+        criteria=("Criterion one.", "Criterion two."),
+        evidence=_mapped_evidence(2),
+    )
+
+    assert result.returncode == 0, result.stderr
+
+
+def test_an_open_member_refuses_the_parent_and_names_it(tmp_path: Path) -> None:
+    """Refusal one: a member in ``todo/`` is open whatever its status reads."""
+    repo = _repository(tmp_path)
+    _write_valid_validation_report(repo)
+    _write(
+        repo,
+        ".ai/tasks/todo/500-member.yaml",
+        _member_text("500", status="pending"),
+    )
+
+    result, _done_path = _batch_move(repo)
+
+    assert result.returncode == 1
+    assert "BATCH-MEMBER-OPEN" in result.stderr
+    assert "'500'" in result.stderr
+
+
+@pytest.mark.parametrize(
+    ("criteria", "evidence", "tokens"),
+    [
+        (
+            ("Criterion one.", "Criterion two."),
+            _mapped_evidence(1),
+            ("AC2", "Criterion two."),
+        ),
+        (
+            ("Criterion one.", "Criterion two."),
+            [*_mapped_evidence(2), _mapped_evidence(1)[0]],
+            ("AC1", "mapped 2 times"),
+        ),
+        (
+            ("Only criterion.",),
+            [*_mapped_evidence(1), f"AC2: {_VALIDATION_REPORT} at rev"],
+            ("AC2", "outside"),
+        ),
+    ],
+)
+def test_an_unmapped_acceptance_criterion_refuses_the_parent(
+    tmp_path: Path,
+    criteria: tuple[str, ...],
+    evidence: list[str],
+    tokens: tuple[str, ...],
+) -> None:
+    """Refusal two: a missing, duplicated or out-of-range index is refused."""
+    repo = _repository(tmp_path)
+    _write_valid_validation_report(repo)
+    _write(repo, ".ai/tasks/done/500-member_DONE.yaml", _member_text("500"))
+
+    result, _done_path = _batch_move(
+        repo, criteria=criteria, evidence=evidence
+    )
+
+    assert result.returncode == 1
+    assert "BATCH-CRITERION-UNMAPPED" in result.stderr
+    for token in tokens:
+        assert token in result.stderr
+
+
+@pytest.mark.parametrize(
+    ("closed_by", "executor", "token"),
+    [
+        ("tech-lead", "tech-lead", "'tech-lead'"),
+        ("implementor", "tech-lead", "acceptance role"),
+    ],
+)
+def test_a_self_acceptance_refuses_the_parent(
+    tmp_path: Path,
+    closed_by: str,
+    executor: str,
+    token: str,
+) -> None:
+    """Refusal three: the acceptor is independent of the executor by construction."""
+    repo = _repository(tmp_path)
+    _write_valid_validation_report(repo)
+    _write(repo, ".ai/tasks/done/500-member_DONE.yaml", _member_text("500"))
+
+    result, _done_path = _batch_move(
+        repo, closed_by=closed_by, executor=executor
+    )
+
+    assert result.returncode == 1
+    assert "BATCH-SELF-ACCEPTANCE" in result.stderr
+    assert token in result.stderr
+
+
+@pytest.mark.parametrize(
+    "report",
+    [".ai/tmp/408-report.md", ".ai/tasks/validation/absent.md"],
+)
+def test_a_missing_durable_validation_report_refuses_the_parent(
+    tmp_path: Path,
+    report: str,
+) -> None:
+    """Refusal four: a tmp lane report or an absent path is never the artefact."""
+    repo = _repository(tmp_path)
+    _write(repo, ".ai/tasks/done/500-member_DONE.yaml", _member_text("500"))
+
+    result, _done_path = _batch_move(
+        repo, evidence=[f"AC1: {report} at rev proves it"]
+    )
+
+    assert result.returncode == 1
+    assert "BATCH-VALIDATION-ARTEFACT-MISSING" in result.stderr
+
+
+def test_a_research_member_without_a_verdict_refuses_the_parent(
+    tmp_path: Path,
+) -> None:
+    """Refusal five: a closed research member carries its verdict and residuals."""
+    repo = _repository(tmp_path)
+    _write_valid_validation_report(repo)
+    _write(
+        repo,
+        ".ai/tasks/done/500-member_DONE.yaml",
+        _member_text("500", task_type="research", source_findings=("F-1",)),
+    )
+
+    result, _done_path = _batch_move(repo)
+
+    assert result.returncode == 1
+    assert "BATCH-MEMBER-UNDISPOSED" in result.stderr
+    assert "'500'" in result.stderr
+
+
+def test_a_verification_member_of_the_same_executor_refuses_the_parent(
+    tmp_path: Path,
+) -> None:
+    """Refusal six: ``verifies`` cannot point from an executor to itself."""
+    repo = _repository(tmp_path)
+    _write_valid_validation_report(repo)
+    _write(
+        repo,
+        ".ai/tasks/done/500-member_DONE.yaml",
+        _member_text("500", executor="lane-a", verifies=("501",)),
+    )
+    _write(
+        repo,
+        ".ai/tasks/done/501-member_DONE.yaml",
+        _member_text("501", executor="lane-a"),
+    )
+
+    result, _done_path = _batch_move(repo)
+
+    assert result.returncode == 1
+    assert "BATCH-VERIFIER-NOT-INDEPENDENT" in result.stderr
+    assert "'500'" in result.stderr and "'501'" in result.stderr
+
+
+def test_a_cancelled_member_needs_an_owner_amendment(tmp_path: Path) -> None:
+    """Refusal seven: cancellation narrows scope only with its authorisation."""
+    repo = _repository(tmp_path)
+    _write_valid_validation_report(repo)
+    _write(
+        repo,
+        ".ai/tasks/done/500-member_DONE.yaml",
+        _member_text("500", status="cancelled"),
+    )
+
+    refused, _done_path = _batch_move(repo)
+
+    assert refused.returncode == 1
+    assert "BATCH-CANCELLED-UNAMENDED" in refused.stderr
+    assert "'500'" in refused.stderr
+
+    amended_repo = _repository(tmp_path / "amended")
+    _write_valid_validation_report(amended_repo)
+    _write(
+        amended_repo,
+        ".ai/tasks/done/500-member_DONE.yaml",
+        _member_text("500", status="cancelled"),
+    )
+    accepted, _done_path = _batch_move(
+        amended_repo,
+        evidence=[
+            *_mapped_evidence(1),
+            "AMENDMENT: .ai/tasks/validation/408-amendment.md",
+        ],
+    )
+
+    assert accepted.returncode == 0, accepted.stderr
+
+
+def test_a_reopened_member_is_reported_by_check(
+    tmp_path: Path,
+    planning_state_module: types.ModuleType,
+    planning_graph_module: types.ModuleType,
+    roadmap_module: types.ModuleType,
+) -> None:
+    """Refusal eight: a settled done parent with an open member is closure-state."""
+    repo = _repository(tmp_path)
+    _write_valid_validation_report(repo)
+    parent = {
+        "id": "408",
+        "title": "Batch parent",
+        "type": "batch",
+        "status": "done",
+        "priority": "high",
+        "roadmap_milestone": "M1",
+        "objective": "OBJ-001",
+        "executor": "tech-lead",
+        "acceptance_criteria": ["Criterion one."],
+        "closure": {
+            "state": "done",
+            "closed_by": "validator",
+            "closed_at": "2026-12-12",
+            "revision": "a" * 40,
+            "evidence": _mapped_evidence(1),
+        },
+    }
+    _write(
+        repo,
+        ".ai/tasks/done/408-batch_DONE.yaml",
+        yaml.safe_dump(parent, sort_keys=False),
+    )
+    _write(
+        repo,
+        ".ai/tasks/todo/500-member.yaml",
+        _member_text(
+            "500",
+            batch_parent="408",
+            status="pending",
+            milestone="M1",
+            objective="OBJ-001",
+        ),
+    )
+    corpus = planning_state_module.load_corpus(repo)
+    graph = planning_graph_module.build_graph(corpus)
+    findings: list[object] = []
+
+    roadmap_module._check_batch_closure_state(repo, graph, findings)
+
+    assert len(findings) == 1
+    assert findings[0].check == "closure-state"
+    assert "BATCH-MEMBER-REOPENED" in findings[0].detail
+    assert "'500'" in findings[0].detail
+
+
+def test_a_non_batch_closure_keeps_its_existing_findings() -> None:
+    """A compatibility check: a non-batch record returns exactly its old list."""
+    helper = _load("check_task_move_direct", _SCRIPT)
+    record = {
+        "id": "389",
+        "type": "implementation",
+        **_closure(),
+    }
+
+    assert helper.closure_findings(record, {}) == []
+
+    research = {
+        "id": "390",
+        "type": "research",
+        **_closure(evidence=["the report"]),
+    }
+    assert helper.closure_findings(research, {}) == [
+        "MISSING-VERDICT: research task has research_verdict None"
+    ]
+
+
+# ---------------------------------------------------------------------------
 # roadmap.py check reads the closure state
 # ---------------------------------------------------------------------------
 
@@ -735,7 +1130,18 @@ def planning_state_module() -> types.ModuleType:
 
 
 @pytest.fixture(scope="module")
-def roadmap_module(planning_state_module: types.ModuleType) -> types.ModuleType:
+def planning_graph_module(
+    planning_state_module: types.ModuleType,
+) -> types.ModuleType:
+    """Return the derived graph the batch state invariant reads."""
+    return _load("planning_graph", _GRAPH)
+
+
+@pytest.fixture(scope="module")
+def roadmap_module(
+    planning_state_module: types.ModuleType,
+    planning_graph_module: types.ModuleType,
+) -> types.ModuleType:
     """Return the roadmap CLI module."""
     return _load("roadmap", _ROADMAP)
 
