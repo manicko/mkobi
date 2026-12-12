@@ -40,7 +40,8 @@ import pytest
 import yaml
 
 _REPO_ROOT = Path(__file__).resolve().parents[1]
-_TOOL_PATH = _REPO_ROOT / ".ai" / "tools" / "planning_state.py"
+_TOOLS = _REPO_ROOT / ".ai" / "tools"
+_TOOL_PATH = _TOOLS / "planning_state.py"
 
 REGISTRY_PATH = ".ai/roadmap.yaml"
 OBJECTIVES_PATH = ".ai/objectives.yaml"
@@ -49,9 +50,16 @@ TASK_PATH = ".ai/tasks/todo/001-a-task.yaml"
 
 
 def _load_module() -> types.ModuleType:
-    """Load the tracked module from ``.ai/tools`` in-process."""
+    """Load the tracked module from ``.ai/tools`` in-process.
+
+    ``.ai/tools`` joins ``sys.path`` first, because the loader imports the leaf
+    authority policy (``planning_authority``) and a record's role rule is that
+    one matrix rather than a second copy here.
+    """
     if not _TOOL_PATH.is_file():
         raise RuntimeError(f"missing the planning model at {_TOOL_PATH}")
+    if str(_TOOLS) not in sys.path:
+        sys.path.insert(0, str(_TOOLS))
     spec = importlib.util.spec_from_file_location("planning_state", _TOOL_PATH)
     if spec is None or spec.loader is None:
         raise RuntimeError(f"cannot load the planning model at {_TOOL_PATH}")
@@ -66,6 +74,14 @@ def _load_module() -> types.ModuleType:
 def planning_state() -> types.ModuleType:
     """Return the loaded planning model module."""
     return _load_module()
+
+
+@pytest.fixture(scope="module")
+def planning_authority_module(
+    planning_state: types.ModuleType,
+) -> types.ModuleType:
+    """Return the leaf authority policy the loader asks."""
+    return sys.modules["planning_authority"]
 
 
 # ---------------------------------------------------------------------------
@@ -289,7 +305,11 @@ def _amendment(**overrides: Any) -> dict[str, Any]:
 
 
 def _replacement(**overrides: Any) -> dict[str, Any]:
-    """Return one approved criterion replacement carrying every fact it needs."""
+    """Return one approved criterion replacement carrying every fact it needs.
+
+    ``authority`` names the instrument the change rests on and ``approved_by``
+    the role that approved it; the fixture never puts a role in ``authority``.
+    """
     record: dict[str, Any] = {
         "actor": "tech-lead",
         "date": date(2026, 12, 12),
@@ -299,7 +319,7 @@ def _replacement(**overrides: Any) -> dict[str, Any]:
         "criterion": "C1",
         "replacement": "One criterion the objective is accepted against, revised.",
         "classification": "clarifies",
-        "authority": "validator",
+        "authority": "AM-1",
         "approved_by": "validator",
         "approved_at": date(2026, 12, 12),
     }
@@ -1508,7 +1528,7 @@ def test_a_replacement_with_every_fact_validates(
         "One criterion the objective is accepted against, revised."
     )
     assert amendment.classification == "clarifies"
-    assert amendment.authority == "validator"
+    assert amendment.authority == "AM-1"
     assert amendment.field is None
     assert amendment.is_replacement is True
 
@@ -1605,34 +1625,75 @@ def test_weakening_approved_by_a_validator_is_refused(
     planning_state: types.ModuleType,
     tmp_path: Path,
 ) -> None:
-    """Only the maintainer may approve a weakening (``AM-1``)."""
+    """Only the maintainer may approve a weakening, whatever instrument it cites."""
     detail = _amendment_failure(
         planning_state,
         tmp_path,
         [_replacement(classification="weakens")],
     )
     assert "weakens" in detail
-    assert "'maintainer'" in detail
+    assert "maintainer" in detail
+    assert "'validator'" in detail
     assert "next:" in detail
 
 
 def test_weakening_approved_by_the_maintainer_validates(
     planning_state: types.ModuleType,
 ) -> None:
-    """The maintainer's authority is what makes a weakening admissible."""
+    """A maintainer-approved weakening cites its instrument and is admissible."""
     record = _objective_with(
         planning_state,
         [
             _replacement(
                 classification="weakens",
-                authority="maintainer",
+                authority="AM-1",
                 approved_by="maintainer",
             )
         ],
     )
     amendment = record.amendments[0]
     assert amendment.classification == "weakens"
-    assert amendment.authority == "maintainer"
+    assert amendment.authority == "AM-1"
+    assert amendment.approved_by == "maintainer"
+
+
+def test_a_role_written_in_the_instrument_authorises_nothing(
+    planning_state: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """Negative control: ``authority: maintainer`` is a citation, not an approval."""
+    detail = _amendment_failure(
+        planning_state,
+        tmp_path,
+        [
+            _replacement(
+                classification="weakens",
+                authority="maintainer",
+                approved_by="validator",
+            )
+        ],
+    )
+    assert "maintainer" in detail
+    assert "'validator'" in detail
+    assert "next:" in detail
+
+
+def test_the_loader_follows_the_one_authority_policy(
+    planning_state: types.ModuleType,
+    planning_authority_module: types.ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The loader decides no role itself: it asks the leaf policy and follows it."""
+    accepted = planning_state.AmendmentRecord.model_validate(_replacement())
+    assert accepted.authority == "AM-1"
+    monkeypatch.setattr(
+        planning_authority_module,
+        "may_approve",
+        lambda *arguments: "the policy refused this role",
+    )
+    with pytest.raises(ValueError) as caught:
+        planning_state.AmendmentRecord.model_validate(_replacement())
+    assert "the policy refused this role" in str(caught.value)
 
 
 def test_replacement_stored_as_a_scope_reduction_is_refused(
@@ -2218,6 +2279,20 @@ def test_the_live_ledger_keeps_its_two_legacy_amendments(
     unamended = seeded.effective_criterion("C1")
     assert unamended.effective == unamended.admitted
     assert unamended.amended is False
+
+
+def test_the_live_c8_amendment_keeps_the_instrument_apart_from_the_role(
+    planning_state: types.ModuleType,
+) -> None:
+    """The live replacement cites ``EB-1`` as its instrument and a role as its approver."""
+    corpus = planning_state.load_corpus(_REPO_ROOT)
+    objective = corpus.objective("OBJ-001")
+    assert objective is not None
+    replacement = objective.effective_criterion("C8").replacements[-1]
+    assert replacement.criterion == "C8"
+    assert replacement.classification == "clarifies"
+    assert replacement.authority == "EB-1"
+    assert replacement.approved_by == "product-owner"
 
 
 # ---------------------------------------------------------------------------

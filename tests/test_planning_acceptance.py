@@ -1181,7 +1181,11 @@ def test_an_independently_accepted_batch_parent_passes_the_cross_check(
 
 
 def _replacement(**overrides: Any) -> dict[str, Any]:
-    """Return one approved criterion replacement carrying every fact it needs."""
+    """Return one approved criterion replacement carrying every fact it needs.
+
+    ``authority`` is the instrument the change rests on and ``approved_by`` the
+    role that approved it; no fixture puts a role in ``authority``.
+    """
     record: dict[str, Any] = {
         "actor": "tech-lead",
         "date": date(2026, 12, 12),
@@ -1191,7 +1195,7 @@ def _replacement(**overrides: Any) -> dict[str, Any]:
         "criterion": "C1",
         "replacement": "Claim C1, strengthened.",
         "classification": "strengthens",
-        "authority": "validator",
+        "authority": "AM-1",
         "approved_by": "validator",
         "approved_at": date(2026, 12, 12),
     }
@@ -1505,7 +1509,7 @@ def test_an_amended_criterion_prints_both_texts_and_follows_the_effective_text(
     assert row.amended
     assert row.amendment_line == (
         "amended: OBJ-001/C1 admitted \"Claim C1\" -> effective "
-        "\"Claim C1, strengthened.\" (strengthens, authority validator)"
+        "\"Claim C1, strengthened.\" (strengthens, authority AM-1)"
     )
     report = result.report()
     assert row.line in report
@@ -1560,7 +1564,7 @@ def test_stale_evidence_names_the_amendment_that_invalidated_it(
     assert "The effective text was set by the amendment by 'tech-lead'" in row.detail
     assert "2026-12-12" in row.detail
     assert "strengthens" in row.detail
-    assert "authority validator" in row.detail
+    assert "authority AM-1" in row.detail
     assert "next:" in row.detail
     blocker = _blockers(result, planning_acceptance.STALE_EVIDENCE)[0]
     assert "the amendment by 'tech-lead'" in blocker.reason
@@ -1573,7 +1577,7 @@ def test_a_weakening_approved_by_a_validator_is_refused_at_the_gate(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
-    """The gate refuses a weakening whose recorded authority is not the maintainer."""
+    """The gate refuses a weakening whose recorded approver is not the maintainer."""
     root = _repository(tmp_path, objective=_achieved_objective())
     patched, fields = _tampered_corpus(
         planning_state,
@@ -1581,7 +1585,7 @@ def test_a_weakening_approved_by_a_validator_is_refused_at_the_gate(
         amendment=_replacement(
             replacement="Claim C1, weakened.",
             classification="weakens",
-            authority="validator",
+            authority="AM-1",
         ),
     )
     monkeypatch.setattr(
@@ -1638,7 +1642,7 @@ def test_a_clarification_and_a_strengthening_are_approved_by_the_validator(
     planning_state: types.ModuleType,
     tmp_path: Path,
 ) -> None:
-    """Both in-scope classifications are acceptable with a validator authority."""
+    """Both in-scope classifications are acceptable with a validator approver."""
     for classification in ("clarifies", "strengthens"):
         text = f"Claim C1, {classification}."
         root = _repository(
@@ -1649,7 +1653,7 @@ def test_a_clarification_and_a_strengthening_are_approved_by_the_validator(
                     _replacement(
                         replacement=text,
                         classification=classification,
-                        authority="validator",
+                        authority="AM-1",
                     )
                 ],
             ),
@@ -1659,6 +1663,64 @@ def test_a_clarification_and_a_strengthening_are_approved_by_the_validator(
 
         assert not _blockers(result, planning_acceptance.UNAUTHORISED_AMENDMENT)
         assert result.permitted
+
+
+def test_a_maintainer_approved_weakening_clears_the_gate(
+    planning_acceptance: types.ModuleType,
+    planning_state: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """A weakening citing its instrument and approved by the maintainer is admissible."""
+    text = "Claim C1, weakened."
+    root = _repository(
+        tmp_path,
+        objective=_achieved_objective(
+            fingerprint=planning_state.criterion_fingerprint(text),
+            amendments=[
+                _replacement(
+                    replacement=text,
+                    classification="weakens",
+                    authority="AM-1",
+                    approved_by="maintainer",
+                )
+            ],
+        ),
+    )
+
+    result = planning_acceptance.milestone_accept_check(root, "M1")
+
+    assert not _blockers(result, planning_acceptance.UNAUTHORISED_AMENDMENT)
+    assert result.permitted
+
+
+def test_a_role_recorded_as_the_instrument_clears_nothing_at_the_gate(
+    planning_acceptance: types.ModuleType,
+    planning_state: types.ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """Negative control: ``authority: maintainer`` is a citation, not the approver."""
+    root = _repository(tmp_path, objective=_achieved_objective())
+    patched, _ = _tampered_corpus(
+        planning_state,
+        root,
+        amendment=_replacement(
+            replacement="Claim C1, weakened.",
+            classification="weakens",
+            authority="maintainer",
+            approved_by="validator",
+        ),
+    )
+    monkeypatch.setattr(
+        planning_acceptance.planning_state, "load_corpus", lambda _root: patched
+    )
+
+    result = planning_acceptance.milestone_accept_check(root, "M1")
+
+    blockers = _blockers(result, planning_acceptance.UNAUTHORISED_AMENDMENT)
+    assert len(blockers) == 1
+    assert "'validator'" in blockers[0].reason
+    assert not result.permitted
 
 
 def test_a_generic_scope_authorisation_clears_nothing(
@@ -1718,6 +1780,11 @@ def test_the_authority_policy_is_the_one_export_task_420_consumes(
     """One matrix, one refusal function: the seam 420's CLI calls instead of copying."""
     policy = planning_acceptance.authority_policy()
     assert policy is planning_acceptance.authority_policy()
+    leaf = sys.modules["planning_authority"]
+    assert planning_acceptance.authority_policy is leaf.authority_policy
+    assert planning_acceptance.may_approve is leaf.may_approve
+    assert planning_acceptance.INSIDE_SCOPE == leaf.INSIDE_SCOPE
+    assert planning_acceptance.PROPOSER_ROLES == leaf.PROPOSER_ROLES
     assert policy == {
         ("clarifies", "inside-approved-scope"): frozenset(
             {"validator", "maintainer", "product-owner"}

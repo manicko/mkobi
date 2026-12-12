@@ -888,14 +888,13 @@ def test_live_check_reports_no_tree_failure(
 # ---------------------------------------------------------------------------
 
 #: SHA-256 of the live ``roadmap-tree`` region, byte for byte.
-#: This pin tracks the live queue, not a fixed document: the region renders task
-#: state labels and counts, so any commit that moves a task between queues must
-#: re-pin it. A renderer change is different - it must regenerate the region in
-#: the same commit, and the ``check`` freshness class is what catches a forgotten
-#: render. A diff here is therefore a deliberate re-pin, and any other change is
-#: the drift this control refuses.
+#: The pin equals the region at the committed revision: a closure that moves a
+#: task between queues re-renders and re-pins in the same commit, and the closure
+#: helper refuses a stale pin with ``RENDER-PIN-STALE``. The rule is stated once
+#: in the ``Closure`` clause of ``docs/00-overview/development-process.md``; this
+#: constant carries the value, not the contract.
 LIVE_REGION_SHA256 = (
-    "fef12552b3c342fbea4df1f048a4bba58637345824899a12942dd08b7b8e3595"
+    "005c5da53a74240a5b14ead205444a02c344f3f6126e4b1d4594f0477ce488b8"
 )
 
 

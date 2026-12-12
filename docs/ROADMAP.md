@@ -624,6 +624,7 @@ flowchart TD
     t_423["423 · done · documentation"]
     t_424["424 · ready · verification"]
     t_425["425 · done · implementation"]
+    t_426["426 · done · implementation"]
     m_AMD_01 --> o_OBJ_015
     o_OBJ_015 --> t_415
     o_OBJ_015 --> t_416
@@ -636,11 +637,12 @@ flowchart TD
     o_OBJ_015 --> t_423
     o_OBJ_015 --> t_424
     o_OBJ_015 --> t_425
+    o_OBJ_015 --> t_426
     classDef done fill:#e8f5e9,stroke:#2e7d32,color:#1b5e20
     classDef milestone fill:#e0e7ff,stroke:#6366f1,color:#000000
     classDef objective fill:#fef3c7,stroke:#d97706,color:#000000
     classDef task fill:#cfe8ff,stroke:#2f6f9f,color:#000000
-    class t_415,t_416,t_417,t_418,t_419,t_420,t_421,t_422,t_423,t_425 done
+    class t_415,t_416,t_417,t_418,t_419,t_420,t_421,t_422,t_423,t_425,t_426 done
     class m_AMD_01 milestone
     class o_OBJ_015 objective
     class t_424 task

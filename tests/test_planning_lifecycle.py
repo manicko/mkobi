@@ -755,7 +755,7 @@ def test_a_validator_approves_a_clarification_and_is_refused_a_weakening(
 
     weakening = {
         "classification": "weakens",
-        "authority": "maintainer",
+        "authority": "AM-1",
         "replacement": "First criterion, weakened.",
         "rationale": "The verification is too expensive.",
     }
@@ -781,12 +781,12 @@ def test_the_maintainer_approves_a_weakening(
     planning_lifecycle: types.ModuleType,
     tmp_path: Path,
 ) -> None:
-    """A weakening is approved by the maintainer, with the authority and date."""
+    """A weakening is approved by the maintainer, with the instrument and date."""
     root = _repository(tmp_path)
     _admit(planning_lifecycle, root)
     weakening = {
         "classification": "weakens",
-        "authority": "maintainer",
+        "authority": "AM-1",
         "replacement": "First criterion, weakened.",
         "rationale": "The verification is too expensive.",
     }
@@ -810,7 +810,7 @@ def test_the_maintainer_approves_a_weakening(
     amendment = record.amendments[-1]
     assert amendment.state == "approved"
     assert amendment.classification == "weakens"
-    assert amendment.authority == "maintainer"
+    assert amendment.authority == "AM-1"
     assert amendment.approved_by == "maintainer"
     assert amendment.approved_at == DECIDED
     assert record.effective_criterion("C1").effective == "First criterion, weakened."
@@ -1094,16 +1094,14 @@ def test_a_replacement_that_breaks_the_schema_is_refused_as_an_amendment(
         _replacement_request(planning_lifecycle, root, criterion="C9")
     assert unknown.value.code == "unknown-criterion"
 
+    # A second replacement that shares the date, actor and rationale but not the
+    # text is an ambiguous history: the model refuses it and the write path
+    # records that as an amendment refusal rather than writing both entries.
+    _applied(planning_lifecycle, root, _replacement_request(planning_lifecycle, root))
     with pytest.raises(planning_lifecycle.TransitionRefusal) as invalid:
-        _replacement_request(
-            planning_lifecycle,
-            root,
-            classification="weakens",
-            authority="EB-1",
-            replacement="First criterion, weakened.",
-        )
+        _replacement_request(planning_lifecycle, root, replacement="A second reading.")
     assert invalid.value.code == "invalid-amendment"
-    assert "maintainer" in invalid.value.detail
+    assert invalid.value.detail
 
 
 def test_the_amendment_refusals_name_a_next_action(
@@ -1500,6 +1498,89 @@ def test_the_amend_cli_proposes_dry_run_then_applies_and_approves(
     assert roadmap.main([*approve, "--apply"]) == 0
     assert "no change" in capsys.readouterr().out
     assert len(_objective(planning_state, root).amendments) == 1
+
+
+def _weakening_arguments(
+    root: Path,
+    *,
+    actor: str,
+    approved_by: str | None = None,
+    approve: bool = False,
+) -> list[str]:
+    """Return the CLI arguments that propose or approve a weakening of C1."""
+    arguments = [
+        "objective",
+        "amend",
+        "--id",
+        "OBJ-001",
+        "--criterion",
+        "C1",
+        "--replacement",
+        "First criterion, weakened.",
+        "--classification",
+        "weakens",
+        "--authority",
+        "AM-1",
+        "--actor",
+        actor,
+        "--rationale",
+        "The verification is too expensive.",
+        "--date",
+        "2026-12-12",
+        "--approve" if approve else "--propose",
+        "--root",
+        str(root),
+    ]
+    if approved_by is not None:
+        arguments.extend(["--approved-by", approved_by])
+    return arguments
+
+
+def test_the_amend_cli_decides_a_weakening_on_the_role_not_the_instrument(
+    planning_state: types.ModuleType,
+    roadmap: types.ModuleType,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A validator's approval of a weakening citing ``AM-1`` is refused; the maintainer's applies."""
+    root = _repository(tmp_path)
+    assert roadmap.main([*_admit_arguments(root), "--apply"]) == 0
+    capsys.readouterr()
+
+    assert roadmap.main([*_weakening_arguments(root, actor="planner"), "--apply"]) == 0
+    capsys.readouterr()
+
+    refused = roadmap.main([
+        *_weakening_arguments(
+            root,
+            actor="validator",
+            approved_by="validator",
+            approve=True,
+        ),
+        "--apply",
+    ])
+    output = capsys.readouterr().out
+    assert refused == 1
+    assert "refused [unauthorised-approver]" in output
+    assert "maintainer" in output
+    assert _objective(planning_state, root).amendments[-1].state == "proposed"
+
+    accepted = roadmap.main([
+        *_weakening_arguments(
+            root,
+            actor="maintainer",
+            approved_by="maintainer",
+            approve=True,
+        ),
+        "--apply",
+    ])
+    assert accepted == 0
+    assert "applied OBJ-001" in capsys.readouterr().out
+    record = _objective(planning_state, root)
+    assert record.amendments[-1].state == "approved"
+    assert record.amendments[-1].authority == "AM-1"
+    assert record.amendments[-1].approved_by == "maintainer"
+    assert record.effective_criterion("C1").effective == "First criterion, weakened."
 
 
 def test_the_amend_cli_refuses_a_field_addressed_replacement(

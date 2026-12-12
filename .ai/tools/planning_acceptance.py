@@ -13,10 +13,11 @@ strict loader come from :mod:`planning_state`; the milestone join, the task set,
 the objective records and readiness come from :mod:`planning_graph`; the roles
 that may decide a transition come from :mod:`planning_lifecycle`; and every
 documentation fact - drift, the review record and the read-only ``docs-audit``
-gate - comes from :mod:`planning_docs` over an explicit import edge. The import
-direction stays one-way: ``roadmap.py -> planning_acceptance -> planning_docs /
-planning_graph / planning_lifecycle / planning_state``, and this module never
-imports ``roadmap``.
+gate - comes from :mod:`planning_docs` over an explicit import edge, and the
+authority matrix comes from the leaf :mod:`planning_authority`, which imports
+nothing. The import direction stays one-way: ``roadmap.py -> planning_acceptance
+-> planning_docs / planning_graph / planning_lifecycle / planning_state ->
+planning_authority``, and this module never imports ``roadmap``.
 
 Every criterion row is judged on its **effective text** - the admitted
 ``statement`` when no approved replacement exists, otherwise the last approved
@@ -25,7 +26,9 @@ here. When the admitted and the effective text differ, the row prints both in a
 sub-line under the six published cells, with the amendment's classification and
 the authority it records. The approval itself is checked against
 :func:`authority_policy`, the one matrix the ``amend`` CLI of task ``420``
-consumes instead of restating it.
+consumes instead of restating it; that matrix is held in the leaf module
+:mod:`planning_authority`, and a replacement's ``authority`` is the instrument it
+cites while its ``approved_by`` is the role the matrix decides on.
 
 The evidence table is the objective-side precondition shared with ``387``: one
 pinned ``{path, revision, observed}`` entry per mandatory criterion, read from
@@ -119,9 +122,9 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
-from types import MappingProxyType
 from typing import Any
 
+import planning_authority
 import planning_docs
 import planning_graph
 import planning_lifecycle
@@ -260,92 +263,17 @@ DISPOSITION_CLASSES: Mapping[str, str] = {
 #: registry's obligation when the owner amends the milestone's reading of it.
 AMENDMENT_SCOPE_FIELDS = frozenset({"criteria", "scope", "accepts_when"})
 
-#: What may approve an amendment, by classification and change class (``AM-1``).
-#: A planner proposes; a validator may approve a clarification or a strengthening
-#: inside the approved scope; only a maintainer may approve a weakening, a change
-#: of product intent, an expansion of mandatory scope or the removal of an
-#: obligation. The matrix lives here once: the gate reads it and the ``amend``
-#: CLI of task ``420`` consumes the same export instead of restating it.
-INSIDE_SCOPE = "inside-approved-scope"
-PRODUCT_INTENT = "product-intent"
-MANDATORY_SCOPE = "mandatory-scope-expansion"
-OBLIGATION_REMOVAL = "obligation-removal"
-#: The row that applies to a change class the classification does not narrow.
-ANY_CLASSIFICATION = "*"
-CLARIFIES = "clarifies"
-STRENGTHENS = "strengthens"
-WEAKENS = "weakens"
-
-#: The role that writes a proposal. Approval is a different act, checked by
-#: :func:`may_approve`; a proposal is never an acceptance.
-PROPOSER_ROLES = frozenset({"planner"})
-
-#: The product authority above the validator and the maintainer. A ruling it
-#: issues is the approval (``EB-1`` is one), so it may approve a clarification or
-#: a strengthening inside the approved scope. Every class ``AM-1`` reserves to
-#: the maintainer - a weakening, a change of product intent, an expansion of
-#: mandatory scope and the removal of an obligation - stays reserved to the
-#: maintainer, so listing the role cannot lower the bar for those.
-PRODUCT_OWNER = "product-owner"
-
-_AUTHORITY_POLICY: Mapping[tuple[str, str], frozenset[str]] = MappingProxyType(
-    {
-        (CLARIFIES, INSIDE_SCOPE): frozenset(
-            {"validator", "maintainer", PRODUCT_OWNER}
-        ),
-        (STRENGTHENS, INSIDE_SCOPE): frozenset(
-            {"validator", "maintainer", PRODUCT_OWNER}
-        ),
-        (WEAKENS, INSIDE_SCOPE): frozenset({"maintainer"}),
-        (ANY_CLASSIFICATION, PRODUCT_INTENT): frozenset({"maintainer"}),
-        (ANY_CLASSIFICATION, MANDATORY_SCOPE): frozenset({"maintainer"}),
-        (ANY_CLASSIFICATION, OBLIGATION_REMOVAL): frozenset({"maintainer"}),
-    }
-)
-
-
-def authority_policy() -> Mapping[tuple[str, str], frozenset[str]]:
-    """Return the one authority matrix: what each role may approve.
-
-    The key is ``(classification, change_class)``; :data:`ANY_CLASSIFICATION`
-    stands for every classification a change class does not distinguish. The
-    value is the set of roles that may approve that pair, and
-    :data:`PROPOSER_ROLES` names the role that writes the proposal. A caller asks
-    :func:`may_approve` rather than reading the mapping, so an unrecorded
-    combination is a refusal rather than a silent pass.
-
-    Task ``420``'s ``amend`` CLI consumes this export. It is the seam that keeps
-    one matrix: a second copy anywhere else is the defect this function forbids.
-    """
-    return _AUTHORITY_POLICY
-
-
-def may_approve(classification: str, change_class: str, role: str) -> str | None:
-    """Return why ``role`` may not approve the change, or ``None`` when it may.
-
-    The exact ``(classification, change_class)`` row wins; otherwise the ``any``
-    classification row applies. A change class the policy does not name is
-    refused rather than assumed approvable, because an unclassified change is
-    exactly the one nobody has decided who may make.
-    """
-    named = _text(classification).lower()
-    change = _text(change_class).lower()
-    approver = _text(role).lower()
-    allowed = _AUTHORITY_POLICY.get((named, change))
-    if allowed is None:
-        allowed = _AUTHORITY_POLICY.get((ANY_CLASSIFICATION, change))
-    if allowed is None:
-        return (
-            f"{change_class!r} is not a change class the authority policy names; "
-            "only a classification and change class the policy records may be "
-            "approved"
-        )
-    if approver in allowed:
-        return None
-    return (
-        f"a {classification!r} {change_class} change is approved by "
-        f"{' or '.join(sorted(allowed))}, not {role!r}"
-    )
+#: The role matrix (``AM-1``) lives once, in the leaf module
+#: :mod:`planning_authority`, because the loader asks it while it validates a
+#: record and this gate asks it while it decides whether a milestone may close.
+#: These four names are re-exported here because this module is the seam task
+#: ``420``'s ``amend`` CLI and this gate's documentation name; the functions are
+#: the leaf's own objects, so a change to the policy moves every consumer's answer
+#: with it and no second matrix can disagree.
+authority_policy = planning_authority.authority_policy
+may_approve = planning_authority.may_approve
+PROPOSER_ROLES = planning_authority.PROPOSER_ROLES
+INSIDE_SCOPE = planning_authority.INSIDE_SCOPE
 
 
 RESEARCH_TASK_TYPES = frozenset({"research", "audit"})
@@ -1538,12 +1466,13 @@ def amendment_authority_refusals(objective: Any) -> tuple[str, ...]:
     the record reached the ledger by a path the loader does not own. It is a
     distinct refusal code, not a copy of a schema finding.
 
-    ``authority`` names the instrument that approved the change - a decision
-    register row such as ``EB-1`` is one - and ``approved_by`` names the role that
-    approved it, exactly as ``AM-1`` separates the facts. The role is what the
-    matrix decides on; a record that names no authority at all is refused before
-    the role is asked, because an approval nobody recorded never approved a
-    criterion.
+    ``authority`` names the instrument the change rests on - a decision register
+    row such as ``EB-1``, an ADR or an explicit owner authorisation - and
+    ``approved_by`` names the role that approved it, exactly as ``AM-1`` separates
+    the facts. Only the role is put to the matrix: the instrument never stands in
+    for it, so a role written in ``authority`` authorises nothing. A record that
+    names no authority at all is refused before the role is asked, because an
+    approval nobody recorded never approved a criterion.
     """
     refusals: list[str] = []
     for criterion in objective.criteria:
@@ -1559,8 +1488,9 @@ def amendment_authority_refusals(objective: Any) -> tuple[str, ...]:
                     "nobody recorded never approved a criterion"
                 )
                 continue
-            approver = _text(amendment.approved_by) or recorded
-            refusal = may_approve(classification, INSIDE_SCOPE, approver)
+            refusal = planning_authority.may_approve(
+                classification, INSIDE_SCOPE, _text(amendment.approved_by)
+            )
             if refusal is not None:
                 refusals.append(f"{qualified}: {refusal}")
     return tuple(refusals)

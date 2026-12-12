@@ -7,8 +7,11 @@ are read: ``.ai/roadmap.yaml`` (the milestone registry), ``.ai/objectives.yaml``
 receipts in ``docs/roadmap/archive/<year>.md``. Every later ``planning_*``
 module imports these records instead of parsing YAML a second time, so "one
 home per fact" is mechanical rather than promised. The import direction is
-one-way - ``roadmap.py -> planning_* -> planning_state`` - and this module
-imports no other tool, in particular never ``roadmap.py``.
+one-way - ``roadmap.py -> planning_* -> planning_state -> planning_authority`` -
+and this module imports no other planning tool, in particular never
+``roadmap.py``; the one module it asks is the leaf authority policy, which
+imports nothing. That leaf is the only home of the role matrix, so this loader
+decides no role itself.
 
 What the loader refuses that ``yaml.safe_load`` accepts
 -------------------------------------------------------
@@ -128,6 +131,7 @@ from datetime import date
 from pathlib import Path
 from typing import Annotated, Any, Literal
 
+import planning_authority
 import yaml
 from pydantic import (
     BaseModel,
@@ -819,8 +823,6 @@ AmendmentKind = Literal["scope", "replacement", "waiver"]
 AmendmentState = Literal["proposed", "approved"]
 AmendmentClassification = Literal["clarifies", "strengthens", "weakens"]
 
-#: The one authority allowed to approve a weakening of a criterion (``AM-1``).
-WEAKENING_AUTHORITY = "maintainer"
 #: How many hex characters of the ``sha256`` digest a fingerprint keeps.
 FINGERPRINT_LENGTH = 16
 
@@ -836,6 +838,14 @@ class AmendmentRecord(_Record):
     is appended beside the admitted text it supersedes rather than written over
     it (``AM-1``). Every other field is optional, so the entries written before
     this schema re-render unchanged and no migration is needed.
+
+    A replacement keeps two facts apart: ``authority`` is the **instrument** the
+    change rests on - a decision-register row such as ``AM-1`` or ``EB-1``, an
+    ADR or an explicit owner authorisation - and ``approved_by`` is the **role**
+    that approved it. The role matrix is not written here: :func:`may_approve`
+    in the leaf :mod:`planning_authority` is the one home, and this record asks
+    it about ``approved_by`` alone, so a role written in ``authority``
+    authorises nothing.
     """
 
     actor: str = Field(min_length=1)
@@ -879,7 +889,10 @@ def _amendment_refusals(
     function so the objective's identity joins the message instead of a second
     implementation. The rest are decidable from the entry alone, so the record
     refuses them at construction. Every refusal names the criterion it is about
-    and the next action, in the same shape as the loader's other findings.
+    and the next action, in the same shape as the loader's other findings. The
+    one role question - may this ``approved_by`` approve this classification - is
+    not answered here: it asks the leaf :func:`planning_authority.may_approve`, so
+    the matrix has one home and an approved proposal is judged on the role alone.
     """
     where = f"objective {objective_id!r}, " if objective_id else ""
     subject = (
@@ -935,23 +948,23 @@ def _amendment_refusals(
                 f"{subject}: the replacement text is empty - next: write the "
                 "complete effective statement"
             )
-        if (
-            amendment.classification == "weakens"
-            and amendment.authority != WEAKENING_AUTHORITY
-        ):
-            problems.append(
-                f"{subject}: a 'weakens' replacement is approved by "
-                f"{amendment.authority!r}; only {WEAKENING_AUTHORITY!r} may "
-                "approve a weakening - next: obtain the maintainer's approval, or "
-                "record the truthful classification"
-            )
-        if amendment.state == "approved" and not (
-            amendment.approved_by and amendment.approved_at
-        ):
-            problems.append(
-                f"{subject}: an approved replacement requires 'approved_by' and "
-                "'approved_at' - next: record who approved it and when"
-            )
+        if amendment.state == "approved":
+            if not (amendment.approved_by and amendment.approved_at):
+                problems.append(
+                    f"{subject}: an approved replacement requires 'approved_by' "
+                    "and 'approved_at' - next: record who approved it and when"
+                )
+            elif amendment.classification:
+                refusal = planning_authority.may_approve(
+                    amendment.classification,
+                    planning_authority.INSIDE_SCOPE,
+                    amendment.approved_by,
+                )
+                if refusal is not None:
+                    problems.append(
+                        f"{subject}: {refusal} - next: obtain the approving role's "
+                        "approval, or record the truthful classification"
+                    )
         if amendment.state == "proposed" and (
             amendment.approved_by or amendment.approved_at
         ):

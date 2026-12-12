@@ -37,6 +37,8 @@ Refusal and finding codes
 ``CANCELLED-WITHOUT-REASON``   a cancellation records no reason
 ``CANCELLED-WITHOUT-SOURCE-VERDICT`` a research cancellation omits its verdict
 ``GO-WITH-CHANGES-UNAMENDED``  a ``go-with-changes`` adjustment has no amendment
+``RENDER-PIN-STALE``           the live ``roadmap-tree`` region digest and
+                               ``LIVE_REGION_SHA256`` disagree at the commit
 
 A ``type: batch`` parent is refused through the same list, because its
 ``closure.state: done`` is an integrated acceptance rather than one task's
@@ -101,10 +103,26 @@ ACCEPTOR_ROLES = frozenset({"validator", "maintainer"})
 AMENDMENT_EVIDENCE = "AMENDMENT:"
 #: The one durable home of a validation report; a tmp lane report never stands in.
 VALIDATION_REPORT_PREFIX = ".ai/tasks/validation/"
+#: The rendered document whose generated region a closure that moves a task
+#: changes, and the module that pins that region. Both are read as blobs of the
+#: verified commit, never the working tree.
+ROADMAP_DOCUMENT = "docs/ROADMAP.md"
+RENDER_PIN_SOURCE = "tests/test_roadmap_render.py"
+#: The marker pair the renderer emits and the constant the regression control
+#: pins. ``tests/test_check_task_move.py`` asserts these equal
+#: ``planning_render``'s markers and the render module's pin on the live document,
+#: so a renamed marker or constant cannot silently disable this guard.
+ROADMAP_TREE_BEGIN = "<!-- BEGIN:roadmap-tree -->"
+ROADMAP_TREE_END = "<!-- END:roadmap-tree -->"
+RENDER_PIN_NAME = "LIVE_REGION_SHA256"
 _MISSING = "<missing>"
 _DIGEST = re.compile(r"[0-9a-f]{64}")
 _COMMIT = re.compile(r"(?:[0-9a-f]{40}|[0-9a-f]{64})")
 _CRITERION_EVIDENCE = re.compile(r"^\s*AC(\d+)\s*:")
+_RENDER_PIN = re.compile(
+    rf"^{re.escape(RENDER_PIN_NAME)}\s*=\s*\(?\s*[\"']([0-9a-f]{{64}})[\"']",
+    re.MULTILINE,
+)
 
 
 def git(*args: str) -> bytes:
@@ -641,6 +659,82 @@ def _batch_closure_findings(
     return problems
 
 
+def region_digest(document: str) -> str | None:
+    """Return the SHA-256 of the ``roadmap-tree`` region, or ``None`` when absent.
+
+    The digest is taken over the region's own lines joined by ``\\n``, markers
+    included, exactly as ``tests/test_roadmap_render.py`` pins it. The document's
+    line endings are normalised before the split, so a CRLF checkout and an LF
+    checkout agree on the digest. A repeated marker or an ``end`` before its
+    ``begin`` is not a region, so the caller is inert rather than guessing.
+    """
+    lines = document.replace("\r\n", "\n").split("\n")
+    if lines and lines[-1] == "":
+        lines.pop()
+    starts = [
+        index for index, line in enumerate(lines) if line.strip() == ROADMAP_TREE_BEGIN
+    ]
+    ends = [
+        index for index, line in enumerate(lines) if line.strip() == ROADMAP_TREE_END
+    ]
+    if len(starts) != 1 or len(ends) != 1 or ends[0] < starts[0]:
+        return None
+    body = "\n".join(lines[starts[0] : ends[0] + 1])
+    return hashlib.sha256(body.encode("utf-8")).hexdigest()
+
+
+def live_region_pin(pin_source: str) -> str | None:
+    """Return the ``LIVE_REGION_SHA256`` one render module pins, or ``None``."""
+    match = _RENDER_PIN.search(pin_source)
+    return match.group(1) if match is not None else None
+
+
+def _committed_blob(commit: str, path: str) -> str | None:
+    """Return one file's text at ``commit``, or ``None`` when it is absent."""
+    try:
+        raw = git("show", f"{commit}:{path}")
+    except subprocess.CalledProcessError:
+        return None
+    try:
+        return raw.decode("utf-8")
+    except UnicodeDecodeError:
+        return None
+
+
+def render_pin_findings(commit: str) -> list[str]:
+    """Refuse a closure whose generated region and its pin disagree at ``commit``.
+
+    The ``docs/ROADMAP.md`` region renders task state labels and counts, so a move
+    between queues changes it. The pin in ``tests/test_roadmap_render.py`` is the
+    regression control over those bytes, and the rule is that the render and the
+    re-pin land in the same commit (see the ``Closure`` clause of
+    ``docs/00-overview/development-process.md``). Both facts are read as blobs of
+    the verified commit, so the answer is decided at the revision the closure
+    claims rather than in a working tree that may already be re-rendered.
+
+    The guard is inert when either file, the constant or the region is absent, so
+    a disposable fixture repository and a closure whose region already matches the
+    pin are unaffected. A difference is the only refusal, and it names both
+    digests and the next action.
+    """
+    document = _committed_blob(commit, ROADMAP_DOCUMENT)
+    pin_source = _committed_blob(commit, RENDER_PIN_SOURCE)
+    if document is None or pin_source is None:
+        return []
+    pin = live_region_pin(pin_source)
+    region = region_digest(document)
+    if pin is None or region is None or pin == region:
+        return []
+    return [
+        f"RENDER-PIN-STALE: the {ROADMAP_TREE_BEGIN!r} region in "
+        f"{ROADMAP_DOCUMENT} digests {region} at {commit}, but {RENDER_PIN_NAME} "
+        f"in {RENDER_PIN_SOURCE} pins {pin}; a closure that moves a task "
+        "regenerates the region and re-pins it in the same commit - next: run "
+        "roadmap.py render, set the pin to the new region digest, and re-run the "
+        "render module before committing"
+    ]
+
+
 def closure_findings(
     record: Mapping[str, object],
     index: Mapping[str, tuple[Path, Mapping[str, object]]] | None = None,
@@ -864,6 +958,7 @@ def verify(
     index = _task_documents(root if root is not None else Path.cwd())
     _check_prerequisites(document, index)
     problems = closure_findings(document, index, root, during_move=True)
+    problems.extend(render_pin_findings(commit))
     if problems:
         raise ValueError("; ".join(problems))
     logger.info("Verified task move in %s", commit)

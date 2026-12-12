@@ -24,6 +24,7 @@ the ``closure-state`` class and its promotion owner.
 
 from __future__ import annotations
 
+import hashlib
 import importlib.util
 import re
 import shutil
@@ -345,6 +346,176 @@ def _move(
         repo, "verify", _TASK_RELATIVE, record, protected, commit, *args
     )
     return result, done_path, record, protected, commit
+
+
+# ---------------------------------------------------------------------------
+# The render pin the closing commit must move with the region (task 426)
+# ---------------------------------------------------------------------------
+
+_ROADMAP_DOCUMENT = "docs/ROADMAP.md"
+_RENDER_PIN_SOURCE = "tests/test_roadmap_render.py"
+_NO_PIN = "0" * 64
+
+
+def _roadmap_document(*region: str) -> str:
+    """Return a roadmap document carrying one marker-delimited region."""
+    return "\n".join([
+        "# Roadmap",
+        "",
+        "<!-- BEGIN:roadmap-tree -->",
+        *region,
+        "<!-- END:roadmap-tree -->",
+        "",
+        "## Hand prose",
+        "",
+    ])
+
+
+def _pin_source(pin: str | None) -> str:
+    """Return a render module carrying one ``LIVE_REGION_SHA256`` pin, or none."""
+    if pin is None:
+        return '"""A render module without a pin."""\n'
+    return (
+        '"""A render module with one pinned region."""\n'
+        "\n"
+        "LIVE_REGION_SHA256 = (\n"
+        f'    "{pin}"\n'
+        ")\n"
+    )
+
+
+def _region_digest(*region: str) -> str:
+    """Return the digest the regression control pins for a marker-wrapped region."""
+    body = "\n".join([
+        "<!-- BEGIN:roadmap-tree -->",
+        *region,
+        "<!-- END:roadmap-tree -->",
+    ])
+    return hashlib.sha256(body.encode("utf-8")).hexdigest()
+
+
+def _pin_repository(repo: Path, *, region: tuple[str, ...], pin: str | None) -> None:
+    """Write the roadmap document and the render module the move will read."""
+    _write(repo, _ROADMAP_DOCUMENT, _roadmap_document(*region))
+    _write(repo, _RENDER_PIN_SOURCE, _pin_source(pin))
+
+
+def test_a_stale_render_pin_refuses_the_move(tmp_path: Path) -> None:
+    """A region that differs from its pin is refused with both digests named."""
+    repo = _repository(tmp_path)
+    region = ("flowchart TD", "    t_389[stale]")
+    _pin_repository(repo, region=region, pin=_NO_PIN)
+    original = _base_text()
+
+    result, *_ = _move(repo, original, _closed(original, _closure()))
+
+    assert result.returncode == 1
+    assert "RENDER-PIN-STALE" in result.stderr
+    assert _region_digest(*region) in result.stderr
+    assert _NO_PIN in result.stderr
+    assert "render" in result.stderr
+
+
+def test_a_region_rendered_and_re_pinned_in_the_closing_commit_verifies(
+    tmp_path: Path,
+) -> None:
+    """The render and the re-pin land in the move commit, so the pin matches there."""
+    repo = _repository(tmp_path)
+    region = ("flowchart TD", "    t_389[current]")
+    _pin_repository(repo, region=region, pin=_NO_PIN)
+    original = _base_text()
+    _write(repo, _TASK_RELATIVE, original)
+    snapshot = _run(repo, "snapshot", _TASK_RELATIVE)
+    assert snapshot.returncode == 0, snapshot.stderr
+    record, protected = _digests(snapshot.stdout)
+    _commit(repo, "snapshot")
+    # The closing commit regenerates the region and re-pins it in one write.
+    _pin_repository(repo, region=region, pin=_region_digest(*region))
+    _write(repo, _done_relative(_TASK_RELATIVE), _closed(original, _closure()))
+    (repo / _TASK_RELATIVE).unlink()
+    commit = _commit(repo, "move")
+
+    result = _run(
+        repo,
+        "verify",
+        _TASK_RELATIVE,
+        record,
+        protected,
+        commit,
+        "--milestone",
+        "PWF-01",
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert "Verified task move" in result.stderr
+
+
+def test_a_region_that_already_matches_the_pin_verifies(tmp_path: Path) -> None:
+    """A closure whose region already equals the pin is unaffected by the guard."""
+    repo = _repository(tmp_path)
+    region = ("flowchart TD", "    t_389[current]")
+    _pin_repository(repo, region=region, pin=_region_digest(*region))
+    original = _base_text()
+
+    result, *_ = _move(repo, original, _closed(original, _closure()))
+
+    assert result.returncode == 0, result.stderr
+
+
+def test_the_render_guard_is_inert_without_the_pin_constant(tmp_path: Path) -> None:
+    """A render module with no ``LIVE_REGION_SHA256`` leaves the guard inert."""
+    repo = _repository(tmp_path)
+    _pin_repository(repo, region=("flowchart TD", "    t_389[current]"), pin=None)
+    original = _base_text()
+
+    result, *_ = _move(repo, original, _closed(original, _closure()))
+
+    assert result.returncode == 0, result.stderr
+
+
+def test_the_render_guard_is_inert_without_the_document(tmp_path: Path) -> None:
+    """A repository with no ``docs/ROADMAP.md`` leaves the guard inert."""
+    repo = _repository(tmp_path)
+    _write(repo, _RENDER_PIN_SOURCE, _pin_source(_NO_PIN))
+    original = _base_text()
+
+    result, *_ = _move(repo, original, _closed(original, _closure()))
+
+    assert result.returncode == 0, result.stderr
+
+
+def test_the_guard_uses_the_renderers_markers_and_the_controls_pin(
+    planning_state_module: types.ModuleType,
+    planning_graph_module: types.ModuleType,
+    roadmap_module: types.ModuleType,
+) -> None:
+    """The guard's markers, document and digest are the renderer's and the control's."""
+    helper = _load("check_task_move_direct", _SCRIPT)
+    planning_render = _load("planning_render", _TOOLS / "planning_render.py")
+    control = _load(
+        "test_roadmap_render_peer",
+        _REPO_ROOT / "tests" / "test_roadmap_render.py",
+    )
+    document = (_REPO_ROOT / _ROADMAP_DOCUMENT).read_text(encoding="utf-8")
+    lines, _newline, _trailing = roadmap_module.read_document(
+        _REPO_ROOT / _ROADMAP_DOCUMENT
+    )
+    region = roadmap_module.region_between(
+        lines, planning_render.BEGIN_MARKER, planning_render.END_MARKER
+    )
+    assert region is not None
+    body = "\n".join(lines[region.start : region.stop])
+
+    assert helper.ROADMAP_TREE_BEGIN == planning_render.BEGIN_MARKER
+    assert helper.ROADMAP_TREE_END == planning_render.END_MARKER
+    assert helper.ROADMAP_DOCUMENT == control.ROADMAP_DOC
+    assert helper.region_digest(document) == hashlib.sha256(
+        body.encode("utf-8")
+    ).hexdigest()
+    pinned = getattr(control, helper.RENDER_PIN_NAME)
+    assert helper.region_digest(document) == pinned
+    control_source = (_REPO_ROOT / _RENDER_PIN_SOURCE).read_text(encoding="utf-8")
+    assert helper.live_region_pin(control_source) == pinned
 
 
 # ---------------------------------------------------------------------------
