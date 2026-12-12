@@ -59,8 +59,8 @@ defects above is a statement about behaviour.
 | MAINT-01 | Test environment and queue hygiene | planned | tech-lead | 6 conditions, listed below | pending | pending |
 
 Track `maint`. The row above mirrors `.ai/roadmap.yaml` (id, title, status and owner); the registry
-wins on any disagreement. The milestone is registered at `planned` with no plan pointer, so this page
-names no plan.
+wins on any disagreement. The milestone is registered at `planned`, and the plan it executes under is
+named in [Plan](#plan).
 
 **Accepts when** all of the following hold:
 
@@ -79,12 +79,12 @@ names no plan.
 
 ### Plan
 
-The plan pointer is pending: the registry row carries no plan path at `planned`, and one is recorded
-at the `planned → in-progress` transition, which is the transition
-[Development Process → Milestone lifecycle](../00-overview/development-process.md#milestone-lifecycle)
-owns. Task state lives in the task files and is joined to this milestone through `roadmap_milestone`,
-so this page carries no task status, no count of what remains and no evidence link. Acceptance is
-the maintainer's gate and is decided at a pinned revision, not by registration.
+[The publication capacity and test environment plan](../../.ai/plans/97-publication-capacity-and-test-environment.md)
+carries the lane order and the dependency edges that fix it, the decisions settled before dispatch,
+the gates each lane is judged by and the exit criteria this milestone is accepted against. Task state
+lives in the task files and is joined to this milestone through `roadmap_milestone`, so this page
+carries no task status, no count of what remains and no evidence link. Acceptance is the maintainer's
+gate and is decided at a pinned revision, not by registration.
 
 ### Scope
 
@@ -99,3 +99,10 @@ A passing gate is the point of the milestone, not a claim it may make about the 
 conditions ask for a gate that runs, an isolation defect that is explained, a decision that is
 written down and a dead field that is ruled on. None of them is satisfied by raising a limit, a cap
 or a timeout in place of the fix.
+
+A **test-harness** ceiling is neither a counter-example to that rule nor a precedent for raising one.
+The task in this batch that raises the test container's memory does so under an explicit maintainer
+decision, and what the resource buys is a gate that can complete at all, not a shorter run: the value
+lives in the test stack, never becomes a product envelope and closes no performance finding.
+[`PERF-R3`](../00-overview/decision-register.md#performance-and-single-pass-processing) is the
+ruling that forbids the performance reading, and it is linked rather than restated.

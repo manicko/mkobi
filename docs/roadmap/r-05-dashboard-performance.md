@@ -136,8 +136,8 @@ measured baseline is an acceptance condition, not a claim to be restated here.
 | PERF-02 | Publication phase capacity | planned | tech-lead | 6 conditions, listed below | pending | pending |
 
 Track `perf`. The row above mirrors `.ai/roadmap.yaml` (id, title, status and owner); the registry
-wins on any disagreement. The milestone has no plan pointer and no `review_by` yet: both are set at
-the `planned → in-progress` transition.
+wins on any disagreement. The milestone carries no `review_by` yet: the date is set at the
+`planned → in-progress` transition.
 
 **Accepts when** all of the following hold:
 
@@ -156,6 +156,15 @@ the `planned → in-progress` transition.
   recorded as not reproduced there, with the observation attached
 - The PERF-01 measurement environment is reused verbatim, or a re-pin records why it moved and keeps
   every before/after inside one environment
+
+### Plan
+
+[The publication capacity and test environment plan](../../.ai/plans/97-publication-capacity-and-test-environment.md)
+carries the lane order and the dependency edges that fix it, the decisions settled before dispatch,
+the gates that judge the capacity lane and the exit criteria this milestone is accepted against. Task
+state lives in the task files and is joined to this milestone through `roadmap_milestone`, so this
+page carries no task status, no count of what remains and no evidence link. Acceptance is the
+maintainer's gate and is decided at a pinned revision, not by registration.
 
 ### Scope
 

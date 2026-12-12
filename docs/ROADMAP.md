@@ -32,7 +32,7 @@ related:
 | [TRR-02](roadmap/r-04-theiss-row-reduction.md#trr-02) | in-progress | tech-lead | 12 | 216 - Verify Theiss filter behavior and compare dashboard read timings |
 | [DAI-01](roadmap/r-05-dashboard-interaction-architecture.md#dai-01) | in-progress | tech-lead | 1 | 382 - Verify integrated interaction and performance |
 | [M03](roadmap/r-02-m03-release.md#m03) | blocked | maintainer | 2 | Maintainer publishes the PR workflow, runs the hosted pilot, and supplies the registry and rollback inputs |
-| [PERF-02](roadmap/r-05-dashboard-performance.md#perf-02) | planned | tech-lead | 2 | 386 - Re-derive the publication phase's dominant term at corpus scale |
+| [PERF-02](roadmap/r-05-dashboard-performance.md#perf-02) | planned | tech-lead | 1 | 386 - Audit, research, decide and apply the publication phase's dominant term |
 | [MAINT-01](roadmap/r-06-maintenance-quality.md#maint-01) | planned | tech-lead | 5 | 381 - Raise the test-app container memory so the full gate runs in one process |
 <!-- END:now -->
 
