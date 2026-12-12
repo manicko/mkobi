@@ -139,7 +139,7 @@ milestones:
   - id: PERF-01
     track: perf
     title: Dashboard performance and single-pass architecture
-    status: in-progress
+    status: accepted
     owner: tech-lead
     plan: .ai/plans/96-dashboard-performance-and-single-pass-architecture.md
     review_by: 2026-12-24

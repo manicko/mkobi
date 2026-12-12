@@ -50,7 +50,7 @@ both defects; what the code does now, and the history of what it replaced, are o
 
 | ID | Milestone | Status | Owner | Accepts when | Evidence | Reviewed |
 | --- | --- | --- | --- | --- | --- | --- |
-| PERF-01 | Dashboard performance and single-pass architecture | planned | tech-lead | 9 conditions, listed below | pending | pending |
+| PERF-01 | Dashboard performance and single-pass architecture | accepted | tech-lead | 9 conditions, listed below | pending | pending |
 
 Track `perf`. The row above mirrors `.ai/roadmap.yaml` (id, title, status and owner); the
 registry wins on any disagreement.
@@ -101,22 +101,11 @@ the statement.
 
 ### Plan
 
-[Plan 96 - Dashboard performance and single-pass architecture](../../.ai/plans/96-dashboard-performance-and-single-pass-architecture.md)
-carries the dispatch order, the fixed decisions and the gates the batch is measured against; it
-carries no task status. Task state lives in the task files and is joined through
-`roadmap_milestone`. The registry row carries no `review_by` yet: it is set at the
-`planned → in-progress` transition.
-
-**Evidence state.** The implementation tasks this plan sequences (`369`–`376`) have landed in the
-tree: the aggregate-row accounting, the single materialised transformation per member, the
-vectorised blank diagnostics, the publication probe gate, and the read path's one execution per
-reduction with its derived census. The synchronisation of the pages those changes rewrote is
-`377`. Independent verification (`378`) is the remaining lane, and it is the only one that may
-score the batch — the lane that executes a change never judges it — so nothing on this page is a
-verdict. The evidence homes are named, not reproduced: the T1/T2 before record is
-`.ai/research/370-perf-01-baseline.md`, and the independent verification report is
-`.ai/tasks/validation/perf-01-verification.md`. No measurement is copied onto this page, and
-nothing here is an acceptance claim; [Status](#status) owns that boundary.
+The plan that sequenced this batch, the T1/T2 baseline record and the independent verification
+report were purged at acceptance and are recoverable from git history at the accepting commit
+`df0d98c9`. Task state lived in the task files and joined this milestone through
+`roadmap_milestone`. No measurement is copied onto this page, and nothing here is an acceptance
+claim; [Status](#status) owns that boundary.
 
 ### Scope
 
