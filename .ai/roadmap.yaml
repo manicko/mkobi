@@ -223,3 +223,20 @@ milestones:
       - C9 · Downstream work becomes ready only after the parent's integrated acceptance is recorded; a member's independent completion never releases a dependent, and a cancelled prerequisite never satisfies one
       - C10 · `roadmap render` produces the batch hierarchy, the internal batch graph and the real next actions automatically, with membership, orchestration and scheduling dependencies visibly distinct; retention preserves the integrated outcome evidence in the objective records while keeping retired ids resolvable; and independent task execution outside a batch shows no regression
 
+  - id: AMD-01
+    track: pwf
+    title: Requirement amendment semantics
+    status: planned
+    owner: tech-lead
+    plan: .ai/plans/99-requirement-amendments.md
+    review_by: 2027-01-15
+    accepts_when:
+      - "C1 · OBJ-015/C1 - an objective criterion keeps its admitted text and stable id, an authorised replacement is an append-only amendment, and the effective criterion is derived from its approved amendment history"
+      - "C2 · OBJ-015/C2 - criterion replacement is its own amendment kind, distinct from scope reduction and waiver, and records the criterion, replacement text, actor, date, rationale, classification and approval authority while `field` keeps one meaning"
+      - "C3 · OBJ-015/C3 - the planner proposes, a validator may approve a clarification or a stronger verification inside approved scope, maintainer approval is mandatory for a weakening, a product-intent change, a mandatory-scope expansion or the removal of an obligation, and a scope authorisation names the specific criterion"
+      - "C4 · OBJ-015/C4 - evidence binds to the criterion revision or a deterministic content fingerprint, an amended criterion is never satisfied by prior evidence, and an explicit revalidation or new evidence is required"
+      - "C5 · OBJ-015/C5 - an acceptance claim that represents an objective criterion references `OBJ-NNN/Cn` rather than copying its text, genuine milestone-wide criteria carry stable ids rather than positional `item-N`, and generated plans and roadmap views resolve the effective text"
+      - "C6 · OBJ-015/C6 - an approved amendment triggers impact analysis across objectives, tasks, batches, dependencies, documentation and verification, `plan-tasks` REPLAN is invoked where a replan is needed, and acceptance against a superseded requirement is refused"
+      - "C7 · OBJ-015/C7 - an acceptance report shows the admitted and the effective text when they differ, with authority, revision and matching evidence, and amendment history survives archival cleanup"
+      - "C8 · OBJ-015/C8 - existing objective records remain valid, affected milestone claims and references are explicitly migrated, and the original R08 wording is recovered from Git history and its authorised amendment reconstructed without fabricated evidence"
+

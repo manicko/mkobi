@@ -1,0 +1,139 @@
+id: '421'
+title: "Resolve and mark the effective criterion in plans and generated roadmap views"
+type: implementation
+status: pending
+priority: high
+risk: medium
+roadmap_milestone: AMD-01
+objective: OBJ-015
+executor: implementor
+verification_owner: validator
+
+depends_on:
+  - "416"
+  - "419"
+  - "420"
+
+source_reference: .ai/plans/99-requirement-amendments.md
+source_section: >-
+  "Decisions already fixed" items 1, 5 and 6, and the `C1`/`C5` claim rows.
+source_findings: ["AM-1"]
+
+description: >-
+  Make the generated roadmap resolve a requirement claim to its effective text and say so when that
+  text differs from the admitted one. The seam is real, not nominal: `_milestone_cell` renders
+  `[ID](track#slug)` and `render_dependency_graphs` renders task scheduling, so neither can carry a
+  claim, and `render_milestone_hierarchy` prints the milestone title and, only in a split panel, an
+  objective's statement. The task therefore adds a claims block under each milestone heading, emitted
+  from `render_hierarchies`, which already holds the corpus the derivation needs, resolves each
+  `OBJ-NNN/Cn` claim through `planning_state`'s one effective-criterion derivation, and marks an
+  amended criterion with its approving authority and revision rather than silently replacing it. The
+  renderer re-derives no text and never edits a view by hand; the marker stays out of Mermaid node ids
+  and is `_one_line`-safe. A second render of unchanged state is byte-identical. A renderer change
+  without regenerating `docs/ROADMAP.md` in the same commit is a hard failure: `roadmap.py` compares
+  the generated region line by line and reports `roadmap-tree` `FAIL` on the first difference.
+
+goals:
+  - resolve `OBJ-NNN/Cn` references to the effective criterion text in generated views
+  - add the claims seam at the one place that can render requirement text
+  - mark an amended criterion with its authority and revision
+  - consume the single derivation rather than re-deriving text
+  - keep a second render byte-identical and the structural validator green
+  - leave non-amended criteria and milestones rendered exactly as today
+
+files:
+  - path: .ai/tools/planning_render.py
+    targets:
+      - type: function
+        name: render_hierarchies
+      - type: function
+        name: render_milestone_hierarchy
+      - type: function
+        name: _one_line
+    semantic_anchors:
+      insert_after:
+        type: function
+        value: render_milestone_hierarchy
+  - path: .ai/tools/roadmap.py
+    targets:
+      - type: function
+        name: command_render
+  - path: tests/test_roadmap_render.py
+    targets:
+      - type: module
+        name: test_roadmap_render
+
+changes:
+  - action: add_code
+    description: >-
+      Render one claims block per milestone from `render_hierarchies`, resolving a reference claim
+      through `planning_state`'s effective-criterion derivation and appending a visible amendment
+      marker naming the authority and revision only when the effective and admitted texts differ.
+  - action: modify_data
+    description: >-
+      Regenerate `docs/ROADMAP.md` in the same change, so the generated region matches what
+      `roadmap.py` compares and `check` stays at `0 fail`.
+
+acceptance_criteria:
+  - >-
+    A `PWF-01` or `EB-01` claim reference renders the effective criterion text, not the reference id
+    alone and not a copied stale sentence. Evidence: the rendered fixture.
+  - >-
+    The marker is emitted from a seam that actually renders requirement text: the rendered view
+    contains the claim's effective text, and no criterion is marked through `_milestone_cell` or the
+    dependency graphs, which render no claim. Evidence: the rendered claims block.
+  - >-
+    An amended criterion is visibly marked with its approving authority and revision; an unamended
+    criterion carries no marker. Evidence: the amended/unamended fixture pair.
+  - >-
+    The renderer calls the one derivation and re-derives no text itself; the marker does not enter a
+    Mermaid node id and survives a label containing a pipe or a newline. Evidence: the call-site check
+    and the structural validator.
+  - >-
+    Two renders of unchanged state are byte-identical and the structural Mermaid validator passes.
+    Evidence: the two digests and the validator verdict.
+  - >-
+    `docs/ROADMAP.md` is regenerated in the same change and `roadmap.py check` reports `0 fail`; a
+    stale generated region is treated as a failed acceptance, not a follow-up. Evidence: the check
+    verdict after `render`.
+  - >-
+    Every non-amended milestone and task renders exactly as at the pinned baseline. Evidence: the
+    before/after generated-region comparison.
+
+acceptance_evidence:
+  - "`uv run --no-sync pytest tests/test_roadmap_render.py -q --no-cov`"
+  - "The rendered claims block with the claim's effective text and the amended-criterion marker."
+  - "The two byte-identical render digests and the structural verdict."
+  - "`uv run --no-sync python .ai/tools/roadmap.py render` then `... roadmap.py check` -> `0 fail`"
+
+tests_to_run:
+  - "uv run --no-sync pytest tests/test_roadmap_render.py -q --no-cov"
+  - "uv run --no-sync ruff check .ai/tools/planning_render.py .ai/tools/roadmap.py"
+  - "uv run --no-sync python .ai/tools/roadmap.py render"
+  - "uv run --no-sync python .ai/tools/roadmap.py check"
+
+out_of_scope:
+  - >-
+    Deciding the effective text. 416 owns the derivation.
+  - >-
+    The registry migration. 419 owns the rows.
+  - >-
+    A real Mermaid render. The structural validator is the deliverable.
+
+documentation_impact:
+  affected:
+    - path: docs/ROADMAP.md
+      action: regenerate
+
+amendments:
+  - actor: planner
+    date: 2026-12-12
+    field: description
+    rationale: >-
+      REPLAN from audit 415 (finding F8, sections 9.1 and 14). The three symbols the task named do not
+      render claim text: `_milestone_cell` renders a link and `render_dependency_graphs` renders
+      scheduling, so only `render_milestone_hierarchy` — and only in a split panel — prints an
+      objective's statement. The task now adds the claims seam at `render_hierarchies`, which holds the
+      corpus the derivation needs, and requires `docs/ROADMAP.md` regeneration in the same change
+      because `roadmap.py` compares the region line by line and reports `roadmap-tree` FAIL on the
+      first difference. The original requirements stay above.

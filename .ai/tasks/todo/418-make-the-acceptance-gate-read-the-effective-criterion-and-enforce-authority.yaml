@@ -1,0 +1,156 @@
+id: '418'
+title: "Make the acceptance gate read the effective criterion and enforce amendment authority"
+type: implementation
+status: pending
+priority: high
+risk: high
+roadmap_milestone: AMD-01
+objective: OBJ-015
+executor: implementor
+verification_owner: validator
+
+depends_on:
+  - "416"
+  - "417"
+
+source_reference: .ai/plans/99-requirement-amendments.md
+source_section: >-
+  "Decisions already fixed" items 2, 3, 4, 6 and 7, and the `C3`/`C4`/`C6`/`C7` claim rows.
+source_findings: ["AM-1"]
+
+description: >-
+  Make milestone acceptance evaluate the effective criterion and enforce who may approve a change.
+  When the admitted and the effective text differ, the report prints both, with the approving
+  authority, the revision and the matching evidence. An acceptance that rests on a criterion weakened
+  without maintainer authority is refused; so is one whose evidence is stale after an amendment or
+  whose claim is superseded by a later approved amendment. A scope authorisation clears a deferred or
+  rejected objective only when it names the specific criterion it covers, and the authority the report
+  quotes is the recorded one, never a synthesised string. Every criterion row and blocker carries the
+  objective-qualified `OBJ-NNN/Cn` identity, so the report cannot show two objectives' `C1` as one
+  requirement. The authority policy is one exported implementation, consumed by the lifecycle CLI in
+  420 rather than restated there. The six-cell evidence header and its published copy in task 396 stay
+  intact: an admitted/effective pair is printed as a sub-line inside that contract, not as a seventh
+  column.
+
+goals:
+  - evaluate the effective criterion, never the admitted text alone
+  - show admitted and effective text when they differ, with authority, revision and evidence
+  - refuse an unauthorised weakening and any acceptance that depends on it
+  - refuse acceptance against a superseded requirement or stale evidence
+  - require a scope authorisation to name the criterion it covers, and quote the recorded authority
+  - key every row and blocker on `OBJ-NNN/Cn` so two objectives cannot collide
+  - export the one authority policy the amend CLI consumes
+
+files:
+  - path: .ai/tools/planning_acceptance.py
+    targets:
+      - type: function
+        name: milestone_accept_check
+      - type: function
+        name: criterion_evidence_table
+      - type: function
+        name: scope_amendment
+      - type: function
+        name: _objective_blockers
+      - type: function
+        name: _evidence_blockers
+      - type: constant
+        name: AMENDMENT_SCOPE_FIELDS
+      - type: class
+        name: ScopeAmendment
+    semantic_anchors:
+      insert_after:
+        type: constant
+        value: AMENDMENT_SCOPE_FIELDS
+  - path: tests/test_planning_acceptance.py
+    targets:
+      - type: module
+        name: test_planning_acceptance
+
+changes:
+  - action: add_code
+    description: >-
+      Add the authority policy mapping classification and change class to the roles that may approve
+      it, and consume it from the gate and, later, the CLI.
+  - action: add_code
+    description: >-
+      Extend the criterion evidence table to show the admitted text and the effective text when they
+      differ, with the authority and revision that produced the effective text.
+  - action: add_code
+    description: >-
+      Require a scope authorisation to name the criterion it covers, quote the recorded authority
+      instead of synthesising one, and suppress a reference claim's duplicate criterion row so one
+      requirement yields one row keyed on `OBJ-NNN/Cn`.
+
+acceptance_criteria:
+  - >-
+    The gate proves a criterion on its effective text; a claim whose admitted and effective text
+    differ is reported with both texts, the approving authority, the revision and the evidence row.
+    Evidence: the report fixture.
+  - >-
+    A weakening amendment without maintainer authority is refused, and an acceptance that depends on
+    it is refused with the criterion and the missing authority named. Evidence: the unauthorised
+    weakening fixture.
+  - >-
+    Acceptance against a criterion superseded by a later approved amendment, or against stale
+    evidence, is refused. Evidence: the superseded-requirement and stale-evidence fixtures.
+  - >-
+    A generic scope authorisation that names no criterion no longer clears a deferred or rejected
+    objective, and one that names its criterion does; `OBJ-013`, which is `rejected` today, keeps its
+    current verdict. Evidence: the generic-authorisation fixture and the corpus verdict.
+  - >-
+    An authority is printed as recorded and an absent authority is refused, never rendered as
+    `"<date> amendment to <field>"`. Evidence: the authority-quoting fixture.
+  - >-
+    Two objectives bound to one milestone that both declare `C1` produce two distinct rows and two
+    distinct blockers, and the fixture proving it exists before the change. Evidence: the
+    two-objective fixture.
+  - >-
+    The authority policy is one implementation consumed by the gate; 420's CLI calls it and does not
+    restate the role matrix. Evidence: the exported symbol and its two consumers.
+  - >-
+    The six `EVIDENCE_HEADER` cells are unchanged for every milestone whose claims did not move.
+    Evidence: the header assertion and task 396's published copy.
+  - >-
+    The 14-objective corpus produces the same acceptance verdict before and after for criteria that
+    never moved. Evidence: the before/after verdict comparison.
+
+acceptance_evidence:
+  - "`uv run --no-sync pytest tests/test_planning_acceptance.py -q --no-cov`"
+  - "The admitted/effective report fixture."
+  - "The unauthorised-weakening, stale-evidence and superseded-requirement refusals."
+  - "The generic-authorisation refusal and the criterion-named acceptance."
+  - "The two-objective `C1` fixture and the unchanged `EVIDENCE_HEADER` assertion."
+  - "The unchanged-corpus acceptance verdict."
+
+tests_to_run:
+  - "uv run --no-sync pytest tests/test_planning_acceptance.py -q --no-cov"
+  - "uv run --no-sync ruff check .ai/tools/planning_acceptance.py"
+  - "uv run --no-sync python .ai/tools/roadmap.py check"
+
+out_of_scope:
+  - >-
+    The propose/approve write path. 420 owns the CLI.
+  - >-
+    Resolving `OBJ-NNN/Cn` registry references. 419 owns the claim migration and its validation.
+  - >-
+    The retention purge. 422 owns it.
+
+documentation_impact:
+  no_impact_reason: >-
+    The acceptance and authority rules are documented with the amendment contract by task 423; this
+    task changes code and tests only.
+
+amendments:
+  - actor: planner
+    date: 2026-12-12
+    field: acceptance_criteria
+    rationale: >-
+      REPLAN from audit 415 (findings F4, F6 and F14, sections 6.2, 12.2 and 14). The gate was scoped
+      without the objective-qualified identity, so its report could show two objectives' C1 as one
+      requirement; without the requirement that a scope authorisation names the criterion it covers,
+      which is what the ruling demands and what _objective_blockers does not enforce; and without the
+      requirement that a recorded authority be quoted rather than synthesised as
+      "<date> amendment to <field>". The two-objective fixture is required before the change, and the
+      six-cell evidence header is fixed so task 396's published copy is not broken. The original
+      criteria stay above.
