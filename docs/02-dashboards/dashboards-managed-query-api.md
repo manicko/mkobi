@@ -190,10 +190,10 @@ in [Configuration](../06-backend/configuration.md#environment-variables).
 | Field | Type | Description |
 | --- | --- | --- |
 | `generation` | `DashboardQueryGeneration` | One complete generation for every result. |
-| `context` | `QueryContext` | Measure vocabulary, controls, business timezone, and reference date. |
+| `context` | `QueryContext` | Measure vocabulary, controls with their declared `context_slots`, business timezone, and reference date. |
 | `charts` | `list[ChartResult]` | Typed rows, comparisons, annotations, V1 scatter endpoints/summaries, V2 `profile_scatter`/`comparable_ytd`, effective scope, optional `metric_coverage`, and the refusal's `output_limit`. |
 | `options` | `list[OptionPage]` | Contextual candidates and full selected-value validity. |
-| `coverage` | `CoverageMetadata` | Observed-only date range and gap evidence. |
+| `coverage` | `CoverageMetadata` | Required `coverage` discriminator: `observed_only` range/gap evidence on a chart read, or `uncomputed` on an options-only read. |
 | `total_returned_rows` | `int` | Returned rows/points/endpoints across complete charts. |
 | `output_limit_reached` | `bool` | Whether any chart was refused by the output budget. |
 | `entity_scope` | `QueryEntityScope`, V2 only | The accepted V2 scope; absent from retained V1 responses. |
@@ -343,11 +343,22 @@ universe; subsequent pages retain the generation guard. Measures come from the
 resource vocabulary.
 
 Data-derived vocabularies that share one option context are served by **one
-grouped statement per distinct context**; a control whose own field is cleared
-has a different context and therefore its own statement. The grouped pass changes
-statement shape only: the response fields, counts, ordering, page bounds and
-authoritative `validity` are unchanged, and the work deadline and row caps stay
-as documented above.
+grouped statement per distinct context**. The grouping key is the rendered
+row-predicate identity — `_option_context_key` over the applicable row context —
+not a control's identity and not whether its own field was cleared, so two
+controls that clear fields the predicate does not render share one statement. On
+the shipped seven-control store, `entity_ids` and `profile-year` share a
+vocabulary statement — entity selection never restricts option eligibility, and
+the option context excludes the year for every control — while `category` and
+`audience` each clear the field their predicate renders and have one group each.
+The `period` control is answered by the index-supported bounds statement rather
+than the grouped vocabulary pass, and `rating` and `dimension_mode` are static and
+issue no SQL. An options-only store covering all seven controls is therefore
+**four statements: three grouped vocabulary statements plus one bounds statement**,
+with no coverage aggregate (tasks 371 and 372). The grouped pass changes statement
+shape only: the response fields, counts, ordering, page bounds and authoritative
+`validity` are unchanged, and the work deadline and row caps stay as documented
+above.
 
 **Required annotation contract and rendering:**
 
@@ -436,7 +447,8 @@ not establish complete source ingestion.
 
 ## Interaction and computation contract
 
-This section is an **approved requirement, pending implementation**. It records the
+This section is an **approved requirement**, shipped by tasks 369–374 and
+benchmarked by task 378, but **not yet verified compliant**. It records the
 maintainer ruling of 2026-12-11, kept as
 [`DIA-1`](../00-overview/decision-register.md#dashboard-interaction-and-rendering),
 [`DIA-2`](../00-overview/decision-register.md#dashboard-interaction-and-rendering),
@@ -446,74 +458,207 @@ the decision register. The remediation is milestone
 [`DAI-01`](../roadmap/r-05-dashboard-interaction-architecture.md#dai-01) (tasks
 369–382); the frontend half of the standard is
 [Frontend Architecture → Dashboard interaction standard](../07-frontend/architecture.md#dashboard-interaction-standard-normative).
-Each subsection separates what is shipped today from what is pending, and nothing
-here may be read as shipped before verification task 382 reports it.
+Each subsection separates the approved requirement from the shipped behaviour and
+its verification status. Nothing here may be read as verified compliant before
+verification task 382 reports it.
 
 ### Options-only computation boundary
 
-`chart_ids: []` is the declared options-only mode of this operation. An
-options-only read **MUST NOT** perform chart calculation and **MUST NOT** perform a
-full-relation coverage calculation; it returns index-supported observed bounds
-only, and the exact coverage calculation stays a property of a chart read. A read
-that returns chart results keeps computing coverage exactly as documented above.
+**Approved requirement.** `chart_ids: []` is the declared options-only mode of this
+operation. An options-only read **MUST NOT** perform chart calculation and **MUST
+NOT** perform a full-relation coverage calculation; it returns index-supported
+observed bounds only, and the exact coverage calculation stays a property of a
+chart read. A read that returns chart results keeps computing coverage exactly as
+documented above.
 
-- *Shipped today:* an options-only request returns no chart result.
-- *Pending:* it still pays the full coverage read. `_coverage` runs for every
-  request, including options-only, and the gap evidence it builds depends on a
-  distinct observed-date count from `observed_range` (`count(distinct …)`),
-  measured at 2.0 s on the live dataset. `DIA-4` removes that calculation from the
-  options-only path.
+**Shipped (tasks 370 and 372).** The boundary is the `chart_ids` guard in
+`DashboardQueryService.query`: an options-only request computes no chart result and
+pays for no coverage aggregate. The period control still answers from
+`_observed_bounds`, whose text `min`/`max` over `dims ->> 'date'` is served by
+`idx_aggregated_data_dashboard_graph_date` (the access path, with its EXPLAIN, is
+recorded in the [benchmark record](../../.ai/research/dai-01-option-read-benchmark.md)).
+A chart request keeps the exact coverage read.
+
+A scoped options-only request names only the controls it needs; the `options` subset
+is independent of `chart_ids`:
+
+```json
+{"chart_ids":[],"audience":"<accepted audience>","entity_scope":{"dimension_mode":"brand","category_ids":["Cat 1"],"entity_ids":["B01"]},"profile_year":2026,"options":[{"control_id":"period"},{"control_id":"category"}]}
+```
+
+Its response carries no chart, one `OptionPage` per requested control, and the
+explicit uncomputed coverage block; `generation` and `context` are present in the
+real response and omitted here, and the values and counts are illustrative:
+
+```json
+{
+  "charts": [],
+  "options": [
+    {"control_id":"period","total_count":2,"offset":0,"limit":100,
+     "values":[{"value":"2024-01-01","label":"2024-01-01"},{"value":"2026-12-05","label":"2026-12-05"}],
+     "validity":{"control_id":"period","valid":[],"invalid":[]}},
+    {"control_id":"category","total_count":9,"offset":0,"limit":100,
+     "values":[{"value":"Cat 1","label":"Cat 1"}],
+     "validity":{"control_id":"category","valid":["Cat 1"],"invalid":[]}}
+  ],
+  "coverage": {"coverage":"uncomputed","observed_start":null,"observed_end":null,"observed_date_count":0,"observed_gaps":false},
+  "total_returned_rows": 0,
+  "output_limit_reached": false,
+  "entity_scope": {"dimension_mode":"brand","category_ids":["Cat 1"],"entity_ids":["B01"]}
+}
+```
+
+The `period` page's two values are the observed inclusive bounds, not a computed
+distinct-date count: `observed_date_count` stays `0` because no full-relation
+aggregate ran, and the `uncomputed` discriminator — not that `0` — states it.
+
+**Verification.** Task 382 evaluates this boundary. No compliance verdict is
+claimed here.
 
 ### Explicit uncomputed coverage state
 
-`CoverageMetadata` gains an explicit state that separates a value that was
-**computed** from one that was **not computed**. The state's exact wire encoding is
-fixed by task 372, not by this document, and whatever encoding is chosen **MUST**
-satisfy all of the following:
+**Approved requirement.** `CoverageMetadata` exposes an explicit state that
+separates a value that was **computed** from one that was **not computed**: a
+consumer can distinguish an uncomputed value from a computed zero without having
+observed the other variant, an uncomputed value is never read or rendered as an
+observed zero, a computed observed bound remains reportable beside an uncomputed
+full-relation calculation, and a chart read keeps the exact calculation and its
+existing fields.
 
-- a consumer can distinguish an uncomputed value from a computed zero without
-  having observed the other variant;
-- an uncomputed value is never serialised as `0`, and never omitted in a form a
-  consumer could read as zero;
-- a computed observed bound remains reportable beside an uncomputed full-relation
-  calculation, so `coverage:observed_only` keeps its current meaning;
-- a chart read keeps the exact calculation and its existing fields.
+**Shipped encoding (task 372).** The state is the required
+`CoverageMetadata.coverage` discriminator, typed by `DashboardQueryCoverage`:
 
-- *Shipped today:* `coverage` reports the observed-only date range and gap
-  evidence, and has no way to state that a value was not computed.
-- *Pending:* the explicit state, its encoding (task 372) and every consumer's
-  handling of it (task 372).
+```python
+class DashboardQueryCoverage(StrEnum):
+    OBSERVED_ONLY = "observed_only"
+    UNCOMPUTED = "uncomputed"
+```
+
+`CoverageMetadata.coverage` is required at construction, so no payload can inherit a
+state it was not given. The response's own default block is
+`CoverageMetadata(coverage=DashboardQueryCoverage.UNCOMPUTED)`, so an omitted
+`coverage` block serialises as `uncomputed` — never as `observed_only` with zeroed
+counters.
+
+| Reader | `coverage` | Serialised block |
+| --- | --- | --- |
+| Chart read (`chart_ids` non-empty) | `observed_only` | `observed_start`, `observed_end`, the exact `observed_date_count`, and `observed_gaps` |
+| Options-only read (`chart_ids: []`) | `uncomputed` | `{"coverage":"uncomputed","observed_start":null,"observed_end":null,"observed_date_count":0,"observed_gaps":false}` |
+
+A consumer **MUST** read `coverage` first. Under `uncomputed` the other fields are
+the model's defaults, not measurements of this request: `observed_date_count: 0`
+does not mean zero dates were observed, `observed_start: null` is not an empty
+range, and no consumer may read or render either as an observed zero. The
+discriminator itself is never a zero and the block is never omitted. A chart read
+keeps `observed_only` with its exact counters, so a computed observed bound and an
+uncomputed full-relation calculation cannot be confused. The frontend draws no
+coverage line for `uncomputed`; see
+[Frontend Architecture → Options-only computation](../07-frontend/architecture.md#dashboard-interaction-standard-normative).
+The vocabulary is also published in
+[Database Enums → `DashboardQueryCoverage`](../09-database/enums.md#20-dashboardquerycoverage).
+
+**Verification.** Task 382 owns the compliance verdict; nothing in this subsection
+is verified compliant yet.
 
 ### Declared option dependencies (`context_slots`)
 
-`OptionControl` gains **`context_slots`**: the request slots that this control's
-option context actually reads. It is the declaration the client consumes instead
-of inferring or reconstructing filtering semantics. Server-side, an option context
-clears the control's own field and retains the other applicable row context, as
-documented above; `context_slots` publishes exactly that set so the client can
-revalidate only the controls whose declared context changed. A control kind or
-dashboard template that does not publish its slots cannot participate in scoped
-revalidation, and a dependency the declaration omits does not exist for the
-client.
+**Approved requirement.** Filter dependencies are declared by the backend on this
+option-control contract and consumed by the client; the client **MUST NOT**
+reconstruct or infer filtering semantics locally, and an edit revalidates only the
+controls whose declared context changed.
+
+**Shipped field (task 374).** `OptionControl` — the response's
+`context.controls[]` entry — carries **`context_slots`**: the request slots that
+this control's own option context actually reads. The field is additive on the
+option-control wire shape: every control publishes a JSON array of slot names,
+`[]` when the control reads no request slot, and its presence changes no option
+page, count, ordering, page bound or `validity`.
+
+The slot names are a typed vocabulary, `OptionContextSlot`:
+
+| Member | Wire value |
+| --- | --- |
+| `AUDIENCE` | `audience` |
+| `CATEGORY` | `category` |
+| `CATEGORY_IDS` | `category_ids` |
+| `ADVERTISERS` | `advertisers` |
+| `DISPLAY_BRANDS` | `display_brands` |
+| `DATE_INTERVAL` | `date_interval` |
+| `DIMENSION_MODE` | `dimension_mode` |
+| `ENTITY_IDS` | `entity_ids` |
+| `MEASURE` | `measure` |
+| `PROFILE_YEAR` | `profile_year` |
+
+The candidate vocabulary is package-shaped: a V2 entity-scope package can carry
+`audience`, `category_ids`, `date_interval`, `dimension_mode`, `entity_ids`,
+`measure` and `profile_year`; a V1 package has no entity scope and declares over
+`audience`, `category`, `advertisers`, `display_brands`, `date_interval`, `measure`
+and `profile_year` instead. `category` and `category_ids` both exist so a V1
+package's declaration stays truthful.
+
+The server derives each set rather than transcribing it: it evaluates the two
+functions the option read executes — the row context `_option_context`, compared
+through `_option_context_key`, and the value-expression key `_option_dim_key` —
+once per candidate slot, and declares a slot exactly when moving it changes one of
+those answers. The control's own slot is excluded by construction. On the shipped
+seven-control V2 Theiss store the derivation is:
+
+| Control | `context_slots` |
+| --- | --- |
+| `category` | `["audience","date_interval"]` |
+| `audience` | `["category_ids","date_interval"]` |
+| `entity_ids` | `["audience","category_ids","date_interval","dimension_mode"]` |
+| `profile-year` | `["audience","category_ids","date_interval"]` |
+| `period` | `["audience","category_ids"]` |
+| `rating` | `[]` |
+| `dimension_mode` | `[]` |
 
 A scoped option read revalidates only the controls whose declared context the edit
-changed; an edit that changes no declared slot revalidates no control. The set of
-slot names `context_slots` may carry, and its exact JSON encoding, are fixed by
-task 374; the field name is not open.
+changed; an edit that changes no declared slot revalidates no control. The client
+builds its invalidation set only from `context_slots`. When a control publishes no
+declaration, or names a slot the request shape cannot express, the client treats
+**every** slot as read — slow but correct, never stale authority. A dependency the
+declaration omits does not exist for the client: the client has no allowlist of its
+own and never infers one from a control kind or a template. A dimension-mode edit
+therefore revalidates exactly the `entity_ids` control, because its declaration
+includes `dimension_mode`, and nothing else. The client behaviour is recorded in
+[Frontend Architecture → Dependency declaration](../07-frontend/architecture.md#dashboard-interaction-standard-normative).
 
-- *Shipped today:* no `context_slots` declaration exists on the wire. The server
-  derives each control's context internally (`_option_context`, with
-  `row_conditions` as the row predicate) and the client keys one options read by
-  the whole draft, so any draft edit invalidates every vocabulary.
-- *Pending:* the field, its schema and the client's consumption of it, in task
-  374.
+**Verification.** Task 382 owns the compliance verdict; the declaration is shipped,
+not yet verified compliant.
 
 ### Options-only latency target
 
-The approved target for an options-only read is **200 ms p95** on the documented
-harness with representative datasets. It is a target, not a measurement:
-verification task 382 evaluates it reproducibly and reports before/after evidence,
-and no current number is claimed here.
+**Approved requirement.** The target for an options-only read is **200 ms p95** on
+the documented harness with representative datasets.
+
+**Shipped measurement (task 378).** The committed harness record is
+[`.ai/research/dai-01-option-read-benchmark.md`](../../.ai/research/dai-01-option-read-benchmark.md).
+It measures the shipped options-only body (`chart_ids: []`) with all seven controls
+of the Theiss store, in-process through `DashboardQueryService.query`, so snapshot
+setup, guard authorization, statement execution and assembly are inside the timed
+window. **The target is not met.**
+
+| Item | Envelope |
+| --- | --- |
+| Target | 200 ms p95 |
+| Method | Wall clock around one query call; three discarded warm-ups, then 15 measured runs on a warm session factory (shared buffers, prepared statements, package binding); nearest-rank p95 on the ascending sample |
+| Dataset | The documented shape at the declared count: 269,892 rows, 1,070 days, 3 audiences, 9 categories, 59 brands |
+| Environment | The isolated test stack: PostgreSQL 19.0, `shared_buffers = 128MB`, `work_mem = 4MB`, `max_parallel_workers_per_gather = 2`, 8 CPUs visible to the test-app container |
+| Measured | **median 2 576.6 ms, p95 3 303.2 ms** — 16.5× the target at p95, verdict **miss** |
+| Residual | One statement: the grouped option-vocabulary scan, 2 245.0 ms of the instrumented 2 576.6 ms run (**87.1 %**); the period-bounds statement is 5.0 ms |
+
+The synthetic dataset is uniform where the real store is uneven; the record's
+real-store cross-check shows the same statement dominating. Nothing was tuned,
+cached out, dropped or narrowed to reach a different number. The residual is owned
+by tasks 339 (index/GIN disposition) and 365 (chart-read capacity and the census
+decision); this document cites the measurement and changes neither guarantee.
+
+**Verification status.** Not compliant. Task 382 evaluates the target reproducibly
+and reports before/after evidence; until it does, the 200 ms p95 is an approved
+target and the measured miss is the shipped behaviour. The pointer and its numbers
+live only while the committed benchmark record lives; if that record is retired,
+this envelope retires with it.
 
 ---
 
