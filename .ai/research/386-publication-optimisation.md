@@ -155,3 +155,185 @@ The retained multi-dashboard table reached **6,703 MB at ~4.3 M live rows** with
 ## 13. Artefacts (`.ai/tmp/386/`)
 
 `d0-window-start.txt`, `d0-window-end.txt`, `d0-corpus-sha256.txt`, `d0-run{1..7}-result.json`, `d0-run{1..7}-worker.log`, `d0-run{1..7}-db.log`, `d0-run{4..7}-reset.txt`, `d0-run{4,5,6}-tablestate-post.txt`, `d0-run123-tablestate.txt`, `d0-run123-tablestate-post.txt`, `d0-rss.txt`, `d0-hostmon.txt`, and the harness (`d0_run.ps1`, `d0_reset.ps1`, `d0_runset_reset.ps1`, `d0_rss_sampler.ps1`, `d0_hostmon.ps1`, `d0_tablestate.ps1`, `d0_summarize.ps1`). None of these is shipped.
+
+---
+
+# Phase D, `L1`: the append path (recorded before `L2`)
+
+- **Revision:** `3f81f492` (`L1`), worker image named per section; `src` tree was `3f81f492` for the guarded side and `42016391` for the pre-change side (see §15.1).
+- **Evidence label:** **[M]** measured in the 0.5-CPU worker container against the recorded corpus or its declared slice; **[C]** read from the code named.
+
+## 14. A dashboard that already holds the corpus cannot be re-loaded (functional finding, outside the licence)
+
+**This is the most consequential measurement of Phase D and it is not a performance figure.** It is
+a functional defect recorded here because it was found here. `386`'s licence does not cover it:
+`.ai/research/386-publication-validation.md` §5.3 names `detect_append_overlap`'s second full staging
+pass as "named as a next measurement", not licensed. The successor is task `389`
+(`.ai/tasks/todo/389-append-overlap-outlives-the-execution-lease.yaml`), which is independent of
+`386` and must not be folded into a performance commit.
+
+**The block [M].** On dashboard `c2253fe2-c361-41c3-b0ae-e5b7cf8056a9` the first publication of the
+eleven corpus members completed normally (run 20: 677,349 stored rows, one revision increment,
+`store_ms` 272,658.4, peak RSS 433.4 MiB). The **second** publication of the same members — the
+APPEND path — failed on **all three attempts** (batch `b98258c7-1f79-4014-a183-7d02f9025f61`,
+created 19:52:44.787Z):
+
+| attempt | `finalizing_started` | stopped | wall | failure site |
+|---|---|---|---|---|
+| 1 | 19:53:36 | 19:56:49 | 193 s | `renew_publication`, `ingestion_batch_worker.py:475` |
+| 2 | 20:02:08 | 20:05:00 | 172 s | same |
+| 3 | 20:07:15 | 20:12:34 | 319 s | same |
+
+All three raise `AppException: Batch state changed or its deadline elapsed`. **No `Upserted …
+aggregates` line exists for the batch**, so no flush ever ran: neither the stored-row probe
+(`_existing_metrics_by_key`) nor any branch of `_merge_additive_chunk` executed.
+
+**The mechanism, read from the code and confirmed by the timing [C/M].** `stop_heartbeat` runs at
+`:452`; the same-session renewal at `:453` succeeds; the only work between that renewal and the
+failing one at `:475` is `detect_append_overlap` (`:463-474`) — a second full pass over the prepared
+stream (`iter_prepared_graph_chunks` again) plus `segment_key_overlap` — and **nothing renews the
+120 s execution lease while it runs**. The pass therefore outlives the lease, and the post-overlap
+renewal finds it expired.
+
+**The measurement of that pass [M].** It is not instrumented per stage, so it is priced from the
+slice where it *does* complete. Its own `overlap_ms` on three runs at **80,688 stored rows**:
+**22,495.7 / 20,379.7 / 21,570.3 ms = 0.2788 / 0.2526 / 0.2673 ms per stored row**, i.e.
+**0.25–0.28 ms/row**. × **677,349** = **171–189 s**, against a **120 s** lease. The full-corpus
+failure was observed at 193 s, inside that projected band — the projection and the observation agree.
+
+**Atomicity held [M].** The next pre-reset read on that dashboard, taken after the batch was
+declared failed, showed exactly **677,349 rows**, the same heap size, and no second
+`publication_committed` event: the failed publication wrote nothing and the dashboard kept
+revision 1.
+
+**Recorded consequence, stated plainly: a dashboard that already holds this corpus cannot be
+re-loaded with the accepted envelope.** That is a functional defect, not a performance figure. It
+is not fixed here; fixing it is task `389`'s licence, and it must not ride in on a `perf(PERF-02):`
+commit.
+
+## 15. Oracle (c): the guard's neutral branch on a live append
+
+### 15.1 Scope substitution, declared before the numbers
+
+`386` §5.2's oracle (c) is *"a second publication onto an already-published dashboard, proving the
+merged totals are unchanged and that the guard's neutral branch is neutral"*, and it is a
+**correctness** oracle, independent of any timing window. Its full-corpus form is **blocked by
+§14**: a second full-corpus publication cannot start, on either revision. The identical protocol
+therefore ran on a **declared slice**: the first **10,000 data rows of each of the same eleven
+members** (3,721,178 compressed bytes; 110,000 source rows → **80,688** published and stored
+aggregate rows; 8 graphs; **12** flush writes).
+
+Per dashboard: reset and prove the table empty (count 0, 81,920 B, largest index 16,384 B,
+`n_dead_tup` 0), apply the Theiss package, publish the eleven members once, then publish the same
+eleven members **again to the same dashboard with no reset in between**. The second publication is
+the APPEND path: the store is non-empty, the probe runs, keys are rendered, the merge fires. The
+overlap arm was exercised on every second publication (level `key_overlap`, confirmed through
+`POST …/load` with generation, warning revision and report digest).
+
+Two fresh dashboards carry the comparison: **A** on the pre-change source (`42016391` — see §16.1),
+worker image `0333749a…`; **B** on `L1`, image `c10f1b1e…`. A third pre-change dashboard **A′**
+(runs 34/35) exists only because the reset before B deletes A and truncates the table: the per-key
+join below needs a live pre-change dashboard beside B. A′ ran with B's 80,688 rows still in the
+table, so neither its `store_ms` nor its RSS is used for anything.
+
+### 15.2 Both branches exercised, and the result
+
+| dashboard | code | pub 1 `store_ms` | pub 2 `store_ms` | rows after pub 2 | revision | `publication_committed` per batch | flush writes (pub 2) | attempts (pub 1 / pub 2) | peak RSS MiB (pub 1 / pub 2) |
+|---|---|---:|---:|---:|---|---|---:|---|---|
+| **A** `df39dadd` | pre-change | 32,370.5 | 69,336.2 | **80,688** | 1 → 2 | 1 + 1 | 12 | 1 / 2 | 418.0 / 432.0 |
+| **B** `ed62063a` | `L1` | 35,180.3 | 75,024.9 | **80,688** | 1 → 2 | 1 + 1 | 12 | 1 / 3 | 272.7 / 342.1 |
+| **A′** `7920b7b9` | pre-change | 39,465.2 | 77,443.2 | **80,688** | 1 → 2 | 1 + 1 | 12 | 1 / 3 | not sampled |
+
+- Publication 1 on each dashboard exercises the guard's **taken** branch (empty store: no probe,
+  no key render). Publication 2 exercises the **neutral** branch (non-empty store: probe runs, keys
+  render, merge fires). Both are now measured end to end on the same data.
+- **The stored row count after the second publication is 80,688 on all three dashboards** — the
+  unique-key count of the first publication, not twice it: the second publication merged in place.
+- **Revision and commits:** each batch emitted exactly **one** `publication_committed` event and
+  advanced the revision by exactly one (1 → 2). No revision moved inside a batch. The extra attempts
+  on a second publication (A 2, B 3, A′ 3) are confirmation/queue round-trips and committed
+  nothing — the atomicity evidence, and it is code-independent: A and A′ differ in attempt count on
+  the *same* pre-change code.
+
+**Per-key comparison, rule stated exactly.** Dashboards A′ (pre-change, live) and B (`L1`), joined
+on the stored identity `(graph name, dims::text)`, read in one ordered merge pass; every float leaf
+compared as `repr(float(f"{value:.12g}"))` (**twelve significant decimal digits**), every string,
+null, key and list compared exactly, key sets required to match one for one:
+
+- keys: 80,688 vs 80,688, **0 mismatches, 0 one-sided**;
+- **rounded 12-significant-digit mismatches: 0 of 80,688**;
+- raw equality: **8,322 of 80,688** rows differ (10.31 %), float tails only. Example — one key
+  (`Динамика объемов`, 2024-01-03, `RENEWAL`): `112.84826360799998` on A′ vs `112.848263608` on B,
+  with every count `118` on both sides. That is the aggregation's tail, the class the byte-identity
+  differential already documented, not the merge's.
+- **Exact-merge signature on both sides:** across 80,688 `eligible_facts` values, **322,752**
+  measure `observed` counts and **161,376** pair `joint_observed` counts, **zero are odd** — the
+  second publication doubled every additive count exactly, on A′ and on B alike.
+
+**Readiness surface.** Identical between A and B, because a package-bound dashboard emits no
+verdict by construction (`data_service.py:702` returns before `filter_fields_readiness`;
+`dashboard_service.py:879` returns `None` before `publish_filter_readiness`):
+
+- detail read: `package_binding` present, `effective_filters` **null**, no declared filters;
+- flat aggregated read, with the submitted `audience` filter **and** without any filter:
+  **409 `dashboard_package_query_required`**, response bodies byte-equal between A and B;
+- managed package query (`audience: "W 30-50"`, `entity_scope.dimension_mode: brand`, empty
+  scopes): **200**, 11 charts, payloads equal under the same twelve-significant-digit rule with the
+  response's own `generation.dashboard_id` masked (its only differing leaf).
+
+No `generation_mixed` outcome can arise here, and nothing the four verdicts could reach differs
+between the two sides.
+
+### 15.3 What this oracle does and does not cover
+
+- The comparison ran on **12 flush writes**, not the corpus's 85, and the slice's dimension-value
+  distribution is not the corpus's. It exercises every code path in order (fresh publish → probe →
+  key render → merge → in-place update) but not the corpus's key width, cardinality or per-flush
+  cost distribution.
+- It is a **correctness** result. No timing conclusion is drawn from any of these six publications.
+- The full-corpus append path — the production re-load shape — remains **blocked** (§14), so there
+  is no corpus-scale append evidence for or against `L1`; the guard's neutral branch is proven on
+  the slice only.
+
+## 16. The append path's per-row `store_ms` is roughly double the fresh path's, and nothing here attributes it
+
+On this slice the second publication's `store_ms` is **1.96–2.14×** the first for identical row
+counts (A 69,336.2 / 32,370.5 = 2.14; B 75,024.9 / 35,180.3 = 2.13; A′ 77,443.2 / 39,465.2 = 1.96),
+with `overlap_ms` reported and counted **separately** (20,379.7–22,495.7 ms, outside `store_ms`).
+
+The candidates, named but **not attributed** — nothing in this set separates them:
+
+1. the per-chunk stored-row probe, `_existing_metrics_by_key` (`manager.py`): one `LATERAL` join per
+   chunk whose `dims::text` equalities seek the 1.27 GB unique arbiter;
+2. in-place update of 80,688 existing rows against seven indexes (the UPSERT's conflict arm), which
+   the fresh path never pays;
+3. the merge itself (`merge_additive_metrics` per row, and — today — three
+   `validate_additive_metrics` calls per row; see the correction in
+   `.ai/research/386-publication-validation.md` §1.2).
+
+Recorded as: **the append path's per-row cost is roughly double the fresh path's**, which is the
+production re-load shape (`W-4`) and is measured nowhere else. It is not attributable from this
+data, and no share is claimed.
+
+### 16.1 Provenance of the two sides (for a hostile reader)
+
+The pre-change side was **not** a `git stash` and **not** a throwaway worktree: the `L1` change was
+already committed, so the single file `src/mkobi/data/storage/manager.py` was overwritten in place
+with `git show 42016391:src/mkobi/data/storage/manager.py`, verified with
+`git diff --quiet 42016391 -- src` → exit 0 (the whole `src` tree equalled `42016391`), the worker
+image rebuilt, and the committed file restored afterwards (`git diff --quiet -- src` → 0). `tests/`
+is never copied into the production image (`docker/Dockerfile` prod copies pyproject/lock/README,
+`src/`, the frontend dist and `alembic` only), and a 324-file content comparison of a retained
+pre-change image against the `L1` image differs in exactly two entries —
+`src/mkobi/data/storage/manager.py` and its compiled `__pycache__/manager.cpython-313.pyc` — with
+`frontend/dist` and `alembic` byte-identical. The only image difference between the sides is the
+`mkobi` source file.
+
+### 16.2 Artefacts (`.ai/tmp/386/`)
+
+`l1-oracle-run21-result.json`, `l1-oracle-run2{1,3,5}-worker.log`, `d0-run{20,30,32,34}-result.json`,
+`l1-oracle-run{31,33,35}-result.json`, `l1-oracle-run{31,33,35}-worker.log`,
+`l1-oracle-{A,B}-docs.txt`, `l1-oracle-{A,B}-components.txt`, `l1-oracle-compare-live.txt`,
+`l1-readiness-oracle-{A,B}-{detail,flat,package}.json`, `l1-oracle-reset-{A,A2,B}.txt`,
+`l1-rss-*.txt`, `l1-oracle-corpus`-slice scripts and the sliced corpus under `oracle-corpus/`.
+Scratch only; none of it is shipped.
