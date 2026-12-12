@@ -54,10 +54,21 @@ reserved for what the *new* schema owns:
 ``retired-id-reuse``              FAIL    a live id the receipts already retired
 ``objective-shape``               FAIL    an objective off the canonical shape
 ``archive-receipts``              FAIL    a malformed or ambiguous receipts block
+``batch-parent-missing``          FAIL    a ``batch_parent`` that names no task
+``batch-parent-not-batch``        FAIL    a parent that is not ``type: batch``
+``batch-parent-nested``           FAIL    a member whose apparent parent is a member
+``batch-is-child``                FAIL    a ``type: batch`` task carrying ``batch_parent``
+``batch-milestone``               FAIL    a member on another milestone than its parent
+``batch-no-children``             FAIL    a ``type: batch`` task no record names
+``batch-child-objective``         FAIL    a member naming no parent objective
+``batch-objective-uncovered``     FAIL    a parent objective no member serves
+``batch-no-acceptance``           FAIL    a batch declaring no acceptance criteria
+``batch-context-on-non-batch``    FAIL    ``batch_context`` outside ``type: batch``
 ``schema-unknown-field``          WARN    a key the schema does not declare
 ``schema-missing-field``          WARN    a field the contract requires
 ``schema-record-shape``           WARN    a record its own model refuses
 ``task-status``                   WARN    a status outside the closed vocabulary
+``task-type``                     WARN    a declared ``type`` outside the vocabulary
 ================================  ======  ======================================
 
 Everything else the live corpus does is ``WARN`` for the life of the
@@ -74,6 +85,28 @@ compatibility window. Two consequences are stated rather than hidden:
   interpretation or preserved verbatim in ``TaskRecord.legacy``, and so is an
   undeclared one: no field is dropped, and the model is never widened to
   ``extra="allow"``.
+
+The execution-batch shape
+-------------------------
+A batch is an ordinary task record with ``type: batch``. Its members are the
+records whose ``batch_parent`` names it, and the parent stores no member list:
+membership is derived (``Corpus.children_of``) and never written twice. The
+batch fields are typed, so ``batch_parent`` is never reported as an unknown
+field and the shared context is a block, never free prose. The structural rules
+that need the whole task set - the parent exists and is a batch, no batch is a
+member, a member shares its parent's milestone, a member's objectives are a
+non-empty subset of its parent's, the members together cover every declared
+parent objective, and the parent declares the integrated acceptance it is
+judged on - are decided in the corpus pass
+(:func:`_check_batch_structure`), not in the per-record model, because a parent
+reference, a child set and an objective union cannot be judged from one record.
+A record without ``batch_parent`` is not a member and produces no finding.
+
+``type`` stays ``str | None`` even though :data:`TASK_TYPES` names its closed
+vocabulary: two live records declare no ``type`` (each is already one
+``schema-missing-field`` warning, so a second finding would double-report the
+same absence) and a declared value outside the vocabulary is one ``task-type``
+warning, never a refused record. No existing value is renamed or migrated.
 """
 
 from __future__ import annotations
@@ -120,6 +153,21 @@ CHECK_UNKNOWN_FIELD = "schema-unknown-field"
 CHECK_MISSING_FIELD = "schema-missing-field"
 CHECK_RECORD_SHAPE = "schema-record-shape"
 CHECK_TASK_STATUS = "task-status"
+CHECK_TASK_TYPE = "task-type"
+
+#: The execution-batch structure, one class per refusal so a finding names the
+#: defect it reports. Every one of them needs the whole task set to decide, so
+#: they are raised by :func:`_check_batch_structure`, never by a record model.
+CHECK_BATCH_PARENT_MISSING = "batch-parent-missing"
+CHECK_BATCH_PARENT_NOT_BATCH = "batch-parent-not-batch"
+CHECK_BATCH_PARENT_NESTED = "batch-parent-nested"
+CHECK_BATCH_IS_CHILD = "batch-is-child"
+CHECK_BATCH_MILESTONE = "batch-milestone"
+CHECK_BATCH_NO_CHILDREN = "batch-no-children"
+CHECK_BATCH_CHILD_OBJECTIVE = "batch-child-objective"
+CHECK_BATCH_OBJECTIVE_UNCOVERED = "batch-objective-uncovered"
+CHECK_BATCH_NO_ACCEPTANCE = "batch-no-acceptance"
+CHECK_BATCH_CONTEXT_ON_NON_BATCH = "batch-context-on-non-batch"
 
 #: The classes this module owns as build-breaking. Everything else is additive
 #: and warns while the compatibility window is open.
@@ -131,6 +179,16 @@ FAIL_CHECKS = frozenset({
     CHECK_RETIRED_ID,
     CHECK_OBJECTIVE_SHAPE,
     CHECK_ARCHIVE_RECEIPTS,
+    CHECK_BATCH_PARENT_MISSING,
+    CHECK_BATCH_PARENT_NOT_BATCH,
+    CHECK_BATCH_PARENT_NESTED,
+    CHECK_BATCH_IS_CHILD,
+    CHECK_BATCH_MILESTONE,
+    CHECK_BATCH_NO_CHILDREN,
+    CHECK_BATCH_CHILD_OBJECTIVE,
+    CHECK_BATCH_OBJECTIVE_UNCOVERED,
+    CHECK_BATCH_NO_ACCEPTANCE,
+    CHECK_BATCH_CONTEXT_ON_NON_BATCH,
 })
 
 REGISTRY_PATH = Path(".ai/roadmap.yaml")
@@ -167,6 +225,23 @@ TASK_STATUSES = frozenset({
 #: ``priority``; 395 dispositions each record by name rather than the loader
 #: inventing a value.
 TASK_WINDOW_REQUIRED_FIELDS = ("type", "priority")
+
+#: The closed task-type vocabulary: the six values the live queue already uses
+#: plus the batch parent. ``TaskRecord.type`` stays ``str | None`` so that a
+#: value outside this set is one ``task-type`` warning rather than a refused
+#: record, and so that the two records declaring no type keep loading. The set
+#: is additive: no existing value is renamed, normalised or migrated.
+TASK_TYPES = frozenset({
+    "implementation",
+    "verification",
+    "operational",
+    "research",
+    "documentation",
+    "audit",
+    "batch",
+})
+#: The one type a batch parent declares and a member must not declare.
+BATCH_TYPE = "batch"
 
 MILESTONE_STATUSES = (
     "planned",
@@ -827,6 +902,70 @@ class Registry(_Record):
     milestones: Annotated[tuple[MilestoneRecord, ...], BeforeValidator(_as_tuple)] = ()
 
 
+class BatchContextUpdate(_Record):
+    """One append-only addition to a batch's shared context.
+
+    An update appends a revision-stamped entry instead of rewriting the entry it
+    follows, so a second update leaves the first one inspectable and an
+    interrupted execution resumes from the durable sequence alone.
+    """
+
+    revision: str = Field(min_length=1)
+    note: str = Field(min_length=1)
+
+
+class BatchContextRecord(_Record):
+    """The shared context a batch parent hands to every member.
+
+    The block carries the six facts a member needs before it can work -
+    ``objectives``, ``acceptance_criteria``, ``constraints``, ``findings``,
+    ``decisions`` and ``expected_evidence`` - plus the ``updates`` sequence that
+    extends them. Every fact is optional because a batch need not restate each
+    one, but a block stating none of them carries no context and is refused, so
+    an empty object can never stand in for a real hand-off.
+
+    ``objectives`` restates the parent's declared objective set for the members;
+    the declared set itself is the parent's ``objective`` field, which is what
+    the subset and coverage rules read and what objective membership derives
+    from. ``acceptance_criteria`` restates the integrated acceptance the members
+    are judged on; the acceptance gate's home stays the parent's task-level
+    ``acceptance_criteria`` field.
+    """
+
+    objectives: Annotated[
+        tuple[str, ...],
+        BeforeValidator(normalise_objective_refs),
+    ] = ()
+    acceptance_criteria: Texts = ()
+    constraints: Texts = ()
+    findings: Texts = ()
+    decisions: Texts = ()
+    expected_evidence: Texts = ()
+    updates: Annotated[
+        tuple[BatchContextUpdate, ...],
+        BeforeValidator(_as_tuple),
+    ] = ()
+
+    @model_validator(mode="after")
+    def _check_not_empty(self) -> BatchContextRecord:
+        """Refuse a context that states none of the facts it exists to carry."""
+        if not any((
+            self.objectives,
+            self.acceptance_criteria,
+            self.constraints,
+            self.findings,
+            self.decisions,
+            self.expected_evidence,
+            self.updates,
+        )):
+            raise ValueError(
+                "'batch_context' is empty; it must carry at least one of "
+                "'objectives', 'acceptance_criteria', 'constraints', 'findings', "
+                "'decisions', 'expected_evidence' or 'updates'"
+            )
+        return self
+
+
 class TaskRecord(_Record):
     """One task file, with the fields the contract needs and the legacy set.
 
@@ -836,6 +975,11 @@ class TaskRecord(_Record):
     normalised to a tuple. Every other declared legacy field, and every
     undeclared one, is kept verbatim in ``legacy`` so that a refusal is never a
     silent drop.
+
+    ``batch_parent`` is the only home of batch membership: a member names its
+    parent and the parent stores no member list. ``batch_context`` is the shared
+    context only a ``type: batch`` parent carries; the structural rules over
+    both fields are decided in :func:`_check_batch_structure`.
     """
 
     version: int = SCHEMA_VERSION
@@ -877,6 +1021,12 @@ class TaskRecord(_Record):
     verification_owner: str | None = None
     validate_gate: str | None = None
     failure_action: str | None = None
+    #: The one parent this record belongs to, when it is a batch member. Absent
+    #: is the ordinary case and is not a finding.
+    batch_parent: str | None = None
+    #: The shared context a batch parent hands to its members; refused on any
+    #: other type by :func:`_check_batch_structure`.
+    batch_context: BatchContextRecord | None = None
     #: The file this record was read from. Set by the loader and never by the
     #: document, so a duplicate-id finding can name both origins.
     source_path: str = ""
@@ -887,6 +1037,15 @@ class TaskRecord(_Record):
     def _refuse_numeric_id(cls, value: object) -> object:
         """Refuse an integer id with the message that tells the author to quote it."""
         return _quoted(value)
+
+    @field_validator("batch_parent", mode="before")
+    @classmethod
+    def _normalise_batch_parent(cls, value: object) -> object:
+        """Refuse an integer parent id, and read a blank value as no parent."""
+        quoted = _quoted(value)
+        if isinstance(quoted, str) and not quoted.strip():
+            return None
+        return quoted
 
     @field_validator(
         "depends_on",
@@ -969,6 +1128,8 @@ _TYPED_TASK_FIELDS = frozenset({
     "verification_owner",
     "validate_gate",
     "failure_action",
+    "batch_parent",
+    "batch_context",
 })
 
 #: The legacy field set, accepted by name with a normalised interpretation.
@@ -1266,6 +1427,7 @@ def _read_task(path: Path, root: Path, findings: list[Finding]) -> TaskRecord | 
         ))
         return None
     _check_task_status(record, source, findings)
+    _check_task_type(record, source, findings)
     return record
 
 
@@ -1287,6 +1449,34 @@ def _check_task_status(
             f"({'|'.join(sorted(TASK_STATUSES))})"
         )
     findings.append(warn(CHECK_TASK_STATUS, f"{source}: {detail}"))
+
+
+def _check_task_type(
+    record: TaskRecord,
+    source: str,
+    findings: list[Finding],
+) -> None:
+    """Warn once when a declared type is outside the closed vocabulary.
+
+    An absent ``type`` is silent here on purpose: it is already exactly one
+    ``schema-missing-field`` warning, and a second finding would report the same
+    absence twice - which the compatibility window counts as a regression on a
+    record this task did not touch.
+    """
+    if record.type is None:
+        return
+    declared = record.type.strip()
+    if declared in TASK_TYPES:
+        return
+    candidate = declared.lower().replace("_", "-")
+    if candidate in TASK_TYPES:
+        detail = f"type {declared!r} is outside the vocabulary; write {candidate!r}"
+    else:
+        detail = (
+            f"type {declared!r} is outside the vocabulary "
+            f"({'|'.join(sorted(TASK_TYPES))})"
+        )
+    findings.append(warn(CHECK_TASK_TYPE, f"{source}: {detail}"))
 
 
 def _partition_task(
@@ -1643,6 +1833,140 @@ def finding_identity(source: str, finding: str) -> str:
 
 
 # ---------------------------------------------------------------------------
+# The execution-batch structure
+# ---------------------------------------------------------------------------
+
+
+def _batch_children(tasks: Sequence[TaskRecord]) -> dict[str, list[TaskRecord]]:
+    """Return every parent id's members, derived from ``batch_parent`` alone."""
+    children: dict[str, list[TaskRecord]] = {}
+    for task in tasks:
+        parent_id = task.batch_parent
+        if parent_id is not None:
+            children.setdefault(parent_id, []).append(task)
+    return children
+
+
+def _check_batch_structure(
+    tasks: Sequence[TaskRecord],
+    findings: list[Finding],
+) -> None:
+    """Refuse every structurally invalid execution batch, one class per defect.
+
+    A parent reference, the child set and the union of the members' objectives
+    cannot be decided from one record, so the batch rules run here and not in a
+    record model. A record without ``batch_parent`` is not a member and is never
+    refused for membership; the one rule that can still name it is the
+    ``batch_context`` check. A corpus holding no batch produces no finding of any
+    of these classes, so the rules are silent until a batch exists. Every finding
+    names the record it refuses and the next action its owner takes.
+    """
+    index = {task.id: task for task in tasks}
+    children = _batch_children(tasks)
+
+    for task in tasks:
+        if task.type == BATCH_TYPE and task.batch_parent is not None:
+            findings.append(fail(
+                CHECK_BATCH_IS_CHILD,
+                f"{task.source_path}: a {BATCH_TYPE!r} task must not carry "
+                f"'batch_parent' ({task.batch_parent!r}); the owner must remove "
+                "the field and keep every batch at the top level",
+            ))
+        if task.batch_context is not None and task.type != BATCH_TYPE:
+            findings.append(fail(
+                CHECK_BATCH_CONTEXT_ON_NON_BATCH,
+                f"{task.source_path}: 'batch_context' belongs only to a "
+                f"{BATCH_TYPE!r} task, and this one declares type {task.type!r}; "
+                "the owner must set the type or remove the block",
+            ))
+        parent_id = task.batch_parent
+        if parent_id is None:
+            continue
+        parent = index.get(parent_id)
+        if parent is None:
+            findings.append(fail(
+                CHECK_BATCH_PARENT_MISSING,
+                f"{task.source_path}: batch_parent {parent_id!r} names no task in "
+                "either queue; the owner must point it at an existing parent task "
+                "or drop the field",
+            ))
+            continue
+        if parent.type != BATCH_TYPE:
+            findings.append(fail(
+                CHECK_BATCH_PARENT_NOT_BATCH,
+                f"{task.source_path}: batch_parent {parent_id!r} is "
+                f"{parent.source_path}, whose type is {parent.type!r} rather than "
+                f"{BATCH_TYPE!r}; the owner must make the parent a batch or drop "
+                "the membership",
+            ))
+            continue
+        if parent.batch_parent is not None:
+            findings.append(fail(
+                CHECK_BATCH_PARENT_NESTED,
+                f"{task.source_path}: batch_parent {parent_id!r} is itself a "
+                f"member of batch {parent.batch_parent!r}; nesting is refused, so "
+                "the owner must flatten the hierarchy to one parent",
+            ))
+            continue
+        if task.roadmap_milestone != parent.roadmap_milestone:
+            findings.append(fail(
+                CHECK_BATCH_MILESTONE,
+                f"{task.source_path}: roadmap_milestone "
+                f"{task.roadmap_milestone!r} differs from that of its batch parent "
+                f"{parent_id!r} ({parent.roadmap_milestone!r}); the owner must put "
+                "the member on its parent's milestone",
+            ))
+        declared = parent.objective
+        if not task.objective:
+            findings.append(fail(
+                CHECK_BATCH_CHILD_OBJECTIVE,
+                f"{task.source_path}: the member names no objective; the owner "
+                f"must name at least one objective that {parent_id!r} declares "
+                f"({', '.join(declared) or 'none declared'})",
+            ))
+            continue
+        outside = [ref for ref in task.objective if ref not in declared]
+        if outside:
+            findings.append(fail(
+                CHECK_BATCH_CHILD_OBJECTIVE,
+                f"{task.source_path}: objective {', '.join(outside)} is not "
+                f"declared by batch parent {parent_id!r} "
+                f"({', '.join(declared) or 'none declared'}); the owner must drop "
+                "it from the member or add it to the parent",
+            ))
+
+    for parent in tasks:
+        if parent.type != BATCH_TYPE:
+            continue
+        members = children.get(parent.id, [])
+        if not members:
+            findings.append(fail(
+                CHECK_BATCH_NO_CHILDREN,
+                f"{parent.source_path}: a {BATCH_TYPE!r} task that no record names "
+                "in batch_parent is not a batch; the owner must add its members "
+                "or drop the type",
+            ))
+            continue
+        if not parent.acceptance_criteria:
+            findings.append(fail(
+                CHECK_BATCH_NO_ACCEPTANCE,
+                f"{parent.source_path}: the batch declares no "
+                "'acceptance_criteria'; the owner must state the integrated "
+                "acceptance its members are judged on",
+            ))
+        covered = {ref for member in members for ref in member.objective}
+        for reference in parent.objective:
+            if reference in covered:
+                continue
+            findings.append(fail(
+                CHECK_BATCH_OBJECTIVE_UNCOVERED,
+                f"{parent.source_path}: declared objective {reference!r} is served "
+                "by no member; the owner must add a member that serves it or drop "
+                "it from the parent",
+            ))
+
+
+# ---------------------------------------------------------------------------
 # The corpus
 # ---------------------------------------------------------------------------
 
@@ -1688,6 +2012,15 @@ class Corpus:
         """
         return tuple(task for task in self.tasks if identifier in task.objective)
 
+    def children_of(self, identifier: str) -> tuple[TaskRecord, ...]:
+        """Return the tasks whose ``batch_parent`` names ``identifier``.
+
+        Batch membership is the one join into a parent and it is derived here:
+        the parent stores no member list, so :meth:`children_of` and the child's
+        own ``batch_parent`` can never disagree.
+        """
+        return tuple(task for task in self.tasks if task.batch_parent == identifier)
+
     def counts(self) -> dict[str, int]:
         """Return how many findings each ``LEVEL check`` class contributes."""
         counts: dict[str, int] = {}
@@ -1713,6 +2046,7 @@ def load_corpus(root: Path) -> Corpus:
         _attempt(findings, lambda: load_receipts(root, findings)) or ReceiptLedger()
     )
     _check_unique_ids(registry, ledger, records, receipts, findings)
+    _check_batch_structure(records, findings)
     if ledger is not None:
         _check_finding_ids(ledger, findings)
         _check_successors(ledger, findings)

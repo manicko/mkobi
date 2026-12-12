@@ -14,6 +14,10 @@ input is unproven, so each test here reproduces one way the previous
 mapping key, a duplicate id, a retired id, an unknown field, an integer id, an
 unknown version, a malformed union, a multi-document record and every way an
 objective can fall off its canonical shape.
+
+Layer 4 is the execution-batch schema of task 406: one negative fixture per
+structural refusal class, the batch context block, and the compatibility proof
+that a record without ``batch_parent`` is not a finding.
 """
 
 from __future__ import annotations
@@ -182,9 +186,88 @@ def _details(findings: list[Any], check: str) -> list[str]:
     return [finding.detail for finding in findings if finding.check == check]
 
 
+def _single_refusal(findings: list[Any], check: str) -> str:
+    """Return the detail of the one ``FAIL`` of class ``check``."""
+    matched = [finding for finding in findings if finding.check == check]
+    assert [finding.level for finding in matched] == ["FAIL"], matched
+    assert len(matched) == 1, matched
+    return matched[0].detail
+
+
 def _receipts(root: Path, text: str) -> Path:
     """Write one archive file of dependency receipts."""
     return _write(root, ARCHIVE_PATH, text)
+
+
+def _task_repository(
+    tmp_path: Path,
+    tasks: list[dict[str, Any]],
+    *,
+    objectives: list[dict[str, Any]] | None = None,
+    milestones: list[dict[str, Any]] | None = None,
+) -> Path:
+    """Build a repository whose queue holds ``tasks``, one file per record."""
+    root = tmp_path / "repo"
+    milestone_rows = [_milestone()] if milestones is None else milestones
+    objective_rows = (
+        [
+            _objective(),
+            _objective(id="OBJ-002", statement="A second objective."),
+        ]
+        if objectives is None
+        else objectives
+    )
+    _write(
+        root,
+        REGISTRY_PATH,
+        _dump({
+            "version": 1,
+            "updated": date(2026, 12, 11),
+            "tracks": {"pwf": "docs/roadmap/r-06-planning-workflow.md"},
+            "milestones": milestone_rows,
+        }),
+    )
+    _write(root, OBJECTIVES_PATH, _dump({"version": 1, "objectives": objective_rows}))
+    for task in tasks:
+        _write(root, f".ai/tasks/todo/{task['id']}-a-task.yaml", _dump(task))
+    return root
+
+
+def _batch(**overrides: Any) -> dict[str, Any]:
+    """Return one batch parent in the shape the schema asks an author for."""
+    record = _task(
+        id="010",
+        title="A batch",
+        type="batch",
+        status="in-progress",
+        roadmap_milestone="PWF-01",
+        objective=["OBJ-001", "OBJ-002"],
+        acceptance_criteria=["The integrated outcome is accepted once."],
+        batch_context={
+            "objectives": ["OBJ-001", "OBJ-002"],
+            "acceptance_criteria": ["The integrated outcome is accepted once."],
+            "constraints": ["One implementor at a time."],
+            "findings": ["Every member returns one state delta."],
+            "decisions": ["Membership is derived from batch_parent."],
+            "expected_evidence": ["One pinned revision per criterion."],
+        },
+    )
+    record.update(overrides)
+    return record
+
+
+def _member(identifier: str, parent: str, **overrides: Any) -> dict[str, Any]:
+    """Return one batch member naming its parent."""
+    record = _task(
+        id=identifier,
+        title=f"Member {identifier}",
+        status="pending",
+        roadmap_milestone="PWF-01",
+        objective=["OBJ-001"],
+        batch_parent=parent,
+    )
+    record.update(overrides)
+    return record
 
 
 # ---------------------------------------------------------------------------
@@ -890,6 +973,444 @@ def test_repeated_finding_in_one_source_is_refused(
 
 
 # ---------------------------------------------------------------------------
+# Layer 4: the execution-batch schema (task 406)
+# ---------------------------------------------------------------------------
+
+
+def test_batch_fields_are_typed_and_not_legacy(planning_state: types.ModuleType) -> None:
+    """``batch_parent`` and ``batch_context`` are typed, never undeclared keys."""
+    assert {"batch_parent", "batch_context"} <= planning_state._TYPED_TASK_FIELDS
+    assert not {"batch_parent", "batch_context"} & planning_state.LEGACY_TASK_FIELDS
+    assert {"batch_parent", "batch_context"} <= planning_state.TASK_FIELDS
+
+
+def test_batch_parent_absent_is_silent(
+    planning_state: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """A record with no ``batch_parent`` is not a member and not a finding."""
+    root = _repository(tmp_path)
+    corpus = planning_state.load_corpus(root)
+    assert corpus.findings == ()
+    assert corpus.tasks[0].batch_parent is None
+    assert corpus.tasks[0].batch_context is None
+    assert corpus.children_of("001") == ()
+
+
+def test_batch_type_parses_without_a_finding(
+    planning_state: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """``type: batch`` is a declared value, so the record loads untouched."""
+    root = _repository(tmp_path, task=_task(type="batch"))
+    findings: list[Any] = []
+    records = planning_state.load_tasks(root, findings)
+    assert len(records) == 1
+    assert records[0].type == "batch"
+    assert findings == []
+    assert planning_state.TASK_TYPES == {
+        "implementation",
+        "verification",
+        "operational",
+        "research",
+        "documentation",
+        "audit",
+        "batch",
+    }
+
+
+def test_unknown_type_warns_once_and_never_fails(
+    planning_state: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """A value outside the vocabulary is exactly one ``task-type`` warning."""
+    root = _repository(tmp_path, task=_task(type="batchh"))
+    findings: list[Any] = []
+    records = planning_state.load_tasks(root, findings)
+    assert len(records) == 1
+    details = _details(findings, planning_state.CHECK_TASK_TYPE)
+    assert len(details) == 1
+    assert TASK_PATH in details[0]
+    assert "'batchh'" in details[0]
+    assert "|batch|" in details[0]
+    assert all(finding.level == planning_state.LEVEL_WARN for finding in findings)
+
+    # A spelling the vocabulary knows after normalisation names the correction.
+    root = _repository(tmp_path / "second", task=_task(type="Batch"))
+    findings = []
+    planning_state.load_tasks(root, findings)
+    details = _details(findings, planning_state.CHECK_TASK_TYPE)
+    assert len(details) == 1
+    assert "write 'batch'" in details[0]
+
+
+def test_absent_type_keeps_its_one_missing_field_warning(
+    planning_state: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """An absent ``type`` is one ``schema-missing-field``, not a second warning."""
+    root = _repository(
+        tmp_path,
+        task={"id": "001", "title": "A task", "status": "pending", "priority": "high"},
+    )
+    findings = _findings(planning_state, root)
+    assert _details(findings, planning_state.CHECK_TASK_TYPE) == []
+    missing = _details(findings, planning_state.CHECK_MISSING_FIELD)
+    assert len(missing) == 1
+    assert "'type'" in missing[0]
+
+
+def test_a_valid_two_objective_batch_validates(
+    planning_state: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """A parent and one member per objective validate end to end."""
+    root = _task_repository(
+        tmp_path,
+        [
+            _batch(id="010"),
+            _member("011", "010"),
+            _member("012", "010", objective=["OBJ-002"]),
+        ],
+    )
+    corpus = planning_state.load_corpus(root)
+    assert corpus.findings == ()
+    assert [task.id for task in corpus.children_of("010")] == ["011", "012"]
+    assert [task.id for task in corpus.members("OBJ-001")] == ["010", "011"]
+    assert [task.id for task in corpus.members("OBJ-002")] == ["010", "012"]
+
+
+def test_a_member_objective_subset_validates(
+    planning_state: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """A member may serve a subset of its parent's objectives, even all of them."""
+    root = _task_repository(
+        tmp_path,
+        [
+            _batch(id="010"),
+            _member("011", "010", objective=["OBJ-001", "OBJ-002"]),
+            _member("012", "010", objective=["OBJ-001"]),
+        ],
+    )
+    assert planning_state.load_corpus(root).findings == ()
+
+
+def test_batch_parent_naming_no_task_is_refused(
+    planning_state: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """Refusal 1: ``batch_parent`` names a task in neither queue."""
+    root = _task_repository(tmp_path, [_member("011", "999")])
+    findings = _findings(planning_state, root)
+    detail = _single_refusal(findings, planning_state.CHECK_BATCH_PARENT_MISSING)
+    assert len(findings) == 1
+    assert "011-a-task.yaml" in detail
+    assert "'999'" in detail
+    assert "must" in detail
+
+
+def test_batch_parent_that_is_not_a_batch_is_refused(
+    planning_state: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """Refusal 2: the named parent is an ordinary task, not a batch."""
+    root = _task_repository(
+        tmp_path,
+        [
+            _task(id="010", title="An ordinary task", objective=["OBJ-001"]),
+            _member("011", "010"),
+        ],
+    )
+    findings = _findings(planning_state, root)
+    detail = _single_refusal(findings, planning_state.CHECK_BATCH_PARENT_NOT_BATCH)
+    assert len(findings) == 1
+    assert "011-a-task.yaml" in detail
+    assert "'010'" in detail
+    assert "'implementation'" in detail
+
+
+def test_nested_batch_is_refused(
+    planning_state: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """Refusals 3 and 4: no batch is a member, so no member sits one deep."""
+    root = _task_repository(
+        tmp_path,
+        [
+            _batch(id="010"),
+            _batch(id="011", batch_parent="010"),
+            _member("012", "011", objective=["OBJ-001", "OBJ-002"]),
+        ],
+    )
+    findings = _findings(planning_state, root)
+    is_child = _single_refusal(findings, planning_state.CHECK_BATCH_IS_CHILD)
+    nested = _single_refusal(findings, planning_state.CHECK_BATCH_PARENT_NESTED)
+    assert len(findings) == 2
+    assert "011-a-task.yaml" in is_child
+    assert "'010'" in is_child
+    assert "012-a-task.yaml" in nested
+    assert "'011'" in nested
+    assert "flatten" in nested
+
+
+def test_cross_milestone_member_is_refused(
+    planning_state: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """Refusal 5: a member must sit on its parent's milestone."""
+    root = _task_repository(
+        tmp_path,
+        [
+            _batch(
+                id="010",
+                objective=["OBJ-001"],
+                batch_context={"objectives": ["OBJ-001"]},
+            ),
+            _member("011", "010", roadmap_milestone="PWF-02"),
+        ],
+        milestones=[_milestone(), _milestone(id="PWF-02", title="A second milestone")],
+    )
+    findings = _findings(planning_state, root)
+    detail = _single_refusal(findings, planning_state.CHECK_BATCH_MILESTONE)
+    assert len(findings) == 1
+    assert "011-a-task.yaml" in detail
+    assert "'PWF-02'" in detail
+    assert "'PWF-01'" in detail
+
+
+def test_batch_without_a_child_is_refused(
+    planning_state: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """Refusal 6: a batch no record names is not a batch."""
+    root = _task_repository(tmp_path, [_batch(id="010")])
+    findings = _findings(planning_state, root)
+    detail = _single_refusal(findings, planning_state.CHECK_BATCH_NO_CHILDREN)
+    assert len(findings) == 1
+    assert "010-a-task.yaml" in detail
+    assert "must" in detail
+
+
+def test_child_objective_outside_the_parent_set_is_refused(
+    planning_state: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """Refusal 7: a member objective outside its parent's declared set."""
+    root = _task_repository(
+        tmp_path,
+        [
+            _batch(
+                id="010",
+                objective=["OBJ-001"],
+                batch_context={"objectives": ["OBJ-001"]},
+            ),
+            _member("011", "010", objective=["OBJ-001", "OBJ-002"]),
+        ],
+    )
+    findings = _findings(planning_state, root)
+    detail = _single_refusal(findings, planning_state.CHECK_BATCH_CHILD_OBJECTIVE)
+    assert len(findings) == 1
+    assert "011-a-task.yaml" in detail
+    assert "OBJ-002" in detail
+
+
+def test_child_without_objectives_is_refused(
+    planning_state: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """Refusal 7: a member that names no objective at all."""
+    nameless = _member("011", "010")
+    del nameless["objective"]
+    root = _task_repository(
+        tmp_path,
+        [
+            _batch(
+                id="010",
+                objective=["OBJ-001"],
+                batch_context={"objectives": ["OBJ-001"]},
+            ),
+            nameless,
+            _member("012", "010"),
+        ],
+    )
+    findings = _findings(planning_state, root)
+    detail = _single_refusal(findings, planning_state.CHECK_BATCH_CHILD_OBJECTIVE)
+    assert len(findings) == 1
+    assert "011-a-task.yaml" in detail
+    assert "names no objective" in detail
+
+
+def test_uncovered_parent_objective_is_refused(
+    planning_state: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """Refusal 8: a declared parent objective no member serves."""
+    root = _task_repository(
+        tmp_path,
+        [_batch(id="010"), _member("011", "010")],
+    )
+    findings = _findings(planning_state, root)
+    detail = _single_refusal(findings, planning_state.CHECK_BATCH_OBJECTIVE_UNCOVERED)
+    assert len(findings) == 1
+    assert "010-a-task.yaml" in detail
+    assert "'OBJ-002'" in detail
+
+
+def test_batch_without_acceptance_criteria_is_refused(
+    planning_state: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """Refusal 9: integrated acceptance must have something to accept."""
+    parent = _batch(id="010")
+    parent["acceptance_criteria"] = []
+    root = _task_repository(
+        tmp_path,
+        [parent, _member("011", "010"), _member("012", "010", objective=["OBJ-002"])],
+    )
+    findings = _findings(planning_state, root)
+    detail = _single_refusal(findings, planning_state.CHECK_BATCH_NO_ACCEPTANCE)
+    assert len(findings) == 1
+    assert "010-a-task.yaml" in detail
+    assert "acceptance_criteria" in detail
+
+
+def test_batch_context_with_no_fact_is_refused(
+    planning_state: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """A block stating none of the six shared facts carries no context."""
+    root = _repository(
+        tmp_path,
+        task=_task(
+            type="batch",
+            batch_context={
+                "objectives": [],
+                "acceptance_criteria": [],
+                "constraints": [],
+                "findings": [],
+                "decisions": [],
+                "expected_evidence": [],
+                "updates": [],
+            },
+        ),
+    )
+    findings: list[Any] = []
+    records = planning_state.load_tasks(root, findings)
+    assert records == ()
+    details = _details(findings, planning_state.CHECK_RECORD_SHAPE)
+    assert len(details) == 1
+    assert "batch_context" in details[0]
+    assert "is empty" in details[0]
+
+
+def test_batch_context_on_a_non_batch_task_is_refused(
+    planning_state: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """Refusal 10: the shared context belongs only to a batch parent."""
+    root = _task_repository(
+        tmp_path,
+        [
+            _task(
+                id="001",
+                objective=["OBJ-001"],
+                batch_context={"constraints": ["One implementor at a time."]},
+            ),
+        ],
+    )
+    findings = _findings(planning_state, root)
+    detail = _single_refusal(
+        findings,
+        planning_state.CHECK_BATCH_CONTEXT_ON_NON_BATCH,
+    )
+    assert len(findings) == 1
+    assert "001-a-task.yaml" in detail
+    assert "batch_context" in detail
+
+
+def test_integer_batch_parent_is_refused(
+    planning_state: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """An unquoted numeric parent id is refused with the quote-it message."""
+    root = _repository(tmp_path, task=_task(batch_parent=400))
+    findings: list[Any] = []
+    records = planning_state.load_tasks(root, findings)
+    assert records == ()
+    details = _details(findings, planning_state.CHECK_RECORD_SHAPE)
+    assert len(details) == 1
+    assert "batch_parent" in details[0]
+    assert "quote" in details[0]
+
+
+def test_a_parent_side_member_list_is_not_a_field(
+    planning_state: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """No second store: a ``children`` key is unknown and never typed."""
+    root = _repository(tmp_path, task=_task(children=["011"]))
+    findings: list[Any] = []
+    records = planning_state.load_tasks(root, findings)
+    unknown = _details(findings, planning_state.CHECK_UNKNOWN_FIELD)
+    assert len(unknown) == 1
+    assert "'children'" in unknown[0]
+    assert records[0].legacy["children"] == ["011"]
+    assert not hasattr(records[0], "children")
+
+
+def test_children_of_derives_membership_from_the_child_alone(
+    planning_state: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """Membership is the child's reference; the parent stores no member list."""
+    root = _task_repository(
+        tmp_path,
+        [
+            _batch(id="010"),
+            _member("011", "010"),
+            _member("012", "010", objective=["OBJ-002"]),
+        ],
+    )
+    corpus = planning_state.load_corpus(root)
+    parent = next(task for task in corpus.tasks if task.id == "010")
+    assert [task.id for task in corpus.children_of("010")] == ["011", "012"]
+    assert corpus.children_of("011") == ()
+    assert not hasattr(parent, "children")
+
+
+def test_batch_context_round_trips_and_appends(
+    planning_state: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """The context persists, reloads, and an append leaves the first entry intact."""
+    context: dict[str, Any] = {
+        "objectives": ["OBJ-001"],
+        "constraints": ["One implementor at a time."],
+        "updates": [{"revision": "05d2e26", "note": "the first shared decision"}],
+    }
+    root = _repository(tmp_path, task=_task(type="batch", batch_context=context))
+    records = planning_state.load_tasks(root)
+    assert records[0].batch_context.objectives == ("OBJ-001",)
+    assert [update.note for update in records[0].batch_context.updates] == [
+        "the first shared decision"
+    ]
+
+    context["updates"].append(
+        {"revision": "472886e8", "note": "the second shared decision"}
+    )
+    root = _repository(
+        tmp_path / "second",
+        task=_task(type="batch", batch_context=context),
+    )
+    records = planning_state.load_tasks(root)
+    updates = records[0].batch_context.updates
+    assert [update.revision for update in updates] == ["05d2e26", "472886e8"]
+    assert updates[0].note == "the first shared decision"
+    assert updates[1].note == "the second shared decision"
+
+
+# ---------------------------------------------------------------------------
 # The live corpus
 # ---------------------------------------------------------------------------
 
@@ -983,3 +1504,66 @@ def test_live_corpus_reports_its_classes(planning_state: types.ModuleType) -> No
     counts = corpus.counts()
     assert all(isinstance(count, int) and count > 0 for count in counts.values())
     assert sum(counts.values()) == len(corpus.findings)
+
+
+def test_live_corpus_holds_no_batch_and_keeps_its_tolerated_warnings(
+    planning_state: types.ModuleType,
+) -> None:
+    """The batch schema is silent on the live corpus and narrows no tolerance.
+
+    The compatibility window's control: no live record is a member, no batch
+    refusal class fires, every declared ``type`` is inside the closed
+    vocabulary, and each record missing ``type`` or ``priority`` keeps exactly
+    one ``schema-missing-field`` warning instead of gaining a second finding or
+    a refused record.
+    """
+    corpus = planning_state.load_corpus(_REPO_ROOT)
+    assert corpus.failures == ()
+    assert [task.id for task in corpus.tasks if task.batch_parent is not None] == []
+    assert [task.id for task in corpus.tasks if task.batch_context is not None] == []
+
+    firing = {finding.check for finding in corpus.findings}
+    batch_classes = {
+        getattr(planning_state, name)
+        for name in dir(planning_state)
+        if name.startswith("CHECK_BATCH_")
+    }
+    assert len(batch_classes) == 10
+    assert not firing & batch_classes
+
+    assert {task.type for task in corpus.tasks if task.type} <= planning_state.TASK_TYPES
+    assert planning_state.CHECK_TASK_TYPE not in firing
+
+    missing = [
+        finding
+        for finding in corpus.findings
+        if finding.check == planning_state.CHECK_MISSING_FIELD
+    ]
+    absent = [
+        task
+        for task in corpus.tasks
+        if task.type is None or task.priority is None
+    ]
+    assert absent
+    assert len(missing) == len(absent)
+    for task in absent:
+        assert any(task.source_path in finding.detail for finding in missing)
+
+
+def test_live_task_365_keeps_its_two_objectives(
+    planning_state: types.ModuleType,
+) -> None:
+    """The only live multi-objective record is not a member and is untouched."""
+    corpus = planning_state.load_corpus(_REPO_ROOT)
+    record = next(task for task in corpus.tasks if task.id == "365")
+    assert record.objective == ("OBJ-007", "OBJ-011")
+    assert record.batch_parent is None
+    assert corpus.children_of("365") == ()
+    assert any(task.id == "365" for task in corpus.members("OBJ-007"))
+    assert any(task.id == "365" for task in corpus.members("OBJ-011"))
+    assert [
+        finding
+        for finding in corpus.findings
+        if "365" in finding.detail
+    ] == []
+
