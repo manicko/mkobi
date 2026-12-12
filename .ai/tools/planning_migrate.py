@@ -98,6 +98,9 @@ NON_COMPLETION_MARKERS = (
     "left untouched",
     "still status: pending",
     "still pending",
+    "unverified",
+    "unproven",
+    "explicit unknown",
 )
 
 #: The milestones that are in-progress with zero open tasks. Their disposition is
@@ -357,19 +360,29 @@ def _is_refusal(commit: Commit, identifier: str) -> bool:
     """Return whether the clause naming ``identifier`` says it is unfinished.
 
     The clause is the sentence: a batch commit can accept one id and refuse
-    another in the same paragraph. A sentence that ends with a colon and states a
-    residue refuses the short list that follows it.
+    another in the same paragraph, and a wrapped line must not separate a claim
+    from the id it is about. A sentence that ends with a colon and states a
+    residue also refuses the short list that follows it.
     """
-    zone = 0
-    for line in f"{commit.subject}\n\n{commit.body}".splitlines():
-        for sentence in re.split(r"(?<=\.)\s+", line):
+    message = f"{commit.subject}\n\n{commit.body}"
+    for paragraph in re.split(r"\n\s*\n", message):
+        joined = " ".join(line.strip() for line in paragraph.splitlines())
+        for sentence in re.split(r"(?<=\.)\s+", joined):
             normalised = sentence.replace("`", "").lower()
-            marked = any(marker in normalised for marker in NON_COMPLETION_MARKERS)
-            if _names(sentence, identifier) and (zone > 0 or marked):
+            if _names(sentence, identifier) and any(
+                marker in normalised for marker in NON_COMPLETION_MARKERS
+            ):
                 return True
-            if marked and normalised.rstrip().endswith(":"):
-                zone = 5
-        if zone:
+    zone = 0
+    for line in message.splitlines():
+        normalised = line.replace("`", "").lower()
+        if zone > 0 and _names(line, identifier):
+            return True
+        if any(marker in normalised for marker in NON_COMPLETION_MARKERS) and (
+            normalised.rstrip().endswith(":")
+        ):
+            zone = 5
+        elif zone:
             zone -= 1
     return False
 

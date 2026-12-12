@@ -775,6 +775,37 @@ def test_an_objective_that_names_an_unknown_milestone_refuses_the_migration(
     assert "M9 names OBJ-001" in caught.value.detail
 
 
+def test_a_record_named_as_unverified_is_not_proven_by_the_naming_commit(
+    planning_migrate: types.ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """The migration's own report of an unproven record is not its closure.
+
+    Without this rule the commit that lists the unproven set would become the
+    evidence that proves every record in it, and a rerun would no longer be a
+    no-op.
+    """
+    root = _repository(tmp_path)
+    _init_git(root)
+    path = _add_task(root, "done", "42-fixture-task_DONE", _task())
+    _commit(root, "chore: add an unproven fixture record")
+    path.write_text(
+        path.read_text(encoding="utf-8") + "\n# reviewed\n", encoding="utf-8"
+    )
+    _commit(root, "docs: 42 stays unverified-legacy with owner maintainer")
+    _patch(monkeypatch, planning_migrate, milestones={"M1": "OBJ-001"})
+
+    plan = planning_migrate.plan_migration(root)
+
+    assert [row.identifier for row in plan.unverified] == ["42"]
+    assert all(
+        write.path != ".ai/tasks/done/42-fixture-task_DONE.yaml"
+        or b"closure:" not in write.content
+        for write in plan.writes
+    )
+
+
 def test_the_report_records_the_pinned_revision_and_every_write(
     planning_migrate: types.ModuleType,
     monkeypatch: pytest.MonkeyPatch,
