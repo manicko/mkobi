@@ -666,22 +666,31 @@ not compliance: task 382 owns the verdict.
 
 **Known gaps.** The standard binds every dashboard template that renders charts,
 not the Theiss dashboard alone. The task 375 compliance audit, judging the
-committed tree while tasks 369–374 were still in flight, found that the Managed
-V1 host and the unmanaged dashboard view implement none of the draft/applied
-boundary, the declared dependencies or the evidence-based Apply; tasks 369–374
-close neither surface's finding. Their remediation is task 376, or a maintainer
-decision to retire the surface, and only the Theiss template exists to judge
-inheritance. Those are known gaps in surfaces the standard binds; neither surface
-is claimed compliant.
+committed tree while tasks 369–374 were still in flight, found that neither the
+Managed V1 host nor the unmanaged dashboard view met the standard. Task 376 then
+closed the unmanaged view's draft/applied finding (`C14`): its panel stages edits
+and Apply is the one commit — current behaviour, recorded in
+[Pages → the unmanaged view](pages.md#render-states). The unmanaged surface still
+has no per-control option validity authority, because its vocabularies come from a
+per-field read keyed only by `filter_name`, so the declared-dependency and
+evidence-based-Apply rules remain a known gap there (audit residuals `R1`/`R2`,
+returned to the maintainer as a new wire contract or the surface's retirement).
+The Managed V1 host keeps all three findings (`C11`–`C13`) as accepted escalations:
+no shipped package declares a V1 binding, though a retained pre-2.0.0 binding keeps
+routing to V1 until an operator re-applies (`R-A`), and the 082/088 acceptance
+stacks seed a frozen-V1 binding on purpose and stay test-only (`R-B`). Only the
+Theiss template exists to judge inheritance. Neither surface is claimed compliant,
+and task 382 owns every verdict.
 
 **Verified compliance.** No rule in this subsection is verified compliant.
 Verification task 382 owns the before/after evidence and the options-only latency
 evaluation, and until that gate reports, this subsection states an approved
 requirement beside current behaviour and known gaps, not a compliant product.
 
-The owning milestone is `DAI-01`, tasks 369–382: tasks 369–374 shipped the
-mechanisms above, and tasks 376–382 are the remaining planned remediation and
-verification, tracked in
+The owning milestone is `DAI-01`, tasks 369–382: tasks 369–374 and 376–380
+shipped the mechanisms, the compliance audit and the documents above, and tasks
+381 (dashboard authoring guidance) and 382 (integrated verification, which owns
+every verdict) remain, tracked in
 [R-05 Dashboard interaction architecture](../roadmap/r-05-dashboard-interaction-architecture.md#dai-01).
 
 ## Cross-References

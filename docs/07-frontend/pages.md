@@ -143,7 +143,7 @@ The application consists of **7 UI pages** (plus a 404 fallback). Authenticated 
 | Element | Type | Description |
 | --- | --- | --- |
 | Dashboard title | `Typography` | Dashboard name header |
-| Filters panel | `DashboardFilters` | Dynamic filters (Select / Multiselect / Date) based on dashboard config. A declared type with no evaluable control renders a **non-blocking warning inside the panel** and sends no value |
+| Filters panel | `DashboardFilters` | Dynamic filters (Select / Multiselect / Date) based on dashboard config. An edit stages a local draft — **Apply** commits it, **Discard** returns the draft to the applied selection — and a declared type with no evaluable control renders a **non-blocking warning inside the panel** and sends no value |
 | Charts grid | Chart components | Plotly.js charts (Bar, Line, Pie, Table) arranged in a grid |
 | Upload button | `Button` | Visible only for `admin` and `editor` roles; opens `UploadModal` dialog |
 | Upload modal | `UploadModal` | Dialog with mode toggle, file dropzone, upload queue, processing status polling |
@@ -163,10 +163,12 @@ The application consists of **7 UI pages** (plus a 404 fallback). Authenticated 
 1. Page loads with dashboard ID from URL params.
 2. Filters panel renders based on dashboard configuration.
 3. Charts are fetched and rendered using Plotly.js React.
-4. In the unmanaged view, changing filters triggers new data requests (filtered
-   on the backend). A `multiselect` sends a **`list[str]`**, which the server
-   matches as a membership union. Managed package dashboards stage edits behind
-   Apply — see [Managed filters](#managed-filters-draft-apply-and-restore).
+4. In the unmanaged view, an edit is staged in the panel's local draft: **Apply**
+   sends the whole draft as one filtered request (filtered on the backend) and
+   **Discard** returns the draft to the applied selection. A `multiselect` sends a
+   **`list[str]`**, which the server matches as a membership union. Managed package
+   dashboards stage edits behind Apply as well — see
+   [Managed filters](#managed-filters-draft-apply-and-restore).
 5. Clicking "Upload Data" opens the `UploadModal` dialog (no page navigation).
 6. After successful upload and processing, dashboard data refreshes automatically: the aggregated data **and** the cached filter-option lists are invalidated together, so the options never describe the previous file.
 
@@ -206,14 +208,22 @@ State 5's condition is deliberately narrow: it requires an `error`, a non-empty 
 graph list, and a prior successful update. A first-load failure is state 1's cousin — a
 plain error alert — not a stale-data view.
 
-**Current behaviour, not the standard.** This section describes the unmanaged
-view, which commits a filter edit to its own chart request after a 300 ms
-debounce with no Apply and revalidates no option vocabulary. That is a known gap
-against the platform-wide
+**Current behaviour (task 376); compliance is unverified.** The unmanaged view
+stages an edit in the filter panel's local draft instead of committing it:
+**Apply** is the one commit, **Discard** drops the draft back to the applied
+selection, and **Reset** clears the draft only, so a keystroke or a drag issues no
+`/data/aggregated` request and renders no figure. A commit that changes nothing
+sends no request and writes no storage record, and applying an empty selection is
+the explicit cleared state the next load restores
+(`filterStaging.ts::sameFilterState` is the one staged/unchanged rule the panel
+and the host share). The draft/applied boundary of the platform-wide
 [dashboard interaction standard](architecture.md#dashboard-interaction-standard-normative)
-(`DIA-1`–`DIA-3`); remediation belongs to task 376 or to a maintainer decision to
-retire the surface, and compliance is unverified until task 382 reports. This is
-not an endorsement of the auto-commit.
+(`DIA-1`–`DIA-3`) is therefore current behaviour on this surface. The legacy read
+still has no per-control option validity authority — vocabularies come from a
+per-field read keyed only by `filter_name`, and nothing gates Apply on an affected
+selection — so the `DIA-2`/`DIA-3` evidence rule stays a known gap here (audit
+residuals `R1`/`R2`), and no rule on this surface is claimed compliant until task
+382 reports.
 
 Current behaviour (task 369): a managed V2 dashboard does not use these states
 for filter staging — its chart surface is built from the applied selection, so a

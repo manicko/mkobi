@@ -962,7 +962,9 @@ The following frontend pages consume the dashboards API:
 - Renders charts in a grid layout using Plotly.js React
 - Upload button visible for `admin` and `editor` roles; opens UploadModal dialog (no page navigation)
 - Filters panel dynamically renders controls based on filter configuration
-- Filter changes trigger new data requests with updated filter parameters
+- An edit stages a local draft; **Apply** triggers new data requests with the
+  updated filter parameters, and **Discard** returns the draft to the applied
+  selection
 - After upload completion, dashboard data refreshes automatically
 
 ---
