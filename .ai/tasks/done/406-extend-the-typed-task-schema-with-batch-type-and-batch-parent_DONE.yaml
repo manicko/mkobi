@@ -1,7 +1,7 @@
 id: '406'
 title: "Extend the typed task schema with the batch type, batch_parent and the shared batch context"
 type: implementation
-status: pending
+status: done
 priority: high
 risk: high
 roadmap_milestone: EB-01
@@ -138,3 +138,16 @@ documentation_impact:
     `docs/00-overview/development-process.md`; duplicating it in this task would create the second home
     this milestone exists to remove. The module docstring and the task template are the code-level
     reference, and 411's acceptance checks that they agree.
+
+closure:
+  state: done
+  closed_by: implementor
+  closed_at: 2026-12-12
+  revision: a77a9bdc716db6ee8e86898df7f4e3641fcb6450
+  evidence:
+    - "uv run --no-sync pytest tests/test_planning_state.py -q --no-cov: 63 passed (39 before, 23 added)"
+    - "uv run --no-sync ruff check .ai/tools/planning_state.py tests/test_planning_state.py: All checks passed!"
+    - "uv run --no-sync python .ai/tools/roadmap.py check: 0 fail, 29 warn (exit 0) before and after"
+    - "live corpus before and after: 165 records, 163 with a type, 0 with batch_parent, 0 with batch_context, 4 WARN / 0 FAIL (3 schema-missing-field, 1 task-status)"
+    - "the ten batch refusal classes fire on their fixtures and none fires on the live corpus; task 365 keeps objective [OBJ-007, OBJ-011]"
+    - "protected digest 64c020b7b4c355f821a656928aafff69a24a0d964cdeeef08e0cc3a8bc1e9216 is unchanged; only status and closure changed"
