@@ -289,3 +289,33 @@ Ranked by **measured effect per unit of risk**, not novelty. "Measured share" is
 - *Falsifier:* any identity change, or a demonstrated read regression.
 
 **Do not take.** (a) Raising the worker/CPU/memory, the job deadline, or any cap/budget (`PERF-R3`). (b) Skipping, sampling or truncating `validate_additive_metrics` to save its ~9.7 % — it is the value/count invariant. (c) Reducing `PUBLICATION_ROWS_PER_WRITE`/coalescing to trade statement count for memory beyond the statement bound. (d) Reducing lease renewals: measured at ≤ 0.3 % (`flush_lease`) plus part of the 2.5–3.6 % remainder — negligible. (e) Any change that drops the GIN without the read-path gates proving no dependence, or touches atomicity/idempotency/completeness/APPEND semantics.
+
+---
+
+## Attributed correction (Phase C, 2026-12-12)
+
+Appended after the audit. The audit's text above is Phase A's and is left as written; where it disagrees with this section, this section governs, and §7's ranked list is superseded rather than amended. Sources, cited as claims and re-checked against the tree: `.ai/research/386-publication-validation.md` (Phase C) and the three independent Phase B lane reports `.ai/research/386-publication-research/lane-1.md`, `.ai/research/386-publication-research/lane-2.md`, `.ai/research/386-publication-research/lane-3.md`. No new measurement is introduced here.
+
+### 1. Two candidates are withdrawn, not de-ranked
+
+**Ranked candidate 1 — "drop (or replace) the GIN index" — is withdrawn.** No gate `386` names can license it. The presence predicate that would read the GIN is never issued for a package-bound dashboard (`data_service.py:702`, `dashboard_service.py:879`), and the T2 protocol carries no vocabulary-silent filter; a GIN regression is therefore invisible to every gate the task owns. A change no gate can judge is outside the licence. Its status is **not licensed**, which is not the same as "postponed".
+
+**Ranked candidate 5 — "digest the unique `((dims)::text)` btree" — is withdrawn.** A digest arbiter (`md5`, `hashtextextended`, truncated `sha256`) trades injectivity for width. A collision silently merges two categories, and every later additive merge of that key then sums unrelated rows that no reader can audit; the guarded variant converts the corruption into a silently dropped row. `PERF-R2`'s exactness gate and DP-103's injectivity rule make it **forbidden**.
+
+A de-rank would read as "postponed"; the correct statuses are "no gate could authorise it" (candidate 1) and "the exactness of the conflict key forbids it" (candidate 5). For candidate 1 the conclusion is unanimous across the three lanes; for candidate 5 lanes 2 and 3 propose the withdrawal explicitly and lane 1 refuses any smaller identity.
+
+### 2. The GIN arithmetic is corrected
+
+`54.6 %` is the GIN's share of the **clone insert** (`FULL 367,597.9 − NO-GIN 167,004.8 = 200,593.2 ms`) and is the only fraction that transfers. The audit's `0.55 × 0.79 ≈ 43 %` multiplies that share by the index-maintenance share of the same insert, counting the same time twice; the first-order ceiling is `0.546 × execute_share`. All three lanes catch the double count and restate the ceiling as ≤ 15.9 % of `store_ms`; lanes 1 and 2 discount part of the client-side encode (to ≤ 13.6 % and 10–13 %) but neither removes the measured 25.7 % of `execute`. Corrected one step further (§3), the server insert span is ≈ 21.7 % of `store_ms`, so the transferable ceiling is `0.546 × 21.7 % ≈` **11.8 % of `store_ms`** — not 43 %, not 15.9 %.
+
+### 3. `execute_ms` is mislabelled: part of it is Python
+
+The span the audit calls the "DB upsert round-trip" contains the client-side `json.dumps` of the 8,000-row document, executed inside the timed `await self.db.execute(...)` on the half-core worker. At `15.74 µs/row` that is ≈ **25.7 % of `execute`** and ≈ **7.5 % of `store_ms`**: Python time charged to the database. Every figure that treats `execute` as pure server time — the GIN share, any prefetch window, the index-maintenance attribution — inherits the error. Two of the three lanes repeat the mislabel; the third subtracts only part of it.
+
+### 4. The 1.68 GB btree's cause is undiagnosed
+
+The unique `((dims)::text)` arbiter is 1,676 MB over ≈ 4.3 M rows — ≈ 390 B/row against ≈ 204 B/row expected for a 132-byte canonical `dims` — so either the key is wider than expected or the relation is ≈ 2× bloated. The audit attributes the whole size to "more rows" without separating the two. One read-only query pair settles it: `SELECT avg(octet_length(dims::text)) FROM aggregated_data` and `SELECT * FROM pgstattuple('uq_aggregated_data_dashboard_graph_dims')` (fallback `pg_relation_size` plus `pg_stat_user_indexes.idx_tup_write`). **No key change is licensed by this audit.** If the diagnosis is bloat, `REINDEX CONCURRENTLY` is an operator action with no code change, and that is the successor's decision to take.
+
+---
+
+The licensed scope, the `no-go` precondition and the two register rows are stated in `.ai/research/386-publication-validation.md` §5–§6; `PERF-R4` and `PERF-R5` are ruled in `docs/00-overview/decision-register.md` in the commit that precedes this one.
