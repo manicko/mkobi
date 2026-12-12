@@ -1,7 +1,7 @@
 id: '395'
 title: "Migrate the live state and reconcile the historical residual cases"
 type: implementation
-status: pending
+status: done
 priority: high
 risk: high
 roadmap_milestone: PWF-01
@@ -309,3 +309,17 @@ documentation_impact:
     No new `docs/` prose: the migration is state, the receipts are an append to an existing
     append-only mechanism, and the contract it enforces was documented by 385 and 394. A migration
     narrative belongs in the migration report, which is a working artifact.
+
+closure:
+  state: done
+  closed_by: implementor
+  closed_at: 2026-12-12
+  revision: 9bb73fc84fd387dda9531965ea561c522096fe96
+  evidence:
+    - ".ai/tasks/validation/395-migration-report.md: the tracked migration report with the base revision, the transaction, the unverified set, the retrofit table, the reconciliation tables and every before/after digest"
+    - "uv run --no-sync python .ai/tools/roadmap.py check: 0 fail, 29 warn (exit 0) after the cutover; 0 fail, 134 warn before"
+    - "uv run --no-sync pytest tests/test_planning_migrate.py -q --no-cov: 16 passed"
+    - "uv run --no-sync ruff check .ai/tools/planning_migrate.py .ai/tools/roadmap.py tests/test_planning_migrate.py: All checks passed"
+    - "rerun: uv run --no-sync python .ai/tools/roadmap.py migrate --apply planned 0 files and left the report byte-identical"
+    - "rollback: a disposable worktree at 9bb73fc8 ran migrate --rollback fc01ec46; 137 of 137 state files were restored byte-for-byte to the base revision"
+
