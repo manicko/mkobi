@@ -1,7 +1,7 @@
 id: '422'
 title: "Keep the amendment history with the objective through archival cleanup"
 type: implementation
-status: pending
+status: done
 priority: high
 risk: high
 roadmap_milestone: AMD-01
@@ -96,3 +96,59 @@ documentation_impact:
   no_impact_reason: >-
     The retention consequence is documented with the amendment contract by task 423; this task
     changes code and tests only.
+
+closure:
+  state: done
+  closed_by: implementor
+  closed_at: 2026-12-12
+  revision: 397917a6b484745d26d2a81727933331124c8464
+  evidence:
+    - >-
+      uv run --no-sync pytest tests/test_planning_retention.py -q --no-cov -> 31
+      passed (25 before this task, 6 added: the amended-objective retention
+      fixture, claim-reference resolution after cleanup, the ledger-deletion
+      refusal, the unpinned-evidence-source refusal with its pinned contrast, the
+      interrupted apply and rerun, and the negative control over the plain and
+      batch repositories). Host only: no Docker and no container was used or
+      required
+    - >-
+      uv run --no-sync pytest over test_planning_state, test_planning_graph,
+      test_planning_docs, test_planning_lifecycle, test_planning_acceptance,
+      test_roadmap_render and test_check_task_move -> 377 passed
+    - >-
+      uv run --no-sync ruff check .ai/tools/planning_retention.py
+      tests/test_planning_retention.py -> All checks passed!
+    - >-
+      uv run --no-sync python .ai/tools/roadmap.py check -> 0 fail, 29 warn
+      (exit 0), unchanged before and after; the two new refusal codes have no
+      live instance because no disposal set reaches the ledger and the live
+      OBJ-001 replacement rationale names no repository path
+    - >-
+      the positive fixture: after accept_apply on a milestone whose objective
+      carries one approved replacement, .ai/objectives.yaml is retained under
+      both 'objective-record' and 'objective-amendment', its digest is unchanged,
+      the amendment is still readable (kind replacement, state approved,
+      criterion C1), and effective_criterion('C1') returns the admitted text
+      'Claim C1' beside the effective replacement text with the evidence
+      fingerprint matching. The replacement text occurs in no other file, so no
+      second store and no receipt copied it
+    - >-
+      the two refusals: a scope over .ai/objectives.yaml yields
+      'amendment-history' naming the artifact and OBJ-001 (owner tech-lead); a
+      scope over .ai/research/r1.md whose approved replacement rationale cites it
+      while the objective proves only evidence/proof.txt yields
+      'amendment-evidence-unpinned' naming the artifact and criterion C1 of
+      OBJ-001. The same cited path stops producing that code once the objective
+      records it at a pinned revision, which is the rule, not a blanket refusal
+    - >-
+      references resolve: after cleanup the registry claim 'C1 · OBJ-001/C1' still
+      resolves through resolve_claim_reference to the surviving objective row and
+      its effective text; the ledger, not a retired artifact, is the carrier
+    - >-
+      interruption and rerun: an interrupted deletion raises cleanup-interrupted
+      with the ledger and its amendment readable, recover_cleanup returns ('M1',)
+      and a second accept_apply is idempotent with one archive row and the same
+      amendment tuple. The negative control keeps the exact retained inventory of
+      the plain repository (objective-record, decision-record, archive-row,
+      objective-evidence) and the batch repository's preflight and inventory,
+      with no amendment class and no new refusal

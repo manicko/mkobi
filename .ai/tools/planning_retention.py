@@ -21,9 +21,12 @@ process document deletes at acceptance: the plan, the research it cites, the
 ``done/`` records, the validation and lane reports, the audit findings written
 only for the milestone, and its scratch. :data:`RETAINED_CLASSES` is the set the
 process document never deletes: the objective ledger, the dependency receipts,
-the archive row, decision records and product documentation.
-:func:`purge_scope` asserts the second set is absent from the first by
-construction, before any file is touched.
+the archive row, decision records and product documentation. An objective's
+amendment history is retained by the same exemption: it is appended to the
+objective record, so the ledger and the history are one retained outcome and
+never a milestone artifact. :func:`purge_scope` asserts the second set is absent
+from the first by construction, before any file is touched, and asserts the
+ledger that carries an amendment is listed as retained.
 
 A batch is one deletion unit
 ----------------------------
@@ -106,6 +109,16 @@ REFUSAL_CODES: Mapping[str, str] = {
         "the purge would delete, and no objective record already carries it at a "
         "pinned revision; record the evidence first or retain the report"
     ),
+    "amendment-history": (
+        "the objective ledger is the only carrier of the amendment history the "
+        "accepted criterion depends on; the history is retained outcome evidence, "
+        "never a milestone artifact, so delete the artifact and keep the ledger"
+    ),
+    "amendment-evidence-unpinned": (
+        "an approved replacement's rationale cites the artifact as its evidence "
+        "source and the objective records no such evidence at a pinned revision; "
+        "record the evidence at a revision or retain the artifact"
+    ),
     "open-task": (
         "the milestone still owns an open task; a milestone is not accepted with "
         "unfinished work"
@@ -144,9 +157,18 @@ DISPOSABLE_CLASSES = (
     "scratch",
 )
 
+#: The one retained exemption the objective row and its amendment history share.
+#: The history is appended to the record and has no file of its own, so the two
+#: kinds are declared together and consumed by both :data:`RETAINED_CLASSES` and
+#: :func:`_retained_inventory`: a reader cannot drop the amendment history from
+#: the retained set without also dropping the objective that carries it.
+OBJECTIVE_RETAINED_CLASS = "objective-record"
+AMENDMENT_RETAINED_CLASS = "objective-amendment"
+RETAINED_OUTCOME_CLASSES = (OBJECTIVE_RETAINED_CLASS, AMENDMENT_RETAINED_CLASS)
+
 #: Classes acceptance never deletes, asserted absent from every purge scope.
 RETAINED_CLASSES = (
-    "objective-record",
+    *RETAINED_OUTCOME_CLASSES,
     "objective-evidence",
     "dependency-receipt",
     "archive-row",
@@ -188,6 +210,11 @@ _YAML_FENCE = re.compile(r"^```ya?ml[ \t]*$")
 _FENCE = re.compile(r"^```")
 _RESEARCH_REFERENCE = re.compile(r"\.ai/research/[A-Za-z0-9_./-]+\.md")
 _VALIDATION_REFERENCE = re.compile(r"\.ai/tasks/validation/[A-Za-z0-9_./-]+")
+#: A repository-relative path named in an amendment rationale. The last character
+#: is never a dot, so a sentence-ending period stays outside the path.
+_PATH_REFERENCE = re.compile(
+    r"(?<![A-Za-z0-9_])((?:\.ai|docs|evidence|src|tests)/[A-Za-z0-9_./-]*[A-Za-z0-9_/-])"
+)
 _TABLE_ID = re.compile(r"^\|\s*`([^`]+)`\s*\|")
 _OPEN_STATES = frozenset({"active", "deferred"})
 _SATISFYING = planning_state.SATISFYING_OUTCOMES
@@ -484,6 +511,7 @@ def purge_scope(
     )
     _assert_retained_absent(scope)
     _assert_classified(scope)
+    _assert_amendments_retained(scope, loaded, milestone.id)
     return scope
 
 
@@ -501,6 +529,42 @@ def _assert_classified(scope: PurgeScope) -> None:
                 "retained-in-scope",
                 f"{artifact.path} claims undeclared retained class {artifact.kind!r}",
             )
+
+
+def _assert_amendments_retained(
+    scope: PurgeScope,
+    corpus: planning_state.Corpus,
+    milestone_id: str,
+) -> None:
+    """Assert the ledger that carries an amendment is listed as retained.
+
+    The amendment history is not a file of its own: it is appended to the
+    objective row in ``.ai/objectives.yaml``. The class pair exists so the
+    history and the record cannot be separated, and this assertion makes the
+    coupling executable: a milestone whose objective carries an amendment and
+    whose scope does not list the ledger under :data:`AMENDMENT_RETAINED_CLASS`
+    is refused before anything is deleted.
+    """
+    amended = [
+        objective
+        for objective in _milestone_objectives(corpus, milestone_id)
+        if objective.amendments
+    ]
+    if not amended:
+        return
+    ledger = OBJECTIVES_PATH.as_posix()
+    kinds = {
+        artifact.kind for artifact in scope.retained if artifact.path == ledger
+    }
+    if AMENDMENT_RETAINED_CLASS in kinds:
+        return
+    raise planning_write.WriteConflict(
+        "retained-in-scope",
+        f"{ledger} carries the amendments of "
+        f"{', '.join(objective.id for objective in amended)} but is not retained "
+        f"as {AMENDMENT_RETAINED_CLASS!r}; an objective's amendment history is "
+        "retained outcome evidence, never a milestone artifact",
+    )
 
 
 def _add_plan(
@@ -644,7 +708,18 @@ def _retained_inventory(
     kept: list[RetainedArtifact] = []
     durable = _pinned_integrated_evidence(corpus, milestone)
     if (root / OBJECTIVES_PATH).is_file():
-        kept.append(RetainedArtifact(OBJECTIVES_PATH.as_posix(), "objective-record"))
+        kept.append(
+            RetainedArtifact(OBJECTIVES_PATH.as_posix(), OBJECTIVE_RETAINED_CLASS)
+        )
+        if any(
+            objective.amendments
+            for objective in _milestone_objectives(corpus, milestone.id)
+        ):
+            kept.append(
+                RetainedArtifact(
+                    OBJECTIVES_PATH.as_posix(), AMENDMENT_RETAINED_CLASS
+                )
+            )
     archive = root / ARCHIVE_DIR
     if archive.is_dir():
         for path in sorted(archive.glob("*.md")):
@@ -730,7 +805,14 @@ def cleanup_preflight(
         )
         refusals.extend(_live_refusals(artifact, others, owners))
         refusals.extend(_decision_refusals(root, artifact))
-        refusals.extend(_objective_refusals(artifact, loaded, durable))
+        refusals.extend(
+            _objective_refusals(
+                artifact,
+                loaded,
+                durable,
+                accepted_milestone=milestone.id,
+            )
+        )
         refusals.extend(_dependent_refusals(root, artifact, loaded, milestone))
         refusals.extend(
             _integrated_evidence_refusals(artifact, loaded, milestone, scope_paths)
@@ -862,18 +944,31 @@ def _objective_refusals(
     artifact: DisposableArtifact,
     corpus: planning_state.Corpus,
     durable: frozenset[str] = frozenset(),
+    *,
+    accepted_milestone: str | None = None,
 ) -> list[PreflightRefusal]:
-    """Refuse an artifact an open objective cites or a criterion proves through.
+    """Refuse an artifact an objective proves through or an amendment needs.
 
     ``durable`` names the batch validation reports the ledger already proves at a
     pinned revision. Such a report is not sole evidence: the objective record
     keeps its path and revision, so the report stays retrievable in git history
     after the batch is purged. Every other objective proof is still refused.
+
+    An amendment needs two carriers the milestone may not delete. The first is the
+    ledger itself: it is the only home of the amendment history an accepted
+    criterion depends on, so a deletion set that reaches it is refused while the
+    history is retained. The second is any path an approved replacement's
+    rationale names as its evidence source while the objective records no such
+    path at a pinned revision. Both refusals name the artifact and the objective,
+    and both are limited to the objectives bound to ``accepted_milestone``: the
+    standalone ``sole-evidence`` and ``open-objective`` rules above stay exactly
+    as they were for every objective in the ledger.
     """
     refusals: list[PreflightRefusal] = []
     if corpus.objectives is None:
         return refusals
     homed = artifact.path in durable
+    ledger = OBJECTIVES_PATH.as_posix()
     for objective in corpus.objectives.objectives:
         if objective.result is not None and not homed:
             for entry in objective.result.evidence:
@@ -889,9 +984,9 @@ def _objective_refusals(
                         )
                     )
                     break
-        if objective.state not in _OPEN_STATES:
-            continue
-        if _objective_cites(objective, artifact.path):
+        if objective.state in _OPEN_STATES and _objective_cites(
+            objective, artifact.path
+        ):
             refusals.append(
                 PreflightRefusal(
                     "open-objective",
@@ -901,7 +996,65 @@ def _objective_refusals(
                     "an objective that is not disposed still cites the artifact",
                 )
             )
+        if accepted_milestone is None or objective.milestone != accepted_milestone:
+            continue
+        if objective.amendments and artifact.path == ledger:
+            refusals.append(
+                PreflightRefusal(
+                    "amendment-history",
+                    artifact.path,
+                    f"the amendment history of {objective.id}",
+                    objective.owner,
+                    f"{ledger} is the only carrier of the amendments the accepted "
+                    f"criterion of {objective.id} depends on, and the history is "
+                    "retained outcome evidence rather than a milestone artifact",
+                )
+            )
+            continue
+        pinned = _pinned_evidence_paths(objective)
+        for amendment in objective.amendments:
+            if not _is_approved_replacement(amendment):
+                continue
+            if artifact.path not in _cited_paths(amendment.rationale):
+                continue
+            if artifact.path in pinned:
+                continue
+            refusals.append(
+                PreflightRefusal(
+                    "amendment-evidence-unpinned",
+                    artifact.path,
+                    f"criterion {amendment.criterion} of {objective.id}",
+                    objective.owner,
+                    "the approved replacement's rationale names the artifact as its "
+                    "evidence source and the objective records no evidence at a "
+                    "pinned revision",
+                )
+            )
+            break
     return refusals
+
+
+def _is_approved_replacement(amendment: planning_state.AmendmentRecord) -> bool:
+    """Return whether an amendment replaces a criterion and is in force."""
+    return amendment.is_replacement and amendment.state == "approved"
+
+
+def _pinned_evidence_paths(
+    objective: planning_state.ObjectiveRecord,
+) -> frozenset[str]:
+    """Return the paths the objective records as evidence at a pinned revision."""
+    if objective.result is None:
+        return frozenset()
+    return frozenset(
+        entry.path for entry in objective.result.evidence if entry.revision.strip()
+    )
+
+
+def _cited_paths(text: str) -> frozenset[str]:
+    """Return every repository-relative path an amendment rationale names."""
+    return frozenset(
+        match.group(1) for match in _PATH_REFERENCE.finditer(text)
+    )
 
 
 def _pinned_integrated_evidence(

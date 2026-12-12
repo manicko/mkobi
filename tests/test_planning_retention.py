@@ -37,6 +37,7 @@ RETENTION_PATH = _TOOLS / "planning_retention.py"
 STATE_PATH = _TOOLS / "planning_state.py"
 WRITE_PATH = _TOOLS / "planning_write.py"
 ROADMAP_PATH = _TOOLS / "roadmap.py"
+ACCEPTANCE_PATH = _TOOLS / "planning_acceptance.py"
 
 REGISTRY_PATH = ".ai/roadmap.yaml"
 OBJECTIVES_PATH = ".ai/objectives.yaml"
@@ -57,6 +58,8 @@ AUDIT = ".ai/audit/05-data-pipeline/findings.md"
 SCRATCH = ".ai/tmp/m1-scratch/notes.md"
 EVIDENCE = "evidence/proof.txt"
 SHARED = "evidence/shared.txt"
+ADMITTED_TEXT = "Claim C1"
+AMENDED_TEXT = "Claim C1 amended: the proof is pinned beside the admitted text."
 
 
 def _load(name: str, path: Path) -> types.ModuleType:
@@ -90,6 +93,13 @@ def planning_state() -> types.ModuleType:
 def planning_write() -> types.ModuleType:
     """Return the write protocol the module journals through."""
     return _load("planning_write", WRITE_PATH)
+
+
+@pytest.fixture(scope="module")
+def planning_acceptance() -> types.ModuleType:
+    """Return the acceptance gate that resolves an ``OBJ-NNN/Cn`` claim."""
+    _load("planning_retention", RETENTION_PATH)
+    return _load("planning_acceptance", ACCEPTANCE_PATH)
 
 
 @pytest.fixture(scope="module")
@@ -215,6 +225,57 @@ def _achieved_objective(*, state: str = "achieved", evidence: str = EVIDENCE) ->
             "rationale": "proven at the pinned revision",
         }
     return record
+
+
+def _amended_objective(
+    *,
+    replacement: str = AMENDED_TEXT,
+    rationale: str = f"Proven by the pinned `{EVIDENCE}`.",
+    evidence: str = EVIDENCE,
+) -> dict[str, Any]:
+    """Return an achieved objective whose admitted C1 is replaced by an amendment."""
+    record = _achieved_objective(evidence=evidence)
+    record["amendments"] = [
+        {
+            "actor": "product-owner",
+            "date": date(2026, 12, 12),
+            "kind": "replacement",
+            "state": "approved",
+            "criterion": "C1",
+            "replacement": replacement,
+            "classification": "clarifies",
+            "authority": "EB-1",
+            "approved_by": "product-owner",
+            "approved_at": date(2026, 12, 12),
+            "rationale": rationale,
+        }
+    ]
+    return record
+
+
+def _amended_repository(
+    tmp_path: Path,
+    planning_state: types.ModuleType,
+    *,
+    replacement: str = AMENDED_TEXT,
+    rationale: str | None = None,
+    evidence: str = EVIDENCE,
+) -> Path:
+    """Return a repository whose M1 objective carries one approved replacement.
+
+    The proof is fingerprinted against the effective text, exactly as a
+    revalidated evidence row is, so the acceptance gate sees the amended
+    criterion as proven rather than stale.
+    """
+    objective = _amended_objective(
+        replacement=replacement,
+        rationale=rationale or f"Proven by the pinned `{evidence}`.",
+        evidence=evidence,
+    )
+    objective["result"]["evidence"][0]["criterion_fingerprint"] = (
+        planning_state.criterion_fingerprint(replacement)
+    )
+    return _repository(tmp_path, objective=objective)
 
 
 def _task(
@@ -355,6 +416,21 @@ def _repository(
 def _digest(path: Path) -> str:
     """Return the SHA-256 digest of one file."""
     return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def _files_containing(root: Path, text: str) -> list[str]:
+    """Return every repository file whose text contains ``text``."""
+    found: list[str] = []
+    for path in sorted(root.rglob("*")):
+        if not path.is_file():
+            continue
+        try:
+            content = path.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            continue
+        if text in content:
+            found.append(path.relative_to(root).as_posix())
+    return found
 
 
 def _milestone_record(root: Path, planning_state: types.ModuleType) -> Any:
@@ -1380,5 +1456,283 @@ def test_a37_a_non_batch_purge_is_byte_for_byte_unchanged(
     ]
     assert planning_retention.cleanup_preflight(
         root, milestone, scope, corpus=corpus
+    ) == ()
+
+
+# ---------------------------------------------------------------------------
+# AMD-01: the amendment history is retained outcome evidence
+# ---------------------------------------------------------------------------
+
+
+def test_the_amendment_history_survives_an_accept_apply(
+    planning_retention: types.ModuleType,
+    planning_state: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """The ledger and its amendment outlive cleanup; both texts stay readable."""
+    root = _amended_repository(tmp_path, planning_state)
+    milestone = _milestone_record(root, planning_state)
+    corpus = planning_state.load_corpus(root)
+    scope = planning_retention.purge_scope(root, milestone, corpus=corpus)
+    kinds = {
+        artifact.kind
+        for artifact in scope.retained
+        if artifact.path == OBJECTIVES_PATH
+    }
+    assert kinds == {"objective-record", "objective-amendment"}
+    assert planning_retention.cleanup_preflight(
+        root, milestone, scope, corpus=corpus
+    ) == ()
+    ledger = _digest(root / OBJECTIVES_PATH)
+
+    report = planning_retention.accept_apply(
+        root,
+        "M1",
+        accepted_by="maintainer",
+        revision="pinned-abc",
+        apply=True,
+        accepted_at=date(2026, 12, 12),
+        today=date(2026, 12, 12),
+    )
+    print("\n".join(report.lines()))
+    assert report.applied and report.permitted
+    assert (OBJECTIVES_PATH, "objective-record") in [
+        (artifact.path, artifact.kind) for artifact in report.kept
+    ]
+    assert (OBJECTIVES_PATH, "objective-amendment") in [
+        (artifact.path, artifact.kind) for artifact in report.kept
+    ]
+    # The ledger is not rewritten, so the history is not a cleanup byproduct.
+    assert _digest(root / OBJECTIVES_PATH) == ledger
+
+    kept = planning_state.load_corpus(root).objective("OBJ-001")
+    assert kept is not None and len(kept.amendments) == 1
+    amendment = kept.amendments[0]
+    assert amendment.is_replacement
+    assert amendment.state == "approved"
+    assert amendment.criterion == "C1"
+    text = kept.effective_criterion("C1")
+    assert text.admitted == ADMITTED_TEXT
+    assert text.effective == AMENDED_TEXT
+    assert text.amended
+    assert kept.result is not None
+    assert kept.result.evidence[0].criterion_fingerprint == text.fingerprint
+    # No second store: the effective text is copied into no receipt or report.
+    assert _files_containing(root, AMENDED_TEXT) == [OBJECTIVES_PATH]
+
+
+def test_a_claim_reference_still_resolves_after_cleanup(
+    planning_retention: types.ModuleType,
+    planning_state: types.ModuleType,
+    planning_acceptance: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """``C1 · OBJ-001/C1`` resolves through the surviving ledger, not the files."""
+    root = _amended_repository(tmp_path, planning_state)
+    report = planning_retention.accept_apply(
+        root,
+        "M1",
+        accepted_by="maintainer",
+        revision="pinned-abc",
+        apply=True,
+        accepted_at=date(2026, 12, 12),
+        today=date(2026, 12, 12),
+    )
+    assert report.applied and report.permitted
+    corpus = planning_state.load_corpus(root)
+    milestone = next(
+        item for item in corpus.registry.milestones if item.id == "M1"
+    )
+    objective = corpus.objective("OBJ-001")
+    assert objective is not None
+    claim = milestone.accepts_when[0]
+    reference = planning_acceptance.resolve_claim_reference(
+        claim,
+        "M1",
+        1,
+        planning_acceptance._criterion_ids((objective,)),
+    )
+    print(f"claim: {claim}")
+    print(f"resolved: {reference.qualified} problem={reference.problem!r}")
+    assert reference.problem == ""
+    assert reference.target is not None
+    effective = reference.target.objective.effective_criterion(
+        reference.target.criterion.id
+    )
+    assert effective.effective == AMENDED_TEXT
+    assert effective.admitted == ADMITTED_TEXT
+
+
+def test_the_preflight_refuses_a_scope_that_deletes_the_amendment_ledger(
+    planning_retention: types.ModuleType,
+    planning_state: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """The ledger is the only carrier of an amendment, so deleting it is refused."""
+    root = _amended_repository(tmp_path, planning_state)
+    milestone = _milestone_record(root, planning_state)
+    refusals = planning_retention.cleanup_preflight(
+        root, milestone, _scope(planning_retention, OBJECTIVES_PATH)
+    )
+    history = [item for item in refusals if item.code == "amendment-history"]
+    assert history
+    print(history[0].line)
+    assert history[0].artifact == OBJECTIVES_PATH
+    assert "OBJ-001" in history[0].entity
+    assert history[0].owner == "tech-lead"
+
+
+def test_the_preflight_refuses_an_unpinned_evidence_source_an_amendment_cites(
+    planning_retention: types.ModuleType,
+    planning_state: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """A replacement's cited source is refused while the objective cannot prove it."""
+    root = _amended_repository(
+        tmp_path,
+        planning_state,
+        rationale=f"Proven by `{RESEARCH}` at revision 472886e8.",
+    )
+    milestone = _milestone_record(root, planning_state)
+    refusals = planning_retention.cleanup_preflight(
+        root, milestone, _scope(planning_retention, RESEARCH)
+    )
+    unpinned = [
+        item for item in refusals if item.code == "amendment-evidence-unpinned"
+    ]
+    assert unpinned
+    print(unpinned[0].line)
+    assert unpinned[0].artifact == RESEARCH
+    assert "OBJ-001" in unpinned[0].entity
+    assert "C1" in unpinned[0].entity
+    assert unpinned[0].owner == "tech-lead"
+
+    # The same cited path stops being this refusal once the objective pins it.
+    pinned = _amended_repository(
+        tmp_path / "pinned",
+        planning_state,
+        rationale=f"Proven by `{RESEARCH}` at revision 472886e8.",
+        evidence=RESEARCH,
+    )
+    pinned_milestone = _milestone_record(pinned, planning_state)
+    pinned_refusals = planning_retention.cleanup_preflight(
+        pinned, pinned_milestone, _scope(planning_retention, RESEARCH)
+    )
+    assert "amendment-evidence-unpinned" not in _codes(pinned_refusals)
+
+
+def test_the_amendment_history_recovers_after_an_interrupted_apply(
+    planning_retention: types.ModuleType,
+    planning_state: types.ModuleType,
+    planning_write: types.ModuleType,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The ledger survives the interruption, the replay resumes, a rerun is a no-op."""
+    root = _amended_repository(tmp_path, planning_state)
+    milestone = _milestone_record(root, planning_state)
+    corpus = planning_state.load_corpus(root)
+    scope = planning_retention.purge_scope(root, milestone, corpus=corpus)
+    pinned = planning_write.state_revision(root, sorted(scope.paths))
+
+    real_delete = planning_retention._delete
+    calls = {"count": 0}
+
+    def interrupt(path: Path) -> None:
+        calls["count"] += 1
+        if calls["count"] == 2:
+            raise OSError("simulated process death")
+        real_delete(path)
+
+    monkeypatch.setattr(planning_retention, "_delete", interrupt)
+    with pytest.raises(planning_write.WriteConflict) as caught:
+        planning_retention.accept_apply(
+            root,
+            "M1",
+            accepted_by="maintainer",
+            revision=pinned,
+            apply=True,
+            accepted_at=date(2026, 12, 12),
+            today=date(2026, 12, 12),
+        )
+    assert caught.value.code == "cleanup-interrupted"
+    interrupted = planning_state.load_corpus(root).objective("OBJ-001")
+    assert interrupted is not None
+    assert interrupted.effective_criterion("C1").effective == AMENDED_TEXT
+
+    monkeypatch.setattr(planning_retention, "_delete", real_delete)
+    assert planning_retention.recover_cleanup(root) == ("M1",)
+    again = planning_retention.accept_apply(
+        root,
+        "M1",
+        accepted_by="maintainer",
+        revision=pinned,
+        apply=True,
+        accepted_at=date(2026, 12, 12),
+        today=date(2026, 12, 12),
+    )
+    assert again.idempotent and not again.applied
+    assert again.deleted == ()
+    assert (root / ARCHIVE_PATH).read_text(encoding="utf-8").count("| `M1` |") == 1
+    final = planning_state.load_corpus(root).objective("OBJ-001")
+    assert final is not None
+    assert final.effective_criterion("C1").effective == AMENDED_TEXT
+    assert final.amendments == interrupted.amendments
+
+
+def test_an_objective_without_an_amendment_is_retained_as_before(
+    planning_retention: types.ModuleType,
+    planning_state: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """The negative control: no amendment means no amendment class, batch included."""
+    root = _repository(tmp_path)
+    milestone = _milestone_record(root, planning_state)
+    corpus = planning_state.load_corpus(root)
+    scope = planning_retention.purge_scope(root, milestone, corpus=corpus)
+    assert [(artifact.path, artifact.kind) for artifact in scope.retained] == [
+        (OBJECTIVES_PATH, "objective-record"),
+        (DECISION_PATH, "decision-record"),
+        (ARCHIVE_PATH, "archive-row"),
+        (EVIDENCE, "objective-evidence"),
+    ]
+    assert planning_retention.cleanup_preflight(
+        root, milestone, scope, corpus=corpus
+    ) == ()
+    ledger = _digest(root / OBJECTIVES_PATH)
+    report = planning_retention.accept_apply(
+        root,
+        "M1",
+        accepted_by="maintainer",
+        revision="pinned-abc",
+        apply=True,
+        accepted_at=date(2026, 12, 12),
+        today=date(2026, 12, 12),
+    )
+    assert report.applied and report.permitted
+    assert (OBJECTIVES_PATH, "objective-amendment") not in [
+        (artifact.path, artifact.kind) for artifact in report.kept
+    ]
+    kept = planning_state.load_corpus(root).objective("OBJ-001")
+    assert kept is not None
+    assert kept.amendments == ()
+    assert not kept.effective_criterion("C1").amended
+    assert kept.effective_criterion("C1").effective == ADMITTED_TEXT
+    assert _digest(root / OBJECTIVES_PATH) == ledger
+
+    batch = _batch_repository(
+        tmp_path / "batch",
+        objective=_achieved_objective(evidence=VALIDATION),
+    )
+    batch_milestone = _milestone_record(batch, planning_state)
+    batch_corpus = planning_state.load_corpus(batch)
+    batch_scope = planning_retention.purge_scope(
+        batch, batch_milestone, corpus=batch_corpus
+    )
+    assert "objective-amendment" not in {
+        artifact.kind for artifact in batch_scope.retained
+    }
+    assert planning_retention.cleanup_preflight(
+        batch, batch_milestone, batch_scope, corpus=batch_corpus
     ) == ()
 

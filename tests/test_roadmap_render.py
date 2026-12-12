@@ -895,7 +895,7 @@ def test_live_check_reports_no_tree_failure(
 #: render. A diff here is therefore a deliberate re-pin, and any other change is
 #: the drift this control refuses.
 LIVE_REGION_SHA256 = (
-    "324f89f7bb9a1af3e7e8a8d0563f628f8777ee6baa53ab55ac8aeebc0b16acb2"
+    "fef12552b3c342fbea4df1f048a4bba58637345824899a12942dd08b7b8e3595"
 )
 
 
