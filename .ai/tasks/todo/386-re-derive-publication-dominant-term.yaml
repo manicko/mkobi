@@ -1,44 +1,105 @@
 id: '386'
-title: "Re-derive the publication phase's dominant term at corpus scale"
+title: "Audit, research, decide and apply the publication phase's dominant term"
 roadmap_milestone: PERF-02
 executor: DeepSeek
-type: research
+type: implementation
 status: pending
 priority: high
 depends_on: []
 
 source_reference: df0d98c9
 source_section: "PERF-01 residuals B1 and R7 - publication is 69 % of T1 and its internal split is unmeasured"
-source_findings: ["B1a"]
+source_findings: ["B1a", "B1b"]
 
 description: >-
-  Publication is now the dominant cost of the managed import: on the PERF-01 corpus it is
+  Publication is the dominant cost of the managed import: on the PERF-01 corpus it is
   311.6 s of a 450.3 s T1 (69.2 %), and what sits inside `publication_committed.store_ms`
   has never been measured - the JSONB document assembly over 85 flushes of 8,000 rows, the
   upsert itself, the maintenance of seven indexes including a GIN, the staging read, the
-  per-row validation and the lease renewals. Re-derive the phase's internal split from
-  measurement at the recorded corpus scale, on the recorded policy and container envelope,
-  and return a ranked candidate list in which each candidate is priced by the measurement
-  that would justify or reject it. Apply nothing; the downstream gate is task 387.
+  per-row validation and the lease renewals.
 
-  No number in this task is an acceptance target: the acceptance is that the split exists,
-  reconciles to the recorded `store_ms`, carries statement and index evidence, and that
-  every candidate is ranked by a measured share rather than by plausibility.
+  This is one gated process, not a chain of subtasks. Phase A audits the publication
+  architecture and measures the internal split at corpus scale. Phase B runs three
+  independent researcher lanes, each required to verify Phase A. Phase C validates the
+  audit and the three reports, records one decision-register row and licenses an exact
+  scope - or records a measured `no-go`. Phase D applies only that licensed scope, one
+  change at a time. **Nothing is edited before Phase C produces its decision.**
+
+  No number in this task is an acceptance target for the audit or the research: the
+  acceptance is that the split exists and reconciles to the recorded `store_ms`, that the
+  guarantees and their costs are mapped, that each candidate is ranked by a measured share,
+  and that the decision is recorded before any code moves. A measured `no-go` is a valid
+  terminal outcome when its three conditions are met. The task is complete only when Phase
+  D lands or Phase C records that `no-go`.
 
 extra_context: |
-  Finding label. B1 in this batch's advisory list. This task owns **B1a** (measure and
-  rank). **B1b** - selecting and applying a change - is task 387, which is `blocked_by`
-  this task and whose plan is written from this verdict.
+  Finding label. B1 in this batch's advisory list. This single task owns **B1a** (audit,
+  measure and rank) and **B1b** (select and apply). The maintainer decision is that
+  `PERF-02` is one task because the four phases are gates inside one process with one
+  acceptance: the only separable artefact is the decision itself, and splitting the work
+  would let a measurement be accepted while the change it licenses is never judged.
+
+  Phase A - architecture audit. Deliverable
+  `.ai/research/386-publication-architecture.md`. It maps the publication path and every
+  boundary it crosses:
+    - the Polars member frame;
+    - JSONB document assembly in `store_prepared`;
+    - `StorageManager.save_aggregates` -> `_validate_aggregates` ->
+      `_validate_graphs_exist` -> `_bulk_upsert` -> `_write_set_based`;
+    - the single `INSERT ... ON CONFLICT DO UPDATE` on `((dims)::text)`;
+    - the seven index relations including the GIN on `dims`;
+    - the one publication transaction under the per-dashboard advisory publication lock
+      (`dashboard_rebuild_lock_key`).
+  For each part it states the guarantee that part carries - publication atomicity,
+  idempotency of a repeated Load, the APPEND additive merge, canonical `dims` identity, no
+  partial artefact and no partial publication on refusal - and what breaking that guarantee
+  would cost. It also states which changes are coupled and must land together, and the
+  future debt the design carries: more templates, more rows, a concurrent import, crash
+  recovery, and an operator restoring a backup mid-load. It ends with two explicit lists:
+  the assumptions the current design rests on, and what would invalidate each.
+
+  The measured internal split of `publication_committed.store_ms` at corpus scale belongs
+  to Phase A, under the environment PERF-01 recorded (same policy, same container
+  envelope, spread as the significance threshold). It separates document assembly, the
+  upsert itself (client round trip and server execution where possible), index
+  maintenance, staging chunk reads, Python assembly and per-row validation, lease
+  renewals, and the one gate query, plus an explicit unattributed remainder. Anything that
+  cannot be separated is reported as unattributed, never assigned by guess. `options_ms`
+  and `overlap_ms` are reported separately and are outside `store_ms`.
+
+  Phase B - independent research, identical brief. Three researcher lanes, each a
+  separate session with no view of the others, each required to verify Phase A rather than
+  accept it. One question for all three: *how is an analytical publication path of this
+  kind built in modern practice so that it is both reliable and fast, and what should this
+  repository adopt?* Each lane returns mechanisms, an expected effect with arithmetic, the
+  adoption cost, the blast radius, the verification, a falsifier, and an explicit
+  "do not take" list. The constraints are fixed: 0.5 CPU / 512 MiB worker, PostgreSQL 19
+  with `work_mem` 4 MB, one publication transaction, and `dims` inside the conflict key; no
+  resource increase as a remedy (`PERF-R3`); no trade in completeness, exactness,
+  atomicity, idempotency or APPEND semantics.
+
+  Phase C - mandatory validation and one decision. A validator consolidates Phase A and
+  the three reports: the areas of agreement (high confidence), the disagreements (recorded
+  questions), and any proposal that buys speed with a guarantee (rejected with the
+  reason). Output: one row in `docs/00-overview/decision-register.md` and the exact
+  licensed scope for Phase D - or a measured `no-go`. No implementation may start before
+  that row exists.
+
+  Phase D - implementation, only what Phase C licensed. One change at a time; before/after
+  at the same scope, policy and container envelope; any effect below the measured spread
+  is reverted. A `no-go` is a valid terminal outcome under the decision clause: the split
+  is reproducible, the residual is reported as a share of the publication phase and of T1,
+  and the next decision is named.
 
   Shared surface and serialisation. The publication path -
   `src/mkobi/workers/ingestion_batch_worker.py`,
   `src/mkobi/data/storage/manager.py`, `src/mkobi/models/ingestion_batch.py` and
-  `src/mkobi/db/models/aggregated_data.py` - is **read-only** for this task: per-flush
-  timing, the captured statements and any clone experiments live in `.ai/tmp/386/`, and no
-  instrumentation is committed under `src/`. Task 387 is the sole writer of that path and
-  is blocked by this task, so the two never run concurrently. If a measurement needs a
-  temporary branch of the code, it is a scratch copy under `.ai/tmp/386/`, never a commit
-  on the publication files.
+  `src/mkobi/db/models/aggregated_data.py` - is **read-only in Phases A and B**:
+  per-flush timing, captured statements, scratch copies and clone experiments live in
+  `.ai/tmp/386/`, and no instrumentation is committed under `src/`. This task is the sole
+  writer of that path in Phase D, after Phase C has licensed the scope, so there is no
+  concurrent writer. If a measurement needs a temporary branch of the code, it is a scratch
+  copy under `.ai/tmp/386/`, never a commit on the publication files.
 
   The recorded baseline (PERF-01 verification at 960a629c, cited by commit df0d98c9; no
   PERF-01 file needs to survive for these facts):
@@ -101,6 +162,9 @@ extra_context: |
       stays in force) -> `_validate_graphs_exist` (one statement per flush, retained by
       decision) -> `_bulk_upsert`, which binds one JSONB document and expands it with
       `jsonb_to_recordset` inside a single `INSERT ... ON CONFLICT DO UPDATE` per flush;
+    - `StorageManager._write_set_based` is the statement builder and the actual write;
+      `_merge_additive_chunk` and `_existing_metrics_by_key` carry the additive APPEND
+      merge and its read;
     - `src/mkobi/models/ingestion_batch.py::validate_additive_metrics` is the per-row
       Python check;
     - `src/mkobi/db/models/aggregated_data.py::AggregatedData.__table_args__` declares
@@ -115,8 +179,7 @@ extra_context: |
   The split to produce must reconcile: (1) staging chunk reads, (2) Python document
   assembly and per-row validation, (3) the upsert statement itself (client round trip and
   server execution separated if possible), (4) index maintenance, (5) lease renewals,
-  (6) the one gate query - plus an explicit unattributed remainder. Anything that cannot be
-  separated is reported as unattributed, never assigned by guess.
+  (6) the one gate query - plus an explicit unattributed remainder.
 
   How to price index maintenance (in-statement, so not free to isolate): run the same
   publication workload against a disposable clone with the six non-unique indexes dropped
@@ -128,119 +191,326 @@ extra_context: |
   shipped.
 
   Instrumentation rules: per-flush timestamps and any harness live in `.ai/tmp/386/`; do
-  not ship instrumentation into `src/` in this task. Record per-flush durations so the
+  not ship instrumentation into `src/` in Phases A or B. Record per-flush durations so the
   bimodality question can be answered (three modes? none? one slow flush class?) at corpus
   scale. If the modes do not reproduce, record that observation with the per-flush
   distribution that shows it.
 
   Forbidden substitutes (PERF-R3): no CPU, memory, timeout, cap, budget or worker-ceiling
   increase, no job-deadline change, no schema/contract relaxation, no reduction of
-  atomicity, idempotency, completeness or the APPEND additive semantics, and no change to
-  the per-row additive validation's meaning. A candidate that only works by spending more
-  resources is reported as such and ranked as rejected.
+  atomicity, idempotency, completeness or the APPEND additive semantics, no sampling or
+  truncation, and no change to the per-row additive validation's meaning. A candidate that
+  only works by spending more resources is reported as such and rejected.
 
-  Deliverable: `.ai/research/386-publication-phase-split.md` containing the environment
-  manifest, the measured split with its reconciliation, the statement/index evidence, the
-  per-flush distribution and the bimodality observation, and the ranked candidate list.
-  Each candidate states: the measured component it attacks and that component's share;
-  the expected ceiling of improvement; the write-path, schema, migration and read-path
-  costs; and the experiment that would prove or reject it in 387. Ranking is by measured
-  share and cost, not by novelty.
+  Reporting contract for Phase D: the T1 effect is reported absolutely (seconds) and in
+  percent, with the run-to-run spread stated as the significance threshold, and every
+  component that was not accelerated is listed with its measured share of the budget (from
+  Phase A's split). The per-change record is
+  `.ai/research/386-publication-optimisation.md`; it carries the licensed-scope plan, one
+  before/after block per applied change, the rejected candidates with the measurement that
+  rejected each, and the residual list. Operator/architecture documents are updated only
+  where the measured behaviour or its documented envelope changed
+  (`docs/03-processing/processing-api.md#managed-batch-stage-and-timing` owns the stage
+  contract; `docs/06-backend/logging.md` owns the stage-event fields). `.ai/roadmap.yaml`
+  is never edited.
+
+  Invariants pinned by tests, not prose, after every Phase D change:
+    - the publication is still one atomic transaction with the single commit after the
+      stage timers, and a failure rolls back and settles through the owned failure path;
+    - the stored row set and counts are identical (677,349 on this corpus), the revision
+      increments once, and `complete_publication` receives the same result shape;
+    - idempotency and the revision/confirmation semantics are unchanged;
+    - APPEND additive semantics and the per-row value-and-count validation keep their
+      meaning (`validate_additive_metrics` is store-independent and is never skipped);
+    - `options_ms` and `overlap_ms` keep their measured meaning, and the stage event keeps
+      its fields unless a change deliberately alters them (then `docs/06-backend/logging.md`
+      is updated in the same delivery);
+    - peak worker RSS stays inside the 512 MiB ceiling.
 
 files:
-  - path: .ai/research/386-publication-phase-split.md
+  - path: .ai/research/386-publication-architecture.md
     targets:
       - type: document
-        name: "environment manifest, measured split, per-flush distribution, ranked candidates"
+        name: "Phase A: architecture map, guarantees and costs, couplings, future debt, assumptions and invalidators, environment manifest, measured split and statement/index evidence"
+  - path: .ai/research/386-publication-research/
+    targets:
+      - type: directory
+        name: "Phase B: three independent researcher lane reports with mechanisms, arithmetic, cost, blast radius, verification, falsifier and do-not-take list"
+  - path: .ai/research/386-publication-validation.md
+    targets:
+      - type: document
+        name: "Phase C: consolidated agreements, recorded disagreements, rejected guarantee-for-speed proposals, decision row and exact licensed scope or measured no-go"
+  - path: .ai/research/386-publication-optimisation.md
+    targets:
+      - type: document
+        name: "Phase D: licensed-scope plan, per-change before/after, rejected candidates, residual list"
   - path: .ai/tmp/386/
     targets:
       - type: file
-        name: "harness, per-flush captures, EXPLAIN output, index statistics, clone experiments"
+        name: "harness, per-flush captures, EXPLAIN output, index statistics, clone experiments, scratch copies"
+  - path: docs/00-overview/decision-register.md
+    targets:
+      - type: section
+        name: "Performance and single-pass processing"
+  - path: src/mkobi/workers/ingestion_batch_worker.py
+    targets:
+      - type: function
+        name: "publish_prepared"
+      - type: function
+        name: "store_prepared"
+      - type: attribute
+        name: "PUBLICATION_ROWS_PER_WRITE"
+  - path: src/mkobi/data/storage/manager.py
+    targets:
+      - type: method
+        name: "save_aggregates"
+      - type: method
+        name: "_bulk_upsert"
+      - type: method
+        name: "_write_set_based"
+      - type: method
+        name: "_merge_additive_chunk"
+      - type: method
+        name: "_validate_aggregates"
+      - type: method
+        name: "_existing_metrics_by_key"
+  - path: src/mkobi/models/ingestion_batch.py
+    targets:
+      - type: function
+        name: "validate_additive_metrics"
+  - path: src/mkobi/db/models/aggregated_data.py
+    targets:
+      - type: attribute
+        name: "AggregatedData.__table_args__"
+  - path: alembic/versions/
+    targets:
+      - type: module
+        name: "an index revision, only if Phase C licenses one"
+  - path: docs/03-processing/processing-api.md
+    targets:
+      - type: section
+        name: "Managed batch stage and timing"
+  - path: docs/06-backend/logging.md
+    targets:
+      - type: section
+        name: "Managed Batch Stage Events"
 
 changes:
   - >-
-    Re-establish the recorded environment before the first measured run: images, host,
-    compose project, cgroup values, PostgreSQL settings, corpus checksum, accepted policy,
-    and the fresh-dashboard rule. Record the manifest and any deviation with its reason.
+    Phase A - architecture audit. Produce
+    `.ai/research/386-publication-architecture.md`: the full publication-path map and every
+    boundary from the Polars frame through JSONB assembly, `save_aggregates` /
+    `_bulk_upsert` / `_write_set_based`, the `INSERT ... ON CONFLICT DO UPDATE` on
+    `((dims)::text)`, the seven indexes including the GIN, and the single transaction under
+    the per-dashboard publication lock. For each part state the guarantee it carries and
+    what breaking it would cost; list the changes that must land together; list the future
+    debt (more templates, more rows, a concurrent import, crash recovery, a restore during
+    a load); record the two explicit lists of assumptions and invalidators.
   - >-
-    Run the 11-archive managed import and capture the full `store_ms` decomposition:
-    per-flush durations, per-chunk staging read time, Python assembly and per-row
-    validation time, each upsert statement's client round trip and (via a captured
+    Phase A - measurement. Re-establish the recorded environment before the first measured
+    run: images, host, compose project, cgroup values, PostgreSQL settings, corpus checksum,
+    accepted policy, and the fresh-dashboard rule. Record the manifest and any deviation
+    with its reason. Run the 11-archive managed import and capture the full `store_ms`
+    decomposition: per-flush durations, per-chunk staging read time, Python assembly and
+    per-row validation time, each upsert statement's client round trip and (via a captured
     statement) server execution, index-maintenance attribution, lease renewal time, and
     the gate query. Reconcile the parts to `store_ms` and state the unattributed remainder.
   - >-
-    Capture statement and index evidence at the recorded scale: the executed upsert text,
-    `EXPLAIN (ANALYZE, BUFFERS)` on the same store, `pg_stat_user_indexes` tuple writes and
-    index sizes (including the GIN and the unique conflict target), and the diagnostic
-    clone comparison with secondary indexes dropped.
-  - >-
+    Phase A - evidence. Capture statement and index evidence at the recorded scale: the
+    executed upsert text, `EXPLAIN (ANALYZE, BUFFERS)` on the same store,
+    `pg_stat_user_indexes` tuple writes and index sizes (including the GIN and the unique
+    conflict target), and the diagnostic clone comparison with secondary indexes dropped.
     Answer the bimodality question at corpus scale from the per-flush distribution: either
     explain the modes with the data that separates them, or record that they do not
-    reproduce at this scale, with the distribution attached.
+    reproduce at this scale, with the distribution attached. Record peak worker RSS per run
+    against the 512 MiB ceiling. Nothing is applied and no instrumentation is shipped.
   - >-
-    Build the ranked candidate list from the measured shares: for each candidate, name the
-    component it attacks, its measured share, the ceiling of improvement it could deliver,
-    its costs (write path, schema/migration, read path, operational), and the experiment
-    that would settle it. Reject candidates whose target share is too small, with the
-    measurement that rejects them.
+    Phase B - three independent research lanes. Launch three separate researcher sessions,
+    each with no view of the others and each required to verify Phase A rather than accept
+    it. Give all three the same question: how is an analytical publication path of this
+    kind built in modern practice so that it is both reliable and fast, and what should this
+    repository adopt? Each returns mechanisms, an expected effect with arithmetic, adoption
+    cost, blast radius, verification, a falsifier, and an explicit "do not take" list,
+    inside the fixed constraints. Store the three reports under
+    `.ai/research/386-publication-research/`.
   - >-
-    State plainly what this task did not change: no production code, no index, no setting,
-    no cap, no test. The verdict hands a ranked list and a recommended first experiment to
-    task 387; it does not pre-approve an implementation.
+    Phase C - validation and one decision. Consolidate Phase A and the three reports into
+    `.ai/research/386-publication-validation.md`: areas of agreement (high confidence),
+    disagreements (recorded questions), and every proposal that buys speed with a
+    guarantee (rejected with the reason). Write one row in
+    `docs/00-overview/decision-register.md` and the exact licensed scope for Phase D - or
+    record a measured `no-go`. No implementation starts before that row exists.
+  - >-
+    Phase D - licensed implementation. Apply only the scope Phase C licensed, one change at
+    a time. For each: state the component and its measured share from Phase A, implement the
+    minimal change, and run the recorded 11-archive import at the recorded policy and
+    envelope. Record before/after for `store_ms` and each internal component the change
+    touches, plus T1 absolute and percent against the run-to-run spread. Re-run at least
+    three times and report median and range. Revert the change if the effect does not exceed
+    the spread or if any invariant moves. Do not stack a second change on an unverified
+    first one.
+  - >-
+    Phase D - prove and report. Prove the invariants on every accepted change: identical
+    stored row counts, one revision increment, one atomic commit, unchanged
+    idempotency/revision/confirmation, unchanged APPEND additive semantics and per-row
+    validation, peak worker RSS inside 512 MiB, and stage-event fields consistent with the
+    code (update `docs/06-backend/logging.md` only if they changed). Report absolute and
+    percent T1 effect with the spread threshold, every applied change with its own
+    before/after, every rejected candidate with the measurement that rejected it, and
+    every component not accelerated with its measured share. Update the owning
+    documentation only where measured behaviour or its documented envelope changed. Record
+    the evidence in `.ai/research/386-publication-optimisation.md`. No `.ai/roadmap.yaml`
+    edit and no milestone status change from this task. If Phase C recorded a `no-go`,
+    apply nothing, record the withdrawal with the reproducible split, the residual's
+    measured shares of the phase and of T1, and the named next decision, and return the
+    finding unresolved.
 
 acceptance_criteria:
   - >-
-    The publication phase is split by measurement at the recorded corpus scale into
-    document assembly, the upsert itself, index maintenance, staging reads, lease renewals
-    and the gate query - with `options_ms` and `overlap_ms` reported separately - and the
-    parts reconcile to `store_ms` with an explicit unattributed remainder.
+    Phase A criterion A1: the architecture audit maps the publication path and every
+    boundary - Polars frame, JSONB document assembly, `save_aggregates`/`_bulk_upsert`/
+    `_write_set_based`, the `INSERT ... ON CONFLICT DO UPDATE` on `((dims)::text)`, the
+    seven indexes including the GIN, and the single transaction under the per-dashboard
+    publication lock - and states for each part the guarantee it carries and what breaking
+    it would cost.
   - >-
-    The measurement runs on the re-established PERF-01 environment (policy, container
-    envelope, corpus and fresh-dashboard rule), with the manifest recorded; any re-pin is
-    justified and all comparisons stay inside one environment.
+    Phase A criterion A2: the audit names the changes that must land together and cannot be
+    reviewed separately, and the future debt the design carries (more templates, more rows,
+    a concurrent import, crash recovery, a restore during a load).
   - >-
-    Statement and index evidence exists at the recorded scale: the executed upsert, its
-    plan where meaningful, per-index tuple writes and sizes, and the diagnostic
-    index-dropped comparison, labelled diagnostic.
+    Phase A criterion A3: the audit records the two explicit lists - the assumptions the
+    current design rests on and what would invalidate each.
   - >-
-    The per-flush distribution is captured and the fixture-scale bimodality is either
-    explained at corpus scale or recorded as not reproduced, with the observation attached.
+    Phase A criterion A4: the publication phase is split by measurement at the recorded
+    corpus scale into document assembly, the upsert, index maintenance, staging reads,
+    lease renewals and the gate query - with `options_ms` and `overlap_ms` reported
+    separately - and the parts reconcile to `store_ms` with an explicit unattributed
+    remainder. Statement and index evidence exists at the recorded scale, the per-flush
+    distribution is captured, and the fixture-scale bimodality is either explained or
+    recorded as not reproduced with the observation attached.
   - >-
-    The ranked candidate list prices every candidate by a measured component share and
-    states its cost and the experiment that would settle it; rejected candidates carry the
-    measurement that rejected them.
+    Phase A criterion A5: the measurement runs on the re-established PERF-01 environment
+    (policy, container envelope, corpus and fresh-dashboard rule), with the manifest
+    recorded before the first measured run; any re-pin is justified and all comparisons
+    stay inside one environment. Peak worker RSS is recorded per run against the 512 MiB
+    ceiling.
   - >-
-    Nothing was applied: no production code, index, setting, cap, timeout or budget change,
-    and no shipped instrumentation.
+    Phase A criterion A6: before Phase C, `git status --porcelain` over the publication path
+    is empty and `.\Makefile.ps1 test-select
+    tests/dashboard_packages/test_batch_publication.py` is green on an unmodified `src/`; the
+    audit records the eleven-archive corpus import as the **manual measurement protocol**,
+    with its corpus checksum, policy and cgroup readings as the reproducibility contract,
+    not as a test.
   - >-
-    The worker stayed inside its 512 MiB ceiling throughout, and no increase was used to
-    make a measurement fit.
+    Phase B criterion B1: three independent researcher lanes ran as separate sessions with
+    no view of the others, and each verified Phase A rather than accepting it.
+  - >-
+    Phase B criterion B2: each lane report states mechanisms, an expected effect with
+    arithmetic, adoption cost, blast radius, verification, a falsifier, and an explicit
+    "do not take" list.
+  - >-
+    Phase B criterion B3: every lane respected the fixed constraints - 0.5 CPU / 512 MiB
+    worker, PostgreSQL 19 with `work_mem` 4 MB, one publication transaction, `dims` inside
+    the conflict key, no resource increase as a remedy, and no trade in completeness,
+    exactness, atomicity, idempotency or APPEND semantics.
+  - >-
+    Phase C criterion C1: a validator consolidated Phase A and the three reports into
+    agreements (high confidence), disagreements (recorded questions), and every proposal
+    that buys speed with a guarantee (rejected with the reason).
+  - >-
+    Phase C criterion C2: one row exists in `docs/00-overview/decision-register.md` and the
+    exact licensed scope for Phase D is recorded - or a measured `no-go` is recorded - and
+    no implementation started before that row existed.
+  - >-
+    Phase C criterion C3: a `no-go` is accepted only when Phase A's split is reproducible,
+    the residual is reported with its measured share of the publication phase and of T1,
+    and the next decision is named.
+  - >-
+    Phase D criterion D1: only the scope Phase C licensed was implemented, one change at a
+    time, and each applied change carries its own before/after at the same scope, policy and
+    container envelope with at least three runs and the spread stated; an effect that does
+    not exceed the spread is reported as not demonstrated and reverted. No second change
+    was stacked on an unverified first one.
+  - >-
+    Phase D criterion D2: the invariants hold after every change - one atomic commit after
+    the stage timers with a rollback through the owned failure path, identical stored row
+    counts (677,349 on this corpus), one revision increment, the same `complete_publication`
+    result shape, unchanged idempotency/revision/confirmation semantics, unchanged APPEND
+    additive semantics and per-row `validate_additive_metrics` (never skipped, sampled or
+    truncated), preserved `options_ms`/`overlap_ms` meaning, consistent stage-event fields,
+    and peak worker RSS inside 512 MiB.
+  - >-
+    Phase D criterion D3: the T1 effect is reported absolutely and in percent with the
+    run-to-run spread as the significance threshold, every component not accelerated is
+    listed with its measured share of the budget, and measured improvements are
+    distinguished from estimates.
+  - >-
+    Phase D criterion D4: every rejected candidate is named with the measurement that
+    rejected it, and no forbidden substitute was used - no CPU, memory, timeout, cap,
+    budget or deadline increase, no relaxation of atomicity, idempotency, completeness or
+    APPEND semantics, no dropped validation, no sampling, no truncation and no scope
+    narrowing.
+  - >-
+    Phase D criterion D5: documentation is updated only where measured behaviour or its
+    documented envelope changed; the decision-register row matches what was applied (or
+    records the `no-go`); `.ai/roadmap.yaml` is untouched; and the measurement record is
+    complete at `.ai/research/386-publication-optimisation.md`.
+  - >-
+    Completion criterion G1: the task is complete only when Phase D lands or Phase C
+    records the `no-go` - not before. A `no-go` without Phase A's reproducible split is a
+    failure, not a result.
 
 acceptance_evidence:
-  - "Criterion 1: the split table with per-component seconds, shares of `store_ms` and the reconciliation arithmetic including the remainder."
-  - "Criterion 2: the environment manifest (images, cgroups, PostgreSQL settings, corpus, policy) and the fresh-dashboard run protocol."
-  - "Criterion 3: the captured upsert statement, EXPLAIN output, `pg_stat_user_indexes`/size captures, and the clone comparison with indexes dropped, labelled diagnostic."
-  - "Criterion 4: the per-flush duration distribution and the bimodality statement."
-  - "Criterion 5: the ranked candidate table with share, ceiling, cost and the deciding experiment, plus the rejected list."
-  - "Criterion 6: `git status`/diff showing no production change and the harness confined to `.ai/tmp/386/`."
-  - "Criterion 7: the measured peak worker RSS per run against the 512 MiB ceiling."
+  - "Phase A criterion A1: the architecture map with one row per boundary, its carried guarantee and the cost of breaking it."
+  - "Phase A criterion A2: the coupled-change list and the future-debt list."
+  - "Phase A criterion A3: the assumptions table and the invalidation condition for each."
+  - "Phase A criterion A4: the split table with per-component seconds, shares of `store_ms` and the reconciliation arithmetic including the remainder; the captured upsert statement, EXPLAIN output, `pg_stat_user_indexes`/size captures, the diagnostic index-dropped comparison, and the per-flush distribution with the bimodality statement."
+  - "Phase A criterion A5: the environment manifest (images, cgroups, PostgreSQL settings, corpus, policy), the fresh-dashboard run protocol, and peak RSS per run against the 512 MiB ceiling."
+  - "Phase A criterion A6: the empty `git status --porcelain` output over the publication path, the green `test_batch_publication.py` run on an unmodified `src/`, and the manifest's corpus checksum, policy and cgroup readings declared as the manual measurement protocol."
+  - "Phase B criterion B1: the three named lane reports and the statement that each ran without a view of the others."
+  - "Phase B criterion B2: each lane's mechanism, arithmetic, cost, blast radius, verification, falsifier and do-not-take list."
+  - "Phase B criterion B3: each lane's constraints check against the fixed envelope and the `PERF-R3` prohibition."
+  - "Phase C criterion C1: the validation report's agreement and disagreement tables and the rejected guarantee-for-speed proposals with reasons."
+  - "Phase C criterion C2: the quoted decision-register row, the exact licensed scope (or the `no-go`), and the diff timeline showing no code before the row."
+  - "Phase C criterion C3 (if applicable): the `no-go` statement with the reproducible split, the residual's measured shares of the phase and of T1, and the named next decision."
+  - "Phase D criterion D1: one before/after block per change with median, range and spread, and the accept/revert decision."
+  - "Phase D criterion D2: the invariant test run (publication, stage timing, preparation, additive merge modules) and the peak RSS capture per run."
+  - "Phase D criterion D3: the T1 table (absolute, percent, spread) and the residual list with measured shares."
+  - "Phase D criterion D4: the diff review showing no cap/timeout/budget/deadline change, no validation removal, and the rejected-candidate list with rejecting measurements."
+  - "Phase D criterion D5: the docs diff (only where behaviour moved), the research record, and proof `.ai/roadmap.yaml` is untouched."
+  - "Completion criterion G1: the delivery record showing Phase D landed or the `no-go` was recorded at Phase C."
 
-tests_to_run: []
+# Phases A and B are measurement phases: their proof is the harness and captures under
+# `.ai/tmp/386/` plus the reproducibility gates, not a test suite (task 377 precedent). The
+# eleven-archive corpus import is the manual measurement protocol, not a test. The
+# `git status --porcelain` line is the tree-immutability assertion for Phases A and B; the
+# remaining commands are the Phase D code gate and are all documented in
+# `.ai/context/commands.md`.
+tests_to_run:
+  - 'git status --porcelain -- src/mkobi/workers/ingestion_batch_worker.py src/mkobi/data/storage/manager.py src/mkobi/models/ingestion_batch.py src/mkobi/db/models/aggregated_data.py'
+  - '.\Makefile.ps1 test-select tests/dashboard_packages/test_batch_publication.py tests/dashboard_packages/test_batch_stage_timing.py tests/dashboard_packages/test_batch_preparation.py tests/dashboard_packages/test_batch_null_aggregates.py'
+  - '.\Makefile.ps1 test-select tests/dashboard_packages'
+  - '.\Makefile.ps1 lint'
+  - '.\Makefile.ps1 typecheck'
+  - '.\Makefile.ps1 check'
 
 out_of_scope:
   - >-
-    Applying any optimisation, index change, migration, constant change or setting change -
-    task 387 is the implementation gate and its changes are written from this verdict.
+    The test gate, test environment and test isolation owned by MAINT-01 (tasks 381-385),
+    and the command reference (task 384).
   - >-
-    Raising the worker's 512 MiB ceiling, the job deadline, the aggregate/intermediate
-    budgets, any timeout or any cap, and reducing atomicity, idempotency, completeness or
-    the APPEND additive semantics.
+    The read path: PERF-01 closed it. Re-opening the read-path conditions, the completeness
+    derivation or the `_ScopeCensus` ruling (task 385) is not in scope.
   - >-
-    The preparation phase's remaining cost, the read path, the completeness derivation and
-    the `_ScopeCensus` ruling (task 385).
+    Grain changes, retained-grain work and any ADR-008 decision: the stored grain and the
+    canonical aggregate identity are inputs, not variables.
   - >-
-    The test gate, test environment and test isolation (tasks 381-383) and the command
-    reference (384).
+    Any resource increase - the worker 512 MiB ceiling, the job deadline, the
+    aggregate/intermediate budgets, any timeout or any cap - and any change to atomicity,
+    idempotency, completeness, exactness or APPEND additive semantics.
   - >-
-    Re-opening the PERF-01 accepted conditions or the 69.2 % share as a finding: this task
-    explains the share, it does not dispute it.
+    Re-opening the PERF-01 accepted conditions or disputing the 69.2 % share: this task
+    explains and acts on the share, it does not dispute it.
+  - >-
+    Applying any index, migration, schema, constant or setting change that Phase C did not
+    license, and the preparation phase's remaining cost.

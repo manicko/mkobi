@@ -35,7 +35,7 @@ extra_context: |
       - `_bucket_facts` constructs it with `covered_facts=sum(bucket.facts for bucket in
         buckets if bucket.available)`, and its own comment says "Nothing reads this field
         (audit F-17)";
-      - the annual/weekly fallbacks and `_empty_scope` construct it with
+      - `_comparable_ytd_chart` and `_scatter_chart` construct it with
         `covered_facts=facts`;
       - `_profile_scope` constructs it from `derived.covered_facts`, which comes from the
         profile reduction's `SegmentScope`;
@@ -102,6 +102,10 @@ files:
         name: "_bucket_facts"
       - type: method
         name: "_profile_scope"
+      - type: method
+        name: "_comparable_ytd_chart"
+      - type: method
+        name: "_scatter_chart"
   - path: src/mkobi/db/repositories/dashboard_query_repo.py
     targets:
       - type: class
@@ -194,7 +198,7 @@ out_of_scope:
     contract identical and is optional.
   - >-
     The test-isolation defect (383), the environment work (381/382), the command reference
-    (384) and the publication path (386/387).
+    (384) and the publication path (386).
   - >-
     Adding a new operator-facing coverage metric or API surface: if a consumer does not
     exist today, inventing one to justify the field is not in scope.

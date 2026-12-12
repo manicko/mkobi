@@ -177,7 +177,7 @@ out_of_scope:
     mixed sessions.
   - >-
     The command-reference correction (task 384), the `_ScopeCensus.covered_facts` ruling
-    (task 385) and the publication path (386/387).
+    (task 385) and the publication path (386).
   - >-
     General test-suite performance or fixture-scan cost; only the isolation defect and its
     reproduction are in scope.

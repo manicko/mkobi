@@ -155,7 +155,7 @@ out_of_scope:
     or any `docs/` milestone page - maintainer-owned registration.
   - >-
     The test container memory and environment strategy (381/382), the isolation defect
-    (383), and the read/publication findings (385-387).
+    (383), and the read/publication findings (385-386).
   - >-
     Changing `Makefile.ps1` targets or their behaviour; this task documents the shipped
     targets, it does not alter them.
