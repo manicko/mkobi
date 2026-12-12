@@ -1,0 +1,110 @@
+id: '416'
+title: "Add the criterion-replacement amendment schema and derive the effective criterion"
+type: implementation
+status: pending
+priority: high
+risk: high
+roadmap_milestone: AMD-01
+objective: OBJ-015
+executor: implementor
+verification_owner: validator
+
+depends_on:
+  - "415"
+
+source_reference: .ai/plans/99-requirement-amendments.md
+source_section: >-
+  "Decisions already fixed" items 1, 2 and 6, and the `C1`/`C2` claim rows.
+source_findings: ["AM-1"]
+
+description: >-
+  Give an objective criterion an immutable admitted text with a stable id and an append-only
+  replacement amendment, and derive the effective criterion from the approved amendment history. The
+  replacement is its own amendment kind, not a value of `field`; it records the exact criterion, the
+  replacement text, the actor, the date, the rationale, the classification (`clarifies`, `strengthens`
+  or `weakens`) and the approval authority. `field` keeps its existing single meaning (authorisation to
+  reduce scope or attach findings). The derivation is one function consumed by the acceptance gate and
+  the renderer, never re-implemented. Every objective and its amendments written before this change,
+  which carry no replacement, must validate and derive exactly as today.
+
+goals:
+  - extend the amendment schema with a replacement kind and the six facts a replacement must carry
+  - refuse a replacement that omits the criterion, text, actor, date, rationale, classification or authority
+  - keep `field`'s existing meaning and refuse a silent reinterpretation
+  - derive the effective criterion deterministically from the approved history
+  - keep the 14 existing objectives and their amendments valid and unchanged
+
+files:
+  - path: .ai/tools/planning_state.py
+    targets:
+      - type: class
+        name: AmendmentRecord
+      - type: class
+        name: ObjectiveRecord
+      - type: class
+        name: CriterionRecord
+    semantic_anchors:
+      insert_after:
+        type: class
+        value: AmendmentRecord
+  - path: tests/test_planning_state.py
+    targets:
+      - type: module
+        name: test_planning_state
+
+changes:
+  - action: add_code
+    description: >-
+      Add an amendment kind discriminator (replacement, scope-reduction, waiver) and, for a
+      replacement, the `criterion`, `replacement`, `classification` and `authority` fields with a
+      closed classification vocabulary. Keep `field` required only for the existing scope-reduction
+      reading.
+  - action: add_code
+    description: >-
+      Add the effective-criterion derivation over one criterion id and its ordered approved
+      amendments, returning the admitted text when no replacement is approved and the last approved
+      replacement text otherwise. A second call on the same input must return an identical value.
+
+acceptance_criteria:
+  - >-
+    `AmendmentRecord` accepts a replacement amendment carrying `criterion`, `replacement`,
+    `classification` and `authority` alongside actor, date and rationale, and refuses one missing any
+    of them with a named refusal. Evidence: schema fixtures.
+  - >-
+    A replacement is a distinct kind and is refused when submitted as a scope reduction; `field`
+    retains its existing meaning and no existing amendment is reinterpreted. Evidence: the
+    kind-discrimination fixture.
+  - >-
+    The effective criterion is derived from the ordered approved amendment history: no amendment
+    returns the admitted text, one approved replacement returns its text, and two sequential approved
+    replacements return the second. Evidence: the derivation fixture.
+  - >-
+    The derivation is deterministic: a second call returns an identical string, and no consumer reads
+    the admitted text as effective when an approved replacement exists. Evidence: the repeat-call
+    assertion.
+  - >-
+    The 14 existing objectives and their amendments validate unchanged; the before/after check is the
+    same `0 fail` baseline plus the planned new milestone. Evidence: the corpus comparison.
+
+acceptance_evidence:
+  - "`uv run --no-sync pytest tests/test_planning_state.py -q --no-cov`"
+  - "The schema and derivation fixtures for one, two and no replacements."
+  - "The 14-objective before/after validation counts."
+
+tests_to_run:
+  - "uv run --no-sync pytest tests/test_planning_state.py -q --no-cov"
+  - "uv run --no-sync ruff check .ai/tools/planning_state.py"
+  - "uv run --no-sync python .ai/tools/roadmap.py check"
+
+out_of_scope:
+  - >-
+    Binding evidence to the revision or fingerprint. 417 owns the evidence surface.
+  - >-
+    The acceptance gate's display and authority checks. 418 owns them.
+  - >-
+    Migrating live claim text. 419 owns the registry rows.
+
+documentation_impact:
+  no_impact_reason: >-
+    The amendment contract is documented in `docs/00-overview/development-process.md` by task 423;
+    this task changes code and tests only.

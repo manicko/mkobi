@@ -1,0 +1,98 @@
+id: '422'
+title: "Keep the amendment history with the objective through archival cleanup"
+type: implementation
+status: pending
+priority: high
+risk: high
+roadmap_milestone: AMD-01
+objective: OBJ-015
+executor: implementor
+verification_owner: validator
+
+depends_on:
+  - "416"
+
+source_reference: .ai/plans/99-requirement-amendments.md
+source_section: >-
+  "Decisions already fixed" item 7 and the `C7` claim row.
+source_findings: ["AM-1"]
+
+description: >-
+  Make the amendment history part of the objective record that survives archival cleanup. A cleanup
+  must not drop the amendments that produced the effective criterion accepted at the gate, must not
+  leave a retired reference unresolvable because the text that explained it was deleted, and must keep
+  the admitted text available for a later reader. The history lives in the objective ledger; no second
+  store is created and no archive receipt copies a criterion text it cannot keep current.
+
+goals:
+  - treat the objective's amendment history as retained outcome evidence
+  - refuse a cleanup that would drop the history the accepted criterion depends on
+  - keep every retired reference resolvable after cleanup
+  - preserve the admitted text alongside the effective text
+  - prove the behaviour on a cleanup fixture, not by assertion
+
+files:
+  - path: .ai/tools/planning_retention.py
+    targets:
+      - type: function
+        name: purge_scope
+      - type: function
+        name: cleanup_preflight
+      - type: function
+        name: accept_apply
+      - type: function
+        name: _objective_refusals
+    semantic_anchors:
+      insert_after:
+        type: function
+        value: _objective_refusals
+  - path: tests/test_planning_retention.py
+    targets:
+      - type: module
+        name: test_planning_retention
+
+changes:
+  - action: add_code
+    description: >-
+      Classify the amendment history as retained objective evidence, add a refusal when a disposable
+      artifact is the only carrier of an amendment the accepted criterion depends on, and keep the
+      retired references resolvable through the existing receipt path.
+
+acceptance_criteria:
+  - >-
+    A cleanup fixture with an amended criterion preserves the amendment history in the objective
+    record and keeps the admitted and effective text readable afterwards. Evidence: the retention
+    fixture.
+  - >-
+    A cleanup that would delete the only carrier of an amendment the accepted criterion depends on is
+    refused with the artifact and the objective named. Evidence: the refusal fixture.
+  - >-
+    Every retired reference resolves after cleanup and no second store is created. Evidence: the
+    reference-resolution check.
+  - >-
+    An interrupted apply recovers and a second apply is a no-op. Evidence: the apply fixture.
+  - >-
+    An objective with no amendment is retained exactly as today. Evidence: the negative control.
+
+acceptance_evidence:
+  - "`uv run --no-sync pytest tests/test_planning_retention.py -q --no-cov`"
+  - "The amended-objective retention fixture and the refusal fixture."
+  - "The retired-reference resolution and the no-second-store check."
+
+tests_to_run:
+  - "uv run --no-sync pytest tests/test_planning_retention.py -q --no-cov"
+  - "uv run --no-sync ruff check .ai/tools/planning_retention.py"
+  - "uv run --no-sync python .ai/tools/roadmap.py check"
+
+out_of_scope:
+  - >-
+    Writing an archive row for AMD-01. No milestone is accepted by this plan.
+  - >-
+    The acceptance decision. 418 owns whether an objective may close.
+  - >-
+    Copying criterion text into a receipt. The ledger is the surviving home.
+
+documentation_impact:
+  no_impact_reason: >-
+    The retention consequence is documented with the amendment contract by task 423; this task
+    changes code and tests only.

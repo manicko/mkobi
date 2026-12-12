@@ -1030,3 +1030,111 @@ objectives:
           single-objective batch is legal and common. No new requirement is added and the coverage rule
           is not weakened; only the false two-objective minimum is removed. The same correction is made
           to `EB-01`'s registry claim `C2` and to the claim table in `.ai/plans/98-execution-batch.md`.
+
+  - id: OBJ-015
+    statement: >
+      An approved requirement change is representable, authorised, revalidated and never silently
+      weakened: an objective criterion keeps its admitted text and stable id, an authorised replacement
+      is stored as an append-only amendment from which the effective criterion is derived, evidence is
+      bound to the criterion revision so an amendment forces revalidation, acceptance claims reference
+      the objective criterion instead of copying it, and the history survives archival cleanup.
+    owner: tech-lead
+    milestone: AMD-01
+    kind: product
+    scope: >
+      The planning model, tooling, documentation and live repair for requirement amendments: the
+      amendment schema and effective-text derivation in `planning_state`; evidence revision binding and
+      the acceptance gate in `planning_acceptance`; the propose/approve authority rules in
+      `planning_lifecycle amend` and the `roadmap.py` objective CLI; the registry's `accepts_when`
+      reference and stable-id convention with the `PWF-01` and `EB-01` migrations; effective-text
+      resolution in the renderer; amendment-history retention; and the process, template and
+      `plan-tasks` documentation that states the impact-analysis and REPLAN rule. It includes the
+      recovery of the original `R08` wording from Git history and the reconstruction of its authorised
+      amendment without fabricated evidence. It does not absorb product runtime behaviour, a second
+      state store, a new lifecycle status, or a rewrite of the admitted text of any existing objective
+      or task record.
+    state: active
+    criteria:
+      - id: C1
+        statement: >
+          An objective criterion keeps its admitted text and stable id; an authorised replacement is
+          stored as an append-only amendment, and the effective criterion is derived from its approved
+          amendment history rather than by rewriting the admitted text. Evidence: the
+          effective-derivation fixture, a second derivation returning identical text, and the unchanged
+          14-objective ledger.
+        mandatory: true
+        requires_discovery: false
+      - id: C2
+        statement: >
+          Criterion replacement is its own amendment kind, distinguishable from scope reduction and
+          waiver, and the amendment records the criterion, the replacement text, the actor, the date,
+          the rationale, the classification (`clarifies`, `strengthens` or `weakens`) and the approval
+          authority, while `field` carries one meaning only. Evidence: the amendment-schema fixtures and
+          the refusal that rejects a replacement stored as a scope reduction.
+        mandatory: true
+        requires_discovery: false
+      - id: C3
+        statement: >
+          The planner proposes; a validator may approve a clarification or a stronger verification
+          inside approved scope; maintainer approval is mandatory for a weakening, a change of product
+          intent, an expansion of mandatory scope or the removal of an obligation; and a scope
+          authorisation names the specific affected criterion, so a generic authorisation permits no
+          unrelated reduction. Evidence: the authority matrix per role and classification, and a
+          generic-authorisation refusal.
+        mandatory: true
+        requires_discovery: false
+      - id: C4
+        statement: >
+          Evidence binds to the criterion revision or a deterministic content fingerprint; prior
+          evidence does not automatically satisfy an amended criterion; and an explicit revalidation or
+          new evidence is required. Evidence: a before-and-after amendment fixture where the stale
+          evidence is refused and the revalidated evidence passes.
+        mandatory: true
+        requires_discovery: false
+      - id: C5
+        statement: >
+          A milestone acceptance claim that represents an objective criterion references `OBJ-NNN/Cn`
+          rather than copying its text; genuine milestone-wide criteria stay in the registry with stable
+          ids rather than positional `item-N`; and generated plans and roadmap views resolve the
+          effective text. Evidence: the migrated `PWF-01` and `EB-01` claims, the valid remaining rows,
+          and the reference-resolution test.
+        mandatory: true
+        requires_discovery: false
+      - id: C6
+        statement: >
+          An approved amendment triggers impact analysis across affected objectives, tasks, batches,
+          dependencies, documentation and verification; `plan-tasks` REPLAN is invoked where a replan is
+          needed; and acceptance against a superseded requirement is refused. Evidence: a recorded
+          impact and REPLAN trace plus the superseded-requirement refusal fixture.
+        mandatory: true
+        requires_discovery: false
+      - id: C7
+        statement: >
+          An acceptance report shows the admitted and the effective text when they differ, with the
+          authority, the revision and the matching evidence, and the amendment history survives
+          archival cleanup. Evidence: the report-rendering fixture and the retention fixture that
+          preserves the history.
+        mandatory: true
+        requires_discovery: false
+      - id: C8
+        statement: >
+          Existing objective records remain compatible; affected milestone claims and references are
+          explicitly migrated; and the original `R08` wording is recovered from Git history and its
+          authorised amendment reconstructed without fabricating evidence. Evidence: the unchanged
+          14-objective and 165-task corpus, the R08 recovery report, and the reconstructed amendment
+          record.
+        mandatory: true
+        requires_discovery: false
+    sources:
+      - source: docs/00-overview/decision-register.md
+        section: >-
+          the `AM-1` ruling the documentation lane records on 2026-12-12 from the Product Owner's
+          binding decision: a criterion is an admitted promise with immutable text, a replacement is a
+          distinct append-only amendment, authority is role- and classification-bound, evidence is
+          revision-aware, and milestone claims reference the objective criterion
+        findings: [AM-1]
+      - source: .ai/plans/99-requirement-amendments.md
+        section: >-
+          "Authority" - the Product Owner's binding decision of 2026-12-12 quoted in the eight fixed
+          decisions, and the boundaries this planning lane may and may not write
+        findings: [AM-1]

@@ -279,6 +279,7 @@ What was applied, and what the loader refused:
 | The `eb` track document is owned by the documentation lane | `check` reports one `track` failure until it lands | Declared in the compatibility policy, attributed to that lane, and never worked around by retargeting the track. |
 | `.ai/tools` is outside the global lint scope | Static safety is weaker than in `src/` | One scoped `ruff check` per implementation task, plus the fixture tests as the behavioural net. |
 | Amending an accepted claim is easy to do twice | Two texts could describe the hierarchy | The registry claim, the `OBJ-001` amendment and the process document are compared explicitly by 411. |
+| `G4` - the R08 amendment had to be made by editing the claim text, because `AmendmentRecord` has no replacement field and a milestone row has no amendment home | The hierarchy claim is amended, but the authorised amendment is not representable and the admitted text is no longer recoverable from the registry alone | Carried by `AMD-01` (plan 99) and its tasks 415-424; `EB-01`'s gate keeps refusing until `AMD-01` is independently verified. This is a pointer, not a disposition of `G4`. |
 
 ## Split rationale
 

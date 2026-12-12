@@ -1,0 +1,169 @@
+id: '424'
+title: "Independently qualify the requirement-amendment mechanism"
+type: verification
+status: pending
+priority: high
+risk: high
+roadmap_milestone: AMD-01
+objective: OBJ-015
+executor: validator
+verification_owner: validator
+
+depends_on:
+  - "415"
+  - "416"
+  - "417"
+  - "418"
+  - "419"
+  - "420"
+  - "421"
+  - "422"
+  - "423"
+  - "425"
+
+verifies:
+  - "415"
+  - "416"
+  - "417"
+  - "418"
+  - "419"
+  - "420"
+  - "421"
+  - "422"
+  - "423"
+  - "425"
+
+source_reference: .ai/plans/99-requirement-amendments.md
+source_section: >-
+  "The eight claims `AMD-01` is accepted against" and "Verification strategy".
+source_findings: ["AM-1"]
+
+description: >-
+  The mandatory independent qualification. This lane implemented none of the mechanism and accepts
+  nothing: it runs the deterministic checks and the negative demonstrations at pinned revisions and
+  records one verdict per claim, so the maintainer can accept or reject on evidence alone. The
+  negative set covers an unauthorised weakening, stale evidence after an amendment, multiple
+  sequential amendments, a broken criterion reference, a duplicated-claim elimination, roadmap
+  replanning after an amendment, backward compatibility of the 14 objectives and 165 task records, and
+  retention safety. Every claim is reported separately with its fixture or run, its command, its
+  revision, its expected and actual result, its evidence and its verdict; nothing unrun is reported as
+  passed.
+
+goals:
+  - prove each of the eight claims with its own fixture or run at a pinned revision
+  - prove each negative case fails before the correction and passes after it
+  - prove the 14-objective and 165-task corpus is unchanged
+  - prove the R08 recovery is faithful and the admitted text is unchanged
+  - report every unrun or blocked scenario with its owner and re-entry condition
+  - produce one report the maintainer can decide on, without accepting anything
+
+verification_steps:
+  - plan: >-
+      Re-read the eight claims in `.ai/roadmap.yaml`, `OBJ-015` and `.ai/plans/99-requirement-amendments.md`,
+      and record the pinned baseline and the final revision before running anything.
+  - fixture: >-
+      Build disposable fixtures: a criterion with one replacement, a criterion with two sequential
+      replacements, a replacement stored as a scope reduction, a weakening without maintainer
+      authority, a validator approval of a weakening, a clarification approved by a validator, stale
+      evidence after an amendment, revalidated evidence, two objectives that share `C1` in one
+      milestone, a broken `OBJ-NNN/Cn` reference, a duplicated claim migrated to a reference, a claim
+      written as a mapping, a cleanup that would drop the amendment history, and a non-amended criterion
+      as the negative control.
+  - deterministic: >-
+      Run `roadmap.py check`, `roadmap.py render` twice, the planning test modules and the scoped
+      `ruff` check, and record each command, exit code and count.
+  - execute: "uv run --no-sync pytest tests/test_planning_state.py tests/test_planning_acceptance.py tests/test_planning_lifecycle.py tests/test_planning_retention.py tests/test_roadmap_render.py -q --no-cov"
+  - execute: "uv run --no-sync ruff check .ai/tools/planning_state.py .ai/tools/planning_acceptance.py .ai/tools/planning_lifecycle.py .ai/tools/planning_retention.py .ai/tools/planning_render.py .ai/tools/roadmap.py"
+  - execute: "uv run --no-sync python .ai/tools/roadmap.py check"
+  - execute: "uv run --no-sync python .ai/tools/roadmap.py render"
+  - execute: "uv run --no-sync python .ai/tools/roadmap.py milestone accept-check AMD-01"
+  - repair: >-
+      Compare the recovered pre-amendment R08 wording and its commit with the appended replacement
+      amendment, and prove the admitted statement text of `OBJ-001` is unchanged.
+  - report: >-
+      Write `.ai/tasks/validation/AMD-01-independent-acceptance.md` with the eight-row claim table, the
+      deterministic section, the negative-case matrix, the corpus comparison, the R08 recovery check
+      and the final verdict.
+
+pass_criteria:
+  - >-
+    Each of the eight claims carries a verdict of passed, failed or blocked with owner and re-entry
+    condition, and no claim is unlisted or passed by omission.
+  - >-
+    Each negative case is demonstrated failing before its correction and passing after, at the
+    recorded revisions: unauthorised weakening, stale evidence after amendment, two sequential
+    amendments, a broken criterion reference, a duplicated claim, a claim written as a mapping, a
+    two-objective criterion collision and a history-dropping cleanup.
+  - >-
+    The 14-objective and 165-task corpus validates unchanged; the before and after counts are equal
+    apart from the planned additions.
+  - >-
+    The R08 recovery is faithful: the recovered commit and pre-amendment wording are recorded, the
+    appended amendment is representable, and no admitted text was rewritten or evidence fabricated.
+  - >-
+    The registry has no duplicated objective-criterion claim and every `OBJ-NNN/Cn` reference
+    resolves.
+  - >-
+    Two renders are byte-identical and the structural validator passes; a real Mermaid render that
+    cannot be produced is reported `BLOCKED` with owner and re-run steps.
+  - >-
+    The report states one verdict of ACCEPTED, ACCEPTED WITH ADVISORIES, REQUIRES REWORK or BLOCKED,
+    routes every blocking finding through `plan-tasks` with an id, and states that the acceptance
+    decision remains the maintainer's.
+
+acceptance_criteria:
+  - >-
+    The report carries an eight-row claim table, each row with fixture or run, command or invocation,
+    pinned revision, expected, actual, evidence and verdict. Evidence: the claim table.
+  - >-
+    The negative-case matrix covers every case named in the pass criteria, with its before and after
+    result. Evidence: the matrix.
+  - >-
+    The corpus comparison and the R08 recovery check are both recorded with their commands and counts.
+    Evidence: both sections.
+  - >-
+    The report states one verdict and names the acceptance decision as the maintainer's. Evidence: the
+    final verdict section.
+
+acceptance_evidence:
+  - "`.ai/tasks/validation/AMD-01-independent-acceptance.md` with the eight-row claim table."
+  - "The negative-case matrix with before/after results."
+  - "The 14-objective and 165-task corpus comparison."
+  - "The R08 recovery and admitted-text-unchanged check."
+  - "The two render digests and the structural verdict."
+  - "The final verdict paragraph naming the remaining blockers and the required next action."
+
+tests_to_run:
+  - "uv run --no-sync pytest tests/test_planning_state.py tests/test_planning_acceptance.py tests/test_planning_lifecycle.py tests/test_planning_retention.py tests/test_roadmap_render.py -q --no-cov"
+  - "uv run --no-sync ruff check .ai/tools/planning_state.py .ai/tools/planning_acceptance.py .ai/tools/planning_lifecycle.py .ai/tools/planning_retention.py .ai/tools/planning_render.py .ai/tools/roadmap.py"
+  - "uv run --no-sync python .ai/tools/roadmap.py check"
+  - "uv run --no-sync python .ai/tools/roadmap.py render"
+
+out_of_scope:
+  - >-
+    Fixing anything it finds. A blocking finding returns an owning task through `plan-tasks` with the
+    reproduced failure and its revision.
+  - >-
+    Accepting the milestone or writing `accepted`. The report is evidence for the maintainer's
+    decision.
+  - >-
+    Injecting corruption into live state or converting a real milestone to make a scenario run.
+  - >-
+    Claiming a real Mermaid render. The structural verdict is reported as "structurally valid, render
+    unverified".
+
+documentation_impact:
+  affected:
+    - path: .ai/tasks/validation/AMD-01-independent-acceptance.md
+      action: create
+
+amendments:
+  - actor: planner
+    date: 2026-12-12
+    field: pass_criteria
+    rationale: >-
+      REPLAN from audit 415 (finding F1 and section 14). Task 425 added the claim-shape refusal, so the
+      independent qualification now depends on and verifies it, and the negative set gains a claim
+      written as a mapping and a two-objective criterion collision, with the acceptance gate run for
+      AMD-01 so the absence of a dict repr is observable rather than asserted. The original
+      requirements stay above.

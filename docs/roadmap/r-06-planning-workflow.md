@@ -74,6 +74,20 @@ uv run --no-sync python .ai/tools/roadmap.py check
 `render` rewrites every generated region from the registry, the objective ledger and the task queue;
 `check` fails when a region is stale or hand-edited.
 
+## AMD-01
+
+`AMD-01` — Requirement amendment semantics. The milestone owns how an accepted requirement may change
+without losing what was admitted: an objective criterion keeps its admitted text and stable id, an
+authorised replacement is recorded append-only as an amendment rather than an edit, the effective
+criterion is derived from its approved amendment history, and evidence collected against a superseded
+revision is revalidated instead of carried over. The facts are read where they are owned:
+
+- [`.ai/roadmap.yaml`](../../.ai/roadmap.yaml) — the `AMD-01` row: identity, status, claims, plan and review date.
+- [`.ai/plans/99-requirement-amendments.md`](../../.ai/plans/99-requirement-amendments.md)
+  — scope, non-goals, the fixed decisions, the compatibility policy, the dispatch order, the claims,
+  the R08 repair input, the task graph and the documentation obligations.
+- [`.ai/objectives.yaml`](../../.ai/objectives.yaml) — `OBJ-015` and its criteria.
+
 ## Navigation
 
 - [Roadmap entry point](../ROADMAP.md) — the generated view for every current milestone.
