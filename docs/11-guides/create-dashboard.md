@@ -39,6 +39,7 @@ Before creating a dashboard, plan the following:
 - **Graph types:** Decide which graphs to create — bar, line, pie, or table — based on how you want to visualize each data relationship.
 - **Processing config:** Prepare the processing configuration that defines how CSV columns are parsed (separator, encoding, column types, date format, etc.). See [Processing API](../03-processing/processing-api.md) for details on settings structure.
 - **Filters:** Plan which dimensions users should be able to filter by. Filters can have static options (`source: "dims"`) or dynamic values extracted from data (`source: "data"`).
+- **Interaction:** Answer the [dashboard interaction checklist](#plan-the-dashboard-interaction-must) — draft/applied staging, declared dependencies, evidence-based Apply and the options-only read. It binds every template that renders charts, so plan it before the first upload rather than after the first complaint.
 
 ## Create the Dashboard
 
@@ -234,7 +235,19 @@ Filters can receive their option values from two sources, controlled by `config.
 | `"dims"` (default) | Static options defined in `config.options` array |
 | `"data"` | Dynamic values extracted from aggregated data during CSV processing, stored in `dashboard_filter_values` table |
 
-When `source === "data"`, the frontend fetches values from `GET /api/v1/dashboards/{dashboard_id}/filter-values?filter_name={name}`. Values are automatically rebuilt on each upload. That option list is cached for the process lifetime and invalidated explicitly when an upload completes, so it never describes the previous file; every other query keeps its normal refetch behaviour.
+On an **ordinary (unmanaged) dashboard**, `source === "data"` fetches values from
+`GET /api/v1/dashboards/{dashboard_id}/filter-values?filter_name={name}`. Values are rebuilt on
+each upload, and that option list is cached for the process lifetime and invalidated explicitly
+when an upload completes, so it never describes the previous file; every other query keeps its
+normal refetch behaviour. That read takes **no context**: it cannot narrow by another control's
+value, so a category edit revalidates no vocabulary. That is a recorded gap in the legacy surface,
+not the pattern a new control copies.
+
+A **managed (package-bound) dashboard** does not use that read. Its option controls are served by
+the managed query operation, and each control publishes the request slots its option context
+reads (`context_slots`), so the client's invalidation set follows the backend declaration instead
+of a file generation. See
+[Declared option dependencies](../02-dashboards/dashboards-managed-query-api.md#declared-option-dependencies-context_slots).
 
 **Creating and binding filters:**
 
@@ -263,7 +276,117 @@ the `/api/v1/filters` CRUD routes were removed as orphaned and
 
 4. Unbind via `DELETE /api/v1/dashboards/{dashboard_id}/filters/{filter_id}`
 
-Once bound, filters appear in the dashboard's filter panel and apply to all graphs. See [Dashboards API](../02-dashboards/dashboards-api.md#filter-endpoints) for the complete API specification.
+Once bound, filters appear in the dashboard's filter panel. An edit is **staged**: it changes the
+panel's local draft only, and the charts change when the reader selects **Apply**. **Discard**
+returns the controls to the applied selection and **Reset** clears the draft; neither reads nor
+renders anything. That staging is the draft/applied boundary shipped on the unmanaged panel
+(task 376) — keep it when you add a control, and answer the checklist below before the dashboard's
+first upload. See [Dashboards API](../02-dashboards/dashboards-api.md#filter-endpoints) for the
+complete API specification.
+
+### Plan the dashboard interaction (MUST)
+
+Every dashboard template that renders charts inherits one interaction standard. The rule is
+stated once, in
+[Frontend Architecture → Dashboard interaction standard](../07-frontend/architecture.md#dashboard-interaction-standard-normative),
+with its computation half in
+[Managed Dashboard Query API → Interaction and computation contract](../02-dashboards/dashboards-managed-query-api.md#interaction-and-computation-contract);
+it is not repeated here. The checklist below is what a new dashboard or package must answer before
+it is accepted, in the form of [Plan the overlap grain](#plan-the-overlap-grain): one box per
+obligation, the reason it exists, and the evidence a reviewer records against it.
+
+**`DIA-1` — a draft edit never reaches the charts.**
+
+- [ ] **A draft edit dispatches no chart read and produces no plot render.** A draft edit is
+  local-only state, so the boundary must hold by construction rather than by a guard added after
+  the fact. *Evidence:* with the dashboard open, edit one control and record the network log and
+  the DEV-only probe `window.__mkobiPlotlyReactProbe` — zero chart reads and zero completed
+  `Plotly.react` calls before Apply; the reproducible check is the case
+  `a draft edit issues no chart read and produces no plot render while the applied inputs stand` in
+  `managedDashboardInteractionContract.test.tsx`. *Owned by*
+  [Render isolation and stable identities](../07-frontend/architecture.md#dashboard-interaction-standard-normative).
+- [ ] **Chart inputs stay referentially stable and chart components are isolated from unrelated
+  parent state.** A parent re-render, a loading caption, a validity update or an option page must
+  not reconstruct a figure while the legitimate chart inputs stand. *Evidence:* the same probe
+  counts exactly one completed render per chart on Apply and zero for any non-chart state change,
+  and the export capture identity is unchanged across a draft edit (case
+  `re-plots each chart once on an applied change and captures the applied selection, not the draft`).
+  *Owned by* the same section.
+
+**`DIA-2` — dependencies are declared, never inferred.**
+
+- [ ] **Each control publishes the request slots its option context reads
+  (`context_slots`), and its edits invalidate exactly the controls whose declaration includes a
+  slot it writes.** Both directions are read off the backend declaration: a dependency it does not
+  name cannot exist, and a guessed one cannot go stale. *Evidence:* the `context` block of one
+  managed query response lists a `context_slots` array per control; a one-control edit's
+  options-only read names only the controls whose declared slots that edit moved (cases
+  `re-reads no declared dependent on an entity toggle and keeps Apply available`,
+  `re-reads exactly the entity control on a dimension-mode edit`,
+  `re-reads exactly the declared dependents of a category edit and blocks while they are unknown`;
+  backend cases `test_context_slots_are_derived_from_the_executed_option_read` and
+  `test_option_context_key_moves_exactly_with_the_rendered_predicate`). *Owned by*
+  [Declared option dependencies](../02-dashboards/dashboards-managed-query-api.md#declared-option-dependencies-context_slots).
+- [ ] **The declaration is derived from the executed option read — not authored in the package,
+  the template or the client.** A hand-written slot list, or a frontend switch that maps an edit to
+  affected controls, is the second account `DIA-2` exists to prevent. *Evidence:* the published
+  slots match the slots the control's own read executes, and no module maps an edit to a dependent
+  set; removing the declaration, or naming a slot the request cannot express, makes the client
+  re-read every slot (slow but correct) and never fewer. *Owned by* the same section.
+
+**`DIA-3` — Apply follows established validity.**
+
+- [ ] **Apply is blocked only by an invalid or not-yet-established *affected* selection, never by a
+  pending request.** A background read is not an invalid value; gating on it makes every new draft
+  look invalid. *Evidence:* an edit that provably moves no vocabulary leaves Apply enabled with
+  nothing in flight (case
+  `re-reads no declared dependent on an entity toggle and keeps Apply available`); an affected
+  value that is unknown or reported invalid still blocks (`re-reads exactly the declared dependents
+  of a category edit and blocks while they are unknown`,
+  `blocks Apply outright when an affected value is reported invalid`); a pending read for an
+  unaffected control leaves Apply enabled (case
+  `keeps Apply available while a pending request concerns no affected selection`). *Owned by*
+  [Evidence-based Apply](../07-frontend/architecture.md#dashboard-interaction-standard-normative).
+- [ ] **There is one commit path on every surface that renders filtered charts, including the
+  unmanaged/legacy path.** A surface that commits on a timer, a blur or an edit violates `DIA-1`
+  whether or not the managed host complies, and an `Apply` button that gates nothing misleads more
+  than no button at all. *Evidence:* on an ordinary dashboard, edits before Apply issue no
+  `/data/aggregated` request and produce no plot render, Discard returns to the applied selection
+  with no request, and Apply commits exactly once (cases
+  `keeps an edit local until Apply, which commits it exactly once`,
+  `drops the draft on Discard without a request or a plot render`,
+  `keeps Reset local, with no second commit path before Apply`). *Owned by* the draft/applied
+  boundary in the standard above.
+
+**`DIA-4` — an options-only read stays an options read.**
+
+- [ ] **An options-only read does no chart work and no full-relation coverage work.** The option
+  page is what a control needs to draw; a chart result, or a `count(distinct …)` over the whole
+  relation, is not. *Evidence:* the request is `chart_ids: []`, the response carries `charts: []`
+  and one page per requested control, and the recorded statement log for that read contains no
+  chart statement and no coverage aggregate — the period bounds come from an index-supported
+  bounds statement (backend cases
+  `test_options_only_read_declares_uncomputed_coverage_and_keeps_bounds` and
+  `test_option_vocabulary_statement_is_bounded_to_the_option_graph`). *Owned by*
+  [Options-only computation boundary](../02-dashboards/dashboards-managed-query-api.md#options-only-computation-boundary);
+  the latency envelope and its measured miss are
+  [tracked separately](../02-dashboards/dashboards-managed-query-api.md#options-only-latency-target).
+- [ ] **Coverage reads `uncomputed`, and no reader renders it as zero.** `observed_date_count: 0`
+  under an uncomputed read is a default, not a measurement; a chart read keeps the exact counters.
+  *Evidence:* the options-only response's coverage block is
+  `{"coverage":"uncomputed", …}` and the chart card draws no coverage line for it, while a chart
+  read reports `observed_only` with the exact `observed_date_count`. *Owned by*
+  [Explicit uncomputed coverage state](../02-dashboards/dashboards-managed-query-api.md#explicit-uncomputed-coverage-state).
+
+**What this checklist does not certify.** It is what a new dashboard or package must answer; it is
+not evidence that the shipped ones do. The
+[compliance audit](../../.ai/audit/18-dashboard-template-compliance.md) judged every surface that
+existed at its revision and found no compliant cell. Remediation task 376 closed the unmanaged
+staging gap and carried the managed V1 findings as accepted escalations; the unmanaged vocabulary
+read still takes no context and that panel still holds no validity authority, and the managed V1
+host still has no draft/applied split, no declared-dependency consumption and no Apply row — a new
+dashboard must not be authored onto it. Verification task 382 owns the verdict, so until it reports
+no shipped template is implied compliant.
 
 ## Set Up Processing Config
 
@@ -450,12 +573,27 @@ Use `GET /api/v1/upload/status/{task_id}`. A successful status returns `"complet
 
 Open the dashboard view to see graphs rendered with your data. If graphs show data, the upload and processing completed successfully.
 
-**Test filters:**
+**Test the filter interaction.** Select values in the filter panel and verify the staged boundary,
+not only that a chart changed:
 
-Select values in the filter panel to verify that:
-- Filter options populate correctly (especially for `source: "data"` filters)
-- Graph data updates appropriately based on selections
-- Multiple filters work together as expected
+- Filter options populate for `source: "data"` filters; on a managed dashboard, one edit re-reads
+  only the controls its declaration names as affected.
+- Before **Apply**, no chart read is issued and no chart is re-plotted. The panel holds a draft;
+  **Discard** returns to the applied selection with no request, and **Reset** clears the draft only.
+- **Apply** commits exactly once and re-plots each chart exactly once. On a managed dashboard it is
+  unavailable only for an invalid or not-yet-established affected selection, never merely because an
+  option read is in flight.
+- Multiple filters work together under the declared dependencies, not under a whole-store refresh.
+
+Record what you saw — the request log, the `Plotly.react` probe count, or the contract cases — against
+each box of [Plan the dashboard interaction](#plan-the-dashboard-interaction-must). **An enabled
+Apply is not the completion signal**: the test is that an edit made before Apply reaches neither the
+chart data nor the chart rendering.
+
+The unmanaged panel stages its edits but holds no validity authority, so it does not gate Apply on
+established validity; that gap and the context-free legacy vocabulary read are carried by the
+[compliance audit](../../.ai/audit/18-dashboard-template-compliance.md), and no surface is verified
+compliant until task 382 reports.
 
 **Read the render states.** A chart that shows data is not the only success signal. The
 dashboard distinguishes four states plus one more after a failed refetch — no charts, a

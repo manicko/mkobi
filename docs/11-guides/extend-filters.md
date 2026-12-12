@@ -48,6 +48,32 @@ The following table maps the current filter types to their backend enum values, 
 **The `range` row is retired, not caveated.** See
 [`range` is retired](#range-is-retired) below for the whole statement.
 
+**Every new control must answer for its option context.** A control's options are not "the option
+store": they depend on the request slots that control's own option read uses, and the backend
+publishes that set as `context_slots` on the option-control contract
+([Declared option dependencies](../02-dashboards/dashboards-managed-query-api.md#declared-option-dependencies-context_slots)).
+An author must be able to state two things before the control is accepted, and neither of them is a
+frontend mapping:
+
+- **What the new control's option context reads** — the request slots its own option read depends
+  on. Do not author this list in the package or the template: the server derives it by evaluating
+  the read it executes, so a slot the read ignores is not published and a slot it uses cannot be
+  forgotten.
+- **Which controls its own edits invalidate** — the controls whose published declaration includes a
+  slot the new control writes. That set is read off *their* declarations; it is not encoded anywhere
+  else, and a dependency no declaration names cannot exist for the client.
+
+When a declaration is absent, or names a slot the request shape cannot express, the client re-reads
+every slot — slow but correct, never fewer. The legacy unmanaged panel's `filter-values` read has no
+such declaration: it is context-free and pinned for the process lifetime, which is a recorded gap
+in that surface, not the pattern a new control copies.
+
+**Value source, per surface.** The `Value Source` column above describes the unmanaged panel. A
+managed (package-bound) dashboard does not read `filter-values`: its controls are served by the
+managed query operation's options-only read, and each response carries the control's declared
+context. The step that adds the declaration is
+[Step 6](#step-6-declare-the-controls-option-context).
+
 ## `range` is retired
 
 There is **no** range filter control, and no range filter evaluation. Concretely:
@@ -108,12 +134,17 @@ FilterField switch dispatches to MUI control
 
 **How DashboardFilters works:** The `DashboardFilters` component uses an explicit `switch (filter.type)` statement in the `FilterField` subcomponent. Each filter type maps to a specific MUI control. **An unhandled type does not render `null` — it renders a warning alert** naming the filter and its declared type, inside the panel. Silence is the same "does nothing" defect as a dead control, so the panel says so instead. Filter values are fetched dynamically from `GET /api/v1/dashboards/{id}/filter-values` when `config.source === "data"`, or from static `config.options` when `config.source === "dims"`.
 
-**Filter-value caching.** The option list is a function of the uploaded file, so it
-changes only on upload and nothing else produces change. It is therefore cached with
-`staleTime: Infinity` for the process lifetime and **explicitly invalidated when an
-upload completes**, together with the aggregated data. The pin is on that query alone —
-a global `Infinity` would silently disable background refetching for every query in the
+**Filter-value caching, and where that premise stops.** On the unmanaged panel the option list is
+read per field from `GET /api/v1/dashboards/{id}/filter-values` and is a function of the uploaded
+file, so it is cached with `staleTime: Infinity` for the process lifetime and **explicitly
+invalidated when an upload completes**, together with the aggregated data. The pin is on that query
+alone — a global `Infinity` would silently disable background refetching for every query in the
 application. Every other query keeps its existing refetch behaviour.
+
+That premise does **not** extend to a managed control. A managed control's options depend on the
+request slots its own read declares, so they are re-read when the declaration says their context
+moved — not only when a file is uploaded. Treating "the option store" as one refresh unit is exactly
+the defect `DIA-2` exists to prevent; the declaration, not the file generation, decides.
 
 ## Extending Filter Types
 
@@ -177,6 +208,10 @@ case 'search':
 alert naming the filter and its declared type, so an unhandled type is reported rather
 than ignored. It still needs adding — the alert is a diagnostic, not a control.
 
+This case belongs to the **unmanaged** panel. A managed (package-bound) control is declared in the
+package's `filters` and rendered by the managed filter panel, which has its own closed kind set; a
+`FilterField` case here adds no managed control, and a new managed kind needs that panel instead.
+
 ### Step 5: Declare the type evaluable, and write its evaluation
 
 This is the step the storage enum alone does not cover. Two edits:
@@ -200,7 +235,42 @@ A substring search (the common `search` case) has no predicate today: it needs `
 against the extracted text, which is a new operator on this path and needs its own
 bound.
 
-### Step 6: There is no admin form to update
+### Step 6: Declare the control's option context
+
+A control whose options depend on another control's value must publish that dependency on the
+option-control contract, or the client either re-reads the whole store on every edit or keeps a page
+whose context has moved. The declaration is **derived, not authored**: `DashboardQueryService`
+evaluates the two functions the option read executes — the row context (`_option_context`, compared
+through `_option_context_key`) and the value-expression key (`_option_dim_key`) — once per candidate
+`OptionContextSlot`, and publishes a slot exactly when moving it changes one of those answers
+([Declared option dependencies](../02-dashboards/dashboards-managed-query-api.md#declared-option-dependencies-context_slots)).
+
+Only one edit follows, and only when the new type needs it: if the control's options read something
+the request cannot express yet, add the member to `OptionContextSlot` in
+`src/mkobi/models/dashboard_query.py`, then extend the request shape it names and the read that
+consumes it. That is a contract change on both tiers, not a frontend switch.
+
+Nothing else is added: no slot list in the package or the template, and no frontend `switch` that
+maps an edit to affected controls. The client builds its invalidation set only from `context_slots`
+(`contextStaleOptionControls` over `optionDeclarationsFrom`, with `FAIL_SAFE_OPTION_SLOTS` as the
+absent-declaration fallback); a dependency the declaration does not name does not exist for it.
+
+Check the result from the declaration, not from the client:
+
+- The control's own `context_slots` names the slots its read uses and not the slot its own value
+  writes.
+- Editing the new control re-reads exactly the controls whose declarations include the slot it
+  writes, and an edit that moves no declared slot re-reads nothing
+  (`test_context_slots_are_derived_from_the_executed_option_read`,
+  `test_option_context_key_moves_exactly_with_the_rendered_predicate`).
+- Removing the declaration makes the client re-read everything, never fewer controls — the failure
+  mode is slow but correct.
+
+The managed panel's control kinds are a closed set: a new `kind` needs its control in that panel as
+well as the declaration, and a kind or binding the renderer cannot bind renders its explicit
+unsupported state rather than a silent `null`.
+
+### Step 7: There is no admin form to update
 
 **No filter-editing UI exists anywhere in the product.** The global filter CRUD routes
 were removed as orphaned, and the admin panel's only dashboard surface contains no filter
@@ -215,9 +285,11 @@ Filter types do not affect the aggregation pipeline. They affect how users selec
 - **`source: "dims"` (static):** Filter options are defined in the filter's `config.options` JSON array. No data pipeline changes needed.
 - **`source: "data"` (dynamic):** Filter options are extracted from the `dashboard_filter_values` table after each upload. No code changes needed for new filter types — as long as the filter's `config.field` matches a dimension name in your data, dynamic values are populated automatically during CSV processing.
 
-A new filter type that introduces **no new evaluation** needs only the frontend
-`FilterField` case. The backend handles every evaluable type uniformly through the
-repository's per-key predicate and the admissibility rule.
+A new filter type that introduces **no new evaluation** needs only its control — the frontend
+`FilterField` case on the unmanaged panel, or the managed panel's kind — plus the
+[Step 6](#step-6-declare-the-controls-option-context) declaration checked, so its option context is
+published by the backend rather than inferred in the client. The backend handles every evaluable
+type uniformly through the repository's per-key predicate and the admissibility rule.
 
 ## Appendix
 
@@ -299,6 +371,12 @@ gone, so nothing emits a `number[]`), and it is **not covered for a non-browser 
 It is recorded as a **bound**. See
 [Processing API → Bound: the retired `range` type is not fully closed](../03-processing/processing-api.md#bound-the-retired-range-type-is-not-fully-closed).
 
+The same discipline governs the option context: a new type whose options depend on another control's
+value must publish that dependency on the backend, where the declaration layer derives it from the
+read that executes. Closing it in the client — a switch, an allowlist or a hand-written slot list —
+is the defect rather than the fix. See
+[Step 6](#step-6-declare-the-controls-option-context).
+
 ## Cross-Links
 
 - [Dashboards API](../02-dashboards/dashboards-api.md) — CRUD for dashboards, graphs, filters, and access management; field-level detail on filter config JSONB structures
@@ -308,5 +386,7 @@ It is recorded as a **bound**. See
 - [Database Enums](../09-database/enums.md#4-filtertype) — `FilterType` and the retired `range` label
 - [Indexes](../09-database/indexes.md#4-idx_aggregated_data_dims_gin) — What the filter predicates do and do not reach
 - [Data Flow](../00-overview/data-flow.md) — End-to-end upload-to-display pipeline
+- [Frontend Architecture → Dashboard interaction standard](../07-frontend/architecture.md#dashboard-interaction-standard-normative) — the draft/applied boundary, render isolation, declared dependencies and evidence-based Apply that a new control inherits
+- [Managed Dashboard Query API → Declared option dependencies](../02-dashboards/dashboards-managed-query-api.md#declared-option-dependencies-context_slots) — the `context_slots` contract the declaration is read from
 - [Extend Graphs](./extend-graphs.md) — How to add new graph types (companion guide)
 - [Create Dashboard](./create-dashboard.md) — Step-by-step guide for creating a new dashboard from scratch
