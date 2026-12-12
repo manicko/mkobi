@@ -515,7 +515,7 @@ deselect is a valid commit meaning "no explicit year", which omits
 | Concern | Module | Notes |
 | --- | --- | --- |
 | Draft/applied state and promotion | `model/managedDashboardState.ts` — `useManagedV2DashboardControls` (`draft`, `applied`, `dirty`, `restorePending`, `setSelection`, `apply`, `commitProfileYear`, `settleRestore`, `discard`) | `apply()` and `settleRestore()` promote a draft to `applied`; `audienceSelectionValidity` and `invalidSelectionValues` are pure, and a validity check still in flight is `null`, never a rejection. Promotion requires a typed validity record for the exact draft, written only from fresh per-control evidence, so enabling Apply is never cosmetic on its own. Apply is blocked only when the required audience's validity under the current context is not `true`, when a known-invalid value would be dispatched, or when a control with a non-empty selection whose declared option context moved has no fresh page — the evidence-based rule of [`DIA-3`](../00-overview/decision-register.md#dashboard-interaction-and-rendering). A pending read for an unaffected control refreshes labels and counts in the background and never blocks. An accepted page that reports the applied year invalid clears it in the same update as the draft prune and rewrites the record. |
-| Option evidence and declared dependencies | `ui/managed/ManagedDashboardView.tsx` | One options-only read per edit, asking exactly the controls whose published `context_slots` the edit moved; chart bodies pass `options: []`. Each control keeps one evidence record typed by the projection of the request onto its own declared slots, the data generation and the dashboard/actor/session authority, and validity is established per control from the complete relation — an accepted page is evidence, never itself a validity authority. A control whose context did not move reuses its established evidence and keeps its accepted page for values and labels, while an older record still supplies labels until its replacement loads. The declaration is the backend's ([`DIA-2`](../00-overview/decision-register.md#dashboard-interaction-and-rendering)); when it is absent or unknown for a control, every slot is treated as read, so the failure mode is slow but correct, never stale authority. |
+| Option evidence and declared dependencies | `ui/managed/ManagedDashboardView.tsx` | One scoped options-only read per edit: the controls whose published `context_slots` the edit moved, plus — when no dependent moved — the edited multiselect's own candidate page as a display-only refresh that never blocks Apply; chart bodies pass `options: []`. Each control keeps one evidence record typed by the projection of the request onto its own declared slots, the data generation and the dashboard/actor/session authority, and validity is established per control from the complete relation — an accepted page is evidence, never itself a validity authority. A control whose context did not move reuses its established evidence and keeps its accepted page for values and labels, while an older record still supplies labels until its replacement loads. The declaration is the backend's ([`DIA-2`](../00-overview/decision-register.md#dashboard-interaction-and-rendering)); when it is absent or unknown for a control, every slot is treated as read, so the failure mode is slow but correct, never stale authority. |
 | Retained charts | `ui/managed/ManagedDashboardView.tsx` (`RetainedCharts`) | Stores the exact `{request, response}` per scope under the live generation. It is written only from an accepted, fenced response and only as one coherent pair. |
 | Apply copy and outcomes | `ui/managed/managedDashboardViewState.ts` | The four pre-chart messages, the Apply refusal notices and the updating caption. |
 | Summary of one accepted selection | `ui/managed/managedDashboardLayoutState.ts` (`v2SelectionSummary`) | Pure; used by the applied-selection caption and the updating indicator, always from the applied request. |
@@ -523,6 +523,11 @@ deselect is a valid commit meaning "no explicit year", which omits
 The user-facing workflow — Apply and Discard, restore, retention, Retry and the
 option panel — is documented in
 [Pages → Managed filters](pages.md#managed-filters-draft-apply-and-restore).
+Each rule's status (approved requirement, current behaviour, known gap, planned
+remediation) is stated once in
+[Dashboard interaction standard](#dashboard-interaction-standard-normative); the
+table above records the shipped implementation and its symbols, not a second
+account of the rules.
 
 ### Dashboard interaction standard (normative)
 
@@ -534,44 +539,47 @@ charts, not for the Theiss dashboard alone. Its rulings are
 [`DIA-4`](../00-overview/decision-register.md#dashboard-interaction-and-rendering)
 in the decision register. Where this subsection describes today's code, it says
 so; nothing below is a description of shipped behaviour unless it is marked as
-current.
+current. Every statement carries one of five statuses: approved requirement,
+current behaviour, known gap, planned remediation or verified compliance.
 
-**Draft/applied boundary.** A draft filter edit MUST NOT reach the chart data or
-the chart rendering pipeline. Charts update only on an explicit Apply, or on a
+**Draft/applied boundary — approved requirement.** A draft filter edit MUST NOT
+reach the chart data or the chart rendering pipeline. Charts update only on an
+explicit Apply, or on a
 separately declared chart lifecycle event that is unrelated to draft editing. The
 one approved exception already shipped is the profile-year commit: a year change
 commits immediately into `applied` — built from `applied`, never from the dirty
 draft — dispatching exactly one structure read and no market read, while dirty
 main-filter edits stay in the draft.
 
-**Immediate local interaction.** A local control MUST acknowledge the user's
-action before any network result. A draft edit is local-only state: no response,
+**Immediate local interaction — approved requirement.** A local control MUST
+acknowledge the user's action before any network result. A draft edit is
+local-only state: no response,
 validity snapshot or load state may be a precondition for the control showing the
 new value or its own state.
 
-**Render isolation and stable identities
+**Render isolation and stable identities — approved requirement
 ([`DIA-1`](../00-overview/decision-register.md#dashboard-interaction-and-rendering)).**
-Chart inputs MUST be
-referentially stable across draft edits, and chart components MUST be isolated
+Chart inputs MUST be referentially stable across draft edits, and chart
+components MUST be isolated
 from unrelated parent state. A parent re-render, a loading indicator, a validation
-state change or an option-store update MUST NOT reconstruct a figure or trigger a
+state change or an option-page update MUST NOT reconstruct a figure or trigger a
 Plotly render while the legitimate chart inputs are unchanged. An additional chart
 lifecycle trigger MUST be named in the contract; it MUST NOT be inferred from
 rendering state.
 
-**Declared dependencies
+**Declared dependencies — approved requirement
 ([`DIA-2`](../00-overview/decision-register.md#dashboard-interaction-and-rendering)).**
-Filter dependencies MUST be declared by the
-backend on the option-control contract — `context_slots`, the request slots a
+Filter dependencies MUST be declared by the backend on the option-control
+contract — `context_slots`, the request slots a
 control's option context actually reads — and consumed by the client. The client
 MUST NOT reconstruct or guess filtering semantics and MUST NOT hold a parity
 oracle of its own. An edit revalidates only the controls whose declared context
 changed, and a dependency the contract does not declare cannot exist.
 
-**Evidence-based Apply
+**Evidence-based Apply — approved requirement
 ([`DIA-3`](../00-overview/decision-register.md#dashboard-interaction-and-rendering)).**
-Apply availability MUST depend on established
-selection validity, not on the existence of a pending request. Validity evidence
+Apply availability MUST depend on established selection validity, not on the
+existence of a pending request. Validity evidence
 stays reusable while its authoritative option context and data generation are
 unchanged. An invalid value, or a potentially affected value whose validity is not
 yet established, MUST still block Apply; a pending revalidation of an unaffected
@@ -581,25 +589,100 @@ selection is valid. The contract is
 
 #### Current implementation and known gaps
 
-Approved requirement above; the following is today's behaviour and is not
-compliance with it.
+The requirement above is unchanged. Every statement below carries its own status:
+*current behaviour* is shipped and observable, *known gap* is a surface the
+standard binds that does not meet it, and *planned remediation* is the task that
+owns closing it. None of it is verified compliance.
 
-- A draft edit still re-renders all charts: the host's derived values and the
-  figure path re-render even while the applied selection is unchanged (`DIA-1`).
-- The option store is still keyed by the whole draft option context, so one edit
-  invalidates every control's vocabulary (`DIA-2`).
-- Apply is still gated by the whole-store snapshot (`optionStoreCurrent`) rather
-  than by per-control established validity (`DIA-3`).
-- No `context_slots` declaration exists on the wire yet: the server derives the
-  option context internally and the client re-derives a whole-draft key.
+**Render isolation — current behaviour (task 369).** A draft edit dispatches no
+chart read and produces no plot render while the applied selection and every
+legitimate chart input are unchanged. `ManagedChartCard` is memoised and every
+prop is referentially stable: the host memoises the per-chart figure inputs, the
+caption object, the pair frames and the export capture, `ManagedChartRenderer`
+memoises its Plotly `layout` and `config`, and `PlotlyComponent` memoises the
+objects it hands `react-plotly.js`. The behaviour is observable twice: a
+DEV-only probe (`window.__mkobiPlotlyReactProbe`) counts completed `Plotly.react`
+calls, and a test-only comparator counter (`resetPlotRenderCount` /
+`readPlotRenderCount`) reproduces the wrapper's re-plot predicate. Measured on
+the eleven-chart Theiss dashboard: 0 `Plotly.react` calls for a draft edit, and
+Apply re-plots each chart exactly once. Neither the probe nor the counter is in
+the production bundle.
 
-The remediation is milestone `DAI-01`, tasks 369–382, tracked in
+**Dependency declaration — current behaviour (tasks 371 and 374).** The backend
+publishes `context_slots` per option control: the request slots that control's
+own option context reads, derived from the executed read and typed by
+`OptionContextSlot`. The client builds its invalidation set only from that
+declaration (`contextStaleOptionControls` over `optionDeclarationsFrom`): an
+edit re-reads exactly the controls whose declared context moved, and every other
+control reuses its established evidence. When the declaration is absent or names
+a slot the request shape cannot express, `FAIL_SAFE_OPTION_SLOTS` treats every
+slot as read. The declaration rests on the backend's predicate-accurate
+option-context key (`_option_context_key`): an entity selection changes no
+vocabulary, and a dimension-mode change revalidates only the entity control,
+whose own value expression it shapes. Measured on the shipped
+Theiss package, an options-only read covering all seven controls is three
+vocabulary statements plus one bounds statement. The normative read contract is
+owned by
+[Managed Dashboard Query API → Interaction and computation contract](../02-dashboards/dashboards-managed-query-api.md#interaction-and-computation-contract).
+
+**Per-control validity and evidence-based Apply — current behaviour (tasks 373 and
+374).** Each control keeps one typed record, `ManagedV2ControlEvidence`, naming
+the projection of the request onto its own declared slots, the required
+audience's own selected value (every other control's own selection is
+display-only and never stales its evidence), the data generation and the
+actor/session/dashboard authority. A record is validity authority only while its
+authority equals the one the current
+draft produces; an accepted page whose authority moved still supplies values and
+labels and never establishes validity. Promotion requires a record for the exact
+draft (`applyValidity`, called with `ManagedV2ControlEvidence`), and the gate
+(`optionGate`) blocks only when the required audience's validity under the
+current context is not `true`, when a known-invalid value would be dispatched, or
+when a control with a non-empty selection whose declared context moved has no
+fresh page. A pending read for an unaffected control refreshes labels and counts
+in the background and never blocks Apply. Charts and the export capture remain
+built from `applied`, and a superseded context, generation or dashboard authority
+writes neither evidence nor a displayed page.
+
+**Options-only computation — current behaviour (tasks 370 and 372).** An
+options-only read performs no chart calculation and no full-relation coverage
+calculation: it returns index-supported observed bounds and states coverage as
+`DashboardQueryCoverage.UNCOMPUTED`, which no consumer may read as an observed
+zero (the card draws no coverage line for it). Chart reads keep
+`DashboardQueryCoverage.OBSERVED_ONLY` with the exact counters. What the payload
+must contain is the managed query document's rule, owned by task 380; this page
+records only the shipped behaviour.
+
+**Regression protection — current behaviour (task 377); option-read protection
+owned by task 378.** `managedDashboardInteractionContract.test.tsx` is the shared,
+template-agnostic contract suite that protects `DIA-1`, `DIA-2` and `DIA-3` on
+the shared managed surface. It drives the real managed host and fails on a
+draft-driven chart read or plot render, a client-inferred invalidation set, a
+whole-store gate or a pending-request Apply block, and on an out-of-order response
+that overwrites newer state or evidence. Its cases include the draft-edit guard,
+the declared-only entity, dimension-mode and category re-reads, both Apply
+outcomes, the rapid-edit guard and the applied-only export capture. The
+option-read contract and benchmark protection belongs to task 378. Protection is
+not compliance: task 382 owns the verdict.
+
+**Known gaps.** The standard binds every dashboard template that renders charts,
+not the Theiss dashboard alone. The task 375 compliance audit, judging the
+committed tree while tasks 369–374 were still in flight, found that the Managed
+V1 host and the unmanaged dashboard view implement none of the draft/applied
+boundary, the declared dependencies or the evidence-based Apply; tasks 369–374
+close neither surface's finding. Their remediation is task 376, or a maintainer
+decision to retire the surface, and only the Theiss template exists to judge
+inheritance. Those are known gaps in surfaces the standard binds; neither surface
+is claimed compliant.
+
+**Verified compliance.** No rule in this subsection is verified compliant.
+Verification task 382 owns the before/after evidence and the options-only latency
+evaluation, and until that gate reports, this subsection states an approved
+requirement beside current behaviour and known gaps, not a compliant product.
+
+The owning milestone is `DAI-01`, tasks 369–382: tasks 369–374 shipped the
+mechanisms above, and tasks 376–382 are the remaining planned remediation and
+verification, tracked in
 [R-05 Dashboard interaction architecture](../roadmap/r-05-dashboard-interaction-architecture.md#dai-01).
-
-**Verified compliance.** No rule in this subsection is verified yet. Verification
-task 382 owns the before/after evidence and the options-only latency evaluation,
-and until that gate passes this subsection states a requirement, not the shipped
-product.
 
 ## Cross-References
 

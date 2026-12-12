@@ -206,6 +206,24 @@ State 5's condition is deliberately narrow: it requires an `error`, a non-empty 
 graph list, and a prior successful update. A first-load failure is state 1's cousin — a
 plain error alert — not a stale-data view.
 
+**Current behaviour, not the standard.** This section describes the unmanaged
+view, which commits a filter edit to its own chart request after a 300 ms
+debounce with no Apply and revalidates no option vocabulary. That is a known gap
+against the platform-wide
+[dashboard interaction standard](architecture.md#dashboard-interaction-standard-normative)
+(`DIA-1`–`DIA-3`); remediation belongs to task 376 or to a maintainer decision to
+retire the surface, and compliance is unverified until task 382 reports. This is
+not an endorsement of the auto-commit.
+
+Current behaviour (task 369): a managed V2 dashboard does not use these states
+for filter staging — its chart surface is built from the applied selection, so a
+draft edit produces no chart request and no plot render, and Apply follows
+per-control option evidence over the backend-declared invalidation set. The
+workflow is in
+[Managed filters](#managed-filters-draft-apply-and-restore); the rules are
+normative in
+[Dashboard interaction standard](architecture.md#dashboard-interaction-standard-normative).
+
 ### Bounded response presentation
 
 The aggregate response is bounded server-side (per-graph and per-dashboard row
@@ -277,9 +295,15 @@ slot immediately, without an Apply click. Only the year slot moves, built from
 the applied selection, so one structure read is issued with the last applied
 main filters while any dirty main-filter edit stays in the draft. Deselecting
 the pressed year commits "no explicit year": the structure key omits
-`profile_year` and the server resolves the default. Apply is disabled while the
-draft's validity check is still pending or a required audience is missing, and a
-refusal is surfaced next to the control instead of being silently ignored.
+`profile_year` and the server resolves the default. Apply is disabled only while
+the required audience's validity under the current context is not `true`, while
+a known-invalid value would be dispatched, or while a control with a
+non-empty selection whose declared option context moved has no fresh evidence; a
+pending read for an unaffected control does not disable it. A refusal is surfaced
+next to the control instead of being silently ignored. This is current behaviour:
+the approved rule is `DIA-3`, stated normatively in
+[Frontend Architecture → Dashboard interaction standard](architecture.md#dashboard-interaction-standard-normative),
+and compliance is unverified until task 382 reports.
 Applying an unchanged draft sends no request and writes no storage record. An
 accepted change re-reads only the scopes whose request actually changed:
 
@@ -289,31 +313,50 @@ accepted change re-reads only the scopes whose request actually changed:
 | measure, date interval, audience, category or entity selection (Apply) | market and structure |
 | unchanged draft | none |
 
-**Current behaviour, not the approved rule.** The pending-check gating above is
-what the frontend does today. The approved rule is evidence-based Apply — `DIA-3`
-in the [decision register](../00-overview/decision-register.md#dashboard-interaction-and-rendering),
-stated normatively in
-[Frontend Architecture → Dashboard interaction standard](architecture.md#dashboard-interaction-standard-normative):
-an invalid selection, or a potentially affected one whose validity is not yet
-established, still blocks Apply, while a pending check on an unaffected control
-does not. Remediation is task 374 and verification is task 382; this behaviour is
-not fixed yet.
+**Current behaviour (tasks 373 and 374).** The gate above is the evidence-based
+rule of `DIA-3`. Each control keeps one typed `ManagedV2ControlEvidence` record:
+the projection of the request onto its own declared `context_slots`, the required
+audience's own selected value (every other control's own selection is
+display-only), the data generation and the dashboard/actor/session authority.
+An accepted option page is validity evidence only while that authority still
+equals the one the current draft produces; an older page may still supply values
+and labels, never validity. The backend publishes `context_slots` per control,
+and the client builds its invalidation set only from that declaration: an edit
+re-asks exactly the controls whose declared context moved, and every other
+control keeps its established evidence instead of being re-read. When the
+declaration is absent or unknown, every slot is treated as read, so the failure
+mode is slow but correct rather than stale authority. The one scoped request an
+edit with no moved dependent still issues is the edited multiselect's own
+candidate page, which refreshes its list and never blocks Apply. The declaration
+is the backend's
+([`DIA-2`](../00-overview/decision-register.md#dashboard-interaction-and-rendering));
+this page records the shipped client behaviour and task 380 owns the contract.
+Regression protection is the shared
+`managedDashboardInteractionContract.test.tsx` suite (task 377); the option-read
+contract and benchmark protection belongs to task 378, and compliance remains
+unverified until task 382 reports.
 
 Chart requests carry no option block. Option pages come from a separate
-options-only read keyed by the **draft** option context, so the panel's search,
-`Load more`, retry and validity do not depend on a chart response. The request
+options-only read keyed by the **draft** option context and scoped to the
+controls the edit's declared dependencies moved (or to the edited multiselect's
+own page), so the panel's search, `Load more`, retry and validity do not depend
+on a chart response. Current behaviour (task 372): that read performs no chart
+and no full-relation coverage calculation and reports coverage as `uncomputed`,
+while a chart read keeps `observed_only` with exact counters. The request
 itself may still wait behind an active read: one managed read per actor and
 dashboard is admitted at a time (see
 [Frontend Architecture → HTTP Client](architecture.md#http-client)).
 
 **Restore is options-first.** A saved selection becomes the draft, never a chart
-request. The options-only read establishes authoritative validity for the saved
-audience — and, under the existing non-audience rules, for the other committed
-values; only an accepted answer promotes the draft into the applied selection and
-starts the charts. A saved audience the published data no longer offers, or no
-saved audience at all, clears the field and waits for an explicit choice and
-Apply, even when exactly one audience is available. The panel never substitutes a
-default such as `All 18+`.
+request. Each saved value's control receives its own evidence record from the
+options-only read, typed by that control's declared context, the required
+audience's own value, the data generation and the dashboard authority (another
+control's own selection is display-only); only an accepted record promotes the
+draft into the applied selection and starts the charts. A saved audience the
+published data no longer offers, or no saved audience at all,
+clears the field and waits for an explicit choice and Apply, even when exactly
+one audience is available. The panel never substitutes a default such as
+`All 18+`.
 
 For a V2 package the chart queries stay disabled until an accepted selection has
 put an audience into the applied selection. The pre-chart surface distinguishes
@@ -362,8 +405,8 @@ position it last had — a toggle never appends it to the bottom — with the la
 accepted label retained across searches and pages. A same-term contextual refresh
 caused by that toggle keeps the open list, the active search term and the menu in
 place, and the reissued page replaces the rows only when it answers. A toggle is a
-draft edit, so it issues no chart request, and only an accepted option answer
-governs validity. An empty selection still means "all" as before.
+draft edit, so it issues no chart request, and only a fresh per-control evidence
+record establishes validity. An empty selection still means "all" as before.
 
 #### Managed coverage affordance
 

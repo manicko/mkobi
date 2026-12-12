@@ -58,6 +58,9 @@ alwaysApply: true
     Every user-facing action must be accessible programmatically via an API, CLI, or callable function, sharing the same business logic as the UI. All filters, sorting, pagination, and search must be testable without browser automation. 
     - Browser automation (agent-browser, Playwright) is available for rendered evidence only — never as a substitute for the parity tests: [browser evidence guide](docs/99-reference/browser-evidence-guide.md).
 
+19. **Dashboard Interaction Standard**
+    Every dashboard template that renders charts inherits the platform-wide interaction standard: a draft edit never reaches chart data or chart rendering, chart inputs stay referentially stable, filter dependencies come only from the backend's declared `context_slots`, and Apply follows established per-control evidence rather than a pending request. Never reintroduce a draft-driven chart read or plot render, client-inferred dependencies or a whole-store Apply gate. The owning document is [Dashboard interaction standard](docs/07-frontend/architecture.md#dashboard-interaction-standard-normative); its rulings are `DIA-1`–`DIA-4` in the [decision register](docs/00-overview/decision-register.md#dashboard-interaction-and-rendering).
+
 
 
 

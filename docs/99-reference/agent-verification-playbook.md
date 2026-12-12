@@ -513,6 +513,33 @@ Notes:
   request object and cause 422. A stale four-field projection answers **409**
   `DASHBOARD_PACKAGE_GENERATION_CONFLICT`, so the client refreshes its generation.
 
+**Interaction checks (tasks 369–374).** These record shipped behaviour, not a
+compliance verdict; task 382 owns that report. A reviewer records the request
+count, the response shape and the plot count for one draft edit and one Apply.
+
+- `OptionControl.context_slots` is present on every option control and names the
+  request slots that control's own option context reads. It is the only
+  invalidation source: an edit re-asks its declared dependents, and when no
+  dependent moved the one read is the edited multiselect's own candidate page.
+- An options-only response (`chart_ids: []`) carries no chart result, states
+  `coverage.coverage == "uncomputed"`, and returns observed bounds; no
+  full-relation count is computed. A chart response keeps `observed_only` with
+  exact counters, and an uncomputed count is never read as an observed zero.
+- A draft edit on the managed host issues no request whose `chart_ids` is
+  non-empty and re-plots nothing; Apply then re-plots each chart once. On a DEV
+  build, `window.__mkobiPlotlyReactProbe` counts completed `Plotly.react` calls:
+  reset it before the edit, let the option read settle, and record `count === 0`.
+  The production bundle carries no probe (`typeof
+  window.__mkobiPlotlyReactProbe === 'undefined'`); use the plot-subtree observer
+  in Recipe 14 there.
+
+```powershell
+# A draft edit reaches no chart body and no chart read.
+npm --prefix frontend run test -- --coverage.enabled=false ManagedDashboardView.test.tsx -t "a draft entity toggle re-renders no chart body and issues no chart read"
+# Apply re-plots each chart exactly once, with no second pass.
+npm --prefix frontend run test -- --coverage.enabled=false ManagedDashboardView.test.tsx -t "Apply after the draft edit re-plots each chart exactly once"
+```
+
 **Twin tests.** `tests/dashboard_packages/test_dashboard_query_api.py`,
 `test_dashboard_query_options.py`, `test_dashboard_query_calculations.py`.
 
@@ -851,6 +878,85 @@ That writes `browser-handoff.consumed.json` next to `browser-handoff.json` with
 a later stage. To look before consuming, `--verify-only` re-fetches every recorded route,
 prints each service state, the health status and the recorded lifetime, and writes
 nothing.
+
+**Interaction acceptance on the `owned` route (DAI-01).** The check is the
+executable contract suite in step 4. Steps 1–3 are optional rendered evidence: the
+staged bundle is a production build, so the DEV-only plot probe is absent and a
+browser observation can only corroborate the suite. Open `routes.login`, sign in,
+open `routes.owned`, choose an audience and Apply, and wait until every
+`[data-testid^="managed-chart-card-"]` shows a plot. Record the origin, the
+dashboard id, the bundle digest and the numbers below. This records current
+behaviour; the compliance verdict is task 382's.
+
+1. **Optional rendered evidence — draft edit, no chart request, no plot
+   render.** In the page console,
+   install a plot-subtree observer and clear the resource log:
+
+   ```js
+   window.__plotMutations = 0
+   window.__plotObserver = new MutationObserver((records) => {
+     window.__plotMutations += records.length
+   })
+   const plots = document.querySelectorAll(
+     '[data-testid^="managed-chart-card-"] .js-plotly-plot')
+   plots.forEach((plot) => window.__plotObserver.observe(plot, {
+     subtree: true, childList: true, attributes: true, characterData: true,
+   }))
+   plots.length        // record this: it must be non-zero and cover every card
+   performance.clearResourceTimings()
+   ```
+
+2. In DevTools Network, enable **Preserve log** and filter `package-query`.
+   Toggle one value in a multiselect (for example Entities) and wait for the
+   control to settle. Then record:
+
+   ```js
+   window.__plotObserver.disconnect()
+   window.__plotMutations   // must be 0
+   ```
+
+   - exactly one `POST …/package-query`, with `chart_ids: []` — the edited
+     multiselect's own candidate page, or its declared dependents; and **no**
+     request with a non-empty `chart_ids` since the log was cleared;
+   - Apply enabled and no `managed-apply-pending` notice.
+
+3. **Optional rendered evidence — Apply available for an unaffected pending read,
+   blocked for an unknown affected value.** Throttle the network in DevTools (for
+   example 2–3 s latency), then:
+   - edit Entities again. Its own page read is display-only: while it is in
+     flight, record `managed-apply` **enabled** and `managed-apply-pending`
+     **absent**.
+   - edit Category. Its declared dependents (audience, entities, profile) are
+     re-read: while that read is in flight, record `managed-apply` **disabled**
+     and `managed-apply-pending` **present**; after it settles, enabled again.
+
+4. **The check — run the interaction contract suite.** The suite is
+   template-agnostic over the shared managed surface:
+
+   ```powershell
+   .\Makefile.ps1 fe-test-fast managedDashboardInteractionContract.test.tsx
+   ```
+
+   Record the suite result and these cases by name:
+
+   - `a draft edit issues no chart read and produces no plot render while the applied inputs stand`
+     — a draft edit issues no chart request and leaves the plot-render count and
+     the plotted figure unchanged;
+   - `re-reads no declared dependent on an entity toggle and keeps Apply available`
+     and `keeps Apply available while a pending request concerns no affected selection`
+     — an unaffected selection is not revalidated, and Apply stays enabled with no
+     pending notice while that display-only read is in flight;
+   - `re-reads exactly the declared dependents of a category edit and blocks while they are unknown`
+     and `blocks Apply outright when an affected value is reported invalid` — an
+     unknown or invalid affected value disables Apply and shows
+     `managed-apply-pending`.
+
+   The remaining cases pin the rapid-edit guard (`rapid edits across three controls
+   never reach a chart read or a plot render between them`), the declared-only
+   dimension-mode re-read, out-of-order safety and the applied-only export capture.
+   A red case is a reintroduced draft-driven read or render, a client-inferred
+   invalidation, a whole-store gate or a stale-evidence write. This is regression
+   protection under task 377, not verified compliance; task 382 owns that verdict.
 
 **Teardown.** Retire the target with its own recorded command, which touches only that
 project; then prove its network is gone. The stage's own check is
