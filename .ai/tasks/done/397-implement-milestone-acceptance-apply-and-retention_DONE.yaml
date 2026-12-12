@@ -1,7 +1,7 @@
 id: '397'
 title: "Implement the guarded milestone acceptance apply and safe retention"
 type: implementation
-status: pending
+status: done
 priority: high
 risk: high
 roadmap_milestone: PWF-01
@@ -197,3 +197,17 @@ documentation_impact:
     - path: tests/test_planning_retention.py
       action: create
   no_impact_reason:
+
+closure:
+  state: done
+  closed_by: implementor
+  closed_at: 2026-12-12
+  revision: c086e666de46d35fca8fddb15bb7c75812ea2af0
+  evidence:
+    - "uv run --no-sync pytest tests/test_planning_retention.py -q --no-cov: 18 passed"
+    - "uv run --no-sync pytest tests/test_planning_acceptance.py tests/test_planning_docs.py tests/test_planning_graph.py tests/test_planning_state.py tests/test_planning_lifecycle.py tests/test_planning_write.py tests/test_check_task_move.py tests/test_roadmap_render.py tests/test_planning_retention.py -q --no-cov: 241 passed"
+    - "uv run --no-sync ruff check .ai/tools/planning_retention.py .ai/tools/roadmap.py tests/test_planning_retention.py: All checks passed!"
+    - "uv run --no-sync python .ai/tools/roadmap.py check: 0 fail, 205 warn (exit 0)"
+    - "A35: the fixture plan, research, done record, validation, lane, audit and scratch artifacts are deleted; the achieved objective and its evidence revision, the decision register, the shared artifact, the archive row and the receipts survive; the dependent resolves through the receipt and the second apply is byte-identical"
+    - "A36: a plan cited by another milestone's plan refuses the whole set with the owner named; a deletion interrupted after the archive commit resumes from the recorded plan and refuses a hand-edited artifact with both digests"
+    - "read-only proof: `roadmap milestone accept-apply PWF-01 --accepted-by maintainer --revision HEAD` prints the blockers and the deletion inventory, exits 0 and writes nothing; the gate of 391 refuses PWF-01 because OBJ-001 is active, so no real milestone is accepted and no status is written"
