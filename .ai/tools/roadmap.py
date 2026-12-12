@@ -71,6 +71,16 @@ repository; task state is read from ``.ai/tasks/{todo,done}`` by the
     any blocker. Documentation drift and the review cadence enter through
     :mod:`planning_docs`, so the gate and the ``check`` lane cannot disagree.
 
+``milestone accept-apply``
+    Performs the consequences of an acceptance already decided: it consumes the
+    gate above, appends the archive row and the dependency receipts, refuses a
+    deletion set that would destroy shared, sole-required or still-referenced
+    evidence, deletes exactly the milestone's disposable artifacts and recovers
+    an interrupted cleanup from the recorded plan. Without ``--apply`` it prints
+    the exact diff and inventory and writes nothing; with it the whole request
+    runs under :mod:`planning_write`'s lock and one journaled transaction. It
+    never writes a milestone ``status`` and never accepts a milestone itself.
+
 Check vocabulary
 ----------------
 
@@ -229,6 +239,7 @@ import planning_docs
 import planning_graph
 import planning_lifecycle
 import planning_render
+import planning_retention
 import planning_state
 import planning_write
 import yaml
@@ -1625,18 +1636,30 @@ MILESTONE_VERB_HELP = (
         "accept-check",
         "Answer whether a milestone may be accepted; it never accepts.",
     ),
+    (
+        "accept-apply",
+        "Perform the archive append, receipts and retention of an accepted milestone.",
+    ),
 )
 
 
 def command_milestone(root: Path, options: argparse.Namespace) -> int:
     """Print the acceptance answer for one milestone and return its exit code.
 
-    Read-only: :func:`planning_acceptance.milestone_accept_check` acquires no
-    lock, writes no journal and mutates no file. The command prints one line per
-    blocker, the evidence table and a verdict; exit ``0`` only when nothing
+    ``accept-check`` is read-only: :func:`planning_acceptance.milestone_accept_check`
+    acquires no lock, writes no journal and mutates no file. It prints one line
+    per blocker, the evidence table and a verdict; exit ``0`` only when nothing
     blocks. It never accepts the milestone and never edits the registry.
+
+    ``accept-apply`` consumes that gate and performs its consequences through
+    :mod:`planning_retention`: a dry run prints the diff and writes nothing, and
+    ``--apply`` appends the archive row and receipts, preflights the deletion set,
+    purges exactly the disposable artifacts and recovers an interrupted cleanup.
+    It never writes a milestone ``status``.
     """
     verb = options.verb
+    if verb == "accept-apply":
+        return _command_accept_apply(root, options)
     if verb != "accept-check":
         raise RoadmapError(f"unknown milestone verb {verb!r}")
     result = planning_acceptance.milestone_accept_check(root, options.milestone_id)
@@ -1646,6 +1669,45 @@ def command_milestone(root: Path, options: argparse.Namespace) -> int:
     exit_code = EXIT_OK if result.permitted else EXIT_FAIL
     verdict = "permitted" if result.permitted else "refused"
     sys.stdout.write(f"verdict: {verdict} (exit {exit_code})\n")
+    return exit_code
+
+
+def _command_accept_apply(root: Path, options: argparse.Namespace) -> int:
+    """Perform or print the acceptance apply and return its exit code."""
+    try:
+        report = planning_retention.accept_apply(
+            root,
+            options.milestone_id,
+            accepted_by=options.accepted_by,
+            revision=options.revision,
+            apply=options.apply,
+            accepted_at=options.date,
+        )
+    except planning_retention.ApplyUsageError as exc:
+        _write_stdout(f"roadmap milestone accept-apply: {exc}\n")
+        return EXIT_USAGE
+    except planning_write.WriterLockTimeout as exc:
+        _write_stdout(f"roadmap milestone accept-apply: {exc.code}: {exc.detail}\n")
+        return EXIT_USAGE
+    except planning_write.WriteConflict as exc:
+        _write_stdout(
+            f"roadmap milestone accept-apply: refused [{exc.code}] {exc.detail}\n"
+        )
+        return EXIT_FAIL
+    _write_stdout(f"roadmap milestone accept-apply ({root})\n")
+    for line in report.lines():
+        _write_stdout(f"  {line}\n")
+    if report.diff:
+        _write_stdout(report.diff)
+    if report.dry_run:
+        verdict, exit_code = "dry run", EXIT_OK
+    elif not report.permitted:
+        verdict, exit_code = "refused", EXIT_FAIL
+    elif report.idempotent:
+        verdict, exit_code = "already applied", EXIT_OK
+    else:
+        verdict, exit_code = "applied", EXIT_OK
+    _write_stdout(f"verdict: {verdict} (exit {exit_code})\n")
     return exit_code
 
 
@@ -2148,6 +2210,29 @@ def _build_parser() -> argparse.ArgumentParser:
             "milestone_id",
             help="The milestone id the gate answers for.",
         )
+        if name == "accept-apply":
+            verb.add_argument(
+                "--accepted-by",
+                dest="accepted_by",
+                required=True,
+                help="The actor performing the acceptance decision.",
+            )
+            verb.add_argument(
+                "--revision",
+                required=True,
+                help="The pinned pre-deletion revision that proves acceptance.",
+            )
+            verb.add_argument(
+                "--apply",
+                action="store_true",
+                help="Write the append and perform the deletions; without it the "
+                "exact diff and inventory are printed and nothing is written.",
+            )
+            verb.add_argument(
+                "--date",
+                default=None,
+                help="The acceptance date as ISO YYYY-MM-DD (default: today).",
+            )
     return parser
 
 

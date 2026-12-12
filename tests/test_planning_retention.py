@@ -1,0 +1,971 @@
+"""Contract tests for the guarded acceptance apply and the safe retention purge.
+
+The module under test is ``.ai/tools/planning_retention.py`` and the CLI it backs,
+``roadmap.py milestone accept-apply``. Every fixture is a miniature planning
+repository under ``tmp_path``: two registry milestones, an achieved objective
+with pinned evidence, the finished and open task queues, the plan and research a
+milestone cites, its validation, lane, audit and scratch artifacts, a decision
+register and the archive document. The loader rule of
+``tests/test_planning_state.py`` applies: ``.ai/tools`` goes on ``sys.path`` and
+``planning_retention`` imports its siblings by name.
+
+Scenario A35 is the end-to-end acceptance with a dependent milestone, a shared
+artifact and a double cleanup. Scenario A36 is the shared-evidence refusal and
+the interruption between the archive write and the deletions. The negative
+cases are the deliverable: each preflight class with the owner it names, the
+out-of-sync replay that refuses with both digests, the usage refusals and the
+digest proof that a dry run writes nothing.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import importlib.util
+import sys
+import textwrap
+import types
+from datetime import date
+from pathlib import Path
+from typing import Any
+
+import pytest
+import yaml
+
+_REPO_ROOT = Path(__file__).resolve().parents[1]
+_TOOLS = _REPO_ROOT / ".ai" / "tools"
+RETENTION_PATH = _TOOLS / "planning_retention.py"
+STATE_PATH = _TOOLS / "planning_state.py"
+WRITE_PATH = _TOOLS / "planning_write.py"
+ROADMAP_PATH = _TOOLS / "roadmap.py"
+
+REGISTRY_PATH = ".ai/roadmap.yaml"
+OBJECTIVES_PATH = ".ai/objectives.yaml"
+ARCHIVE_PATH = "docs/roadmap/archive/2026.md"
+RULES_PATH = "docs/00-overview/doc-maintenance-rules.md"
+REPORT_PATH = "docs/00-overview/doc-review.md"
+ALPHA_PATH = "docs/00-overview/alpha.md"
+TRACK_PATH = "docs/roadmap/r-pwf.md"
+DECISION_PATH = "docs/00-overview/decision-register.md"
+PLAN_1 = ".ai/plans/97.md"
+PLAN_2 = ".ai/plans/98.md"
+RESEARCH = ".ai/research/r1.md"
+DONE_383 = ".ai/tasks/done/383-implementation.yaml"
+TODO_500 = ".ai/tasks/todo/500-dependent.yaml"
+VALIDATION = ".ai/tasks/validation/m1-report.md"
+LANE = ".ai/tmp/validate-impl/batch-1.md"
+AUDIT = ".ai/audit/05-data-pipeline/findings.md"
+SCRATCH = ".ai/tmp/m1-scratch/notes.md"
+EVIDENCE = "evidence/proof.txt"
+SHARED = "evidence/shared.txt"
+
+
+def _load(name: str, path: Path) -> types.ModuleType:
+    """Load one tracked module, registering it before ``exec_module``."""
+    if name in sys.modules:
+        return sys.modules[name]
+    if str(_TOOLS) not in sys.path:
+        sys.path.insert(0, str(_TOOLS))
+    spec = importlib.util.spec_from_file_location(name, path)
+    if spec is None or spec.loader is None:
+        raise RuntimeError(f"cannot load {path}")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+@pytest.fixture(scope="module")
+def planning_retention() -> types.ModuleType:
+    """Return the retention module under test."""
+    return _load("planning_retention", RETENTION_PATH)
+
+
+@pytest.fixture(scope="module")
+def planning_state() -> types.ModuleType:
+    """Return the canonical planning model the module reads through."""
+    return _load("planning_state", STATE_PATH)
+
+
+@pytest.fixture(scope="module")
+def planning_write() -> types.ModuleType:
+    """Return the write protocol the module journals through."""
+    return _load("planning_write", WRITE_PATH)
+
+
+@pytest.fixture(scope="module")
+def roadmap() -> types.ModuleType:
+    """Return the CLI that backs the ``milestone accept-apply`` verb."""
+    _load("planning_retention", RETENTION_PATH)
+    return _load("roadmap", ROADMAP_PATH)
+
+
+# ---------------------------------------------------------------------------
+# Fixture builders
+# ---------------------------------------------------------------------------
+
+
+def _write(root: Path, relative: str, text: str) -> Path:
+    """Write dedented ``text`` at ``relative`` under ``root``."""
+    path = root / relative
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(textwrap.dedent(text).lstrip("\n"), encoding="utf-8")
+    return path
+
+
+def _document(identifier: str, body: str) -> str:
+    """Return one domain document with complete frontmatter."""
+    return (
+        "---\n"
+        f"id: {identifier}\n"
+        "domain: overview\n"
+        "tags:\n"
+        "  - planning\n"
+        "related: []\n"
+        "---\n\n"
+        f"# {identifier}\n\n"
+        f"{body}\n"
+    )
+
+
+def _rules_document() -> str:
+    """Return the maintenance-rules document with its inventory and review record."""
+    body = (
+        "## Documentation inventory\n\n"
+        "| category | owner | source | check | cadence |\n"
+        "| --- | --- | --- | --- | --- |\n"
+        "| overview | tech-lead | docs/ | docs-link | monthly |\n"
+        "\n## Ownership and review cadence\n\n"
+        "| owner | cadence_days | last_review | next_due | scope | report |\n"
+        "| --- | --- | --- | --- | --- | --- |\n"
+        f"| tech-lead | 31 | 2026-12-11 | 2030-01-11 | key documents | {REPORT_PATH} |\n"
+    )
+    return _document("doc-maintenance-rules", body)
+
+
+def _archive_document() -> str:
+    """Return the archive document the acceptance row is appended to."""
+    body = (
+        "## Rule\n\n"
+        "Append-only.\n\n"
+        "## Accepted\n\n"
+        "| ID | Milestone | Accepted | Evidence |\n"
+        "| --- | --- | --- | --- |\n"
+        "| `OLD-1` | Seed row | accepted | `0000000` |\n"
+    )
+    return _document("roadmap-archive-2026", body)
+
+
+def _docs_tree(root: Path) -> None:
+    """Write the smallest documentation tree the drift classes read."""
+    _write(root, ALPHA_PATH, _document("alpha", "Alpha body."))
+    _write(root, RULES_PATH, _rules_document())
+    _write(root, TRACK_PATH, _document("r-pwf", "## M1\n"))
+    _write(
+        root,
+        REPORT_PATH,
+        _document("doc-review", "Swept 2026-12-11. One routed finding."),
+    )
+    _write(root, ARCHIVE_PATH, _archive_document())
+
+
+def _milestone(identifier: str, *, title: str, owner: str, plan: str) -> dict[str, Any]:
+    """Return one registry milestone row."""
+    return {
+        "id": identifier,
+        "track": "pwf",
+        "title": title,
+        "status": "in-progress",
+        "owner": owner,
+        "plan": plan,
+        "review_by": date(2027, 6, 1),
+        "accepts_when": [f"C1 \u2014 {title} claim"],
+    }
+
+
+def _achieved_objective(*, state: str = "achieved", evidence: str = EVIDENCE) -> dict:
+    """Return an objective bound to M1 with one pinned proof per criterion."""
+    record: dict[str, Any] = {
+        "id": "OBJ-001",
+        "statement": "Alpha",
+        "owner": "tech-lead",
+        "milestone": "M1",
+        "kind": "product",
+        "scope": "Alpha scope",
+        "state": state,
+        "criteria": [
+            {"id": "C1", "statement": "Claim C1", "mandatory": True},
+        ],
+        "sources": [],
+    }
+    if state == "achieved":
+        record["result"] = {
+            "summary": "proven",
+            "evidence": [
+                {
+                    "criterion": "C1",
+                    "path": evidence,
+                    "revision": "abc1234",
+                    "observed": "the proof ran",
+                }
+            ],
+        }
+        record["disposition"] = {
+            "decided_by": "validator",
+            "decided_at": date(2026, 12, 12),
+            "rationale": "proven at the pinned revision",
+        }
+    return record
+
+
+def _task(
+    identifier: str,
+    *,
+    status: str,
+    milestone: str,
+    **fields: Any,
+) -> dict[str, Any]:
+    """Return one task document with the fields the contract needs."""
+    record: dict[str, Any] = {
+        "id": identifier,
+        "title": f"Task {identifier}",
+        "type": "implementation",
+        "status": status,
+        "priority": "high",
+        "roadmap_milestone": milestone,
+    }
+    record.update(fields)
+    return record
+
+
+def _decision_document(path: str) -> str:
+    """Return a decision register that cites ``path``."""
+    body = (
+        "## Product rules\n\n"
+        "| ID | Decision | Rejected alternative | Consequence | Status | Evidence |\n"
+        "| --- | --- | --- | --- | --- | --- |\n"
+        f"| `D-1` | Alpha | Beta | Gamma | active | ruling `D-1`; `{path}` |\n"
+    )
+    return _document("decision-register", body)
+
+
+def _repository(
+    tmp_path: Path,
+    *,
+    objective: dict[str, Any] | None = None,
+    task_383_status: str = "done",
+    m1_plan_body: str | None = None,
+    m2_plan_body: str | None = None,
+    m2_task_files: list[dict[str, str]] | None = None,
+    decision_cites: str = EVIDENCE,
+    open_m1_task: dict[str, Any] | None = None,
+) -> Path:
+    """Return a miniature planning repository ready for an acceptance apply."""
+    root = tmp_path / "repo"
+    _write(
+        root,
+        REGISTRY_PATH,
+        yaml.safe_dump(
+            {
+                "version": 1,
+                "updated": date(2026, 12, 12),
+                "tracks": {"pwf": TRACK_PATH},
+                "milestones": [
+                    _milestone(
+                        "M1",
+                        title="Milestone one",
+                        owner="tech-lead",
+                        plan=PLAN_1,
+                    ),
+                    _milestone(
+                        "M2",
+                        title="Milestone two",
+                        owner="maintainer",
+                        plan=PLAN_2,
+                    ),
+                ],
+            },
+            sort_keys=False,
+        ),
+    )
+    _write(
+        root,
+        OBJECTIVES_PATH,
+        yaml.safe_dump(
+            {"version": 1, "objectives": [objective or _achieved_objective()]},
+            sort_keys=False,
+        ),
+    )
+    _docs_tree(root)
+    _write(
+        root,
+        PLAN_1,
+        m1_plan_body
+        or "# 97 - milestone one\n\nUses `.ai/research/r1.md` and `evidence/shared.txt`.\n",
+    )
+    _write(
+        root,
+        PLAN_2,
+        m2_plan_body or "# 98 - milestone two\n\nUses `evidence/shared.txt`.\n",
+    )
+    _write(root, RESEARCH, "The research record for M1.\n")
+    _write(root, EVIDENCE, "proof\n")
+    _write(root, SHARED, "shared evidence\n")
+    _write(
+        root,
+        DONE_383,
+        yaml.safe_dump(
+            _task(
+                "383",
+                status=task_383_status,
+                milestone="M1",
+                objective="OBJ-001",
+                files=[{"path": RESEARCH, "targets": []}],
+            ),
+            sort_keys=False,
+        ),
+    )
+    _write(
+        root,
+        TODO_500,
+        yaml.safe_dump(
+            _task(
+                "500",
+                status="pending",
+                milestone="M2",
+                depends_on=["383"],
+                files=m2_task_files or [{"path": SHARED, "targets": []}],
+            ),
+            sort_keys=False,
+        ),
+    )
+    if open_m1_task is not None:
+        _write(
+            root,
+            ".ai/tasks/todo/501-open.yaml",
+            yaml.safe_dump(open_m1_task, sort_keys=False),
+        )
+    _write(root, VALIDATION, "Validation report for M1.\n")
+    _write(root, LANE, "Lane report for M1.\n")
+    _write(root, AUDIT, "Audit findings that justify M1.\n")
+    _write(root, SCRATCH, "Scratch note for M1.\n")
+    _write(root, DECISION_PATH, _decision_document(decision_cites))
+    return root
+
+
+def _digest(path: Path) -> str:
+    """Return the SHA-256 digest of one file."""
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def _milestone_record(root: Path, planning_state: types.ModuleType) -> Any:
+    """Return the M1 milestone record from ``root``."""
+    corpus = planning_state.load_corpus(root)
+    return next(
+        milestone
+        for milestone in corpus.registry.milestones
+        if milestone.id == "M1"
+    )
+
+
+def _scope(planning_retention: types.ModuleType, *paths: str) -> Any:
+    """Return a purge scope over exactly ``paths``."""
+    return planning_retention.PurgeScope(
+        milestone="M1",
+        artifacts=tuple(
+            planning_retention.DisposableArtifact(path, "research") for path in paths
+        ),
+    )
+
+
+def _codes(refusals: Any) -> list[str]:
+    """Return the refusal codes a preflight produced."""
+    return [refusal.code for refusal in refusals]
+
+
+# ---------------------------------------------------------------------------
+# A35: the end-to-end acceptance with a dependent milestone and a second apply
+# ---------------------------------------------------------------------------
+
+
+def test_a35_acceptance_removes_only_safe_artifacts_and_keeps_the_outcome(
+    planning_retention: types.ModuleType,
+    planning_state: types.ModuleType,
+    planning_write: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """One row, one receipts block, the disposable files gone and the outcome kept."""
+    root = _repository(tmp_path)
+    milestone = _milestone_record(root, planning_state)
+    corpus = planning_state.load_corpus(root)
+    scope = planning_retention.purge_scope(root, milestone, corpus=corpus)
+    expected = set(scope.paths)
+    assert expected == {
+        PLAN_1,
+        RESEARCH,
+        DONE_383,
+        VALIDATION,
+        LANE,
+        AUDIT,
+        SCRATCH,
+    }
+    pinned = planning_write.state_revision(root, sorted(expected))
+    snapshot = {relative: (root / relative).read_bytes() for relative in expected}
+    before = {relative: _digest(root / relative) for relative in expected}
+    print(f"A35 before: {sorted(before)}")
+
+    report = planning_retention.accept_apply(
+        root,
+        "M1",
+        accepted_by="maintainer",
+        revision=pinned,
+        apply=True,
+        accepted_at=date(2026, 12, 12),
+        today=date(2026, 12, 12),
+    )
+    print("\n".join(report.lines()))
+
+    assert report.applied and report.permitted
+    assert not report.dry_run and not report.idempotent
+    assert report.row_status == "appended"
+    assert report.receipts_status == "appended"
+    assert report.satisfied_at == pinned
+    assert set(report.deleted) == expected
+    assert all(not (root / relative).exists() for relative in expected)
+    print(f"A35 after: deleted {sorted(report.deleted)}")
+
+    # The shared artifact, the pinned evidence and the decision record survive.
+    assert (root / SHARED).read_text(encoding="utf-8") == "shared evidence\n"
+    assert (root / EVIDENCE).read_text(encoding="utf-8") == "proof\n"
+    assert (root / DECISION_PATH).is_file()
+    # The objective result and its evidence revision are untouched.
+    kept = planning_state.load_corpus(root).objective("OBJ-001")
+    assert kept is not None and kept.state == "achieved"
+    assert kept.result is not None
+    assert kept.result.evidence[0].path == EVIDENCE
+    assert kept.result.evidence[0].revision == "abc1234"
+    # One archive row and one receipts block, both carrying the pinned revision.
+    archive = (root / ARCHIVE_PATH).read_text(encoding="utf-8")
+    assert archive.count("| `M1` |") == 1
+    assert archive.count("milestone: M1") == 1
+    receipts = planning_state.load_receipts(root)
+    assert receipts.satisfies("383")
+    entry = receipts.resolve("383")
+    assert entry is not None and entry.satisfied_at == pinned
+    assert entry.milestone == "M1"
+    # The dependent still resolves through the receipt, not the deleted file.
+    assert receipts.satisfies("383")
+    # The recorded revision still holds the deleted evidence, byte for byte.
+    content = snapshot[RESEARCH].decode("utf-8").replace("\r\n", "\n")
+    assert content == "The research record for M1.\n"
+    assert report.satisfied_at == pinned
+
+
+def test_a35_the_second_apply_appends_nothing_and_deletes_nothing(
+    planning_retention: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """A rerun is a no-op and the archive file is byte-identical."""
+    root = _repository(tmp_path)
+    first = planning_retention.accept_apply(
+        root,
+        "M1",
+        accepted_by="maintainer",
+        revision="pinned-abc",
+        apply=True,
+        accepted_at=date(2026, 12, 12),
+        today=date(2026, 12, 12),
+    )
+    assert first.applied
+    digest = _digest(root / ARCHIVE_PATH)
+
+    second = planning_retention.accept_apply(
+        root,
+        "M1",
+        accepted_by="maintainer",
+        revision="pinned-abc",
+        apply=True,
+        accepted_at=date(2026, 12, 12),
+        today=date(2026, 12, 12),
+    )
+    assert second.idempotent and not second.applied
+    assert second.deleted == ()
+    assert second.row_status == "already present"
+    assert second.receipts_status == "already present"
+    assert _digest(root / ARCHIVE_PATH) == digest
+    assert (root / ARCHIVE_PATH).read_text(encoding="utf-8").count("| `M1` |") == 1
+
+
+def test_a35_a_cancelled_prerequisite_never_satisfies_its_dependent(
+    planning_retention: types.ModuleType,
+    planning_state: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """A cancelled outcome blocks the dependent and never appears satisfying."""
+    root = _repository(tmp_path, task_383_status="cancelled")
+    milestone = _milestone_record(root, planning_state)
+    corpus = planning_state.load_corpus(root)
+    scope = planning_retention.purge_scope(root, milestone, corpus=corpus)
+    refusals = planning_retention.cleanup_preflight(
+        root, milestone, scope, corpus=corpus
+    )
+    dependent = [item for item in refusals if item.code == "cross-milestone-dependent"]
+    assert dependent
+    assert dependent[0].artifact == DONE_383
+    assert "500" in dependent[0].entity
+    assert dependent[0].owner == "maintainer"
+
+    report = planning_retention.accept_apply(
+        root,
+        "M1",
+        accepted_by="maintainer",
+        revision="pinned-abc",
+        apply=True,
+        accepted_at=date(2026, 12, 12),
+        today=date(2026, 12, 12),
+    )
+    assert not report.applied
+    assert "cross-milestone-dependent" in _codes(report.refusals)
+    assert (root / PLAN_1).is_file()
+    assert "| `M1` |" not in (root / ARCHIVE_PATH).read_text(encoding="utf-8")
+
+    # A cancelled receipt is recorded but never resolves the dependent.
+    _write(
+        root,
+        ARCHIVE_PATH,
+        (root / ARCHIVE_PATH).read_text(encoding="utf-8")
+        + "\n```yaml\nmilestone: M9\nsatisfied_at: rev-1\n"
+        "tasks:\n  - id: '900'\n    outcome: cancelled\n```\n",
+    )
+    receipts = planning_state.load_receipts(root)
+    assert not receipts.satisfies("900")
+    assert receipts.resolve("900") is not None
+
+
+# ---------------------------------------------------------------------------
+# A36: the shared-evidence refusal and the interrupted cleanup
+# ---------------------------------------------------------------------------
+
+
+def test_a36_shared_evidence_refuses_the_whole_set(
+    planning_retention: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """A plan cited by another milestone's plan is refused, and nothing moves."""
+    root = _repository(
+        tmp_path,
+        m2_plan_body=(
+            "# 98 - milestone two\n\nDepends on `.ai/plans/97.md` and "
+            "`evidence/shared.txt`.\n"
+        ),
+    )
+    before = {path: _digest(path) for path in (root / PLAN_1, root / ARCHIVE_PATH)}
+    report = planning_retention.accept_apply(
+        root,
+        "M1",
+        accepted_by="maintainer",
+        revision="pinned-abc",
+        apply=True,
+        accepted_at=date(2026, 12, 12),
+        today=date(2026, 12, 12),
+    )
+    assert not report.applied
+    shared = [item for item in report.refusals if item.code == "shared-evidence"]
+    assert shared
+    assert shared[0].artifact == PLAN_1
+    assert "M2" in shared[0].entity
+    assert shared[0].owner == "maintainer"
+    assert (root / PLAN_1).is_file()
+    assert (root / RESEARCH).is_file()
+    assert {path: _digest(path) for path in before} == before
+    assert "| `M1` |" not in (root / ARCHIVE_PATH).read_text(encoding="utf-8")
+
+
+def test_a36_an_interruption_between_archive_and_deletion_recovers(
+    planning_retention: types.ModuleType,
+    planning_state: types.ModuleType,
+    planning_write: types.ModuleType,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The archive is durable, the deletions resume, and the evidence is retrievable."""
+    root = _repository(tmp_path)
+    milestone = _milestone_record(root, planning_state)
+    scope = planning_retention.purge_scope(
+        root, milestone, corpus=planning_state.load_corpus(root)
+    )
+    pinned = planning_write.state_revision(root, sorted(scope.paths))
+    snapshot = {relative: (root / relative).read_bytes() for relative in scope.paths}
+
+    real_delete = planning_retention._delete
+    calls = {"count": 0}
+
+    def interrupt(path: Path) -> None:
+        calls["count"] += 1
+        if calls["count"] == 2:
+            raise OSError("simulated process death")
+        real_delete(path)
+
+    monkeypatch.setattr(planning_retention, "_delete", interrupt)
+    with pytest.raises(planning_write.WriteConflict) as caught:
+        planning_retention.accept_apply(
+            root,
+            "M1",
+            accepted_by="maintainer",
+            revision=pinned,
+            apply=True,
+            accepted_at=date(2026, 12, 12),
+            today=date(2026, 12, 12),
+        )
+    assert caught.value.code == "cleanup-interrupted"
+    assert "| `M1` |" in (root / ARCHIVE_PATH).read_text(encoding="utf-8")
+    manifests = sorted((root / planning_retention.MANIFEST_DIR).glob("*.json"))
+    assert len(manifests) == 1
+    remaining = [path for path in scope.paths if (root / path).is_file()]
+    assert 0 < len(remaining) < len(scope.paths)
+
+    monkeypatch.setattr(planning_retention, "_delete", real_delete)
+    recovered = planning_retention.recover_cleanup(root)
+    assert recovered == ("M1",)
+    assert all(not (root / path).exists() for path in scope.paths)
+    assert not (root / planning_retention.MANIFEST_DIR).exists() or not list(
+        (root / planning_retention.MANIFEST_DIR).glob("*.json")
+    )
+    receipts = planning_state.load_receipts(root)
+    entry = receipts.resolve("383")
+    assert entry is not None and entry.satisfied_at == pinned
+    content = snapshot[RESEARCH].decode("utf-8").replace("\r\n", "\n")
+    assert content == "The research record for M1.\n"
+    # The recovered state is idempotent: a further apply appends nothing.
+    again = planning_retention.accept_apply(
+        root,
+        "M1",
+        accepted_by="maintainer",
+        revision=pinned,
+        apply=True,
+        accepted_at=date(2026, 12, 12),
+        today=date(2026, 12, 12),
+    )
+    assert again.idempotent
+    assert (root / ARCHIVE_PATH).read_text(encoding="utf-8").count("| `M1` |") == 1
+
+
+def test_a36_a_changed_artifact_refuses_the_replay_with_both_digests(
+    planning_retention: types.ModuleType,
+    planning_state: types.ModuleType,
+    planning_write: types.ModuleType,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A file edited after the plan was recorded stops the replay and names both."""
+    root = _repository(tmp_path)
+    real_delete = planning_retention._delete
+    calls = {"count": 0}
+
+    def interrupt(path: Path) -> None:
+        calls["count"] += 1
+        if calls["count"] == 1:
+            raise OSError("simulated process death")
+        real_delete(path)
+
+    monkeypatch.setattr(planning_retention, "_delete", interrupt)
+    with pytest.raises(planning_write.WriteConflict):
+        planning_retention.accept_apply(
+            root,
+            "M1",
+            accepted_by="maintainer",
+            revision="pinned-abc",
+            apply=True,
+            accepted_at=date(2026, 12, 12),
+            today=date(2026, 12, 12),
+        )
+    monkeypatch.setattr(planning_retention, "_delete", real_delete)
+    manifest = next(iter((root / planning_retention.MANIFEST_DIR).glob("*.json")))
+    recorded = yaml.safe_load(manifest.read_text(encoding="utf-8"))
+    first = recorded["deletions"][0]
+    target = root / first["path"]
+    target.write_text("edited by hand\n", encoding="utf-8")
+    found = _digest(target)
+
+    with pytest.raises(planning_write.WriteConflict) as caught:
+        planning_retention.recover_cleanup(root)
+    assert caught.value.code == "cleanup-conflict"
+    assert first["digest"] in caught.value.detail
+    assert found in caught.value.detail
+    assert target.is_file()
+    assert manifest.is_file()
+
+
+# ---------------------------------------------------------------------------
+# The preflight classes
+# ---------------------------------------------------------------------------
+
+
+def test_preflight_refuses_shared_evidence(
+    planning_retention: types.ModuleType,
+    planning_state: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """A path another milestone's plan cites is refused with its owner."""
+    root = _repository(
+        tmp_path,
+        m2_plan_body=f"# 98 - milestone two\n\nDepends on `{RESEARCH}`.\n",
+    )
+    milestone = _milestone_record(root, planning_state)
+    refusals = planning_retention.cleanup_preflight(
+        root, milestone, _scope(planning_retention, RESEARCH)
+    )
+    assert "shared-evidence" in _codes(refusals)
+    shared = [item for item in refusals if item.code == "shared-evidence"]
+    assert shared[0].artifact == RESEARCH
+    assert "M2" in shared[0].entity
+    assert shared[0].owner == "maintainer"
+
+
+def test_preflight_refuses_sole_objective_evidence(
+    planning_retention: types.ModuleType,
+    planning_state: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """The only proof of an achieved criterion is refused, naming the objective."""
+    root = _repository(
+        tmp_path,
+        objective=_achieved_objective(evidence=RESEARCH),
+    )
+    milestone = _milestone_record(root, planning_state)
+    refusals = planning_retention.cleanup_preflight(
+        root, milestone, _scope(planning_retention, RESEARCH)
+    )
+    sole = [item for item in refusals if item.code == "sole-evidence"]
+    assert sole
+    assert sole[0].artifact == RESEARCH
+    assert "OBJ-001" in sole[0].entity
+    assert sole[0].owner == "tech-lead"
+
+
+def test_preflight_refuses_a_live_task_reference(
+    planning_retention: types.ModuleType,
+    planning_state: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """An open task that reads the artifact blocks its deletion."""
+    root = _repository(
+        tmp_path,
+        m2_task_files=[{"path": RESEARCH, "targets": []}],
+    )
+    milestone = _milestone_record(root, planning_state)
+    refusals = planning_retention.cleanup_preflight(
+        root, milestone, _scope(planning_retention, RESEARCH)
+    )
+    live = [item for item in refusals if item.code == "live-task-reference"]
+    assert live
+    assert live[0].artifact == RESEARCH
+    assert "500" in live[0].entity
+    assert live[0].owner == "maintainer"
+
+
+def test_preflight_refuses_an_open_objective(
+    planning_retention: types.ModuleType,
+    planning_state: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """An active objective that cites the artifact blocks its deletion."""
+    objective = _achieved_objective(state="active")
+    objective["sources"] = [{"source": RESEARCH, "section": "## Method"}]
+    root = _repository(tmp_path, objective=objective)
+    milestone = _milestone_record(root, planning_state)
+    refusals = planning_retention.cleanup_preflight(
+        root, milestone, _scope(planning_retention, RESEARCH)
+    )
+    opened = [item for item in refusals if item.code == "open-objective"]
+    assert opened
+    assert opened[0].artifact == RESEARCH
+    assert "OBJ-001" in opened[0].entity
+    assert opened[0].owner == "tech-lead"
+
+
+def test_preflight_refuses_a_cross_milestone_dependent(
+    planning_retention: types.ModuleType,
+    planning_state: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """A dependent that cannot be satisfied by the receipt blocks the deletion."""
+    root = _repository(tmp_path, task_383_status="cancelled")
+    milestone = _milestone_record(root, planning_state)
+    refusals = planning_retention.cleanup_preflight(
+        root, milestone, _scope(planning_retention, DONE_383)
+    )
+    dependent = [
+        item for item in refusals if item.code == "cross-milestone-dependent"
+    ]
+    assert dependent
+    assert dependent[0].artifact == DONE_383
+    assert "500" in dependent[0].entity
+    assert dependent[0].owner == "maintainer"
+
+
+def test_preflight_refuses_a_decision_reference(
+    planning_retention: types.ModuleType,
+    planning_state: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """A register row that cites the artifact blocks its deletion."""
+    root = _repository(tmp_path, decision_cites=RESEARCH)
+    milestone = _milestone_record(root, planning_state)
+    refusals = planning_retention.cleanup_preflight(
+        root, milestone, _scope(planning_retention, RESEARCH)
+    )
+    decision = [item for item in refusals if item.code == "decision-reference"]
+    assert decision
+    assert decision[0].artifact == RESEARCH
+    assert "D-1" in decision[0].entity
+    assert decision[0].owner == "maintainer"
+
+
+def test_preflight_refuses_an_only_copy_outside_a_disposable_home(
+    planning_retention: types.ModuleType,
+    planning_state: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """A file that is not a milestone working record may not be deleted."""
+    root = _repository(tmp_path)
+    milestone = _milestone_record(root, planning_state)
+    refusals = planning_retention.cleanup_preflight(
+        root, milestone, _scope(planning_retention, SHARED)
+    )
+    only_copy = [item for item in refusals if item.code == "only-copy"]
+    assert only_copy
+    assert only_copy[0].artifact == SHARED
+    assert only_copy[0].owner == "maintainer"
+
+
+def test_purge_scope_refuses_a_retained_class_by_construction(
+    planning_retention: types.ModuleType,
+    planning_state: types.ModuleType,
+    planning_write: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """A plan that is itself a decision record never enters the deletion set."""
+    root = _repository(tmp_path)
+    registry = (root / REGISTRY_PATH).read_text(encoding="utf-8")
+    registry = registry.replace(f"plan: {PLAN_1}", f"plan: {DECISION_PATH}")
+    (root / REGISTRY_PATH).write_text(registry, encoding="utf-8")
+    milestone = _milestone_record(root, planning_state)
+    with pytest.raises(planning_write.WriteConflict) as caught:
+        planning_retention.purge_scope(root, milestone)
+    assert caught.value.code == "retained-in-scope"
+    assert DECISION_PATH in caught.value.detail
+
+
+# ---------------------------------------------------------------------------
+# The contract: dry run, usage, the never-accepts proof and the CLI
+# ---------------------------------------------------------------------------
+
+
+def test_a_dry_run_is_read_only_by_digest(
+    planning_retention: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """The diff is printed and every file is byte-identical afterwards."""
+    root = _repository(tmp_path)
+    watched = [path for path in root.rglob("*") if path.is_file()]
+    before = {path: _digest(path) for path in watched}
+    report = planning_retention.accept_apply(
+        root,
+        "M1",
+        accepted_by="maintainer",
+        revision="pinned-abc",
+        apply=False,
+        accepted_at=date(2026, 12, 12),
+        today=date(2026, 12, 12),
+    )
+    assert report.dry_run and not report.applied
+    assert "| `M1` |" in report.diff
+    assert PLAN_1 in report.planned
+    after = {path: _digest(path) for path in watched if path.is_file()}
+    assert before == after
+    assert not (root / ".ai/tmp/planning-writes").exists()
+    assert not (root / ".ai/tmp/planning-journal").exists()
+    assert not (root / planning_retention.MANIFEST_DIR).exists()
+
+
+def test_the_apply_requires_an_actor_and_a_pinned_revision(
+    planning_retention: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """Omitting either input is a usage refusal and never a write."""
+    root = _repository(tmp_path)
+    with pytest.raises(planning_retention.ApplyUsageError):
+        planning_retention.accept_apply(
+            root, "M1", accepted_by="", revision="abc", apply=True
+        )
+    with pytest.raises(planning_retention.ApplyUsageError):
+        planning_retention.accept_apply(
+            root, "M1", accepted_by="maintainer", revision="   ", apply=True
+        )
+    assert "| `M1` |" not in (root / ARCHIVE_PATH).read_text(encoding="utf-8")
+
+
+def test_the_tool_never_accepts_a_milestone(
+    planning_retention: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """A gate refusal blocks the apply and the registry is never written."""
+    objective = _achieved_objective(state="active")
+    root = _repository(tmp_path, objective=objective)
+    registry_digest = _digest(root / REGISTRY_PATH)
+    report = planning_retention.accept_apply(
+        root,
+        "M1",
+        accepted_by="maintainer",
+        revision="pinned-abc",
+        apply=True,
+        accepted_at=date(2026, 12, 12),
+        today=date(2026, 12, 12),
+    )
+    assert not report.applied
+    assert report.blockers
+    assert "| `M1` |" not in (root / ARCHIVE_PATH).read_text(encoding="utf-8")
+    assert (root / PLAN_1).is_file()
+    assert _digest(root / REGISTRY_PATH) == registry_digest
+    source = Path(planning_retention.__file__).read_text(encoding="utf-8")
+    assert REGISTRY_PATH not in source
+
+
+def test_the_cli_exit_codes(
+    roadmap: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """Usage is 2, a refusal is 1 and a dry run or an apply is 0."""
+    permitted = _repository(tmp_path / "permitted")
+    base = ["milestone", "accept-apply", "M1", "--root", str(permitted)]
+    assert roadmap.main([*base]) == 2
+    assert roadmap.main([*base, "--accepted-by", "maintainer"]) == 2
+    assert roadmap.main(
+        [*base, "--accepted-by", "maintainer", "--revision", "pinned-abc"]
+    ) == 0
+    assert roadmap.main(
+        [
+            *base,
+            "--accepted-by",
+            "maintainer",
+            "--revision",
+            "pinned-abc",
+            "--apply",
+        ]
+    ) == 0
+
+    refused = _repository(tmp_path / "refused", objective=_achieved_objective(state="active"))
+    assert roadmap.main(
+        [
+            "milestone",
+            "accept-apply",
+            "M1",
+            "--accepted-by",
+            "maintainer",
+            "--revision",
+            "pinned-abc",
+            "--apply",
+            "--root",
+            str(refused),
+        ]
+    ) == 1

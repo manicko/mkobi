@@ -1,0 +1,1444 @@
+"""The guarded acceptance apply and the safe retention purge.
+
+Task ``391`` answers *whether* a milestone may close; this module performs the
+consequences of a decision an authorised human or validator has already taken:
+it appends the archive row and the dependency receipts, preflights the proposed
+deletion set, deletes exactly the disposable classes the process document names,
+and recovers when the process dies between the archive write and the deletions.
+It never decides that a milestone may close and it never writes a milestone
+``status``; the transition stays outside this module.
+
+The gate is consumed, not re-implemented
+----------------------------------------
+:func:`accept_apply` calls :func:`planning_acceptance.milestone_accept_check`
+before it does anything else. A milestone the gate refuses is not applied, and
+the machine never overrides or recomputes that verdict.
+
+The disposable and retained classes
+-----------------------------------
+:data:`DISPOSABLE_CLASSES` is the closed set of milestone-private artifacts the
+process document deletes at acceptance: the plan, the research it cites, the
+``done/`` records, the validation and lane reports, the audit findings written
+only for the milestone, and its scratch. :data:`RETAINED_CLASSES` is the set the
+process document never deletes: the objective ledger, the dependency receipts,
+the archive row, decision records and product documentation.
+:func:`purge_scope` asserts the second set is absent from the first by
+construction, before any file is touched.
+
+One write protocol, not two
+---------------------------
+Every durable write - the archive append and the deletion manifest - goes
+through :func:`planning_write.apply_transaction` under the writer lock, so a
+crash before commit is replayed to completion. The manifest is the recorded
+deletion plan: the archive row and the plan commit atomically, then the plan is
+executed and the manifest removed. A rerun therefore sees either "row and plan
+present, deletions owed" (resume), "row present, plan gone, nothing left"
+(idempotent) or a third state that is refused with both digests named.
+
+Evidence stays retrievable
+--------------------------
+The archive row and the receipts carry the pre-deletion revision the accepting
+actor pinned, and the manifest records every deleted file's digest. The row is
+not the deletion commit: deleting the artifacts moves them into git history at
+the revision the row names, never out of reach.
+"""
+
+from __future__ import annotations
+
+import difflib
+import json
+import logging
+import re
+from collections.abc import Iterator, Mapping, Sequence
+from dataclasses import dataclass, field
+from datetime import date
+from pathlib import Path
+from typing import Any
+
+import planning_acceptance
+import planning_state
+import planning_write
+import yaml
+
+logger = logging.getLogger(__name__)
+
+# ---------------------------------------------------------------------------
+# Vocabulary
+# ---------------------------------------------------------------------------
+
+#: The failure codes this module can report. Each names the input that clears it.
+REFUSAL_CODES: Mapping[str, str] = {
+    "shared-evidence": (
+        "another milestone's plan or task references the artifact; delete that "
+        "reference or retain the artifact"
+    ),
+    "sole-evidence": (
+        "the artifact is the only proof of an objective criterion; a durable "
+        "outcome is never discarded with the milestone that produced it"
+    ),
+    "live-task-reference": (
+        "an open task names the artifact; close the task or move its reference"
+    ),
+    "open-objective": (
+        "an active or deferred objective cites the artifact; dispose the objective "
+        "at a gate first"
+    ),
+    "decision-reference": (
+        "a decision record cites the artifact; the ruling must stand on text that "
+        "survives acceptance"
+    ),
+    "cross-milestone-dependent": (
+        "a dependent milestone still needs the prerequisite outcome and the receipt "
+        "cannot satisfy it"
+    ),
+    "open-task": (
+        "the milestone still owns an open task; a milestone is not accepted with "
+        "unfinished work"
+    ),
+    "only-copy": (
+        "the artifact is the only copy of a durable fact; git history is the archive "
+        "only when the revision is pinned first"
+    ),
+    "retained-in-scope": (
+        "a retained class reached the deletion set; the scope was refused before any "
+        "file was touched"
+    ),
+    "unknown-milestone": "the registry holds no milestone with that id",
+    "missing-actor": "an explicit accepting actor is required",
+    "missing-revision": "the pinned pre-deletion revision is required",
+    "inconsistent-state": (
+        "the archive and the deletion plan disagree; resolve the named digests by hand"
+    ),
+    "cleanup-conflict": (
+        "a file changed after the deletion plan was recorded; nothing further is deleted"
+    ),
+    "cleanup-interrupted": (
+        "the deletions stopped part way; the next mutating command resumes them from "
+        "the recorded plan"
+    ),
+}
+
+#: Classes a milestone may dispose of at acceptance, in the process document's order.
+DISPOSABLE_CLASSES = (
+    "plan",
+    "research",
+    "done-record",
+    "validation-report",
+    "lane-report",
+    "audit-finding",
+    "scratch",
+)
+
+#: Classes acceptance never deletes, asserted absent from every purge scope.
+RETAINED_CLASSES = (
+    "objective-record",
+    "objective-evidence",
+    "dependency-receipt",
+    "archive-row",
+    "decision-record",
+    "product-documentation",
+)
+
+#: Where the deletion plan is recorded while it is owed.
+MANIFEST_DIR = Path(".ai/tmp/planning-retention")
+MANIFEST_VERSION = 1
+
+ARCHIVE_DIR = planning_state.ARCHIVE_DIR
+OBJECTIVES_PATH = planning_state.OBJECTIVES_PATH
+REGISTRY_PATH = planning_state.REGISTRY_PATH
+DECISION_REGISTER = Path("docs/00-overview/decision-register.md")
+ADR_DIR = Path("docs/90-adr")
+VALIDATION_DIR = Path(".ai/tasks/validation")
+LANE_DIR = Path(".ai/tmp/validate-impl")
+AUDIT_DIR = Path(".ai/audit")
+SCRATCH_DIR = Path(".ai/tmp")
+
+#: The writer's own directories are never scratch, whatever their name says.
+_WRITER_DIRS = frozenset({"planning-writes", "planning-journal", "planning-retention"})
+#: The homes a disposable artifact may live in. Anything else is a durable fact.
+_DISPOSABLE_ROOTS = (
+    ".ai/plans/",
+    ".ai/research/",
+    ".ai/tasks/done/",
+    ".ai/tasks/validation/",
+    ".ai/tmp/",
+    ".ai/audit/",
+)
+
+_ACCEPTED_HEADING = "## Accepted"
+_ACCEPTED_HEADER = "| ID | Milestone | Accepted | Evidence |"
+_ACCEPTED_RULE = "| --- | --- | --- | --- |"
+_RECEIPTS_HEADING = "## Dependency receipts"
+_YAML_FENCE = re.compile(r"^```ya?ml[ \t]*$")
+_FENCE = re.compile(r"^```")
+_RESEARCH_REFERENCE = re.compile(r"\.ai/research/[A-Za-z0-9_./-]+\.md")
+_TABLE_ID = re.compile(r"^\|\s*`([^`]+)`\s*\|")
+_OPEN_STATES = frozenset({"active", "deferred"})
+_SATISFYING = planning_state.SATISFYING_OUTCOMES
+
+
+# ---------------------------------------------------------------------------
+# Results
+# ---------------------------------------------------------------------------
+
+
+class ApplyUsageError(Exception):
+    """The request is unusable: a required actor or revision is missing."""
+
+
+@dataclass(frozen=True)
+class PreflightRefusal:
+    """One artifact the cleanup may not delete, with who needs it and why."""
+
+    code: str
+    artifact: str
+    entity: str
+    owner: str
+    detail: str
+
+    @property
+    def action(self) -> str:
+        """Return what clears this refusal."""
+        return REFUSAL_CODES.get(self.code, "remove the reference and reapply")
+
+    @property
+    def line(self) -> str:
+        """Return the one-line report form, naming artifact, entity and owner."""
+        return (
+            f"refuse [{self.code}] {self.artifact}: referenced by {self.entity} "
+            f"(owner {self.owner}); {self.detail}; next: {self.action}"
+        )
+
+
+@dataclass(frozen=True)
+class DisposableArtifact:
+    """One file the acceptance pass proposes to delete, with its class."""
+
+    path: str
+    kind: str
+
+
+@dataclass(frozen=True)
+class RetainedArtifact:
+    """One durable fact the pass keeps, with the class it belongs to."""
+
+    path: str
+    kind: str
+
+
+@dataclass(frozen=True)
+class PurgeScope:
+    """Exactly what the retention rule authorises deleting, and what it retains."""
+
+    milestone: str
+    artifacts: tuple[DisposableArtifact, ...] = ()
+    retained: tuple[RetainedArtifact, ...] = ()
+
+    @property
+    def paths(self) -> tuple[str, ...]:
+        """Return the deletion paths in deterministic order."""
+        return tuple(artifact.path for artifact in self.artifacts)
+
+
+@dataclass(frozen=True)
+class ApplyReport:
+    """What one acceptance apply did, or would do, and every refusal it found."""
+
+    milestone: str
+    title: str
+    archive: str
+    revision: str
+    satisfied_at: str
+    accepted_by: str
+    dry_run: bool
+    applied: bool
+    idempotent: bool
+    row_status: str
+    receipts_status: str
+    receipts: tuple[str, ...] = ()
+    planned: tuple[str, ...] = ()
+    deleted: tuple[str, ...] = ()
+    kept: tuple[RetainedArtifact, ...] = ()
+    refusals: tuple[PreflightRefusal, ...] = ()
+    blockers: tuple[str, ...] = ()
+    recovered: tuple[str, ...] = ()
+    diff: str = ""
+    transaction: str = ""
+
+    @property
+    def permitted(self) -> bool:
+        """Return whether nothing blocks the apply."""
+        return not self.blockers and not self.refusals
+
+    def lines(self) -> list[str]:
+        """Return the report as copyable lines, including the inventory."""
+        lines = [
+            f"milestone: {self.milestone} - {self.title}",
+            f"accepted by: {self.accepted_by} at {self.revision}",
+            f"archive: {self.archive}",
+            f"archive row: {self.row_status}",
+            f"receipts: {self.receipts_status}"
+            + (f" ({', '.join(self.receipts)})" if self.receipts else ""),
+            f"satisfied_at: {self.satisfied_at}",
+        ]
+        if self.recovered:
+            lines.append(f"recovered: {', '.join(self.recovered)}")
+        for line in self.blockers:
+            lines.append(f"blocker: {line}")
+        for refusal in self.refusals:
+            lines.append(refusal.line)
+        if self.planned:
+            lines.append(f"delete ({len(self.planned)}):")
+            lines.extend(f"  - {path}" for path in self.planned)
+        if self.deleted:
+            lines.append(f"deleted ({len(self.deleted)}):")
+            lines.extend(f"  - {path}" for path in self.deleted)
+        if self.kept:
+            lines.append(f"keep ({len(self.kept)}):")
+            lines.extend(
+                f"  - {artifact.path} [{artifact.kind}]" for artifact in self.kept
+            )
+        return lines
+
+
+# ---------------------------------------------------------------------------
+# The archive append
+# ---------------------------------------------------------------------------
+
+
+def append_archive_row(
+    text: str,
+    *,
+    milestone_id: str,
+    title: str,
+    accepted_at: date,
+    revision: str,
+) -> tuple[str, bool]:
+    """Append one acceptance row, returning the text and whether it was added.
+
+    The row is idempotent by milestone id: a row already present is left byte for
+    byte untouched and ``False`` is returned. The revision is the pre-deletion
+    one the accepting actor pinned, never the deletion commit.
+    """
+    pattern = re.compile(rf"^\|\s*`{re.escape(milestone_id)}`\s*\|", re.MULTILINE)
+    if pattern.search(text):
+        return text, False
+    row = f"| `{milestone_id}` | {title} | accepted {accepted_at.isoformat()} | `{revision}` |"
+    lines = text.splitlines()
+    start = _heading_index(lines, _ACCEPTED_HEADING)
+    if start is None:
+        prefix = text if text.endswith("\n") or not text else f"{text}\n"
+        block = f"\n{_ACCEPTED_HEADING}\n\n{_ACCEPTED_HEADER}\n{_ACCEPTED_RULE}\n{row}\n"
+        return f"{prefix}{block}", True
+    last = start
+    for index in range(start + 1, len(lines)):
+        if lines[index].startswith("|"):
+            last = index
+    insert_at = last + 1
+    if last == start:
+        lines[start + 1:start + 1] = ["", _ACCEPTED_HEADER, _ACCEPTED_RULE]
+        insert_at = start + 4
+    lines.insert(insert_at, row)
+    return "\n".join(lines) + "\n", True
+
+
+def append_receipts(
+    text: str,
+    *,
+    milestone_id: str,
+    satisfied_at: str,
+    tasks: Sequence[planning_state.ReceiptTask],
+) -> tuple[str, bool]:
+    """Append one dependency receipts block, returning the text and whether added.
+
+    The block is validated against :class:`planning_state.ReceiptBlock` before it
+    is returned, so what this writer records is exactly what task ``395``'s
+    reader can parse. A block for the milestone already present is not repeated.
+    """
+    if _has_receipt_block(text, milestone_id):
+        return text, False
+    block = _receipts_block(milestone_id, satisfied_at, tasks)
+    if _heading_index(text.splitlines(), _RECEIPTS_HEADING) is None:
+        prefix = text if text.endswith("\n") or not text else f"{text}\n"
+        chunk = f"\n{_RECEIPTS_HEADING}\n\n{block}"
+        return f"{prefix}{chunk}", True
+    prefix = text if text.endswith("\n") or not text else f"{text}\n"
+    return f"{prefix}\n{block}", True
+
+
+def _receipts_block(
+    milestone_id: str,
+    satisfied_at: str,
+    tasks: Sequence[planning_state.ReceiptTask],
+) -> str:
+    """Return one fenced YAML receipts block, validated before it is returned."""
+    document: dict[str, Any] = {
+        "milestone": milestone_id,
+        "satisfied_at": satisfied_at,
+        "tasks": [
+            {
+                "id": task.id,
+                "outcome": task.outcome,
+                "replaced_by": task.replaced_by,
+            }
+            for task in tasks
+        ],
+    }
+    body = yaml.safe_dump(document, sort_keys=False, default_flow_style=False)
+    block = f"```yaml\n{body}```\n"
+    planning_state.ReceiptBlock.model_validate(yaml.safe_load(body))
+    return block
+
+
+def _has_receipt_block(text: str, milestone_id: str) -> bool:
+    """Return whether ``text`` already holds a receipts block for the milestone."""
+    for content in _fenced_yaml(text):
+        try:
+            document = yaml.safe_load(content)
+        except yaml.YAMLError:
+            continue
+        if isinstance(document, Mapping) and str(document.get("milestone")) == milestone_id:
+            return True
+    return False
+
+
+def _fenced_yaml(text: str) -> Iterator[str]:
+    """Yield the content of every YAML fence in ``text``."""
+    lines = text.splitlines()
+    index = 0
+    while index < len(lines):
+        if not _YAML_FENCE.match(lines[index].strip()):
+            index += 1
+            continue
+        start = index + 1
+        stop = start
+        while stop < len(lines) and not _FENCE.match(lines[stop].strip()):
+            stop += 1
+        yield "\n".join(lines[start:stop])
+        index = stop + 1
+
+
+def _heading_index(lines: Sequence[str], heading: str) -> int | None:
+    """Return the index of a heading line, or ``None`` when it is absent."""
+    for index, line in enumerate(lines):
+        if line.strip() == heading:
+            return index
+    return None
+
+
+# ---------------------------------------------------------------------------
+# The purge scope
+# ---------------------------------------------------------------------------
+
+
+def purge_scope(
+    root: Path,
+    milestone: planning_state.MilestoneRecord,
+    *,
+    corpus: planning_state.Corpus | None = None,
+) -> PurgeScope:
+    """Return the disposable artifacts of ``milestone`` and the retained inventory.
+
+    Only :data:`DISPOSABLE_CLASSES` enter the scope, and the retained roots are
+    asserted absent from it before the result is returned. A milestone whose
+    declared plan is itself a retained record is refused, which is the
+    construction-time proof that the purge can never select one.
+    """
+    loaded = corpus or planning_state.load_corpus(root)
+    artifacts: dict[str, str] = {}
+    _add_plan(root, milestone, artifacts)
+    _add_research(root, milestone, loaded, artifacts)
+    _add_done_records(loaded, milestone, artifacts)
+    _add_mentioned(root, VALIDATION_DIR, milestone.id, "validation-report", artifacts)
+    _add_mentioned(root, LANE_DIR, milestone.id, "lane-report", artifacts)
+    _add_mentioned(root, AUDIT_DIR, milestone.id, "audit-finding", artifacts)
+    _add_scratch(root, milestone.id, artifacts)
+    scope = PurgeScope(
+        milestone=milestone.id,
+        artifacts=tuple(
+            DisposableArtifact(path=path, kind=kind)
+            for path, kind in sorted(artifacts.items())
+        ),
+        retained=_retained_inventory(root, milestone, loaded),
+    )
+    _assert_retained_absent(scope)
+    _assert_classified(scope)
+    return scope
+
+
+def _assert_classified(scope: PurgeScope) -> None:
+    """Assert every artifact and retained fact carries a declared class."""
+    for artifact in scope.artifacts:
+        if artifact.kind not in DISPOSABLE_CLASSES:
+            raise planning_write.WriteConflict(
+                "retained-in-scope",
+                f"{artifact.path} claims undisposable class {artifact.kind!r}",
+            )
+    for artifact in scope.retained:
+        if artifact.kind not in RETAINED_CLASSES:
+            raise planning_write.WriteConflict(
+                "retained-in-scope",
+                f"{artifact.path} claims undeclared retained class {artifact.kind!r}",
+            )
+
+
+def _add_plan(
+    root: Path,
+    milestone: planning_state.MilestoneRecord,
+    artifacts: dict[str, str],
+) -> None:
+    """Add the milestone's declared plan, when it exists."""
+    if milestone.plan and (root / milestone.plan).is_file():
+        artifacts[milestone.plan] = "plan"
+
+
+def _add_research(
+    root: Path,
+    milestone: planning_state.MilestoneRecord,
+    corpus: planning_state.Corpus,
+    artifacts: dict[str, str],
+) -> None:
+    """Add every research record the plan or the milestone's tasks cite."""
+    cited: set[str] = set()
+    if milestone.plan and (root / milestone.plan).is_file():
+        cited.update(
+            _RESEARCH_REFERENCE.findall((root / milestone.plan).read_text(encoding="utf-8"))
+        )
+    for task in corpus.tasks:
+        if task.roadmap_milestone != milestone.id:
+            continue
+        reference = (task.source_reference or "").strip()
+        if reference.startswith(".ai/research/"):
+            cited.add(reference)
+    for relative in cited:
+        if (root / relative).is_file():
+            artifacts[relative] = "research"
+
+
+def _add_done_records(
+    corpus: planning_state.Corpus,
+    milestone: planning_state.MilestoneRecord,
+    artifacts: dict[str, str],
+) -> None:
+    """Add the milestone's task records from the finished queue."""
+    for task in corpus.tasks:
+        if task.roadmap_milestone != milestone.id:
+            continue
+        if task.source_path.startswith(".ai/tasks/done/"):
+            artifacts[task.source_path] = "done-record"
+
+
+def _add_mentioned(
+    root: Path,
+    directory: Path,
+    milestone_id: str,
+    kind: str,
+    artifacts: dict[str, str],
+) -> None:
+    """Add every document under ``directory`` whose text names the milestone."""
+    base = root / directory
+    if not base.is_dir():
+        return
+    for path in sorted(base.rglob("*")):
+        if not path.is_file() or path.suffix.lower() not in {".md", ".txt", ".yaml"}:
+            continue
+        try:
+            text = path.read_text(encoding="utf-8")
+        except OSError:
+            continue
+        if _mentions(text, milestone_id):
+            artifacts[path.relative_to(root).as_posix()] = kind
+
+
+def _add_scratch(
+    root: Path,
+    milestone_id: str,
+    artifacts: dict[str, str],
+) -> None:
+    """Add the milestone's scratch: top-level ``.ai/tmp`` entries that name it."""
+    base = root / SCRATCH_DIR
+    if not base.is_dir():
+        return
+    token = milestone_id.lower()
+    for entry in sorted(base.iterdir()):
+        if entry.name in _WRITER_DIRS:
+            continue
+        if token not in entry.name.lower():
+            continue
+        if entry.is_file():
+            artifacts[entry.relative_to(root).as_posix()] = "scratch"
+            continue
+        for path in sorted(entry.rglob("*")):
+            if path.is_file():
+                artifacts[path.relative_to(root).as_posix()] = "scratch"
+
+
+def _mentions(text: str, milestone_id: str) -> bool:
+    """Return whether ``text`` names the milestone as a whole token."""
+    return re.search(
+        rf"(?<![A-Za-z0-9]){re.escape(milestone_id)}(?![A-Za-z0-9])",
+        text,
+    ) is not None
+
+
+def _retained_inventory(
+    root: Path,
+    milestone: planning_state.MilestoneRecord,
+    corpus: planning_state.Corpus,
+) -> tuple[RetainedArtifact, ...]:
+    """Return the durable facts the pass keeps, for the printed inventory."""
+    kept: list[RetainedArtifact] = []
+    if (root / OBJECTIVES_PATH).is_file():
+        kept.append(RetainedArtifact(OBJECTIVES_PATH.as_posix(), "objective-record"))
+    archive = root / ARCHIVE_DIR
+    if archive.is_dir():
+        for path in sorted(archive.glob("*.md")):
+            kept.append(
+                RetainedArtifact(path.relative_to(root).as_posix(), "archive-row")
+            )
+    if (root / DECISION_REGISTER).is_file():
+        kept.append(RetainedArtifact(DECISION_REGISTER.as_posix(), "decision-record"))
+    adr = root / ADR_DIR
+    if adr.is_dir():
+        for path in sorted(adr.glob("*.md")):
+            kept.append(
+                RetainedArtifact(path.relative_to(root).as_posix(), "decision-record")
+            )
+    for objective in _milestone_objectives(corpus, milestone.id):
+        if objective.result is None:
+            continue
+        for entry in objective.result.evidence:
+            if entry.path and (root / entry.path).is_file():
+                kept.append(RetainedArtifact(entry.path, "objective-evidence"))
+    unique = {(artifact.path, artifact.kind): artifact for artifact in kept}
+    return tuple(unique[key] for key in sorted(unique))
+
+
+def _assert_retained_absent(scope: PurgeScope) -> None:
+    """Refuse a scope that selected a retained class, before anything is deleted."""
+    exact = {
+        OBJECTIVES_PATH.as_posix(),
+        REGISTRY_PATH.as_posix(),
+        DECISION_REGISTER.as_posix(),
+    }
+    prefixes = (
+        f"{ARCHIVE_DIR.as_posix()}/",
+        f"{ADR_DIR.as_posix()}/",
+        "docs/",
+        ".ai/tasks/todo/",
+    )
+    for artifact in scope.artifacts:
+        if artifact.path in exact or artifact.path.startswith(prefixes):
+            raise planning_write.WriteConflict(
+                "retained-in-scope",
+                f"{artifact.path} belongs to a retained class ({artifact.kind}) and "
+                "never enters the acceptance deletion set",
+            )
+
+
+# ---------------------------------------------------------------------------
+# The cleanup preflight
+# ---------------------------------------------------------------------------
+
+
+def cleanup_preflight(
+    root: Path,
+    milestone: planning_state.MilestoneRecord,
+    scope: PurgeScope,
+    *,
+    corpus: planning_state.Corpus | None = None,
+) -> tuple[PreflightRefusal, ...]:
+    """Return one refusal per artifact that must not be deleted, or nothing.
+
+    Every refusal names the artifact, the referencing entity and that entity's
+    owner; a bare "unsafe" is never returned. A path not in the scope is never
+    inspected: the preflight judges exactly the deletion set it is given.
+    """
+    loaded = corpus or planning_state.load_corpus(root)
+    refusals: list[PreflightRefusal] = []
+    others = [
+        task for task in loaded.tasks if task.roadmap_milestone != milestone.id
+    ]
+    owners = _milestone_owners(loaded)
+    for artifact in scope.artifacts:
+        refusals.extend(
+            _shared_refusals(root, artifact, loaded, milestone.id, others, owners)
+        )
+        refusals.extend(_live_refusals(artifact, others, owners))
+        refusals.extend(_decision_refusals(root, artifact))
+        refusals.extend(_objective_refusals(artifact, loaded))
+        refusals.extend(_dependent_refusals(root, artifact, loaded, milestone))
+        refusals.extend(_only_copy_refusals(artifact))
+    return tuple(refusals)
+
+
+def _only_copy_refusals(artifact: DisposableArtifact) -> list[PreflightRefusal]:
+    """Refuse a file that does not live in one of the disposable homes."""
+    if artifact.path.startswith(_DISPOSABLE_ROOTS):
+        return []
+    return [
+        PreflightRefusal(
+            "only-copy",
+            artifact.path,
+            "the deletion set",
+            "maintainer",
+            "the artifact is not a milestone working record and may hold the only "
+            "copy of a durable fact",
+        )
+    ]
+
+
+def _shared_refusals(
+    root: Path,
+    artifact: DisposableArtifact,
+    corpus: planning_state.Corpus,
+    accepted_milestone: str,
+    others: Sequence[planning_state.TaskRecord],
+    owners: Mapping[str, str],
+) -> list[PreflightRefusal]:
+    """Refuse a path another milestone's plan or task references."""
+    refusals: list[PreflightRefusal] = []
+    registry = corpus.registry
+    milestones = registry.milestones if registry is not None else ()
+    for other in milestones:
+        if other.id == accepted_milestone:
+            continue
+        plan = other.plan
+        if not plan or not (root / plan).is_file():
+            continue
+        text = (root / plan).read_text(encoding="utf-8")
+        if artifact.path in text:
+            refusals.append(
+                PreflightRefusal(
+                    "shared-evidence",
+                    artifact.path,
+                    f"the plan of {other.id}",
+                    owners.get(other.id, other.owner),
+                    f"deleting it would break {plan}, which cites the same artifact",
+                )
+            )
+    for task in others:
+        if task.source_reference == artifact.path or _file_targets(task, artifact.path):
+            refusals.append(
+                PreflightRefusal(
+                    "shared-evidence",
+                    artifact.path,
+                    f"task {task.id} of {task.roadmap_milestone}",
+                    owners.get(task.roadmap_milestone or "", "tech-lead"),
+                    "another milestone still names the artifact",
+                )
+            )
+    return refusals
+
+
+def _live_refusals(
+    artifact: DisposableArtifact,
+    others: Sequence[planning_state.TaskRecord],
+    owners: Mapping[str, str],
+) -> list[PreflightRefusal]:
+    """Refuse a path an open task names."""
+    refusals: list[PreflightRefusal] = []
+    for task in others:
+        if task.is_terminal:
+            continue
+        if task.source_reference == artifact.path or _file_targets(task, artifact.path):
+            refusals.append(
+                PreflightRefusal(
+                    "live-task-reference",
+                    artifact.path,
+                    f"open task {task.id}",
+                    owners.get(task.roadmap_milestone or "", "tech-lead"),
+                    "an open task still reads the artifact",
+                )
+            )
+    return refusals
+
+
+def _decision_refusals(root: Path, artifact: DisposableArtifact) -> list[PreflightRefusal]:
+    """Refuse a path a decision-register row or an ADR names."""
+    refusals: list[PreflightRefusal] = []
+    register = root / DECISION_REGISTER
+    if register.is_file():
+        for line in register.read_text(encoding="utf-8").splitlines():
+            if artifact.path not in line:
+                continue
+            match = _TABLE_ID.match(line.strip())
+            row = match.group(1) if match else DECISION_REGISTER.name
+            refusals.append(
+                PreflightRefusal(
+                    "decision-reference",
+                    artifact.path,
+                    f"decision row {row}",
+                    "maintainer",
+                    f"{DECISION_REGISTER.as_posix()} cites the artifact",
+                )
+            )
+            break
+    adr = root / ADR_DIR
+    if adr.is_dir():
+        for path in sorted(adr.glob("*.md")):
+            if artifact.path in path.read_text(encoding="utf-8"):
+                refusals.append(
+                    PreflightRefusal(
+                        "decision-reference",
+                        artifact.path,
+                        f"decision record {path.stem}",
+                        "maintainer",
+                        "an ADR cites the artifact",
+                    )
+                )
+                break
+    return refusals
+
+
+def _objective_refusals(
+    artifact: DisposableArtifact,
+    corpus: planning_state.Corpus,
+) -> list[PreflightRefusal]:
+    """Refuse an artifact an open objective cites or a criterion proves through."""
+    refusals: list[PreflightRefusal] = []
+    if corpus.objectives is None:
+        return refusals
+    for objective in corpus.objectives.objectives:
+        if objective.result is not None:
+            for entry in objective.result.evidence:
+                if entry.path == artifact.path:
+                    refusals.append(
+                        PreflightRefusal(
+                            "sole-evidence",
+                            artifact.path,
+                            f"criterion {entry.criterion} of {objective.id}",
+                            objective.owner,
+                            "the artifact is the pinned proof of an achieved "
+                            "objective criterion",
+                        )
+                    )
+                    break
+        if objective.state not in _OPEN_STATES:
+            continue
+        if _objective_cites(objective, artifact.path):
+            refusals.append(
+                PreflightRefusal(
+                    "open-objective",
+                    artifact.path,
+                    f"{objective.id} ({objective.state})",
+                    objective.owner,
+                    "an objective that is not disposed still cites the artifact",
+                )
+            )
+    return refusals
+
+
+def _dependent_refusals(
+    root: Path,
+    artifact: DisposableArtifact,
+    corpus: planning_state.Corpus,
+    milestone: planning_state.MilestoneRecord,
+) -> list[PreflightRefusal]:
+    """Refuse a prerequisite a dependent milestone cannot replace with a receipt."""
+    owners = _milestone_owners(corpus)
+    owned = {
+        task.id: task
+        for task in corpus.tasks
+        if task.roadmap_milestone == milestone.id
+    }
+    refusals: list[PreflightRefusal] = []
+    for task in corpus.tasks:
+        if task.roadmap_milestone == milestone.id or task.is_terminal:
+            continue
+        for dependency in task.depends_on:
+            prerequisite = owned.get(dependency)
+            if prerequisite is None or prerequisite.source_path != artifact.path:
+                continue
+            outcome = _receipt_outcome(prerequisite)
+            if outcome is not None and outcome in _SATISFYING:
+                continue
+            refusals.append(
+                PreflightRefusal(
+                    "cross-milestone-dependent",
+                    artifact.path,
+                    f"dependent task {task.id} of {task.roadmap_milestone}",
+                    owners.get(task.roadmap_milestone or "", "tech-lead"),
+                    f"prerequisite {dependency} has no satisfying outcome to record "
+                    "in the receipt",
+                )
+            )
+    return refusals
+
+
+def _objective_cites(objective: planning_state.ObjectiveRecord, path: str) -> bool:
+    """Return whether an objective's sources or criteria name ``path``."""
+    for source in objective.sources:
+        if path in source.source or path in (source.section or ""):
+            return True
+    return any(path in criterion.statement for criterion in objective.criteria)
+
+
+def _file_targets(task: planning_state.TaskRecord, path: str) -> bool:
+    """Return whether a task's ``files`` targets name ``path``."""
+    for entry in task.files:
+        if not isinstance(entry, Mapping):
+            continue
+        if str(entry.get("path", "")).strip() == path:
+            return True
+    return False
+
+
+def _milestone_owners(corpus: planning_state.Corpus) -> dict[str, str]:
+    """Return every milestone id's declared owner."""
+    registry = corpus.registry
+    if registry is None:
+        return {}
+    return {milestone.id: milestone.owner for milestone in registry.milestones}
+
+
+def _milestone_objectives(
+    corpus: planning_state.Corpus,
+    milestone_id: str,
+) -> tuple[planning_state.ObjectiveRecord, ...]:
+    """Return the objectives bound to one milestone."""
+    if corpus.objectives is None:
+        return ()
+    return tuple(
+        objective
+        for objective in corpus.objectives.objectives
+        if objective.milestone == milestone_id
+    )
+
+
+# ---------------------------------------------------------------------------
+# Receipts
+# ---------------------------------------------------------------------------
+
+
+def _receipt_outcome(task: planning_state.TaskRecord) -> str | None:
+    """Return the receipt outcome a terminal task records, else ``None``."""
+    status = task.status.strip().lower().replace("_", "-")
+    if status in ("done", "accepted", "superseded", "archived", "cancelled"):
+        return status
+    return None
+
+
+def _receipt_tasks(
+    corpus: planning_state.Corpus,
+    milestone: planning_state.MilestoneRecord,
+) -> tuple[planning_state.ReceiptTask, ...]:
+    """Return one receipt entry per terminal task of the milestone."""
+    rows: list[planning_state.ReceiptTask] = []
+    for task in corpus.tasks:
+        if task.roadmap_milestone != milestone.id:
+            continue
+        outcome = _receipt_outcome(task)
+        if outcome is None:
+            continue
+        replaced_by = task.legacy.get("replaced_by")
+        rows.append(
+            planning_state.ReceiptTask(
+                id=task.id,
+                outcome=outcome,
+                replaced_by=str(replaced_by) if replaced_by else None,
+            )
+        )
+    rows.sort(key=lambda task: (_number(task.id), task.id))
+    return tuple(rows)
+
+
+def _number(identifier: str) -> int:
+    """Return the numeric prefix of an id, sorting non-numeric ids last."""
+    match = re.match(r"^(\d+)", identifier)
+    return int(match.group(1)) if match else 10**9
+
+
+# ---------------------------------------------------------------------------
+# The deletion plan and its recovery
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class _Manifest:
+    """The recorded deletion plan: what the archive commit owes the filesystem."""
+
+    milestone: str
+    accepted_by: str
+    revision: str
+    satisfied_at: str
+    archive: str
+    archive_digest: str
+    deletions: tuple[tuple[str, str], ...] = field(default_factory=tuple)
+
+    def document(self) -> dict[str, Any]:
+        """Return the JSON-serialisable document this manifest holds."""
+        return {
+            "version": MANIFEST_VERSION,
+            "milestone": self.milestone,
+            "accepted_by": self.accepted_by,
+            "revision": self.revision,
+            "satisfied_at": self.satisfied_at,
+            "archive": self.archive,
+            "archive_digest": self.archive_digest,
+            "deletions": [
+                {"path": path, "digest": digest} for path, digest in self.deletions
+            ],
+        }
+
+    @classmethod
+    def load(cls, path: Path) -> _Manifest:
+        """Read one manifest, refusing a document this writer does not know."""
+        try:
+            document = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as exc:
+            raise planning_write.WriteConflict(
+                "inconsistent-state", f"{path.as_posix()} cannot be read: {exc}"
+            ) from exc
+        if not isinstance(document, Mapping) or document.get("version") != MANIFEST_VERSION:
+            raise planning_write.WriteConflict(
+                "inconsistent-state",
+                f"{path.as_posix()} is not a version {MANIFEST_VERSION} deletion plan",
+            )
+        deletions = document.get("deletions")
+        if not isinstance(deletions, list):
+            raise planning_write.WriteConflict(
+                "inconsistent-state", f"{path.as_posix()} carries no deletion list"
+            )
+        entries: list[tuple[str, str]] = []
+        for entry in deletions:
+            if not isinstance(entry, Mapping):
+                raise planning_write.WriteConflict(
+                    "inconsistent-state", f"{path.as_posix()} has a malformed deletion"
+                )
+            entries.append((str(entry.get("path")), str(entry.get("digest"))))
+        return cls(
+            milestone=str(document.get("milestone")),
+            accepted_by=str(document.get("accepted_by")),
+            revision=str(document.get("revision")),
+            satisfied_at=str(document.get("satisfied_at")),
+            archive=str(document.get("archive")),
+            archive_digest=str(document.get("archive_digest")),
+            deletions=tuple(entries),
+        )
+
+
+def recover_cleanup(
+    root: Path,
+    *,
+    lock: planning_write.WriterLock | None = None,
+    timeout: float = planning_write.DEFAULT_LOCK_TIMEOUT,
+) -> tuple[str, ...]:
+    """Complete every owed deletion and return the milestones it recovered.
+
+    Only a mutating command calls this. It first replays :mod:`planning_write`'s
+    pending journal, so the archive row and its manifest are both durable, then
+    completes each recorded deletion plan. A file that changed after the plan was
+    recorded refuses the replay with both digests named and the manifest left in
+    place; nothing partial is ever reported as accepted.
+    """
+    if lock is not None:
+        return _recover_locked(root, lock)
+    with planning_write.acquire_writer_lock(root, timeout=timeout) as held:
+        return _recover_locked(root, held)
+
+
+def _recover_locked(
+    root: Path,
+    lock: planning_write.WriterLock,
+) -> tuple[str, ...]:
+    """Replay the write journal and every deletion plan while the lock is held."""
+    planning_write.recover_pending(root, lock=lock)
+    directory = root / MANIFEST_DIR
+    if not directory.is_dir():
+        return ()
+    recovered: list[str] = []
+    for path in sorted(directory.glob("*.json")):
+        manifest = _Manifest.load(path)
+        _execute_deletions(root, manifest)
+        path.unlink(missing_ok=True)
+        recovered.append(manifest.milestone)
+        logger.info("recovered the deletion plan of %s", manifest.milestone)
+    return tuple(recovered)
+
+
+def _execute_deletions(root: Path, manifest: _Manifest) -> None:
+    """Delete every recorded file, refusing a file that changed since the plan."""
+    for relative, digest in manifest.deletions:
+        target = root / relative
+        found = planning_write.digest_file(target)
+        if found is None:
+            continue
+        if found != digest:
+            raise planning_write.WriteConflict(
+                "cleanup-conflict",
+                f"{relative} holds {found}, but the deletion plan recorded {digest}; "
+                "resolve the difference by hand, then rerun",
+            )
+        try:
+            _delete(target)
+        except OSError as exc:
+            raise planning_write.WriteConflict(
+                "cleanup-interrupted",
+                f"{relative} cannot be removed ({exc}); the recorded plan stays in "
+                "place for the next mutating command",
+            ) from exc
+    for relative, _digest in manifest.deletions:
+        if (root / relative).exists():
+            raise planning_write.WriteConflict(
+                "cleanup-interrupted",
+                f"{relative} survived the deletion pass; the plan stays recorded",
+            )
+
+
+def _delete(path: Path) -> None:
+    """Delete one planned artifact; the one seam a test interrupts."""
+    try:
+        path.unlink()
+    except OSError as exc:
+        raise planning_write.WriteConflict(
+            "cleanup-interrupted",
+            f"{path.as_posix()} cannot be removed ({exc}); the recorded plan stays "
+            "in place for the next mutating command",
+        ) from exc
+
+
+def _manifest_path(root: Path, milestone_id: str) -> Path:
+    """Return the manifest path one milestone owns."""
+    return root / MANIFEST_DIR / f"{milestone_id}.json"
+
+
+# ---------------------------------------------------------------------------
+# Planning the apply
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class _Plan:
+    """One evaluated acceptance apply, before any write."""
+
+    milestone: planning_state.MilestoneRecord
+    archive: str
+    before: str
+    after: str
+    row_status: str
+    receipts_status: str
+    receipts: tuple[str, ...]
+    scope: PurgeScope
+    refusals: tuple[PreflightRefusal, ...]
+    blockers: tuple[str, ...]
+    satisfied_at: str
+    archive_digest: str
+
+    @property
+    def gate_permitted(self) -> bool:
+        """Return whether the acceptance gate permitted the closing decision."""
+        return not self.blockers
+
+
+def _plan(
+    root: Path,
+    milestone_id: str,
+    *,
+    accepted_by: str,
+    revision: str,
+    accepted_at: date,
+    today: date | None,
+    checker: Any | None,
+) -> _Plan:
+    """Evaluate one apply: the gate, the append, the scope and the preflight."""
+    corpus = planning_state.load_corpus(root)
+    milestone = _milestone(corpus, milestone_id)
+    if milestone is None:
+        raise planning_write.WriteConflict(
+            "unknown-milestone",
+            f"the registry holds no milestone named {milestone_id!r}",
+        )
+    gate = planning_acceptance.milestone_accept_check(
+        root,
+        milestone_id,
+        today=today,
+        docs_checker=checker,
+    )
+    blockers = tuple(blocker.line for blocker in gate.blockers)
+    scope = purge_scope(root, milestone, corpus=corpus)
+    refusals = (
+        *cleanup_preflight(root, milestone, scope, corpus=corpus),
+        *_open_task_refusals(milestone, corpus),
+    )
+    archive = _archive_path(root, accepted_at)
+    before = (
+        (root / archive).read_text(encoding="utf-8")
+        if (root / archive).is_file()
+        else ""
+    )
+    receipts = _receipt_tasks(corpus, milestone)
+    after, row_status = append_archive_row(
+        before,
+        milestone_id=milestone.id,
+        title=milestone.title,
+        accepted_at=accepted_at,
+        revision=revision,
+    )
+    after, receipts_status = append_receipts(
+        after,
+        milestone_id=milestone.id,
+        satisfied_at=revision,
+        tasks=receipts,
+    )
+    return _Plan(
+        milestone=milestone,
+        archive=archive,
+        before=before,
+        after=after,
+        row_status="appended" if row_status else "already present",
+        receipts_status="appended" if receipts_status else "already present",
+        receipts=tuple(f"{task.id} {task.outcome}" for task in receipts),
+        scope=scope,
+        refusals=refusals,
+        blockers=blockers,
+        satisfied_at=revision,
+        archive_digest=planning_write.digest_bytes(after.encode("utf-8")),
+    )
+
+
+def _milestone(
+    corpus: planning_state.Corpus,
+    milestone_id: str,
+) -> planning_state.MilestoneRecord | None:
+    """Return the milestone record with ``milestone_id``, if the registry holds it."""
+    registry = corpus.registry
+    if registry is None:
+        return None
+    for milestone in registry.milestones:
+        if milestone.id == milestone_id:
+            return milestone
+    return None
+
+
+def _open_task_refusals(
+    milestone: planning_state.MilestoneRecord,
+    corpus: planning_state.Corpus,
+) -> tuple[PreflightRefusal, ...]:
+    """Refuse acceptance while the milestone owns an open task."""
+    refusals: list[PreflightRefusal] = []
+    for task in corpus.tasks:
+        if task.roadmap_milestone != milestone.id or task.is_terminal:
+            continue
+        refusals.append(
+            PreflightRefusal(
+                "open-task",
+                task.source_path,
+                f"task {task.id} ({task.status})",
+                milestone.owner,
+                "the milestone cannot be accepted with unfinished work",
+            )
+        )
+    return tuple(refusals)
+
+
+def _archive_path(root: Path, accepted_at: date) -> str:
+    """Return the archive document of the acceptance year."""
+    return f"{ARCHIVE_DIR.as_posix()}/{accepted_at.year}.md"
+
+
+def _diff(plan: _Plan) -> str:
+    """Return the exact archive diff the apply would write."""
+    return "".join(
+        difflib.unified_diff(
+            plan.before.splitlines(keepends=True),
+            plan.after.splitlines(keepends=True),
+            fromfile=f"a/{plan.archive}",
+            tofile=f"b/{plan.archive}",
+        )
+    )
+
+
+# ---------------------------------------------------------------------------
+# The apply
+# ---------------------------------------------------------------------------
+
+
+def accept_apply(
+    root: Path,
+    milestone_id: str,
+    *,
+    accepted_by: str | None,
+    revision: str | None,
+    apply: bool = False,
+    accepted_at: date | str | None = None,
+    today: date | None = None,
+    checker: Any | None = None,
+    timeout: float = planning_write.DEFAULT_LOCK_TIMEOUT,
+) -> ApplyReport:
+    """Perform, or print, the consequences of an acceptance already decided.
+
+    Without ``apply`` nothing is written: the exact diff, the deletion set and
+    the retained inventory are returned and no lock or journal is created. With
+    ``apply`` the whole request runs under :mod:`planning_write`'s lock - the
+    recovery of any owed deletion first, then a fresh plan, then the archive
+    transaction, then the deletions - and a rerun reports the milestone already
+    applied without appending a row or deleting anything new.
+    """
+    actor = _required("missing-actor", accepted_by, "an explicit accepting actor")
+    pinned = _required("missing-revision", revision, "the pinned pre-deletion revision")
+    accepted = _as_date(accepted_at, today)
+    if not apply:
+        plan = _plan(
+            root,
+            milestone_id,
+            accepted_by=actor,
+            revision=pinned,
+            accepted_at=accepted,
+            today=today,
+            checker=checker,
+        )
+        return _report(plan, actor, dry_run=True)
+    with planning_write.acquire_writer_lock(root, timeout=timeout) as lock:
+        recovered = recover_cleanup(root, lock=lock)
+        plan = _plan(
+            root,
+            milestone_id,
+            accepted_by=actor,
+            revision=pinned,
+            accepted_at=accepted,
+            today=today,
+            checker=checker,
+        )
+        return _apply_locked(root, plan, actor, recovered, lock)
+
+
+def _apply_locked(
+    root: Path,
+    plan: _Plan,
+    actor: str,
+    recovered: tuple[str, ...],
+    lock: planning_write.WriterLock,
+) -> ApplyReport:
+    """Execute one evaluated apply while the caller holds the writer lock."""
+    if not plan.gate_permitted or plan.refusals:
+        return _report(plan, actor, recovered=recovered)
+    if plan.row_status == "already present" and plan.scope.artifacts:
+        first = plan.scope.artifacts[0]
+        found = planning_write.digest_file(root / first.path)
+        raise planning_write.WriteConflict(
+            "inconsistent-state",
+            f"{plan.archive} already records {plan.milestone.id} at "
+            f"{plan.archive_digest}, but {first.path} still exists with digest "
+            f"{found or 'absent'}; the recorded acceptance and the filesystem "
+            "disagree",
+        )
+    if plan.row_status != "already present" and plan.receipts_status == "already present":
+        raise planning_write.WriteConflict(
+            "inconsistent-state",
+            f"{plan.archive} holds receipts for {plan.milestone.id} but no "
+            "acceptance row; resolve the archive by hand",
+        )
+    if plan.row_status == "already present" and plan.receipts_status == "already present":
+        return _report(plan, actor, idempotent=True, recovered=recovered)
+    manifest = _manifest(root, plan, actor)
+    operations = [
+        planning_write.FileOperation(
+            path=plan.archive,
+            content=plan.after.encode("utf-8"),
+            old_digest=planning_write.digest_file(root / plan.archive),
+        )
+    ]
+    manifest_path = _manifest_path(root, plan.milestone.id)
+    if manifest.deletions:
+        operations.append(
+            planning_write.FileOperation(
+                path=manifest_path.relative_to(root).as_posix(),
+                content=(json.dumps(manifest.document(), indent=2) + "\n").encode(
+                    "utf-8"
+                ),
+                old_digest=planning_write.digest_file(manifest_path),
+            )
+        )
+    result = planning_write.apply_transaction(root, operations, lock=lock)
+    if manifest.deletions:
+        _execute_deletions(root, manifest)
+        manifest_path.unlink(missing_ok=True)
+    return _report(
+        plan,
+        actor,
+        applied=True,
+        deleted=tuple(path for path, _ in manifest.deletions),
+        recovered=recovered,
+        transaction=result.transaction,
+    )
+
+
+def _manifest(root: Path, plan: _Plan, actor: str) -> _Manifest:
+    """Return the deletion plan the archive transaction records."""
+    deletions = tuple(
+        (artifact.path, planning_write.digest_file(root / artifact.path) or "")
+        for artifact in plan.scope.artifacts
+    )
+    return _Manifest(
+        milestone=plan.milestone.id,
+        accepted_by=actor,
+        revision=plan.satisfied_at,
+        satisfied_at=plan.satisfied_at,
+        archive=plan.archive,
+        archive_digest=plan.archive_digest,
+        deletions=deletions,
+    )
+
+
+def _report(
+    plan: _Plan,
+    actor: str,
+    *,
+    dry_run: bool = False,
+    applied: bool = False,
+    idempotent: bool = False,
+    deleted: tuple[str, ...] = (),
+    recovered: tuple[str, ...] = (),
+    transaction: str = "",
+) -> ApplyReport:
+    """Return the report one evaluated plan produces."""
+    return ApplyReport(
+        milestone=plan.milestone.id,
+        title=plan.milestone.title,
+        archive=plan.archive,
+        revision=plan.satisfied_at,
+        satisfied_at=plan.satisfied_at,
+        accepted_by=actor,
+        dry_run=dry_run,
+        applied=applied,
+        idempotent=idempotent,
+        row_status=plan.row_status,
+        receipts_status=plan.receipts_status,
+        receipts=plan.receipts,
+        planned=plan.scope.paths,
+        deleted=deleted,
+        kept=plan.scope.retained,
+        refusals=plan.refusals,
+        blockers=plan.blockers,
+        recovered=recovered,
+        diff=_diff(plan),
+        transaction=transaction,
+    )
+
+
+# ---------------------------------------------------------------------------
+# Small validators
+# ---------------------------------------------------------------------------
+
+
+def _required(code: str, value: str | None, label: str) -> str:
+    """Return ``value`` stripped, or raise a usage error naming ``label``."""
+    text = (value or "").strip()
+    if not text:
+        raise ApplyUsageError(f"[{code}] {label} is required")
+    return text
+
+
+def _as_date(value: date | str | None, today: date | None) -> date:
+    """Return the acceptance date, defaulting to the supplied or real today."""
+    if value is None:
+        return today or date.today()
+    if isinstance(value, date):
+        return value
+    try:
+        return date.fromisoformat(str(value).strip())
+    except ValueError as exc:
+        raise ApplyUsageError(
+            f"acceptance date must be ISO YYYY-MM-DD, got {value!r}"
+        ) from exc
