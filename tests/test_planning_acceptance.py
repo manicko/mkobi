@@ -224,10 +224,12 @@ def _active_objective(
     criteria: tuple[str, ...] = ("C1",),
     *,
     sources: list[dict[str, Any]] | None = None,
+    objective_id: str = "OBJ-001",
+    amendments: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Return an active objective bound to ``M1``."""
-    return {
-        "id": "OBJ-001",
+    record: dict[str, Any] = {
+        "id": objective_id,
         "statement": "Alpha",
         "owner": "tech-lead",
         "milestone": "M1",
@@ -237,6 +239,9 @@ def _active_objective(
         "criteria": _criteria(*criteria),
         "sources": sources or [],
     }
+    if amendments is not None:
+        record["amendments"] = amendments
+    return record
 
 
 def _achieved_objective(
@@ -246,21 +251,39 @@ def _achieved_objective(
     path: str = EVIDENCE_PATH,
     observed: str = "the proof ran",
     sources: list[dict[str, Any]] | None = None,
+    objective_id: str = "OBJ-001",
+    fingerprint: str | None = None,
+    amendments: list[dict[str, Any]] | None = None,
+    evidence: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
-    """Return an achieved objective with one pinned evidence entry per criterion."""
-    record = _active_objective(criteria, sources=sources)
+    """Return an achieved objective with one pinned evidence entry per criterion.
+
+    ``fingerprint`` stamps the same content value on every generated row (a
+    single-criterion fixture); ``evidence`` replaces the generated rows verbatim
+    when a fixture needs several rows for one criterion (a stale row beside a
+    revalidation) or a fingerprint-less legacy row.
+    """
+    record = _active_objective(
+        criteria,
+        sources=sources,
+        objective_id=objective_id,
+        amendments=amendments,
+    )
     record["state"] = "achieved"
+    rows: list[dict[str, Any]] = []
+    for identifier in criteria:
+        row: dict[str, Any] = {
+            "criterion": identifier,
+            "path": path,
+            "revision": revision,
+            "observed": observed,
+        }
+        if fingerprint is not None:
+            row["criterion_fingerprint"] = fingerprint
+        rows.append(row)
     record["result"] = {
         "summary": "proven",
-        "evidence": [
-            {
-                "criterion": identifier,
-                "path": path,
-                "revision": revision,
-                "observed": observed,
-            }
-            for identifier in criteria
-        ],
+        "evidence": evidence if evidence is not None else rows,
     }
     record["disposition"] = {
         "decided_by": "validator",
@@ -289,6 +312,7 @@ def _repository(
     tmp_path: Path,
     *,
     objective: dict[str, Any] | None = None,
+    objectives: list[dict[str, Any]] | None = None,
     milestone: dict[str, Any] | None = None,
     tasks: tuple[tuple[str, str, dict[str, Any]], ...] = (),
     review: bool = True,
@@ -299,6 +323,9 @@ def _repository(
 ) -> Path:
     """Return a miniature planning repository and its tracks."""
     root = tmp_path / "repo"
+    objective_rows = (
+        objectives if objectives is not None else [objective or _active_objective()]
+    )
     _write(
         root,
         REGISTRY_PATH,
@@ -318,7 +345,7 @@ def _repository(
         yaml.safe_dump(
             {
                 "version": 1,
-                "objectives": [objective or _active_objective()],
+                "objectives": objective_rows,
             },
             sort_keys=False,
         ),
@@ -638,9 +665,9 @@ def test_a_missing_revision_is_blocked_and_visible_in_the_table(
     blockers = _blockers(result, planning_acceptance.UNPINNED_EVIDENCE)
     assert blockers
     assert blockers[0].line == (
-        "[unpinned-evidence] M1 blocked by C1 (accepts_when): the evidence for "
-        "'C1' names no revision; an unpinned proof is never assumed; owner "
-        "'tech-lead' must pin the evidence to a revision that contains the "
+        "[unpinned-evidence] M1 blocked by OBJ-001/C1 (accepts_when): the evidence "
+        "for 'OBJ-001/C1' names no revision; an unpinned proof is never assumed; "
+        "owner 'tech-lead' must pin the evidence to a revision that contains the "
         "artifact; an absent revision is never assumed"
     )
 
@@ -1137,3 +1164,221 @@ def test_an_independently_accepted_batch_parent_passes_the_cross_check(
     assert result.permitted
     assert not (root / ".ai/tmp/planning-journal").exists()
     assert not (root / ".ai/tmp").exists()
+
+
+# ---------------------------------------------------------------------------
+# Refusal seven: evidence bound to the criterion revision (task 417)
+# ---------------------------------------------------------------------------
+
+
+def _replacement(**overrides: Any) -> dict[str, Any]:
+    """Return one approved criterion replacement carrying every fact it needs."""
+    record: dict[str, Any] = {
+        "actor": "tech-lead",
+        "date": date(2026, 12, 12),
+        "rationale": "The batch reading needs an explicit clause.",
+        "kind": "replacement",
+        "state": "approved",
+        "criterion": "C1",
+        "replacement": "Claim C1, strengthened.",
+        "classification": "strengthens",
+        "authority": "validator",
+        "approved_by": "validator",
+        "approved_at": date(2026, 12, 12),
+    }
+    record.update(overrides)
+    return record
+
+
+def _criterion_row(result: Any, module: types.ModuleType) -> Any:
+    """Return the one criterion row for ``OBJ-001/C1``."""
+    rows = [
+        row
+        for row in result.evidence
+        if row.kind == module.CRITERION_KIND and row.subject == "C1"
+    ]
+    assert len(rows) == 1, rows
+    return rows[0]
+
+
+def test_two_objectives_declaring_one_bare_criterion_resolve_to_distinct_rows(
+    planning_acceptance: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """A bare ``C1`` of one objective cannot prove another objective's ``C1``.
+
+    ``TRR-01`` binds four objectives that each declare ``C1`` and ``TRR-02``
+    three, so a first-wins index keyed on the bare id would let a valid row of
+    ``OBJ-006`` satisfy the identically named criterion of ``OBJ-009``. The
+    fixture gives one objective a real path and the other a missing one: before
+    the qualified key both rows were ``PROVEN`` from the first valid row.
+    """
+    sound = _achieved_objective(objective_id="OBJ-006")
+    broken = _achieved_objective(
+        objective_id="OBJ-009",
+        path="evidence/missing.txt",
+    )
+    root = _repository(tmp_path, objectives=[sound, broken])
+
+    result = planning_acceptance.milestone_accept_check(root, "M1")
+
+    rows = {
+        (row.requirement, row.subject): row
+        for row in result.evidence
+        if row.kind == planning_acceptance.CRITERION_KIND
+    }
+    first = rows[("OBJ-006", "C1")]
+    second = rows[("OBJ-009", "C1")]
+    assert first.verdict == planning_acceptance.PROVEN
+    assert second.verdict == planning_acceptance.BLOCKED
+    assert first.qualified == "OBJ-006/C1"
+    assert second.qualified == "OBJ-009/C1"
+    assert not result.permitted
+
+
+def test_a_bare_criterion_id_ambiguous_across_objectives_is_refused(
+    planning_acceptance: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """A bare ``C1`` names no objective, so the gate refuses it and names them."""
+    root = _repository(
+        tmp_path,
+        objectives=[
+            _achieved_objective(objective_id="OBJ-006"),
+            _achieved_objective(objective_id="OBJ-009"),
+        ],
+    )
+
+    result = planning_acceptance.milestone_accept_check(root, "M1")
+
+    claim = next(
+        row
+        for row in result.evidence
+        if row.kind == planning_acceptance.ACCEPTS_WHEN_KIND
+    )
+    assert claim.verdict == planning_acceptance.BLOCKED
+    assert "OBJ-006" in claim.detail
+    assert "OBJ-009" in claim.detail
+    assert "next:" in claim.detail
+
+
+def test_a_fingerprint_of_the_effective_text_proves_the_criterion(
+    planning_acceptance: types.ModuleType,
+    planning_state: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """A row whose fingerprint matches the effective text is a proof."""
+    fingerprint = planning_state.criterion_fingerprint("Claim C1")
+    root = _repository(
+        tmp_path,
+        objective=_achieved_objective(fingerprint=fingerprint),
+    )
+
+    result = planning_acceptance.milestone_accept_check(root, "M1")
+
+    row = _criterion_row(result, planning_acceptance)
+    assert row.verdict == planning_acceptance.PROVEN
+    assert result.permitted
+
+
+def test_a_fingerprint_of_the_admitted_text_is_stale_after_a_strengthening(
+    planning_acceptance: types.ModuleType,
+    planning_state: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """Prior evidence never satisfies an amended criterion; the difference is named."""
+    admitted_fingerprint = planning_state.criterion_fingerprint("Claim C1")
+    effective_text = "Claim C1, strengthened."
+    root = _repository(
+        tmp_path,
+        objective=_achieved_objective(
+            fingerprint=admitted_fingerprint,
+            amendments=[_replacement(replacement=effective_text)],
+        ),
+    )
+
+    result = planning_acceptance.milestone_accept_check(root, "M1")
+
+    row = _criterion_row(result, planning_acceptance)
+    assert row.verdict == planning_acceptance.BLOCKED
+    assert row.code == planning_acceptance.STALE_EVIDENCE
+    assert "Claim C1" in row.detail
+    assert effective_text in row.detail
+    assert planning_state.criterion_fingerprint(effective_text) in row.detail
+    assert "next:" in row.detail
+    assert _blockers(result, planning_acceptance.STALE_EVIDENCE)
+    assert not result.permitted
+
+
+def test_a_fingerprint_less_row_proves_an_unamended_criterion(
+    planning_acceptance: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """A legacy row with no fingerprint keeps its proof while the text is unchanged."""
+    root = _repository(tmp_path, objective=_achieved_objective())
+
+    result = planning_acceptance.milestone_accept_check(root, "M1")
+
+    row = _criterion_row(result, planning_acceptance)
+    assert row.verdict == planning_acceptance.PROVEN
+    assert result.permitted
+
+
+def test_a_fingerprint_less_row_is_stale_once_the_criterion_is_amended(
+    planning_acceptance: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """A legacy row cannot prove an amended criterion, whenever it was written."""
+    root = _repository(
+        tmp_path,
+        objective=_achieved_objective(amendments=[_replacement()]),
+    )
+
+    result = planning_acceptance.milestone_accept_check(root, "M1")
+
+    row = _criterion_row(result, planning_acceptance)
+    assert row.verdict == planning_acceptance.BLOCKED
+    assert row.code == planning_acceptance.STALE_EVIDENCE
+    assert "no fingerprint" in row.detail
+
+
+def test_a_revalidated_row_proves_beside_a_stale_one(
+    planning_acceptance: types.ModuleType,
+    planning_state: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """Revalidation appends: the matching row proves and the stale row is not reused."""
+    effective_text = "Claim C1, strengthened."
+    evidence = [
+        {
+            "criterion": "C1",
+            "path": "evidence/old.txt",
+            "revision": "old1234",
+            "observed": "the old proof",
+            "criterion_fingerprint": planning_state.criterion_fingerprint("Claim C1"),
+        },
+        {
+            "criterion": "C1",
+            "path": EVIDENCE_PATH,
+            "revision": "new5678",
+            "observed": "the revalidated proof",
+            "criterion_fingerprint": planning_state.criterion_fingerprint(
+                effective_text
+            ),
+        },
+    ]
+    root = _repository(
+        tmp_path,
+        objective=_achieved_objective(
+            amendments=[_replacement(replacement=effective_text)],
+            evidence=evidence,
+        ),
+    )
+
+    result = planning_acceptance.milestone_accept_check(root, "M1")
+
+    row = _criterion_row(result, planning_acceptance)
+    assert row.verdict == planning_acceptance.PROVEN
+    assert row.path == EVIDENCE_PATH
+    assert row.revision == "new5678"
+    assert result.permitted

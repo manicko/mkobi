@@ -156,6 +156,10 @@ CHECK_MISSING_FIELD = "schema-missing-field"
 CHECK_RECORD_SHAPE = "schema-record-shape"
 CHECK_TASK_STATUS = "task-status"
 CHECK_TASK_TYPE = "task-type"
+#: A recorded proof whose content fingerprint no longer matches the effective
+#: criterion text. A ``WARN`` by design: staleness is a gate refusal, never a
+#: load refusal, so one stale row cannot make the corpus unloadable (417).
+CHECK_STALE_EVIDENCE = "stale-evidence"
 
 #: The execution-batch structure, one class per refusal so a finding names the
 #: defect it reports. Every one of them needs the whole task set to decide, so
@@ -688,12 +692,22 @@ class CriterionRecord(_Record):
 
 
 class EvidenceRecord(_Record):
-    """One per-criterion proof, pinned to the revision it was observed at."""
+    """One per-criterion proof, pinned to the revision it was observed at.
+
+    ``criterion`` is the bare id inside the owning objective; the qualified
+    identity ``OBJ-NNN/Cn`` is formed where evidence joins a criterion. The
+    optional ``criterion_fingerprint`` binds the proof to the effective text it
+    was recorded against (:func:`criterion_fingerprint` of that text). It is
+    optional because a row written before this binding existed carries no
+    fingerprint: such a row proves an unchanged criterion and is stale once the
+    criterion is amended, so a prior proof never satisfies an amended criterion.
+    """
 
     criterion: str = Field(pattern=_CRITERION_ID)
     path: str = Field(min_length=1)
     revision: str = Field(min_length=1)
     observed: str = Field(min_length=1)
+    criterion_fingerprint: str | None = None
 
 
 class ResultRecord(_Record):
@@ -2116,6 +2130,54 @@ def finding_identity(source: str, finding: str) -> str:
     return f"{source}#{finding}"
 
 
+def _evidence_is_stale(entry: EvidenceRecord, effective: CriterionText) -> bool:
+    """Return whether a recorded proof no longer proves the effective text.
+
+    A fingerprint-less row proves an unchanged criterion and is stale as soon as
+    an approved replacement exists, because the row carries no evidence of
+    *which* text it proved. A fingerprinted row is stale when the value differs
+    from the current effective text. This is the single staleness rule; the
+    acceptance gate and the ``check`` warning both read it.
+    """
+    if entry.criterion_fingerprint is None:
+        return effective.amended
+    return entry.criterion_fingerprint != effective.fingerprint
+
+
+def _check_stale_evidence(
+    ledger: ObjectiveLedger,
+    findings: list[Finding],
+) -> None:
+    """Warn when a recorded proof no longer matches its effective criterion.
+
+    Staleness is reported, never refused at load: an evidence entry is a fact
+    that was recorded, and :meth:`ObjectiveRecord._check_result` stays
+    presence-only so one stale row cannot make the corpus unloadable (417). The
+    acceptance gate refuses the proof; this warning makes the missing
+    revalidation visible in the one lane a maintainer runs.
+    """
+    for objective in ledger.objectives:
+        if objective.result is None:
+            continue
+        for entry in objective.result.evidence:
+            try:
+                effective = objective.effective_criterion(entry.criterion)
+            except LookupError:
+                continue  # _check_result already refuses an undeclared criterion
+            if not _evidence_is_stale(entry, effective):
+                continue
+            carried = entry.criterion_fingerprint or "no fingerprint"
+            findings.append(warn(
+                CHECK_STALE_EVIDENCE,
+                f"{OBJECTIVES_PATH.as_posix()}#{objective.id}/{entry.criterion}: "
+                f"the evidence row at {entry.path!r} carries {carried} and no "
+                "longer proves the current effective text "
+                f"(fingerprint {effective.fingerprint}); a prior proof never "
+                "satisfies an amended criterion - next: append a revalidated "
+                "evidence row carrying the current fingerprint",
+            ))
+
+
 # ---------------------------------------------------------------------------
 # The execution-batch structure
 # ---------------------------------------------------------------------------
@@ -2334,6 +2396,7 @@ def load_corpus(root: Path) -> Corpus:
     if ledger is not None:
         _check_finding_ids(ledger, findings)
         _check_successors(ledger, findings)
+        _check_stale_evidence(ledger, findings)
     return Corpus(
         registry=registry,
         objectives=ledger,

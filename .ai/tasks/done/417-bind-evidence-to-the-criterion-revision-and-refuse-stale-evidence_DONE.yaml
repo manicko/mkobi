@@ -1,7 +1,7 @@
 id: '417'
 title: "Bind criterion evidence to the revision or fingerprint and refuse stale evidence after an amendment"
 type: implementation
-status: pending
+status: done
 priority: high
 risk: high
 roadmap_milestone: AMD-01
@@ -145,3 +145,33 @@ amendments:
       index and the criterion set are now keyed on OBJ-NNN/Cn, the two-objective collision fixture is
       required before the code it guards, a stale row may not shadow a revalidated one, and the
       achieved-objective revalidation boundary is stated. The original criteria stay above.
+
+closure:
+  state: done
+  closed_by: implementor
+  closed_at: 2026-12-12
+  revision: 8795fde8c0baae9817da6884a75f0d0af35df02d
+  evidence:
+    - >-
+      uv run --no-sync pytest tests/test_planning_state.py
+      tests/test_planning_acceptance.py -q --no-cov -> 128 passed (8 new state
+      tests, 7 new acceptance fixtures), host-only, no container
+    - >-
+      the two-objective collision fixture was committed red before the code:
+      OBJ-009/C1 read 'PROVEN' from OBJ-006's first-wins row; after the qualified
+      key and the fingerprint binding it is 'BLOCKED' with the missing path named
+    - >-
+      uv run --no-sync ruff check .ai/tools/planning_state.py
+      .ai/tools/planning_acceptance.py tests/test_planning_state.py
+      tests/test_planning_acceptance.py -> All checks passed!
+    - >-
+      uv run --no-sync python .ai/tools/roadmap.py check -> 0 fail, 29 warn
+      (exit 0), before and after; the live corpus carries 0 evidence rows, so the
+      stale-evidence class is silent and no objective changes
+    - >-
+      finding codes: the gate refuses a stale proof with 'stale-evidence' and an
+      ambiguous bare id with 'unproven-criterion' naming the objectives; 'check'
+      reports a stale row as WARN 'stale-evidence' (never a load refusal)
+    - >-
+      neighbouring owners untouched: the CLI (420), the renderer (421), retention
+      (422), the claims migration (419) and the non-text claim refusal (425)

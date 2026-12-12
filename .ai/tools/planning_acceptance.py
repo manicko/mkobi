@@ -108,6 +108,9 @@ MANDATORY_OBJECTIVE = "mandatory-objective"
 UNDISPOSED_FINDING = "undisposed-finding"
 UNPROVEN_CRITERION = "unproven-criterion"
 UNPINNED_EVIDENCE = "unpinned-evidence"
+#: The proof exists but no longer binds the effective text, because the criterion
+#: was amended after it was recorded. A gate refusal and a ``check`` warning.
+STALE_EVIDENCE = "stale-evidence"
 DOCUMENTATION_DRIFT = "documentation-drift"
 DOCS_CHECKER_UNAVAILABLE = "docs-checker-unavailable"
 DOCUMENTATION_REVIEW = "documentation-review"
@@ -150,6 +153,11 @@ BLOCKER_CODES: Mapping[str, str] = {
     UNPINNED_EVIDENCE: (
         "pin the evidence to a revision that contains the artifact; an absent "
         "revision is never assumed"
+    ),
+    STALE_EVIDENCE: (
+        "append a revalidated evidence row carrying the current effective "
+        "criterion fingerprint; a prior proof never satisfies an amended "
+        "criterion"
     ),
     DOCUMENTATION_DRIFT: (
         "correct the drifted documentation or remove the obligation; the gate "
@@ -289,6 +297,7 @@ class EvidenceRow:
     subject: str
     kind: str
     criterion: str
+    qualified: str = ""
     path: str = ""
     revision: str = ""
     observation: str = ""
@@ -792,60 +801,116 @@ def _review_gate(
 # ---------------------------------------------------------------------------
 
 
+def _qualified(objective_id: str, criterion_id: str) -> str:
+    """Return the objective-qualified identity of one criterion (``OBJ-NNN/Cn``)."""
+    return f"{objective_id}/{criterion_id}"
+
+
+@dataclass(frozen=True)
+class _BoundCriterion:
+    """One criterion of one bound objective, identified by its qualified id."""
+
+    qualified: str
+    objective: planning_state.ObjectiveRecord
+    criterion: planning_state.CriterionRecord
+
+
+@dataclass(frozen=True)
+class _Resolution:
+    """What a requirement label resolves to: a criterion, an ambiguity, or nothing.
+
+    ``target`` is set only when the label names exactly one bound criterion.
+    ``ambiguous`` lists the objectives that declare a bare id which cannot be
+    disambiguated, so the row can be refused with the objectives named rather
+    than a guess.
+    """
+
+    subject: str
+    target: _BoundCriterion | None = None
+    ambiguous: tuple[str, ...] = ()
+
+
 def _evidence_index(
     objectives: Sequence[planning_state.ObjectiveRecord],
-) -> dict[str, planning_state.EvidenceRecord]:
-    """Return the first pinned evidence entry per criterion, from the ledger."""
-    index: dict[str, planning_state.EvidenceRecord] = {}
+) -> dict[str, tuple[planning_state.EvidenceRecord, ...]]:
+    """Return every evidence row per qualified criterion, in ledger order.
+
+    The key is ``OBJ-NNN/Cn``, never the bare ``Cn``: ``TRR-01`` binds four
+    objectives that each declare ``C1`` and ``TRR-02`` three, so a bare key
+    would let one objective's proof satisfy another's criterion. Every row is
+    kept rather than the first, so a revalidation appended beside a stale row is
+    never shadowed by it.
+    """
+    index: dict[str, list[planning_state.EvidenceRecord]] = {}
     for objective in objectives:
         if objective.result is None:
             continue
         for entry in objective.result.evidence:
-            index.setdefault(entry.criterion, entry)
-    return index
+            index.setdefault(
+                _qualified(objective.id, entry.criterion), []
+            ).append(entry)
+    return {key: tuple(rows) for key, rows in index.items()}
 
 
 def _criterion_ids(
     objectives: Sequence[planning_state.ObjectiveRecord],
-) -> frozenset[str]:
-    """Return every criterion id the associated objectives declare."""
-    return frozenset(
-        criterion.id for objective in objectives for criterion in objective.criteria
-    )
+) -> dict[str, _BoundCriterion]:
+    """Return every criterion the bound objectives declare, keyed by its qualified id.
+
+    The qualified identity is the only key a proof may be matched on, because a
+    criterion id is unique only inside its objective.
+    """
+    return {
+        _qualified(objective.id, criterion.id): _BoundCriterion(
+            qualified=_qualified(objective.id, criterion.id),
+            objective=objective,
+            criterion=criterion,
+        )
+        for objective in objectives
+        for criterion in objective.criteria
+    }
 
 
-def _evidence_row(
-    root: Path,
+def _resolve_label(
     label: str,
-    claim: str,
-    objective_label: str,
-    kind: str,
-    criteria: frozenset[str],
-    evidence: Mapping[str, planning_state.EvidenceRecord],
-    states: str,
-) -> EvidenceRow:
-    """Return the table row for one requirement, or its ``BLOCKED``/``NOT RUN`` row."""
-    if label not in criteria:
-        return EvidenceRow(
-            requirement=objective_label,
+    criteria: Mapping[str, _BoundCriterion],
+) -> _Resolution:
+    """Resolve one requirement label without guessing across objectives.
+
+    A qualified id (``OBJ-006/C1``) names exactly one criterion. A bare id
+    (``C1``) resolves only when exactly one bound objective declares it; when two
+    or more do, it is ambiguous and the caller refuses it with the objectives
+    named, because a bare id cannot say which objective's proof it means.
+    """
+    if "/" in label:
+        return _Resolution(subject=label, target=criteria.get(label))
+    matches = [item for item in criteria.values() if item.criterion.id == label]
+    if not matches:
+        return _Resolution(subject=label)
+    if len(matches) > 1:
+        return _Resolution(
             subject=label,
-            kind=kind,
-            criterion=claim,
-            verdict=NOT_RUN,
-            code=UNPROVEN_CRITERION,
-            detail=f"no objective criterion carries {label!r}, so nothing could be run",
+            ambiguous=tuple(sorted({item.objective.id for item in matches})),
         )
-    entry = evidence.get(label)
-    if entry is None:
-        return EvidenceRow(
-            requirement=objective_label,
-            subject=label,
-            kind=kind,
-            criterion=claim,
-            verdict=BLOCKED,
-            code=UNPROVEN_CRITERION,
-            detail=f"no pinned evidence exists for {label!r}; {states}",
-        )
+    return _Resolution(subject=label, target=matches[0])
+
+
+def _evidence_is_stale(
+    entry: planning_state.EvidenceRecord,
+    effective: planning_state.CriterionText,
+) -> bool:
+    """Return whether one recorded proof no longer binds the effective text."""
+    if entry.criterion_fingerprint is None:
+        return effective.amended
+    return entry.criterion_fingerprint != effective.fingerprint
+
+
+def _unpinned_detail(
+    root: Path,
+    entry: planning_state.EvidenceRecord,
+    qualified: str,
+) -> str | None:
+    """Return why a proof is unpinned or missing, or ``None`` when it is sound."""
     missing = [
         name
         for name, value in (
@@ -856,43 +921,132 @@ def _evidence_row(
         if not _text(value)
     ]
     if missing:
-        return EvidenceRow(
-            requirement=objective_label,
-            subject=label,
-            kind=kind,
-            criterion=claim,
-            path=entry.path,
-            revision=entry.revision,
-            observation=entry.observed,
-            verdict=BLOCKED,
-            code=UNPINNED_EVIDENCE,
-            detail=(
-                f"the evidence for {label!r} names no {', '.join(missing)}; an "
-                "unpinned proof is never assumed"
-            ),
+        return (
+            f"the evidence for {qualified!r} names no {', '.join(missing)}; an "
+            "unpinned proof is never assumed"
         )
     if not (root / entry.path).is_file():
+        return f"the evidence path {entry.path!r} does not exist"
+    return None
+
+
+def _stale_detail(
+    target: _BoundCriterion,
+    effective: planning_state.CriterionText,
+    entry: planning_state.EvidenceRecord,
+) -> str:
+    """Return the stale-evidence reason naming the text difference and the fix."""
+    carried = entry.criterion_fingerprint or "no fingerprint"
+    return (
+        f"the evidence for {target.qualified!r} does not prove the current "
+        f"effective text of {target.criterion.id!r}: admitted "
+        f"{effective.admitted!r}, effective {effective.effective!r} (fingerprint "
+        f"{effective.fingerprint}), the row carries {carried}; prior evidence "
+        "never satisfies an amended criterion - next: append a revalidated "
+        "evidence row carrying the current fingerprint"
+    )
+
+
+def _evidence_row(
+    root: Path,
+    resolution: _Resolution,
+    reading: str,
+    requirement: str,
+    kind: str,
+    evidence: Mapping[str, tuple[planning_state.EvidenceRecord, ...]],
+    states: str,
+) -> EvidenceRow:
+    """Return the table row for one requirement, or its refused row.
+
+    The lookup is on the qualified identity and the verdict prefers a row whose
+    fingerprint matches the effective text; a stale row never shadows a matching
+    one and never proves anything by itself.
+    """
+    if resolution.ambiguous:
+        listed = ", ".join(resolution.ambiguous)
         return EvidenceRow(
-            requirement=objective_label,
-            subject=label,
+            requirement=requirement,
+            subject=resolution.subject,
             kind=kind,
-            criterion=claim,
-            path=entry.path,
-            revision=entry.revision,
-            observation=entry.observed,
+            criterion=reading,
+            verdict=BLOCKED,
+            code=UNPROVEN_CRITERION,
+            detail=(
+                f"the bare criterion id {resolution.subject!r} is declared by "
+                f"{listed}, so it cannot prove one objective's criterion - next: "
+                f"name the objective as OBJ-NNN/{resolution.subject}"
+            ),
+        )
+    target = resolution.target
+    if target is None:
+        return EvidenceRow(
+            requirement=requirement,
+            subject=resolution.subject,
+            kind=kind,
+            criterion=reading,
+            verdict=NOT_RUN,
+            code=UNPROVEN_CRITERION,
+            detail=(
+                f"no objective criterion carries {resolution.subject!r}, so "
+                "nothing could be run"
+            ),
+        )
+    effective = target.objective.effective_criterion(target.criterion.id)
+    rows = evidence.get(target.qualified, ())
+    if not rows:
+        return EvidenceRow(
+            requirement=requirement,
+            subject=resolution.subject,
+            qualified=target.qualified,
+            kind=kind,
+            criterion=reading,
+            verdict=BLOCKED,
+            code=UNPROVEN_CRITERION,
+            detail=f"no pinned evidence exists for {target.qualified!r}; {states}",
+        )
+    fresh = [row for row in rows if not _evidence_is_stale(row, effective)]
+    stale = [row for row in rows if _evidence_is_stale(row, effective)]
+    for row in fresh:
+        if _unpinned_detail(root, row, target.qualified) is None:
+            return EvidenceRow(
+                requirement=requirement,
+                subject=resolution.subject,
+                qualified=target.qualified,
+                kind=kind,
+                criterion=reading,
+                path=row.path,
+                revision=row.revision,
+                observation=row.observed,
+                verdict=PROVEN,
+            )
+    if fresh:
+        row = fresh[0]
+        return EvidenceRow(
+            requirement=requirement,
+            subject=resolution.subject,
+            qualified=target.qualified,
+            kind=kind,
+            criterion=reading,
+            path=row.path,
+            revision=row.revision,
+            observation=row.observed,
             verdict=BLOCKED,
             code=UNPINNED_EVIDENCE,
-            detail=f"the evidence path {entry.path!r} does not exist",
+            detail=_unpinned_detail(root, row, target.qualified) or "",
         )
+    row = stale[0]
     return EvidenceRow(
-        requirement=objective_label,
-        subject=label,
+        requirement=requirement,
+        subject=resolution.subject,
+        qualified=target.qualified,
         kind=kind,
-        criterion=claim,
-        path=entry.path,
-        revision=entry.revision,
-        observation=entry.observed,
-        verdict=PROVEN,
+        criterion=reading,
+        path=row.path,
+        revision=row.revision,
+        observation=row.observed,
+        verdict=BLOCKED,
+        code=STALE_EVIDENCE,
+        detail=_stale_detail(target, effective, row),
     )
 
 
@@ -904,9 +1058,10 @@ def criterion_evidence_table(
     """Return one row per ``accepts_when`` item and per mandatory criterion.
 
     The objective-side half is the precondition ``387`` enforces at achievement:
-    one pinned ``{path, revision, observed}`` entry per mandatory criterion, read
-    from the ledger and never from a task status. A criterion row and the
-    ``accepts_when`` row that shares its id therefore cannot disagree.
+    one pinned ``{path, revision, observed}`` entry per mandatory criterion,
+    read from the ledger and never from a task status. Each row is matched on
+    the objective-qualified identity and its fingerprint, so a criterion row and
+    the ``accepts_when`` row that resolve to it cannot disagree.
     """
     evidence = _evidence_index(objectives)
     criteria = _criterion_ids(objectives)
@@ -920,11 +1075,10 @@ def criterion_evidence_table(
         rows.append(
             _evidence_row(
                 root,
-                label,
+                _resolve_label(label, criteria),
                 reading,
                 milestone.id,
                 ACCEPTS_WHEN_KIND,
-                criteria,
                 evidence,
                 states,
             )
@@ -933,14 +1087,18 @@ def criterion_evidence_table(
         for criterion in objective.criteria:
             if not criterion.mandatory:
                 continue
+            target = _BoundCriterion(
+                qualified=_qualified(objective.id, criterion.id),
+                objective=objective,
+                criterion=criterion,
+            )
             rows.append(
                 _evidence_row(
                     root,
-                    criterion.id,
+                    _Resolution(subject=criterion.id, target=target),
                     f"{criterion.id} - {_text(criterion.statement)}",
                     objective.id,
                     CRITERION_KIND,
-                    criteria,
                     evidence,
                     states,
                 )
@@ -1045,7 +1203,7 @@ def _evidence_blockers(
             AcceptanceBlocker(
                 code=code,
                 requirement=milestone.id,
-                subject=f"{row.subject} ({row.kind})",
+                subject=f"{row.qualified or row.subject} ({row.kind})",
                 reason=row.detail,
                 owner=_milestone_owner(milestone),
             )

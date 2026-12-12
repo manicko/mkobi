@@ -2065,3 +2065,225 @@ def test_the_live_ledger_keeps_its_two_legacy_amendments(
     assert unamended.effective == unamended.admitted
     assert unamended.amended is False
 
+
+# ---------------------------------------------------------------------------
+# Layer 6: evidence bound to the effective criterion (task 417)
+# ---------------------------------------------------------------------------
+
+_ADMITTED = "One criterion the objective is accepted against."
+
+
+def _achieved_objective(
+    *,
+    fingerprint: str | None = None,
+    amendments: list[dict[str, Any]] | None = None,
+    evidence: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    """Return one achieved objective carrying ``evidence`` for its single ``C1``.
+
+    ``evidence`` replaces the generated row verbatim, so a fixture can place a
+    stale row beside a revalidation or omit the fingerprint of a legacy row.
+    """
+    rows = evidence
+    if rows is None:
+        row: dict[str, Any] = {
+            "criterion": "C1",
+            "path": "evidence/proof.txt",
+            "revision": "abc1234",
+            "observed": "the proof ran",
+        }
+        if fingerprint is not None:
+            row["criterion_fingerprint"] = fingerprint
+        rows = [row]
+    return _objective(
+        state="achieved",
+        amendments=[] if amendments is None else amendments,
+        result={"summary": "proven", "evidence": rows},
+        disposition={
+            "decided_by": "validator",
+            "decided_at": date(2026, 12, 12),
+            "rationale": "Every criterion is evidenced.",
+        },
+    )
+
+
+def test_an_evidence_record_without_a_fingerprint_keeps_its_four_fields(
+    planning_state: types.ModuleType,
+) -> None:
+    """A legacy proof validates; the fingerprint is optional and absent."""
+    record = planning_state.EvidenceRecord.model_validate({
+        "criterion": "C1",
+        "path": "evidence/proof.txt",
+        "revision": "abc1234",
+        "observed": "the proof ran",
+    })
+    assert record.criterion_fingerprint is None
+    assert set(record.model_dump(exclude_none=True)) == {
+        "criterion",
+        "path",
+        "revision",
+        "observed",
+    }
+
+
+def test_reserialising_the_ledger_never_moves_an_evidence_fingerprint(
+    planning_state: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """A content fingerprint is recomputable, so a re-serialised row keeps it."""
+    fingerprint = planning_state.criterion_fingerprint(_ADMITTED)
+    root = _repository(
+        tmp_path,
+        objectives={"objectives": [_achieved_objective(fingerprint=fingerprint)]},
+    )
+    ledger = planning_state.load_objectives(root, [])
+    before = ledger.objectives[0].result.evidence[0].criterion_fingerprint
+
+    again = tmp_path / "again"
+    _write(
+        again,
+        OBJECTIVES_PATH,
+        _dump({
+            "version": 1,
+            "objectives": [ledger.objectives[0].model_dump(exclude_none=True)],
+        }),
+    )
+    after = planning_state.load_objectives(again, []).objectives[
+        0
+    ].result.evidence[0].criterion_fingerprint
+    assert before == fingerprint
+    assert after == fingerprint
+
+
+def test_a_stale_evidence_row_loads_and_warns_without_failing(
+    planning_state: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """Staleness is a warning, never a load refusal: the objective still loads."""
+    objective = _achieved_objective(
+        fingerprint=planning_state.criterion_fingerprint(_ADMITTED),
+        amendments=[_replacement()],
+    )
+    root = _repository(tmp_path, objectives={"objectives": [objective]})
+
+    findings = _findings(planning_state, root)
+
+    assert not [item for item in findings if item.level == planning_state.LEVEL_FAIL]
+    stale = _details(findings, planning_state.CHECK_STALE_EVIDENCE)
+    assert len(stale) == 1
+    assert "OBJ-001/C1" in stale[0]
+    assert "no longer proves" in stale[0]
+    assert "next:" in stale[0]
+
+    corpus = planning_state.load_corpus(root)
+    assert corpus.objectives is not None
+    assert any(
+        objective.id == "OBJ-001" for objective in corpus.objectives.objectives
+    )
+
+
+def test_a_fingerprint_less_row_on_an_unchanged_criterion_does_not_warn(
+    planning_state: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """A legacy row proves its unchanged criterion with no stale warning."""
+    root = _repository(
+        tmp_path,
+        objectives={"objectives": [_achieved_objective(fingerprint=None)]},
+    )
+    findings = _findings(planning_state, root)
+    assert _details(findings, planning_state.CHECK_STALE_EVIDENCE) == []
+
+
+def test_a_fingerprint_less_row_on_an_amended_criterion_warns_stale(
+    planning_state: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """A legacy row cannot prove an amended criterion, whenever it was written."""
+    root = _repository(
+        tmp_path,
+        objectives={
+            "objectives": [
+                _achieved_objective(
+                    fingerprint=None,
+                    amendments=[_replacement()],
+                )
+            ]
+        },
+    )
+    stale = _details(_findings(planning_state, root), planning_state.CHECK_STALE_EVIDENCE)
+    assert len(stale) == 1
+    assert "no fingerprint" in stale[0]
+
+
+def test_a_matching_fingerprint_on_an_amended_criterion_does_not_warn(
+    planning_state: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """A row stamped with the effective text proves the amended criterion."""
+    effective = "One criterion the objective is accepted against, revised."
+    root = _repository(
+        tmp_path,
+        objectives={
+            "objectives": [
+                _achieved_objective(
+                    fingerprint=planning_state.criterion_fingerprint(effective),
+                    amendments=[_replacement(replacement=effective)],
+                )
+            ]
+        },
+    )
+    findings = _findings(planning_state, root)
+    assert _details(findings, planning_state.CHECK_STALE_EVIDENCE) == []
+
+
+def test_only_the_stale_row_warns_when_a_revalidation_sits_beside_it(
+    planning_state: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """Append-only history: the stale row is reported, the revalidation proves."""
+    effective = "One criterion the objective is accepted against, revised."
+    evidence = [
+        {
+            "criterion": "C1",
+            "path": "evidence/old.txt",
+            "revision": "old1234",
+            "observed": "the old proof",
+            "criterion_fingerprint": planning_state.criterion_fingerprint(_ADMITTED),
+        },
+        {
+            "criterion": "C1",
+            "path": "evidence/proof.txt",
+            "revision": "new5678",
+            "observed": "the revalidated proof",
+            "criterion_fingerprint": planning_state.criterion_fingerprint(effective),
+        },
+    ]
+    root = _repository(
+        tmp_path,
+        objectives={
+            "objectives": [
+                _achieved_objective(
+                    evidence=evidence,
+                    amendments=[_replacement(replacement=effective)],
+                )
+            ]
+        },
+    )
+    stale = _details(_findings(planning_state, root), planning_state.CHECK_STALE_EVIDENCE)
+    assert len(stale) == 1
+    assert "evidence/old.txt" in stale[0]
+
+
+def test_the_live_corpus_reports_no_stale_evidence(
+    planning_state: types.ModuleType,
+) -> None:
+    """No live objective carries a result, so the binding adds no finding."""
+    corpus = planning_state.load_corpus(_REPO_ROOT)
+    assert corpus.failures == ()
+    assert [
+        finding
+        for finding in corpus.findings
+        if finding.check == planning_state.CHECK_STALE_EVIDENCE
+    ] == []
+
