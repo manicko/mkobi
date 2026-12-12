@@ -257,6 +257,52 @@ async def _census(
     )
 
 
+async def _bucket_facts(
+    repository: IDashboardQueryRepository,
+    graph_id: UUID,
+    dashboard_id: UUID,
+    scope: RowScope,
+    buckets: Sequence[ObservedBucket],
+    db: AsyncSession,
+) -> _ChartFacts:
+    """The coverage of a chart whose own reduction states each bucket's facts.
+
+    The annual and weekly relations group the chart's **whole** scope by their
+    display keys and carry every bucket's ``sum(eligible_facts)``, read under the
+    same ``row_conditions`` the census statement applies. Every stored row of the
+    scope therefore lands in exactly one bucket, so summing the buckets states the
+    population the census summed -- obtained from the execution the chart had
+    already performed instead of a second scan of the same rows. A bucket's
+    ``available`` is its own ``bool_or(row_covered)``, so any available bucket
+    means the chart's rows carry coverage and the chart is covered.
+
+    An empty bucket list cannot answer whether the *store* carries coverage at
+    all: no row was folded, so neither the population nor the coverage state has
+    a witness, and "covered store over an empty window" would collapse into "no
+    rows at all". Derivation is blind exactly there, which is why the chart keeps
+    the bounded ``_graph_is_covered`` probe behind the census statement for that
+    one case instead of claiming a state the reduction never saw.
+    """
+    if not buckets:
+        return _ChartFacts(
+            (), await _census(repository, graph_id, dashboard_id, scope, db)
+        )
+    facts = sum(bucket.facts for bucket in buckets)
+    return _ChartFacts(
+        tuple(buckets),
+        _ScopeCensus(
+            facts=facts,
+            # One bucket can fold covered and legacy rows together, so the part
+            # carried by covered rows is not separable at bucket grain. Nothing
+            # reads this field (audit F-17), and it must not earn a statement of
+            # its own, so it states the population of the covering buckets.
+            covered_facts=sum(bucket.facts for bucket in buckets if bucket.available),
+            store_covered=any(bucket.available for bucket in buckets),
+        ),
+        scoped_population=facts,
+    )
+
+
 @dataclass(frozen=True)
 class _ChartFacts:
     """What one chart read, all in the ``__mkobi_coverage`` source-fact unit.
@@ -264,7 +310,9 @@ class _ChartFacts:
     ``scoped_population`` overrides the census when the chart's reduction can
     state its own population more precisely than a second query can: the
     entity-dimension scatter sums the selected entities' ``eligible_facts`` from
-    the rows it already read, which is the exact numerator's population.
+    the rows it already read, which is the exact numerator's population, and the
+    annual and weekly families sum their own buckets' facts, which is the whole
+    scoped population under their grouping keys.
     """
 
     buckets: tuple[ObservedBucket, ...]
@@ -1626,15 +1674,13 @@ class DashboardQueryService:
             market_rank=market_rank,
             metric_coverage=_measure_coverage(
                 selected_measure,
-                _ChartFacts(
-                    tuple(buckets),
-                    await _census(
-                        self.repo,
-                        graph_id,
-                        dashboard_id,
-                        scope,
-                        db,
-                    ),
+                await _bucket_facts(
+                    self.repo,
+                    graph_id,
+                    dashboard_id,
+                    scope,
+                    buckets,
+                    db,
                 ),
             ),
         )
@@ -1763,15 +1809,13 @@ class DashboardQueryService:
             market_rank=market_rank,
             metric_coverage=_measure_coverage(
                 selected_measure,
-                _ChartFacts(
-                    tuple(buckets),
-                    await _census(
-                        self.repo,
-                        graph_id,
-                        dashboard_id,
-                        scope,
-                        db,
-                    ),
+                await _bucket_facts(
+                    self.repo,
+                    graph_id,
+                    dashboard_id,
+                    scope,
+                    buckets,
+                    db,
                 ),
             ),
         )

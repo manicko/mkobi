@@ -573,6 +573,13 @@ class DashboardQueryRepository:
         A bucket states the observed sum and how many of its facts carried the
         selected measure. A bucket where every fact was unobserved sums to SQL
         ``NULL``; that is a real absence of evidence, never a zero.
+
+        No predicate is applied beyond ``row_conditions``, so every stored row of
+        the scope lands in exactly one bucket and ``bucket_facts`` is that
+        bucket's ``sum(eligible_facts)``. Summing the buckets therefore states the
+        scope's whole source-fact population (task 375), which is why the annual
+        charts state their completeness census from this relation instead of
+        re-reading the scope.
         """
         _value, observed = self._measure_observation(scope.measure)
         typed = self._filtered_relation(
@@ -909,7 +916,14 @@ class DashboardQueryRepository:
         budget: int,
         db: AsyncSession,
     ) -> tuple[int, list[WeeklyTotal]]:
-        """Reduce current ISO-year/week/group buckets with their exact total."""
+        """Reduce current ISO-year/week/group buckets with their exact total.
+
+        The grouping keys are the chart's own display keys and no predicate is
+        applied beyond ``row_conditions``, so the current buckets partition the
+        weekly scope's rows and ``bucket_facts`` is each bucket's
+        ``sum(eligible_facts)``. Their sum is the chart's completeness census
+        (task 375), read here instead of by a second statement over the scope.
+        """
         _value, observed = self._measure_observation(scope.measure)
         typed = self._filtered_relation(
             graph_id,
@@ -1259,6 +1273,12 @@ class DashboardQueryRepository:
         row is **legacy** (nothing can be claimed) even though ``0 == 0`` would
         otherwise look like complete coverage; a graph with a covered row yields
         a covered chart even when the window itself reads no row.
+
+        The annual and weekly charts no longer call this for a non-empty scope:
+        their own reduction sums the same facts from its buckets (task 375), and
+        they fall back to this statement only when the scope folded no bucket,
+        because then no row is left to state the store's coverage. The profile
+        chart (G05) and the entity scatter (G11) still read their census here.
         """
         if scope is not None:
             conditions = self.row_conditions(graph_id, dashboard_id, scope)
@@ -1392,6 +1412,12 @@ class DashboardQueryRepository:
         Only a store whose rows all predate the reserved object is legacy, so a
         single covered row is enough to keep the null-aware contract for an
         empty window while a fully legacy store keeps its legacy payload.
+
+        This is a bounded ``LIMIT 1`` probe and stays the one witness a chart
+        with no folded row has: the annual and weekly charts derive their census
+        from their own buckets, so they reach this probe only through
+        ``scope_census``'s ``rows == 0`` branch, when the scope itself read
+        nothing and no bucket can state whether the store carries coverage.
         """
         found = await db.scalar(
             select(literal(1))
