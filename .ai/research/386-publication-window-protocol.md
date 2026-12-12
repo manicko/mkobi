@@ -1,7 +1,7 @@
 # 386 — Phase D measurement window: pre-registered protocol
 
 - **Task:** `386`, Phase D.
-- **Status:** pre-registration. Written and committed **before** the first timed run of the set it governs. No result in this file.
+- **Status:** **closed, set not run.** Pre-registered before any number existed; the gate was then exercised, failed, and is withdrawn here as a defective instrument (see §4a). No timed run of the set was taken, so this file contains no result — it contains the reason there is none.
 - **Owner of the protocol:** tech lead (the judge), not the implementor who runs it. `386` §4 requires the same separation for the presence gate: a gate authored by the change's proponent is not a gate.
 - **Governs:** the adjudication of `L1` (commit `3f81f492`) and `L2` (commit to be named), and the drift control required by §7.3.
 
@@ -101,6 +101,22 @@ Reported: each `d_i`, the **median** `d`, `min d`, `max d`, and the raw per-side
 `L2`'s span is a correction, and it matters. The licence priced `L2` at `addval_ms = 23,192.8` (9.0–9.7 % of `store_ms`) from a microbench ratio of 15.0–20.8×. The direct differential says the whole check is 25.8 µs/row today and 17.3 µs/row after the change: **a 1.49× ratio, not 15×**, because all six arms still have to be enforced over the document and only the Pydantic construction is removed. `L2`'s effect is therefore **2.6–3.2 %** of this window's `store_ms`, not 9 %. The licence's §5.4(2) arithmetic ("the smallest licensed effect") is corrected accordingly, and the record must carry the correction rather than the original figure.
 
 **Consequence for `L3`, stated before it is implemented.** The licence prices `L3` at 14–28 % of `store_ms` using the same construction: a host microbench (58.2–81 µs/row) multiplied by a 1.686 host→container bridge, against a 126.5 µs/row staging span. `L2` has now shown that this bridge overestimates by 3–4×. `L3` is therefore **not implemented** until `D-4`'s falsifier — the decode-versus-construction split inside staging — is measured directly, by the same differential method used here. If construction is not the share the licence assumes, `L3` is priced before any code is written, not after.
+
+## 4a. Correction: the gate was defective, and the corrected reading still refuses the window
+
+The gate in §4 was exercised and failed at **12.02 %** (six 2.7 s minima, five of six within 0.86 %, one 0.32 s stall; **no import spent**). It was defective in **both** directions, and the correction is recorded here rather than applied silently.
+
+**False rejection.** The threshold was a percentage applied to a **2.7 s** probe, with no normalisation to the duration of the runs it certifies. A stall of duration `Δ` displaces a 2.7 s probe by `Δ/2.7` and a 200 s run by `Δ/200` — a factor of **74**. The 12.02 % reading corresponds to **0.16 %** on a 200 s run.
+
+**False negative, which is the more serious half.** The probe reports the **minimum of three** repetitions, so it estimates peak capacity and discards the duty cycle by construction. Over 40 invocations / 120 repetitions the same host gave: floor 2.630 s, median 2.744 s, **mean 3.433 s**, max 5.392 s, **35 % of repetitions above 3.5 s**, and **96.3 s of excess over a 422.9 s wall — 22.8 % of wall time lost**. The five agreeing minima therefore certified a host that was simultaneously losing nearly a quarter of its wall time.
+
+**Which estimator is right.** For the question the gate exists to answer — *what will a run cost, and how much will it vary* — the duty cycle is the estimator of expected cost: a run here takes **≈1.30×** what the same run costs at peak. The minima model (0.05 % of a 200 s run) estimates peak capacity and answers a different question. Both are in the record; the first is the one that governs.
+
+**The corrected reading still refuses the window, and this is the part that matters.** The host is not "episodically stalled" in the benign sense: it is at **~77 % of its own peak throughput on average**, with bursts. That inflation is a *level*, which a paired design handles; what kills the set is the **variance**, which is not stationary at the scale of a nine-run set — it is at the scale of minutes, and it is exactly the 18.7–26.6 % spread observed across two pairs of identical code in the `L1` window. A gate of any shape cannot certify a 70-minute set against non-stationarity of that period; the pair rule can only detect it after the imports are spent.
+
+**Decision.** The gate is withdrawn, the set is **not run**, and no replacement gate is invented. A host that loses ~23 % of wall time with minute-scale bursts cannot resolve a 2.6–3.2 % effect, which is what `L2` is worth (`§5a`). The licensed scope is unspendable **on this host**, and §5.4 governs the outcome.
+
+**What a successor window needs, stated so it is not rediscovered.** Either a host whose duty-cycle loss is bounded below a few percent (measured by a long uninstrumented run of a fixed workload, not by a minimum-of-three probe), or a protocol whose comparison unit is short enough that the bursts are common-mode. Neither exists in this window, and neither is obtained by raising a threshold.
 
 ## 6. What this protocol cannot buy
 
