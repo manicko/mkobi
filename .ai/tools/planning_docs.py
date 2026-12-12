@@ -66,19 +66,21 @@ promoted in the commit that removes its findings, never later.
 The declared baselines
 ======================
 
-Three tuples carry every live defect this module finds today, each row with a
-promotion owner:
+Three tuples carry the defects this module tolerates, each row with a promotion
+owner. The anchor and inventory baselines are now empty:
 
-* :data:`KNOWN_BROKEN_ANCHORS` - ``(path, anchor, owner)`` for the seven
-  anchors no algorithm resolves; task ``394`` corrects the links and the
-  targets.
+* :data:`KNOWN_BROKEN_ANCHORS` - empty. Every anchor under ``docs/`` resolves,
+  so any broken anchor is a ``FAIL`` immediately; task ``395`` promotes nothing
+  here because the class is already strict for new defects.
 * :data:`KNOWN_FRONTMATTER_GAPS` - ``(path, related-entry, owner)`` for the
   eight ``related`` entries that name neither an id nor a path.
-* :data:`KNOWN_INVENTORY_GAPS` - ``(path, "", owner)`` for every document the
-  absent inventory does not classify yet; task ``394`` writes the inventory.
+* :data:`KNOWN_INVENTORY_GAPS` - empty. The inventory classifies every
+  ``docs/**`` document, so an unclassified document is a ``FAIL`` immediately;
+  task ``395`` promotes nothing here because the class is already strict.
 
 A row that no longer describes a live defect is itself a ``FAIL`` so the list
-can only shrink by removal, never by silence.
+can only shrink by removal, never by silence. An empty baseline therefore means
+the class is strict: a new defect of that kind fails at once.
 
 The anchor rule
 ===============
@@ -301,46 +303,10 @@ class DocsAuditResult:
 # The declared baselines
 # ---------------------------------------------------------------------------
 
-#: The seven anchors no algorithm resolves, corrected by task 394. Each row is
-#: the source document, the exact link target that fails, and the owner.
-KNOWN_BROKEN_ANCHORS: tuple[Baseline, ...] = (
-    Baseline(
-        "docs/00-overview/overview.md",
-        "../SPEC.md#14-api-responsibilities-fastapi",
-        PROMOTION_OWNER,
-    ),
-    Baseline(
-        "docs/01-auth/auth-api.md",
-        "../SPEC.md#14-api-responsibilities-fastapi",
-        PROMOTION_OWNER,
-    ),
-    Baseline(
-        "docs/03-processing/processing-api.md",
-        "#data-models",
-        PROMOTION_OWNER,
-    ),
-    Baseline(
-        "docs/03-processing/processing-api.md",
-        "../10-deployment/deployment.md"
-        "#queue-telemetry-collected-internally-alerting-operator-gated",
-        PROMOTION_OWNER,
-    ),
-    Baseline(
-        "docs/05-health/health-api.md",
-        "../SPEC.md#14-api-responsibilities-fastapi",
-        PROMOTION_OWNER,
-    ),
-    Baseline(
-        "docs/06-backend/architecture.md",
-        "../SPEC.md#14-api-responsibilities-fastapi",
-        PROMOTION_OWNER,
-    ),
-    Baseline(
-        "docs/09-database/schema-processing.md",
-        "../02-dashboards/dashboards-api.md#filter-value-source",
-        PROMOTION_OWNER,
-    ),
-)
+#: Empty: every anchor under ``docs/`` resolves. An empty baseline means any
+#: broken anchor is a ``FAIL`` immediately, so task 395 promotes nothing here -
+#: the class is already strict for new defects.
+KNOWN_BROKEN_ANCHORS: tuple[Baseline, ...] = ()
 
 #: The eight ``related`` entries that name neither a document id nor a path.
 KNOWN_FRONTMATTER_GAPS: tuple[Baseline, ...] = (
@@ -354,100 +320,10 @@ KNOWN_FRONTMATTER_GAPS: tuple[Baseline, ...] = (
     Baseline("docs/07-frontend/upload-ui.md", "pages", PROMOTION_OWNER),
 )
 
-#: Every document the absent inventory does not classify. Task 394 writes the
-#: inventory; 395 promotes the class. A document added without a row here is a
-#: ``FAIL`` immediately, so the set cannot grow silently while it is pending.
-KNOWN_INVENTORY_GAPS: tuple[Baseline, ...] = (
-    Baseline("docs/00-overview/data-flow.md", "", PROMOTION_OWNER),
-    Baseline("docs/00-overview/decision-register.md", "", PROMOTION_OWNER),
-    Baseline("docs/00-overview/development-process.md", "", PROMOTION_OWNER),
-    Baseline("docs/00-overview/doc-maintenance-rules.md", "", PROMOTION_OWNER),
-    Baseline("docs/00-overview/overview.md", "", PROMOTION_OWNER),
-    Baseline("docs/01-auth/auth-api.md", "", PROMOTION_OWNER),
-    Baseline("docs/02-dashboards/dashboard-configuration-api.md", "", PROMOTION_OWNER),
-    Baseline("docs/02-dashboards/dashboards-api.md", "", PROMOTION_OWNER),
-    Baseline(
-        "docs/02-dashboards/dashboards-managed-query-api.md", "", PROMOTION_OWNER
-    ),
-    Baseline("docs/03-processing/file-cleanup.md", "", PROMOTION_OWNER),
-    Baseline("docs/03-processing/processing-api.md", "", PROMOTION_OWNER),
-    Baseline("docs/03-processing/task-queue.md", "", PROMOTION_OWNER),
-    Baseline("docs/04-admin/admin-api.md", "", PROMOTION_OWNER),
-    Baseline("docs/05-health/health-api.md", "", PROMOTION_OWNER),
-    Baseline("docs/06-backend/architecture.md", "", PROMOTION_OWNER),
-    Baseline(
-        "docs/06-backend/configuration-management-standard.md",
-        "",
-        PROMOTION_OWNER,
-    ),
-    Baseline("docs/06-backend/configuration.md", "", PROMOTION_OWNER),
-    Baseline("docs/06-backend/logging.md", "", PROMOTION_OWNER),
-    Baseline("docs/06-backend/testing.md", "", PROMOTION_OWNER),
-    Baseline("docs/07-frontend/architecture.md", "", PROMOTION_OWNER),
-    Baseline("docs/07-frontend/auth-flow.md", "", PROMOTION_OWNER),
-    Baseline("docs/07-frontend/frontend-security.md", "", PROMOTION_OWNER),
-    Baseline("docs/07-frontend/fsd-structure.md", "", PROMOTION_OWNER),
-    Baseline("docs/07-frontend/pages.md", "", PROMOTION_OWNER),
-    Baseline("docs/07-frontend/upload-ui.md", "", PROMOTION_OWNER),
-    Baseline("docs/08-security/access-control.md", "", PROMOTION_OWNER),
-    Baseline("docs/08-security/client-error-reporting.md", "", PROMOTION_OWNER),
-    Baseline("docs/08-security/error-format.md", "", PROMOTION_OWNER),
-    Baseline("docs/08-security/security-overview.md", "", PROMOTION_OWNER),
-    Baseline("docs/09-database/enums.md", "", PROMOTION_OWNER),
-    Baseline("docs/09-database/indexes.md", "", PROMOTION_OWNER),
-    Baseline("docs/09-database/migration-index-policy.md", "", PROMOTION_OWNER),
-    Baseline("docs/09-database/schema-access.md", "", PROMOTION_OWNER),
-    Baseline("docs/09-database/schema-core.md", "", PROMOTION_OWNER),
-    Baseline("docs/09-database/schema-processing.md", "", PROMOTION_OWNER),
-    Baseline("docs/10-deployment/dependency-maintenance.md", "", PROMOTION_OWNER),
-    Baseline("docs/10-deployment/deployment.md", "", PROMOTION_OWNER),
-    Baseline("docs/10-deployment/security-checklist.md", "", PROMOTION_OWNER),
-    Baseline("docs/11-guides/create-dashboard.md", "", PROMOTION_OWNER),
-    Baseline("docs/11-guides/docker-capacity.md", "", PROMOTION_OWNER),
-    Baseline("docs/11-guides/docker.md", "", PROMOTION_OWNER),
-    Baseline("docs/11-guides/extend-filters.md", "", PROMOTION_OWNER),
-    Baseline("docs/11-guides/extend-graphs.md", "", PROMOTION_OWNER),
-    Baseline("docs/11-guides/task-queue-migration.md", "", PROMOTION_OWNER),
-    Baseline("docs/11-guides/worktree-development.md", "", PROMOTION_OWNER),
-    Baseline("docs/90-adr/adr-004-cookie-refresh-tokens.md", "", PROMOTION_OWNER),
-    Baseline(
-        "docs/90-adr/adr-005-session-lifetime-and-withdrawal.md",
-        "",
-        PROMOTION_OWNER,
-    ),
-    Baseline(
-        "docs/90-adr/adr-006-graph-identity-and-shared-host-graphs.md",
-        "",
-        PROMOTION_OWNER,
-    ),
-    Baseline(
-        "docs/90-adr/adr-007-mergeable-generic-aggregate-states.md",
-        "",
-        PROMOTION_OWNER,
-    ),
-    Baseline(
-        "docs/90-adr/adr-008-theiss-row-reduction-grain-and-collapse.md",
-        "",
-        PROMOTION_OWNER,
-    ),
-    Baseline("docs/99-reference/agent-verification-playbook.md", "", PROMOTION_OWNER),
-    Baseline("docs/99-reference/api-capability-inventory.md", "", PROMOTION_OWNER),
-    Baseline("docs/99-reference/browser-evidence-guide.md", "", PROMOTION_OWNER),
-    Baseline("docs/99-reference/configuration-reference.md", "", PROMOTION_OWNER),
-    Baseline("docs/99-reference/error-handling-guide.md", "", PROMOTION_OWNER),
-    Baseline("docs/99-reference/run-guide.md", "", PROMOTION_OWNER),
-    Baseline("docs/99-reference/swagger.md", "", PROMOTION_OWNER),
-    Baseline("docs/README.md", "", PROMOTION_OWNER),
-    Baseline("docs/ROADMAP.md", "", PROMOTION_OWNER),
-    Baseline("docs/roadmap/archive/2026.md", "", PROMOTION_OWNER),
-    Baseline("docs/roadmap/r-01-pa-ingestion.md", "", PROMOTION_OWNER),
-    Baseline("docs/roadmap/r-02-m03-release.md", "", PROMOTION_OWNER),
-    Baseline("docs/roadmap/r-03-identity-access.md", "", PROMOTION_OWNER),
-    Baseline("docs/roadmap/r-04-theiss-row-reduction.md", "", PROMOTION_OWNER),
-    Baseline("docs/roadmap/r-05-dashboard-interaction-architecture.md", "", PROMOTION_OWNER),
-    Baseline("docs/roadmap/r-06-planning-workflow.md", "", PROMOTION_OWNER),
-    Baseline("docs/SPEC.md", "", PROMOTION_OWNER),
-)
+#: Empty: the inventory classifies every ``docs/**`` document. An empty baseline
+#: means an unclassified document is a ``FAIL`` immediately, so task 395 promotes
+#: nothing here - the class is already strict for new documents.
+KNOWN_INVENTORY_GAPS: tuple[Baseline, ...] = ()
 
 
 # ---------------------------------------------------------------------------

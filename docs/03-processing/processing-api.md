@@ -697,7 +697,24 @@ the run is not `COMPLETED` the endpoint answers `200` with `success: false`, `ro
 and a message naming the current status. `ProcessingStatus` itself never takes the
 value `success`.
 
-> The `ProcessingResult` model also includes an optional `data` field with details about the processed data (columns, row count, preview). See [Data Models](#data-models) below.
+> The `ProcessingResult` model also includes an optional `data` field with details about the processed data (columns, row count and a preview). See [Processing result data](#processing-result-data) below.
+
+#### Processing result data
+
+The optional `data` object is `ProcessingResultData` in the published contract
+([`.ai/context/openapi.json`](../../.ai/context/openapi.json)); the artifact is the source of truth for
+the field names and types below.
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `columns` | `string[]` | Column names of the processed dataset |
+| `rows` | `integer` | Row count of the processed dataset |
+| `preview` | `object[]` or `null` | Leading rows of the processed dataset, one object per row |
+| `dashboard_id` | `integer` | Declared by the schema; no published example populates it |
+
+The parent object's `success`, `task_id`, `dashboard_id`, `rows_processed` and `message` are required,
+while `data` is optional, so a client treats its absence as "no detail reported" rather than as an
+empty result.
 
 ---
 

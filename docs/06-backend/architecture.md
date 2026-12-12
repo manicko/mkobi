@@ -1071,6 +1071,6 @@ See [Configuration](configuration.md) for details on config source priority, sec
 - [Logging](logging.md) — Logging standards and structured JSON logging
 - [Testing](testing.md) — Pytest strategy and coverage areas
 - [Database Schema](../09-database/schema-core.md) — PostgreSQL table definitions and indexes
-- [API Responsibilities](../SPEC.md#14-api-responsibilities-fastapi) — Full API endpoint listing
+- [API Capability Inventory](../99-reference/api-capability-inventory.md) — Complete endpoint listing with its authorization gates
 - [Deployment](../10-deployment/deployment.md) — Production deployment and Docker configuration
 - [Task Queue](../03-processing/task-queue.md) — Background processing and Redis/RQ migration

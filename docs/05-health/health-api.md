@@ -466,7 +466,7 @@ These endpoints are designed for integration with:
 
 - [System Overview](../00-overview/overview.md) — Technology stack and architecture summary
 - [Data Flow](../00-overview/data-flow.md) — End-to-end data processing pipeline
-- [API Responsibilities](../SPEC.md#14-api-responsibilities-fastapi) — Full API endpoint listing
+- [API Capability Inventory](../99-reference/api-capability-inventory.md) — Complete endpoint listing with its authorization gates
 - [Database Schema](../09-database/schema-core.md) — PostgreSQL table definitions and indexes
 - [Deployment](../10-deployment/deployment.md) — Production deployment and container orchestration
 - [Configuration](../06-backend/configuration.md) — Health check configuration and environment variables

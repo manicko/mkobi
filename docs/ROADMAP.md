@@ -32,7 +32,7 @@ related:
 | [TRR-02](roadmap/r-04-theiss-row-reduction.md#trr-02) | in-progress | tech-lead | 11 | 309 - Verify Theiss aggregate optimization parity and performance |
 | [DAI-01](roadmap/r-05-dashboard-interaction-architecture.md#dai-01) | in-progress | tech-lead | 1 | 382 - Verify integrated interaction and performance |
 | [MAINT-01](roadmap/r-06-maintenance-quality.md#maint-01) | in-progress | tech-lead | 4 | 383 - Diagnose and fix the mixed-session defect that hangs `test-fresh` |
-| [PWF-01](roadmap/r-06-planning-workflow.md#pwf-01) | in-progress | tech-lead | 3 | 394 - Document the inventory, cadence and roadmap navigation and correct the baseline drift |
+| [PWF-01](roadmap/r-06-planning-workflow.md#pwf-01) | in-progress | tech-lead | 2 | 395 waits on 392, 394 |
 | [M03](roadmap/r-02-m03-release.md#m03) | blocked | maintainer | 2 | Maintainer publishes the PR workflow, runs the hosted pilot, and supplies the registry and rollback inputs |
 <!-- END:now -->
 <!-- BEGIN:roadmap-tree -->
@@ -51,7 +51,7 @@ related:
 | [TRR-02](roadmap/r-04-theiss-row-reduction.md#trr-02) | in-progress | tech-lead | none | 11 / 2 / 9 | 309 - Verify Theiss aggregate optimization parity and performance |
 | [DAI-01](roadmap/r-05-dashboard-interaction-architecture.md#dai-01) | in-progress | tech-lead | none | 1 / 1 / 0 | 382 - Verify integrated interaction and performance |
 | [MAINT-01](roadmap/r-06-maintenance-quality.md#maint-01) | in-progress | tech-lead | none | 4 / 3 / 0 | 383 - Diagnose and fix the mixed-session defect that hangs `test-fresh` |
-| [PWF-01](roadmap/r-06-planning-workflow.md#pwf-01) | in-progress | tech-lead | active 1 | 2 / 1 / 0 | 394 - Document the inventory, cadence and roadmap navigation and correct the baseline drift |
+| [PWF-01](roadmap/r-06-planning-workflow.md#pwf-01) | in-progress | tech-lead | active 1 | 1 / 0 / 0 | 395 waits on 392, 394 |
 
 ## Global milestone map
 
@@ -456,12 +456,10 @@ flowchart TD
     o_OBJ_001["OBJ-001 · active"]
     t_387["387 · done · implementation"]
     t_391["391 · done · implementation"]
-    t_394["394 · ready · documentation"]
     t_395["395 · pending · implementation"]
     m_PWF_01 --> o_OBJ_001
     o_OBJ_001 --> t_387
     o_OBJ_001 --> t_391
-    o_OBJ_001 --> t_394
     o_OBJ_001 --> t_395
     classDef done fill:#e8f5e9,stroke:#2e7d32,color:#1b5e20
     classDef milestone fill:#e0e7ff,stroke:#6366f1,color:#000000
@@ -470,7 +468,7 @@ flowchart TD
     class t_387,t_391 done
     class m_PWF_01 milestone
     class o_OBJ_001 objective
-    class t_394,t_395 task
+    class t_395 task
 ```
 
 ## Dependency graph
@@ -614,7 +612,7 @@ flowchart LR
     t_391["391 · done · implementation"]
     t_392["392 · pending · implementation"]
     t_393["393 · done · implementation"]
-    t_394["394 · ready · documentation"]
+    t_394["394 · ready · unknown"]
     t_395["395 · pending · implementation"]
     t_397["397 · done · implementation"]
     t_398["398 · done · research"]
@@ -814,7 +812,6 @@ flowchart LR
     t_392 --> t_388
     t_392 --> t_395
     t_393 --> t_391
-    t_393 --> t_394
     t_393 --> t_395
     t_394 --> t_395
     t_397 --> t_282
@@ -849,6 +846,7 @@ Colour is an entity cue; the label carries the state.
 
 ## Integrity findings
 
+- **continuity** · `OBJ-001` — is active with no continuation: no ready task serves it and it records no planned stage, decision, gate or owned blocker. Owner `tech-lead`: supply a ready task, a planned stage with a trigger, a pending decision, an owned blocker or a ready acceptance gate.
 - **dependency** · `028` prerequisite `098` — is neither a task in either queue nor a retired id with an archive receipt. Owner `395`: resolve the reference as a durable receipt, repair it with its reason, or record the missing prerequisite as a visible blocker.
 - **dependency** · `106` prerequisite `105` — is neither a task in either queue nor a retired id with an archive receipt. Owner `395`: resolve the reference as a durable receipt, repair it with its reason, or record the missing prerequisite as a visible blocker.
 - **dependency** · `154` prerequisite `153` — is neither a task in either queue nor a retired id with an archive receipt. Owner `395`: resolve the reference as a durable receipt, repair it with its reason, or record the missing prerequisite as a visible blocker.
@@ -859,6 +857,7 @@ Colour is an entity cue; the label carries the state.
 - **milestone-continuation** · `IA-01` — is in-progress with no open task, so nothing distinguishes acceptance from abandonment. Owner `tech-lead`: accept the milestone or record the next stage.
 - **milestone-continuation** · `PA-ING-05` — is in-progress with no open task, so nothing distinguishes acceptance from abandonment. Owner `implementor`: accept the milestone or record the next stage.
 - **milestone-continuation** · `PA-ING-06` — is in-progress with no open task, so nothing distinguishes acceptance from abandonment. Owner `implementor`: accept the milestone or record the next stage.
+- **milestone-continuation** · `PWF-01` — is in-progress with 1 open task(s) and none ready, and no blocker, decision or acceptance action is named. Owner `tech-lead`: record the blocker, the decision or the acceptance action that continues it.
 
 <!-- END:roadmap-tree -->
 

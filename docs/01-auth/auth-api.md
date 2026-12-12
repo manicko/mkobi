@@ -622,7 +622,7 @@ Browser              FastAPI              Database
 - [ADR-005: Session Lifetime and Withdrawal](../90-adr/adr-005-session-lifetime-and-withdrawal.md) — origin claim, absolute deadline, same-origin rotation
 - [Auth & Access Control](./) — Authorization flows and role-based access
 - [Access Control](./) — Dashboard-level permission enforcement
-- [API Responsibilities](../SPEC.md#14-api-responsibilities-fastapi) — Full API endpoint listing
+- [API Capability Inventory](../99-reference/api-capability-inventory.md) — Complete endpoint listing with its authorization gates
 - [Frontend Auth Flow](../07-frontend/auth-flow.md) — JWT handling, login/registration flows, cookie-based refresh
 - [Access Control](../08-security/access-control.md) — Dashboard-level permission model and enforcement points
 - [Admin API](../04-admin/admin-api.md) — User management and registration approval

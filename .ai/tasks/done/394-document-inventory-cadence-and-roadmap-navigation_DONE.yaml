@@ -1,7 +1,7 @@
 id: '394'
 title: "Document the inventory, cadence and roadmap navigation and correct the baseline drift"
 type: documentation
-status: pending
+status: done
 priority: medium
 risk: low
 roadmap_milestone: PWF-01
@@ -266,3 +266,16 @@ documentation_impact:
     - path: docs/09-database/schema-processing.md
       action: update
   no_impact_reason:
+
+closure:
+  state: done
+  closed_by: docs-specialist
+  closed_at: 2026-12-12
+  revision: 3696e25746ca652e96c530db4ea0147c3b5cef90
+  evidence:
+    - "uv run --no-sync python .ai/tools/roadmap.py check: 0 fail, 130 warn (exit 0); the 74 stale-baseline rows are removed - KNOWN_BROKEN_ANCHORS (7 anchors) and KNOWN_INVENTORY_GAPS (67 documents) are now empty - and every remaining warning is a pre-existing class: done-status 69, closure-state 40, frontmatter 8, dependency 7, schema-missing-field 3, milestone-continuation 2, task-status 1"
+    - "uv run --no-sync python .ai/tools/roadmap.py docs-audit --due: current (exit 0); owner tech-lead, cadence 31 days, last review 2026-12-11, next due 2027-01-11, report docs/00-overview/doc-review-2026-12.md"
+    - "uv run --no-sync pytest tests/test_planning_docs.py -q --no-cov: 33 passed"
+    - "uv run --no-sync pytest tests/test_planning_acceptance.py tests/test_roadmap_render.py tests/test_planning_state.py tests/test_planning_graph.py tests/test_planning_lifecycle.py tests/test_planning_write.py tests/test_planning_retention.py -q --no-cov: 180 passed"
+    - "uv run --no-sync ruff check .ai/tools/planning_docs.py: All checks passed!"
+    - "the documentation inventory carries 25 category rows covering every docs/ document, so the docs-inventory class is green because the inventory is complete rather than exempted"

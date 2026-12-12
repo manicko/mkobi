@@ -177,7 +177,7 @@ The FastAPI backend exposes the following endpoint groups:
 | Admin               | User management, registration requests, logs, temp password retrieval | Admin         |
 | Health              | Health checks                                  | Public        |
 
-> See [API Responsibilities](../SPEC.md#14-api-responsibilities-fastapi) in SPEC.md for full endpoint listing.
+> See [API Capability Inventory](../99-reference/api-capability-inventory.md) for the complete endpoint listing with its authorization gates.
 
 ---
 

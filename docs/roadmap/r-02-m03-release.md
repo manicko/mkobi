@@ -18,22 +18,15 @@ The M03 milestone: the hosted pull-request gate, weekly dependency candidates an
 
 ## M03
 
-Status: blocked. `.ai/roadmap.yaml` records the blocker as: "Maintainer publishes the PR workflow, runs the hosted pilot, and supplies the registry and rollback inputs".
+Carries the hosted pull-request gate, weekly dependency candidates, release-image qualification and
+the isolated rollback path. The inputs it waits on are the registry's `blocked_by`; this page records
+no state of its own:
 
-## Open tasks
-
-| ID | Title |
-| --- | --- |
-| 210 | Accept the maintainer-run GitHub Actions PR pilot |
-| 252 | Qualify release image digests and the isolated rollback path |
-
-## Missing inputs
-
-- A confirmed target branch and `ubuntu-24.04` runner, with the reviewed workflow published by the maintainer.
-- Passing and controlled failing pull-request run receipts, and the three observed check names for branch rules.
-- A registry namespace with enforced immutable tags, plus approved publish and pull identities.
-- An isolated previously qualified digest set, or a separate first-pilot rollback baseline.
-
-## Plan detail
-
-[Plan 78 · Hosted CI prerequisites and rollout](../../.ai/plans/codex/78-dependency-upgrade-roadmap.md#hosted-ci-prerequisites-and-rollout)
+- [`roadmap.yaml`](../../.ai/roadmap.yaml) — the `M03` row: status, owner, `blocked_by` (the exact
+  missing inputs), `review_by` and every `accepts_when` condition.
+- [Plan 78 · Hosted CI prerequisites and rollout](../../.ai/plans/codex/78-dependency-upgrade-roadmap.md#hosted-ci-prerequisites-and-rollout)
+  — the rollout order and the qualification procedure.
+- [The generated roadmap](../ROADMAP.md) — the milestone's open tasks, its external gate and its
+  dependency edges.
+- [Dependency maintenance](../10-deployment/dependency-maintenance.md) — the scanning and update
+  policy the milestone qualifies.

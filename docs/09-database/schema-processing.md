@@ -368,7 +368,7 @@ CREATE TABLE dashboard_filter_values (
 - `uq_dashboard_filter_values` — `UNIQUE` index on `(dashboard_id, filter_name, filter_value)` for idempotent writes
 - `idx_dashboard_filter_values_lookup` — B-tree index on `(dashboard_id, filter_name)` for fast lookup by dashboard + filter name
 
-See [Filter Value Source](../02-dashboards/dashboards-api.md#filter-value-source) for details on how filters use this table vs. static options.
+See [Filter Value Source](../02-dashboards/dashboard-configuration-api.md#filter-value-source) for details on how filters use this table vs. static options.
 
 ---
 

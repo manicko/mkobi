@@ -1470,7 +1470,9 @@ Architecture rather than restated, so the register cannot drift from them.
 `db` service's 1 GiB / 1.0 CPU limit is stated here because it is the service
 holding the largest index and is named by no other document.
 
-**Queue telemetry (collected internally; alerting operator-gated).** The
+#### Queue telemetry (collected internally; alerting operator-gated)
+
+The
 `queue-metrics` service runs `python -m mkobi.queue_exporter` from the
 `mkobi/app` image. It reads the same `RedisSettings` and configured RQ queue name
 as the producer and worker, and serves the Prometheus text format on container

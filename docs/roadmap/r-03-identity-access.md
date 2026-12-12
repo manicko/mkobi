@@ -20,16 +20,17 @@ The identity-and-access track converts four already validated remediation plans 
 
 ## IA-01
 
-| ID | Milestone | Status | Owner | Accepts when | Evidence | Reviewed |
-| --- | --- | --- | --- | --- | --- | --- |
-| IA-01 | Identity and access remediation | planned | tech-lead | 5 conditions, listed below | [Plan 86](../../.ai/plans/86-identity-access-remediation-execution.md) | 2026-12-22 |
+Carries the one milestone the sequence serves — database concurrency, authentication, authorization
+and the security baseline. This page carries no state and restates no condition:
 
-**Accepts when** all of the following hold:
+- [`roadmap.yaml`](../../.ai/roadmap.yaml) — the `IA-01` row: status, owner, `review_by` and every
+  `accepts_when` condition.
+- [Plan 86](../../.ai/plans/86-identity-access-remediation-execution.md) — the block order, the
+  per-block scope and the deferred items.
+- [The generated roadmap](../ROADMAP.md) — the milestone's open tasks and its dependency edges.
+- [The decision register](../00-overview/decision-register.md) — the rulings the remediation is bound
+  by, including the security baseline.
 
-- Database concurrency remediation lands with its isolation and lock evidence.
-- Authentication remediation lands: token handling, refresh, logout and session boundaries enforced.
-- Authorization remediation lands: dashboard access, admin audience and refusal normalisation.
-- Security baseline remediation lands: rate limits, headers, secret handling and admin gating.
-- Every numbered step of the four source plans is accounted for, with deferred items named and owned.
-
-The status above is a mirror of `.ai/roadmap.yaml`, which wins on any disagreement. Task state lives in the task queue and is never recorded here.
+The registry wins on any disagreement with this page, and task state lives in the task queue, never
+here. A milestone's acceptance conditions exist only in its registry row and its plan, so a reader who
+needs them reads one of those two and never a summary.
