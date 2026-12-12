@@ -42,6 +42,18 @@ and it is the documented path for the one append the contract allows - attaching
 a discovered finding to a source the objective already declares (scenario A01).
 A request to replace any recorded value is refused as ``protected-field``.
 
+A criterion replacement is a different kind of amendment (``AM-1``): the planner
+*proposes* it with ``state: proposed`` and the criterion, the complete new text,
+the classification and the authority instrument, and an authority the policy
+names *approves* it with ``state: approved``, ``approved_by`` and ``approved_at``.
+The admitted ``statement`` is never rewritten; :meth:`ObjectiveRecord
+.effective_criterion` derives the text in force from the approved history. Who
+may approve is asked of :func:`planning_acceptance.may_approve`, the same
+matrix the acceptance gate reads, so the write path and the gate cannot
+disagree. A proposer never approves its own proposal, an approval needs the
+proposal it approves, and an ``achieved`` objective is refused until it is
+reopened and the affected criterion revalidated.
+
 Planning and applying are separate
 ----------------------------------
 Every function returns a :class:`Transition` and performs no write, so the CLI
@@ -123,6 +135,28 @@ REFUSAL_CODES: Mapping[str, str] = {
     "successor-cycle": "the successor chain forms a cycle",
     "protected-field": "an amendment appends; it cannot rewrite a recorded value",
     "unknown-source": "the finding names a source the objective does not declare",
+    "ambiguous-request": "one amendment is either proposed or approved, never both",
+    "missing-proposal": (
+        "an approval needs the proposal it approves; propose the replacement first"
+    ),
+    "already-approved": (
+        "the proposal is already approved; a second approval of the same text "
+        "changes nothing"
+    ),
+    "self-approval": (
+        "the proposer cannot approve its own proposal; an approval is a second, "
+        "independent act"
+    ),
+    "unauthorised-approver": (
+        "only the role the authority policy names may approve this classification"
+    ),
+    "achieved-objective-stale": (
+        "reopen the achieved objective, revalidate the affected criterion, then "
+        "approve the replacement"
+    ),
+    "invalid-amendment": (
+        "the amendment breaks the replacement contract; correct the named field"
+    ),
 }
 
 _OBJECTIVE_ID = re.compile(r"^OBJ-\d{3}$")
@@ -924,24 +958,62 @@ def amend_objective(
     *,
     actor: str | None,
     rationale: str | None,
-    field: str | None,
+    field: str | None = None,
     findings: Sequence[tuple[str, str]] = (),
     replacement: str | None = None,
+    criterion: str | None = None,
+    classification: str | None = None,
+    authority: str | None = None,
+    approved_by: str | None = None,
+    propose: bool = False,
+    approve: bool = False,
     decided_at: date | str | None = None,
 ) -> Transition:
-    """Append an attributed amendment, optionally attaching discovered findings.
+    """Append an attributed amendment, propose a replacement or approve one.
 
     ``findings`` are ``(source, finding)`` pairs attached to a source the
     objective already declares, which is how a finding discovered after
     admission attaches without replacing the id, the statement or the criteria
-    (scenario A01). ``replacement`` exists to be refused: no admitted field is
-    editable in place, so an attempt to rewrite one fails as ``protected-field``
-    instead of silently weakening the original.
+    (scenario A01). A bare ``field`` amendment is the authorisation to reduce or
+    defer scope, and a ``replacement`` addressed through ``field`` is refused as
+    ``protected-field``: no admitted field is editable in place, so an attempt to
+    rewrite one fails instead of silently weakening the original.
+
+    ``propose`` records a criterion replacement without approving it, and
+    ``approve`` records the approval of an existing proposal. They are two acts
+    by two authorities (``AM-1``), so one call performs one of them. Neither
+    rewrites the admitted text: the replacement is appended beside it and moves
+    the effective text only once approved.
     """
     snapshot = _read_ledger(root)
     objectives = list(snapshot.ledger.objectives)
     index, record = _locate(snapshot.ledger, identifier)
     who = _require("missing-field", actor, "actor")
+    decided = _as_date(decided_at, "decided_at")
+    if propose or approve:
+        if propose == approve:
+            raise TransitionRefusal(
+                "ambiguous-request",
+                "one amendment is either proposed or approved; name exactly one "
+                "of --propose and --approve",
+            )
+        return _amend_replacement(
+            snapshot,
+            objectives,
+            index,
+            record,
+            actor=who,
+            rationale=(
+                _require("missing-field", rationale, "rationale") if propose else ""
+            ),
+            criterion=criterion,
+            replacement=replacement,
+            classification=classification,
+            authority=authority,
+            approved_by=approved_by,
+            propose=propose,
+            decided_at=decided,
+        )
     why = _require("missing-field", rationale, "rationale")
     name = _require("missing-field", field, "field")
     known = set(planning_state.ObjectiveRecord.model_fields)
@@ -962,7 +1034,6 @@ def amend_objective(
                 else ""
             ),
         )
-    decided = _as_date(decided_at, "decided_at")
     sources = [
         {**item.model_dump(), "findings": list(item.findings)}
         for item in record.sources
@@ -985,6 +1056,187 @@ def amend_objective(
         snapshot,
         _replaced(objectives, index, candidate),
     )
+
+
+def _amend_replacement(
+    snapshot: _Snapshot,
+    objectives: Sequence[planning_state.ObjectiveRecord],
+    index: int,
+    record: planning_state.ObjectiveRecord,
+    *,
+    actor: str,
+    rationale: str,
+    criterion: str | None,
+    replacement: str | None,
+    classification: str | None,
+    authority: str | None,
+    approved_by: str | None,
+    propose: bool,
+    decided_at: date,
+) -> Transition:
+    """Propose or approve one criterion replacement, appending nothing twice.
+
+    Both acts name the criterion, its complete new text, the classification and
+    the authority instrument, because an approval identifies the proposal by
+    those facts - there is no amendment id to cite. A repeated proposal matches
+    an existing entry and a repeated approval rebuilds the identical record, so
+    either one is a no-op rather than a second appended entry.
+    """
+    named = _require("missing-field", criterion, "criterion")
+    declared = frozenset(item.id for item in record.criteria)
+    if named not in declared:
+        raise TransitionRefusal(
+            "unknown-criterion",
+            f"{record.id} declares no criterion {named!r}; name one of "
+            f"{', '.join(sorted(declared))}",
+        )
+    if record.state == "achieved":
+        raise TransitionRefusal(
+            "achieved-objective-stale",
+            f"{record.id} is achieved and its recorded evidence proves the "
+            f"admitted text of {named!r}, so a replacement cannot move that text "
+            f"- next: reopen {record.id}, revalidate the affected criterion, then "
+            "approve the replacement",
+        )
+    if record.state != "active":
+        raise TransitionRefusal(
+            "wrong-state",
+            f"{record.id} is {record.state}; a replacement is proposed and "
+            "approved while the objective is active",
+        )
+    text = _require("missing-field", replacement, "replacement")
+    change = _require("missing-field", classification, "classification")
+    instrument = _require("missing-field", authority, "authority")
+    recorded = [item.model_dump(exclude_none=True) for item in record.amendments]
+    if propose:
+        proposal = {
+            "actor": actor,
+            "date": decided_at,
+            "rationale": rationale,
+            "kind": "replacement",
+            "state": "proposed",
+            "criterion": named,
+            "replacement": text,
+            "classification": change,
+            "authority": instrument,
+        }
+        if proposal in recorded:
+            return _transition("amend", record.id, snapshot, objectives)
+        candidate = _recandidate(record, [*recorded, proposal])
+        return _transition(
+            "amend",
+            record.id,
+            snapshot,
+            _replaced(objectives, index, candidate),
+        )
+    approver = _require("missing-field", approved_by or actor, "approved_by")
+    position, entry = _find_replacement(record, named, text, change, instrument)
+    if entry is None:
+        raise TransitionRefusal(
+            "missing-proposal",
+            f"{record.id} holds no replacement of {named!r} with that text, "
+            "classification and authority to approve - next: propose it first, "
+            "then approve it",
+        )
+    if entry.state == "approved":
+        if entry.approved_by == approver and entry.approved_at == decided_at:
+            return _transition("amend", record.id, snapshot, objectives)
+        raise TransitionRefusal(
+            "already-approved",
+            f"{record.id} records this replacement of {named!r} as approved by "
+            f"{entry.approved_by!r} on {entry.approved_at}; a second approval of "
+            "the same text changes nothing - next: propose a new replacement if "
+            "the text changes",
+        )
+    refusal = _approval_refusal(change, approver)
+    if refusal is not None:
+        raise TransitionRefusal("unauthorised-approver", f"{record.id}: {refusal}")
+    if entry.actor == approver:
+        raise TransitionRefusal(
+            "self-approval",
+            f"{approver!r} proposed the replacement of {named!r} in {record.id}; "
+            "an approval is a second, independent act - next: obtain another "
+            "authority's approval",
+        )
+    amendments = list(recorded)
+    amendments[position] = {
+        **entry.model_dump(exclude_none=True),
+        "state": "approved",
+        "approved_by": approver,
+        "approved_at": decided_at,
+    }
+    candidate = _recandidate(record, amendments)
+    if candidate == record:
+        return _transition("amend", record.id, snapshot, objectives)
+    return _transition(
+        "amend",
+        record.id,
+        snapshot,
+        _replaced(objectives, index, candidate),
+    )
+
+
+def _find_replacement(
+    record: planning_state.ObjectiveRecord,
+    criterion: str,
+    replacement: str,
+    classification: str,
+    authority: str,
+) -> tuple[int | None, planning_state.AmendmentRecord | None]:
+    """Return the last matching replacement and its ledger position.
+
+    The acts name the proposal by its facts instead of an amendment id, so the
+    match is exact on the criterion, the text, the classification and the
+    authority instrument. The last match wins, mirroring the effective-text
+    derivation, which also reads the history in ledger order.
+    """
+    found: tuple[int | None, planning_state.AmendmentRecord | None] = (None, None)
+    for position, entry in enumerate(record.amendments):
+        if not entry.is_replacement:
+            continue
+        if (
+            entry.criterion == criterion
+            and entry.replacement == replacement
+            and entry.classification == classification
+            and entry.authority == authority
+        ):
+            found = (position, entry)
+    return found
+
+
+def _recandidate(
+    record: planning_state.ObjectiveRecord,
+    amendments: Sequence[Mapping[str, Any]],
+) -> planning_state.ObjectiveRecord:
+    """Rebuild ``record`` with ``amendments``, refusing what the loader refuses.
+
+    The whole record goes back through :class:`planning_state.ObjectiveRecord`
+    (see :func:`_rebuild`), so a replacement that breaks the amendment contract -
+    a ``weakens`` approved by anyone but the maintainer, a criterion the
+    objective does not declare, two entries an ambiguous history cannot separate -
+    is refused here with the model's own message rather than written.
+    """
+    try:
+        return _rebuild(record, amendments=list(amendments))
+    except ValidationError as exc:
+        raise TransitionRefusal(
+            "invalid-amendment",
+            f"{record.id}: {_first_validation_error(exc)}",
+        ) from exc
+
+
+def _approval_refusal(classification: str, approver: str) -> str | None:
+    """Return the authority policy's refusal, or ``None`` when the approval stands.
+
+    The policy lives once in :mod:`planning_acceptance`, which imports this
+    module, so the import is deferred to the call and no second role matrix is
+    defined here. This is the only place this module asks who may approve, and
+    it asks the same function the acceptance gate asks, so the write path and
+    the gate cannot disagree about an authority.
+    """
+    from planning_acceptance import INSIDE_SCOPE, may_approve
+
+    return may_approve(classification, INSIDE_SCOPE, approver)
 
 
 def _attach_finding(

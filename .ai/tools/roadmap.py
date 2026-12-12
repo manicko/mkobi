@@ -1781,7 +1781,10 @@ OBJECTIVE_VERB_HELP = (
     ("reject", "Reject an objective with an authorised decider and a reason."),
     ("supersede", "Supersede an objective with an existing successor."),
     ("reopen", "Return a deferred or rejected objective to active."),
-    ("amend", "Append an attributed amendment, attaching findings if named."),
+    (
+        "amend",
+        "Append an amendment, or propose/approve a criterion replacement.",
+    ),
 )
 
 
@@ -1881,7 +1884,8 @@ def _add_objective_arguments(parser: argparse.ArgumentParser, verb: str) -> None
             help="A finding already known at admission (repeatable).",
         )
         return
-    parser.add_argument("objective", help="The OBJ-NNN the transition acts on.")
+    if verb != "amend":
+        parser.add_argument("objective", help="The OBJ-NNN the transition acts on.")
     if verb == "achieve":
         parser.add_argument("--decided-by", dest="decided_by", required=True)
         parser.add_argument("--summary", required=True)
@@ -1909,15 +1913,69 @@ def _add_objective_arguments(parser: argparse.ArgumentParser, verb: str) -> None
         parser.add_argument("--actor", required=True)
         parser.add_argument("--rationale", required=True)
     elif verb == "amend":
+        parser.add_argument(
+            "--id",
+            dest="identifier",
+            required=True,
+            help="The OBJ-NNN the amendment acts on.",
+        )
         parser.add_argument("--actor", required=True)
-        parser.add_argument("--rationale", required=True)
-        parser.add_argument("--field", required=True)
+        parser.add_argument(
+            "--rationale",
+            default=None,
+            help="Why the amendment is made; required to propose or to record a "
+            "scope amendment.",
+        )
+        parser.add_argument(
+            "--field",
+            default=None,
+            help="The field a scope amendment authorises; refused beside "
+            "--replacement.",
+        )
         parser.add_argument(
             "--finding",
             action="append",
             default=[],
             metavar="SOURCE=FINDING",
             help="Attach a discovered finding to an admitted source (repeatable).",
+        )
+        parser.add_argument(
+            "--criterion",
+            default=None,
+            help="The Cn the replacement targets.",
+        )
+        parser.add_argument(
+            "--replacement",
+            default=None,
+            help="The complete new text the criterion becomes.",
+        )
+        parser.add_argument(
+            "--classification",
+            default=None,
+            help="'clarifies', 'strengthens' or 'weakens'.",
+        )
+        parser.add_argument(
+            "--authority",
+            default=None,
+            help="The instrument that authorises the change, such as a decision "
+            "register row.",
+        )
+        parser.add_argument(
+            "--approved-by",
+            dest="approved_by",
+            default=None,
+            help="The approving role (default: --actor).",
+        )
+        decision = parser.add_mutually_exclusive_group()
+        decision.add_argument(
+            "--propose",
+            action="store_true",
+            help="Record the replacement without approving it.",
+        )
+        decision.add_argument(
+            "--approve",
+            action="store_true",
+            help="Approve an existing proposal under the authority policy.",
         )
 
 
@@ -2096,11 +2154,18 @@ def _plan_objective(
     if verb == "amend":
         return planning_lifecycle.amend_objective(
             root,
-            options.objective,
+            options.identifier,
             actor=options.actor,
             rationale=options.rationale,
             field=options.field,
             findings=_finding_pairs(options.finding),
+            replacement=options.replacement,
+            criterion=options.criterion,
+            classification=options.classification,
+            authority=options.authority,
+            approved_by=options.approved_by,
+            propose=options.propose,
+            approve=options.approve,
             decided_at=options.date,
         )
     raise RoadmapError(f"unknown objective verb {verb!r}")

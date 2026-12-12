@@ -33,6 +33,7 @@ STATE_PATH = _TOOLS / "planning_state.py"
 WRITE_PATH = _TOOLS / "planning_write.py"
 LIFECYCLE_PATH = _TOOLS / "planning_lifecycle.py"
 GRAPH_PATH = _TOOLS / "planning_graph.py"
+ACCEPTANCE_PATH = _TOOLS / "planning_acceptance.py"
 ROADMAP_PATH = _TOOLS / "roadmap.py"
 
 OBJECTIVES_PATH = ".ai/objectives.yaml"
@@ -82,6 +83,15 @@ def planning_lifecycle(
 def planning_graph(planning_state: types.ModuleType) -> types.ModuleType:
     """Return the shared integrity engine, for the expiry assertion."""
     return _load("planning_graph", GRAPH_PATH)
+
+
+@pytest.fixture(scope="module")
+def planning_acceptance(
+    planning_state: types.ModuleType,
+    planning_lifecycle: types.ModuleType,
+) -> types.ModuleType:
+    """Return the acceptance gate, the one home of the authority policy."""
+    return _load("planning_acceptance", ACCEPTANCE_PATH)
 
 
 @pytest.fixture(scope="module")
@@ -626,6 +636,493 @@ def test_a_valid_amendment_appends_without_touching_the_original(
 
 
 # ---------------------------------------------------------------------------
+# Criterion replacement: propose and approve (420)
+# ---------------------------------------------------------------------------
+
+
+def _replacement_request(
+    planning_lifecycle: types.ModuleType,
+    root: Path,
+    *,
+    actor: str = "planner",
+    criterion: str = "C1",
+    replacement: str = "First criterion, clarified.",
+    classification: str = "clarifies",
+    authority: str = "EB-1",
+    rationale: str = "C1 overstates the requirement.",
+    approved_by: str | None = None,
+    approve: bool = False,
+) -> object:
+    """Return one proposal or approval request over OBJ-001."""
+    return planning_lifecycle.amend_objective(
+        root,
+        "OBJ-001",
+        actor=actor,
+        rationale=rationale,
+        criterion=criterion,
+        replacement=replacement,
+        classification=classification,
+        authority=authority,
+        approved_by=approved_by,
+        propose=not approve,
+        approve=approve,
+        decided_at=DECIDED,
+    )
+
+
+def _applied(
+    planning_lifecycle: types.ModuleType,
+    root: Path,
+    transition: object,
+) -> object:
+    """Apply one transition and return the result."""
+    return planning_lifecycle.apply_transition(root, transition)
+
+
+def test_a_proposal_is_pending_and_moves_the_text_only_once_approved(
+    planning_state: types.ModuleType,
+    planning_lifecycle: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """Propose records the replacement; approve makes it effective."""
+    root = _repository(tmp_path)
+    _admit(planning_lifecycle, root)
+    proposed = _replacement_request(planning_lifecycle, root)
+    assert not proposed.noop
+    _applied(planning_lifecycle, root, proposed)
+
+    record = _objective(planning_state, root)
+    amendment = record.amendments[-1]
+    assert amendment.kind == "replacement"
+    assert amendment.state == "proposed"
+    assert amendment.criterion == "C1"
+    assert amendment.replacement == "First criterion, clarified."
+    assert amendment.classification == "clarifies"
+    assert amendment.authority == "EB-1"
+    assert amendment.approved_by is None
+    assert amendment.approved_at is None
+    pending = record.effective_criterion("C1")
+    assert pending.amended is False
+    assert pending.effective == record.criteria[0].statement
+
+    _applied(
+        planning_lifecycle,
+        root,
+        _replacement_request(planning_lifecycle, root, actor="validator", approve=True),
+    )
+    record = _objective(planning_state, root)
+    assert len(record.amendments) == 1
+    approved = record.amendments[0]
+    assert approved.state == "approved"
+    assert approved.approved_by == "validator"
+    assert approved.approved_at == DECIDED
+    effective = record.effective_criterion("C1")
+    assert effective.amended is True
+    assert effective.effective == "First criterion, clarified."
+    assert record.criteria[0].statement == "First criterion."
+
+
+def test_a_proposal_is_pending_in_the_acceptance_gate(
+    planning_state: types.ModuleType,
+    planning_lifecycle: types.ModuleType,
+    planning_acceptance: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """The gate is neither asked to credit nor blocked by a pending proposal."""
+    root = _repository(tmp_path)
+    _admit(planning_lifecycle, root)
+    _applied(planning_lifecycle, root, _replacement_request(planning_lifecycle, root))
+    record = _objective(planning_state, root)
+    assert planning_acceptance.amendment_authority_refusals(record) == ()
+    assert record.effective_criterion("C1").replacements == ()
+
+
+def test_a_validator_approves_a_clarification_and_is_refused_a_weakening(
+    planning_state: types.ModuleType,
+    planning_lifecycle: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """The authority matrix decides the role, and the CLI adds no second one."""
+    root = _repository(tmp_path)
+    _admit(planning_lifecycle, root)
+    _applied(planning_lifecycle, root, _replacement_request(planning_lifecycle, root))
+    _applied(
+        planning_lifecycle,
+        root,
+        _replacement_request(planning_lifecycle, root, actor="validator", approve=True),
+    )
+    assert _objective(planning_state, root).amendments[0].state == "approved"
+
+    weakening = {
+        "classification": "weakens",
+        "authority": "maintainer",
+        "replacement": "First criterion, weakened.",
+        "rationale": "The verification is too expensive.",
+    }
+    _applied(
+        planning_lifecycle,
+        root,
+        _replacement_request(planning_lifecycle, root, **weakening),
+    )
+    with pytest.raises(planning_lifecycle.TransitionRefusal) as caught:
+        _replacement_request(
+            planning_lifecycle,
+            root,
+            actor="validator",
+            approve=True,
+            **weakening,
+        )
+    assert caught.value.code == "unauthorised-approver"
+    assert "maintainer" in caught.value.detail
+
+
+def test_the_maintainer_approves_a_weakening(
+    planning_state: types.ModuleType,
+    planning_lifecycle: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """A weakening is approved by the maintainer, with the authority and date."""
+    root = _repository(tmp_path)
+    _admit(planning_lifecycle, root)
+    weakening = {
+        "classification": "weakens",
+        "authority": "maintainer",
+        "replacement": "First criterion, weakened.",
+        "rationale": "The verification is too expensive.",
+    }
+    _applied(
+        planning_lifecycle,
+        root,
+        _replacement_request(planning_lifecycle, root, **weakening),
+    )
+    _applied(
+        planning_lifecycle,
+        root,
+        _replacement_request(
+            planning_lifecycle,
+            root,
+            actor="maintainer",
+            approve=True,
+            **weakening,
+        ),
+    )
+    record = _objective(planning_state, root)
+    amendment = record.amendments[-1]
+    assert amendment.state == "approved"
+    assert amendment.classification == "weakens"
+    assert amendment.authority == "maintainer"
+    assert amendment.approved_by == "maintainer"
+    assert amendment.approved_at == DECIDED
+    assert record.effective_criterion("C1").effective == "First criterion, weakened."
+
+
+def test_a_planner_cannot_approve_and_a_proposer_cannot_self_approve(
+    planning_lifecycle: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """The refusing role and the refusing identity are two separate refusals."""
+    root = _repository(tmp_path)
+    _admit(planning_lifecycle, root)
+    _applied(planning_lifecycle, root, _replacement_request(planning_lifecycle, root))
+    with pytest.raises(planning_lifecycle.TransitionRefusal) as by_role:
+        _replacement_request(
+            planning_lifecycle,
+            root,
+            actor="planner",
+            approve=True,
+        )
+    assert by_role.value.code == "unauthorised-approver"
+    assert "planner" in by_role.value.detail
+
+    root = _repository(tmp_path / "second")
+    _admit(planning_lifecycle, root)
+    _applied(
+        planning_lifecycle,
+        root,
+        _replacement_request(planning_lifecycle, root, actor="validator"),
+    )
+    with pytest.raises(planning_lifecycle.TransitionRefusal) as by_identity:
+        _replacement_request(
+            planning_lifecycle,
+            root,
+            actor="validator",
+            approve=True,
+        )
+    assert by_identity.value.code == "self-approval"
+
+
+def test_an_approval_without_a_proposal_is_refused(
+    planning_lifecycle: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """An approval names the proposal it approves; an absent one is refused."""
+    root = _repository(tmp_path)
+    _admit(planning_lifecycle, root)
+    with pytest.raises(planning_lifecycle.TransitionRefusal) as caught:
+        _replacement_request(
+            planning_lifecycle,
+            root,
+            actor="validator",
+            approved_by="validator",
+            approve=True,
+        )
+    assert caught.value.code == "missing-proposal"
+
+
+def test_an_already_approved_replacement_refuses_a_second_approval(
+    planning_lifecycle: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """A different approver of the same text is refused, not silently recorded."""
+    root = _repository(tmp_path)
+    _admit(planning_lifecycle, root)
+    _applied(planning_lifecycle, root, _replacement_request(planning_lifecycle, root))
+    _applied(
+        planning_lifecycle,
+        root,
+        _replacement_request(planning_lifecycle, root, actor="validator", approve=True),
+    )
+    with pytest.raises(planning_lifecycle.TransitionRefusal) as caught:
+        _replacement_request(
+            planning_lifecycle,
+            root,
+            actor="maintainer",
+            approve=True,
+        )
+    assert caught.value.code == "already-approved"
+
+
+def test_an_achieved_objective_cannot_be_amended(
+    planning_state: types.ModuleType,
+    planning_lifecycle: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """An achieved objective is refused until it is reopened and revalidated."""
+    root = _repository(tmp_path)
+    _admit(planning_lifecycle, root)
+    _applied(planning_lifecycle, root, _replacement_request(planning_lifecycle, root))
+    achieved = planning_lifecycle.achieve_objective(
+        root,
+        "OBJ-001",
+        decided_by="validator",
+        summary="Built.",
+        rationale="proven",
+        evidence=_evidence(planning_lifecycle),
+        decided_at=DECIDED,
+    )
+    _applied(planning_lifecycle, root, achieved)
+    assert _objective(planning_state, root).state == "achieved"
+
+    with pytest.raises(planning_lifecycle.TransitionRefusal) as caught:
+        _replacement_request(
+            planning_lifecycle,
+            root,
+            actor="validator",
+            approve=True,
+        )
+    assert caught.value.code == "achieved-objective-stale"
+    assert "OBJ-001" in caught.value.detail
+    assert "reopen" in caught.value.detail
+    assert "revalidate" in caught.value.detail
+    assert "approve" in caught.value.detail
+    assert caught.value.action
+
+
+def test_a_repeated_proposal_and_approval_append_nothing(
+    planning_state: types.ModuleType,
+    planning_lifecycle: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """The candidate record is the idempotency key: a repeat is a no-op."""
+    root = _repository(tmp_path)
+    _admit(planning_lifecycle, root)
+    first = _replacement_request(planning_lifecycle, root)
+    assert not first.noop
+    _applied(planning_lifecycle, root, first)
+    again = _replacement_request(planning_lifecycle, root)
+    assert again.noop
+    assert len(_objective(planning_state, root).amendments) == 1
+
+    approve = _replacement_request(
+        planning_lifecycle,
+        root,
+        actor="validator",
+        approve=True,
+    )
+    assert not approve.noop
+    _applied(planning_lifecycle, root, approve)
+    repeated = _replacement_request(
+        planning_lifecycle,
+        root,
+        actor="validator",
+        approve=True,
+    )
+    assert repeated.noop
+    _applied(planning_lifecycle, root, repeated)
+    record = _objective(planning_state, root)
+    assert len(record.amendments) == 1
+    assert record.amendments[0].state == "approved"
+
+
+def test_two_replacements_stay_ordered_and_the_second_is_effective(
+    planning_state: types.ModuleType,
+    planning_lifecycle: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """History is append-only and the last approved replacement wins."""
+    root = _repository(tmp_path)
+    _admit(planning_lifecycle, root)
+    for replacement, rationale in (
+        ("First criterion, clarified.", "A first clarification."),
+        ("First criterion, clarified and tightened.", "A later tightening."),
+    ):
+        _applied(
+            planning_lifecycle,
+            root,
+            _replacement_request(
+                planning_lifecycle,
+                root,
+                replacement=replacement,
+                rationale=rationale,
+            ),
+        )
+        _applied(
+            planning_lifecycle,
+            root,
+            _replacement_request(
+                planning_lifecycle,
+                root,
+                actor="validator",
+                replacement=replacement,
+                rationale=rationale,
+                approve=True,
+            ),
+        )
+    record = _objective(planning_state, root)
+    assert len(record.amendments) == 2
+    assert all(item.state == "approved" for item in record.amendments)
+    effective = record.effective_criterion("C1")
+    assert len(effective.replacements) == 2
+    assert effective.effective == "First criterion, clarified and tightened."
+    assert effective.admitted == "First criterion."
+
+
+def test_the_approval_asks_the_one_authority_policy(
+    planning_lifecycle: types.ModuleType,
+    planning_acceptance: types.ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """The decision is the policy's: no second role matrix exists in this module."""
+    root = _repository(tmp_path)
+    _admit(planning_lifecycle, root)
+    _applied(planning_lifecycle, root, _replacement_request(planning_lifecycle, root))
+
+    calls: list[tuple[str, str, str]] = []
+
+    def recorder(classification: str, change_class: str, role: str) -> None:
+        calls.append((classification, change_class, role))
+        return None
+
+    monkeypatch.setattr(planning_acceptance, "may_approve", recorder)
+    _applied(
+        planning_lifecycle,
+        root,
+        _replacement_request(planning_lifecycle, root, actor="validator", approve=True),
+    )
+    assert calls == [("clarifies", planning_acceptance.INSIDE_SCOPE, "validator")]
+
+    root = _repository(tmp_path / "second")
+    _admit(planning_lifecycle, root)
+    _applied(planning_lifecycle, root, _replacement_request(planning_lifecycle, root))
+    monkeypatch.setattr(
+        planning_acceptance,
+        "may_approve",
+        lambda *arguments: "the policy refused it",
+    )
+    with pytest.raises(planning_lifecycle.TransitionRefusal) as caught:
+        _replacement_request(
+            planning_lifecycle,
+            root,
+            actor="validator",
+            approve=True,
+        )
+    assert caught.value.code == "unauthorised-approver"
+    assert "the policy refused it" in caught.value.detail
+    assert not any(
+        value for value in vars(planning_lifecycle).values()
+        if isinstance(value, dict) and "clarifies" in value
+    ), "the lifecycle module must not restate the authority matrix"
+
+
+def test_both_decisions_in_one_request_are_refused(
+    planning_lifecycle: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """One amendment is proposed or approved, never both."""
+    root = _repository(tmp_path)
+    _admit(planning_lifecycle, root)
+    with pytest.raises(planning_lifecycle.TransitionRefusal) as caught:
+        planning_lifecycle.amend_objective(
+            root,
+            "OBJ-001",
+            actor="planner",
+            rationale="Both at once.",
+            criterion="C1",
+            replacement="First criterion, clarified.",
+            classification="clarifies",
+            authority="EB-1",
+            propose=True,
+            approve=True,
+            decided_at=DECIDED,
+        )
+    assert caught.value.code == "ambiguous-request"
+
+
+def test_a_replacement_that_breaks_the_schema_is_refused_as_an_amendment(
+    planning_lifecycle: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """A criterion the objective does not declare is refused before it is written."""
+    root = _repository(tmp_path)
+    _admit(planning_lifecycle, root)
+    with pytest.raises(planning_lifecycle.TransitionRefusal) as generic:
+        _replacement_request(planning_lifecycle, root, criterion=None)
+    assert generic.value.code == "missing-field"
+
+    with pytest.raises(planning_lifecycle.TransitionRefusal) as unknown:
+        _replacement_request(planning_lifecycle, root, criterion="C9")
+    assert unknown.value.code == "unknown-criterion"
+
+    with pytest.raises(planning_lifecycle.TransitionRefusal) as invalid:
+        _replacement_request(
+            planning_lifecycle,
+            root,
+            classification="weakens",
+            authority="EB-1",
+            replacement="First criterion, weakened.",
+        )
+    assert invalid.value.code == "invalid-amendment"
+    assert "maintainer" in invalid.value.detail
+
+
+def test_the_amendment_refusals_name_a_next_action(
+    planning_lifecycle: types.ModuleType,
+) -> None:
+    """Every new code is documented, so a caller can print what clears it."""
+    for code in (
+        "ambiguous-request",
+        "missing-proposal",
+        "already-approved",
+        "self-approval",
+        "unauthorised-approver",
+        "achieved-objective-stale",
+        "invalid-amendment",
+    ):
+        assert planning_lifecycle.REFUSAL_CODES[code]
+
+
+# ---------------------------------------------------------------------------
 # Admission refusals and the state machine
 # ---------------------------------------------------------------------------
 
@@ -932,6 +1429,128 @@ def test_the_cli_usage_error_exits_two(
     root = _repository(tmp_path)
     code = roadmap.main(["objective", "admit", "--owner", "tech-lead", "--root", str(root)])
     assert code == 2
+
+
+def _replacement_arguments(
+    root: Path,
+    *,
+    approve: bool = False,
+    actor: str = "planner",
+) -> list[str]:
+    """Return the CLI arguments that propose or approve the C1 replacement."""
+    return [
+        "objective",
+        "amend",
+        "--id",
+        "OBJ-001",
+        "--criterion",
+        "C1",
+        "--replacement",
+        "First criterion, clarified.",
+        "--classification",
+        "clarifies",
+        "--authority",
+        "EB-1",
+        "--actor",
+        actor,
+        "--rationale",
+        "C1 overstates the requirement.",
+        "--date",
+        "2026-12-12",
+        "--approve" if approve else "--propose",
+        "--root",
+        str(root),
+    ]
+
+
+def test_the_amend_cli_proposes_dry_run_then_applies_and_approves(
+    planning_state: types.ModuleType,
+    roadmap: types.ModuleType,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """The replacement verb keeps the diff-by-default and the apply journal."""
+    root = _repository(tmp_path)
+    assert roadmap.main([*_admit_arguments(root), "--apply"]) == 0
+    capsys.readouterr()
+    before = (root / OBJECTIVES_PATH).read_bytes()
+
+    dry = roadmap.main(_replacement_arguments(root))
+    output = capsys.readouterr().out
+    assert dry == 0
+    assert "--- a/.ai/objectives.yaml" in output
+    assert "dry run" in output
+    assert (root / OBJECTIVES_PATH).read_bytes() == before
+
+    assert roadmap.main([*_replacement_arguments(root), "--apply"]) == 0
+    assert "applied OBJ-001" in capsys.readouterr().out
+    assert _objective(planning_state, root).amendments[-1].state == "proposed"
+
+    assert roadmap.main([*_replacement_arguments(root), "--apply"]) == 0
+    assert "no change" in capsys.readouterr().out
+    assert len(_objective(planning_state, root).amendments) == 1
+
+    approve = _replacement_arguments(root, approve=True, actor="validator")
+    assert roadmap.main([*approve, "--apply"]) == 0
+    capsys.readouterr()
+    record = _objective(planning_state, root)
+    assert record.amendments[0].state == "approved"
+    assert record.effective_criterion("C1").effective == "First criterion, clarified."
+
+    assert roadmap.main([*approve, "--apply"]) == 0
+    assert "no change" in capsys.readouterr().out
+    assert len(_objective(planning_state, root).amendments) == 1
+
+
+def test_the_amend_cli_refuses_a_field_addressed_replacement(
+    planning_state: types.ModuleType,
+    roadmap: types.ModuleType,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """``field: statement`` is still a protected field, not an amendment path."""
+    root = _repository(tmp_path)
+    assert roadmap.main([*_admit_arguments(root), "--apply"]) == 0
+    capsys.readouterr()
+    code = roadmap.main([
+        "objective",
+        "amend",
+        "--id",
+        "OBJ-001",
+        "--actor",
+        "tech-lead",
+        "--rationale",
+        "A new promise.",
+        "--field",
+        "statement",
+        "--replacement",
+        "A rewritten statement.",
+        "--root",
+        str(root),
+    ])
+    output = capsys.readouterr().out
+    assert code == 1
+    assert "refused [protected-field]" in output
+    assert _objective(planning_state, root).statement == (
+        "One product problem the planning workflow must solve."
+    )
+
+    legacy = roadmap.main([
+        "objective",
+        "amend",
+        "--id",
+        "OBJ-001",
+        "--actor",
+        "tech-lead",
+        "--rationale",
+        "C1 is read as covering the ledger only.",
+        "--field",
+        "criteria",
+        "--root",
+        str(root),
+    ])
+    assert legacy == 0
+    assert "--- a/.ai/objectives.yaml" in capsys.readouterr().out
 
 
 # ---------------------------------------------------------------------------

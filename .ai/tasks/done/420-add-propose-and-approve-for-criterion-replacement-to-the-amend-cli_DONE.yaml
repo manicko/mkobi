@@ -1,7 +1,7 @@
 id: '420'
 title: "Add propose and approve for criterion replacement to the objective amend CLI"
 type: implementation
-status: pending
+status: done
 priority: high
 risk: high
 roadmap_milestone: AMD-01
@@ -157,3 +157,55 @@ amendments:
       amendment, did not pin the protected-field refusal, and did not state the achieved-objective
       revalidation refusal. REFUSAL_CODES and _objective_transition joined the file targets so the new
       codes and the forwarded facts are owned. The original criteria stay above.
+
+closure:
+  state: done
+  closed_by: implementor
+  closed_at: 2026-12-12
+  revision: 41184927c2628215b26db9bf0d289cefefbc5825
+  evidence:
+    - >-
+      uv run --no-sync pytest tests/test_planning_lifecycle.py -q --no-cov -> 37
+      passed (21 before this task, 16 added). Host only: no Docker and no
+      container was used or required
+    - >-
+      uv run --no-sync ruff check .ai/tools/planning_lifecycle.py
+      .ai/tools/roadmap.py tests/test_planning_lifecycle.py -> All checks passed!
+    - >-
+      uv run --no-sync python .ai/tools/roadmap.py check -> 0 fail, 29 warn
+      (exit 0); .ai/objectives.yaml is unchanged by this task: no amendment was
+      written to the live ledger
+    - >-
+      propose then approve: a planner appends kind replacement with state
+      proposed, criterion, replacement, classification and authority and no
+      approved_by/approved_at; the effective text stays the admitted statement
+      and planning_acceptance.amendment_authority_refusals reports nothing, so
+      the proposal is pending in the gate. Approval by a validator (clarifies)
+      sets state approved, approved_by and approved_at, and the effective text
+      becomes the replacement while the admitted statement is unchanged
+    - >-
+      authority: approval calls planning_acceptance.may_approve with the
+      inside-approved-scope change class - a monkeypatched policy is invoked with
+      ('clarifies', 'inside-approved-scope', 'validator') and a policy refusal is
+      honoured - so the module defines no second role matrix. A validator
+      approval of weakens is refused as unauthorised-approver, the maintainer
+      approval of the same weakens is recorded, a planner approval is refused by
+      role, and a proposer approving its own proposal is refused as
+      self-approval
+    - >-
+      refusals: approving without a proposal is missing-proposal, a different
+      approver of an already approved text is already-approved, an achieved
+      objective is achieved-objective-stale naming OBJ-001 and the reopen ->
+      revalidate -> approve action, a missing criterion is missing-field, an
+      undeclared criterion is unknown-criterion, proposing and approving at once
+      is ambiguous-request, and a replacement the schema refuses (a weakens with
+      a non-maintainer authority) is invalid-amendment. field: statement with a
+      replacement is still protected-field, and no existing refusal code changed
+      its name or text
+    - >-
+      ordering and idempotency: two approved replacements stay in ledger order
+      and the second is effective; a repeated propose and a repeated approve each
+      report no change (the exclude_none=True proposal key and the candidate
+      record comparison) and append nothing; the CLI prints the exact diff and
+      writes nothing without --apply, applies through the journal with --apply,
+      and re-runs as 'no change'
