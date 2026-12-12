@@ -1,7 +1,7 @@
 id: '408'
 title: "Gate a batch parent's closure on integrated acceptance by an independent Validator"
 type: implementation
-status: pending
+status: done
 priority: high
 risk: high
 roadmap_milestone: EB-01
@@ -162,3 +162,19 @@ documentation_impact:
     The acceptance contract is stated once by task 411 in the process document and once as a caller rule
     by 412; this task implements it. The gate's own report is its code-level reference, and 411's
     acceptance checks the two agree rather than restating either.
+
+closure:
+  state: done
+  closed_by: implementor
+  closed_at: 2026-12-12
+  revision: 7fbd18f2f994ab3bbb41016c85dc2ff85fc4452f
+  evidence:
+    - "uv run --no-sync pytest tests/test_check_task_move.py tests/test_planning_acceptance.py tests/test_planning_lifecycle.py -q --no-cov: 88 passed (43 helper, 24 acceptance, 21 lifecycle)"
+    - "uv run --no-sync pytest tests/test_planning_state.py tests/test_planning_graph.py tests/test_planning_retention.py tests/test_planning_write.py tests/test_planning_docs.py tests/test_planning_migrate.py tests/test_roadmap_render.py -q --no-cov: 228 passed"
+    - "uv run --no-sync ruff check .agents/skills/implement-multiple-tasks/scripts/check_task_move.py .ai/tools/planning_acceptance.py .ai/tools/roadmap.py tests/test_check_task_move.py tests/test_planning_acceptance.py: All checks passed!"
+    - "uv run --no-sync python .ai/tools/roadmap.py check: 0 fail, 29 warn (exit 0) before and after; the live corpus holds 0 records with batch_parent, so the new branch is silent"
+    - "eight refusal codes on fixtures: BATCH-MEMBER-OPEN, BATCH-CRITERION-UNMAPPED, BATCH-SELF-ACCEPTANCE, BATCH-VALIDATION-ARTEFACT-MISSING, BATCH-MEMBER-UNDISPOSED, BATCH-VERIFIER-NOT-INDEPENDENT, BATCH-CANCELLED-UNAMENDED, BATCH-MEMBER-REOPENED; each names the offending index, member or actor"
+    - "a valid batch parent (terminal members, AC1..ACn mapped, validator as closed_by, durable .ai/tasks/validation/ report) closes end to end in a real git fixture; a cancelled member closes only with an AMENDMENT: evidence entry"
+    - "non-batch closure is unchanged: the existing helper and acceptance suites pass unmodified, and a direct closure_findings call returns the exact prior list for an implementation and a research record"
+    - "a reopened member after the parent recorded done is reported by roadmap check as a closure-state finding carrying BATCH-MEMBER-REOPENED"
+    - "the acceptance gate gains one read-only cross-check that loads and calls the helper; a self-accepted done batch parent is a batch-acceptance BLOCKED precondition naming the parent id"
