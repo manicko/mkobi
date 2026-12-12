@@ -2896,9 +2896,7 @@ class DashboardQueryService:
         refused for such a package, so they cannot vary).
         """
         candidates = (
-            _OPTION_CONTEXT_SLOTS_V2
-            if entity_scope_mode
-            else _OPTION_CONTEXT_SLOTS_V1
+            _OPTION_CONTEXT_SLOTS_V2 if entity_scope_mode else _OPTION_CONTEXT_SLOTS_V1
         )
 
         def read(vary: OptionContextSlot | None) -> tuple[object, ...]:
@@ -2955,9 +2953,7 @@ class DashboardQueryService:
         advertisers = (
             ()
             if entity_scope_mode
-            else (
-                pick(OptionContextSlot.ADVERTISERS, "probe-adv-a", "probe-adv-b"),
-            )
+            else (pick(OptionContextSlot.ADVERTISERS, "probe-adv-a", "probe-adv-b"),)
         )
         return RowScope(
             audience=pick(
