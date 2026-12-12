@@ -24,6 +24,11 @@ priority: high
 # After the documentation lane so the documents being verified are the delivered ones. The verifier
 # re-runs task 370's protocol on the delivered code and compares against 370's recorded run set; it
 # never measures its own implementation, because it implements nothing.
+#
+# Verification round 2 (2026-12-12): the verdict at `362bfa2b` is REQUIRES REWORK with three blocking
+# findings, so the rework must land before the re-run. 379 carries B1 (G11's reduction executed twice)
+# and 380 carries B2 and B3 (the formatter and contract gates). The edges are added, the criteria are
+# not touched: the re-run judges the same nine conditions and the same per-task acceptances.
 depends_on:
   - "369"
   - "370"
@@ -34,6 +39,8 @@ depends_on:
   - "375"
   - "376"
   - "377"
+  - "379"
+  - "380"
 
 verifies:
   - "369"
