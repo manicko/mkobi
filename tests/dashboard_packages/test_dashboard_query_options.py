@@ -875,6 +875,11 @@ async def test_full_option_store_costs_one_statement_per_predicate_context(
     assert "min(" in bounds[0].sql and "max(" in bounds[0].sql
     assert len(reads) == 4
     assert not [read for read in reads if "count(DISTINCT" in read.sql]
+    # No third statement shape exists on this path: a reintroduced coverage
+    # aggregate would appear here, and a re-split vocabulary would break the
+    # three-group count above.
+    kinds = {"vocabulary" if "unnest(" in read.sql else "bounds" for read in reads}
+    assert kinds == {"vocabulary", "bounds"}
 
     # The year vocabulary shares its statement with the entity one: one
     # statement, two page windows, and the year expression beside the entity's.
@@ -946,7 +951,9 @@ def _slot_probe(service, control, slot, measures):
             if slot is OptionContextSlot.DIMENSION_MODE
             else DashboardQueryDimensionMode.BRAND
         ),
-        category_ids=["probe-b"] if slot is OptionContextSlot.CATEGORY_IDS else ["probe-a"],
+        category_ids=["probe-b"]
+        if slot is OptionContextSlot.CATEGORY_IDS
+        else ["probe-a"],
         entity_ids=["probe-b"] if slot is OptionContextSlot.ENTITY_IDS else ["probe-a"],
     )
     dim_key = service._data_vocabulary_key(control, entity_scope)
@@ -967,9 +974,7 @@ def _slot_probe(service, control, slot, measures):
             if slot is OptionContextSlot.DATE_INTERVAL
             else date(2020, 12, 31)
         ),
-        profile_year=(
-            2024 if slot is OptionContextSlot.PROFILE_YEAR else 2023
-        ),
+        profile_year=(2024 if slot is OptionContextSlot.PROFILE_YEAR else 2023),
         display_brands=(),
         entity_scope=entity_scope,
     )
@@ -1040,7 +1045,10 @@ async def test_context_slots_appear_on_the_wire_and_change_no_option_page(
     page_requests = _control_options(*(control.id for control in definition.filters))
     response = await _options(service, result, options=page_requests)
     payload = response.model_dump(mode="json")
-    wire = {control["control_id"]: control["context_slots"] for control in payload["context"]["controls"]}
+    wire = {
+        control["control_id"]: control["context_slots"]
+        for control in payload["context"]["controls"]
+    }
     assert wire["entity_ids"] == [
         "audience",
         "category_ids",
@@ -1056,4 +1064,3 @@ async def test_context_slots_appear_on_the_wire_and_change_no_option_page(
     for page_request, page in zip(page_requests, response.options, strict=True):
         legacy = await _legacy_page(service, result, request, page_request)
         assert page.model_dump() == legacy.model_dump()
-

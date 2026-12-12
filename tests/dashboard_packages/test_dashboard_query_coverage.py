@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from pydantic import ValidationError
 from sqlalchemy import delete
 
 from mkobi.db.models.aggregated_data import AggregatedData
@@ -29,6 +30,7 @@ from mkobi.db.models.layout import Layout
 from mkobi.db.repositories.dashboard_query_repo import RowScope
 from mkobi.models.dashboard_package import DashboardPackageApplyResult
 from mkobi.models.dashboard_query import (
+    CoverageMetadata,
     DashboardPackageQueryRequest,
     DashboardPackageQueryResponse,
     QueryOptionControl,
@@ -1529,3 +1531,23 @@ async def test_chart_read_keeps_observed_only_with_exact_counters(
         "observed_date_count": len(days),
         "observed_gaps": True,
     }
+
+
+def test_no_payload_can_default_to_an_observed_zero():
+    """An omitted discriminator is refused; an omitted block states uncomputed.
+
+    The pre-task trap was a ``CoverageMetadata`` default of ``observed_only``
+    with zeroed counters, so omitting the block published a false "zero dates
+    observed". Construction now requires the discriminator, and the response's
+    own default is ``uncomputed`` — the only path by which an uncomputed read
+    could be read as a measured zero is closed at the type.
+    """
+    with pytest.raises(ValidationError):
+        CoverageMetadata()
+    assert (
+        CoverageMetadata(coverage=DashboardQueryCoverage.UNCOMPUTED).coverage
+        is DashboardQueryCoverage.UNCOMPUTED
+    )
+    default = DashboardPackageQueryResponse.model_fields["coverage"].default_factory
+    assert default is not None
+    assert default().coverage is DashboardQueryCoverage.UNCOMPUTED

@@ -477,3 +477,21 @@ def capture_query_reads(
         yield reads
     finally:
         event.remove(engine, "after_cursor_execute", record)
+
+
+def explain_statement(read: QueryRead) -> tuple[str, dict[str, object]]:
+    """One captured statement re-addressable for ``EXPLAIN`` with its own values.
+
+    The production statement is planned exactly as the driver issued it: the
+    captured text keeps every scalar cast and predicate order, and the ``$n``
+    parameters become named binds for the planning call. A statement rebuilt by
+    hand in a test would plan a different query, so tests assert the plan of
+    what actually ran. A driver-level ``$n::TYPE`` becomes ``CAST(:pn AS TYPE)``
+    because a bind followed by ``::`` is not parsed by the statement text.
+    """
+    import re
+
+    sql = " ".join(read.sql.split())
+    sql = re.sub(r"\$(\d+)::([A-Za-z_]+(?:\[\])?)", r"CAST(:p\1 AS \2)", sql)
+    sql = re.sub(r"\$(\d+)", r":p\1", sql)
+    return sql, {f"p{index}": value for index, value in enumerate(read.parameters, 1)}

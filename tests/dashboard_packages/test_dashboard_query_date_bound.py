@@ -342,18 +342,74 @@ async def test_malformed_extremal_stored_date_still_fails_explicitly(
     assert "2026-02-31" in str(failure.value)
 
 
+def capture_period_bounds_statement(reads: list[fx.QueryRead]) -> fx.QueryRead:
+    """The one statement ``_observed_bounds`` issued, never a rebuilt select.
+
+    The production method is the only thing that knows its own statement: it
+    aggregates the stored text key through ``min``/``max`` and casts the two
+    scalar results. A test that rebuilds the select can silently drop those
+    casts and then "assert the plan" of a statement production never runs.
+    """
+    (statement,) = reads
+    sql = " ".join(statement.sql.split())
+    assert "min(" in sql and "max(" in sql, sql
+    return statement
+
+
+async def explain_period_bounds(
+    maker: async_sessionmaker[AsyncSession], statement: fx.QueryRead
+) -> str:
+    """``EXPLAIN (ANALYZE, BUFFERS)`` the captured statement with its own values."""
+    named, parameters = fx.explain_statement(statement)
+    async with maker() as db:
+        return "\n".join(
+            str(row[0])
+            for row in (
+                await db.execute(
+                    text("EXPLAIN (ANALYZE, BUFFERS) " + named), parameters
+                )
+            ).all()
+        )
+
+
+async def test_period_bounds_statement_is_the_captured_production_statement(
+    managed_query_env: Any,
+) -> None:
+    """The plan check below must plan the statement production actually issues.
+
+    This is the identity half, enabled on the fixture: the captured statement is
+    an aggregate over the stored text key with a scalar cast on each result, so
+    the plan assertion cannot be satisfied by a hand-written select that plans a
+    different query.
+    """
+    maker, _actor, _service, result = managed_query_env
+    repo = DashboardQueryRepository()
+    graph_id = next(iter(result.binding.runtime_ids.graphs.values()))
+    dashboard_id = result.dashboard_id
+    context = RowScope(audience=None, measure=fx.MEASURES[0])
+    async with maker() as db:
+        with fx.capture_query_reads(maker) as reads:
+            await repo._observed_bounds(graph_id, dashboard_id, context, db)
+
+    sql = " ".join(capture_period_bounds_statement(reads).sql.split())
+    assert "CAST(min(dims ->> 'date') AS DATE)" in sql, sql
+    assert "CAST(max(dims ->> 'date') AS DATE)" in sql, sql
+    # The row-level cast is what defeats the index; the scalar cast is the fix.
+    assert "min(CAST(" not in sql and "max(CAST(" not in sql, sql
+
+
 @pytest.mark.skip(
     reason=(
-        "Fixture has five rows per graph, so the planner chooses a sequential scan "
-        "regardless of the statement's sargability; steering it here would mean "
-        "disabling sequential scans, which proves nothing about the real planner. "
-        "The access path is pinned on the documented 269,892-row Theiss graph in "
-        ".ai/tmp/dai-01/370-observed-bounds-explain.txt: the period-control "
-        "statement is two Index Scans of idx_aggregated_data_dashboard_graph_date "
-        "(forward + backward, Buffers shared=8, ~2.7 ms) with no sequential scan, "
-        "against the typed statement's Parallel Seq Scan (Buffers 87,669). Owner: "
-        "DAI-01 implementor. Scheduled removal 2027-01-31, or when task 378 seeds "
-        "the documented row count."
+        "The five-row fixture cannot steer the planner: a sequential scan of "
+        "aggregated_data is cheaper than an index scan at this size, so the plan "
+        "assertion would fail for a reason unrelated to the statement's "
+        "sargability. The same assertion runs enabled on the documented 269,892-row "
+        "count in tests/dashboard_packages/test_managed_options_latency_benchmark.py"
+        "::test_period_bounds_statement_uses_the_date_index_at_the_documented_count, "
+        "which reports the chosen node and index; the real store's plan is recorded "
+        "in .ai/research/dai-01-option-read-benchmark.md. Owner: DAI-01 implementor. "
+        "Scheduled removal 2027-01-31, or when this fixture seeds the documented "
+        "row count."
     )
 )
 async def test_period_bounds_statement_uses_the_date_index(
@@ -361,30 +417,18 @@ async def test_period_bounds_statement_uses_the_date_index(
 ) -> None:
     """EXPLAIN the period-control statement; it must use the date index.
 
-    Held as the exact assertion to enable once a fixture can steer the planner
-    (see the skip reason for the recorded dataset plan evidence).
+    The statement is the exact one ``_observed_bounds`` issued (captured from the
+    connection, casts included), so the assertion cannot be met by a
+    slightly different select.
     """
     maker, _actor, _service, result = managed_query_env
     repo = DashboardQueryRepository()
     graph_id = next(iter(result.binding.runtime_ids.graphs.values()))
     dashboard_id = result.dashboard_id
-    key = repo._date_key()
     context = RowScope(audience=None, measure=fx.MEASURES[0])
-    statement = select(
-        func.min(key),
-        func.max(key),
-    ).where(*repo.row_conditions(graph_id, dashboard_id, context))
-    sql = str(
-        statement.compile(
-            dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True}
-        )
-    )
     async with maker() as db:
-        plan = "\n".join(
-            str(row[0])
-            for row in (
-                await db.execute(text("EXPLAIN (ANALYZE, BUFFERS) " + sql))
-            ).all()
-        )
+        with fx.capture_query_reads(maker) as reads:
+            await repo._observed_bounds(graph_id, dashboard_id, context, db)
+    plan = await explain_period_bounds(maker, capture_period_bounds_statement(reads))
     assert "idx_aggregated_data_dashboard_graph_date" in plan, plan
     assert "Seq Scan on aggregated_data" not in plan, plan
