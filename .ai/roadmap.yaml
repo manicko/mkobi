@@ -35,14 +35,14 @@ milestones:
     plan: .ai/plans/86-ingestion-artifacts-execution-plan.md
     review_by: 2026-12-22
     accepts_when:
-      - Every failure class carries one domain code from source through admission and durable detail
-      - Year-over-year entity keys derive from the declared group-by keys
-      - Graph preflight blocks both write tables being cleared when a declared dimension or measure is missing
-      - One bounded vocabulary rebuild runs unconditionally in both write modes
-      - APPEND refuses an incompatible stored measure-key set before any mutation
-      - Writer and reader share one numeric renderer; no legacy data repair is required because no legacy data exists
-      - Legacy jobs carry a deterministic identity, refusal is inspected, claim is conditional and settlement is cohort-gated
-      - Operator documentation matches the shipped keys, expressions and field list
+      - "C1 · OBJ-002/C1 - domain code per failure class"
+      - "C2 · OBJ-002/C2 - group-by-derived year-over-year keys"
+      - "C3 · OBJ-002/C3 - preflight clear guard"
+      - "C4 · OBJ-002/C4 - single vocabulary refresh"
+      - "C5 · OBJ-002/C5 - measure-key compatibility refusal"
+      - "C6 · OBJ-002/C6 - shared numeric formatting"
+      - "C7 · OBJ-002/C7 - legacy job lifecycle"
+      - "C8 · OBJ-002/C8 - operator doc parity"
 
   - id: PA-ING-06
     track: pa-ing
@@ -52,15 +52,15 @@ milestones:
     plan: .ai/plans/86-ingestion-artifacts-execution-plan.md
     review_by: 2026-12-22
     accepts_when:
-      - UPLOAD_STORAGE_UNAVAILABLE is published across every tier
-      - One volume guard primitive with a positive reserve setting
-      - Legacy uploads refuse above the reserve without leaving a partial
-      - Fixed stripes serialize open and acquire only; the per-batch mutex stays non-blocking
-      - Lock retirement is bounded and the historical pass is cursored and counted
-      - Managed members and worker intermediates respect the same reserve and leave no partial
-      - Staging residence resolves under the single configured root, with a non-creating resolver for the sweep
-      - Capacity and lock runbooks exist and the counters are published on the existing component
-      - Container and constrained-volume acceptance passes with plan 10 and plan 11
+      - "C1 · OBJ-003/C1 - UPLOAD_STORAGE_UNAVAILABLE across tiers"
+      - "C2 · OBJ-003/C2 - one volume guard with reserve"
+      - "C3 · OBJ-003/C3 - over-reserve refusal"
+      - "C4 · OBJ-003/C4 - stripe serialization, non-blocking mutex"
+      - "C5 · OBJ-003/C5 - bounded lock retirement"
+      - "C6 · OBJ-003/C6 - managed-member reserve parity"
+      - "C7 · OBJ-003/C7 - staging residence under one root"
+      - "C8 · OBJ-003/C8 - capacity runbooks"
+      - "C9 · OBJ-003/C9 - constrained-volume qualification"
 
   - id: IA-01
     track: ia
@@ -70,11 +70,11 @@ milestones:
     plan: .ai/plans/86-identity-access-remediation-execution.md
     review_by: 2026-12-22
     accepts_when:
-      - Database concurrency remediation lands with its isolation and lock evidence
-      - Authentication remediation lands: token handling, refresh, logout and session boundaries enforced
-      - Authorization remediation lands: dashboard access, admin audience and refusal normalisation
-      - Security baseline remediation lands: rate limits, headers, secret handling and admin gating
-      - Every numbered step of the four source plans is accounted for, with deferred items named and owned
+      - "C1 · OBJ-004/C1 - DB concurrency hardening"
+      - "C2 · OBJ-004/C2 - auth session boundaries"
+      - "C3 · OBJ-004/C3 - authorization and admin access"
+      - "C4 · OBJ-004/C4 - security hardening baseline"
+      - "C5 · OBJ-004/C5 - source-plan coverage audit"
 
   - id: M03
     track: m03
@@ -85,9 +85,9 @@ milestones:
     review_by: 2026-12-22
     blocked_by: "Maintainer publishes the PR workflow, runs the hosted pilot, and supplies the registry and rollback inputs"
     accepts_when:
-      - The hosted workflow runs the release gate on a pull request and reports a receipt
-      - Weekly dependency candidates are produced by an automatic workflow
-      - The release images qualify and roll back on a recorded run
+      - "C1 · OBJ-005/C1 - hosted release gate on PR"
+      - "C2 · OBJ-005/C2 - automated dependency candidates"
+      - "C3 · OBJ-005/C3 - release image qualification and rollback"
 
   - id: TRR-01
     track: trr
@@ -97,14 +97,14 @@ milestones:
     plan: .ai/plans/91-theiss-row-reduction-and-additive-append.md
     review_by: 2026-12-24
     accepts_when:
-      - The retained-grain specification, the decision register and every contract, operator, schema, index, data-flow, frontend and reference document state APPEND adds and RESET + LOAD replaces, with three overlap levels and no channel-completeness rule
-      - The shipped Theiss definition stores no `source_channel` and publishes one base graph for G01-G04 after its apply, with no additional re-upload for the collapse and every chart returning the same values as before at the documented tolerance
-      - Managed APPEND merges additively with per-component proof; legacy and generic APPEND still replace and a test pins the asymmetry
-      - Overlap detection is set-based at the segment-graph grain, its plan is recorded, and its wall-clock meets the pre-registered bound or the batch reports that it does not
-      - Level 3 stops in AWAITING_CONFIRMATION with a required digest and re-confirms when the revision moved; a stale digest returns the refreshed report as problem+json; Level 2 auto-proceed exists only after the merge
-      - Idempotency, atomicity, freshness and reset/overwrite are proved by tests rather than asserted in prose
-      - test-all, check, migration-check, config-check --offline/--contracts, api-inventory -Check and the frontend build are clean at the pinned revision
-      - The APPEND path is verified end to end: every level loads, duplication never permanently blocks, Append anyway completes an additive load, and the appended totals equal a single full load
+      - "C1 · OBJ-006/C1 - APPEND-vs-RESET documentation"
+      - "C2 · OBJ-006/C2 - Theiss definition, no source_channel"
+      - "C3 · OBJ-006/C3 - managed APPEND additive merge"
+      - "C4 · OBJ-006/C4 - set-based segment overlap detection"
+      - "C5 · OBJ-006/C5 - Level 3 confirmation and digest"
+      - "C6 · OBJ-006/C6 - idempotency and atomicity by tests"
+      - "C7 · OBJ-006/C7 - clean gate set at pinned revision"
+      - "C8 · OBJ-006/C8 - end-to-end APPEND verification"
 
   - id: TRR-02
     track: trr
@@ -114,12 +114,12 @@ milestones:
     plan: .ai/plans/92-theiss-dashboard-followups-acceptance.md
     review_by: 2026-12-24
     accepts_when:
-      - The Theiss read and filter path is verified on a populated fixture: request counts per interaction, multi-select controls, saved and empty audience states, and a matched timing campaign, with every blocked scenario reported rather than assumed
-      - Neighboring chart series are distinguishable on the rendered and exported surfaces, with deterministic styles for identical ordered data
-      - A profile-year switch applies immediately inside the last applied main filter scope, leaves unrelated draft edits on Apply, and V2 G11 follows the selected profile_year intersected with the applied date interval
-      - The weekly axis labels the start date of each week at the accepted density and geometry, with exact ISO alignment across the long and the short range
-      - The verified aggregate path changes no chart value at the documented tolerance and its measured cost is recorded, or the gate reports that it does not
-      - Completeness is verified on both read branches: managed V1/V2 charts and exports present no Partial coverage statement while source and dimension diagnostics remain machine-readable, and the ordinary path returns every matching row inside the confirmed capacity with exact 'Showing N of M' counters beyond it; the full-dashboard managed 10x capacity criterion is satisfied by task 365, and single-chart or ordinary-branch results never stand in for it
+      - "C1 · OBJ-007/C1 - Theiss read and filter verification"
+      - "C2 · OBJ-007/C2 - distinguishable neighbouring series"
+      - "C3 · OBJ-007/C3 - profile-year switch scope and V2 G11"
+      - "C4 · OBJ-007/C4 - ISO week-start axis labels"
+      - "C5 · OBJ-007/C5 - aggregate-path value parity"
+      - "C6 · OBJ-007/C6 - completeness on both read branches"
 
   - id: DAI-01
     track: dai
@@ -129,14 +129,14 @@ milestones:
     plan: .ai/plans/96-dashboard-interaction-and-render-isolation.md
     review_by: 2027-01-15
     accepts_when:
-      - A draft filter edit dispatches no chart data read, reconstructs no chart figure and produces no Plotly render while the applied selection and every legitimate chart input are unchanged; a local control responds within 100 ms and no draft-attributable main-thread long task exceeds 150 ms
-      - Options-only reads perform no chart calculation and no full-relation coverage calculation; observed bounds are served from index-supportable predicates, and an uncomputed coverage value is explicitly distinguishable from a computed one and never reported as zero
-      - Filter dependencies are declared by the backend on the option control contract and consumed by the client without inferring semantics locally; an edit revalidates only the controls whose declared context changed, and established validity evidence is reused while its authoritative context and data generation are unchanged
-      - Apply availability follows established selection validity rather than the existence of a pending request: an invalid or not-yet-established potentially affected selection still blocks Apply, while a pending revalidation of an unaffected control does not
-      - Generation fencing, complete-relation validity and applied-only chart reads are preserved, and a stale or out-of-order response can never overwrite newer filter state or validity evidence
-      - The rules are normative in the decision register, the frontend architecture, the managed query contract and the dashboard template guidance, each distinguishing approved requirement, current behaviour, known gap and planned remediation
-      - Automated regression protection fails when a later change reintroduces a draft-driven chart read, a draft-driven chart render, a whole-store option invalidation or a pending-request Apply block, on every dashboard template rather than on Theiss alone
-      - Integrated verification on the documented harness and representative datasets reports before/after evidence for every criterion and evaluates the 200 ms p95 options-only latency target reproducibly
+      - "C1 · OBJ-008/C1 - draft-edit render isolation"
+      - "C2 · OBJ-008/C2 - options-only read economy"
+      - "C3 · OBJ-008/C3 - backend-declared filter dependencies"
+      - "C4 · OBJ-008/C4 - Apply availability from selection validity"
+      - "C5 · OBJ-008/C5 - generation fencing invariants"
+      - "C6 · OBJ-008/C6 - normative interaction rules"
+      - "C7 · OBJ-008/C7 - regression tripwires"
+      - "C8 · OBJ-008/C8 - integrated before/after verification"
 
   - id: PERF-01
     track: perf
@@ -193,16 +193,16 @@ milestones:
     plan: .ai/plans/97-outcome-driven-planning-workflow.md
     review_by: 2027-01-15
     accepts_when:
-      - C1 · An objective exists with a stable never-reused id before any finding does, carrying its owner, scope and per-criterion evidence obligation; findings attach without replacing it, membership is derived from task references, and statement and criteria survive an amendment unchanged (R01)
-      - C2 · The registry, the objective ledger, the task queue and the decision register each keep their appointed facts, a typed versioned loader rejects a duplicate key, a duplicate id, an unknown field and an unknown version, and no second state store exists (R02)
-      - C3 · A task closes with a recorded terminal state and its evidence while its original requirements are proven unchanged, a research outcome closes with a question-specific verdict and a disposition for every material finding, and after migration no done/ record contradicts its queue (R03)
-      - C4 · Every active objective has a real resolvable continuation - ready work, a planned stage with trigger and owner, a pending decision, a ready gate or an owned blocker - and no active objective is left with zero actionable continuation while siblings have work (R04)
-      - C5 · One readiness implementation is consumed by check, render, dispatch selection and the acceptance gates, and it rejects dangling, self, cyclic, ambiguous, cancelled and superseded prerequisites while resolving retired ids through durable receipts (R05)
-      - C6 · plan-tasks is the only task-authoring procedure, every live caller states caller, mode, inputs, output contract and permission barrier, and composition is proven by an actual delegated execution trace with a state delta rather than by a link (R06)
-      - C7 · Links and anchors across docs/**, frontmatter and id integrity, record schema, generated-region freshness and Mermaid structure are checked in the existing roadmap-check lane with the GitHub slug rule; the review cadence is a warning in that shared lane and a hard failure in the read-only docs-audit --due command and at acceptance; and a structural pass is never reported as a render (R07)
-      - C8 · docs/ROADMAP.md renders a global map of every current milestone and, per current milestone, one top-down Milestone to Objective to Task hierarchy that includes retained done and cancelled tasks with task type, id and state labels, plus separate dependency graphs with prerequisite-to-dependent arrows and dashed external gates, and a second render is byte-identical with hand prose preserved (R08)
-      - C9 · Objective and milestone acceptance is refused while a mandatory criterion is unproven, a material finding is undisposed or mandatory documentation has drifted; an accepted milestone's archive row and durable objective outcome evidence survive cleanup at the revision they actually exist in, and a cancelled prerequisite never satisfies a dependent (R09)
-      - C10 · One authorized writer per operation under a single-writer and optimistic revision guard; a multi-file state transition recovers from interruption, a duplicate invocation is safe, no partially applied state is ever reported or accepted, and bounded session authority is preserved (R10)
+      - "C1 · OBJ-001/C1 - durable objective identity"
+      - "C2 · OBJ-001/C2 - one home per fact"
+      - "C3 · OBJ-001/C3 - evidence-backed closure"
+      - "C4 · OBJ-001/C4 - continuation coverage"
+      - "C5 · OBJ-001/C5 - single readiness engine"
+      - "C6 · OBJ-001/C6 - single authoring procedure"
+      - "C7 · OBJ-001/C7 - shared check lane"
+      - "C8 · OBJ-001/C8 - generated living roadmap"
+      - "C9 · OBJ-001/C9 - evidence-gated acceptance"
+      - "C10 · OBJ-001/C10 - single-writer transitions"
 
   - id: EB-01
     track: eb
@@ -212,16 +212,16 @@ milestones:
     plan: .ai/plans/98-execution-batch.md
     review_by: 2027-01-15
     accepts_when:
-      - C1 · A batch is a body of task records joined by `batch_parent` to one existing parent task of the batch type, with no separate membership registry; the loader and the graph refuse a nested batch, a second parent, a parent that is not a batch, a cross-milestone member, a hierarchy cycle and a global or internal dependency cycle, and every refusal is demonstrated on a deliberately invalid fixture graph rather than asserted
-      - C2 · A batch supports one or more objectives within one milestone; every member names at least one objective, each member's `objective` set is a subset of its parent's, the members together cover every declared parent objective, and a batch whose coverage is incomplete is refused
-      - C3 · A request for a child resolves to its parent, which is the sole external execution entry point; global readiness and internal child readiness are separate answers, the parent enters `in-progress` when execution starts rather than when it becomes eligible, and no independent child dispatch or premature downstream execution is possible
-      - C4 · Every subagent receives the shared batch context - objectives, integrated acceptance criteria, constraints, preceding findings, decisions and expected evidence - and an actual multiagent run demonstrates the propagation rather than asserting it
-      - C5 · Safe parallelism is preserved and conflicting findings are reconciled before dependent work proceeds, evidenced by a concurrent execution whose conflicting results are resolved rather than serialised away or silently dropped
-      - C6 · The batch context is persisted and progressively updated, so an interrupted execution is resumed by a fresh agent from durable state alone without reconstructing intent from conversation or git history
-      - C7 · Newly discovered work and failed verification re-enter through `plan-tasks` as a REPLAN within the batch, and the created or amended ids, the new edges and the preserved original requirements are recorded rather than left as a chat decision
-      - C8 · A parent cannot record `done` until every mandatory child obligation is satisfied, every parent acceptance criterion is mapped to its evidence, research findings and residuals are disposed, documentation and architectural constraints are verified, and an independent Validator accepts at a pinned revision; the Tech Lead cannot self-accept, a `no-go` rejects the approach rather than the objective, and premature parent closure is refused on a fixture
-      - C9 · Downstream work becomes ready only after the parent's integrated acceptance is recorded; a member's independent completion never releases a dependent, and a cancelled prerequisite never satisfies one
-      - C10 · `roadmap render` produces the batch hierarchy, the internal batch graph and the real next actions automatically, with membership, orchestration and scheduling dependencies visibly distinct; retention preserves the integrated outcome evidence in the objective records while keeping retired ids resolvable; and independent task execution outside a batch shows no regression
+      - "C1 · OBJ-014/C1 - batch structural refusals"
+      - "C2 · OBJ-014/C2 - batch objective coverage"
+      - "C3 · OBJ-014/C3 - single execution entry point"
+      - "C4 · OBJ-014/C4 - batch context propagation"
+      - "C5 · OBJ-014/C5 - safe parallel reconciliation"
+      - "C6 · OBJ-014/C6 - durable batch resumption"
+      - "C7 · OBJ-014/C7 - batch-local replan"
+      - "C8 · OBJ-014/C8 - integrative closure gate"
+      - "C9 · OBJ-014/C9 - gated downstream readiness"
+      - "C10 · OBJ-014/C10 - batch-aware rendering"
 
   - id: AMD-01
     track: pwf
@@ -231,12 +231,12 @@ milestones:
     plan: .ai/plans/99-requirement-amendments.md
     review_by: 2027-01-15
     accepts_when:
-      - "C1 · OBJ-015/C1 - an objective criterion keeps its admitted text and stable id, an authorised replacement is an append-only amendment, and the effective criterion is derived from its approved amendment history"
-      - "C2 · OBJ-015/C2 - criterion replacement is its own amendment kind, distinct from scope reduction and waiver, and records the criterion, replacement text, actor, date, rationale, classification and approval authority while `field` keeps one meaning"
-      - "C3 · OBJ-015/C3 - the planner proposes, a validator may approve a clarification or a stronger verification inside approved scope, maintainer approval is mandatory for a weakening, a product-intent change, a mandatory-scope expansion or the removal of an obligation, and a scope authorisation names the specific criterion"
-      - "C4 · OBJ-015/C4 - evidence binds to the criterion revision or a deterministic content fingerprint, an amended criterion is never satisfied by prior evidence, and an explicit revalidation or new evidence is required"
-      - "C5 · OBJ-015/C5 - an acceptance claim that represents an objective criterion references `OBJ-NNN/Cn` rather than copying its text, genuine milestone-wide criteria carry stable ids rather than positional `item-N`, and generated plans and roadmap views resolve the effective text"
-      - "C6 · OBJ-015/C6 - an approved amendment triggers impact analysis across objectives, tasks, batches, dependencies, documentation and verification, `plan-tasks` REPLAN is invoked where a replan is needed, and acceptance against a superseded requirement is refused"
-      - "C7 · OBJ-015/C7 - an acceptance report shows the admitted and the effective text when they differ, with authority, revision and matching evidence, and amendment history survives archival cleanup"
-      - "C8 · OBJ-015/C8 - existing objective records remain valid, affected milestone claims and references are explicitly migrated, and the original R08 wording is recovered from Git history and its authorised amendment reconstructed without fabricated evidence"
+      - "C1 · OBJ-015/C1 - durable criterion identity"
+      - "C2 · OBJ-015/C2 - replacement amendment kind"
+      - "C3 · OBJ-015/C3 - authority rules"
+      - "C4 · OBJ-015/C4 - revision-bound evidence"
+      - "C5 · OBJ-015/C5 - reference-only claims"
+      - "C6 · OBJ-015/C6 - change-impact replan"
+      - "C7 · OBJ-015/C7 - amendment transparency"
+      - "C8 · OBJ-015/C8 - compatibility and recovery"
 

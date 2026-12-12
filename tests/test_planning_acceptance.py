@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import hashlib
 import importlib.util
+import re
 import sys
 import textwrap
 import types
@@ -198,7 +199,7 @@ def _docs_tree(
 
 
 def _milestone(**overrides: Any) -> dict[str, Any]:
-    """Return one registry milestone row."""
+    """Return one registry milestone row carrying a reference claim."""
     record: dict[str, Any] = {
         "id": "M1",
         "track": "pwf",
@@ -207,7 +208,7 @@ def _milestone(**overrides: Any) -> dict[str, Any]:
         "owner": "tech-lead",
         "plan": ".ai/plans/97.md",
         "review_by": date(2027, 6, 1),
-        "accepts_when": ["C1 \u2014 Alpha claim"],
+        "accepts_when": ["C1 · OBJ-001/C1 - alpha claim"],
     }
     record.update(overrides)
     return record
@@ -673,19 +674,21 @@ def test_a_missing_revision_is_blocked_and_visible_in_the_table(
     )
 
 
-def test_a_milestone_without_an_objective_runs_nothing_rather_than_passing(
+def test_a_claim_referencing_an_undeclared_criterion_is_blocked_not_passed(
     planning_acceptance: types.ModuleType,
     tmp_path: Path,
 ) -> None:
-    """A requirement no criterion carries is ``NOT RUN``, never ``PROVEN``."""
+    """A reference no bound criterion satisfies is refused, never treated as met."""
     root = _repository(tmp_path, objective=_active_objective(criteria=("C2",)))
     result = planning_acceptance.milestone_accept_check(root, "M1")
     accepts = [
         row for row in result.evidence if row.kind == planning_acceptance.ACCEPTS_WHEN_KIND
     ]
     assert accepts
-    assert all(row.verdict == planning_acceptance.NOT_RUN for row in accepts)
-    assert all("no objective criterion carries" in row.detail for row in accepts)
+    assert all(row.verdict == planning_acceptance.BLOCKED for row in accepts)
+    assert all(row.code == planning_acceptance.CLAIM_REFERENCE for row in accepts)
+    assert all("OBJ-001/C1" in row.detail for row in accepts)
+    assert not result.permitted
 
 
 def test_the_evidence_table_has_one_row_per_claim_and_per_mandatory_criterion(
@@ -693,7 +696,12 @@ def test_the_evidence_table_has_one_row_per_claim_and_per_mandatory_criterion(
     tmp_path: Path,
 ) -> None:
     """The table is complete, ordered and copyable, and the success case is permitted."""
-    milestone = _milestone(accepts_when=["C1 \u2014 Alpha claim", "C2 \u2014 Beta claim"])
+    milestone = _milestone(
+        accepts_when=[
+            "C1 · OBJ-001/C1 - alpha claim",
+            "C2 · OBJ-001/C2 - beta claim",
+        ]
+    )
     root = _repository(
         tmp_path,
         milestone=milestone,
@@ -711,7 +719,7 @@ def test_the_evidence_table_has_one_row_per_claim_and_per_mandatory_criterion(
     assert all(row.verdict == planning_acceptance.PROVEN for row in result.evidence)
     assert all(row.revision == "abc1234" for row in result.evidence)
     assert result.evidence[0].line == (
-        "| M1 C1 | Alpha claim | evidence/proof.txt | abc1234 | the proof ran | "
+        "| M1 C1 | C1 - Claim C1 | evidence/proof.txt | abc1234 | the proof ran | "
         "PROVEN |"
     )
     header = result.report()[0]
@@ -1237,13 +1245,14 @@ def test_two_objectives_declaring_one_bare_criterion_resolve_to_distinct_rows(
     assert not result.permitted
 
 
-def test_a_bare_criterion_id_ambiguous_across_objectives_is_refused(
+def test_a_claim_naming_no_qualified_criterion_is_refused_across_objectives(
     planning_acceptance: types.ModuleType,
     tmp_path: Path,
 ) -> None:
-    """A bare ``C1`` names no objective, so the gate refuses it and names them."""
+    """Two objectives sharing ``C1`` never let a bare-id claim resolve to one of them."""
     root = _repository(
         tmp_path,
+        milestone=_milestone(accepts_when=["C1 \u2014 Alpha claim"]),
         objectives=[
             _achieved_objective(objective_id="OBJ-006"),
             _achieved_objective(objective_id="OBJ-009"),
@@ -1258,9 +1267,9 @@ def test_a_bare_criterion_id_ambiguous_across_objectives_is_refused(
         if row.kind == planning_acceptance.ACCEPTS_WHEN_KIND
     )
     assert claim.verdict == planning_acceptance.BLOCKED
-    assert "OBJ-006" in claim.detail
-    assert "OBJ-009" in claim.detail
-    assert "next:" in claim.detail
+    assert claim.code == planning_acceptance.CLAIM_REFERENCE
+    assert "OBJ-NNN/Cn" in claim.detail
+    assert not result.permitted
 
 
 def test_a_fingerprint_of_the_effective_text_proves_the_criterion(
@@ -1710,9 +1719,11 @@ def test_the_authority_policy_is_the_one_export_task_420_consumes(
     policy = planning_acceptance.authority_policy()
     assert policy is planning_acceptance.authority_policy()
     assert policy == {
-        ("clarifies", "inside-approved-scope"): frozenset({"validator", "maintainer"}),
+        ("clarifies", "inside-approved-scope"): frozenset(
+            {"validator", "maintainer", "product-owner"}
+        ),
         ("strengthens", "inside-approved-scope"): frozenset(
-            {"validator", "maintainer"}
+            {"validator", "maintainer", "product-owner"}
         ),
         ("weakens", "inside-approved-scope"): frozenset({"maintainer"}),
         ("*", "product-intent"): frozenset({"maintainer"}),
@@ -1728,6 +1739,11 @@ def test_the_authority_policy_is_the_one_export_task_420_consumes(
     assert may("weakens", "product-intent", "maintainer") is None
     assert may("clarifies", "product-intent", "validator") is not None
     assert may("clarifies", "no-such-change", "maintainer") is not None
+    # The product authority may approve a clarification; every class the ruling
+    # reserves to the maintainer stays reserved to the maintainer.
+    assert may("clarifies", "inside-approved-scope", "product-owner") is None
+    assert may("strengthens", "inside-approved-scope", "product-owner") is None
+    assert may("weakens", "inside-approved-scope", "product-owner") is not None
 
 
 def test_the_evidence_header_is_the_six_published_cells(
@@ -1759,28 +1775,28 @@ def test_the_evidence_header_is_the_six_published_cells(
     assert all(row.line.count("|") == 7 for row in result.evidence)
 
 
-def test_the_live_evidence_tables_never_render_an_amended_row(
+def test_the_live_evidence_tables_carry_the_one_amended_criterion(
     planning_acceptance: types.ModuleType,
     planning_state: types.ModuleType,
 ) -> None:
-    """No live criterion carries a replacement, so every live table is unchanged.
+    """The live ledger's one approved replacement is R08, and only its rows carry a sub-line.
 
-    With zero replacements in the live ledger the effective text equals the
-    admitted text for every criterion, the report prints no sub-line and the
-    tables are byte-identical to the pre-change ones. The assertion is on the
-    precondition and the rendered shape rather than a row count, so the claim
-    migration of task 419 can renumber nothing here. The documentation checker is
-    replaced by a silent double: this test measures the evidence table, and the
-    documentation lane has its own tests.
+    The claim migration of task 419 gave every milestone claim a reference, so the
+    tables resolve the referenced criterion and print its text; R08's reconstruction
+    is the only replacement in force, so ``PWF-01`` alone shows the amended pair and
+    the six published cells are unchanged. The documentation checker is replaced by
+    a silent double: this test measures the evidence table, and the documentation
+    lane has its own tests.
     """
     corpus = planning_state.load_corpus(_REPO_ROOT)
     assert corpus.objectives is not None
-    assert not [
-        amendment
+    replacements = [
+        (objective.id, amendment.criterion)
         for objective in corpus.objectives.objectives
         for amendment in objective.amendments
         if amendment.is_replacement
     ]
+    assert replacements == [("OBJ-001", "C8")]
     for milestone in ("PWF-01", "EB-01", "AMD-01"):
         result = planning_acceptance.milestone_accept_check(
             _REPO_ROOT, milestone, docs_checker=_QuietDocs
@@ -1791,8 +1807,303 @@ def test_the_live_evidence_tables_never_render_an_amended_row(
             "| requirement | criterion | evidence path | revision | observation | "
             "verdict |"
         )
-        assert not any(line.startswith("amended:") for line in report)
-        assert not any(row.amended for row in result.evidence)
+        assert all(len(row.cells) == 6 for row in result.evidence)
+        assert {row.qualified for row in result.evidence if row.amended} == (
+            {"OBJ-001/C8"} if milestone == "PWF-01" else set()
+        )
+        assert sum(1 for line in report if line.startswith("amended:")) == sum(
+            1 for row in result.evidence if row.amended
+        )
         assert sum(1 for line in report if line.startswith("| ")) == (
             len(result.evidence) + 1
         )
+        claims = [
+            row
+            for row in result.evidence
+            if row.kind == planning_acceptance.ACCEPTS_WHEN_KIND
+        ]
+        assert claims, milestone
+        assert not [
+            row for row in claims if row.code == planning_acceptance.CLAIM_REFERENCE
+        ], milestone
+        assert all(row.criterion.startswith(f"{row.subject} - ") for row in claims)
+
+
+# ---------------------------------------------------------------------------
+# Claims as references to objective criteria (task 419)
+# ---------------------------------------------------------------------------
+
+#: The insertion recovered from commit ``472886e8`` (audit 415 section 11.1),
+#: byte for byte. A test may quote it because the audit is the evidence.
+R08_INSERTION = (
+    "; hierarchy amended to include an optional batch parent by the Product Owner "
+    "ruling of 2026-12-12"
+)
+
+
+def _claim_row(result: Any, module: types.ModuleType) -> Any:
+    """Return the one ``accepts_when`` row of a single-claim fixture."""
+    rows = [
+        row
+        for row in result.evidence
+        if row.kind == module.ACCEPTS_WHEN_KIND
+    ]
+    assert len(rows) == 1, rows
+    return rows[0]
+
+
+def test_a_claim_reference_resolves_to_the_referenced_criterion_text(
+    planning_acceptance: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """The row keeps the claim id and prints the criterion's effective text."""
+    root = _repository(tmp_path, objective=_achieved_objective())
+
+    result = planning_acceptance.milestone_accept_check(root, "M1")
+
+    claim = _claim_row(result, planning_acceptance)
+    criterion = _criterion_row(result, planning_acceptance)
+    assert claim.subject == "C1"
+    assert claim.qualified == "OBJ-001/C1"
+    assert claim.cells[0] == "M1 C1"
+    assert claim.criterion == criterion.criterion == "C1 - Claim C1"
+    assert claim.verdict == planning_acceptance.PROVEN
+    assert claim.detail == ""
+    assert result.permitted
+
+
+def test_a_broken_claim_reference_blocks_and_names_the_target(
+    planning_acceptance: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """A legacy text, a mislabelled claim and a dangling target are all refused."""
+    cases = {
+        "legacy": "C1 \u2014 Alpha claim",
+        "mislabelled": "C2 · OBJ-001/C1 - mislabelled claim",
+        "unknown-criterion": "C9 · OBJ-001/C9 - unknown criterion",
+        "unbound-objective": "C1 · OBJ-009/C1 - unbound objective",
+    }
+    for name, claim_text in cases.items():
+        root = _repository(
+            tmp_path / name,
+            milestone=_milestone(accepts_when=[claim_text]),
+            objective=_active_objective(),
+        )
+
+        result = planning_acceptance.milestone_accept_check(root, "M1")
+
+        claim = _claim_row(result, planning_acceptance)
+        assert claim.verdict == planning_acceptance.BLOCKED, name
+        assert claim.code == planning_acceptance.CLAIM_REFERENCE, name
+        assert "position 1 of M1" in claim.detail, name
+        assert "next:" in claim.detail, name
+        assert not result.permitted
+        blocker = _blockers(result, planning_acceptance.CLAIM_REFERENCE)[0]
+        assert blocker.line.startswith(
+            "[claim-reference] M1 blocked by "
+        ), name
+        assert blocker.owner == "tech-lead", name
+    # The target is named, never guessed at or silently resolved.
+    dangling = _repository(
+        tmp_path / "named",
+        milestone=_milestone(accepts_when=["C9 · OBJ-001/C9 - unknown criterion"]),
+        objective=_active_objective(),
+    )
+    detail = _claim_row(
+        planning_acceptance.milestone_accept_check(dangling, "M1"),
+        planning_acceptance,
+    ).detail
+    assert "OBJ-001/C9" in detail
+    assert "no objective bound to M1 declares" in detail
+
+
+def test_a_mapping_claim_is_refused_without_printing_its_content(
+    planning_acceptance: types.ModuleType,
+    planning_state: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """A mapping claim is refused by shape, and a stringified one is never echoed."""
+    root = _repository(tmp_path)
+    corpus = planning_state.load_corpus(root)
+    objective = corpus.objective("OBJ-001")
+    assert objective is not None
+    criteria = planning_acceptance._criterion_ids((objective,))
+
+    mapping = planning_acceptance.resolve_claim_reference(
+        {"C1": "Alpha claim", "evidence": "x"}, "M1", 2, criteria
+    )
+    assert mapping.target is None
+    assert "dict" in mapping.problem
+    assert "{" not in mapping.problem
+    assert "Alpha claim" not in mapping.problem
+
+    stringified = planning_acceptance.resolve_claim_reference(
+        "{'C1': 'Alpha claim'}", "M1", 2, criteria
+    )
+    assert stringified.target is None
+    assert "stringified collection" in stringified.problem
+    assert "Alpha claim" not in stringified.problem
+
+
+def test_an_amended_criterion_shows_the_amended_line_through_a_claim_reference(
+    planning_acceptance: types.ModuleType,
+    planning_state: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """A reference follows the effective text and the amended pair is printed once."""
+    effective_text = "Claim C1, clarified."
+    root = _repository(
+        tmp_path,
+        objective=_achieved_objective(
+            fingerprint=planning_state.criterion_fingerprint(effective_text),
+            amendments=[
+                _replacement(
+                    replacement=effective_text,
+                    classification="clarifies",
+                    authority="validator",
+                )
+            ],
+        ),
+    )
+
+    result = planning_acceptance.milestone_accept_check(root, "M1")
+
+    claim = _claim_row(result, planning_acceptance)
+    criterion = _criterion_row(result, planning_acceptance)
+    assert claim.verdict == planning_acceptance.PROVEN
+    assert claim.criterion == f"C1 - {effective_text}"
+    assert claim.amended
+    assert claim.amendment_line == criterion.amendment_line
+    report = result.report()
+    assert claim.line in report
+    assert report[report.index(claim.line) + 1] == claim.amendment_line
+    assert sum(1 for line in report if line.startswith("amended:")) == 2
+    assert result.permitted
+
+
+def test_every_live_claim_is_a_reference_to_a_criterion_of_its_own_milestone(
+    planning_acceptance: types.ModuleType,
+    planning_state: types.ModuleType,
+) -> None:
+    """All 75 registry claims are strings that resolve inside their own milestone."""
+    corpus = planning_state.load_corpus(_REPO_ROOT)
+    assert corpus.registry is not None
+    assert corpus.objectives is not None
+    seen = 0
+    for milestone in corpus.registry.milestones:
+        objectives = [
+            objective
+            for objective in corpus.objectives.objectives
+            if objective.milestone == milestone.id
+        ]
+        criteria = planning_acceptance._criterion_ids(objectives)
+        assert milestone.accepts_when, milestone.id
+        for position, claim in enumerate(milestone.accepts_when, start=1):
+            assert isinstance(claim, str), (milestone.id, position)
+            reference = planning_acceptance.resolve_claim_reference(
+                claim, milestone.id, position, criteria
+            )
+            assert reference.problem == "", (milestone.id, position, claim)
+            assert reference.target is not None
+            assert reference.target.objective.milestone == milestone.id
+            assert reference.label == reference.target.criterion.id
+            assert claim == (
+                f"{reference.label} · {reference.qualified} - {reference.handle}"
+            )
+            seen += 1
+    assert seen == 75
+
+
+def test_no_live_claim_duplicates_the_criterion_it_references(
+    planning_acceptance: types.ModuleType,
+    planning_state: types.ModuleType,
+) -> None:
+    """A handle is a label, never the criterion text and never a long run of it.
+
+    The rule is the one ``AMD-01`` states: a claim references the criterion and
+    does not copy it. A handle that is a prefix, a suffix or a substring of the
+    effective statement is a copy; so is one that shares a contiguous verbatim run
+    of five or more words with it. Every live claim satisfies the rule with no
+    exemption.
+    """
+    corpus = planning_state.load_corpus(_REPO_ROOT)
+    assert corpus.registry is not None
+    assert corpus.objectives is not None
+    checked = 0
+    for milestone in corpus.registry.milestones:
+        objectives = [
+            objective
+            for objective in corpus.objectives.objectives
+            if objective.milestone == milestone.id
+        ]
+        criteria = planning_acceptance._criterion_ids(objectives)
+        for position, claim in enumerate(milestone.accepts_when, start=1):
+            reference = planning_acceptance.resolve_claim_reference(
+                claim, milestone.id, position, criteria
+            )
+            assert reference.target is not None
+            statement = reference.target.objective.effective_criterion(
+                reference.target.criterion.id
+            ).effective
+            handle = _normalised(reference.handle)
+            assert handle, (milestone.id, position)
+            assert handle not in _normalised(statement), (milestone.id, claim)
+            assert not _shares_five_words(handle, _normalised(statement)), (
+                milestone.id,
+                claim,
+            )
+            checked += 1
+    assert checked == 75
+
+
+def test_the_r08_pair_is_the_admitted_text_plus_the_recovered_insertion(
+    planning_state: types.ModuleType,
+) -> None:
+    """R08 is repaired as an amendment: admitted intact, effective recovered."""
+    corpus = planning_state.load_corpus(_REPO_ROOT)
+    objective = corpus.objective("OBJ-001")
+    assert objective is not None
+    text = objective.effective_criterion("C8")
+    assert len(R08_INSERTION) == 97
+    admitted = text.admitted.strip()
+    assert admitted.endswith(".")
+    assert text.effective == admitted[:-1] + R08_INSERTION + "."
+    amendment = text.replacements[-1]
+    assert amendment.criterion == "C8"
+    assert amendment.classification == "clarifies"
+    assert amendment.authority == "EB-1"
+    assert amendment.actor == "product-owner"
+    assert amendment.state == "approved"
+    assert amendment.approved_by == "product-owner"
+    assert amendment.approved_at == date(2026, 12, 12)
+    assert "415" in amendment.rationale
+    # The repair appends an amendment: no other criterion moved, and no other
+    # criterion of OBJ-001 carries a replacement.
+    for criterion in objective.criteria:
+        effective = objective.effective_criterion(criterion.id)
+        assert effective.admitted == criterion.statement
+        if criterion.id != "C8":
+            assert not effective.amended, criterion.id
+            assert effective.effective == criterion.statement
+    assert len(objective.criteria) == 10
+
+
+def _normalised(text: str) -> str:
+    """Return one text lowercased with its whitespace collapsed to single spaces."""
+    return " ".join(text.lower().split())
+
+
+def _words(text: str) -> list[str]:
+    """Return the word tokens of one normalised text, keeping underscores."""
+    return [token for token in re.split(r"[^0-9a-z_]+", text) if token]
+
+
+def _shares_five_words(handle: str, statement: str) -> bool:
+    """Return whether the two texts share a contiguous verbatim run of five words."""
+    handle_words = _words(handle)
+    statement_text = " " + " ".join(_words(statement)) + " "
+    for start in range(len(handle_words) - 4):
+        run = " ".join(handle_words[start : start + 5])
+        if f" {run} " in statement_text:
+            return True
+    return False

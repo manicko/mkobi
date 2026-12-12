@@ -169,7 +169,7 @@ def _docs_tree(root: Path) -> None:
 
 
 def _milestone(identifier: str, *, title: str, owner: str, plan: str) -> dict[str, Any]:
-    """Return one registry milestone row."""
+    """Return one registry milestone row carrying a reference claim."""
     return {
         "id": identifier,
         "track": "pwf",
@@ -178,7 +178,7 @@ def _milestone(identifier: str, *, title: str, owner: str, plan: str) -> dict[st
         "owner": owner,
         "plan": plan,
         "review_by": date(2027, 6, 1),
-        "accepts_when": [f"C1 \u2014 {title} claim"],
+        "accepts_when": [f"C1 · OBJ-001/C1 - {title} claim"],
     }
 
 

@@ -1,7 +1,7 @@
 id: '419'
 title: "Migrate milestone claims to OBJ-NNN/Cn references and reconstruct the R08 amendment"
 type: implementation
-status: pending
+status: done
 priority: high
 risk: high
 roadmap_milestone: AMD-01
@@ -175,3 +175,72 @@ amendments:
       the task owns applying the plan's R08 repair row. Dependencies extended to 416 and 417 so the
       record it appends validates against the schema and the qualified identity it writes is enforced.
       The original requirements stay above.
+
+closure:
+  state: done
+  closed_by: implementor
+  closed_at: 2026-12-12
+  revision: c69373366e4267af5d1c6127a2ac6bee8b8f82b2
+  evidence:
+    - >-
+      all 75 claims rewritten as quoted plain strings of the form
+      'Cn · OBJ-NNN/Cn - <handle>' from the Planner's mapping, in place and in
+      order: PA-ING-05 8, PA-ING-06 9, IA-01 5, M03 3, TRR-01 8, TRR-02 6,
+      DAI-01 8, PWF-01 10, EB-01 10, AMD-01 8. The count is unchanged at 75
+      across 10 rows, every item is a str, no claim carries criterion text and
+      no claim is a YAML mapping; no other registry key moved
+    - >-
+      uv run --no-sync pytest tests/test_planning_acceptance.py -q --no-cov ->
+      49 passed (42 before this task, 7 added, 5 rewritten to the reference
+      contract); the planning lane
+      (state, acceptance, lifecycle, retention, render, docs, graph, migrate)
+      -> 345 passed; test_check_task_move.py and test_planning_write.py -> 53
+      passed. Host only: no Docker and no container was used or required
+    - >-
+      uv run --no-sync ruff check .ai/tools/planning_acceptance.py
+      tests/test_planning_acceptance.py -> All checks passed!
+    - >-
+      uv run --no-sync python .ai/tools/roadmap.py check -> 0 fail, 29 warn
+      (exit 0), before and after; milestone accept-check AMD-01, PWF-01 and
+      EB-01 keep exactly the blocker classes they already reported, and
+      accept-check AMD-01 now shows readable claim rows ('AMD-01 C1 | C1 -
+      <effective text>') with no dict repr and no bare item-N id
+    - >-
+      the resolver: resolve_claim_reference(claim, milestone, position,
+      criteria) returns the bound criterion or a refusal naming the milestone,
+      the position and the broken target; criterion_evidence_table prints the
+      referenced criterion's effective text under the claim's own id and carries
+      the amended: sub-line when the effective text differs from the admitted
+      one; a non-text claim, a stringified mapping, a legacy free text, a
+      mislabelled claim and a reference to an objective or criterion no
+      milestone-bound objective declares are all BLOCKED with 'claim-reference'
+      and never passed by omission
+    - >-
+      R08 is repaired as a replacement amendment on OBJ-001/C8: criterion C8,
+      classification clarifies, authority EB-1, actor and approved_by
+      product-owner, date and approved_at 2026-12-12, state approved, rationale
+      citing audit 415 11.2. The admitted statement is byte-identical (395
+      characters including its trailing newline); the effective text is that
+      statement with the recovered 97-character insertion
+      '; hierarchy amended to include an optional batch parent by the Product
+      Owner ruling of 2026-12-12' applied before its final period (491
+      characters); the other nine criteria of OBJ-001 carry no replacement and
+      their effective text equals their admitted text
+    - >-
+      the anti-duplication rule holds for all 75 live claims with no exemption:
+      each handle is neither a prefix, a suffix nor a substring of the effective
+      statement it references and shares no contiguous verbatim run of five or
+      more words with it
+    - >-
+      the authority gate reads the facts AM-1 separates: 'authority' names the
+      instrument (EB-1 is a decision-register row) and 'approved_by' names the
+      approving role the matrix decides on; the product owner may approve a
+      clarification or a strengthening inside approved scope, and every class
+      AM-1 reserves to the maintainer (weakens, product intent, mandatory-scope
+      expansion, obligation removal) stays reserved to the maintainer
+    - >-
+      neighbouring owners untouched: the amend CLI (420), the renderer's
+      effective-text view (421), retention (422), the documentation contract
+      (423) and the loader refusal of a non-text claim (425) were not changed;
+      the loader still stringifies a mapping claim at load (planning_state
+      _as_texts), which is 425's input

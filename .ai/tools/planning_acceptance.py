@@ -58,11 +58,13 @@ take, and prints one evidence row per requirement:
     A criterion whose effective text comes from an approved replacement that the
     authority policy does not allow: a ``weakens`` approved by anyone but the
     maintainer, a ``clarifies``/``strengthens`` approved by a role that may not
-    approve it, or a replacement that records no authority at all. The refusal
-    names the criterion and the authority the record carries, and never credits a
-    change nobody was entitled to approve. The typed loader of task ``416``
-    refuses the same shape at admission; this is the gate's own answer at the
-    layer that decides whether the milestone may close.
+    approve it, or a replacement that records no authority at all. The record's
+    ``authority`` names the instrument - a decision register row such as ``EB-1``
+    is one - and its ``approved_by`` names the approving role the matrix decides
+    on. The refusal names the criterion and the role the record carries, and never
+    credits a change nobody was entitled to approve. The typed loader of task
+    ``416`` refuses the same shape at admission; this is the gate's own answer at
+    the layer that decides whether the milestone may close.
 ``documentation-drift``
     A ``FAIL`` from ``393``'s checker: a broken link or anchor outside the
     declared baseline, a frontmatter or id defect, a malformed inventory or
@@ -85,6 +87,14 @@ take, and prints one evidence row per requirement:
     report, an undisposed research member, a verifier of the same executor, or a
     cancelled member with no owner amendment. The helper is loaded and called,
     never re-implemented, so the gate has one acceptance path rather than two.
+``claim-reference``
+    An ``accepts_when`` claim that is not a well-formed reference to one objective
+    criterion of an objective bound to the same milestone: a legacy free text, a
+    YAML mapping, a mislabelled claim, or a reference to an unknown objective or
+    criterion. The row keeps the claim's id and prints the referenced criterion's
+    effective text; the refusal names the milestone, the position and the broken
+    target. A claim the gate cannot resolve is never printed as a mapping repr,
+    degraded to a positional ``item-N`` id, or passed because nobody tried.
 
 Advisory versus required
 ========================
@@ -140,6 +150,9 @@ UNAUTHORISED_OBJECTIVE = "unauthorised-objective"
 UNCLASSIFIED_MAINTENANCE = "unclassified-maintenance"
 UNKNOWN_MILESTONE = "unknown-milestone"
 BATCH_ACCEPTANCE = "batch-acceptance"
+#: An ``accepts_when`` claim that is not a well-formed reference to one objective
+#: criterion bound to the same milestone. A gate refusal and a ``check`` warning.
+CLAIM_REFERENCE = "claim-reference"
 
 #: The one closure helper every task move already runs.  The batch cross-check
 #: loads and calls it; it never re-implements a closure rule.
@@ -212,6 +225,11 @@ BLOCKER_CODES: Mapping[str, str] = {
         "revision; a batch parent's done is refused until the closure helper "
         "accepts it"
     ),
+    CLAIM_REFERENCE: (
+        "rewrite the claim as 'Cn · OBJ-NNN/Cn - <handle>' naming a criterion of "
+        "an objective bound to this milestone; a claim nobody resolved is never "
+        "passed"
+    ),
 }
 
 #: Requirement classification. ``REQUIRED`` work is disposed and carried
@@ -262,10 +280,22 @@ WEAKENS = "weakens"
 #: :func:`may_approve`; a proposal is never an acceptance.
 PROPOSER_ROLES = frozenset({"planner"})
 
+#: The product authority above the validator and the maintainer. A ruling it
+#: issues is the approval (``EB-1`` is one), so it may approve a clarification or
+#: a strengthening inside the approved scope. Every class ``AM-1`` reserves to
+#: the maintainer - a weakening, a change of product intent, an expansion of
+#: mandatory scope and the removal of an obligation - stays reserved to the
+#: maintainer, so listing the role cannot lower the bar for those.
+PRODUCT_OWNER = "product-owner"
+
 _AUTHORITY_POLICY: Mapping[tuple[str, str], frozenset[str]] = MappingProxyType(
     {
-        (CLARIFIES, INSIDE_SCOPE): frozenset({"validator", "maintainer"}),
-        (STRENGTHENS, INSIDE_SCOPE): frozenset({"validator", "maintainer"}),
+        (CLARIFIES, INSIDE_SCOPE): frozenset(
+            {"validator", "maintainer", PRODUCT_OWNER}
+        ),
+        (STRENGTHENS, INSIDE_SCOPE): frozenset(
+            {"validator", "maintainer", PRODUCT_OWNER}
+        ),
         (WEAKENS, INSIDE_SCOPE): frozenset({"maintainer"}),
         (ANY_CLASSIFICATION, PRODUCT_INTENT): frozenset({"maintainer"}),
         (ANY_CLASSIFICATION, MANDATORY_SCOPE): frozenset({"maintainer"}),
@@ -359,8 +389,13 @@ ROADMAP_DIR = Path("docs/roadmap")
 #: is the product repository, where the declared exclusions apply.
 DECLARING_MODULE = Path(".ai/tools/planning_docs.py")
 
-_REQUIREMENT_LABEL = re.compile(r"^([A-Z]\d{1,3})\b")
-_LEADING_SEPARATOR = re.compile(r"^[^A-Za-z0-9]+")
+#: The one accepted claim shape: ``Cn · OBJ-NNN/Cn - <handle>``. The label names
+#: the claim, the qualified identity names the criterion the claim represents, and
+#: the handle is a short stable label that never reproduces the criterion's text.
+_CLAIM_REFERENCE = re.compile(
+    r"^(?P<label>C\d{1,3}) · (?P<objective>OBJ-\d{3})/(?P<criterion>C\d{1,3})"
+    r" - (?P<handle>\S(?:.*\S)?)$"
+)
 
 
 # ---------------------------------------------------------------------------
@@ -593,23 +628,6 @@ def _text(value: object) -> str:
 def _today() -> date:
     """Return today's date through one seam a test can monkeypatch."""
     return date.today()
-
-
-def _requirement_label(claim: str, order: int) -> tuple[str, str]:
-    """Return the claim's stable id and its reading text.
-
-    The registry labels a claim with its id - ``C1 \u2014 \u2026`` - and that id is
-    the join to the objective criterion. A claim without one takes
-    ``item-<order>``, which maps to no criterion and is therefore ``NOT RUN``
-    rather than silently passed.
-    """
-    collapsed = _text(claim)
-    match = _REQUIREMENT_LABEL.match(collapsed)
-    if match is None:
-        return f"item-{order}", collapsed
-    label = match.group(1)
-    remainder = _LEADING_SEPARATOR.sub("", collapsed[match.end() :])
-    return label, remainder or collapsed
 
 
 def _milestone_owner(milestone: planning_state.MilestoneRecord) -> str:
@@ -1078,6 +1096,109 @@ def _resolve_label(
     return _Resolution(subject=label, target=matches[0])
 
 
+@dataclass(frozen=True)
+class ClaimReference:
+    """One acceptance claim resolved as a reference to an objective criterion.
+
+    A well-formed reference keeps its label as the claim's requirement name and
+    names exactly one bound criterion in ``target``; the criterion's effective
+    text is then what the row prints. A claim that is not a reference, or one
+    whose target is unknown, unbound or mislabelled, carries the refusal in
+    ``problem`` and no target, so the caller blocks it instead of printing a
+    mapping repr, degrading it to ``item-N`` or passing it by omission.
+    """
+
+    label: str = ""
+    handle: str = ""
+    qualified: str = ""
+    target: _BoundCriterion | None = None
+    problem: str = ""
+
+
+def _is_stringified_collection(text: str) -> bool:
+    """Return whether ``text`` is a mapping or a list the loader turned into a repr."""
+    stripped = text.strip()
+    return stripped.startswith(("{", "[")) and stripped.endswith(("}", "]"))
+
+
+def resolve_claim_reference(
+    claim: object,
+    milestone: str,
+    position: int,
+    criteria: Mapping[str, _BoundCriterion],
+) -> ClaimReference:
+    """Resolve one ``accepts_when`` claim to the criterion it references.
+
+    The registry's only accepted shape is ``Cn · OBJ-NNN/Cn - <handle>``: the
+    claim's own id, the qualified identity of the objective criterion it
+    represents, and a short stable handle that never reproduces that criterion's
+    text. The label must agree with the criterion it names, because a claim whose
+    id disagrees with its reference is ambiguous about what it obliges.
+
+    Anything else is refused with the milestone, the position and the broken
+    target named: a claim is never ``str()``-ed into a mapping repr, never
+    collapsed to a positional id, and never passed because nothing resolved it.
+    """
+    if not isinstance(claim, str):
+        return ClaimReference(
+            problem=(
+                f"the claim at position {position} of {milestone} is a "
+                f"{type(claim).__name__}, not a 'Cn · OBJ-NNN/Cn - <handle>' "
+                "reference, so it is unreadable rather than proven"
+            )
+        )
+    collapsed = _text(claim)
+    if _is_stringified_collection(collapsed):
+        return ClaimReference(
+            problem=(
+                f"the claim at position {position} of {milestone} is a "
+                "stringified collection rather than text: its content survives no "
+                "reader, because the loader converted a mapping or a list to its "
+                "own repr"
+            )
+        )
+    match = _CLAIM_REFERENCE.match(collapsed)
+    if match is None:
+        return ClaimReference(
+            problem=(
+                f"the claim at position {position} of {milestone} reads "
+                f"{collapsed!r}, which is not a 'Cn · OBJ-NNN/Cn - <handle>' "
+                "reference"
+            )
+        )
+    label = match.group("label")
+    qualified = f"{match.group('objective')}/{match.group('criterion')}"
+    handle = match.group("handle")
+    if label != match.group("criterion"):
+        return ClaimReference(
+            label=label,
+            handle=handle,
+            qualified=qualified,
+            problem=(
+                f"the claim at position {position} of {milestone} is labelled "
+                f"{label} but references {qualified}, so it does not say what "
+                "it obliges"
+            ),
+        )
+    resolution = _resolve_label(qualified, criteria)
+    if resolution.target is None:
+        return ClaimReference(
+            label=label,
+            handle=handle,
+            qualified=qualified,
+            problem=(
+                f"the claim at position {position} of {milestone} references "
+                f"{qualified}, which no objective bound to {milestone} declares"
+            ),
+        )
+    return ClaimReference(
+        label=label,
+        handle=handle,
+        qualified=qualified,
+        target=resolution.target,
+    )
+
+
 def _evidence_is_stale(
     entry: planning_state.EvidenceRecord,
     effective: planning_state.CriterionText,
@@ -1285,6 +1406,12 @@ def criterion_evidence_table(
     read from the ledger and never from a task status. Each row is matched on
     the objective-qualified identity and its fingerprint, so a criterion row and
     the ``accepts_when`` row that resolve to it cannot disagree.
+
+    The claim-side half resolves each claim through
+    :func:`resolve_claim_reference` and prints the referenced criterion's
+    effective text under the claim's own id. A claim that does not resolve to
+    exactly one bound criterion is a ``BLOCKED`` ``claim-reference`` row naming
+    the milestone, the position and the broken target.
     """
     evidence = _evidence_index(objectives)
     criteria = _criterion_ids(objectives)
@@ -1294,16 +1421,35 @@ def criterion_evidence_table(
     )
     rows: list[EvidenceRow] = []
     for order, claim in enumerate(milestone.accepts_when, start=1):
-        label, reading = _requirement_label(claim, order)
+        reference = resolve_claim_reference(claim, milestone.id, order, criteria)
+        if reference.target is None:
+            rows.append(
+                EvidenceRow(
+                    requirement=milestone.id,
+                    subject=reference.label or f"item-{order}",
+                    kind=ACCEPTS_WHEN_KIND,
+                    criterion=reference.handle or "-",
+                    verdict=BLOCKED,
+                    code=CLAIM_REFERENCE,
+                    detail=(
+                        f"{reference.problem}; next: {BLOCKER_CODES[CLAIM_REFERENCE]}"
+                    ),
+                )
+            )
+            continue
+        effective = reference.target.objective.effective_criterion(
+            reference.target.criterion.id
+        )
         rows.append(
             _evidence_row(
                 root,
-                _resolve_label(label, criteria),
-                reading,
+                _Resolution(subject=reference.label, target=reference.target),
+                f"{reference.label} - {_text(effective.effective)}",
                 milestone.id,
                 ACCEPTS_WHEN_KIND,
                 evidence,
                 states,
+                criterion_text=effective,
             )
         )
     for objective in objectives:
@@ -1383,7 +1529,7 @@ def _objective_blockers(
 
 
 def amendment_authority_refusals(objective: Any) -> tuple[str, ...]:
-    """Return each replacement in force whose recorded authority the policy refuses.
+    """Return each replacement in force whose recorded approval the policy refuses.
 
     The typed loader of task ``416`` already refuses a record that mixes the two
     amendment meanings or claims a weakening without the maintainer. This is the
@@ -1391,6 +1537,13 @@ def amendment_authority_refusals(objective: Any) -> tuple[str, ...]:
     acceptance may not rest on a change nobody was entitled to approve, even if
     the record reached the ledger by a path the loader does not own. It is a
     distinct refusal code, not a copy of a schema finding.
+
+    ``authority`` names the instrument that approved the change - a decision
+    register row such as ``EB-1`` is one - and ``approved_by`` names the role that
+    approved it, exactly as ``AM-1`` separates the facts. The role is what the
+    matrix decides on; a record that names no authority at all is refused before
+    the role is asked, because an approval nobody recorded never approved a
+    criterion.
     """
     refusals: list[str] = []
     for criterion in objective.criteria:
@@ -1406,7 +1559,8 @@ def amendment_authority_refusals(objective: Any) -> tuple[str, ...]:
                     "nobody recorded never approved a criterion"
                 )
                 continue
-            refusal = may_approve(classification, INSIDE_SCOPE, recorded)
+            approver = _text(amendment.approved_by) or recorded
+            refusal = may_approve(classification, INSIDE_SCOPE, approver)
             if refusal is not None:
                 refusals.append(f"{qualified}: {refusal}")
     return tuple(refusals)

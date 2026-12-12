@@ -137,6 +137,33 @@ objectives:
           by task 410. A milestone row itself cannot carry an `amendments` key - the loader's
           `MilestoneRecord` forbids extra fields - which is why the amendment lives with the objective
           bound to that milestone.
+      - actor: product-owner
+        date: 2026-12-12
+        kind: replacement
+        state: approved
+        criterion: C8
+        replacement: >-
+          `docs/ROADMAP.md` renders a global map of every current milestone and, per current milestone,
+          one top-down `Milestone → Objective → Task` hierarchy that includes retained done and
+          cancelled tasks with task type, id and state labels, plus separate dependency graphs with
+          prerequisite-to-dependent arrows and dashed external gates, and a second render is
+          byte-identical with hand prose preserved; hierarchy amended to include an optional batch
+          parent by the Product Owner ruling of 2026-12-12.
+        classification: clarifies
+        authority: EB-1
+        approved_by: product-owner
+        approved_at: 2026-12-12
+        rationale: >-
+          Reconstructed as audit 415 11.2 records it. Commit 472886e8 amended the R08 claim by editing
+          its text in place, because a milestone row cannot carry an amendment and AmendmentRecord had
+          no replacement field, so the admitted promise was recoverable only from Git history. The
+          admitted statement is unchanged here; the effective text is that statement with the recovered
+          97-character insertion '; hierarchy amended to include an optional batch parent by the Product
+          Owner ruling of 2026-12-12' applied before its final period. The classification is clarifies:
+          the batch parent is optional, no obligation is removed and a milestone with no batch renders
+          exactly as before (audit 415 11.3). The authority is EB-1, the Product Owner's binding
+          decision of 2026-12-12 that the rendered hierarchy reads Milestone -> Objective -> [Optional
+          Batch Parent] -> Task.
 
   # ---------------------------------------------------------------------------
   # Backfilled by task 395 (PWF-01), 2026-12-12. One objective per current
