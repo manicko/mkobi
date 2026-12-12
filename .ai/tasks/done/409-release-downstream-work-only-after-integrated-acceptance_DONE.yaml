@@ -1,7 +1,7 @@
 id: '409'
 title: "Release downstream work only after integrated acceptance and keep batch retention safe"
 type: implementation
-status: pending
+status: done
 priority: high
 risk: high
 roadmap_milestone: EB-01
@@ -143,3 +143,19 @@ documentation_impact:
     The retention rule for a batch is one clause of the retention section task 411 writes once; this
     task implements it and cites that clause rather than restating it. The receipts block format is
     already normative in the process document, and this task does not change its shape.
+
+closure:
+  state: done
+  closed_by: implementor
+  closed_at: 2026-12-12
+  revision: 99654ae9
+  evidence:
+    - "uv run --no-sync pytest tests/test_planning_retention.py tests/test_planning_graph.py -q --no-cov: 92 passed (25 retention, 67 graph)"
+    - "uv run --no-sync ruff check .ai/tools/planning_retention.py .ai/tools/planning_graph.py tests/test_planning_retention.py tests/test_planning_graph.py: All checks passed!"
+    - "uv run --no-sync python .ai/tools/roadmap.py check: 0 fail, 29 warn (exit 0) before and after; the live corpus holds 0 records with batch_parent, so the release rule is dormant"
+    - "downstream release: a crossing dependent of an executing parent is pending and its reason names '<parent> integrated acceptance'; of a refused parent it is blocked with the parent id and BATCH-MEMBER-REOPENED; a member's done releases nothing outside its batch; a cancelled member never releases; sibling completion still orders the next member"
+    - "retention receipts: the block records the parent and every member id, resolves each after the done files are deleted, and a superseded member names its successor"
+    - "retention refusal: integrated-evidence-missing refuses the whole set when the cited validation report is in the deletion set and no objective records it at a pinned revision; it admits the set when the objective does, and the report then survives as the objective's pinned path after the file is gone"
+    - "interruption: a purge interrupted after the parent was deleted and before its members recovers through the recorded journal to the whole unit; a rerun appends nothing"
+    - "the non-batch path is unchanged: the A35 scope, the exact receipts block, the retained inventory and the seven pre-existing preflight classes are pinned by test"
+
