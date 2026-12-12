@@ -291,3 +291,56 @@ flowchart LR
 ```
 
 Legend: `task` = filled light blue with `id · owner · type`; `gate` = white dashed outline, a non-task prerequisite outside the queue; solid arrow = `depends_on`; dashed arrow = a non-task gate. The render and scheduler gates are evidence limits, not deliverables: they gate what a task may *claim*, never whether it may run.
+
+## Qualification rework (REPLAN, 2026-12-12)
+
+Provenance: the caller is the Tech Lead session running the independent qualification of `PWF-01`; the operation is `REPLAN`; the target is milestone `PWF-01` and `OBJ-001`; the findings are the blocking table of `.ai/tasks/validation/PWF-01-independent-acceptance.md` at `997dfe96`, plus scenario `A26` and note `D-01`. This section records the rework batch and nothing else: it writes no status, no acceptance and no objective transition.
+
+The qualification returned `REQUIRES REWORK`: 27 of 38 scenarios pass, 3 fail, 8 are blocked, and the milestone's own `accept-check` refuses with 66 `undisposed-finding` blockers. Each blocking finding becomes one task below. A finding is not carried by a sentence in a report; it is carried by the task that names it.
+
+| Finding | Scenario / requirement | Task | Owner | Ordering |
+| --- | --- | --- | --- | --- |
+| `F-02` — 66 prose dispositions in `done/383` refuse `accept-check` | `R03`, `A13`, `A34`, `A38` | `398` restate the 383 residual dispositions in the documented vocabulary | `tech-lead` | First: the gate cannot return anything but `refused` until the vocabulary is restored |
+| `F-01` — two stale live-state assertions redden the final suite | `A16`, `A38` | `399` correct the two stale live-state assertions | `implementor` | Independent; production behaviour stays as delivered |
+| `F-03` — `A31`'s first sweep does not cover the inventoried categories | `A31`, `R07` | `400` complete the inventoried documentation sweep | `docs-specialist` | After `401`, so the frontend category is reviewed once, not twice |
+| `F-04` — 8 `KNOWN_FRONTMATTER_GAPS` rows survive the cutover | `A33`, `A38`, `C7` | `401` correct the eight frontmatter entries and empty the baseline | `implementor` | Before `400`; independent of the rest |
+| `B-01` — no invocation trace for `A19`–`A24` or `A37`'s trace half | `R06`, `A19`–`A24`, `A37` | `402` capture the caller and lifecycle invocation traces durably | `tech-lead` | After `398`, `399`, `401`: the traces are taken at the corrected revision |
+| `A26` — no real Mermaid render | `A26`, `R08` | `403` record a real Mermaid render of the generated blocks | `maintainer` | Last: the blocks must carry the final queue, so every rework closure precedes it |
+| `D-01` — the process document never lists the disposition vocabulary | `R03` documentation note | `404` enumerate the residual disposition vocabulary in the process document | `docs-specialist` | Independent; it removes the cause `F-02` exposed |
+
+**What stays unproven, and who owns it.** These are recorded, not waived, and they are never counted as passes:
+
+- The hosted monthly documentation scheduler (`A31` sub-item) has no verified runtime. Owner `maintainer`; the local fallback (the due record, the report and `docs-audit --due`) is proven, the `2027-01-11` next due date is the commitment, and the re-entry evidence is a run id, a trigger time and the report it produced.
+- `A26`'s render is unproven until `403` records a renderer, its version and its command. A structural pass stays "structurally valid, render unverified".
+- The hosted `A38` lanes (`.\Makefile.ps1 test-all`, `.\Makefile.ps1 config-check --contracts`) were started by the qualification and their result is still to be recorded in its §5.1; the requalification reports them proven or blocked with owner `maintainer`, never assumed.
+
+**The hold.** `396` now depends on `398`–`404`, so the qualification cannot be re-run against unfixed state. Closing those tasks is not acceptance: the milestone stays `in-progress`, `OBJ-001` stays `active`, and the re-qualification is a fresh `396` execution whose verdict remains evidence for the maintainer's signature.
+
+```mermaid
+flowchart LR
+    T398["398 · tech-lead · implementation"] --> T402["402 · tech-lead · verification"]
+    T399["399 · implementor · implementation"] --> T402
+    T401["401 · implementor · implementation"] --> T402
+    T401 --> T400["400 · docs-specialist · documentation"]
+    T398 --> T403["403 · maintainer · verification"]
+    T399 --> T403
+    T400 --> T403
+    T401 --> T403
+    T402 --> T403
+    T404["404 · docs-specialist · documentation"] --> T403
+    T398 --> T396["396 · validator · verification"]
+    T399 --> T396
+    T400 --> T396
+    T401 --> T396
+    T402 --> T396
+    T403 --> T396
+    T404 --> T396
+    G3["subagent runtime · a Tech Lead session that can spawn children"] -.-> T402
+    G4["Mermaid renderer · npx or the live editor"] -.-> T403
+    classDef task fill:#cfe8ff,stroke:#2f6f9f,stroke-width:1px,color:#000000
+    classDef gate fill:#ffffff,stroke:#2f6f9f,stroke-width:1px,stroke-dasharray:4 3,color:#000000
+    class T398,T399,T400,T401,T402,T403,T404,T396 task
+    class G3,G4 gate
+```
+
+The same legend applies: solid arrow = `depends_on`, dashed arrow = a non-task prerequisite; a gate limits what a task may claim, never whether it may run.

@@ -1,0 +1,135 @@
+id: '401'
+title: "Correct the eight frontmatter related entries and empty the declared baseline"
+type: implementation
+status: pending
+priority: high
+risk: medium
+roadmap_milestone: PWF-01
+objective: OBJ-001
+executor: implementor
+verification_owner: validator
+
+depends_on: []
+
+source_reference: .ai/tasks/validation/PWF-01-independent-acceptance.md
+source_section: >-
+  "Findings and required fixes" - F-04 (a compatibility exemption survives the cutover); scenarios
+  A33 and A38; "Temporary compatibility policy" end conditions 2 and 3 in plan 97.
+source_findings: ["F-04"]
+
+description: >-
+  Plan 97's end condition 3 requires the frontmatter/ID gate to be strict and green at the cutover, and
+  396's own criteria require the strict classes to be enabled with no compatibility exemption left.
+  `planning_docs.KNOWN_FRONTMATTER_GAPS` still tolerates eight live defects: in
+  `docs/07-frontend/architecture.md`, `auth-flow.md`, `frontend-security.md`, `fsd-structure.md`,
+  `pages.md` and `upload-ui.md` a `related` entry named `auth-flow` or `pages` is neither a document id
+  nor a path, so `check` reports eight `frontmatter` warnings owned by `394`. This task corrects each of
+  the eight entries to the intended document id or relative path, empties the baseline in the same
+  change, and leaves the class strict. The named documents are the frontend architecture, auth flow,
+  security, FSD structure, pages and upload UI pages; the correction points at the real document each
+  entry means and invents no new document. Nothing else in those files changes: no body prose, no other
+  frontmatter field. After the change a new dangling `related` entry fails immediately, and a declared
+  row that now resolves is still refused as a stale exemption.
+
+goals:
+  - resolve each of the eight dangling `related` entries to an existing document id or path
+  - empty `KNOWN_FRONTMATTER_GAPS` in the same commit that removes the defects
+  - keep the frontmatter class strict for new defects
+  - change no body prose and no other frontmatter field
+
+files:
+  - path: .ai/tools/planning_docs.py
+    targets:
+      - type: constant
+        name: "KNOWN_FRONTMATTER_GAPS"
+      - type: function
+        name: "check_frontmatter"
+  - path: docs/07-frontend/architecture.md
+    targets:
+      - type: section
+        name: "frontmatter"
+  - path: docs/07-frontend/auth-flow.md
+    targets:
+      - type: section
+        name: "frontmatter"
+  - path: docs/07-frontend/frontend-security.md
+    targets:
+      - type: section
+        name: "frontmatter"
+  - path: docs/07-frontend/fsd-structure.md
+    targets:
+      - type: section
+        name: "frontmatter"
+  - path: docs/07-frontend/pages.md
+    targets:
+      - type: section
+        name: "frontmatter"
+  - path: docs/07-frontend/upload-ui.md
+    targets:
+      - type: section
+        name: "frontmatter"
+
+acceptance_criteria:
+  - >-
+    Every `related` entry in the six named frontend documents resolves under the checker's own rule -
+    a document id the corpus holds, or a relative path that exists - and each corrected entry points at
+    the document it means. No new document is created to satisfy an entry. Evidence: the six frontmatter
+    diffs and the resolved ids.
+  - >-
+    `planning_docs.KNOWN_FRONTMATTER_GAPS` is empty in the same commit that removes the eight defects,
+    and `check_frontmatter` keeps its stale-exemption refusal, so a declared row that starts resolving
+    still fails. Evidence: the constant and the existing stale-exemption test.
+  - >-
+    `uv run --no-sync python .ai/tools/roadmap.py check` reports `0 fail` with zero `frontmatter`
+    warnings, and the total warning count drops from 29 to 21 with no other class changed. Evidence: the
+    before and after verdicts and the class census.
+  - >-
+    No body prose and no other frontmatter field changes in the six documents: the diff is limited to
+    the corrected `related` entries. Evidence: `git diff -- docs/07-frontend/`.
+  - >-
+    `uv run --no-sync pytest tests/test_planning_docs.py -q --no-cov` stays green, including the tests
+    for a missing field, an injected broken entry, a declared baseline row and a stale exemption.
+    Evidence: the pytest summary.
+  - >-
+    `uv run --no-sync ruff check .ai/tools/planning_docs.py` passes. Evidence: the ruff verdict.
+
+acceptance_evidence:
+  - "The six corrected frontmatter blocks with each entry resolving to a real id or path."
+  - "The emptied `KNOWN_FRONTMATTER_GAPS` constant in the same commit."
+  - "The `check` verdict before (29 warn, 8 frontmatter) and after (21 warn, 0 frontmatter)."
+  - "The scoped docs diff showing only the corrected `related` entries."
+  - "The `test_planning_docs` and ruff verdicts."
+
+tests_to_run:
+  - "uv run --no-sync python .ai/tools/roadmap.py check"
+  - "uv run --no-sync pytest tests/test_planning_docs.py -q --no-cov"
+  - "uv run --no-sync ruff check .ai/tools/planning_docs.py"
+
+out_of_scope:
+  - >-
+    Accepting the eight entries as an advisory bound. That is a maintainer ruling stated in the
+    acceptance record, not an implementation choice; this task corrects them instead.
+  - >-
+    Rewriting frontend architecture prose, retitling documents, or changing any document id.
+  - >-
+    Promoting any other class or emptying a baseline that still has live findings; the anchor and
+    inventory baselines are already empty.
+  - >-
+    The `schema-missing-field`, `dependency`, `closure-state` and `done-status` baseline warnings owned
+    by the maintainer, which this milestone does not absorb.
+  - "The documentation sweep (400), which reviews these documents after this correction."
+
+documentation_impact:
+  affected:
+    - path: docs/07-frontend/architecture.md
+      action: update
+    - path: docs/07-frontend/auth-flow.md
+      action: update
+    - path: docs/07-frontend/frontend-security.md
+      action: update
+    - path: docs/07-frontend/fsd-structure.md
+      action: update
+    - path: docs/07-frontend/pages.md
+      action: update
+    - path: docs/07-frontend/upload-ui.md
+      action: update

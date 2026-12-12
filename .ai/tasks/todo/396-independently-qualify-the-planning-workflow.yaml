@@ -23,6 +23,13 @@ depends_on:
   - "394"
   - "395"
   - "397"
+  - "398"
+  - "399"
+  - "400"
+  - "401"
+  - "402"
+  - "403"
+  - "404"
 verifies:
   - "383"
   - "384"
@@ -38,12 +45,29 @@ verifies:
   - "394"
   - "395"
   - "397"
+  - "398"
+  - "399"
+  - "400"
+  - "401"
+  - "402"
+  - "403"
+  - "404"
 
 source_reference: .ai/plans/97-outcome-driven-planning-workflow.md
 source_section: >-
   "Acceptance mapping" - the ten claims and the `A01` to `A38` table; "Verification strategy";
   "Risks and limits".
 source_findings: ["PWF-01"]
+
+amendments:
+  - actor: planner
+    date: 2026-12-12
+    field: "depends_on, verifies"
+    rationale: >-
+      REPLAN after the independent qualification in
+      `.ai/tasks/validation/PWF-01-independent-acceptance.md` (F-01, F-02, F-03, F-04, B-01, A26 and
+      D-01). The qualification may not be re-run against unfixed state, so tasks 398 to 404 join the
+      prerequisites and the verified set. The original 383 to 397 edges are unchanged.
 
 description: >-
   The mandatory independent qualification of the whole milestone. This lane executes every scenario

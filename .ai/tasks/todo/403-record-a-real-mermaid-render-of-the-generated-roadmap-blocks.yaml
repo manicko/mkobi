@@ -1,0 +1,131 @@
+id: '403'
+title: "Record a real Mermaid render of the generated roadmap blocks"
+type: verification
+status: pending
+priority: medium
+risk: low
+roadmap_milestone: PWF-01
+objective: OBJ-001
+executor: maintainer
+verification_owner: validator
+
+depends_on:
+  - "398"
+  - "399"
+  - "400"
+  - "401"
+  - "402"
+  - "404"
+
+source_reference: .ai/tasks/validation/PWF-01-independent-acceptance.md
+source_section: >-
+  Scenario A26 (the real parse/render cannot be performed by the validator); "Checks not run" - the
+  real Mermaid parse/render row; plan 97 decision 5.
+source_findings: ["A26"]
+
+description: >-
+  `A26` requires the generated dependency graph and milestone hierarchy to be actually parsed and
+  rendered, not only judged structurally. The validator could not do it: `frontend/node_modules` holds
+  no `mermaid` and no `mmdc`, no offline Python parser exists, and network installation was not
+  authorised in that lane, so the honest statement at the final revision is "structurally valid,
+  render unverified". The blocks are emitted by task `392`'s renderer and judged by its structural
+  validator; those are the parts that already pass, and this task adds only the missing execution
+  evidence. It runs from a lane that may install or use a
+  renderer: it extracts the two generated Mermaid blocks from `docs/ROADMAP.md`, renders each with a
+  real Mermaid renderer, and stores the rendered image, the tool version, the exact command, the
+  revision and the input and output hashes under `.ai/tasks/validation/`. It renders the blocks the
+  final queue produces, so it runs after the rework batch has closed and the generated regions are
+  current. It edits no generated content and changes no document. A render that cannot be obtained is
+  reported as a blocked task with the missing input and its owner, never claimed.
+
+goals:
+  - render the two generated Mermaid blocks with a real renderer
+  - record the tool, version, command, revision and input/output hashes
+  - prove the render succeeds without changing the generated document
+  - replace an unverified structural claim with executed evidence at a named revision
+
+files:
+  - path: docs/ROADMAP.md
+    targets:
+      - type: section
+        name: "PWF-01 milestone hierarchy"
+      - type: section
+        name: "Dependency graph"
+    semantic_anchors:
+      preserve:
+        - "the generated regions are read, never edited"
+  - path: .ai/tasks/validation/PWF-01-mermaid-render.md
+    targets:
+      - type: section
+        name: "Tool and command"
+      - type: section
+        name: "Milestone hierarchy render"
+      - type: section
+        name: "Dependency graph render"
+      - type: section
+        name: "Hashes and revision"
+  - path: .ai/tasks/validation/pwf-01-mermaid-render/
+    targets:
+      - type: directory
+        name: "one rendered image per generated block, SVG where the renderer supports it"
+
+acceptance_criteria:
+  - >-
+    Both generated Mermaid blocks of `docs/ROADMAP.md` - the `PWF-01` milestone/objective/task
+    hierarchy and the separate dependency graph - are rendered by a real Mermaid renderer, and each
+    rendered image is stored under `.ai/tasks/validation/pwf-01-mermaid-render/`. Evidence: the two
+    images and the index report.
+  - >-
+    The report names the renderer and its exact version, the exact command used (for example
+    `npx -y @mermaid-js/mermaid-cli -i <block> -o <out>`), the revision the blocks were taken at, and
+    the SHA-256 of each input block and each output file. Evidence: the Hashes and revision section.
+  - >-
+    Both renders succeed with no parse error and no dropped node; a renderer warning, if any, is quoted
+    rather than omitted. Evidence: the renderer output per block.
+  - >-
+    `docs/ROADMAP.md` is unchanged by the run and
+    `uv run --no-sync python .ai/tools/roadmap.py check` stays `0 fail`; the second render stays
+    byte-identical. Evidence: the document hash before and after, and the check verdict.
+  - >-
+    If no renderer can be obtained in the lane, the task stays open with `status: blocked`, a named
+    missing input and its owner, and the exact re-run steps; it is never closed as a pass and the
+    "render unverified" statement stays in force. Evidence: the blocker record rather than a closure.
+  - >-
+    No production file, ledger, registry or task state changes: `git diff` is limited to
+    `.ai/tasks/validation/`. Evidence: the scoped diff.
+
+acceptance_evidence:
+  - "Two rendered images of the generated blocks, stored under `.ai/tasks/validation/pwf-01-mermaid-render/`."
+  - "The tool name and version, the exact command, the revision and the input/output SHA-256 values."
+  - "The renderer output showing no parse error and no dropped node."
+  - "The unchanged `docs/ROADMAP.md` hash, the `check` verdict and the byte-identical second render."
+  - "For a missing renderer: the blocked record with its missing input, owner and re-run steps."
+
+tests_to_run:
+  - "npx -y @mermaid-js/mermaid-cli --version"
+  - "npx -y @mermaid-js/mermaid-cli -i .ai/tasks/validation/pwf-01-mermaid-render/hierarchy.mmd -o .ai/tasks/validation/pwf-01-mermaid-render/hierarchy.svg"
+  - "npx -y @mermaid-js/mermaid-cli -i .ai/tasks/validation/pwf-01-mermaid-render/dependency.mmd -o .ai/tasks/validation/pwf-01-mermaid-render/dependency.svg"
+  - "uv run --no-sync python .ai/tools/roadmap.py check"
+
+out_of_scope:
+  - >-
+    Building a renderer into the repository, adding a Mermaid dependency to the frontend, or changing
+    the structural validator. The render is evidence, not a new gate.
+  - >-
+    Editing `docs/ROADMAP.md`, the plan or the generated blocks to make a render succeed.
+  - >-
+    Claiming a render from a structural pass, a screenshot of prose, or a live-editor paste without the
+    tool and command recorded.
+  - >-
+    The `A31` documentation coverage (400) and the invocation traces (402), which are separate
+    capability findings.
+
+documentation_impact:
+  affected:
+    - path: .ai/tasks/validation/PWF-01-mermaid-render.md
+      action: create
+    - path: .ai/tasks/validation/pwf-01-mermaid-render/
+      action: create
+  no_impact_reason: >-
+    No `docs/` change: the generated document is read-only for this task, and the render is a validation
+    artifact that evidences it.

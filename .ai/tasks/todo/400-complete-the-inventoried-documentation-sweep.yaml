@@ -1,0 +1,133 @@
+id: '400'
+title: "Complete the inventoried documentation sweep and record its coverage"
+type: documentation
+status: pending
+priority: high
+risk: medium
+roadmap_milestone: PWF-01
+objective: OBJ-001
+executor: docs-specialist
+verification_owner: validator
+
+depends_on:
+  - "401"
+
+source_reference: .ai/tasks/validation/PWF-01-independent-acceptance.md
+source_section: >-
+  "Findings and required fixes" - F-03 (A31: the first sweep does not cover the inventoried
+  categories); scenario A31; "Documentation inventory, drift example, generated sample, cadence".
+source_findings: ["F-03"]
+
+description: >-
+  `A31` requires every key inventoried category to be covered with owner, source, check, evidence and
+  routed findings. Task `394`'s first sweep records in
+  `docs/00-overview/doc-review-2026-12.md` that the five API contract sets, the backend, frontend,
+  security and database standards, deployment, the operator guides, the architecture decision records
+  and the decision register were read only for cross-references and "were not verified in this sweep";
+  the record is honest and the coverage is short. This task cites `394` and completes the coverage
+  rather than reopening a closed task. It executes the remaining categories against
+  their declared sources of truth and records the result as a dated second pass in
+  `docs/00-overview/doc-review-2026-12.md`, with one row per category naming its owner, source, check,
+  evidence and every finding. The original 2026-12-11 statement is preserved as history and is never
+  relabelled as complete: the record states that the sweep was completed over two passes. A finding
+  is either corrected in the same change set or routed with an owning task, objective or decision and
+  a date. The hosted scheduler stays recorded as unproven, with owner `maintainer` and the
+  `2027-01-11` next due date as the commitment; it is never reported as executed. The due state fixed
+  by plan 97 decision 7 (`tech-lead`, last review `2026-12-11`, next due `2027-01-11`) is not moved by
+  this task.
+
+goals:
+  - verify each remaining inventoried category against its declared source of truth
+  - record per-category owner, source, check and evidence in the review record
+  - correct a drift finding in the same change or route it with an owner and a date
+  - keep the original partial-coverage statement visible as history
+  - leave the hosted-scheduler limitation recorded, owned and unclaimed
+
+files:
+  - path: docs/00-overview/doc-review-2026-12.md
+    targets:
+      - type: section
+        name: "The sweep"
+      - type: section
+        name: "Findings"
+      - type: section
+        name: "Evidence"
+      - type: section
+        name: "Due state"
+  - path: docs/00-overview/doc-maintenance-rules.md
+    targets:
+      - type: section
+        name: "Ownership and review cadence"
+
+acceptance_criteria:
+  - >-
+    Every category the review record's own scope names carries a coverage row in
+    `docs/00-overview/doc-review-2026-12.md` with its owner, source, check and evidence: the five API
+    contract sets (`docs/01-auth/` to `docs/05-health/`), the backend, frontend, security and database
+    standards, deployment and operations, the operator guides and runbooks, the architecture decision
+    records and the decision register. No category is left "not verified" without an owner and a
+    explicit re-entry condition. Evidence: the per-category table in the second-pass section.
+  - >-
+    A dated second-pass section (`2026-12-12`) records the completion and states that the 2026-12-11
+    pass covered only what it says it covered. The original "Not covered" statement is not edited or
+    deleted, and no sentence claims the first pass was complete. Evidence: the diff of the record's
+    historical sections plus the new section.
+  - >-
+    Every finding the second pass raises is either corrected in the same change set or recorded with
+    its owner and its date or re-entry condition; a finding that needs new work names the task or
+    objective that carries it rather than being noted and dropped. Evidence: one disposition per
+    finding in the record's Findings table.
+  - >-
+    The hosted monthly scheduler remains recorded with owner `maintainer`, the exact re-run evidence
+    (run id, trigger time, produced report) and the `2027-01-11` commitment, and is not reported as
+    executed. Evidence: the scheduling row in the record.
+  - >-
+    The due state still reads owner `tech-lead`, last review `2026-12-11`, next due `2027-01-11`, and
+    `uv run --no-sync python .ai/tools/roadmap.py docs-audit --due` exits `0`. Evidence: the command
+    output and the record's Due state section.
+  - >-
+    The inventory's Sweep table in `docs/00-overview/doc-maintenance-rules.md` gains one row for the
+    second pass with its scope, finding count, report link and next due date, and the first row stays
+    unchanged. Evidence: the table diff.
+  - >-
+    `uv run --no-sync python .ai/tools/roadmap.py check` stays `0 fail` and the warning count does not
+    grow; `uv run --no-sync pytest tests/test_planning_docs.py -q --no-cov` stays green. Evidence: the
+    two verdicts.
+
+acceptance_evidence:
+  - "The second-pass section with one coverage row per inventoried category and per-category evidence."
+  - "The Findings table with one disposition per finding, naming an owner and a date or carrying task."
+  - "The scheduling row recording the unproven hosted trigger and its owner."
+  - "The `docs-audit --due` output at exit 0 and the unchanged due state."
+  - "The appended Sweep row in the inventory and the preserved first row."
+  - "The `check` and `test_planning_docs` verdicts."
+
+tests_to_run:
+  - "uv run --no-sync python .ai/tools/roadmap.py docs-audit --due"
+  - "uv run --no-sync python .ai/tools/roadmap.py check"
+  - "uv run --no-sync pytest tests/test_planning_docs.py -q --no-cov"
+  - ".\\Makefile.ps1 roadmap-check"
+
+out_of_scope:
+  - >-
+    Editing the documents it reviews beyond the corrections its own findings require; a second
+    coverage claim is not a licence to rewrite unrelated prose.
+  - >-
+    Authoring tasks or changing milestone or objective state. A finding that needs work is routed to
+    its owning task, objective or decision by the caller, not invented here.
+  - >-
+    Configuring or simulating a hosted scheduler, or recording a cosmetic date refresh as a sweep.
+  - >-
+    Moving the review cadence, the owner or the `2027-01-11` next due date fixed by plan 97
+    decision 7.
+  - "The frontmatter class correction (401), which runs first; the invocation traces (402) and the render (403), which are evidence tasks."
+
+documentation_impact:
+  affected:
+    - path: docs/00-overview/doc-review-2026-12.md
+      action: update
+    - path: docs/00-overview/doc-maintenance-rules.md
+      action: update
+  no_impact_reason: >-
+    Any further corrected document is named in the record's own findings table, so this declaration
+    lists the two documents the task must change and the record names the rest.
