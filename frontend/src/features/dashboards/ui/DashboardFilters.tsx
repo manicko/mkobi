@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useState, useRef } from 'react'
+import { useCallback, useEffect, useId, useState } from 'react'
 import {
   FormControl,
   InputLabel,
@@ -14,6 +14,7 @@ import {
   Alert,
 } from '@mui/material'
 import { useFilterValues } from '../api/dashboardApi'
+import { sameFilterState } from './filterStaging'
 import type {
   DashboardEffectiveFilterConflict,
   DashboardEffectiveFilterConflictReason,
@@ -48,8 +49,8 @@ const FILTER_UNAVAILABLE_MESSAGE =
  * Normalizes one selection once to the closed wire union.
  *
  * The payload branch for a list is `list[str]`, so an array is mapped to its
- * string form here and nowhere else. Scalars — including a numeric zero and an
- * empty string — pass through unchanged.
+ * string form here and nowhere else. Scalars - including a numeric zero and an
+ * empty string - pass through unchanged.
  */
 function normalizeFilterValue(value: FilterValue): FilterValue {
   return Array.isArray(value) ? value.map((entry) => String(entry)) : value
@@ -92,9 +93,10 @@ interface DashboardFiltersProps {
    * control published for that field.
    */
   conflicts: DashboardEffectiveFilterConflict[]
+  /** The applied selection: the draft is staged against it and discarded to it. */
   values: FilterState
+  /** Commit the draft. The only path from a local edit to the charts. */
   onChange: (filters: FilterState) => void
-  onReset?: () => void
   dashboardId: string
 }
 
@@ -103,7 +105,6 @@ export function DashboardFilters({
   conflicts,
   values,
   onChange,
-  onReset,
   dashboardId,
 }: DashboardFiltersProps) {
   const [localFilters, setLocalFilters] = useState<FilterState>(() => values || {})
@@ -115,48 +116,38 @@ export function DashboardFilters({
     setLocalFilters(values || {})
   }, [values])
 
-  // Debounce timer ref for filter changes (300ms delay)
-  const debounceTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null)
-
   // `field` is the canonical selection key: it is the local state key and the
   // aggregate request key, so a selection round-trips under the same string the
   // stored dimension and the read predicate use.
-  const handleFilterChange = useCallback(
-    (field: string, value: FilterValue) => {
-      const newFilters = { ...localFilters, [field]: normalizeFilterValue(value) }
-      setLocalFilters(newFilters)
-
-      // Debounce the parent onChange to avoid re-renders on every keystroke/drag
-      if (debounceTimeoutRef.current) {
-        clearTimeout(debounceTimeoutRef.current)
-      }
-      debounceTimeoutRef.current = setTimeout(() => {
-        onChange(newFilters)
-        debounceTimeoutRef.current = null
-      }, 300)
-    },
-    [localFilters, onChange]
-  )
+  //
+  // A local edit changes the draft only. It never reaches the host, so it cannot
+  // dispatch a chart read or rebuild the chart subtree; Apply is the one commit
+  // (DIA-1/DIA-3, task 376). Continuous controls therefore stay local while the
+  // reader types or drags, with no timer and no deferred commit.
+  const handleFilterChange = useCallback((field: string, value: FilterValue) => {
+    setLocalFilters((previous) => ({
+      ...previous,
+      [field]: normalizeFilterValue(value),
+    }))
+  }, [])
 
   const handleApplyFilters = useCallback(() => {
-    // Clear pending debounce and apply immediately
-    if (debounceTimeoutRef.current) {
-      clearTimeout(debounceTimeoutRef.current)
-      debounceTimeoutRef.current = null
-    }
     onChange(localFilters)
   }, [localFilters, onChange])
 
+  // Discard drops the draft: the controls return to the applied selection and
+  // nothing is requested or stored.
+  const handleDiscardFilters = useCallback(() => {
+    setLocalFilters(values || {})
+  }, [values])
+
+  // Reset clears the draft only; the cleared selection reaches the charts when
+  // the reader applies it. It is not a second commit path.
   const handleResetFilters = useCallback(() => {
-    const emptyFilters: FilterState = {}
-    setLocalFilters(emptyFilters)
-    if (debounceTimeoutRef.current) {
-      clearTimeout(debounceTimeoutRef.current)
-      debounceTimeoutRef.current = null
-    }
-    onChange(emptyFilters)
-    onReset?.()
-  }, [onChange, onReset])
+    setLocalFilters({})
+  }, [])
+
+  const dirty = !sameFilterState(localFilters, values || {})
 
   const controlFields = new Set(filters.map((filter) => filter.field))
   const advisoryByField = new Map<string, string>()
@@ -194,13 +185,21 @@ export function DashboardFilters({
             advisory={advisoryByField.get(filter.field) ?? null}
           />
         ))}
-        <Stack direction="row" spacing={1}>
+        <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}>
           <Button variant="contained" onClick={handleApplyFilters} size="small">
             Apply
+          </Button>
+          <Button onClick={handleDiscardFilters} size="small" disabled={!dirty}>
+            Discard
           </Button>
           <Button variant="outlined" onClick={handleResetFilters} size="small">
             Reset
           </Button>
+          {dirty && (
+            <Typography variant="caption" color="text.secondary" data-testid="unapplied-filters">
+              Unapplied changes
+            </Typography>
+          )}
         </Stack>
       </Stack>
     </Paper>

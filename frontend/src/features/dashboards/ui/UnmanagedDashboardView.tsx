@@ -11,6 +11,7 @@ import {
 } from '@mui/material'
 import { useDashboard, useAggregatedData, useInvalidateDashboard } from '../api/dashboardApi'
 import { DashboardFilters } from './DashboardFilters'
+import { sameFilterState } from './filterStaging'
 import { ChartRenderer } from './charts/ChartRenderer'
 import { SkeletonChart } from './charts/SkeletonChart'
 import {
@@ -340,22 +341,19 @@ export function UnmanagedDashboardView() {
   const { invalidateDashboard, invalidateAggregatedData, invalidateFilterValues } =
     useInvalidateDashboard()
 
-  // A user change is the only thing that persists: the derived seed never is.
+  // A user commit is the only thing that persists: the derived seed never is.
+  // The panel stages edits locally, so this runs on Apply only — one commit for
+  // the whole draft, never on a keystroke or a timer. A commit that changes
+  // nothing writes nothing; committing an empty draft is the explicit cleared
+  // state, so a reload cannot resurrect a default.
   const handleFilterChange = useCallback(
     (newFilters: FilterState) => {
+      if (sameFilterState(newFilters, appliedFilters)) return
       setUserFilters(newFilters)
-      writePersistedFilters(id, false, newFilters)
+      writePersistedFilters(id, Object.keys(newFilters).length === 0, newFilters)
     },
-    [id]
+    [appliedFilters, id]
   )
-
-  // Reset keeps the chart unfiltered in the current view and records the
-  // explicit cleared state, so a reload cannot resurrect a default. The key
-  // stays present; removal is no longer the contract.
-  const handleResetFilters = useCallback(() => {
-    setUserFilters({})
-    writePersistedFilters(id, true, {})
-  }, [id])
 
   if (dashboardLoading) {
     return (
@@ -424,7 +422,6 @@ export function UnmanagedDashboardView() {
               conflicts={filterConflicts}
               values={appliedFilters}
               onChange={handleFilterChange}
-              onReset={handleResetFilters}
               dashboardId={id || ''}
             />
           </Grid>
