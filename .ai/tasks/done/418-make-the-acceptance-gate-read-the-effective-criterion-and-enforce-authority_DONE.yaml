@@ -1,7 +1,7 @@
 id: '418'
 title: "Make the acceptance gate read the effective criterion and enforce amendment authority"
 type: implementation
-status: pending
+status: done
 priority: high
 risk: high
 roadmap_milestone: AMD-01
@@ -154,3 +154,49 @@ amendments:
       "<date> amendment to <field>". The two-objective fixture is required before the change, and the
       six-cell evidence header is fixed so task 396's published copy is not broken. The original
       criteria stay above.
+
+closure:
+  state: done
+  closed_by: implementor
+  closed_at: 2026-12-12
+  revision: 42ef8ab4cd293551a3048b2774085a7ccb673c2c
+  evidence:
+    - >-
+      uv run --no-sync pytest tests/test_planning_acceptance.py -q --no-cov -> 42
+      passed (31 before this task, 11 added), host only, no Docker and no
+      container
+    - >-
+      uv run --no-sync ruff check .ai/tools/planning_acceptance.py
+      tests/test_planning_acceptance.py -> All checks passed!
+    - >-
+      uv run --no-sync python .ai/tools/roadmap.py check -> 0 fail, 29 warn
+      (exit 0), before and after
+    - >-
+      the live evidence tables are byte-identical before and after: the
+      accept-check output of PWF-01 (sha256 96ffceeb6c83fa8aca41cff8afae71b4a4e48d2e069f897c2651d02f450a5e39),
+      EB-01 (9f0e648a0ad22eaef2fca03a44db7bf1f5c5c8606697ec52fc4dac178a5cfba3) and
+      AMD-01 (5b6d2fb9cc8bbc93b6b8e39476808e01917a0c30331933b5f64413da582159c8) is
+      unchanged, because the live ledger carries zero replacements so every
+      effective text equals its admitted text and no sub-line is printed
+    - >-
+      finding codes: 'unauthorised-amendment' refuses a replacement whose
+      recorded authority the policy does not allow (a 'weakens' approved by a
+      validator, a 'clarifies'/'strengthens' approved by a role outside
+      validator/maintainer, or no recorded authority), naming the qualified
+      criterion and the recorded authority; 'stale-evidence' now names the
+      amendment that invalidated the row; 'mandatory-objective' names the
+      mandatory criteria no scope authorisation names
+    - >-
+      the authority policy is one export: authority_policy() returns the
+      classification/change-class matrix and may_approve() refuses a role it does
+      not allow; the gate calls them, and the amend CLI of 420 consumes the same
+      export instead of restating it
+    - >-
+      the six-cell EVIDENCE_HEADER is asserted byte-identical in a test, and an
+      amended row prints the admitted/effective pair as a sub-line under the row,
+      never as a seventh column, so task 396's published copy stays valid
+    - >-
+      neighbouring owners untouched: claim-reference resolution and the duplicate
+      row collapse stay with 419 (the row count is unchanged, so the live tables
+      prove it), the propose/approve write path with 420, the renderer with 421,
+      retention with 422 and the non-text claim refusal with 425

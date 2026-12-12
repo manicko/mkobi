@@ -18,13 +18,22 @@ direction stays one-way: ``roadmap.py -> planning_acceptance -> planning_docs /
 planning_graph / planning_lifecycle / planning_state``, and this module never
 imports ``roadmap``.
 
+Every criterion row is judged on its **effective text** - the admitted
+``statement`` when no approved replacement exists, otherwise the last approved
+replacement - which is derived once by ``planning_state`` and never re-derived
+here. When the admitted and the effective text differ, the row prints both in a
+sub-line under the six published cells, with the amendment's classification and
+the authority it records. The approval itself is checked against
+:func:`authority_policy`, the one matrix the ``amend`` CLI of task ``420``
+consumes instead of restating it.
+
 The evidence table is the objective-side precondition shared with ``387``: one
 pinned ``{path, revision, observed}`` entry per mandatory criterion, read from
 the ledger's ``result.evidence`` and never from a task status. A task that is
 ``done`` proves nothing here. The same table carries one row per ``accepts_when``
 item, so ``396`` records a verdict per claim rather than one bundled row.
 
-The seven refusals
+The eight refusals
 ==================
 Each refusal names the offending item, its owner and the action the owner must
 take, and prints one evidence row per requirement:
@@ -45,6 +54,15 @@ take, and prints one evidence row per requirement:
     the path it names does not exist. A missing revision is ``BLOCKED`` and is
     never assumed; ``NOT RUN`` and ``BLOCKED`` are explicit verdicts that never
     read as passed.
+``unauthorised-amendment``
+    A criterion whose effective text comes from an approved replacement that the
+    authority policy does not allow: a ``weakens`` approved by anyone but the
+    maintainer, a ``clarifies``/``strengthens`` approved by a role that may not
+    approve it, or a replacement that records no authority at all. The refusal
+    names the criterion and the authority the record carries, and never credits a
+    change nobody was entitled to approve. The typed loader of task ``416``
+    refuses the same shape at admission; this is the gate's own answer at the
+    layer that decides whether the milestone may close.
 ``documentation-drift``
     A ``FAIL`` from ``393``'s checker: a broken link or anchor outside the
     declared baseline, a frontmatter or id defect, a malformed inventory or
@@ -91,6 +109,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
+from types import MappingProxyType
 from typing import Any
 
 import planning_docs
@@ -111,6 +130,9 @@ UNPINNED_EVIDENCE = "unpinned-evidence"
 #: The proof exists but no longer binds the effective text, because the criterion
 #: was amended after it was recorded. A gate refusal and a ``check`` warning.
 STALE_EVIDENCE = "stale-evidence"
+#: The effective text comes from a replacement the authority policy does not let
+#: its recorded approver make. A gate refusal, distinct from the loader's finding.
+UNAUTHORISED_AMENDMENT = "unauthorised-amendment"
 DOCUMENTATION_DRIFT = "documentation-drift"
 DOCS_CHECKER_UNAVAILABLE = "docs-checker-unavailable"
 DOCUMENTATION_REVIEW = "documentation-review"
@@ -158,6 +180,11 @@ BLOCKER_CODES: Mapping[str, str] = {
         "append a revalidated evidence row carrying the current effective "
         "criterion fingerprint; a prior proof never satisfies an amended "
         "criterion"
+    ),
+    UNAUTHORISED_AMENDMENT: (
+        "obtain the approval the authority policy allows and record it, or "
+        "record the truthful classification; an authority nobody recorded never "
+        "approved a criterion"
     ),
     DOCUMENTATION_DRIFT: (
         "correct the drifted documentation or remove the obligation; the gate "
@@ -214,6 +241,82 @@ DISPOSITION_CLASSES: Mapping[str, str] = {
 #: deferred or rejected requirement is attributed; ``accepts_when`` names the
 #: registry's obligation when the owner amends the milestone's reading of it.
 AMENDMENT_SCOPE_FIELDS = frozenset({"criteria", "scope", "accepts_when"})
+
+#: What may approve an amendment, by classification and change class (``AM-1``).
+#: A planner proposes; a validator may approve a clarification or a strengthening
+#: inside the approved scope; only a maintainer may approve a weakening, a change
+#: of product intent, an expansion of mandatory scope or the removal of an
+#: obligation. The matrix lives here once: the gate reads it and the ``amend``
+#: CLI of task ``420`` consumes the same export instead of restating it.
+INSIDE_SCOPE = "inside-approved-scope"
+PRODUCT_INTENT = "product-intent"
+MANDATORY_SCOPE = "mandatory-scope-expansion"
+OBLIGATION_REMOVAL = "obligation-removal"
+#: The row that applies to a change class the classification does not narrow.
+ANY_CLASSIFICATION = "*"
+CLARIFIES = "clarifies"
+STRENGTHENS = "strengthens"
+WEAKENS = "weakens"
+
+#: The role that writes a proposal. Approval is a different act, checked by
+#: :func:`may_approve`; a proposal is never an acceptance.
+PROPOSER_ROLES = frozenset({"planner"})
+
+_AUTHORITY_POLICY: Mapping[tuple[str, str], frozenset[str]] = MappingProxyType(
+    {
+        (CLARIFIES, INSIDE_SCOPE): frozenset({"validator", "maintainer"}),
+        (STRENGTHENS, INSIDE_SCOPE): frozenset({"validator", "maintainer"}),
+        (WEAKENS, INSIDE_SCOPE): frozenset({"maintainer"}),
+        (ANY_CLASSIFICATION, PRODUCT_INTENT): frozenset({"maintainer"}),
+        (ANY_CLASSIFICATION, MANDATORY_SCOPE): frozenset({"maintainer"}),
+        (ANY_CLASSIFICATION, OBLIGATION_REMOVAL): frozenset({"maintainer"}),
+    }
+)
+
+
+def authority_policy() -> Mapping[tuple[str, str], frozenset[str]]:
+    """Return the one authority matrix: what each role may approve.
+
+    The key is ``(classification, change_class)``; :data:`ANY_CLASSIFICATION`
+    stands for every classification a change class does not distinguish. The
+    value is the set of roles that may approve that pair, and
+    :data:`PROPOSER_ROLES` names the role that writes the proposal. A caller asks
+    :func:`may_approve` rather than reading the mapping, so an unrecorded
+    combination is a refusal rather than a silent pass.
+
+    Task ``420``'s ``amend`` CLI consumes this export. It is the seam that keeps
+    one matrix: a second copy anywhere else is the defect this function forbids.
+    """
+    return _AUTHORITY_POLICY
+
+
+def may_approve(classification: str, change_class: str, role: str) -> str | None:
+    """Return why ``role`` may not approve the change, or ``None`` when it may.
+
+    The exact ``(classification, change_class)`` row wins; otherwise the ``any``
+    classification row applies. A change class the policy does not name is
+    refused rather than assumed approvable, because an unclassified change is
+    exactly the one nobody has decided who may make.
+    """
+    named = _text(classification).lower()
+    change = _text(change_class).lower()
+    approver = _text(role).lower()
+    allowed = _AUTHORITY_POLICY.get((named, change))
+    if allowed is None:
+        allowed = _AUTHORITY_POLICY.get((ANY_CLASSIFICATION, change))
+    if allowed is None:
+        return (
+            f"{change_class!r} is not a change class the authority policy names; "
+            "only a classification and change class the policy records may be "
+            "approved"
+        )
+    if approver in allowed:
+        return None
+    return (
+        f"a {classification!r} {change_class} change is approved by "
+        f"{' or '.join(sorted(allowed))}, not {role!r}"
+    )
+
 
 RESEARCH_TASK_TYPES = frozenset({"research", "audit"})
 ROUTINE_MAINTENANCE_CLASSES = frozenset({"routine-maintenance", "maintenance"})
@@ -291,7 +394,12 @@ class AcceptanceBlocker:
 
 @dataclass(frozen=True)
 class EvidenceRow:
-    """One row of the acceptance table: a requirement, its evidence and a verdict."""
+    """One row of the acceptance table: a requirement, its evidence and a verdict.
+
+    The six published cells never grow: a criterion whose admitted and effective
+    text differ carries the pair in :attr:`amendment_line`, a sub-line under the
+    row, so the header task ``396`` quotes stays the same six columns.
+    """
 
     requirement: str
     subject: str
@@ -304,6 +412,10 @@ class EvidenceRow:
     verdict: str = BLOCKED
     code: str = ""
     detail: str = ""
+    admitted: str = ""
+    effective: str = ""
+    classification: str = ""
+    authority: str = ""
 
     @property
     def cells(self) -> tuple[str, ...]:
@@ -322,19 +434,58 @@ class EvidenceRow:
         """Return the row as one copyable pipe-delimited line."""
         return "| " + " | ".join(_cell(value) for value in self.cells) + " |"
 
+    @property
+    def amended(self) -> bool:
+        """Return whether the effective text differs from the admitted text."""
+        return bool(self.effective) and self.effective != self.admitted
+
+    @property
+    def amendment_line(self) -> str:
+        """Return the admitted/effective sub-line, or ``""`` when they agree."""
+        if not self.amended:
+            return ""
+        return (
+            f"amended: {self.qualified or self.subject} admitted "
+            f"\"{_cell(self.admitted)}\" -> effective \"{_cell(self.effective)}\" "
+            f"({self.classification or 'unclassified'}, authority "
+            f"{self.authority or '<none>'})"
+        )
+
 
 @dataclass(frozen=True)
 class ScopeAmendment:
-    """One attributable owner amendment that changes the required scope."""
+    """One attributable owner amendment that changes the required scope.
+
+    Every fact is the one the record holds. A scope authorisation records the
+    actor, the date and the field it authorises; a criterion replacement records
+    the classification and the authority that approved it. An authority is never
+    synthesised: when the kind has none, the quote says what was recorded and
+    nothing else.
+    """
 
     requirement: str
     actor: str
     authority: str
     rationale: str
+    date: str = ""
+    field: str = ""
+    classification: str = ""
 
     @property
     def quote(self) -> str:
         """Return the verbatim line the report carries for this amendment."""
+        if self.classification:
+            return (
+                f"{self.requirement} amended by {self.actor!r} on "
+                f"{self.date or '<undated>'} ({self.classification}, authority "
+                f"{self.authority or '<none>'}): \"{self.rationale}\""
+            )
+        if self.field:
+            return (
+                f"{self.requirement} scope amended by {self.actor!r} on "
+                f"{self.date or '<undated>'} (field {self.field}): "
+                f"\"{self.rationale}\""
+            )
         return (
             f"{self.requirement} scope amended by {self.actor!r} "
             f"({self.authority}): \"{self.rationale}\""
@@ -417,7 +568,10 @@ class MilestoneAcceptance:
         )
         lines.extend(blocker.line for blocker in self.blockers)
         lines.append("| " + " | ".join(EVIDENCE_HEADER) + " |")
-        lines.extend(row.line for row in self.evidence)
+        for row in self.evidence:
+            lines.append(row.line)
+            if row.amended:
+                lines.append(row.amendment_line)
         return tuple(lines)
 
 
@@ -483,29 +637,58 @@ def classify_disposition(text: str) -> str:
     return DISPOSITION_CLASSES.get(value, UNDISPOSED)
 
 
+def _is_replacement(entry: Any) -> bool:
+    """Return whether one amendment entry replaces a criterion's text."""
+    if bool(getattr(entry, "is_replacement", False)):
+        return True
+    return _text(getattr(entry, "kind", "")).lower() == "replacement"
+
+
+def _criterion_mention(criterion: str) -> re.Pattern[str]:
+    """Return the pattern that matches one criterion id as a whole token.
+
+    The id is matched with non-alphanumeric boundaries so ``C1`` never matches
+    inside ``C10`` and ``OBJ-001/C1`` does match: a scope authorisation names the
+    specific criterion, and a near miss is not a naming.
+    """
+    return re.compile(rf"(?<![A-Za-z0-9]){re.escape(criterion)}(?![A-Za-z0-9])")
+
+
 def scope_amendment(
     amendments: Sequence[Any],
-    requirement: str | None = None,
+    criterion: str | None = None,
 ) -> ScopeAmendment | None:
-    """Return the owner amendment that covers ``requirement``, when one exists.
+    """Return the owner amendment that authorises a reduction of ``criterion``.
 
-    An amendment is auditable only when it is attributed (``actor``), dated,
-    reasoned and scoped to a field the contract protects. ``requirement`` narrows
-    the search to an amendment whose rationale names the requirement id, so a
-    deferral of one criterion never silently covers another.
+    A scope authorisation is a non-replacement entry whose ``field`` the contract
+    protects and whose rationale names the exact criterion it covers: the ruling
+    requires the authorisation to name the specific criterion, so a generic
+    "scope" rationale clears nothing and an amendment that names no criterion
+    authorises no requirement. The quote carries only what the record holds - the
+    recorded actor, date and field - never a synthesised "<date> amendment to
+    <field>" authority.
     """
+    wanted = _text(criterion)
+    if not wanted:
+        return None
+    pattern = _criterion_mention(wanted)
     for entry in amendments:
+        kind = _text(getattr(entry, "kind", "")).lower()
+        if _is_replacement(entry) or (kind and kind not in ("scope", "waiver")):
+            continue
         field = _text(getattr(entry, "field", "")).lower()
         if field not in AMENDMENT_SCOPE_FIELDS:
             continue
         rationale = _text(getattr(entry, "rationale", ""))
-        if requirement and requirement.casefold() not in rationale.casefold():
+        if pattern.search(rationale) is None:
             continue
         return ScopeAmendment(
-            requirement=requirement or field,
+            requirement=wanted,
             actor=_text(getattr(entry, "actor", "")) or "<unattributed>",
-            authority=f"{_text(getattr(entry, 'date', '')) or '<undated>'} amendment to {field}",
+            authority="",
             rationale=rationale,
+            date=_text(getattr(entry, "date", "")),
+            field=field,
         )
     return None
 
@@ -935,16 +1118,43 @@ def _stale_detail(
     effective: planning_state.CriterionText,
     entry: planning_state.EvidenceRecord,
 ) -> str:
-    """Return the stale-evidence reason naming the text difference and the fix."""
+    """Return the stale-evidence reason, naming the amendment that invalidated it."""
     carried = entry.criterion_fingerprint or "no fingerprint"
+    invalidated = ""
+    if effective.replacements:
+        last = effective.replacements[-1]
+        invalidated = (
+            " The effective text was set by the amendment by "
+            f"{_text(last.actor)!r} on {_text(last.date) or '<undated>'} "
+            f"({_text(last.classification) or 'unclassified'}, authority "
+            f"{_text(last.authority) or '<none>'}), which invalidated the row."
+        )
     return (
         f"the evidence for {target.qualified!r} does not prove the current "
         f"effective text of {target.criterion.id!r}: admitted "
         f"{effective.admitted!r}, effective {effective.effective!r} (fingerprint "
         f"{effective.fingerprint}), the row carries {carried}; prior evidence "
-        "never satisfies an amended criterion - next: append a revalidated "
-        "evidence row carrying the current fingerprint"
+        f"never satisfies an amended criterion.{invalidated} - next: append a "
+        "revalidated evidence row carrying the current fingerprint"
     )
+
+
+def _amendment_trail(effective: planning_state.CriterionText) -> dict[str, str]:
+    """Return the admitted/effective pair and the approval that produced it.
+
+    The four values are the ``EvidenceRow`` fields that make the sub-line, kept
+    empty when no approved replacement is in force so a row on an unchanged
+    criterion renders exactly as it does today.
+    """
+    if not effective.amended:
+        return {}
+    last = effective.replacements[-1]
+    return {
+        "admitted": effective.admitted,
+        "effective": effective.effective,
+        "classification": _text(last.classification),
+        "authority": _text(last.authority),
+    }
 
 
 def _evidence_row(
@@ -955,12 +1165,16 @@ def _evidence_row(
     kind: str,
     evidence: Mapping[str, tuple[planning_state.EvidenceRecord, ...]],
     states: str,
+    *,
+    criterion_text: planning_state.CriterionText | None = None,
 ) -> EvidenceRow:
     """Return the table row for one requirement, or its refused row.
 
     The lookup is on the qualified identity and the verdict prefers a row whose
     fingerprint matches the effective text; a stale row never shadows a matching
-    one and never proves anything by itself.
+    one and never proves anything by itself. ``criterion_text`` is the effective
+    text the caller already derived for a criterion row, so the derivation runs
+    once per requirement and the row and its verdict cannot disagree.
     """
     if resolution.ambiguous:
         listed = ", ".join(resolution.ambiguous)
@@ -991,7 +1205,12 @@ def _evidence_row(
                 "nothing could be run"
             ),
         )
-    effective = target.objective.effective_criterion(target.criterion.id)
+    effective = (
+        criterion_text
+        if criterion_text is not None
+        else target.objective.effective_criterion(target.criterion.id)
+    )
+    trail = _amendment_trail(effective)
     rows = evidence.get(target.qualified, ())
     if not rows:
         return EvidenceRow(
@@ -1003,6 +1222,7 @@ def _evidence_row(
             verdict=BLOCKED,
             code=UNPROVEN_CRITERION,
             detail=f"no pinned evidence exists for {target.qualified!r}; {states}",
+            **trail,
         )
     fresh = [row for row in rows if not _evidence_is_stale(row, effective)]
     stale = [row for row in rows if _evidence_is_stale(row, effective)]
@@ -1018,6 +1238,7 @@ def _evidence_row(
                 revision=row.revision,
                 observation=row.observed,
                 verdict=PROVEN,
+                **trail,
             )
     if fresh:
         row = fresh[0]
@@ -1033,6 +1254,7 @@ def _evidence_row(
             verdict=BLOCKED,
             code=UNPINNED_EVIDENCE,
             detail=_unpinned_detail(root, row, target.qualified) or "",
+            **trail,
         )
     row = stale[0]
     return EvidenceRow(
@@ -1047,6 +1269,7 @@ def _evidence_row(
         verdict=BLOCKED,
         code=STALE_EVIDENCE,
         detail=_stale_detail(target, effective, row),
+        **trail,
     )
 
 
@@ -1087,6 +1310,7 @@ def criterion_evidence_table(
         for criterion in objective.criteria:
             if not criterion.mandatory:
                 continue
+            text = objective.effective_criterion(criterion.id)
             target = _BoundCriterion(
                 qualified=_qualified(objective.id, criterion.id),
                 objective=objective,
@@ -1096,11 +1320,12 @@ def criterion_evidence_table(
                 _evidence_row(
                     root,
                     _Resolution(subject=criterion.id, target=target),
-                    f"{criterion.id} - {_text(criterion.statement)}",
+                    f"{criterion.id} - {_text(text.effective)}",
                     objective.id,
                     CRITERION_KIND,
                     evidence,
                     states,
+                    criterion_text=text,
                 )
             )
     return tuple(rows)
@@ -1131,10 +1356,16 @@ def _objective_blockers(
             continue
         if objective.state not in ("deferred", "rejected"):
             continue
-        amendment = scope_amendment(objective.amendments)
-        if amendment is not None:
+        mandatory = [
+            criterion.id for criterion in objective.criteria if criterion.mandatory
+        ]
+        uncovered = [
+            criterion_id
+            for criterion_id in mandatory
+            if scope_amendment(objective.amendments, criterion_id) is None
+        ]
+        if not uncovered:
             continue
-        mandatory = [criterion.id for criterion in objective.criteria if criterion.mandatory]
         blockers.append(
             AcceptanceBlocker(
                 code=MANDATORY_OBJECTIVE,
@@ -1143,11 +1374,61 @@ def _objective_blockers(
                 reason=(
                     f"the objective is {objective.state} with mandatory "
                     f"criterion/criteria {', '.join(mandatory)} and no owner "
-                    "scope amendment"
+                    f"scope amendment naming {', '.join(uncovered)}"
                 ),
                 owner=_text(objective.owner) or _milestone_owner(milestone),
             )
         )
+    return tuple(blockers)
+
+
+def amendment_authority_refusals(objective: Any) -> tuple[str, ...]:
+    """Return each replacement in force whose recorded authority the policy refuses.
+
+    The typed loader of task ``416`` already refuses a record that mixes the two
+    amendment meanings or claims a weakening without the maintainer. This is the
+    gate's own answer, at the layer that decides whether a milestone may close: an
+    acceptance may not rest on a change nobody was entitled to approve, even if
+    the record reached the ledger by a path the loader does not own. It is a
+    distinct refusal code, not a copy of a schema finding.
+    """
+    refusals: list[str] = []
+    for criterion in objective.criteria:
+        effective = objective.effective_criterion(criterion.id)
+        qualified = _qualified(objective.id, criterion.id)
+        for amendment in effective.replacements:
+            recorded = _text(amendment.authority)
+            classification = _text(amendment.classification)
+            if not recorded:
+                refusals.append(
+                    f"{qualified}: the {classification or 'unclassified'} "
+                    "replacement in force records no authority; an approval "
+                    "nobody recorded never approved a criterion"
+                )
+                continue
+            refusal = may_approve(classification, INSIDE_SCOPE, recorded)
+            if refusal is not None:
+                refusals.append(f"{qualified}: {refusal}")
+    return tuple(refusals)
+
+
+def _authority_blockers(
+    milestone: planning_state.MilestoneRecord,
+    objectives: Sequence[planning_state.ObjectiveRecord],
+) -> tuple[AcceptanceBlocker, ...]:
+    """Return one refusal per amendment in force that the authority policy refuses."""
+    blockers: list[AcceptanceBlocker] = []
+    for objective in objectives:
+        for reason in amendment_authority_refusals(objective):
+            blockers.append(
+                AcceptanceBlocker(
+                    code=UNAUTHORISED_AMENDMENT,
+                    requirement=milestone.id,
+                    subject=objective.id,
+                    reason=reason,
+                    owner=_text(objective.owner) or _milestone_owner(milestone),
+                )
+            )
     return tuple(blockers)
 
 
@@ -1454,6 +1735,7 @@ def milestone_accept_check(
         *_objective_blockers(milestone, objectives),
         *_finding_blockers(milestone, findings),
         *_evidence_blockers(milestone, evidence),
+        *_authority_blockers(milestone, objectives),
         *_documentation_blockers(milestone, drift, review, review_missing),
         *_admission_blockers(milestone, graph),
         *_batch_blockers(milestone, graph, batch_refusals),
@@ -1462,7 +1744,9 @@ def milestone_accept_check(
         amendment
         for objective in objectives
         if objective.state in ("deferred", "rejected")
-        for amendment in (scope_amendment(objective.amendments),)
+        for criterion in objective.criteria
+        if criterion.mandatory
+        for amendment in (scope_amendment(objective.amendments, criterion.id),)
         if amendment is not None
     ]
     amendments.extend(

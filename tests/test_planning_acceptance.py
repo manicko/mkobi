@@ -22,6 +22,7 @@ import importlib.util
 import sys
 import textwrap
 import types
+from dataclasses import replace
 from datetime import date
 from pathlib import Path
 from typing import Any
@@ -1382,3 +1383,416 @@ def test_a_revalidated_row_proves_beside_a_stale_one(
     assert row.path == EVIDENCE_PATH
     assert row.revision == "new5678"
     assert result.permitted
+
+
+# ---------------------------------------------------------------------------
+# Refusal eight: the effective criterion and the amendment authority (task 418)
+# ---------------------------------------------------------------------------
+
+
+class _QuietDocs:
+    """A documentation checker that reports nothing, so a table test measures the table."""
+
+    @staticmethod
+    def check_docs_links(root: Path, findings: list[Any], **_: Any) -> None:
+        """Record no link finding."""
+
+    @staticmethod
+    def check_frontmatter(root: Path, findings: list[Any], **_: Any) -> None:
+        """Record no frontmatter finding."""
+
+    @staticmethod
+    def check_inventory(root: Path, findings: list[Any], **_: Any) -> None:
+        """Record no inventory finding."""
+
+    @staticmethod
+    def check_generated_freshness(root: Path, findings: list[Any]) -> None:
+        """Record no stale generated region."""
+
+    @staticmethod
+    def check_records(corpus: Any, findings: list[Any]) -> None:
+        """Record no record-schema finding."""
+
+    @staticmethod
+    def docs_audit_result(root: Path, today: Any) -> None:
+        """Report no review record and therefore no review finding."""
+
+
+def _deferred_objective(
+    criteria: tuple[str, ...] = ("C1",),
+    *,
+    rationale: str,
+    field: str = "criteria",
+    actor: str = "maintainer",
+) -> dict[str, Any]:
+    """Return a deferred objective carrying one owner amendment."""
+    objective = _active_objective(criteria)
+    objective["state"] = "deferred"
+    objective["disposition"] = {
+        "decided_by": "validator",
+        "decided_at": date(2026, 12, 12),
+        "rationale": "waiting on the dependency",
+        "reentry_when": "the dependency lands",
+        "review_by": date(2027, 6, 1),
+    }
+    objective["amendments"] = [
+        {
+            "actor": actor,
+            "date": date(2026, 12, 12),
+            "rationale": rationale,
+            "field": field,
+        }
+    ]
+    return objective
+
+
+def _tampered_corpus(
+    planning_state: types.ModuleType,
+    root: Path,
+    *,
+    amendment: dict[str, Any],
+) -> tuple[Any, Any]:
+    """Return the loaded corpus with ``OBJ-001`` carrying a hand-built replacement.
+
+    The typed loader refuses the shape, so the entry is constructed without
+    validation. That is exactly the defence in depth this fixture exercises: the
+    corpus a loader refuses can still be handed to the gate, and the gate answers
+    on its own. The validated record is returned beside the corpus so the test can
+    prove the loader refuses the same entry.
+    """
+    corpus = planning_state.load_corpus(root)
+    objective = corpus.objective("OBJ-001")
+    assert objective is not None
+    assert corpus.objectives is not None
+    entry = planning_state.AmendmentRecord.model_construct(**amendment)
+    fields = {name: getattr(objective, name) for name in type(objective).model_fields}
+    fields["amendments"] = (entry,)
+    tampered = planning_state.ObjectiveRecord.model_construct(**fields)
+    ledger = corpus.objectives.model_copy(update={"objectives": (tampered,)})
+    return replace(corpus, objectives=ledger), fields
+
+
+def test_an_amended_criterion_prints_both_texts_and_follows_the_effective_text(
+    planning_acceptance: types.ModuleType,
+    planning_state: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """The row uses the effective text, prints both and keeps the six cells."""
+    effective_text = "Claim C1, strengthened."
+    root = _repository(
+        tmp_path,
+        objective=_achieved_objective(
+            fingerprint=planning_state.criterion_fingerprint(effective_text),
+            amendments=[_replacement(replacement=effective_text)],
+        ),
+    )
+
+    result = planning_acceptance.milestone_accept_check(root, "M1")
+
+    row = _criterion_row(result, planning_acceptance)
+    assert row.verdict == planning_acceptance.PROVEN
+    assert row.criterion == f"C1 - {effective_text}"
+    assert len(row.cells) == 6
+    assert row.amended
+    assert row.amendment_line == (
+        "amended: OBJ-001/C1 admitted \"Claim C1\" -> effective "
+        "\"Claim C1, strengthened.\" (strengthens, authority validator)"
+    )
+    report = result.report()
+    assert row.line in report
+    start = report.index(row.line)
+    assert report[start + 1] == row.amendment_line
+    claim = next(
+        item
+        for item in result.evidence
+        if item.kind == planning_acceptance.ACCEPTS_WHEN_KIND
+    )
+    assert claim.amended
+    assert claim.amendment_line == row.amendment_line
+    assert result.permitted
+
+
+def test_the_amended_sub_line_is_absent_when_the_texts_agree(
+    planning_acceptance: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """An unchanged criterion renders exactly as before: no marker, no sub-line."""
+    root = _repository(tmp_path, objective=_achieved_objective())
+
+    result = planning_acceptance.milestone_accept_check(root, "M1")
+
+    row = _criterion_row(result, planning_acceptance)
+    assert not row.amended
+    assert row.amendment_line == ""
+    assert not any(line.startswith("amended:") for line in result.report())
+
+
+def test_stale_evidence_names_the_amendment_that_invalidated_it(
+    planning_acceptance: types.ModuleType,
+    planning_state: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """A superseded requirement blocks against stale proof and names the amendment."""
+    admitted_fingerprint = planning_state.criterion_fingerprint("Claim C1")
+    effective_text = "Claim C1, strengthened."
+    root = _repository(
+        tmp_path,
+        objective=_achieved_objective(
+            fingerprint=admitted_fingerprint,
+            amendments=[_replacement(replacement=effective_text)],
+        ),
+    )
+
+    result = planning_acceptance.milestone_accept_check(root, "M1")
+
+    row = _criterion_row(result, planning_acceptance)
+    assert row.verdict == planning_acceptance.BLOCKED
+    assert row.code == planning_acceptance.STALE_EVIDENCE
+    assert "The effective text was set by the amendment by 'tech-lead'" in row.detail
+    assert "2026-12-12" in row.detail
+    assert "strengthens" in row.detail
+    assert "authority validator" in row.detail
+    assert "next:" in row.detail
+    blocker = _blockers(result, planning_acceptance.STALE_EVIDENCE)[0]
+    assert "the amendment by 'tech-lead'" in blocker.reason
+    assert not result.permitted
+
+
+def test_a_weakening_approved_by_a_validator_is_refused_at_the_gate(
+    planning_acceptance: types.ModuleType,
+    planning_state: types.ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """The gate refuses a weakening whose recorded authority is not the maintainer."""
+    root = _repository(tmp_path, objective=_achieved_objective())
+    patched, fields = _tampered_corpus(
+        planning_state,
+        root,
+        amendment=_replacement(
+            replacement="Claim C1, weakened.",
+            classification="weakens",
+            authority="validator",
+        ),
+    )
+    monkeypatch.setattr(
+        planning_acceptance.planning_state, "load_corpus", lambda _root: patched
+    )
+
+    result = planning_acceptance.milestone_accept_check(root, "M1")
+
+    blockers = _blockers(result, planning_acceptance.UNAUTHORISED_AMENDMENT)
+    assert len(blockers) == 1
+    assert blockers[0].code == "unauthorised-amendment"
+    assert "OBJ-001/C1" in blockers[0].reason
+    assert "'validator'" in blockers[0].reason
+    assert "maintainer" in blockers[0].reason
+    assert blockers[0].subject == "OBJ-001"
+    assert not result.permitted
+    # The loader refuses the same entry, so the gate's answer is defence in
+    # depth rather than the only check, and its code is not a loader class.
+    with pytest.raises(ValueError):
+        planning_state.ObjectiveRecord(**fields)
+    assert planning_acceptance.UNAUTHORISED_AMENDMENT not in {
+        finding.check for finding in patched.findings
+    }
+
+
+def test_a_replacement_recording_no_authority_is_refused_at_the_gate(
+    planning_acceptance: types.ModuleType,
+    planning_state: types.ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """An absent authority is refused, never invented or assumed."""
+    root = _repository(tmp_path, objective=_achieved_objective())
+    patched, _ = _tampered_corpus(
+        planning_state,
+        root,
+        amendment=_replacement(authority=None),
+    )
+    monkeypatch.setattr(
+        planning_acceptance.planning_state, "load_corpus", lambda _root: patched
+    )
+
+    result = planning_acceptance.milestone_accept_check(root, "M1")
+
+    blockers = _blockers(result, planning_acceptance.UNAUTHORISED_AMENDMENT)
+    assert len(blockers) == 1
+    assert "records no authority" in blockers[0].reason
+    assert "OBJ-001/C1" in blockers[0].reason
+    assert "amendment to" not in blockers[0].line
+
+
+def test_a_clarification_and_a_strengthening_are_approved_by_the_validator(
+    planning_acceptance: types.ModuleType,
+    planning_state: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """Both in-scope classifications are acceptable with a validator authority."""
+    for classification in ("clarifies", "strengthens"):
+        text = f"Claim C1, {classification}."
+        root = _repository(
+            tmp_path / classification,
+            objective=_achieved_objective(
+                fingerprint=planning_state.criterion_fingerprint(text),
+                amendments=[
+                    _replacement(
+                        replacement=text,
+                        classification=classification,
+                        authority="validator",
+                    )
+                ],
+            ),
+        )
+
+        result = planning_acceptance.milestone_accept_check(root, "M1")
+
+        assert not _blockers(result, planning_acceptance.UNAUTHORISED_AMENDMENT)
+        assert result.permitted
+
+
+def test_a_generic_scope_authorisation_clears_nothing(
+    planning_acceptance: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """An amendment whose rationale names no criterion authorises no requirement."""
+    root = _repository(
+        tmp_path,
+        objective=_deferred_objective(rationale="scope reduction for this objective"),
+    )
+
+    result = planning_acceptance.milestone_accept_check(root, "M1")
+
+    blockers = _blockers(result, planning_acceptance.MANDATORY_OBJECTIVE)
+    assert len(blockers) == 1
+    assert "no owner scope amendment naming C1" in blockers[0].reason
+    assert result.amendments == ()
+
+
+def test_a_criterion_named_scope_authorisation_clears_that_criterion_only(
+    planning_acceptance: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """The named criterion clears; the neighbour the rationale does not name stays."""
+    cleared = _repository(
+        tmp_path / "named",
+        objective=_deferred_objective(rationale="C1 is deferred until it lands"),
+    )
+    result = planning_acceptance.milestone_accept_check(cleared, "M1")
+    assert not _blockers(result, planning_acceptance.MANDATORY_OBJECTIVE)
+    assert len(result.amendments) == 1
+    # The quote carries what the record holds and invents no authority.
+    quote = result.amendments[0].quote
+    assert quote.startswith("C1 scope amended by 'maintainer' on 2026-12-12")
+    assert "(field criteria)" in quote
+    assert "amendment to" not in quote
+    assert any("C1 is deferred" in line for line in result.report())
+
+    near_miss = _repository(
+        tmp_path / "near-miss",
+        objective=_deferred_objective(
+            criteria=("C1", "C10"),
+            rationale="C10 is deferred until it lands",
+        ),
+    )
+    partial = planning_acceptance.milestone_accept_check(near_miss, "M1")
+    blockers = _blockers(partial, planning_acceptance.MANDATORY_OBJECTIVE)
+    assert len(blockers) == 1
+    assert "naming C1" in blockers[0].reason
+    assert len(partial.amendments) == 1
+
+
+def test_the_authority_policy_is_the_one_export_task_420_consumes(
+    planning_acceptance: types.ModuleType,
+) -> None:
+    """One matrix, one refusal function: the seam 420's CLI calls instead of copying."""
+    policy = planning_acceptance.authority_policy()
+    assert policy is planning_acceptance.authority_policy()
+    assert policy == {
+        ("clarifies", "inside-approved-scope"): frozenset({"validator", "maintainer"}),
+        ("strengthens", "inside-approved-scope"): frozenset(
+            {"validator", "maintainer"}
+        ),
+        ("weakens", "inside-approved-scope"): frozenset({"maintainer"}),
+        ("*", "product-intent"): frozenset({"maintainer"}),
+        ("*", "mandatory-scope-expansion"): frozenset({"maintainer"}),
+        ("*", "obligation-removal"): frozenset({"maintainer"}),
+    }
+    assert planning_acceptance.PROPOSER_ROLES == frozenset({"planner"})
+    may = planning_acceptance.may_approve
+    assert may("clarifies", "inside-approved-scope", "validator") is None
+    assert may("strengthens", "inside-approved-scope", "maintainer") is None
+    assert may("weakens", "inside-approved-scope", "validator") is not None
+    assert may("clarifies", "inside-approved-scope", "tech-lead") is not None
+    assert may("weakens", "product-intent", "maintainer") is None
+    assert may("clarifies", "product-intent", "validator") is not None
+    assert may("clarifies", "no-such-change", "maintainer") is not None
+
+
+def test_the_evidence_header_is_the_six_published_cells(
+    planning_acceptance: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """The header task 396 embeds stays six cells, byte-identical, even when amended."""
+    assert planning_acceptance.EVIDENCE_HEADER == (
+        "requirement",
+        "criterion",
+        "evidence path",
+        "revision",
+        "observation",
+        "verdict",
+    )
+    root = _repository(
+        tmp_path,
+        objective=_achieved_objective(amendments=[_replacement()]),
+    )
+
+    result = planning_acceptance.milestone_accept_check(root, "M1")
+
+    header = next(line for line in result.report() if line.startswith("| requirement"))
+    assert header == (
+        "| requirement | criterion | evidence path | revision | observation | "
+        "verdict |"
+    )
+    assert all(len(row.cells) == 6 for row in result.evidence)
+    assert all(row.line.count("|") == 7 for row in result.evidence)
+
+
+def test_the_live_evidence_tables_never_render_an_amended_row(
+    planning_acceptance: types.ModuleType,
+    planning_state: types.ModuleType,
+) -> None:
+    """No live criterion carries a replacement, so every live table is unchanged.
+
+    With zero replacements in the live ledger the effective text equals the
+    admitted text for every criterion, the report prints no sub-line and the
+    tables are byte-identical to the pre-change ones. The assertion is on the
+    precondition and the rendered shape rather than a row count, so the claim
+    migration of task 419 can renumber nothing here. The documentation checker is
+    replaced by a silent double: this test measures the evidence table, and the
+    documentation lane has its own tests.
+    """
+    corpus = planning_state.load_corpus(_REPO_ROOT)
+    assert corpus.objectives is not None
+    assert not [
+        amendment
+        for objective in corpus.objectives.objectives
+        for amendment in objective.amendments
+        if amendment.is_replacement
+    ]
+    for milestone in ("PWF-01", "EB-01", "AMD-01"):
+        result = planning_acceptance.milestone_accept_check(
+            _REPO_ROOT, milestone, docs_checker=_QuietDocs
+        )
+        report = result.report()
+        header = next(line for line in report if line.startswith("| requirement"))
+        assert header == (
+            "| requirement | criterion | evidence path | revision | observation | "
+            "verdict |"
+        )
+        assert not any(line.startswith("amended:") for line in report)
+        assert not any(row.amended for row in result.evidence)
+        assert sum(1 for line in report if line.startswith("| ")) == (
+            len(result.evidence) + 1
+        )
