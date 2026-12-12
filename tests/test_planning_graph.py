@@ -325,7 +325,17 @@ def test_dangling_prerequisite_blocks_and_names_the_reference(
     assert len(findings) == 1
     assert findings[0].subject == "001"
     assert findings[0].reference == "999"
-    assert findings[0].owner == "395"
+    # The owner is read from the module's declared map instead of a task id
+    # literal. This test used to expect ``"395"``; the cutover of task ``395``
+    # deliberately moved ``dependency`` to the maintainer, because the
+    # precondition defects it reconciles are the maintainer's decision. The
+    # intended behaviour is that a finding carries whatever owner the class
+    # declares, so the assertion follows the declaration and survives the next
+    # lawful owner move.
+    assert (
+        findings[0].owner
+        == planning_graph.PROMOTION_OWNERS[planning_graph.CHECK_DEPENDENCY]
+    )
     assert "999" in findings[0].detail
 
 

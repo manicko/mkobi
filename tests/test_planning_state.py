@@ -931,18 +931,35 @@ def test_live_corpus_finding_classes_are_the_declared_ones(
 
 
 def test_live_registry_and_ledger_load(planning_state: types.ModuleType) -> None:
-    """The registry parses a YAML date and the ledger validates as one record."""
+    """The registry parses a YAML date and the ledger validates as one record.
+
+    The ledger half is deliberately growth-tolerant. This test used to pin the
+    live ledger to exactly ``["OBJ-001"]``; the cutover of task ``395``
+    (``fc01ec46``) admitted ``OBJ-002`` .. ``OBJ-013`` beside the seeded
+    objective, and any later legitimate admission moves the list again. The
+    production behaviour that was always intended is that the ledger validates,
+    that the seeded objective survives with its ten criteria, and that the ids
+    stay unique - so the test proves those rather than a snapshot that reddens
+    on every lawful admission.
+    """
     registry = planning_state.load_record(
         _REPO_ROOT / planning_state.REGISTRY_PATH,
         "registry",
     )
     assert registry.milestones
     assert all(isinstance(row.review_by, date) for row in registry.milestones)
-    ledger = planning_state.load_record(
-        _REPO_ROOT / planning_state.OBJECTIVES_PATH,
-        "objectives",
+    findings: list[Any] = []
+    ledger = planning_state.load_objectives(_REPO_ROOT, findings)
+    assert findings == []
+    ids = [objective.id for objective in ledger.objectives]
+    assert "OBJ-001" in ids
+    assert len(set(ids)) == len(ids)
+    seeded = next(
+        objective for objective in ledger.objectives if objective.id == "OBJ-001"
     )
-    assert [objective.id for objective in ledger.objectives] == ["OBJ-001"]
+    assert [criterion.id for criterion in seeded.criteria] == [
+        f"C{number}" for number in range(1, 11)
+    ]
 
 
 def test_live_objective_ledger_has_ten_mandatory_criteria(
