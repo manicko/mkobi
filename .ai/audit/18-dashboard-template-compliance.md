@@ -389,3 +389,29 @@ Nothing in this audit depends on the working-tree change.
 ---
 
 SIGNED: auditor, 2026-12-11, HEAD `965c7ec67fb763150b817b27f6ce8cdac42ec4c8`
+
+### Erratum 2026-12-12
+
+This erratum corrects **one** internal inconsistency in §2 of this audit: the roll-up tally sentence, not any verdict,
+severity per cell, root-cause count, finding or remediation candidate. It is issued against the same audited revision
+as the body — `965c7ec67fb763150b817b27f6ce8cdac42ec4c8` — and does not re-base the audit or re-measure anything.
+
+**What §2 said (line 154):** "**1 critical**, **15 major**". **What §2's own matrix says:** two cells are `critical` —
+S1 Managed V2 `DIA-1` (line 145) and S4 `theiss` `DIA-1` (line 148) — and every other gap cell is `major`. The
+per-cell matrix, and the §3 tables that repeat it (S1 `DIA-1` and S4 `DIA-1` at §3.1, all remaining gap cells at
+`major`), are authoritative; the roll-up was a transcription error.
+
+**Corrected tally.**
+
+- **16 gap cells**, of which **2 `critical`** (S1 `DIA-1`, S4 `DIA-1`) and **14 `major`**.
+- **7 `not exercised` cells**, **4 `absent` cells**, **1 `unverified` cell**, **0 `compliant` cells**.
+
+**Reconciliation.** 16 + 7 + 4 + 1 = 28 = 7 enumerated surfaces (S1–S7) × 4 rulings (`DIA-1` … `DIA-4`), with every
+cell present exactly once. The 16 gaps still carry the **10 distinct root causes** stated in the body (S4 mirrors S1
+in every rule; S7 `DIA-1` mirrors S1); that count and its mirroring note are unaffected.
+
+No surface verdict, severity, evidence citation, finding (`F1`–`F5`), remediation candidate (`C1`–`C14`), maintainer
+return (`R1`–`R3`) or honesty statement changes. Both `critical` cells remain owned as the body states: `369`, in
+flight at the audited revision, with `370`/`372` unaffected by this correction.
+
+SIGNED: auditor, 2026-12-12, HEAD `c68b719cfe8d7cacec046b77d51b7bfdd55e15d4`
