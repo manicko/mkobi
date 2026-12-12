@@ -100,6 +100,9 @@ _TOTAL_ROWS = "__mkobi_total_rows__"
 #: Raised when one reduced statement's page and window total cannot both hold.
 _COUNT_DISAGREEMENT = "Managed query page disagrees with its window total"
 
+#: Raised when the profile scatter's page and its window total cannot both hold.
+_SCATTER_DISAGREEMENT = "Managed profile scatter page disagrees with its window total"
+
 
 @dataclass(frozen=True)
 class ObservedMeasure:
@@ -1111,9 +1114,10 @@ class DashboardQueryRepository:
             grouped.c.observed_facts,
             grouped.c.bucket_facts,
             grouped.c.covered,
-            func.bool_or(rendered).over(partition_by=group_partition).label(
-                "group_rendered"
-            ),
+            func
+            .bool_or(rendered)
+            .over(partition_by=group_partition)
+            .label("group_rendered"),
             func.sum(grouped.c.bucket_facts).over().label("scope_facts"),
             func
             .sum(case((grouped.c.covered, grouped.c.bucket_facts), else_=literal(0)))
@@ -1853,6 +1857,15 @@ class DashboardQueryRepository:
         entities only (unrated ones included): they are the coverage denominator
         and numerator of the same scope, and they are available even when the
         point transfer below is refused.
+
+        The count, the market tuple and the points come from **one** execution of
+        the reduction: the market aggregates and the in-scope total are window
+        aggregates over the complete relation, and the page filter is applied
+        outside them, so the centres never move with the selection and a refusal
+        still states its coverage pair. Every returned row carries the same
+        window total; a page that disagrees with it raises ``RuntimeError``,
+        because that is a statement-construction defect rather than a data
+        condition.
         """
         if (
             scope.entity_scope is None
@@ -1936,48 +1949,74 @@ class DashboardQueryRepository:
         in_scope = and_(visible, entities.c.rating_weeks > 0)
         # ``visible`` is the selection, not the drawable predicate: every entity
         # the request scopes counts in the coverage population, including an
-        # unrated one that contributes no point. It is an aggregate row, so the
-        # population is available even when the chart truncates below.
-        summary = (
-            await db.execute(
-                select(
-                    func.count().filter(in_scope).label("visible_count"),
-                    func.count().label("entity_count"),
-                    func.sum(entities.c.total_rating).label("market_rating"),
-                    func.sum(entities.c.observed_weeks).label("market_weeks"),
-                    func.sum(entities.c.rating_weeks).label("market_rating_weeks"),
-                    func.sum(
-                        case((visible, entities.c.entity_facts), else_=literal(0)),
-                    ).label("scoped_facts"),
-                    # The numerator over the same selected entities, so the truncated
-                    # path can still state the exact pair without a partial payload.
-                    func.sum(
-                        case((visible, entities.c.rating_facts), else_=literal(0)),
-                    ).label("scoped_observed"),
-                ).select_from(entities)
+        # unrated one that contributes no point. Carrying the market aggregates
+        # and the scoped pair as window columns over the **unfiltered** relation
+        # states them beside the page in the same execution, so they are available
+        # even when the chart truncates below.
+        windowed = select(
+            entities,
+            in_scope.label("in_scope"),
+            func.count().filter(in_scope).over().label("visible_count"),
+            func.count().over().label("entity_count"),
+            func.sum(entities.c.total_rating).over().label("market_rating"),
+            func.sum(entities.c.observed_weeks).over().label("market_weeks"),
+            func.sum(entities.c.rating_weeks).over().label("market_rating_weeks"),
+            func
+            .sum(
+                case((visible, entities.c.entity_facts), else_=literal(0)),
             )
-        ).one()
-        count = int(summary.visible_count)
-        market_size = int(summary.entity_count)
+            .over()
+            .label("scoped_facts"),
+            # The numerator over the same selected entities, so the truncated
+            # path can still state the exact pair without a partial payload.
+            func
+            .sum(
+                case((visible, entities.c.rating_facts), else_=literal(0)),
+            )
+            .over()
+            .label("scoped_observed"),
+        ).subquery()
+        # The page filter is outside the window functions, so the centres read the
+        # complete market. ``visible_count = 0`` keeps the totals reachable when
+        # the scope draws no point: the transfer then rides rows that are not in
+        # scope and the page stays empty. The window is computed before ``LIMIT``,
+        # so a refusal transfers exactly ``budget + 1`` rows and costs one
+        # execution of the reduction, never a second.
+        transferred = list(
+            (
+                await db.execute(
+                    select(windowed)
+                    .where(
+                        or_(windowed.c.in_scope, windowed.c.visible_count == 0),
+                    )
+                    .limit(budget + 1)
+                )
+            ).all()
+        )
+        totals = {int(row.visible_count) for row in transferred}
+        if len(totals) > 1:
+            raise RuntimeError(_SCATTER_DISAGREEMENT)
+        count = totals.pop() if totals else 0
+        page = [row for row in transferred if row.in_scope]
+        # One statement cannot be split by a snapshot; the page and the window
+        # total come from the same execution or the statement was built wrongly.
+        if len(page) != min(count, budget + 1):
+            raise RuntimeError(_SCATTER_DISAGREEMENT)
+        market_size = int(transferred[0].entity_count) if transferred else 0
         market = (
             (
                 market_size,
-                float(summary.market_rating),
-                int(summary.market_weeks),
-                int(summary.market_rating_weeks),
-                int(summary.scoped_facts or 0),
-                int(summary.scoped_observed or 0),
+                float(transferred[0].market_rating),
+                int(transferred[0].market_weeks),
+                int(transferred[0].market_rating_weeks),
+                int(transferred[0].scoped_facts or 0),
+                int(transferred[0].scoped_observed or 0),
             )
             if market_size
             else (0, 0.0, 0, 0, 0, 0)
         )
-        if count == 0 or count > budget:
+        if count > budget:
             return count, market, []
-        rows = (await db.execute(select(entities).where(in_scope).limit(budget))).all()
-        if len(rows) != count:
-            raise RuntimeError(
-                "Managed profile scatter count changed inside its snapshot"
-            )
         points: list[tuple[str, float, int, int, int, int]] = [
             (
                 str(row.entity),
@@ -1987,7 +2026,7 @@ class DashboardQueryRepository:
                 0 if row.rating_facts is None else int(row.rating_facts),
                 0 if row.entity_facts is None else int(row.entity_facts),
             )
-            for row in rows
+            for row in page
         ]
         return count, market, points
 

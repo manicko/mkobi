@@ -153,7 +153,12 @@ sums the source facts of its own buckets, and the segment family takes its scope
 missing-dimension count from one segment reduction that retains the null-segment row, so the
 scope's rows partition into rendered segments plus that row — and the retained row is excluded
 from every group window, where it could otherwise reach a segment list, a group total, a share
-denominator or a group's coverage.
+denominator or a group's coverage. The entity scatter's reduction is single-execution as well:
+its page, its exact drawable count and the whole-scope market tuple its centres are derived
+from are window totals of one statement, so the centres never move with the selection and a
+refusal still states its coverage pair from the execution that refused it. The scatter's
+retained `scope_census` is a different claim — it answers `store_covered`, not how many rows
+the reduction read — and it is not a second execution of the reduction.
 
 **Every retained population statement, with its reason.** The read-path condition permits a chart
 to keep its own population statement only where exact derivation cannot be proven, and requires
@@ -169,7 +174,10 @@ that reason to be stated. The statements that remain are:
   have.
 - **G11 — `scope_census`.** Retained for `store_covered` alone: the coverage state G11 reports is
   **scope-local**, while the bounded `_graph_is_covered` witness is **graph-wide**, so that probe
-  would answer a different question.
+  would answer a different question. This is a claim about the coverage state, not about the
+  reduction: the entity scatter's reduction is single-execution and carries its page, its exact
+  drawable count and the whole-scope market tuple in one statement, so the census is not a second
+  execution of it.
 - **The scatter family — `scatter_window_census`.** Its windowed reduction returns positions, not
   facts, so no derivation exists. The family is not reachable by the shipped package today; it is
   listed so the reason is on record before a template reaches it.
@@ -198,9 +206,13 @@ path, and a new template is bound by the rule from its first upload
 **Superseded history, kept on purpose.** At the registration of `PERF-01` the shipped managed
 preparation built one lazy canonical plan per member and executed it once per stored graph, and
 the managed read path computed a separate population census for some chart families. Both
-statements were true of the code then and are false now. They stay here, attributed to `PERF-01`,
-because a page that rewrites its own history cannot show the next template author what changed,
-and a reviewer cannot tell whether the new statement was verified or merely edited.
+statements were true of the code then and are false now. The shipped entity scatter executed its
+reduction twice as well — a whole-scope summary aggregate followed by the filtered page — which
+was also true then and is false now: `379` replaced the pair with one windowed statement, and the
+paragraph above states the delivered behaviour and the separate `scope_census` claim that
+remains. These statements stay here, attributed to `PERF-01`, because a page that rewrites its
+own history cannot show the next template author what changed, and a reviewer cannot tell
+whether the new statement was verified or merely edited.
 
 #### Loader Memory Ceiling and `.csv.gz` Expansion (`PRF-8`)
 

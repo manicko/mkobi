@@ -2140,6 +2140,17 @@ class DashboardQueryService:
         *,
         structure_rank: dict[str, int] | None,
     ) -> tuple[ChartResult, int]:
+        """Build the shipped entity scatter from one execution of its reduction.
+
+        The repository returns the exact drawable count, the whole-scope market
+        tuple and the page from a single statement, so the branches below are
+        unchanged: an empty year returns the empty chart, a missing entity scope
+        is an internal error, a count over the budget is refused with the same
+        coverage pair the execution already carried, and a complete chart builds
+        the same points in the same order with the same centres. Only how the
+        repository obtained those values moved; the ``ChartResult`` payload did
+        not.
+        """
         year = scope.profile_year
         if year is None:
             return self._finalize(chart, [], [], [], [], [], scope, remaining_budget)

@@ -580,13 +580,11 @@ async def test_scatter_centres_are_weighted_over_the_full_market(
         for point in scatter["points"]
     ] == expected
     assert chart["groups"] == [point["group"] for point in scatter["points"]]
-    summary, visible = [read for read in reads if "week_rating" in read.sql]
-    assert "visible_count" in summary.sql and summary.transferred_rows == 1
-    assert summary.limit() is None
-    assert (
-        visible.transferred_rows == len(expected)
-        and visible.limit() == scope_env.query_service.max_rows_per_graph
-    )
+    (visible,) = [read for read in reads if "week_rating" in read.sql]
+    # One statement serves the page and the whole-scope totals.
+    assert "visible_count" in visible.sql
+    assert visible.limit() == scope_env.query_service.max_rows_per_graph + 1
+    assert visible.transferred_rows == len(expected)
 
 
 @pytest.mark.parametrize("include_nonzero", [False, True])
@@ -712,7 +710,11 @@ async def test_scatter_distinguishes_its_empty_states(scope_env: _QueryEnv, case
         )
     else:
         (summary,) = scatter_reads
-        assert "visible_count" in summary.sql and summary.limit() is None
+        budget = min(
+            scope_env.query_service.max_rows_per_graph,
+            scope_env.query_service.max_rows_total,
+        )
+        assert "visible_count" in summary.sql and summary.limit() == budget + 1
     if case == "unresolved":
         assert "profile_scatter" not in chart and chart["scope"]["profile_year"] is None
         return
@@ -767,7 +769,9 @@ async def test_scatter_empty_and_overflow_leave_the_later_chart_budget(
         and later["returned_row_count"] == payload["total_returned_rows"] == 1
     )
     (summary,) = [read for read in reads if "week_rating" in read.sql]
-    assert "visible_count" in summary.sql and summary.limit() is None
+    # The scatter runs first with one row of total budget, so its page is
+    # bounded at ``budget + 1`` in the same statement as its totals.
+    assert "visible_count" in summary.sql and summary.limit() == 2
 
 
 @pytest.mark.parametrize(
