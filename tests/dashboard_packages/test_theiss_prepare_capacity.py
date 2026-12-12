@@ -245,7 +245,10 @@ def test_parquet_charge_reconciles_to_the_written_parts_before_cleanup(
     [
         # The ceiling compares the merged rows only, so refusal needs a cap below
         # the eight merged rows (and at least the reader chunk size).
-        ({"max_aggregate_rows": 7, "chunk_rows": 1}, adapter.CapacityStop.AGGREGATE_ROWS),
+        (
+            {"max_aggregate_rows": 7, "chunk_rows": 1},
+            adapter.CapacityStop.AGGREGATE_ROWS,
+        ),
         ({"max_intermediate_bytes": 10}, adapter.CapacityStop.INTERMEDIATE_BYTES),
         ({"max_member_expanded_bytes": 8}, adapter.CapacityStop.EXPANDED_BYTES),
     ],

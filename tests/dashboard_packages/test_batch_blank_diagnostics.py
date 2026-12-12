@@ -702,9 +702,7 @@ def test_vectorised_blank_flag_matches_the_shipped_predicate():
     assert columns, "the fixture must hold at least one declared numeric field"
     expected = [is_blank_numeric(token, separator) for token in _BLANK_TRUTH_SET]
     for field, raw in columns.items():
-        frame = pl.DataFrame({
-            raw: pl.Series(list(_BLANK_TRUTH_SET), dtype=pl.String)
-        })
+        frame = pl.DataFrame({raw: pl.Series(list(_BLANK_TRUTH_SET), dtype=pl.String)})
         vectorised = frame.select(_blank_flag(raw, separator, field))[field].to_list()
         assert vectorised == expected, field
 
@@ -716,12 +714,12 @@ def test_vectorised_blank_flag_reads_an_all_null_column_as_blank():
     frame = pl.DataFrame(
         {"RtgPerSum": [None, None, None]}, schema={"RtgPerSum": pl.Null}
     )
-    shipped = frame.select(
-        _shipped_flag_expr("RtgPerSum", separator, "RtgPerSum")
-    )["RtgPerSum"].to_list()
-    vectorised = frame.select(
-        _blank_flag("RtgPerSum", separator, "RtgPerSum")
-    )["RtgPerSum"].to_list()
+    shipped = frame.select(_shipped_flag_expr("RtgPerSum", separator, "RtgPerSum"))[
+        "RtgPerSum"
+    ].to_list()
+    vectorised = frame.select(_blank_flag("RtgPerSum", separator, "RtgPerSum"))[
+        "RtgPerSum"
+    ].to_list()
     assert shipped == vectorised == [True, True, True]
 
 

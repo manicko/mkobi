@@ -456,9 +456,7 @@ def test_admitted_row_budget_compares_published_rows_not_member_parts(
     merged rows alone, and the intermediate volume keeps its own byte bound.
     """
     inputs = batch_input(tmp_path, [[source_row()], [source_row()]], compressed=True)
-    settings = ManagedBatchSettings(
-        chunk_rows=1, max_aggregate_rows=max_aggregate_rows
-    )
+    settings = ManagedBatchSettings(chunk_rows=1, max_aggregate_rows=max_aggregate_rows)
     if refused:
         with pytest.raises(AppException) as raised:
             prepare_batch(*frozen(inputs, settings), settings)
@@ -480,9 +478,10 @@ def test_admitted_row_budget_compares_published_rows_not_member_parts(
     # The three counters stay honest: the batch reports what it stores, and each
     # member still reports its own part rows.
     assert result.counts.aggregate_rows == merged_rows
-    assert [
-        member.preparation.counts.aggregate_rows for member in result.members
-    ] == [11, 11]
+    assert [member.preparation.counts.aggregate_rows for member in result.members] == [
+        11,
+        11,
+    ]
     assert not list(inputs[2].root.rglob("*.partial"))
 
 
@@ -1045,9 +1044,7 @@ def test_canonical_transformation_executes_once_per_member(
     result = prepare_batch(
         *inputs,
         ManagedBatchSettings(chunk_rows=1),
-        on_member_prepared=lambda member: snapshots.append(
-            dict(canonical_executions)
-        ),
+        on_member_prepared=lambda member: snapshots.append(dict(canonical_executions)),
     )
     # One canonical execution per member, regardless of how many graphs follow.
     assert len(result.members[0].graphs) == 8

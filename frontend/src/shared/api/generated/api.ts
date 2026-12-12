@@ -770,7 +770,16 @@ export interface components {
       dashboard_id: string;
       data_state: components["schemas"]["DashboardPackageDataState"];
     };
-    /** BatchCounts */
+    /**
+     * BatchCounts
+     * @description Source, eligible and aggregate row counts of one member or a whole batch.
+     *
+     * ``aggregate_rows`` means the same thing on both carriers but names a
+     * different population: on a prepared member it is that member's own part
+     * rows, and on the prepared batch it is the stored (merged) rows the batch
+     * publishes. The intermediate work volume is reported separately as
+     * ``PreparedBatch.intermediate_rows`` and is not this count.
+     */
     BatchCounts: {
       /**
        * Aggregate Rows
