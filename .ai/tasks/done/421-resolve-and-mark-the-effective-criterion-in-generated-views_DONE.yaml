@@ -1,7 +1,7 @@
 id: '421'
 title: "Resolve and mark the effective criterion in plans and generated roadmap views"
 type: implementation
-status: pending
+status: done
 priority: high
 risk: medium
 roadmap_milestone: AMD-01
@@ -132,8 +132,59 @@ amendments:
     rationale: >-
       REPLAN from audit 415 (finding F8, sections 9.1 and 14). The three symbols the task named do not
       render claim text: `_milestone_cell` renders a link and `render_dependency_graphs` renders
-      scheduling, so only `render_milestone_hierarchy` — and only in a split panel — prints an
+      scheduling, so only `render_milestone_hierarchy` - and only in a split panel - prints an
       objective's statement. The task now adds the claims seam at `render_hierarchies`, which holds the
       corpus the derivation needs, and requires `docs/ROADMAP.md` regeneration in the same change
       because `roadmap.py` compares the region line by line and reports `roadmap-tree` FAIL on the
       first difference. The original requirements stay above.
+
+closure:
+  state: done
+  closed_by: implementor
+  closed_at: 2026-12-12
+  revision: f2e9675363499c3835d5f2d92bb09fb6daba3966
+  evidence:
+    - >-
+      uv run --no-sync pytest tests/test_roadmap_render.py -q --no-cov -> 41
+      passed (36 before this task, 5 added). Host only: no Docker and no
+      container was used or required
+    - >-
+      uv run --no-sync pytest over test_planning_state, test_planning_graph,
+      test_planning_docs, test_planning_lifecycle, test_roadmap_render and
+      test_check_task_move -> 328 passed
+    - >-
+      uv run --no-sync ruff check .ai/tools/planning_render.py
+      tests/test_roadmap_render.py -> All checks passed!
+    - >-
+      uv run --no-sync python .ai/tools/roadmap.py render then roadmap.py check
+      -> 0 fail, 29 warn (exit 0); the rendered region was regenerated in this
+      same change, so no stale roadmap-tree finding remains
+    - >-
+      one approved replacement renders the section once: for OBJ-001/C8 the
+      live region carries a `## Amended criteria` section whose `### OBJ-001/C8`
+      block names `- Classification: clarifies`, `- Authority: EB-1`,
+      `- Approved by: product-owner on 2026-12-12` and then the admitted text
+      and the effective text, each on its own line. The text comes from
+      `ObjectiveRecord.effective_criterion`, the one derivation 416 owns; the
+      renderer re-derives nothing
+    - >-
+      the marker is a label, not a node: the PWF-01 hierarchy objective node
+      reads `o_OBJ_001["OBJ-001 · active · C8 (amended)"]`, the node id and every
+      edge are unchanged, and no claim text enters a Mermaid label. With no
+      amendment the section is absent and the unamended objective label is the
+      baseline `OBJ-001 · active`; the amended fixture differs from the plain
+      one by exactly the section plus that one label
+    - >-
+      determinism: criteria are emitted in objective-id then criterion-id order,
+      a second render of unchanged state prints "already current" and leaves
+      docs/ROADMAP.md byte-identical, and the live region digest is re-pinned to
+      324f89f7bb9a1af3e7e8a8d0563f628f8777ee6baa53ab55ac8aeebc0b16acb2. The
+      re-pin records the new section and the one objective label plus the queue
+      move this closure makes (task 421 leaves the open AMD-01 set, so the
+      milestone counts and the 421 task label move with it) - no other region
+      line changes
+    - >-
+      structure: `planning_render.validate_region` passes on the live and the
+      fixture regions, and the structural validator accepts every emitted
+      diagram
+

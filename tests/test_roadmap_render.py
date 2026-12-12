@@ -895,7 +895,7 @@ def test_live_check_reports_no_tree_failure(
 #: render. A diff here is therefore a deliberate re-pin, and any other change is
 #: the drift this control refuses.
 LIVE_REGION_SHA256 = (
-    "d87a25eb044194944d21ae8b9f0fe9ad4e3dae653606b4eaacff8dbd15f0058d"
+    "324f89f7bb9a1af3e7e8a8d0563f628f8777ee6baa53ab55ac8aeebc0b16acb2"
 )
 
 
@@ -1280,6 +1280,212 @@ def test_live_region_bytes_are_pinned_to_the_baseline(
     assert region is not None, "the live document must carry the generated region"
     body = "\n".join(lines[region.start : region.stop])
     assert hashlib.sha256(body.encode("utf-8")).hexdigest() == LIVE_REGION_SHA256
+
+
+# ---------------------------------------------------------------------------
+# Amended criteria (task 421)
+# ---------------------------------------------------------------------------
+
+
+def _amendment(**overrides: Any) -> dict[str, Any]:
+    """Return one approved replacement amendment in the canonical shape."""
+    record: dict[str, Any] = {
+        "actor": "product-owner",
+        "date": date(2026, 12, 12),
+        "kind": "replacement",
+        "state": "approved",
+        "criterion": "C1",
+        "replacement": "One criterion, clarified.",
+        "classification": "clarifies",
+        "authority": "EB-1",
+        "approved_by": "product-owner",
+        "approved_at": date(2026, 12, 12),
+        "rationale": "The Product Owner clarified the criterion.",
+    }
+    record.update(overrides)
+    return record
+
+
+def _criteria(*pairs: tuple[str, str]) -> list[dict[str, Any]]:
+    """Return the canonical criterion list of ``(id, statement)`` pairs."""
+    return [
+        {
+            "id": identifier,
+            "statement": statement,
+            "mandatory": True,
+            "requires_discovery": False,
+        }
+        for identifier, statement in pairs
+    ]
+
+
+def _region_lines(
+    root: Path,
+    roadmap: types.ModuleType,
+    planning_render: types.ModuleType,
+) -> list[str]:
+    """Return the committed ``roadmap-tree`` region lines of one repository."""
+    lines, _newline, _trailing = roadmap.read_document(root / ROADMAP_DOC)
+    region = roadmap.region_between(
+        lines, planning_render.BEGIN_MARKER, planning_render.END_MARKER
+    )
+    assert region is not None, "the document must carry the generated region"
+    return lines[region.start : region.stop]
+
+
+def test_amended_criteria_section_shows_admitted_effective_and_authority(
+    planning_state: types.ModuleType,
+    planning_graph: types.ModuleType,
+    planning_render: types.ModuleType,
+    roadmap: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """One replacement renders once, with both texts and the authority named."""
+    root = _repository(
+        tmp_path,
+        objectives=[_objective(amendments=[_amendment()])],
+    )
+    assert _render(roadmap, root) == 0
+    region = _region_lines(root, roadmap, planning_render)
+    text = "\n".join(region)
+    assert text.count("## Amended criteria") == 1
+    assert "### OBJ-001/C1" in text
+    for expected in (
+        "- Classification: clarifies",
+        "- Authority: EB-1",
+        "- Approved by: product-owner on 2026-12-12",
+        "- Admitted: One criterion.",
+        "- Effective: One criterion, clarified.",
+    ):
+        assert expected in text, expected
+
+    # The marker is a label on the objective node: no new node, no claim text.
+    graph = _graph(planning_state, planning_graph, root)
+    diagram = planning_render.mermaid_diagrams(
+        planning_render.render_milestone_hierarchy(graph, graph.milestones["M1"])
+    )[0]
+    assert 'o_OBJ_001["OBJ-001 \u00b7 active \u00b7 C1 (amended)"]' in diagram
+    assert "One criterion, clarified." not in diagram
+    assert planning_render.validate_mermaid_structure(diagram) == ()
+
+    # A second render is byte-identical.
+    first = _digest(root / ROADMAP_DOC)
+    assert _render(roadmap, root) == 0
+    assert _digest(root / ROADMAP_DOC) == first
+
+
+def test_amended_criteria_section_is_absent_without_an_amendment(
+    planning_state: types.ModuleType,
+    planning_graph: types.ModuleType,
+    planning_render: types.ModuleType,
+    roadmap: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """An unamended corpus renders exactly as before: no section, no marker."""
+    root = _repository(tmp_path, objectives=[_objective()])
+    assert _render(roadmap, root) == 0
+    text = "\n".join(_region_lines(root, roadmap, planning_render))
+    assert "## Amended criteria" not in text
+    assert "(amended)" not in text
+    assert 'o_OBJ_001["OBJ-001 \u00b7 active"]' in text
+
+
+def test_an_amendment_changes_only_the_section_and_the_objective_label(
+    planning_state: types.ModuleType,
+    planning_graph: types.ModuleType,
+    planning_render: types.ModuleType,
+    roadmap: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """The section and the objective label are the whole change surface."""
+    plain = _repository(tmp_path / "plain", objectives=[_objective()])
+    amended = _repository(
+        tmp_path / "amended",
+        objectives=[_objective(amendments=[_amendment()])],
+    )
+    assert _render(roadmap, plain) == 0
+    assert _render(roadmap, amended) == 0
+    baseline = _region_lines(plain, roadmap, planning_render)
+    rendered = _region_lines(amended, roadmap, planning_render)
+
+    start = rendered.index("## Amended criteria")
+    stop = rendered.index("## Dependency graph")
+    without_section = [*rendered[:start], *rendered[stop:]]
+    relabelled = [
+        line.replace(
+            '["OBJ-001 \u00b7 active \u00b7 C1 (amended)"]',
+            '["OBJ-001 \u00b7 active"]',
+        )
+        for line in without_section
+    ]
+    assert relabelled == baseline
+
+
+def test_amended_criteria_are_ordered_by_objective_then_criterion(
+    planning_state: types.ModuleType,
+    planning_graph: types.ModuleType,
+    planning_render: types.ModuleType,
+    roadmap: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """Two objectives and two criteria render in one stable order."""
+    objectives = [
+        _objective(
+            id="OBJ-002",
+            criteria=_criteria(("C1", "Second objective criterion.")),
+            amendments=[
+                _amendment(replacement="Second objective criterion, clarified.")
+            ],
+        ),
+        _objective(
+            id="OBJ-001",
+            criteria=_criteria(("C2", "Two."), ("C1", "One.")),
+            amendments=[
+                _amendment(criterion="C1", replacement="One, clarified."),
+                _amendment(criterion="C2", replacement="Two, clarified."),
+            ],
+        ),
+    ]
+    root = _repository(tmp_path, objectives=objectives)
+    assert _render(roadmap, root) == 0
+    text = "\n".join(_region_lines(root, roadmap, planning_render))
+    positions = [
+        text.index(header)
+        for header in ("### OBJ-001/C1", "### OBJ-001/C2", "### OBJ-002/C1")
+    ]
+    assert positions == sorted(positions)
+
+
+def test_live_roadmap_renders_the_effective_criterion(
+    planning_state: types.ModuleType,
+    planning_render: types.ModuleType,
+    roadmap: types.ModuleType,
+) -> None:
+    """The live region publishes the amended criterion and both texts."""
+    region = _region_lines(_REPO_ROOT, roadmap, planning_render)
+    text = "\n".join(region)
+    objective = planning_state.load_corpus(_REPO_ROOT).objective("OBJ-001")
+    assert objective is not None
+    effective = objective.effective_criterion("C8")
+    assert effective.amended is True
+    replacement = effective.replacements[-1]
+    assert "## Amended criteria" in text
+    assert "### OBJ-001/C8" in text
+    assert 'o_OBJ_001["OBJ-001 \u00b7 active \u00b7 C8 (amended)"]' in text
+    collapsed_admitted = " ".join(effective.admitted.split())
+    collapsed_effective = " ".join(effective.effective.split())
+    assert f"- Admitted: {collapsed_admitted}" in text
+    assert f"- Effective: {collapsed_effective}" in text
+    assert f"- Classification: {replacement.classification}" in text
+    assert f"- Authority: {replacement.authority}" in text
+    assert (
+        f"- Approved by: {replacement.approved_by} "
+        f"on {replacement.approved_at.isoformat()}"
+    ) in text
+    assert all(
+        effective.effective not in diagram
+        for diagram in planning_render.mermaid_diagrams(region)
+    )
 
 
 def test_validator_accepts_the_orchestration_arrow(

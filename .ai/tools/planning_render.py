@@ -4,7 +4,8 @@
 immediately below the Now block. This module owns every line inside those
 markers: a milestone summary, a global milestone map, one top-down
 ``Milestone -> Objective -> Task`` hierarchy per current milestone, a separate
-dependency graph with prerequisite-to-dependent arrows, a legend and the
+dependency graph with prerequisite-to-dependent arrows, the amended criteria
+whose effective text an approved replacement moved, a legend and the
 rendering-relevant integrity findings.
 
 The renderer is a projection, never a state store. It reads the loaded corpus
@@ -62,6 +63,7 @@ from planning_state import (
     LEVEL_FAIL,
     OBJECTIVE_STATES,
     Corpus,
+    CriterionText,
     Finding,
     MilestoneRecord,
     ObjectiveRecord,
@@ -398,6 +400,27 @@ def _batch_label(graph: planning_graph.TaskGraph, record: TaskRecord) -> str:
 def _objective_label(record: ObjectiveRecord) -> str:
     """Return ``OBJ-NNN . state`` for one objective node."""
     return f"{record.id} \u00b7 {record.state}"
+
+
+def _amended_marker(record: ObjectiveRecord) -> str:
+    """Return the ``C8 (amended)`` suffix of an objective that carries an amendment.
+
+    The marker is a label, never a node: it names the criterion id whose
+    effective text an approved replacement moved and leaves the objective node
+    exactly where the hierarchy already places it. The derivation is
+    :meth:`ObjectiveRecord.effective_criterion`, so the label cannot disagree
+    with the amended-criteria section or with the acceptance gate. No claim text
+    enters a Mermaid label, because only the criterion id is appended.
+    """
+    amended = [
+        criterion.id
+        for criterion in sorted(record.criteria, key=lambda item: item.id)
+        if record.effective_criterion(criterion.id).amended
+    ]
+    if not amended:
+        return ""
+    listed = ", ".join(f"{identifier} (amended)" for identifier in amended)
+    return f" \u00b7 {listed}"
 
 
 def _milestone_label(milestone: MilestoneRecord) -> str:
@@ -826,7 +849,7 @@ def _hierarchy_diagram(
         objective_node = diagram.node(
             "objective",
             objective.id,
-            _objective_label(objective),
+            f"{_objective_label(objective)}{_amended_marker(objective)}",
             "objective",
         )
         diagram.edge(milestone_node, "-->", objective_node)
@@ -1026,6 +1049,76 @@ def render_hierarchies(
     lines = ["## Milestone hierarchies", ""]
     for milestone in _current_milestones(graph):
         lines.extend(render_milestone_hierarchy(graph, milestone))
+    return lines
+
+
+def _amended_criteria(
+    graph: planning_graph.TaskGraph,
+) -> list[tuple[ObjectiveRecord, CriterionText]]:
+    """Return every criterion whose text an approved replacement moved.
+
+    :meth:`ObjectiveRecord.effective_criterion` is the one derivation: the
+    renderer re-derives no text, so a listed criterion cannot disagree with the
+    loader, the acceptance gate or dispatch selection. The order is objective id
+    and then criterion id, which is what makes a second render byte-identical.
+    """
+    amended: list[tuple[ObjectiveRecord, CriterionText]] = []
+    for objective in _sort_objectives(graph.objectives):
+        for criterion in sorted(objective.criteria, key=lambda item: item.id):
+            text = objective.effective_criterion(criterion.id)
+            if text.amended:
+                amended.append((objective, text))
+    return amended
+
+
+def _amendment_line(label: str, value: str | None) -> str:
+    """Return one labelled line of an amended criterion, never empty."""
+    return f"- {label}: {value or 'unrecorded'}"
+
+
+def render_amended_criteria(graph: planning_graph.TaskGraph) -> list[str]:
+    """Return the amended-criteria section, or nothing when none is amended.
+
+    Only a criterion whose effective text an approved replacement moved is
+    listed, because that is the only case where admitted and effective differ;
+    the registry's reference claims stay in the registry instead of becoming a
+    second home here. The admitted text is printed beside the effective one so a
+    reader sees what was promised and what is now in force, and the approving
+    authority and revision are named rather than the replacement being silent.
+    """
+    amended = _amended_criteria(graph)
+    if not amended:
+        return []
+    lines = [
+        "## Amended criteria",
+        "",
+        "A criterion is listed only when an approved replacement moved its "
+        "effective text, so the admitted promise stays visible beside what the "
+        "objective is now held to. Every criterion not listed is unamended.",
+        "",
+    ]
+    for objective, text in amended:
+        replacement = text.replacements[-1]
+        approved_at = (
+            replacement.approved_at.isoformat()
+            if replacement.approved_at is not None
+            else "an unrecorded date"
+        )
+        lines.extend((
+            f"### {objective.id}/{text.criterion}",
+            "",
+            _amendment_line("Classification", replacement.classification),
+            _amendment_line("Authority", replacement.authority),
+            _amendment_line(
+                "Approved by",
+                f"{replacement.approved_by} on {approved_at}"
+                if replacement.approved_by
+                else None,
+            ),
+            _amendment_line("Admitted", _one_line(text.admitted)),
+            _amendment_line("Effective", _one_line(text.effective)),
+            "",
+        ))
     return lines
 
 
@@ -1263,6 +1356,7 @@ def render_regions(
     lines.extend(render_summary(corpus, graph))
     lines.extend(render_global_map(corpus, graph))
     lines.extend(render_hierarchies(corpus, graph))
+    lines.extend(render_amended_criteria(graph))
     lines.extend(render_dependency_graphs(corpus, graph))
     lines.extend(render_legend(graph))
     lines.extend(render_integrity_findings(corpus, graph))
