@@ -985,6 +985,15 @@ class StorageManager:
         absent stored value is exactly the incoming value. Any writer that does
         not take the same lock would invalidate that argument -- that is the
         invariant this skip depends on, not the graph happening to be empty now.
+
+        When ``existing`` is empty, no stored row was read for this chunk and the
+        identity lookup cannot match: every row is a new key whose merged value is
+        its incoming value, so the chunk is returned as-is and no per-row key is
+        rendered. The predicate is the read result itself -- not the probe skip and
+        not ``graphs_empty_at_start`` -- because an empty map is the only condition
+        under which the lookup is a proven no-op: it holds for a fresh graph (the
+        probe was skipped) and equally for a chunk whose keys are all new (the
+        probe ran and matched nothing).
         """
         for aggregate in chunk:
             validate_additive_metrics(aggregate["metrics"])
@@ -996,6 +1005,8 @@ class StorageManager:
         existing = (
             await self._existing_metrics_by_key(dashboard_id, probe) if probe else {}
         )
+        if not existing:
+            return chunk
         merged: list[dict[str, Any]] = []
         for aggregate in chunk:
             stored = existing.get(self._aggregate_key(aggregate))

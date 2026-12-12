@@ -10,6 +10,7 @@ from uuid import uuid4
 
 import pytest
 from asyncpg.exceptions import CardinalityViolationError
+from pydantic import ValidationError
 from sqlalchemy import select, text
 from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -777,6 +778,329 @@ async def test_additive_write_skips_the_probe_only_for_an_empty_at_start_graph(
     await async_db_session.refresh(stored)
     assert stored.metrics["RtgPerSum"] == 12.0
     assert stored.metrics[COVERAGE_KEY]["measures"]["RtgPerSum"]["observed"] == 3
+
+
+@pytest.mark.asyncio
+async def test_additive_write_skips_the_key_render_when_no_stored_rows_were_read(
+    manager: StorageManager, async_db_session: AsyncSession, monkeypatch
+):
+    """An empty stored-row map costs no per-row identity render.
+
+    The key is rendered only to look a row up in the map read for this chunk.
+    When nothing was read there is nothing to look up: a graph whose probe was
+    skipped and a graph whose probe ran and matched nothing both hold no stored
+    row, so every incoming document is already its merged value and must be
+    stored unchanged without a key being rendered. Both cases are asserted in
+    one test so it fails if the guard is keyed on the probe skip instead of on
+    the read result itself.
+    """
+    dashboard = await DashboardRepository().create(
+        db=async_db_session,
+        name=f"key_guard_{uuid4().hex[:12]}",
+        description="no stored rows means no identity render",
+    )
+    await async_db_session.commit()
+    skipped_graph = await GraphRepository().create(
+        db=async_db_session,
+        dashboard_id=dashboard.id,
+        name=f"key_guard_skipped_{uuid4().hex[:8]}",
+        type=GraphType.TABLE,
+        config={},
+        dimensions=["region"],
+        metrics=list(MEASURES),
+    )
+    probed_graph = await GraphRepository().create(
+        db=async_db_session,
+        dashboard_id=dashboard.id,
+        name=f"key_guard_probed_{uuid4().hex[:8]}",
+        type=GraphType.TABLE,
+        config={},
+        dimensions=["region"],
+        metrics=list(MEASURES),
+    )
+    await async_db_session.commit()
+
+    renders: list[dict] = []
+    original_key = StorageManager._aggregate_key
+
+    def counting_key(aggregate):
+        renders.append(aggregate)
+        return original_key(aggregate)
+
+    monkeypatch.setattr(StorageManager, "_aggregate_key", staticmethod(counting_key))
+
+    probes: list[list] = []
+    original_probe = StorageManager._existing_metrics_by_key
+
+    async def spy_probe(self, dashboard_id, aggregates):
+        probes.append([item["graph_id"] for item in aggregates])
+        return await original_probe(self, dashboard_id, aggregates)
+
+    monkeypatch.setattr(StorageManager, "_existing_metrics_by_key", spy_probe)
+
+    metrics = _managed_metrics(
+        {"RtgPerSum": 5.0, "StandRtgPerSum": 5.0},
+        observed={"RtgPerSum": 1, "StandRtgPerSum": 1},
+        eligible=1,
+    )
+    # The publication proved the graph empty at start: the probe is skipped.
+    await manager.save_aggregates(
+        dashboard_id=dashboard.id,
+        aggregates=[
+            {"graph_id": skipped_graph.id, "dims": {"region": "A"}, "metrics": metrics}
+        ],
+        clear_old=False,
+        merge=AggregateMergePolicy.ADDITIVE,
+        graphs_empty_at_start={skipped_graph.id},
+    )
+    # The probe runs and matches nothing: the graph was empty at start but the
+    # publication did not prove it, which is the second empty-map case.
+    await manager.save_aggregates(
+        dashboard_id=dashboard.id,
+        aggregates=[
+            {"graph_id": probed_graph.id, "dims": {"region": "A"}, "metrics": metrics}
+        ],
+        clear_old=False,
+        merge=AggregateMergePolicy.ADDITIVE,
+    )
+
+    assert probes == [[probed_graph.id]]
+    # No key rendered in either case: the incoming document is the merged value.
+    assert renders == []
+    for graph_id in (skipped_graph.id, probed_graph.id):
+        stored = await async_db_session.scalar(
+            select(AggregatedData).where(
+                AggregatedData.dashboard_id == dashboard.id,
+                AggregatedData.graph_id == graph_id,
+            )
+        )
+        assert stored is not None
+        assert stored.metrics == metrics
+
+
+@pytest.mark.asyncio
+async def test_additive_write_renders_the_key_and_merges_on_a_populated_graph(
+    manager: StorageManager, async_db_session: AsyncSession, monkeypatch
+):
+    """The negative control: a populated graph still renders the key and merges.
+
+    This is the proof that the empty-map guard cannot silently disable merging.
+    Once a stored row exists the read result is non-empty, so every incoming row
+    must pay the identity render and its additive contribution must combine with
+    the stored value instead of replacing it.
+    """
+    dashboard = await DashboardRepository().create(
+        db=async_db_session,
+        name=f"key_guard_control_{uuid4().hex[:12]}",
+        description="populated graph renders and merges",
+    )
+    await async_db_session.commit()
+    graph = await GraphRepository().create(
+        db=async_db_session,
+        dashboard_id=dashboard.id,
+        name=f"key_guard_control_graph_{uuid4().hex[:8]}",
+        type=GraphType.TABLE,
+        config={},
+        dimensions=["region"],
+        metrics=list(MEASURES),
+    )
+    await async_db_session.commit()
+
+    first = _managed_metrics(
+        {"RtgPerSum": 5.0, "StandRtgPerSum": 5.0},
+        observed={"RtgPerSum": 1, "StandRtgPerSum": 1},
+        eligible=1,
+    )
+    await manager.save_aggregates(
+        dashboard_id=dashboard.id,
+        aggregates=[{"graph_id": graph.id, "dims": {"region": "A"}, "metrics": first}],
+        clear_old=False,
+        merge=AggregateMergePolicy.ADDITIVE,
+    )
+
+    renders: list[dict] = []
+    original_key = StorageManager._aggregate_key
+
+    def counting_key(aggregate):
+        renders.append(aggregate)
+        return original_key(aggregate)
+
+    monkeypatch.setattr(StorageManager, "_aggregate_key", staticmethod(counting_key))
+
+    second = _managed_metrics(
+        {"RtgPerSum": 7.0, "StandRtgPerSum": 7.0},
+        observed={"RtgPerSum": 2, "StandRtgPerSum": 2},
+        eligible=2,
+    )
+    await manager.save_aggregates(
+        dashboard_id=dashboard.id,
+        aggregates=[{"graph_id": graph.id, "dims": {"region": "A"}, "metrics": second}],
+        clear_old=False,
+        merge=AggregateMergePolicy.ADDITIVE,
+    )
+
+    # The key was rendered for the one incoming row, so the guard did not take
+    # the empty-map path on a populated graph.
+    assert len(renders) == 1
+    stored = await async_db_session.scalar(
+        select(AggregatedData).where(
+            AggregatedData.dashboard_id == dashboard.id,
+            AggregatedData.graph_id == graph.id,
+        )
+    )
+    assert stored is not None
+    assert stored.metrics["RtgPerSum"] == 12.0
+    assert stored.metrics[COVERAGE_KEY]["measures"]["RtgPerSum"]["observed"] == 3
+
+
+def _coverage_document(**overrides: object) -> dict[str, object]:
+    """A two-measure coverage document, with one field overridden."""
+    base: dict[str, object] = {
+        "eligible_facts": 2,
+        "measures": {
+            "RtgPerSum": {"observed": 1},
+            "StandRtgPerSum": {"observed": 1},
+        },
+        "pairs": {
+            PAIR_KEY: {"joint_observed": 1, "raw_sum": 10.0, "standard_sum": 4.0}
+        },
+    }
+    return base | overrides
+
+
+MALFORMED_METRICS: list[tuple[str, dict[str, object], type[Exception], str]] = [
+    (
+        "value with zero observations",
+        {
+            "RtgPerSum": 1.0,
+            "StandRtgPerSum": 1.0,
+            COVERAGE_KEY: _coverage_document(
+                measures={
+                    "RtgPerSum": {"observed": 0},
+                    "StandRtgPerSum": {"observed": 1},
+                },
+                pairs={},
+            ),
+        },
+        ValueError,
+        "carries a value with zero observations",
+    ),
+    (
+        "observations without a value",
+        {
+            "RtgPerSum": None,
+            "StandRtgPerSum": 1.0,
+            COVERAGE_KEY: _coverage_document(
+                eligible_facts=1,
+                measures={
+                    "RtgPerSum": {"observed": 1},
+                    "StandRtgPerSum": {"observed": 1},
+                },
+                pairs={},
+            ),
+        },
+        ValueError,
+        "carries observations but no value",
+    ),
+    (
+        "observed count over the population",
+        {
+            "RtgPerSum": 2.0,
+            "StandRtgPerSum": 1.0,
+            COVERAGE_KEY: _coverage_document(
+                eligible_facts=1,
+                measures={
+                    "RtgPerSum": {"observed": 2},
+                    "StandRtgPerSum": {"observed": 1},
+                },
+                pairs={},
+            ),
+        },
+        ValidationError,
+        "Observed count exceeds eligible facts",
+    ),
+    (
+        "joint count over its marginal",
+        {
+            "RtgPerSum": 1.0,
+            "StandRtgPerSum": 0.0,
+            COVERAGE_KEY: _coverage_document(
+                eligible_facts=None,
+                measures={
+                    "RtgPerSum": {"observed": 1},
+                    "StandRtgPerSum": {"observed": 0},
+                },
+                pairs={
+                    PAIR_KEY: {
+                        "joint_observed": 1,
+                        "raw_sum": 10.0,
+                        "standard_sum": 4.0,
+                    }
+                },
+            ),
+        },
+        ValidationError,
+        "A joint pair count exceeds its measure observation count",
+    ),
+]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("metrics", "error", "message"),
+    [(case[1], case[2], case[3]) for case in MALFORMED_METRICS],
+    ids=[case[0] for case in MALFORMED_METRICS],
+)
+async def test_additive_validation_refuses_malformed_rows_before_the_guard(
+    manager: StorageManager,
+    async_db_session: AsyncSession,
+    metrics: dict[str, object],
+    error: type[Exception],
+    message: str,
+):
+    """The four refusals run before the empty-map guard, on a fresh graph.
+
+    The guard removes the identity render, not the validation: it sits after the
+    per-row ``validate_additive_metrics`` loop, so a malformed row is refused on
+    the very path where no stored row was read -- the case where an early return
+    would otherwise accept it. Verdict and message are the unchanged ones.
+    """
+    dashboard = await DashboardRepository().create(
+        db=async_db_session,
+        name=f"key_guard_refusal_{uuid4().hex[:12]}",
+        description="four refusals before the guard",
+    )
+    await async_db_session.commit()
+    graph = await GraphRepository().create(
+        db=async_db_session,
+        dashboard_id=dashboard.id,
+        name=f"key_guard_refusal_graph_{uuid4().hex[:8]}",
+        type=GraphType.TABLE,
+        config={},
+        dimensions=["region"],
+        metrics=list(MEASURES),
+    )
+    await async_db_session.commit()
+
+    with pytest.raises(error, match=message):
+        await manager.save_aggregates(
+            dashboard_id=dashboard.id,
+            aggregates=[
+                {"graph_id": graph.id, "dims": {"region": "A"}, "metrics": metrics}
+            ],
+            clear_old=False,
+            merge=AggregateMergePolicy.ADDITIVE,
+            graphs_empty_at_start={graph.id},
+        )
+
+    assert (
+        await async_db_session.scalar(
+            select(AggregatedData).where(
+                AggregatedData.dashboard_id == dashboard.id,
+                AggregatedData.graph_id == graph.id,
+            )
+        )
+    ) is None
 
 
 @pytest.mark.asyncio
