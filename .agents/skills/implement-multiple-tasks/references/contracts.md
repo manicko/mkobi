@@ -41,6 +41,12 @@ python <skill-dir>/scripts/check_task_move.py verify .ai/tasks/todo/<task>.yaml 
 
 If Python 3.11+ is unavailable, check for a destination collision, compare the protected projection of the record before and after, and confirm the committed blob omits the todo path.
 
+## Batch closure
+
+A batch member closes `done` on its own evidence and its own oracle. Its parent closes nothing: the parent's `done` is the integrated acceptance of the whole set, written by an independent Validator at a pinned revision, and a member's completion releases no dependent outside the batch ([Execution batches](../../../../docs/00-overview/development-process.md#execution-batches), [Closure](../../../../docs/00-overview/development-process.md#closure)).
+
+The closure helper every task move runs is the only writer-side gate, and it refuses a parent until eight conditions hold, one stable code each: `BATCH-MEMBER-OPEN`, `BATCH-CRITERION-UNMAPPED`, `BATCH-SELF-ACCEPTANCE`, `BATCH-VALIDATION-ARTEFACT-MISSING`, `BATCH-MEMBER-UNDISPOSED`, `BATCH-VERIFIER-NOT-INDEPENDENT`, `BATCH-CANCELLED-UNAMENDED` and `BATCH-MEMBER-REOPENED`. The conditions themselves are stated once in the process clause; the Tech Lead reads the code a refusal returns, sends it to the owner it names, and never records a parent's `done` around the helper.
+
 ## Temporary reverts for failing-before evidence
 
 Proving "fails before the fix" tempts an agent to revert a tracked file in place and re-run. Do it in an isolated copy or through a **path-scoped** stash; never by checking a path out.

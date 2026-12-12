@@ -82,9 +82,25 @@ Every task carries `objective:` as a string or a list of `OBJ-NNN` ids, because 
 
 ## Decomposition
 
+Classify every selected finding or plan line before splitting it. An **independently executable unit** has its own oracle and a reviewer can accept or reject it alone. A **decision cycle** is audit, research, decision and implementation that share one decision and one consequence, so no part of it is acceptable without the others. The classification, and the reason for it, is recorded in `split_rationale` — one row per unit or cycle.
+
 Split only where the split improves dependency isolation, risk containment, parallel execution or independent review. Never split to make a batch look smaller, never merge findings a reviewer would accept or reject separately, and never mix infrastructure with feature work whose rollback would strand the other half.
 
 The heuristics and their anchors: [when to split](references/decomposition-rules.md#when-to-split), [semantic targets](references/decomposition-rules.md#semantic-targets), [the duplicate test](references/decomposition-rules.md#the-duplicate-test), [shared files and serialization](references/decomposition-rules.md#shared-files-and-serialization), [risk signals](references/decomposition-rules.md#risk-signals), [the research gate protocol](references/decomposition-rules.md#research-gate-protocol), [precedence](references/decomposition-rules.md#precedence-when-heuristics-disagree), [the design boundary check](references/decomposition-rules.md#design-boundary-check) and the [verification threshold](references/decomposition-rules.md#verification-threshold).
+
+### Decision cycles are batches
+
+**Refusal.** This procedure refuses to emit a decision cycle as sibling tasks: each part would be acceptable while the decision connecting them is nobody's acceptance, so the named finding set is refused as a split and is authored as one `type: batch` parent with one member per slice.
+
+The parent and its members are authored and repaired through the operations this procedure already owns: `PLAN` authors the parent and its members, `EXTEND` adds a member, `REPLAN` absorbs a finding or a failed verification, and `RECONCILE` repairs a membership or an edge. A batch is authored only against a registered parent, and the decision cycle it carries serves one or more objectives, with every member's set a subset of the parent's and the members together covering all of them. [Execution batches](../../../docs/00-overview/development-process.md#execution-batches) owns membership, dispatch and acceptance; this procedure keeps only the authoring rules:
+
+- the parent's `acceptance_criteria` state the integrated outcome, not the sum of the slices;
+- the parent's `batch_context` carries the six facts it exists for, plus an append-only `updates[]`;
+- a member is a slice with its own oracle, never a copy of a parent criterion;
+- the order inside the batch is `depends_on` between members, and an external prerequisite attaches to the parent;
+- every member names a subset of the parent's objectives, and the members together cover all of them;
+- the member that verifies another member has an executor different from it;
+- a batch is never the default: independent work stays a set of independent tasks.
 
 ## Research gates
 
@@ -95,6 +111,8 @@ A research or audit task answers one question and closes with a `research_verdic
 - `no-go` cancels the approach: every dependent is closed `cancelled` — by the actor who owns that transition — with its authority, reason, date and the id of the source verdict, never deleted and never left silently blocked. The objective is never cancelled: it stays `active` with the rejected approach named in an attributed amendment, and a cancelled prerequisite releases no dependent.
 - A favourable verdict — including a `no-change` answer — is a verdict, not an implementation authorisation. `no-change` means the criteria are met at the recorded revision and is disposed `verified_no_change`; it never reads as `no-go` and never authorises new code.
 - One question's `no-go` can mean "the owner must decide" rather than "the approach is impossible". When no alternative was assessed, the finding is recorded as `pending_decision` with its owner and what the answer unblocks, and only the refused approach's dependents are cancelled.
+
+Inside an execution batch, `no-go` cancels the approach and leaves the objective active; the parent cannot close on its remaining members, because integrated acceptance requires the cancelled member to be covered by an owner-authorised amendment ([Execution batches](../../../docs/00-overview/development-process.md#execution-batches)).
 
 A `go-with-changes` adjustment is an append, so the requirements it changes stay inspectable:
 

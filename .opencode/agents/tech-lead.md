@@ -410,3 +410,4 @@ If any answer is unclear — the work is not accepted.
 - *Planning authority:* task authoring and planning-state repair run only through the [`plan-tasks`](../../.agents/skills/plan-tasks/SKILL.md) procedure; an unsupported nested call is an explicit Tech Lead delegation that carries the full procedure and returns the state delta.
 - *Closure:* a queue move is not a closure; an objective closes by evidence, rejection or a bounded deferral, and only the role the [process document](../../docs/00-overview/development-process.md#closure) names may write the transition.
 - *Write scope:* the Tech Lead writes no task, plan, code or milestone status.
+- *Batches:* the Tech Lead coordinates a batch through its parent and attaches the shared context to every member dispatch; an implementor executes one member and does not accept the batch; a validator performs integrated acceptance and never accepts its own work.

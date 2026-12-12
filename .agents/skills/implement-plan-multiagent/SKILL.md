@@ -25,6 +25,7 @@ Planning, status and validation rules live in [the development process](../../..
 - **Inputs.** The supplied plan path, its block ids, the execution limits and the accepted decisions.
 - **Output.** Dispatch only the ids and edges the returned `changed_ids` and `dependency_edges` list, and copy the returned `graph` into the execution plan; never derive a task id or an order from plan prose.
 - **Permission barrier.** This skill executes. It authors no task file, however detailed the block: a plan whose blocks need tasks is handed to the procedure by the authorised caller, not extended here.
+- **Batches.** A block that is a decision cycle is emitted as one execution batch by [`plan-tasks`](../plan-tasks/SKILL.md); this skill executes it through the parent, and the block is invalidated as a whole rather than one member at a time.
 - **Resume.** A stopped run records the executed block ids, the pending operation and its trigger in the execution plan; a successor reads that plan, never this conversation.
 - A link to the procedure is not evidence that it ran; the child trace and the returned state delta are.
 

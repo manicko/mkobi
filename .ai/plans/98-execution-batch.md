@@ -234,7 +234,7 @@ ids are shared with `OBJ-014`'s criteria so one verdict per claim cannot disagre
 | # | Claim | Proving tasks |
 | --- | --- | --- |
 | C1 | A batch is a body of task records joined by `batch_parent` to one existing parent of the batch type, with no separate registry; the structural refusals - nested batch, second parent, non-batch parent, cross-milestone member, hierarchy cycle, global or internal dependency cycle - are demonstrated on deliberately invalid fixture graphs. | 406, 407, 414 |
-| C2 | A batch declares two or more objectives; every child's objective set is a subset of its parent's, every child names at least one, the children cover every declared objective, and incomplete coverage is refused. | 406, 414 |
+| C2 | A batch supports one or more objectives within one milestone; every member's objective set is a subset of its parent's, every member names at least one, the members cover every declared objective, and incomplete coverage is refused. | 406, 414 |
 | C3 | A child request resolves to its parent as the sole external entry point; global and internal readiness are separate answers; the parent enters `in-progress` when execution starts; no independent child dispatch or premature downstream execution is possible. | 407, 410, 414 |
 | C4 | Every subagent receives the shared context, and an actual multiagent run demonstrates the propagation rather than asserting it. | 406, 412, 414 |
 | C5 | Safe parallelism is preserved and conflicting findings are reconciled before dependent work, evidenced by a concurrent execution whose conflicts are resolved rather than serialised away. | 407, 412, 414 |

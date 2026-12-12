@@ -46,6 +46,17 @@ The owning milestone is the `.ai/roadmap.yaml` entry named by the task's `roadma
 
 After every acceptance, recompute readiness for the whole owning milestone set and dispatch the gates that just became ready in this session, each as a lane with its own report. A validation or research gate never waits for a later session and never waits for a sibling gate to finish; it waits only for the research or implementation work that is its real prerequisite. Keep the loop until no gate is ready, then list every remaining gate with its owner and the exact missing input.
 
+## Integrated acceptance
+
+A batch parent is accepted as one integrated outcome, not as the sum of its members' verdicts. Four checks decide it, each at the pinned revision and each recorded as its own finding row when it fails:
+
+- **Criterion mapping.** Every parent criterion `AC1…ACN` maps to evidence exactly once, by stable position: no criterion silent, none covered twice.
+- **Independence.** `closed_by` differs from the batch `executor`; the lane that coordinated or executed the batch never accepts it.
+- **Disposition.** Every research or audit member carries a terminal disposition, so a `no-go` is a rejected approach rather than an open member.
+- **Authorisation.** A cancelled member is covered by an owner-authorised amendment; cancellation without one leaves the parent unable to close.
+
+A failed check is rework **inside the batch**: it goes to [plan-tasks](../../plan-tasks/SKILL.md) as `REPLAN` against the same parent, which repairs the criterion's evidence, adds a member, or records the amendment. It never becomes a new task beside the batch, and it never becomes a reason to cancel the parent. The process clause is [Execution batches](../../../../docs/00-overview/development-process.md#execution-batches); the closure helper's `BATCH-*` codes report the same conditions at write time.
+
 ## Disposition and handoff
 
 The handoff contract — the operation, its inputs, the output consumed verbatim, the permission barrier and the resume rule — is stated once in [the skill's planning handoff](../SKILL.md#6-planning-handoff). Task authoring, reopen-before-create and every decomposition rule stay with [plan-tasks](../../plan-tasks/SKILL.md) and [its rules](../../plan-tasks/references/decomposition-rules.md); this file keeps only findings, verdicts, gates, the report and the graph spec.

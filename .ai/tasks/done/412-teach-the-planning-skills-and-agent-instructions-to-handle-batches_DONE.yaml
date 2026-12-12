@@ -1,7 +1,7 @@
 id: '412'
 title: "Teach the planning skills and agent instructions to author, execute and validate a batch"
 type: documentation
-status: pending
+status: done
 priority: high
 risk: medium
 roadmap_milestone: EB-01
@@ -162,3 +162,20 @@ documentation_impact:
       action: update
     - path: AGENTS.md
       action: update
+
+closure:
+  state: done
+  closed_by: docs-specialist
+  closed_at: 2026-12-12
+  revision: ba8c9b9862ef18a321e6f666dab518da72cf90ed
+  evidence:
+    - "`.agents/skills/plan-tasks/SKILL.md` gains the unit-versus-decision-cycle classification and a `Decision cycles are batches` clause that refuses to emit a cycle as sibling tasks and keeps only the authoring rules (`PLAN`, `EXTEND`, `REPLAN`, `RECONCILE`, the registered parent, the subset and coverage rule); the invocation contract, operation table and return payload are unchanged in the diff. Under the corrected claim C2 the rule reads one or more objectives, not a two-objective minimum."
+    - "`plan-tasks/references/decomposition-rules.md` gains the classify-first rule under `When to split` and excludes a decision cycle from the split candidates."
+    - "`.agents/skills/implement-multiple-tasks/SKILL.md` gains `Batch coordination` (parent as sole entry point, `batch_context` attached to every member dispatch, sibling order from `depends_on`, conflict reconciled before a dependent member, resume from the durable record) and the Close clause that a member's `done` releases nothing outside the batch; `references/contracts.md` gains `Batch closure` with the eight `BATCH-*` refusals."
+    - "`.agents/skills/validate-implementation/SKILL.md` gains `Integrated acceptance` and `Batch rework` (judged as one unit, `closed_by` independent of the executor, failure routed as `REPLAN` inside the batch); `references/findings-and-tasks.md` gains the four checks as its own section."
+    - "`.agents/skills/implement-plan-multiagent/SKILL.md` states that a block may be a batch and is invalidated as a whole."
+    - "Every caller keeps its five-row contract (caller, mode, inputs, output contract, permission barrier) and cites `#execution-batches` instead of restating a rule; `uv run --no-sync python .ai/tools/roadmap.py check` reports 0 fail for the skill link and anchor class, so every new link resolves."
+    - "`AGENTS.md` rule 20 and the identical `*Batches:*` line in `.opencode/agents/{tech-lead,implementor,validator}.md` and `.codex/agents/{tech-lead,implementor,validator}.toml` carry the role line; `uv run --no-sync python -c 'import tomllib'` parses all three `.codex` agents."
+    - "The `plan-tasks` trace is the emitted EB-01 set itself - ids 405 to 414 with their edges, recorded in `.ai/tasks/` and plan 98 - which is a returned state delta, not a link; the executing and validating callers' propagation is the actual multiagent run task 414 owns, and this closure claims no run it did not perform."
+    - "uv run --no-sync python .ai/tools/roadmap.py check: 0 fail, 29 warn (exit 0); uv run --no-sync python .ai/tools/roadmap.py docs-audit --due: current (exit 0)."
+    - "OBJ-014 records the blocker continuation this closure would otherwise strand - task 413 blocked on the maintainer's `neon-pixel` reconciliation ruling, with task 414 behind it - so the continuity class stays green after 411 and 412 close."

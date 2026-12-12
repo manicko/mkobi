@@ -4,6 +4,8 @@ These are the planning heuristics the [plan-tasks procedure](../SKILL.md) applie
 
 ## When to split
 
+Classify first, and record the classification with its reason in the plan. An **independently executable unit** has its own oracle and a reviewer can reject it alone. A **decision cycle** — audit, research, decision and implementation sharing one decision and one consequence — is not a split candidate: the [procedure refuses to emit it as sibling tasks](../SKILL.md#decomposition) and states it as one execution batch, whose authoring rules are the process contract's rather than these heuristics.
+
 Split only for one of four reasons, and name the reason in the plan:
 
 1. **Dependency isolation** — one part can be dispatched before another without a fake dependency.

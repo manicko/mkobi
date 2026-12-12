@@ -926,9 +926,9 @@ objectives:
         requires_discovery: false
       - id: C2
         statement: >
-          A batch declares two or more objectives; every child's objective set is a subset of its
-          parent's, every child names at least one parent objective, the children together cover every
-          declared parent objective, and incomplete coverage is refused.
+          A batch supports one or more objectives within one milestone; every member names at least one
+          objective, each member's objective set is a subset of its parent's, the members together cover
+          every declared parent objective, and incomplete coverage is refused.
         mandatory: true
         requires_discovery: false
       - id: C3
@@ -1004,3 +1004,29 @@ objectives:
           "Authority" - the Product Owner ruling of 2026-12-12 quoted verbatim, and the boundaries this
           planning lane may and may not write
         findings: [EB-01]
+    continuation:
+      kind: blocker
+      title: >-
+        EB-01 continuation: task 413 is the only open work serving this objective and it is blocked, so
+        task 414 is not ready either; the maintainer's ruling is the missing input
+      owner: maintainer
+      missing_input: >-
+        One decision-register ruling that names how the `neon-pixel` worktree is reconciled with this
+        branch - rebase or merge with its `381`-`386` ids renumbered, or re-admit PERF-01 and PERF-02
+        here under fresh ids, plan and track numbers - and names the exact ids the twelve PERF-01 records
+        and the PERF-02 parent and members carry on this branch at a named revision. Task 413 records the
+        same condition in its `unblocked` field, and migration resumes only when those records resolve in
+        this branch's `.ai/tasks/`.
+    amendments:
+      - actor: planner
+        date: 2026-12-12
+        field: criteria
+        rationale: >-
+          C2 overstated the ruling. The owner's decision is that a batch supports multiple objectives
+          within one milestone - a capability, not a minimum - and the delivered `planning_state`
+          enforces exactly three things: every member names at least one objective, each member's
+          objective set is a subset of its parent's, and the members together cover every declared
+          parent objective (refusals `batch-child-objective` and `batch-objective-uncovered`). A
+          single-objective batch is legal and common. No new requirement is added and the coverage rule
+          is not weakened; only the false two-objective minimum is removed. The same correction is made
+          to `EB-01`'s registry claim `C2` and to the claim table in `.ai/plans/98-execution-batch.md`.

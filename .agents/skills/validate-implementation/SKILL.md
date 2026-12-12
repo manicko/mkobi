@@ -39,6 +39,10 @@ Keep one row per axis: an identical claim seen on two axes stays two findings li
 
 Re-resolve the pinned revision before publishing. A finding observed on a stale revision is re-based or re-run, never carried forward.
 
+### Integrated acceptance
+
+A batch parent is one unit with one verdict, judged on its integrated set and never on the sum of its members' verdicts. Beyond the three axes, its acceptance checks four things at the pinned revision: every parent criterion mapped to evidence exactly once by position (`AC1…ACN`), `closed_by` independent of the batch `executor`, every research or audit member disposed, and every cancelled member covered by an owner-authorised amendment ([Execution batches](../../../docs/00-overview/development-process.md#execution-batches); the checks are spelled out in [findings and tasks](references/findings-and-tasks.md#integrated-acceptance)). The closure helper's `BATCH-*` refusals encode those conditions at write time, so a parent that closed without them was never accepted. A member's `done` is evidence toward the parent's acceptance and never a substitute for it.
+
 ## 5. Walk every gate
 
 Before closing the review, read the gate registry: select milestones by each task's `roadmap_milestone` from `.ai/roadmap.yaml`, whose human view is [ROADMAP.md](../../../docs/ROADMAP.md) with the track files under `docs/roadmap/`; a legacy roadmap inside a plan is not authority. Scan every open gate, including gates outside the delivered batch. A gate is ready when its prerequisites hold, its evidence exists and its owner is named.
@@ -53,6 +57,7 @@ A gate may stay blocked only behind unfinished research or implementation, with 
 - **Inputs.** `caller: validate-implementation` with the findings table — finding ids, `root`, severity, unit, disposition, evidence and the pinned revision — plus the reviewed scope and the decisions the rework may not reopen.
 - **Output.** Embed the returned `changed_ids`, `dependency_edges`, `dispositions` and `graph` verbatim; never re-derive an id, an edge or a disposition from prose.
 - **Permission barrier.** This review is read-only. A planning write runs only when the caller authorised rework in this session; otherwise the report and a durable handoff are the result, and no planning state changes.
+- **Batch rework.** A failed integrated acceptance returns as `REPLAN` **inside the batch** — the parent's criterion mapping, a member's evidence or a missing authorisation — and never as a new task beside it.
 - **Resume.** A stopped review records the pending operation, its target and its trigger in the batch plan or the objective's `continuation`; a successor reads that record, never this conversation.
 - A link to the procedure is not evidence that it ran: the child trace that loaded it and the returned state delta are.
 
