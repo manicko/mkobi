@@ -1871,6 +1871,148 @@ def test_the_fingerprint_changes_when_the_effective_text_changes(
 
 
 # ---------------------------------------------------------------------------
+# Layer 6 - the strict milestone acceptance claim (425)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("claim", "kind"),
+    [
+        ({"evidence": "docs/roadmap/r-pwf.md"}, "dict"),
+        (["C2 · a claim YAML read as a list item"], "list"),
+        (42, "int"),
+        (None, "NoneType"),
+    ],
+)
+def test_a_non_text_claim_is_refused_with_the_milestone_and_position(
+    planning_state: types.ModuleType,
+    tmp_path: Path,
+    claim: Any,
+    kind: str,
+) -> None:
+    """A mapping, a list, a number and null are each one FAIL, never text."""
+    root = _repository(
+        tmp_path,
+        registry={
+            "milestones": [
+                _milestone(accepts_when=["C1 · a text claim", claim]),
+            ],
+        },
+    )
+    detail = _single_refusal(
+        _findings(planning_state, root),
+        planning_state.CHECK_CLAIM_SHAPE,
+    )
+    assert "PWF-01" in detail
+    assert "claim 2" in detail
+    assert kind in detail
+    assert "quote the claim as text; a mapping is not a claim" in detail
+
+
+def test_the_offending_value_is_never_echoed(
+    planning_state: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """The refusal names the shape, never the content it destroyed."""
+    root = _repository(
+        tmp_path,
+        registry={
+            "milestones": [
+                _milestone(accepts_when=[{"claim_text": "secret requirement"}]),
+            ],
+        },
+    )
+    detail = _single_refusal(
+        _findings(planning_state, root),
+        planning_state.CHECK_CLAIM_SHAPE,
+    )
+    assert "secret requirement" not in detail
+    assert "claim_text" not in detail
+
+
+def test_a_quoted_string_claim_passes(
+    planning_state: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """A text list is a claim list: no finding, order preserved."""
+    root = _repository(
+        tmp_path,
+        registry={
+            "milestones": [
+                _milestone(accepts_when=["C1 · first", "C2 · second"]),
+            ],
+        },
+    )
+    findings = _findings(planning_state, root)
+    assert _details(findings, planning_state.CHECK_CLAIM_SHAPE) == []
+    row = planning_state.load_registry(root, []).milestones[0]
+    assert row.accepts_when == ("C1 · first", "C2 · second")
+
+
+def test_a_refused_claim_leaves_the_milestone_row_loaded(
+    planning_state: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """The bad claim is a finding, not a dropped row: no unknown-milestone cascade."""
+    root = _repository(
+        tmp_path,
+        registry={
+            "milestones": [
+                _milestone(
+                    accepts_when=["C1 · kept", {"lost": "claim"}, "C3 · kept too"],
+                ),
+            ],
+        },
+        task=_task(roadmap_milestone="PWF-01", objective=["OBJ-001"]),
+    )
+    corpus = planning_state.load_corpus(root)
+    assert corpus.registry is not None
+    row = corpus.registry.milestones[0]
+    assert row.id == "PWF-01"
+    assert row.accepts_when == ("C1 · kept", "C3 · kept too")
+    assert row.title == "Outcome-driven planning workflow"
+    assert row.status == "in-progress"
+    # The task keeps its milestone, so nothing downstream reports an unknown
+    # milestone: the one failure is the claim shape, named by id and position.
+    assert [task.roadmap_milestone for task in corpus.tasks] == ["PWF-01"]
+    failures = corpus.failures
+    assert [finding.check for finding in failures] == [
+        planning_state.CHECK_CLAIM_SHAPE,
+    ]
+    assert "PWF-01" in failures[0].detail
+    assert "claim 2" in failures[0].detail
+
+
+def test_the_strict_claim_type_refuses_a_non_text_item_directly(
+    planning_state: types.ModuleType,
+) -> None:
+    """The model itself refuses the shape, so no other path can stringify it."""
+    with pytest.raises(ValueError, match="claim 2"):
+        planning_state.MilestoneRecord.model_validate(
+            _milestone(accepts_when=["C1 · a text claim", {"mapped": "claim"}]),
+        )
+
+
+def test_the_other_texts_consumers_keep_their_coercion(
+    planning_state: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """A genuine string list and a scalar normalize exactly as before."""
+    root = _task_repository(
+        tmp_path,
+        [
+            _task(
+                acceptance_criteria=["A criterion.", 7],
+                out_of_scope="One string is one item.",
+            ),
+        ],
+    )
+    record = planning_state.load_tasks(root, [])[0]
+    assert record.acceptance_criteria == ("A criterion.", "7")
+    assert record.out_of_scope == ("One string is one item.",)
+
+
+# ---------------------------------------------------------------------------
 # The live corpus
 # ---------------------------------------------------------------------------
 
@@ -1929,6 +2071,9 @@ def test_live_registry_and_ledger_load(planning_state: types.ModuleType) -> None
     )
     assert registry.milestones
     assert all(isinstance(row.review_by, date) for row in registry.milestones)
+    claims = [claim for row in registry.milestones for claim in row.accepts_when]
+    assert claims
+    assert all(isinstance(claim, str) for claim in claims)
     findings: list[Any] = []
     ledger = planning_state.load_objectives(_REPO_ROOT, findings)
     assert findings == []
@@ -1941,6 +2086,15 @@ def test_live_registry_and_ledger_load(planning_state: types.ModuleType) -> None
     assert [criterion.id for criterion in seeded.criteria] == [
         f"C{number}" for number in range(1, 11)
     ]
+
+
+def test_the_live_registry_reports_no_claim_shape_finding(
+    planning_state: types.ModuleType,
+) -> None:
+    """The strict claim refusal has no live instance: 419 quoted every claim first."""
+    findings: list[Any] = []
+    planning_state.load_registry(_REPO_ROOT, findings)
+    assert _details(findings, planning_state.CHECK_CLAIM_SHAPE) == []
 
 
 def test_live_objective_ledger_has_ten_mandatory_criteria(

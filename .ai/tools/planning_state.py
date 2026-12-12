@@ -52,6 +52,7 @@ reserved for what the *new* schema owns:
 ``schema-unknown-version``        FAIL    a ``version`` this loader does not know
 ``schema-duplicate-id``           FAIL    an id repeated where it must be unique
 ``retired-id-reuse``              FAIL    a live id the receipts already retired
+``claim-shape``                   FAIL    a non-text milestone acceptance claim
 ``objective-shape``               FAIL    an objective off the canonical shape
 ``archive-receipts``              FAIL    a malformed or ambiguous receipts block
 ``batch-parent-missing``          FAIL    a ``batch_parent`` that names no task
@@ -72,13 +73,19 @@ reserved for what the *new* schema owns:
 ================================  ======  ======================================
 
 Everything else the live corpus does is ``WARN`` for the life of the
-compatibility window. Two consequences are stated rather than hidden:
+compatibility window. Three consequences are stated rather than hidden:
 
 * a task or milestone record that its model refuses (an integer id, a
   ``blocked_by`` mapping, a milestone status outside the vocabulary, an
   unreadable file) is *reported and not loaded*: the finding names the file and
   the field, and the record is absent from the returned sequence instead of
   entering state with a silently coerced value;
+* a milestone row whose ``accepts_when`` carries an item that is not text is the
+  one exception: it *is* loaded, with the textual claims it declares, and the
+  refusal is a ``claim-shape`` ``FAIL`` naming the milestone and the claim
+  position. Dropping the row would turn every task that names the milestone into
+  an unknown-milestone finding and hide the defect behind a cascade, and no
+  non-text item is ever coerced into requirement text (425);
 * an unknown *task* field is a warning, never a refusal, because
   :data:`LEGACY_TASK_FIELDS` declares the field set the live queue already
   carries. A declared legacy field is either typed with a documented
@@ -149,6 +156,12 @@ CHECK_MULTI_DOCUMENT = "schema-multi-document"
 CHECK_UNKNOWN_VERSION = "schema-unknown-version"
 CHECK_DUPLICATE_ID = "schema-duplicate-id"
 CHECK_RETIRED_ID = "retired-id-reuse"
+#: A milestone ``accepts_when`` item that is not text: a mapping, a list, a
+#: number or null. The loader used to coerce such an item with ``str``, and the
+#: requirement gate then printed a Python ``repr`` as requirement text, so the
+#: defect was invisible. It is a ``FAIL`` because a destroyed requirement is not
+#: a warning (425).
+CHECK_CLAIM_SHAPE = "claim-shape"
 CHECK_OBJECTIVE_SHAPE = "objective-shape"
 CHECK_ARCHIVE_RECEIPTS = "archive-receipts"
 CHECK_UNKNOWN_FIELD = "schema-unknown-field"
@@ -183,6 +196,7 @@ FAIL_CHECKS = frozenset({
     CHECK_UNKNOWN_VERSION,
     CHECK_DUPLICATE_ID,
     CHECK_RETIRED_ID,
+    CHECK_CLAIM_SHAPE,
     CHECK_OBJECTIVE_SHAPE,
     CHECK_ARCHIVE_RECEIPTS,
     CHECK_BATCH_PARENT_MISSING,
@@ -618,7 +632,46 @@ def _as_texts(value: Any) -> Any:
     return value
 
 
+def _claim_shape_message(kind: str) -> str:
+    """Return the refusal of one non-text acceptance claim.
+
+    The message carries no part of the offending value: a requirement is not
+    proved by echoing the shape that destroyed it.
+    """
+    return (
+        f"an acceptance claim must be one text string, and this is a {kind} - "
+        "next: quote the claim as text; a mapping is not a claim"
+    )
+
+
+def _as_claims(value: Any) -> Any:
+    """Return one milestone's claims as a tuple, refusing a non-text item.
+
+    Unlike :func:`_as_texts`, ``str`` is never applied to an item: a mapping that
+    YAML produced from an unquoted ``evidence:`` line is a shape error, not
+    requirement text, and stringifying it is what let eight destroyed ``AMD-01``
+    claims reach the acceptance gate as their Python ``repr`` (415 F1). The
+    caller that must keep the row loaded reports the refusal as a
+    ``claim-shape`` finding and hands this model only the textual claims; any
+    other path that reaches the model with a non-text item is refused here.
+    """
+    if isinstance(value, str):
+        return (value,)
+    if isinstance(value, list | tuple):
+        claims: list[str] = []
+        for position, item in enumerate(value, start=1):
+            if not isinstance(item, str):
+                raise ValueError(
+                    f"claim {position}: {_claim_shape_message(type(item).__name__)}"
+                )
+            claims.append(item)
+        return tuple(claims)
+    return value
+
+
 Texts = Annotated[tuple[str, ...], BeforeValidator(_as_texts)]
+#: The strict claim sequence of one milestone: text items only, order preserved.
+Claims = Annotated[tuple[str, ...], BeforeValidator(_as_claims)]
 References = Annotated[tuple[str, ...], BeforeValidator(_as_tuple)]
 Dates = Annotated[date, BeforeValidator(_as_date)]
 OptionalDate = Annotated[date | None, BeforeValidator(_as_date)]
@@ -1188,7 +1241,7 @@ class MilestoneRecord(_Record):
     plan: str | None = None
     review_by: OptionalDate = None
     blocked_by: str | None = None
-    accepts_when: Texts = ()
+    accepts_when: Claims = ()
 
 
 class Registry(_Record):
@@ -1560,8 +1613,47 @@ def load_registry(root: Path, findings: list[Finding] | None = None) -> Registry
     return registry
 
 
+def _text_claims(
+    identifier: str,
+    value: Any,
+    location: str,
+) -> tuple[tuple[str, ...], list[Finding]]:
+    """Return one milestone row's textual claims and a ``FAIL`` per other shape.
+
+    The row must still load. Dropping it would turn every task that names the
+    milestone into an unknown-milestone finding and hide the defect behind a
+    cascade, so the row keeps its textual claims in order, each item that is not
+    text is reported here against the milestone id and its one-based position,
+    and ``str`` is never applied to it. An absent value is no claim and is not a
+    finding.
+    """
+    if value is None:
+        return (), []
+    if isinstance(value, (list, tuple)):
+        items: Sequence[Any] = value
+    else:
+        items = (value,)
+    claims: list[str] = []
+    findings: list[Finding] = []
+    for position, item in enumerate(items, start=1):
+        if isinstance(item, str):
+            claims.append(item)
+            continue
+        findings.append(fail(
+            CHECK_CLAIM_SHAPE,
+            f"{location}: milestone {identifier!r}, claim {position}: "
+            f"{_claim_shape_message(type(item).__name__)}",
+        ))
+    return tuple(claims), findings
+
+
 def _read_registry(root: Path, findings: list[Finding]) -> Registry:
-    """Read one registry, warning once per milestone row it must refuse."""
+    """Read one registry, warning per refused row and failing per non-text claim.
+
+    A row that its model refuses is reported and not loaded, as before. A row
+    whose ``accepts_when`` carries an item that is not text is different: the
+    shape is a finding, not a reason to drop the row (425).
+    """
     path = root / REGISTRY_PATH
     source = _relative(path, root)
     document = _load_single_document(path, source)
@@ -1580,8 +1672,18 @@ def _read_registry(root: Path, findings: list[Finding]) -> Registry:
                 f"{source}: milestones[{order}] is not a mapping",
             ))
             continue
+        row = dict(entry)
+        identifier = row.get("id")
+        claims, claim_findings = _text_claims(
+            str(identifier) if identifier is not None else f"milestones[{order}]",
+            row.get("accepts_when"),
+            source,
+        )
+        findings.extend(claim_findings)
+        if "accepts_when" in row:
+            row["accepts_when"] = claims
         try:
-            milestones.append(MilestoneRecord.model_validate(dict(entry)))
+            milestones.append(MilestoneRecord.model_validate(row))
         except ValidationError as exc:
             findings.append(warn(
                 CHECK_RECORD_SHAPE,

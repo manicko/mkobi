@@ -1,7 +1,7 @@
 id: '425'
 title: "Surface or refuse a non-text milestone acceptance claim at load"
 type: implementation
-status: pending
+status: done
 priority: high
 risk: high
 roadmap_milestone: AMD-01
@@ -116,3 +116,51 @@ documentation_impact:
   no_impact_reason: >-
     The claim forms and the refusal are documented in the process document and the skills by task 423,
     which declares this task as a dependency; this task changes the loader and its tests only.
+
+closure:
+  state: done
+  closed_by: implementor
+  closed_at: 2026-12-12
+  revision: d5bb32c4910998f29cdb29fc6a2c2d0e86c41481
+  evidence:
+    - >-
+      uv run --no-sync pytest tests/test_planning_state.py -q --no-cov -> 107
+      passed (10 added: the four non-text shapes, the never-echoed content, the
+      passing text list, the loaded row, the direct model refusal, the other
+      Texts consumers and the live zero-instance assertion). The rest of the
+      planning lane (graph, docs, render, retention, migrate, acceptance) -> 227
+      passed, unchanged. Host only: no Docker and no container was used or
+      required
+    - >-
+      uv run --no-sync ruff check .ai/tools/planning_state.py
+      tests/test_planning_state.py -> All checks passed!
+    - >-
+      uv run --no-sync python .ai/tools/roadmap.py check -> 0 fail, 29 warn
+      (exit 0), before and after: the new class has no live instance because 419
+      quoted and migrated every claim first
+    - >-
+      the refusal: a mapping, a list, a number and null each produce exactly one
+      FAIL of class 'claim-shape' naming the milestone id ('PWF-01') and the
+      one-based position ('claim 2') with the next action 'quote the claim as
+      text; a mapping is not a claim'. The offending value is never echoed and
+      str() is never applied to a non-string item: _as_claims refuses it and the
+      registry pass reports it before the model is asked
+    - >-
+      the row still loads: MilestoneRecord keeps id, title, status, owner,
+      review_by and its textual claims in order, so no task that names the
+      milestone is reported as an unknown milestone; the corpus reports the one
+      claim-shape failure and nothing else
+    - >-
+      the other Texts consumers still coerce a genuine string list and a scalar
+      exactly as before: acceptance_criteria ["A criterion.", 7] -> ("A
+      criterion.", "7") and an out_of_scope scalar -> a one-item tuple; _as_texts
+      is unchanged
+    - >-
+      the live registry: every one of the 75 accepts_when items parses as a str,
+      load_registry over .ai/roadmap.yaml reports no finding of any class, and
+      milestone accept-check PWF-01 prints resolved criterion rows with no dict
+      repr
+    - >-
+      neighbouring owners untouched: the claim reference grammar and its
+      resolution stay with 419, the admitted/effective display with 418, and the
+      amendment CLI with 420
