@@ -120,7 +120,7 @@ milestones:
   - id: DAI-01
     track: dai
     title: Dashboard interaction architecture and filter performance
-    status: planned
+    status: in-progress
     owner: tech-lead
     plan: .ai/plans/96-dashboard-interaction-and-render-isolation.md
     review_by: 2027-01-15
