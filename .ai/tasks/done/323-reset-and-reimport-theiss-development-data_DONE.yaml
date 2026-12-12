@@ -111,3 +111,13 @@ out_of_scope:
 tests_to_run:
   - '.\Makefile.ps1 test-select tests/dashboard_packages/test_batch_api.py tests/dashboard_packages/test_package_managed_guards.py -q'
   - '.\Makefile.ps1 migration-check'
+
+closure:
+  state: done
+  closed_by: implementor
+  closed_at: 2026-12-10
+  revision: 3edcc96d65cd27528ee1ac87082aa53ee315e045
+  evidence:
+    - "323: reset and re-import the Theiss development data under the amended definition"
+
+objective: OBJ-006

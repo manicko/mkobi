@@ -42,3 +42,29 @@ tests_to_run:
 
 out_of_scope:
   - "No implementation, retention rewrite or upload-status modal redesign."
+
+closure:
+  state: done
+  closed_by: implementor
+  closed_at: 2026-12-10
+  revision: e7c082f8e27a0201fb25456acb886dfc7b4c7151
+  evidence:
+    - "fix(upload): close TRR-02 rework findings (batch 348-352)"
+
+research_verdict: go-with-changes
+
+residual_items:
+  - id: "THF-06"
+    disposition: "covered by the report's verdict; the disposition is the report section cited by this record"
+    detail: ".ai/plans/93-theiss-dashboard-rework-and-ingestion-observability.md"
+  - id: "S6-A"
+    disposition: "timed auto-dismiss rejected by the maintainer ruling of 2026-12-10 (report section 6, 9)"
+    owner: "maintainer"
+  - id: "S6-B"
+    disposition: "explicit user dismissal only is the accepted rule (maintainer ruling 2026-12-10, report section 7)"
+    owner: "implementer"
+  - id: "S6-C"
+    disposition: "state-based dismissal tied to the publication state rejected (report section 6, 9)"
+    owner: "maintainer"
+
+objective: OBJ-007

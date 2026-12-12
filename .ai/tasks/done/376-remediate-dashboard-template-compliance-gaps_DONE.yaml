@@ -117,3 +117,5 @@ out_of_scope:
   - "The audit itself, which belongs to 375; its findings are input, not something to rewrite."
   - "The normative documentation set, which belongs to 379, 380 and 381."
   - "Server-side admission policy and any query-shape decision, which stay with their owning tasks."
+
+objective: OBJ-008

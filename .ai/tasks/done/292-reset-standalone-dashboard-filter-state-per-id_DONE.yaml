@@ -98,3 +98,11 @@ ownership: >-
   carries no roadmap_milestone until a milestone is proposed and accepted; the
   work is still required. Coordinate with 288 (shared api layer) but do not edit
   the query-key scoping there.
+
+closure:
+  state: done
+  closed_by: implementor
+  closed_at: 2026-12-09
+  revision: 5f760e5226875c1449e1df08b9eb9a2e79e029b2
+  evidence:
+    - "fix(dashboards): reset the standalone filter state per dashboard id (task 292, no milestone)"

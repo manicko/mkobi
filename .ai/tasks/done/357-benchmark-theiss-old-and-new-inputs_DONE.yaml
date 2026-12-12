@@ -56,3 +56,13 @@ tests_to_run:
 
 out_of_scope:
   - "Task 309 owns its existing aggregate parity verification. No optimization or full production replay is dispatched from this benchmark without evidence."
+
+closure:
+  state: done
+  closed_by: implementor
+  closed_at: 2026-12-10
+  revision: 62b663099ad1b4ad1a560bad6750ff24d6981f07
+  evidence:
+    - "tasks: restore the 357 done filename to its task stem (TRR-02)"
+
+objective: OBJ-007

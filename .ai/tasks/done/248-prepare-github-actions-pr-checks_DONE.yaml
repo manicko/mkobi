@@ -62,3 +62,13 @@ codex_acceptance:
   revision: b1eaf35d
   evidence: >-
     Accepted local workflow at 3457bc79, ca337084 and f8b45c48. Stable required jobs, pinned actions, checkout without credential persistence and disposable test services verified. Hosted execution remains task 210.
+
+closure:
+  state: done
+  closed_by: implementor
+  closed_at: 2026-12-05
+  revision: d7ff85160e8030f84249aa8ed611f87db2c8354d
+  evidence:
+    - "docs(ai): record integrated batch 85 review and task dispositions"
+
+objective: OBJ-005

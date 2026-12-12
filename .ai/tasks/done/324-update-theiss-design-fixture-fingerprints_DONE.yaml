@@ -116,3 +116,13 @@ out_of_scope:
 tests_to_run:
   - '.\Makefile.ps1 test-select tests/dashboard_packages/test_resource_contracts.py tests/dashboard_packages/test_package_provisioning_api.py tests/dashboard_packages/test_theiss_measure_sources.py tests/dashboard_packages/test_theiss_prepare_capacity.py -q'
   - '.\Makefile.ps1 config-check --offline'
+
+closure:
+  state: done
+  closed_by: implementor
+  closed_at: 2026-12-10
+  revision: 85c4fe9135a9173fc4d344fbd748b65c9c26b861
+  evidence:
+    - "324: align Theiss design fixture and fingerprint constants with the reduced grain"
+
+objective: OBJ-006

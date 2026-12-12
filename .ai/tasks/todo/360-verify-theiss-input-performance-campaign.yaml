@@ -39,3 +39,5 @@ out_of_scope:
 
 failure_action: >-
   Return task 357 with the unmatched comparison, unproven claim or missing repeatability input.
+
+objective: OBJ-007

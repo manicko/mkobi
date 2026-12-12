@@ -262,3 +262,5 @@ out_of_scope:
     `src/mkobi/db/repositories/dashboard_query_repo.py`. Whichever of the two batches dispatches first
     owns those modules for its batch and the other re-reads them before its first commit; this task
     changes no capacity, census or index behaviour.
+
+objective: OBJ-008

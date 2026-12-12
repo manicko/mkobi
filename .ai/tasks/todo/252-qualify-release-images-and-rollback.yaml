@@ -49,3 +49,5 @@ acceptance_criteria:
   - >-
     Document the manual promotion sequence and separate trust boundaries.
     Agents verify receipts read-only and receive no registry write credentials.
+
+objective: OBJ-005

@@ -90,3 +90,21 @@ amendments:
       pure/UTC formatter, pin ISO week 53 and a negative-offset timezone case,
       and keep the ISO key as the sort and join key so ordering and the
       prior-year line do not move.
+
+closure:
+  state: done
+  closed_by: implementor
+  closed_at: 2026-12-08
+  revision: 09383a1eb0de833ef29db2e0b3d5391695cbcff1
+  evidence:
+    - "docs(research): record the Theiss weekly-label geometry for task 313 (no milestone)"
+
+research_verdict: go-with-changes
+
+residual_items:
+  - id: "THEISS-06"
+    disposition: "covered by the report's verdict; the disposition is the report section cited by this record"
+    detail: ".ai/problems/04_theiss_dashboard_followup_problems.md"
+  - id: "S12"
+    disposition: "the tick-angle and density conditions are carried into 356 (report section 12)"
+    owner: "implementer"

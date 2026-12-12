@@ -185,3 +185,11 @@ amendments:
       `fe-test-fast` selection, and the recorded container re-run of the G11
       profile-year test as evidence for the intersection claim; no Python change
       belongs to this task.
+
+closure:
+  state: done
+  closed_by: implementor
+  closed_at: 2026-12-09
+  revision: 1942a07e0106800621dcf8ac70e1d7053b2c41ed
+  evidence:
+    - "docs(ai): record the Theiss validation and align the 306 architecture notes (no milestone)"

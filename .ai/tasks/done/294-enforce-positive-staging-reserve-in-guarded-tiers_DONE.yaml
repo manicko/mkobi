@@ -93,3 +93,13 @@ ownership: >-
   274 owns the guard primitive and the field's definition; this task adds the
   tier rule and must not duplicate a second default or a second consumer list.
   Amend 274 rather than duplicating its setting work.
+
+closure:
+  state: done
+  closed_by: implementor
+  closed_at: 2026-12-08
+  revision: 21d5c8ed2fe6b04dcab2732a10bddcfefc43f626
+  evidence:
+    - "feat(config): enforce a positive staging reserve in guarded tiers (294, PA-ING-06)"
+
+objective: OBJ-003

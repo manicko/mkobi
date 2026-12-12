@@ -496,3 +496,13 @@ out_of_scope:
   - "What `RESET` does as a separate data operation: `IngestionBatchService.clear`, the epoch bump and the delete-all behaviour are unchanged. Only `RESET + LOAD` as an upload routing scenario leaves the APPEND rules."
   - "The DEV full reimport scenario: it keeps its own scenario and documentation and is not part of this contract."
   - "Preparation, recovery, artifact ownership and the publication-lock scope: no persisted manifest, no new column, no reuse of prepared output across a confirmation."
+
+closure:
+  state: done
+  closed_by: implementor
+  closed_at: 2026-12-11
+  revision: 41cd01c4dbd4ae583669b3058f1a3ae80183573f
+  evidence:
+    - "chore: satisfy the lint gates after the 366 integration rebase (TRR-01)"
+
+objective: OBJ-006

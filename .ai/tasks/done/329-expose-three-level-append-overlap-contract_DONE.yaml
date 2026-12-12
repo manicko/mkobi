@@ -223,3 +223,13 @@ tests_to_run:
   - 'npm --prefix frontend run check'
   - '.\Makefile.ps1 config-check --offline'
   - 'npm --prefix frontend run build'
+
+closure:
+  state: done
+  closed_by: implementor
+  closed_at: 2026-12-10
+  revision: e10a10205bd63f5ff00fd95bfd03ac2b2ff6c991
+  evidence:
+    - "rework 329: load digest in frontend fixtures"
+
+objective: OBJ-006

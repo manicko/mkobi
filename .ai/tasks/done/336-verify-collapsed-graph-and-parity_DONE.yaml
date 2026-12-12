@@ -66,3 +66,13 @@ out_of_scope:
 tests_to_run:
   - '.\Makefile.ps1 test-select tests/dashboard_packages/test_theiss_grain_parity.py tests/dashboard_packages/test_dashboard_query_coverage.py -q'
   - '.\Makefile.ps1 migration-check'
+
+closure:
+  state: done
+  closed_by: implementor
+  closed_at: 2026-12-10
+  revision: 453419d8ffcffb02fb16824ce476767cd6f737fe
+  evidence:
+    - "336: verify the collapsed Theiss graph and chart parity after the reset"
+
+objective: OBJ-006

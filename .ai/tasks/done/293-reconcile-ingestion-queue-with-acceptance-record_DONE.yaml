@@ -230,3 +230,13 @@ acceptance_note: >-
   record`, which also moves this file to .ai/tasks/done/. Task 282 stays blocked
   in todo/ with its blocked_by untouched, and no acceptance criterion of this
   task or of the tasks it records is relaxed.
+
+closure:
+  state: done
+  closed_by: implementor
+  closed_at: 2026-12-09
+  revision: 1e1760747094b8974d6b18fe0f5b4a922130e566
+  evidence:
+    - "docs(tasks): reconcile ingestion queue with acceptance record"
+
+objective: OBJ-003

@@ -92,3 +92,5 @@ regenerate:
     - 'runtime record: project, app image, SPA bundle, dashboard id, package and publication revisions, applied filter payload'
   historical:
     - '.ai/tmp/evidence-89/ is absent here; treat it as historical and do not cite it as evidence.'
+
+objective: OBJ-007

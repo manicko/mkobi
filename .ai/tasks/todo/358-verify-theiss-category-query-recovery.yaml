@@ -42,3 +42,5 @@ out_of_scope:
 
 failure_action: >-
   Return 341 or the cause evidence in 340 to rework with a minimal reproducer.
+
+objective: OBJ-007

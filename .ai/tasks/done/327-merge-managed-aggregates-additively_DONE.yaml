@@ -137,3 +137,13 @@ out_of_scope:
 tests_to_run:
   - '.\Makefile.ps1 test-select tests/test_storage_manager.py tests/test_storage_set_based_write.py tests/test_data_service.py tests/test_data_worker.py -q'
   - '.\Makefile.ps1 test-select tests/dashboard_packages/test_batch_publication.py tests/dashboard_packages/test_batch_null_aggregates.py tests/dashboard_packages/test_theiss_grain_parity.py -q'
+
+closure:
+  state: done
+  closed_by: implementor
+  closed_at: 2026-12-10
+  revision: 458cf4d96a3b34037d7147d71921ab685c1c7ce3
+  evidence:
+    - "rework 327/329: classify new server-only enums"
+
+objective: OBJ-006

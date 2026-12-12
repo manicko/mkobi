@@ -135,3 +135,5 @@ out_of_scope:
     Open task 365 (TRR-02) also writes `docs/02-dashboards/dashboards-managed-query-api.md`. Whichever
     of the two batches dispatches first owns the document for its batch and the other re-reads it before
     its first commit; this task changes no capacity, census or index claim.
+
+objective: OBJ-008

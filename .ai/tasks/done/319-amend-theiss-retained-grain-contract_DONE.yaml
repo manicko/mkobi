@@ -102,3 +102,13 @@ out_of_scope:
     The generic metric mergeability design. It is a follow-up task 321, and no
     product-wide merge is authorised here.
 tests_to_run: []
+
+closure:
+  state: done
+  closed_by: implementor
+  closed_at: 2026-12-10
+  revision: 9dc1163afe943c2203486c64288093ac951e374d
+  evidence:
+    - "tasks: mark 319-337 done and link them to TRR-01"
+
+objective: OBJ-006

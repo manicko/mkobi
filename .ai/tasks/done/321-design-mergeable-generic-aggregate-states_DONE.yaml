@@ -108,3 +108,13 @@ out_of_scope:
     The managed overlap contract and its API surface — tasks 328 and 329. Writing the
     decision-register row; that is the owner's action once the ruling is made.
 tests_to_run: []
+
+closure:
+  state: done
+  closed_by: implementor
+  closed_at: 2026-12-10
+  revision: da90c9374987f8bc7868e8ec5a9308bfc03ba475
+  evidence:
+    - "321: ADR-007 mergeable generic aggregate states"
+
+objective: OBJ-006

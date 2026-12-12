@@ -50,3 +50,5 @@ out_of_scope:
 
 failure_action: >-
   Return the specific progress, UI or event task with its measured mismatch.
+
+objective: OBJ-007

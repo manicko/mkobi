@@ -151,3 +151,13 @@ ownership: >-
   not landed, land it before touching deps.py. Do not "normalise" the shared
   guard globally: the ruling's whole point is that other consumers retain their
   contracts, so a global change is a failed task, not a broader fix.
+
+closure:
+  state: done
+  closed_by: implementor
+  closed_at: 2026-12-09
+  revision: 8bfd6626177f1bc1f4b0213ece0d39c61836d509
+  evidence:
+    - "fix(tooling): classify the layout admin gate in the API inventory (task 290, IA-01)"
+
+objective: OBJ-004

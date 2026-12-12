@@ -44,3 +44,24 @@ tests_to_run:
 
 out_of_scope:
   - "No production implementation or modification of the Plotly dependency."
+
+closure:
+  state: done
+  closed_by: implementor
+  closed_at: 2026-12-10
+  revision: 58a06eb6be39db0aca56303f00551eae2a2fb4a6
+  evidence:
+    - "research(dashboards): prove supported Plotly weekly zoom labels (task 355, TRR-02)"
+
+research_verdict: go
+
+residual_items:
+  - id: "THF-11"
+    disposition: "covered by the report's verdict; the disposition is the report section cited by this record"
+    detail: ".ai/plans/93-theiss-dashboard-rework-and-ingestion-observability.md"
+  - id: "F-09-F-12"
+    disposition: "four audit findings carried by the audit report, which was deleted scratch; the report's go verdict needs no shipped-contract change (report section 7)"
+    owner: "maintainer"
+    detail: "the four items are not enumerable from the surviving report"
+
+objective: OBJ-007

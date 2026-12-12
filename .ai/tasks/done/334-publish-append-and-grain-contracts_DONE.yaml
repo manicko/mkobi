@@ -126,3 +126,13 @@ tests_to_run:
   - '.\Makefile.ps1 config-check --contracts'
   - '.\Makefile.ps1 api-inventory -Check'
   - 'npm --prefix frontend run check'
+
+closure:
+  state: done
+  closed_by: implementor
+  closed_at: 2026-12-10
+  revision: 0b905e3d3dd2c440313bcfbf7d2310b0a2a78db6
+  evidence:
+    - "rework 319/334: decision-register tuple and overlap docstring"
+
+objective: OBJ-006

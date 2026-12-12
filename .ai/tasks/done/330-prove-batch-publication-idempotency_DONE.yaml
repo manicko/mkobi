@@ -73,3 +73,13 @@ out_of_scope:
     and Level 3 confirmation is the only gate.
 tests_to_run:
   - '.\Makefile.ps1 test-select tests/dashboard_packages/test_batch_recovery.py tests/dashboard_packages/test_batch_publication.py tests/dashboard_packages/test_batch_repository.py -q'
+
+closure:
+  state: done
+  closed_by: implementor
+  closed_at: 2026-12-10
+  revision: 0d5eb4180c3f3e8ee6745feac6a3aff94ba9b65e
+  evidence:
+    - "330: prove managed batch publication idempotency"
+
+objective: OBJ-006

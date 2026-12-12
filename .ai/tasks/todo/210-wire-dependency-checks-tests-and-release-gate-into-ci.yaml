@@ -85,3 +85,5 @@ prepared_evidence:
     - '.ai/tmp/evidence-89/gates.log'
     - '.ai/tmp/evidence-89/backend-gates.log'
     - '.ai/tasks/validation/codex-verification-prep-2026-12-09.md'
+
+objective: OBJ-005

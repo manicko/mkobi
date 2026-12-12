@@ -159,3 +159,5 @@ prepared_evidence:
     - '.ai/tasks/validation/codex-verification-prep-2026-12-09.md'
 
 failure_action: Return task 215 to rework with the failing scenario and evidence.
+
+objective: OBJ-007

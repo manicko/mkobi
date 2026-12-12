@@ -102,3 +102,13 @@ out_of_scope:
 tests_to_run:
   - '.\Makefile.ps1 test-select tests/dashboard_packages/test_package_lifecycle.py tests/dashboard_packages/test_package_managed_guards.py -q'
   - '.\Makefile.ps1 migration-check'
+
+closure:
+  state: done
+  closed_by: implementor
+  closed_at: 2026-12-10
+  revision: fefedfbcdd85223d90baf7ddb3e8b79324d6627b
+  evidence:
+    - "335: apply the collapsed Theiss definition and assert the expected invalidation"
+
+objective: OBJ-006

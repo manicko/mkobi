@@ -106,3 +106,13 @@ amendments:
       govern eligibility and stale responses cannot reintroduce invalid choices;
       selections remain individually deselectable; category/entity changes remain
       draft until Apply with zero chart requests.
+
+closure:
+  state: done
+  closed_by: implementor
+  closed_at: 2026-12-10
+  revision: 1accafbd26b8c409f0d62b6b1f4f9fd192bf6d23
+  evidence:
+    - "test(363): make the held-refresh option-row test deterministic (TRR-02)"
+
+objective: OBJ-007

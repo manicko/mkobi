@@ -68,3 +68,13 @@ acceptance_criteria:
   - >-
     Provide the tested configuration, exact tool version and dry-run
     receipts to task 210. Hosted scheduling is outside this task.
+
+closure:
+  state: done
+  closed_by: implementor
+  closed_at: 2026-12-03
+  revision: 592194d8b43a52a51add6e071a1afce634f82fc9
+  evidence:
+    - "docs(ai): accept dependency tasks 207-209 and add nginx image qualification"
+
+objective: OBJ-005

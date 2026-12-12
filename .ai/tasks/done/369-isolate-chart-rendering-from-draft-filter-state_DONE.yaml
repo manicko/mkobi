@@ -261,3 +261,5 @@ out_of_scope:
   - "Template-specific compliance, which belongs to 375 and 376; the fix lands in the shared surface only."
   - "The retained-search re-issue fan-out (one read per searched control), which belongs to 373."
   - "Task 356's weekly zoom identity path is preserved untouched; the deep-equality comparison variant is rejected and must not be introduced here."
+
+objective: OBJ-008

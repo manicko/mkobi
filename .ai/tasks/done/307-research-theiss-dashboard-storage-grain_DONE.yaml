@@ -113,3 +113,39 @@ out_of_scope:
   - Task 308 owns implementation. Product changes to supported date endpoints require a decision-register ruling.
 tests_to_run:
   - '.\Makefile.ps1 test-select tests/dashboard_packages/test_theiss_preprocessing.py tests/dashboard_packages/test_dashboard_query_coverage.py -q'
+
+closure:
+  state: done
+  closed_by: implementor
+  closed_at: 2026-12-08
+  revision: f4a8eb4224ba017e57b2230c221bb93d37789f2e
+  evidence:
+    - "docs(research): record the Theiss storage-grain research for task 307 (no milestone)"
+
+research_verdict: go-with-changes
+
+residual_items:
+  - id: "THEISS-05"
+    disposition: "covered by the report's verdict; the disposition is the report section cited by this record"
+    detail: ".ai/problems/04_theiss_dashboard_followup_problems.md"
+  - id: "S9-1"
+    disposition: "product decision pending the owner; recorded as OBJ-013's criterion C1 (report section 9, item 1)"
+    owner: "maintainer"
+  - id: "S9-2"
+    disposition: "product decision pending the owner; recorded as OBJ-013's criterion C2 (report section 9, item 2)"
+    owner: "maintainer"
+  - id: "S9-3"
+    disposition: "product decision pending the owner; recorded as OBJ-013's criterion C3 (report section 9, item 3)"
+    owner: "maintainer"
+  - id: "S9-4"
+    disposition: "product decision pending the owner; recorded as OBJ-013's criterion C4 (report section 9, item 4)"
+    owner: "maintainer"
+  - id: "S9-5"
+    disposition: "product decision pending the owner; recorded as OBJ-013's criterion C5 (report section 9, item 5)"
+    owner: "maintainer"
+  - id: "S7.1"
+    disposition: "the ISO-date index plus redundant sargable predicate candidate is carried into 308 (report section 7.1)"
+    owner: "implementer"
+  - id: "S6.3"
+    disposition: "the max_aggregate_rows incidental finding is recorded in the report with no separate work item (report section 6.3)"
+    owner: "implementer"

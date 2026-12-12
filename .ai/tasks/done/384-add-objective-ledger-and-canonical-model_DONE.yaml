@@ -1,7 +1,7 @@
 id: '384'
 title: "Add the durable objective ledger and the canonical typed model"
 type: implementation
-status: pending
+status: done
 priority: high
 risk: medium
 roadmap_milestone: PWF-01
@@ -204,3 +204,11 @@ documentation_impact:
   no_impact_reason: >-
     No `docs/` change: the schema contract is documented by 385, which consumes this module's
     accepted field set, and the process document is that field set's only human home.
+
+closure:
+  state: done
+  closed_by: implementor
+  closed_at: 2026-12-12
+  revision: ba66092e247d24738bc96b9756f33bd41bc74ed3
+  evidence:
+    - "fix(PWF-01): accept YAML merge overrides in the strict loader (384)"

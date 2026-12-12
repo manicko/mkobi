@@ -75,3 +75,11 @@ amendments:
       (upload, reset, publication outcome, PDF action, palette) precedes the first
       top filter inside the same panel, Apply and Discard still follow the filter
       fields, and the row appears once in editor and viewer permission paths.
+
+closure:
+  state: done
+  closed_by: implementor
+  closed_at: 2026-12-08
+  revision: 4971141d4533d94f255a6fc45104f2a9fb9e3b3a
+  evidence:
+    - "fix(dashboards): move Theiss V2 action row above filters (task 301, no milestone)"

@@ -70,3 +70,13 @@ out_of_scope:
     task 327.
 tests_to_run:
   - '.\Makefile.ps1 test-select tests/test_storage_manager.py tests/test_data_service.py tests/test_data_worker.py -q'
+
+closure:
+  state: done
+  closed_by: implementor
+  closed_at: 2026-12-10
+  revision: b33d74d06522262d354c890b80fb43eeab68c9a8
+  evidence:
+    - "333: review APPEND consumers and pin managed-versus-legacy merge policy"
+
+objective: OBJ-006

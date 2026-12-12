@@ -178,3 +178,5 @@ out_of_scope:
   - "Chart-read capacity and any census or index decision, which belong to 365 and 339."
   - "The option grouping key, delivered by 371, and the bounds expression, delivered by 370."
   - "The user-visible coverage affordance wording on chart cards, which stays as shipped; this task only stops an uncomputed value from being read as zero."
+
+objective: OBJ-008

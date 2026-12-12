@@ -157,3 +157,11 @@ amendments:
       shared-block count; report index size and the widened
       `managed_batch.max_aggregate_rows` value actually used (the 250 000 default
       refuses the 7-file inventory; do not change the default).
+
+closure:
+  state: done
+  closed_by: implementor
+  closed_at: 2026-12-09
+  revision: 61e64972260c8082480ea4e3507657170db8d888
+  evidence:
+    - "perf(dashboards): add the managed ISO-date access path (task 308, no milestone)"

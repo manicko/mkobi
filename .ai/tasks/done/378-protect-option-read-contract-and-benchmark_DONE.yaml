@@ -136,3 +136,5 @@ out_of_scope:
   - "Frontend interaction behaviour, which belongs to 377."
   - "Dev-build and StrictMode inflation of render numbers, which is an open residual of the batch plan."
   - "Read admission and server-side abort behaviour, which stay as shipped and are recorded as residuals."
+
+objective: OBJ-008

@@ -94,3 +94,11 @@ ownership: >-
   code disagree, either the code changes to meet the criterion or the criterion is
   corrected with its reason recorded; silently weakening the criterion to "best
   effort" is a failed task.
+
+closure:
+  state: done
+  closed_by: implementor
+  closed_at: 2026-12-08
+  revision: 7527861c7daefc234b040d615d1e3fcbb041e59c
+  evidence:
+    - "test(boundaries): reconcile admission evidence for task 300 (no milestone)"

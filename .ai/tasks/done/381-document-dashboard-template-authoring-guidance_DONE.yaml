@@ -122,3 +122,5 @@ out_of_scope:
   - "The managed query contract document, which belongs to 380."
   - "The compliance audit of existing surfaces and its remediation, which belong to 375 and 376."
   - "Any change to code, tests or generated contracts."
+
+objective: OBJ-008

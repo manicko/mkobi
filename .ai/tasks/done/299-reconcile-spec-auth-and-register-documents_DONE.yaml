@@ -147,3 +147,11 @@ amendments:
     requirement_unchanged: >-
       Every remaining correction must match a named symbol in the tree, history stays
       append-only, and register row D-05-J keeps its ruling, status and evidence columns.
+
+closure:
+  state: done
+  closed_by: implementor
+  closed_at: 2026-12-09
+  revision: 6ae438bf39e1b1969fa0de476ef786389ab1c780
+  evidence:
+    - "docs(spec): reconcile the issuer statement, the auth flow and register D-05-J (task 299, no milestone)"

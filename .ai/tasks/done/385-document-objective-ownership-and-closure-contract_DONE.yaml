@@ -1,7 +1,7 @@
 id: '385'
 title: "Document objective ownership, the closure contract and the corrected checks contract"
 type: documentation
-status: pending
+status: done
 priority: high
 risk: medium
 roadmap_milestone: PWF-01
@@ -198,3 +198,11 @@ documentation_impact:
     - path: .ai/tasks/templates/task_template.yaml
       action: update
   no_impact_reason:
+
+closure:
+  state: done
+  closed_by: implementor
+  closed_at: 2026-12-12
+  revision: 90bd10382f9d90244b33e24f764e593d98b5f082
+  evidence:
+    - "docs(PWF-01): establish objective ownership, lifecycle and closure contract (385)"

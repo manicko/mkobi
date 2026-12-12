@@ -48,7 +48,7 @@ related:
 | [IA-01](roadmap/r-03-identity-access.md#ia-01) | in-progress | tech-lead | active 1 | 0 / 0 / 0 | Acceptance gate: no open task; 4 delivered task(s) await acceptance |
 | [M03](roadmap/r-02-m03-release.md#m03) | blocked | maintainer | active 1 | 2 / 0 / 2 | Maintainer publishes the PR workflow, runs the hosted pilot, and supplies the registry and rollback inputs |
 | [TRR-01](roadmap/r-04-theiss-row-reduction.md#trr-01) | in-progress | tech-lead | active 3, rejected 1 | 3 / 2 / 1 | 389 - Make a corpus-scale APPEND startable: the append-overlap pass must not outlive the execution lease |
-| [TRR-02](roadmap/r-04-theiss-row-reduction.md#trr-02) | in-progress | tech-lead | active 3 | 11 / 2 / 9 | 309 - Verify Theiss aggregate optimization parity and performance |
+| [TRR-02](roadmap/r-04-theiss-row-reduction.md#trr-02) | in-progress | tech-lead | active 3 | 11 / 7 / 4 | 309 - Verify Theiss aggregate optimization parity and performance |
 | [DAI-01](roadmap/r-05-dashboard-interaction-architecture.md#dai-01) | in-progress | tech-lead | active 1 | 1 / 1 / 0 | 382 - Verify integrated interaction and performance |
 | [MAINT-01](roadmap/r-06-maintenance-quality.md#maint-01) | in-progress | tech-lead | none | 4 / 3 / 0 | 383 - Diagnose and fix the mixed-session defect that hangs `test-fresh` |
 | [PWF-01](roadmap/r-06-planning-workflow.md#pwf-01) | in-progress | tech-lead | active 1 | 1 / 0 / 0 | 395 waits on 392, 394 |
@@ -126,23 +126,23 @@ flowchart TD
     t_297["297 · done · implementation"]
     g_acceptance_OBJ_002 -.-> o_OBJ_002
     m_PA_ING_05 --> o_OBJ_002
-    m_PA_ING_05 --> t_259
-    m_PA_ING_05 --> t_260
-    m_PA_ING_05 --> t_261
-    m_PA_ING_05 --> t_262
-    m_PA_ING_05 --> t_263
-    m_PA_ING_05 --> t_264
-    m_PA_ING_05 --> t_265
-    m_PA_ING_05 --> t_266
-    m_PA_ING_05 --> t_267
-    m_PA_ING_05 --> t_268
-    m_PA_ING_05 --> t_269
-    m_PA_ING_05 --> t_270
-    m_PA_ING_05 --> t_271
-    m_PA_ING_05 --> t_272
-    m_PA_ING_05 --> t_284
-    m_PA_ING_05 --> t_291
-    m_PA_ING_05 --> t_297
+    o_OBJ_002 --> t_259
+    o_OBJ_002 --> t_260
+    o_OBJ_002 --> t_261
+    o_OBJ_002 --> t_262
+    o_OBJ_002 --> t_263
+    o_OBJ_002 --> t_264
+    o_OBJ_002 --> t_265
+    o_OBJ_002 --> t_266
+    o_OBJ_002 --> t_267
+    o_OBJ_002 --> t_268
+    o_OBJ_002 --> t_269
+    o_OBJ_002 --> t_270
+    o_OBJ_002 --> t_271
+    o_OBJ_002 --> t_272
+    o_OBJ_002 --> t_284
+    o_OBJ_002 --> t_291
+    o_OBJ_002 --> t_297
     classDef done fill:#e8f5e9,stroke:#2e7d32,color:#1b5e20
     classDef gate fill:#ffffff,stroke:#2f6f9f,stroke-dasharray:4 3,color:#000000
     classDef milestone fill:#e0e7ff,stroke:#6366f1,color:#000000
@@ -187,27 +187,27 @@ flowchart TD
     g_external_282_0 -.-> t_282
     g_external_399_0 -.-> t_399
     m_PA_ING_06 --> o_OBJ_003
-    m_PA_ING_06 --> t_273
-    m_PA_ING_06 --> t_274
-    m_PA_ING_06 --> t_275
-    m_PA_ING_06 --> t_276
-    m_PA_ING_06 --> t_277
-    m_PA_ING_06 --> t_278
-    m_PA_ING_06 --> t_279
-    m_PA_ING_06 --> t_280
-    m_PA_ING_06 --> t_281
-    m_PA_ING_06 --> t_282
-    m_PA_ING_06 --> t_283
-    m_PA_ING_06 --> t_293
-    m_PA_ING_06 --> t_294
-    m_PA_ING_06 --> t_295
-    m_PA_ING_06 --> t_317
-    m_PA_ING_06 --> t_318
     m_PA_ING_06 --> t_367
     m_PA_ING_06 --> t_397
     m_PA_ING_06 --> t_398
     m_PA_ING_06 --> t_399
     m_PA_ING_06 --> t_401
+    o_OBJ_003 --> t_273
+    o_OBJ_003 --> t_274
+    o_OBJ_003 --> t_275
+    o_OBJ_003 --> t_276
+    o_OBJ_003 --> t_277
+    o_OBJ_003 --> t_278
+    o_OBJ_003 --> t_279
+    o_OBJ_003 --> t_280
+    o_OBJ_003 --> t_281
+    o_OBJ_003 --> t_282
+    o_OBJ_003 --> t_283
+    o_OBJ_003 --> t_293
+    o_OBJ_003 --> t_294
+    o_OBJ_003 --> t_295
+    o_OBJ_003 --> t_317
+    o_OBJ_003 --> t_318
     classDef blocker fill:#fdecea,stroke:#c0392b,color:#7b241c
     classDef done fill:#e8f5e9,stroke:#2e7d32,color:#1b5e20
     classDef milestone fill:#e0e7ff,stroke:#6366f1,color:#000000
@@ -231,10 +231,10 @@ flowchart TD
     t_296["296 · done · implementation"]
     g_acceptance_OBJ_004 -.-> o_OBJ_004
     m_IA_01 --> o_OBJ_004
-    m_IA_01 --> t_287
-    m_IA_01 --> t_289
-    m_IA_01 --> t_290
-    m_IA_01 --> t_296
+    o_OBJ_004 --> t_287
+    o_OBJ_004 --> t_289
+    o_OBJ_004 --> t_290
+    o_OBJ_004 --> t_296
     classDef done fill:#e8f5e9,stroke:#2e7d32,color:#1b5e20
     classDef gate fill:#ffffff,stroke:#2f6f9f,stroke-dasharray:4 3,color:#000000
     classDef milestone fill:#e0e7ff,stroke:#6366f1,color:#000000
@@ -262,12 +262,12 @@ flowchart TD
     g_blocker_OBJ_005 -.-> o_OBJ_005
     g_milestone_M03 -.-> m_M03
     m_M03 --> o_OBJ_005
-    m_M03 --> t_208
-    m_M03 --> t_209
-    m_M03 --> t_210
-    m_M03 --> t_248
-    m_M03 --> t_251
-    m_M03 --> t_252
+    o_OBJ_005 --> t_208
+    o_OBJ_005 --> t_209
+    o_OBJ_005 --> t_210
+    o_OBJ_005 --> t_248
+    o_OBJ_005 --> t_251
+    o_OBJ_005 --> t_252
     classDef blocker fill:#fdecea,stroke:#c0392b,color:#7b241c
     classDef done fill:#e8f5e9,stroke:#2e7d32,color:#1b5e20
     classDef milestone fill:#e0e7ff,stroke:#6366f1,color:#000000
@@ -323,30 +323,30 @@ flowchart TD
     m_TRR_01 --> o_OBJ_009
     m_TRR_01 --> o_OBJ_010
     m_TRR_01 --> o_OBJ_013
-    m_TRR_01 --> t_319
-    m_TRR_01 --> t_320
-    m_TRR_01 --> t_321
-    m_TRR_01 --> t_322
-    m_TRR_01 --> t_323
-    m_TRR_01 --> t_324
-    m_TRR_01 --> t_325
-    m_TRR_01 --> t_326
-    m_TRR_01 --> t_327
-    m_TRR_01 --> t_328
-    m_TRR_01 --> t_329
-    m_TRR_01 --> t_330
-    m_TRR_01 --> t_331
-    m_TRR_01 --> t_332
-    m_TRR_01 --> t_333
-    m_TRR_01 --> t_334
-    m_TRR_01 --> t_335
-    m_TRR_01 --> t_336
-    m_TRR_01 --> t_337
-    m_TRR_01 --> t_338
-    m_TRR_01 --> t_339
-    m_TRR_01 --> t_364
-    m_TRR_01 --> t_366
     m_TRR_01 --> t_389
+    o_OBJ_006 --> t_319
+    o_OBJ_006 --> t_320
+    o_OBJ_006 --> t_321
+    o_OBJ_006 --> t_322
+    o_OBJ_006 --> t_323
+    o_OBJ_006 --> t_324
+    o_OBJ_006 --> t_325
+    o_OBJ_006 --> t_326
+    o_OBJ_006 --> t_327
+    o_OBJ_006 --> t_328
+    o_OBJ_006 --> t_329
+    o_OBJ_006 --> t_330
+    o_OBJ_006 --> t_331
+    o_OBJ_006 --> t_332
+    o_OBJ_006 --> t_333
+    o_OBJ_006 --> t_334
+    o_OBJ_006 --> t_335
+    o_OBJ_006 --> t_336
+    o_OBJ_006 --> t_337
+    o_OBJ_006 --> t_338
+    o_OBJ_006 --> t_339
+    o_OBJ_006 --> t_364
+    o_OBJ_006 --> t_366
     classDef blocker fill:#fdecea,stroke:#c0392b,color:#7b241c
     classDef decision fill:#dcfce7,stroke:#16a34a,color:#000000
     classDef done fill:#e8f5e9,stroke:#2e7d32,color:#1b5e20
@@ -367,23 +367,18 @@ flowchart TD
 flowchart TD
     d_OBJ_012["decision · Visible dimension notice: the machine-readable count exists, the visible one is undecided"]
     g_blocker_216["blocked · prerequisite '214' is neither a task in either queue nor a retired id with an archive receipt"]
-    g_blocker_314["blocked · prerequisite 346 is a research task whose research_verdict is not recorded, so its dependent is not released"]
-    g_blocker_316["blocked · prerequisite 355 is a research task whose research_verdict is not recorded, so its dependent is not released"]
-    g_blocker_358["blocked · prerequisite 340 is a research task whose research_verdict is not recorded, so its dependent is not released"]
-    g_blocker_359["blocked · prerequisite 349 is a research task whose research_verdict is not recorded, so its dependent is not released"]
     g_blocker_360["blocked · prerequisite 357 is a research task whose research_verdict is not recorded, so its dependent is not released"]
-    g_blocker_361["blocked · prerequisite 353 is a research task whose research_verdict is not recorded, so its dependent is not released"]
-    g_blocker_362["blocked · prerequisite 342 is a research task whose research_verdict is not recorded, so its dependent is not released"]
-    g_blocker_365["blocked · prerequisite 342 is a research task whose research_verdict is not recorded, so its dependent is not released"]
+    g_blocker_362["blocked · prerequisite 365 is blocked: prerequisite 375 is a research task whose research_verdict is not recorded, so its dependent is not released"]
+    g_blocker_365["blocked · prerequisite 375 is a research task whose research_verdict is not recorded, so its dependent is not released"]
     m_TRR_02["TRR-02 · Theiss dashboard follow-ups · in-progress"]
     o_OBJ_007["OBJ-007 · active"]
     o_OBJ_011["OBJ-011 · active"]
     o_OBJ_012["OBJ-012 · active"]
     t_216["216 · blocked · verification"]
     t_309["309 · ready · verification"]
-    t_314["314 · blocked · verification"]
+    t_314["314 · ready · verification"]
     t_315["315 · ready · verification"]
-    t_316["316 · blocked · verification"]
+    t_316["316 · ready · verification"]
     t_340["340 · done · research"]
     t_341["341 · done · implementation"]
     t_342["342 · done · research"]
@@ -402,65 +397,61 @@ flowchart TD
     t_355["355 · done · research"]
     t_356["356 · done · implementation"]
     t_357["357 · done · research"]
-    t_358["358 · blocked · verification"]
-    t_359["359 · blocked · verification"]
+    t_358["358 · ready · verification"]
+    t_359["359 · ready · verification"]
     t_360["360 · blocked · verification"]
-    t_361["361 · blocked · verification"]
+    t_361["361 · ready · verification"]
     t_362["362 · blocked · verification"]
     t_363["363 · done · implementation"]
     t_365["365 · blocked · implementation"]
     t_368["368 · done · implementation"]
     d_OBJ_012 -.-> o_OBJ_012
     g_blocker_216 -.-> t_216
-    g_blocker_314 -.-> t_314
-    g_blocker_316 -.-> t_316
-    g_blocker_358 -.-> t_358
-    g_blocker_359 -.-> t_359
     g_blocker_360 -.-> t_360
-    g_blocker_361 -.-> t_361
     g_blocker_362 -.-> t_362
     g_blocker_365 -.-> t_365
     m_TRR_02 --> o_OBJ_007
     m_TRR_02 --> o_OBJ_011
     m_TRR_02 --> o_OBJ_012
-    m_TRR_02 --> t_216
-    m_TRR_02 --> t_309
-    m_TRR_02 --> t_314
-    m_TRR_02 --> t_315
-    m_TRR_02 --> t_316
-    m_TRR_02 --> t_340
-    m_TRR_02 --> t_341
-    m_TRR_02 --> t_342
-    m_TRR_02 --> t_343
-    m_TRR_02 --> t_344
-    m_TRR_02 --> t_345
-    m_TRR_02 --> t_346
-    m_TRR_02 --> t_347
-    m_TRR_02 --> t_348
-    m_TRR_02 --> t_349
-    m_TRR_02 --> t_350
-    m_TRR_02 --> t_351
-    m_TRR_02 --> t_352
-    m_TRR_02 --> t_353
-    m_TRR_02 --> t_354
-    m_TRR_02 --> t_355
-    m_TRR_02 --> t_356
-    m_TRR_02 --> t_357
-    m_TRR_02 --> t_358
-    m_TRR_02 --> t_359
-    m_TRR_02 --> t_360
-    m_TRR_02 --> t_361
-    m_TRR_02 --> t_362
-    m_TRR_02 --> t_363
-    m_TRR_02 --> t_365
-    m_TRR_02 --> t_368
+    o_OBJ_007 --> t_216
+    o_OBJ_007 --> t_309
+    o_OBJ_007 --> t_314
+    o_OBJ_007 --> t_315
+    o_OBJ_007 --> t_316
+    o_OBJ_007 --> t_340
+    o_OBJ_007 --> t_341
+    o_OBJ_007 --> t_342
+    o_OBJ_007 --> t_343
+    o_OBJ_007 --> t_344
+    o_OBJ_007 --> t_345
+    o_OBJ_007 --> t_346
+    o_OBJ_007 --> t_347
+    o_OBJ_007 --> t_348
+    o_OBJ_007 --> t_349
+    o_OBJ_007 --> t_350
+    o_OBJ_007 --> t_351
+    o_OBJ_007 --> t_352
+    o_OBJ_007 --> t_353
+    o_OBJ_007 --> t_354
+    o_OBJ_007 --> t_355
+    o_OBJ_007 --> t_356
+    o_OBJ_007 --> t_357
+    o_OBJ_007 --> t_358
+    o_OBJ_007 --> t_359
+    o_OBJ_007 --> t_360
+    o_OBJ_007 --> t_361
+    o_OBJ_007 --> t_362
+    o_OBJ_007 --> t_363
+    o_OBJ_007 --> t_365
+    o_OBJ_007 --> t_368
+    o_OBJ_011 --> t_365
     classDef blocker fill:#fdecea,stroke:#c0392b,color:#7b241c
     classDef decision fill:#dcfce7,stroke:#16a34a,color:#000000
     classDef done fill:#e8f5e9,stroke:#2e7d32,color:#1b5e20
     classDef milestone fill:#e0e7ff,stroke:#6366f1,color:#000000
     classDef objective fill:#fef3c7,stroke:#d97706,color:#000000
     classDef task fill:#cfe8ff,stroke:#2f6f9f,color:#000000
-    class g_blocker_216,g_blocker_314,g_blocker_316,g_blocker_358,g_blocker_359,g_blocker_360,g_blocker_361,g_blocker_362,g_blocker_365 blocker
+    class g_blocker_216,g_blocker_360,g_blocker_362,g_blocker_365 blocker
     class d_OBJ_012 decision
     class t_340,t_341,t_342,t_343,t_344,t_345,t_346,t_347,t_348,t_349,t_350,t_351,t_352,t_353,t_354,t_355,t_356,t_357,t_363,t_368 done
     class m_TRR_02 milestone
@@ -489,20 +480,20 @@ flowchart TD
     t_381["381 · done · documentation"]
     t_382["382 · ready · verification"]
     m_DAI_01 --> o_OBJ_008
-    m_DAI_01 --> t_369
-    m_DAI_01 --> t_370
-    m_DAI_01 --> t_371
-    m_DAI_01 --> t_372
-    m_DAI_01 --> t_373
-    m_DAI_01 --> t_374
-    m_DAI_01 --> t_375
-    m_DAI_01 --> t_376
-    m_DAI_01 --> t_377
-    m_DAI_01 --> t_378
-    m_DAI_01 --> t_379
-    m_DAI_01 --> t_380
-    m_DAI_01 --> t_381
-    m_DAI_01 --> t_382
+    o_OBJ_008 --> t_369
+    o_OBJ_008 --> t_370
+    o_OBJ_008 --> t_371
+    o_OBJ_008 --> t_372
+    o_OBJ_008 --> t_373
+    o_OBJ_008 --> t_374
+    o_OBJ_008 --> t_375
+    o_OBJ_008 --> t_376
+    o_OBJ_008 --> t_377
+    o_OBJ_008 --> t_378
+    o_OBJ_008 --> t_379
+    o_OBJ_008 --> t_380
+    o_OBJ_008 --> t_381
+    o_OBJ_008 --> t_382
     classDef done fill:#e8f5e9,stroke:#2e7d32,color:#1b5e20
     classDef milestone fill:#e0e7ff,stroke:#6366f1,color:#000000
     classDef objective fill:#fef3c7,stroke:#d97706,color:#000000
@@ -619,9 +610,9 @@ flowchart LR
     t_311["311 · done · research"]
     t_312["312 · done · research"]
     t_313["313 · done · research"]
-    t_314["314 · blocked · verification"]
+    t_314["314 · ready · verification"]
     t_315["315 · ready · verification"]
-    t_316["316 · blocked · verification"]
+    t_316["316 · ready · verification"]
     t_318["318 · done · implementation"]
     t_319["319 · done · implementation"]
     t_320["320 · done · implementation"]
@@ -661,10 +652,10 @@ flowchart LR
     t_355["355 · done · research"]
     t_356["356 · done · implementation"]
     t_357["357 · done · research"]
-    t_358["358 · blocked · verification"]
-    t_359["359 · blocked · verification"]
+    t_358["358 · ready · verification"]
+    t_359["359 · ready · verification"]
     t_360["360 · blocked · verification"]
-    t_361["361 · blocked · verification"]
+    t_361["361 · ready · verification"]
     t_362["362 · blocked · verification"]
     t_363["363 · done · implementation"]
     t_364["364 · done · research"]
@@ -931,9 +922,6 @@ Colour is an entity cue; the label carries the state.
 ## Integrity findings
 
 - **continuity** · `OBJ-001` — is active with no continuation: no ready task serves it and it records no planned stage, decision, gate or owned blocker. Owner `tech-lead`: supply a ready task, a planned stage with a trigger, a pending decision, an owned blocker or a ready acceptance gate.
-- **continuity** · `OBJ-006` — is active with no continuation: no ready task serves it and it records no planned stage, decision, gate or owned blocker. Owner `tech-lead`: supply a ready task, a planned stage with a trigger, a pending decision, an owned blocker or a ready acceptance gate.
-- **continuity** · `OBJ-007` — is active with no continuation: no ready task serves it and it records no planned stage, decision, gate or owned blocker. Owner `tech-lead`: supply a ready task, a planned stage with a trigger, a pending decision, an owned blocker or a ready acceptance gate.
-- **continuity** · `OBJ-008` — is active with no continuation: no ready task serves it and it records no planned stage, decision, gate or owned blocker. Owner `tech-lead`: supply a ready task, a planned stage with a trigger, a pending decision, an owned blocker or a ready acceptance gate.
 - **continuity** · `OBJ-011` — is active with no continuation: no ready task serves it and it records no planned stage, decision, gate or owned blocker. Owner `tech-lead`: supply a ready task, a planned stage with a trigger, a pending decision, an owned blocker or a ready acceptance gate.
 - **dependency** · `028` prerequisite `098` — is neither a task in either queue nor a retired id with an archive receipt. Owner `maintainer`: resolve the reference as a durable receipt, repair it with its reason, or record the missing prerequisite as a visible blocker.
 - **dependency** · `106` prerequisite `105` — is neither a task in either queue nor a retired id with an archive receipt. Owner `maintainer`: resolve the reference as a durable receipt, repair it with its reason, or record the missing prerequisite as a visible blocker.

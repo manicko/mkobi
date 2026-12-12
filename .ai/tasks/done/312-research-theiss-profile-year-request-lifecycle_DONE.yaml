@@ -63,3 +63,39 @@ out_of_scope:
 tests_to_run:
   - '.\Makefile.ps1 fe-test-fast ManagedDashboardView.test.tsx ManagedDashboardFilters.test.tsx'
   - '.\Makefile.ps1 test-select tests/dashboard_packages/test_dashboard_query_calculations.py::test_g11_profile_year_selects_the_calendar_window -q'
+
+closure:
+  state: done
+  closed_by: implementor
+  closed_at: 2026-12-08
+  revision: 9ae627d221c2d6c48bee8297b99f59e112ad41a9
+  evidence:
+    - "docs(research): record the Theiss profile-year request lifecycle for task 312 (no milestone)"
+
+research_verdict: go-with-changes
+
+residual_items:
+  - id: "THEISS-04"
+    disposition: "covered by the report's verdict; the disposition is the report section cited by this record"
+    detail: ".ai/problems/04_theiss_dashboard_followup_problems.md"
+  - id: "F1"
+    disposition: "residual finding carried into 306's request scope (report section 6)"
+    owner: "306"
+  - id: "F2"
+    disposition: "residual finding carried into 306's request scope (report section 6)"
+    owner: "306"
+  - id: "F3"
+    disposition: "residual finding carried into 306's request scope (report section 6)"
+    owner: "306"
+  - id: "F4"
+    disposition: "residual finding carried into 306's request scope (report section 6)"
+    owner: "306"
+  - id: "F5"
+    disposition: "residual finding carried into 306's request scope (report section 6)"
+    owner: "306"
+  - id: "F6"
+    disposition: "residual finding carried into 306's request scope (report section 6)"
+    owner: "306"
+  - id: "F7"
+    disposition: "residual finding carried into 306's request scope (report section 6)"
+    owner: "306"

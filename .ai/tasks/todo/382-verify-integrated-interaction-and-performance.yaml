@@ -145,3 +145,5 @@ failure_action: >-
   `374` (declared dependencies and the Apply gate) are re-measured by this gate, and a failing condition
   returns that owning task to rework: they are transitive prerequisites reached through `377` and `378`,
   so they are not direct `verifies` targets and this task never reopens their acceptance in its own name.
+
+objective: OBJ-008

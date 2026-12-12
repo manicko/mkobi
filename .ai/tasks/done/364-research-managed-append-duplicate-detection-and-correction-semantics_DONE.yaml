@@ -170,3 +170,62 @@ out_of_scope:
   - "Ingestion or aggregation changes; the stored grain and the preparation path are observed as they are."
   - "Performance benchmarking of ingestion, aggregation or chart reads."
   - "Repairing production data or any production dashboard."
+
+closure:
+  state: done
+  closed_by: implementor
+  closed_at: 2026-12-10
+  revision: c08716d0ade3db1c1f99ffc7ecbe1ea5417883fe
+  evidence:
+    - "research: close the managed append integrity question with a no-go (364, TRR-01)"
+
+research_verdict: no-go
+
+residual_items:
+  - id: "TRR-R4"
+    disposition: "register ruling audited by this report; the no-go verdict leaves it unreplaced (report section 6.2 and 6.3)"
+    detail: ".ai/plans/91-theiss-row-reduction-and-additive-append.md"
+  - id: "TRR-R5"
+    disposition: "register ruling audited by this report; the no-go verdict leaves it unreplaced (report section 6.2 and 6.3)"
+    detail: ".ai/plans/91-theiss-row-reduction-and-additive-append.md"
+  - id: "TRR-5E"
+    disposition: "register ruling audited by this report; the no-go verdict leaves it unreplaced (report section 6.2 and 6.3)"
+    detail: ".ai/plans/91-theiss-row-reduction-and-additive-append.md"
+  - id: "D1"
+    disposition: "confirmed defect; the no-go verdict admits no remediation (report section 6.1, 8)"
+    owner: "maintainer"
+  - id: "D2"
+    disposition: "confirmed defect; the no-go verdict admits no remediation (report section 6.1, 8)"
+    owner: "maintainer"
+  - id: "D3"
+    disposition: "confirmed defect; the no-go verdict admits no remediation (report section 6.1, 8)"
+    owner: "maintainer"
+  - id: "D4"
+    disposition: "confirmed defect; the no-go verdict admits no remediation (report section 6.1, 8)"
+    owner: "maintainer"
+  - id: "D5"
+    disposition: "confirmed defect; the no-go verdict admits no remediation (report section 6.1, 8)"
+    owner: "maintainer"
+  - id: "D6"
+    disposition: "confirmed defect; the no-go verdict admits no remediation (report section 6.1, 8)"
+    owner: "maintainer"
+  - id: "O1"
+    disposition: "owner decision pending; no artifact states the ruling (report section 6.2, 8)"
+    owner: "maintainer"
+  - id: "O2"
+    disposition: "owner decision pending; no artifact states the ruling (report section 6.2, 8)"
+    owner: "maintainer"
+  - id: "O3"
+    disposition: "owner decision pending; no artifact states the ruling (report section 6.2, 8)"
+    owner: "maintainer"
+  - id: "O4"
+    disposition: "owner decision pending; no artifact states the ruling (report section 6.2, 8)"
+    owner: "maintainer"
+  - id: "O5"
+    disposition: "owner decision pending; no artifact states the ruling (report section 6.2, 8)"
+    owner: "maintainer"
+  - id: "O6"
+    disposition: "owner decision pending; no artifact states the ruling (report section 6.2, 8)"
+    owner: "maintainer"
+
+objective: OBJ-006

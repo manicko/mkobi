@@ -124,3 +124,5 @@ out_of_scope:
   - "A browser test layer or Playwright dependency, which the repository forbids; rendered evidence stays manual and advisory."
   - "Cross-template remediation of gaps the audit finds, which belongs to 375 and 376."
   - "Documentation of the standard, which belongs to 379 and 381."
+
+objective: OBJ-008

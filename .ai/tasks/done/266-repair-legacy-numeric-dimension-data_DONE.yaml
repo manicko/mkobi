@@ -95,3 +95,13 @@ amendments:
       decision) is dissolved: there is no legacy population to inventory or decide
       about. The original acceptance criteria stay recorded above as history and are
       not met or relaxed by this cancellation.
+
+closure:
+  state: done
+  closed_by: implementor
+  closed_at: 2026-12-09
+  revision: f026d3ec7383216859b1f9932528ee0be85115af
+  evidence:
+    - "test(storage): retire stale task 266 references in dimension-identity docstrings"
+
+objective: OBJ-002

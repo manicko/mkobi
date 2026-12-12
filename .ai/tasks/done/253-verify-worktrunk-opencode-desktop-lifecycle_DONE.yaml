@@ -103,3 +103,11 @@ acceptance_criteria:
 #   purge), 255 (coherent Poppler toolchain; real pre-merge hook 1962/1962), 256
 #   (automatic startup provisioning; cold path verified), 257 (bounded Vitest
 #   workers). validate_gate remains pending for the verification owner (Codex).
+
+closure:
+  state: done
+  closed_by: implementor
+  closed_at: 2026-12-09
+  revision: a51d01af95d29870ec88645e7a54454969b215ec
+  evidence:
+    - "docs(ai): close task 253 worktree lifecycle verification"

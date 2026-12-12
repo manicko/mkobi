@@ -101,3 +101,5 @@ out_of_scope:
     to the managed contract. The Theiss row-reduction and collapse work (already
     delivered).
 tests_to_run: []
+
+objective: OBJ-006

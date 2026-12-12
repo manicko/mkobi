@@ -95,3 +95,13 @@ out_of_scope:
 tests_to_run:
   - '.\Makefile.ps1 test-select tests/dashboard_packages/test_theiss_grain_parity.py tests/dashboard_packages/test_theiss_preprocessing.py -q'
   - '.\Makefile.ps1 config-check --offline'
+
+closure:
+  state: done
+  closed_by: implementor
+  closed_at: 2026-12-10
+  revision: fc1956a387209d81f102283abf023e15b5d48461
+  evidence:
+    - "322: drop raw channel from the managed grain with a parity harness"
+
+objective: OBJ-006

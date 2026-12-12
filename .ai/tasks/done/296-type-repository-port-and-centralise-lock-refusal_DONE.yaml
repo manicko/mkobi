@@ -238,3 +238,13 @@ amendments:
       mutation paths, one withdrawal-marker builder. resolve_effective_permission and
       resolve_layout_readability still narrow UserRole | str | None to UserRole | None,
       and a case-varied value is still normalised once at the boundary.
+
+closure:
+  state: done
+  closed_by: implementor
+  closed_at: 2026-12-09
+  revision: c3fd81b94b8c564e396df88c62c59e620aec7b78
+  evidence:
+    - "style(identity): apply ruff format to the task 296 typing edits (task 296, IA-01)"
+
+objective: OBJ-004

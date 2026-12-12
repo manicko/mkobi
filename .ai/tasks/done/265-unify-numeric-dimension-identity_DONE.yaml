@@ -127,3 +127,13 @@ amendments:
       assigns the legacy inventory to task 266 are void: task 266 was cancelled on
       2026-12-09 (D-05-Q) and no legacy dashboards exist. The renderer requirement
       itself is unchanged.
+
+closure:
+  state: done
+  closed_by: implementor
+  closed_at: 2026-12-09
+  revision: a708adb44df078622b7127fe999ccae13081edee
+  evidence:
+    - "docs(ingestion): remove residual legacy-repair instructions after 266 cancellation"
+
+objective: OBJ-002

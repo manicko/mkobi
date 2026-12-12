@@ -1,7 +1,7 @@
 id: '388'
 title: "Rewrite plan-tasks as the single canonical planning procedure"
 type: documentation
-status: pending
+status: done
 priority: high
 risk: medium
 roadmap_milestone: PWF-01
@@ -213,3 +213,11 @@ documentation_impact:
     - path: .agents/skills/plan-tasks/references/decomposition-rules.md
       action: update
   no_impact_reason:
+
+closure:
+  state: done
+  closed_by: implementor
+  closed_at: 2026-12-12
+  revision: 7da5ef93c3a6508470f6f55eeeca48fb7306b94d
+  evidence:
+    - "docs(PWF-01): make plan-tasks the single canonical planning procedure (388)"

@@ -42,3 +42,5 @@ out_of_scope:
 
 failure_action: >-
   Return task 354 or its scope evidence in 353 to rework with the minimal constrained fixture.
+
+objective: OBJ-007

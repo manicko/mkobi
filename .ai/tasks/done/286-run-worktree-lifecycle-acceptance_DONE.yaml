@@ -102,3 +102,11 @@ acceptance_criteria:
 #   exercised; and the PENDING markers in
 #   .ai/research/254-257-worktree-hardening-report.md.
 # - validate_gate remains pending for the verification owner (Codex).
+
+closure:
+  state: done
+  closed_by: implementor
+  closed_at: 2026-12-09
+  revision: 949c45d38c7b7f070713dc2be5709dafe2ce5284
+  evidence:
+    - "docs(worktree): record verified removal semantics and close 254-257 PENDING items (task 286)"

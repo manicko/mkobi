@@ -131,3 +131,13 @@ out_of_scope:
   - "Optional correction of `.ai/plans/design/MKOBI_REQUIREMENTS_V2.md:194/212` - a maintainer decision, not this task (audit F-13)."
   - "Hidden-series adjacency behind a Plotly restyle or legend event - recorded as an accepted limitation here; an event seam belongs to task 356's wrapper change (audit F-07)."
   - "Confirming `P15`'s ratification - recorded at TRR-02 acceptance; this task drafts the row with status `active` and the provisional evidence text, so it is not blocked on an absent maintainer."
+
+closure:
+  state: done
+  closed_by: implementor
+  closed_at: 2026-12-10
+  revision: d4ea8b2f3108ab3690fd027fc9a51f1b787036f0
+  evidence:
+    - "docs(evidence): record the 347/356 batch validation (TRR-02)"
+
+objective: OBJ-007

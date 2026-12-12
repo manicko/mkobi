@@ -102,3 +102,13 @@ acceptance_note: >-
   cites 734a600a. Closure is by queue location: this file sits in done/
   and its status field is unchanged (plan 87 D15). Task 293 records this note;
   it does not re-verify the work.
+
+closure:
+  state: done
+  closed_by: implementor
+  closed_at: 2026-12-09
+  revision: 1e1760747094b8974d6b18fe0f5b4a922130e566
+  evidence:
+    - "docs(tasks): reconcile ingestion queue with acceptance record"
+
+objective: OBJ-003

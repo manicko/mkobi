@@ -186,3 +186,11 @@ amendments:
       series styles), and is merge order only; there is no semantic dependency on
       `entitySeriesStyle`. 302 is delivered in `9e556395`, so the edge is cleared
       and 310 is dispatchable.
+
+closure:
+  state: done
+  closed_by: implementor
+  closed_at: 2026-12-09
+  revision: 500feb4c750537bfb16935c66bb4db9e43c11af3
+  evidence:
+    - "feat(dashboards): week-start dates on the Theiss weekly axis (task 310, no milestone)"

@@ -77,3 +77,13 @@ acceptance_note: >-
   293 records this note; it does not re-verify the work.
   The block was accepted with fixes, all resolved: Compose cohort passthrough, the
   empty→`None` mapping, timezone-aware validation, and the two-tick survival test.
+
+closure:
+  state: done
+  closed_by: implementor
+  closed_at: 2026-12-09
+  revision: 1e1760747094b8974d6b18fe0f5b4a922130e566
+  evidence:
+    - "docs(tasks): reconcile ingestion queue with acceptance record"
+
+objective: OBJ-002

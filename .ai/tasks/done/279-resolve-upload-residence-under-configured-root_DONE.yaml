@@ -92,3 +92,13 @@ ownership: >-
   Helper and direct residence tests only. The cleanup sweep base, the conftest
   platformdirs-mask removal and the flat compatibility sweep are task 283 and
   depend on plan 11 PERF-205 and plan 09 harness ownership.
+
+closure:
+  state: done
+  closed_by: implementor
+  closed_at: 2026-12-09
+  revision: 3b67b89d8f6fd57f53562fa2b89e3ece4d3d740c
+  evidence:
+    - "chore(tasks): correct the done/279 record and re-author task 293 (PA-ING-06)"
+
+objective: OBJ-003

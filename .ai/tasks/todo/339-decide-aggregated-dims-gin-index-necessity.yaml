@@ -104,3 +104,5 @@ coordination:
   evidence_overlap: >-
     `tests/dashboard_packages/test_dashboard_query_coverage.py` is touched by DAI-01 task `378` as well;
     a change to its assertions here and there is one edit, not two.
+
+objective: OBJ-006

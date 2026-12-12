@@ -65,3 +65,13 @@ amendments:
       supported empty state for the same authorized principal with no
       dashboard-wide access loss; a genuine permission denial must remain
       enforced; and any API error change must follow RFC 9457.
+
+closure:
+  state: done
+  closed_by: implementor
+  closed_at: 2026-12-10
+  revision: fa5b926f94ab4d1dfb0a3e1dce76306e73ab09af
+  evidence:
+    - "docs(roadmap): regenerate Now block after TRR-02 batch (340,341,344,345,363)"
+
+objective: OBJ-007

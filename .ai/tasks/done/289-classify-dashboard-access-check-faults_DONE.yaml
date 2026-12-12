@@ -94,3 +94,13 @@ tests_to_run:
   # Added, not substituted. These three modules reach libmagic, so the host cannot run
   # them at all; they must go through the container lane.
   - .\Makefile.ps1 test-select tests/test_route_error_detail_vocabulary.py tests/test_data_service.py -q
+
+closure:
+  state: done
+  closed_by: implementor
+  closed_at: 2026-12-09
+  revision: 45309815dea3f474b4625131c587cdffdbfdb20d
+  evidence:
+    - "fix(api): classify dashboard access-check faults at the API boundary (task 289, IA-01)"
+
+objective: OBJ-004

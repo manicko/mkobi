@@ -1,7 +1,7 @@
 id: '392'
 title: "Generate the living ROADMAP.md hierarchy and dependency graphs"
 type: implementation
-status: pending
+status: done
 priority: high
 risk: medium
 roadmap_milestone: PWF-01
@@ -224,3 +224,11 @@ documentation_impact:
     - path: tests/test_roadmap_render.py
       action: create
   no_impact_reason:
+
+closure:
+  state: done
+  closed_by: implementor
+  closed_at: 2026-12-12
+  revision: 5ae53ef883f2f86154f6ee889da222c4bbb80080
+  evidence:
+    - "feat(PWF-01): generate the living roadmap hierarchy and dependency graphs (392)"

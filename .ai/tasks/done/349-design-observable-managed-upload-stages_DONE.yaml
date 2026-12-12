@@ -64,3 +64,44 @@ tests_to_run:
 
 out_of_scope:
   - "Task 351 owns UI design implementation, 352 owns event logging and 353 owns sink and retention design."
+
+closure:
+  state: done
+  closed_by: implementor
+  closed_at: 2026-12-10
+  revision: 103ce674a0dfcc7ca675eae6aed89d994c4095bf
+  evidence:
+    - "plan(TRR-02): add plan 94 and re-render roadmap after tasks 348-349"
+
+research_verdict: go-with-changes
+
+residual_items:
+  - id: "THF-07"
+    disposition: "covered by the report's verdict; the disposition is the report section cited by this record"
+    detail: ".ai/plans/93-theiss-dashboard-rework-and-ingestion-observability.md"
+  - id: "S10-1"
+    disposition: "mandatory condition 1 of the go-with-changes verdict (report section 10)"
+    owner: "350"
+  - id: "S10-2"
+    disposition: "mandatory condition 2 of the go-with-changes verdict (report section 10)"
+    owner: "350"
+  - id: "S10-3"
+    disposition: "mandatory condition 3 of the go-with-changes verdict (report section 10)"
+    owner: "350"
+  - id: "S10-4"
+    disposition: "mandatory condition 4 of the go-with-changes verdict (report section 10)"
+    owner: "350"
+  - id: "S10-5"
+    disposition: "mandatory condition 5 of the go-with-changes verdict (report section 10)"
+    owner: "351"
+  - id: "S10-6"
+    disposition: "mandatory condition 6 of the go-with-changes verdict (report section 10)"
+    owner: "350"
+  - id: "S10-7"
+    disposition: "mandatory condition 7 of the go-with-changes verdict (report section 10)"
+    owner: "350"
+  - id: "S10-8"
+    disposition: "mandatory condition 8 of the go-with-changes verdict (report section 10)"
+    owner: "350"
+
+objective: OBJ-007

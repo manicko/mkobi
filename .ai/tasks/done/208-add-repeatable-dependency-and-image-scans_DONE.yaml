@@ -73,3 +73,5 @@ acceptance_criteria:
     The command, coverage evidence, baseline summary and failed-scan
     evidence are available for task 210. Report any untested scope and its
     specific owner or blocker.
+
+objective: OBJ-005

@@ -110,3 +110,13 @@ ownership: >-
   The enforcement of the already-declared slot count only. Do not invent a second
   setting, do not change spool_capacity_bytes' meaning and do not silently raise
   the default slot count to make the bound look satisfied.
+
+closure:
+  state: done
+  closed_by: implementor
+  closed_at: 2026-12-08
+  revision: 873d33431cb982e1abd5e48f44aa04ba1171df34
+  evidence:
+    - "feat(ingestion): enforce the multipart parser-slot bound at admission (task 295, PA-ING-06)"
+
+objective: OBJ-003

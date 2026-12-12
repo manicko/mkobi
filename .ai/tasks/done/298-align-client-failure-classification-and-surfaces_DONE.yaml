@@ -101,3 +101,11 @@ ownership: >-
   roadmap_milestone until one is proposed and accepted. Q3-05's file lives under
   features/admin rather than features/dashboards: the finding is the surface, not
   the folder, so it stays in this one-task bundle.
+
+closure:
+  state: done
+  closed_by: implementor
+  closed_at: 2026-12-09
+  revision: d2002c15727635af0767ab2fc60f4c94a0a289bc
+  evidence:
+    - "fix(client): align failure classification and clean the chart and log surfaces (task 298, no milestone)"

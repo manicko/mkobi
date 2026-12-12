@@ -98,3 +98,13 @@ out_of_scope:
     Idempotency across redelivery — task 330. Reset replacement — task 332.
 tests_to_run:
   - '.\Makefile.ps1 test-select tests/dashboard_packages/test_batch_publication.py tests/dashboard_packages/test_package_concurrency.py tests/dashboard_packages/test_batch_recovery.py -q'
+
+closure:
+  state: done
+  closed_by: implementor
+  closed_at: 2026-12-10
+  revision: 63226377123d821dfcc84e4573712d7548e7045d
+  evidence:
+    - "331: fence append detection and merge under the publication lock"
+
+objective: OBJ-006

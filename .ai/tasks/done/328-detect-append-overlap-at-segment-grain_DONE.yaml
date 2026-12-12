@@ -136,3 +136,13 @@ tests_to_run:
   - '.\Makefile.ps1 test-select tests/dashboard_packages/test_batch_publication.py tests/dashboard_packages/test_dashboard_query_generic_plan.py -q'
   - '.\Makefile.ps1 migration-check'
   - '.\Makefile.ps1 config-check --offline'
+
+closure:
+  state: done
+  closed_by: implementor
+  closed_at: 2026-12-10
+  revision: c11dcde779635738fc8b411fdc102faa080e8c43
+  evidence:
+    - "rework 328/329: mid-chain migration tests and head pin"
+
+objective: OBJ-006

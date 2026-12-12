@@ -51,3 +51,44 @@ tests_to_run:
 
 out_of_scope:
   - "Chart selection, ranking, coverage, queries and data changes."
+
+closure:
+  state: done
+  closed_by: implementor
+  closed_at: 2026-12-10
+  revision: 2d348f91084a2bf881fb9b4044ab0c9225f162f1
+  evidence:
+    - "research(dashboards): trace Theiss series colour collisions (task 346, TRR-02)"
+
+research_verdict: go-with-changes
+
+residual_items:
+  - id: "THF-05"
+    disposition: "covered by the report's verdict; the disposition is the report section cited by this record"
+    detail: ".ai/plans/93-theiss-dashboard-rework-and-ingestion-observability.md"
+  - id: "F-01"
+    disposition: "report correction applied before the verdict (report line 10)"
+    owner: "346"
+  - id: "F-02"
+    disposition: "report correction applied before the verdict (report line 10)"
+    owner: "346"
+  - id: "F-03"
+    disposition: "report correction applied before the verdict (report line 10)"
+    owner: "346"
+  - id: "F-04"
+    disposition: "report correction applied before the verdict (report line 10)"
+    owner: "346"
+  - id: "F-05"
+    disposition: "report correction applied before the verdict (report line 10)"
+    owner: "346"
+  - id: "F-06"
+    disposition: "report correction applied before the verdict (report line 10)"
+    owner: "346"
+  - id: "F-07"
+    disposition: "report correction applied before the verdict (report line 10)"
+    owner: "346"
+  - id: "F-08"
+    disposition: "report correction applied before the verdict (report line 10)"
+    owner: "346"
+
+objective: OBJ-007

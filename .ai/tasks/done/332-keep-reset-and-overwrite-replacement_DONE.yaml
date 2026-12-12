@@ -77,3 +77,13 @@ out_of_scope:
     The definition-change reset and re-import of the development data — task 323.
 tests_to_run:
   - '.\Makefile.ps1 test-select tests/dashboard_packages/test_batch_publication.py tests/dashboard_packages/test_package_managed_guards.py tests/test_storage_manager.py -q'
+
+closure:
+  state: done
+  closed_by: implementor
+  closed_at: 2026-12-10
+  revision: 3dc310a45f4e66500b3129d6fbeeb1b13f88abea
+  evidence:
+    - "332: keep Reset and OVERWRITE as exact replacement under additive APPEND"
+
+objective: OBJ-006

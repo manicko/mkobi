@@ -275,3 +275,12 @@ addendum:
     - "roadmap-render runs last, after every queue and status edit, and the docs/ROADMAP.md hunk is committed; roadmap-check must exit 0 with 0 fail, and the warn delta from the pre-batch 56 is reported (the 354 move adds one tolerated done-status warn) (R7)."
     - "docs/06-backend/configuration.md is a generated artefact (D10), not a hand-edited document."
 
+closure:
+  state: done
+  closed_by: implementor
+  closed_at: 2026-12-11
+  revision: d00851ea102ef3405ba02bb662eb21baa85b0d94
+  evidence:
+    - "fix(storage): format and type the 354 budget helpers (task 354 rework 4, TRR-02)"
+
+objective: OBJ-007

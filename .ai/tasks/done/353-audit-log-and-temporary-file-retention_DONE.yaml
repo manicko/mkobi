@@ -62,3 +62,29 @@ tests_to_run:
 
 out_of_scope:
   - "Production data, active upload deletion, project fixtures and global host pruning."
+
+closure:
+  state: done
+  closed_by: implementor
+  closed_at: 2026-12-11
+  revision: fdddeb32be34d30d783ae0ae1e59fdbf57c0728d
+  evidence:
+    - "docs(validation): record the 353/354 batch validation (TRR-02)"
+
+research_verdict: go-with-changes
+
+residual_items:
+  - id: "THF-10"
+    disposition: "covered by the report's verdict; the disposition is the report section cited by this record"
+    detail: ".ai/plans/93-theiss-dashboard-rework-and-ingestion-observability.md"
+  - id: "S0-1"
+    disposition: "container stdout sinks are outside the repository's control and get no work item (report section 0, fact 1)"
+    owner: "maintainer"
+  - id: "S0-2"
+    disposition: "retention is age-bounded only; THF-10 closes the gap on the app side (report section 0, fact 2)"
+    owner: "implementer"
+  - id: "S4"
+    disposition: "the cumulative accounting design and its combined budget are implemented by 354 (report section 4)"
+    owner: "354"
+
+objective: OBJ-007

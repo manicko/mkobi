@@ -43,3 +43,38 @@ tests_to_run:
 
 out_of_scope:
   - "Separate chart source coverage and general session redesign. Do not alter permissions or expose tokens."
+
+closure:
+  state: done
+  closed_by: implementor
+  closed_at: 2026-12-10
+  revision: de0f0b5c511cb505237922b0a62ae7ad4fb07c3c
+  evidence:
+    - "docs(validation): record TRR-02 batch 340-363 verdict"
+
+research_verdict: go-with-changes
+
+residual_items:
+  - id: "THF-01"
+    disposition: "covered by the report's verdict; the disposition is the report section cited by this record"
+    detail: ".ai/plans/93-theiss-dashboard-rework-and-ingestion-observability.md"
+  - id: "S8-1"
+    disposition: "mandatory remediation condition for 341 (report section 8, item 1)"
+    owner: "341"
+  - id: "S8-2"
+    disposition: "mandatory remediation condition for 341 (report section 8, item 2)"
+    owner: "341"
+  - id: "S8-3"
+    disposition: "mandatory remediation condition for 341 (report section 8, item 3)"
+    owner: "341"
+  - id: "S8-4"
+    disposition: "mandatory remediation condition for 341 (report section 8, item 4)"
+    owner: "341"
+  - id: "S8-5"
+    disposition: "mandatory remediation condition for 341 (report section 8, item 5)"
+    owner: "341"
+  - id: "S8-6"
+    disposition: "mandatory remediation condition for 341 (report section 8, item 6)"
+    owner: "341"
+
+objective: OBJ-007

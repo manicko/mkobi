@@ -48,3 +48,13 @@ tests_to_run:
 
 out_of_scope:
   - "Task 341 owns category failure/recovery. Task 345 owns layout."
+
+closure:
+  state: done
+  closed_by: implementor
+  closed_at: 2026-12-10
+  revision: fa5b926f94ab4d1dfb0a3e1dce76306e73ab09af
+  evidence:
+    - "docs(roadmap): regenerate Now block after TRR-02 batch (340,341,344,345,363)"
+
+objective: OBJ-007

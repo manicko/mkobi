@@ -1,7 +1,7 @@
 id: '387'
 title: "Implement objective lifecycle transitions with evidence and recovery"
 type: implementation
-status: pending
+status: done
 priority: high
 risk: high
 roadmap_milestone: PWF-01
@@ -222,3 +222,11 @@ documentation_impact:
     No `docs/` change: the state vocabulary, the authorised writers and the evidence obligation are
     documented once by 385, and this task implements exactly that contract. A second prose statement
     here would be the duplication the milestone removes.
+
+closure:
+  state: done
+  closed_by: implementor
+  closed_at: 2026-12-12
+  revision: a50c389e6add6769571111a331a050fe8c4813b9
+  evidence:
+    - "feat(planning): implement objective lifecycle transitions with recovery (387, PWF-01)"

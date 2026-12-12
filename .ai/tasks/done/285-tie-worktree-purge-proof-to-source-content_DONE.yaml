@@ -51,3 +51,11 @@ acceptance_criteria:
   - A squash-style integration whose content matches the recorded source still purges with a printed justification.
   - The ancestry path, protected branches, checked-out branches and changed tips behave exactly as before.
   - Host worktree-isolation tests pass, and the guide states the final rule without describing target movement as proof.
+
+closure:
+  state: done
+  closed_by: implementor
+  closed_at: 2026-12-08
+  revision: 2868b4e5031563c1255a5b24ba7f99fe787dde67
+  evidence:
+    - "fix(worktree): tie purge proof to source content for task 285 (no milestone)"

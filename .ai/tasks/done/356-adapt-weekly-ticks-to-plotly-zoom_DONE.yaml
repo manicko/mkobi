@@ -111,3 +111,13 @@ out_of_scope:
   - "Rendered browser proof of zoom, pan and reset and the exported-axis comparison - task 316 verifies them in its runtime lane."
   - "Weekly labels for a week whose band centre is outside the viewport: the model follows Plotly's draw rule and labels only centre-visible weeks; the limitation is documented, not worked around (research 355 §8.7)."
   - "The effect of a legend visibility toggle on a zoomed axis - handed to task 316's lane and recorded there as unverified input, not claimed here (research 355 §9)."
+
+closure:
+  state: done
+  closed_by: implementor
+  closed_at: 2026-12-10
+  revision: d4ea8b2f3108ab3690fd027fc9a51f1b787036f0
+  evidence:
+    - "docs(evidence): record the 347/356 batch validation (TRR-02)"
+
+objective: OBJ-007

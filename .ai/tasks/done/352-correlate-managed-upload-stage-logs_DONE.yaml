@@ -104,3 +104,13 @@ addendum:
       Logging adds no statement and no read: re-run task 350's statement counter
       in `tests/dashboard_packages/test_batch_stage_timing.py` with logging
       enabled and report the unchanged count.
+
+closure:
+  state: done
+  closed_by: implementor
+  closed_at: 2026-12-10
+  revision: e7c082f8e27a0201fb25456acb886dfc7b4c7151
+  evidence:
+    - "fix(upload): close TRR-02 rework findings (batch 348-352)"
+
+objective: OBJ-007

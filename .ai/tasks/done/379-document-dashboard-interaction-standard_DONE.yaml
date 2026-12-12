@@ -139,3 +139,5 @@ out_of_scope:
   - "The authoring guidance, the specification's decision list and the overlap-grain checklist in `docs/11-guides/create-dashboard.md`, which belong to 381."
   - "Any code or test change: the mechanisms belong to 369, 372, 373 and 374 and their protection to 377."
   - "Claiming verified compliance, which only 382 can produce."
+
+objective: OBJ-008

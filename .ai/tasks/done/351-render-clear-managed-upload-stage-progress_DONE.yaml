@@ -107,3 +107,13 @@ addendum:
       measured elapsed time and completed stage durations, and stop presenting a
       percentage during `finalizing`. No percentage, ETA or denominator is derived
       on the client, and the timer starts no extra network work.
+
+closure:
+  state: done
+  closed_by: implementor
+  closed_at: 2026-12-10
+  revision: d7e8ee7369df4663c8ecd179af88ab37486966ac
+  evidence:
+    - "feat(upload): render measured managed upload stages (task 351, TRR-02)"
+
+objective: OBJ-007

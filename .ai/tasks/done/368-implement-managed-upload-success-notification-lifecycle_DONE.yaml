@@ -600,3 +600,5 @@ extra_context: |-
   rework rather than opening a separate verification card mid-batch; a standalone
   verify card is warranted only if the Tech Lead wants the AT observation recorded
   as its own deliverable.
+
+objective: OBJ-007

@@ -113,3 +113,27 @@ out_of_scope:
   - Fixes to production data, web presentation or PDF behavior belong to task 304. A new product rule requires the decision register.
 tests_to_run:
   - '.\Makefile.ps1 test-select tests/dashboard_packages/test_dashboard_query_coverage.py -q'
+
+closure:
+  state: done
+  closed_by: implementor
+  closed_at: 2026-12-08
+  revision: 86e1f3609aee0cfaeb4d3f7aea53bce649d0be8f
+  evidence:
+    - "docs(research): record the Theiss G01 coverage no-go for task 303 (no milestone)"
+
+research_verdict: no-go
+
+residual_items:
+  - id: "THEISS-03"
+    disposition: "covered by the report's verdict; the disposition is the report section cited by this record"
+    detail: ".ai/problems/04_theiss_dashboard_followup_problems.md"
+  - id: "S8-gap"
+    disposition: "304 and 305 withdrawn as defect remediation: the 248 are genuine blank source cells, not a defect (report section 8)"
+    owner: "implementer"
+  - id: "S8.2-fixture"
+    disposition: "the blank-branch regression fixture is handed to 304 (report section 8.2)"
+    owner: "implementer"
+  - id: "S6.2-rule"
+    disposition: "the PDF presentation rule for genuine source gaps is an unapproved product rule and needs the product owner (report section 6.2, 8.1 R3)"
+    owner: "maintainer"

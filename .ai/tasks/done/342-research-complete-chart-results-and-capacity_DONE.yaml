@@ -171,3 +171,71 @@ amendments:
       (`.ai/plans/95-complete-chart-results-and-input-benchmark.md`) after commit
       `20804946` moved our batch plan to 95; no criterion or evidence changed with the
       renumbering.
+
+closure:
+  state: done
+  closed_by: implementor
+  closed_at: 2026-12-10
+  revision: 945ffded62c5298bbac70c943ccd24aa56057f99
+  evidence:
+    - "research: prove two-level joint coverage and provenance for 342 (TRR-02)"
+
+research_verdict: go-with-changes
+
+residual_items:
+  - id: "THF-02"
+    disposition: "covered by the report's verdict; the disposition is the report section cited by this record"
+    detail: ".ai/plans/93-theiss-dashboard-rework-and-ingestion-observability.md"
+  - id: "V-1"
+    disposition: "validation correction applied in revision 3 or 4 of the report (report Revision 3, item V-1)"
+    owner: "implementer"
+  - id: "V-2"
+    disposition: "validation correction applied in revision 3 or 4 of the report (report Revision 3, item V-2)"
+    owner: "implementer"
+  - id: "V-3"
+    disposition: "validation correction applied in revision 3 or 4 of the report (report Revision 3, item V-3)"
+    owner: "implementer"
+  - id: "V-4"
+    disposition: "validation correction applied in revision 3 or 4 of the report (report Revision 3, item V-4)"
+    owner: "implementer"
+  - id: "V-5"
+    disposition: "validation correction applied in revision 3 or 4 of the report (report Revision 3, item V-5)"
+    owner: "implementer"
+  - id: "V-6"
+    disposition: "validation correction applied in revision 3 or 4 of the report (report Revision 3, item V-6)"
+    owner: "implementer"
+  - id: "V-7"
+    disposition: "validation correction applied in revision 3 or 4 of the report (report Revision 3, item V-7)"
+    owner: "implementer"
+  - id: "V-8"
+    disposition: "validation correction applied in revision 3 or 4 of the report (report Revision 3, item V-8)"
+    owner: "implementer"
+  - id: "V-9"
+    disposition: "validation correction applied in revision 3 or 4 of the report (report Revision 3, item V-9)"
+    owner: "implementer"
+  - id: "V-10"
+    disposition: "validation correction applied in revision 3 or 4 of the report (report Revision 3, item V-10)"
+    owner: "implementer"
+  - id: "V-11"
+    disposition: "validation correction applied in revision 3 or 4 of the report (report Revision 3, item V-11)"
+    owner: "implementer"
+  - id: "V-12"
+    disposition: "validation correction applied in revision 3 or 4 of the report (report Revision 3, item V-12)"
+    owner: "implementer"
+  - id: "V-13"
+    disposition: "validation correction applied in revision 3 or 4 of the report (report Revision 3, item V-13)"
+    owner: "implementer"
+  - id: "V-14"
+    disposition: "validation correction applied in revision 3 or 4 of the report (report Revision 3, item V-14)"
+    owner: "implementer"
+  - id: "OI-1"
+    disposition: "the volume exception is stated for approval (report section 5.2)"
+    owner: "maintainer"
+  - id: "OI-3"
+    disposition: "the read-path capacity residual; now OBJ-011 and task 365 (report section 4.4, plan 95)"
+    owner: "tech-lead"
+  - id: "OI-5"
+    disposition: "a visible dimension notice is a separate decision; now OBJ-012 (report section 5.3)"
+    owner: "maintainer"
+
+objective: OBJ-007

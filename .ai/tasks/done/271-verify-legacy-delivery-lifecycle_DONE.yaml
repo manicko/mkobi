@@ -92,3 +92,13 @@ record_correction:
     the record of what was accepted on 2026-12-09, never as current evidence.
     The history was rebased, so the commit ids the original cites do not resolve
     here. The implementation is not re-verified by this correction.
+
+closure:
+  state: done
+  closed_by: implementor
+  closed_at: 2026-12-11
+  revision: fc0aa70193ad1119f158fb6f786c1bbae42ec5a7
+  evidence:
+    - "fix(tasks): correct documentation and record drift from audit 282 (task 371)"
+
+objective: OBJ-002

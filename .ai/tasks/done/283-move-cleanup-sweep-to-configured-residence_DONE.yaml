@@ -211,3 +211,13 @@ amendments:
     unchanged: >-
       status, depends_on, the description, goals, acceptance criteria, tests_to_run
       and out_of_scope are unchanged.
+
+closure:
+  state: done
+  closed_by: implementor
+  closed_at: 2026-12-09
+  revision: d1de95f491c265d899009073a84ce894a75fa7dd
+  evidence:
+    - "docs(plans): correct the B18 blocker set and plan 86 historical rows"
+
+objective: OBJ-003

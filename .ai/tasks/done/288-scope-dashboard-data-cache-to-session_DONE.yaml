@@ -95,3 +95,11 @@ amendments:
       The admin, upload and processing-status keys (['admin','logs'|'dashboards'|'users'|
       'registration-requests'], ['processingStatus']) are equally unscoped and are not
       claimed here; record them for the owner instead of widening this commit.
+
+closure:
+  state: done
+  closed_by: implementor
+  closed_at: 2026-12-09
+  revision: ce0c80beacf1fdb58336eb6d6594fe25f35b8bd3
+  evidence:
+    - "fix(client): scope dashboard and data caches to the authenticated session (task 288, no milestone)"

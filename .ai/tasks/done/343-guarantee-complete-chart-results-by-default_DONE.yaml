@@ -546,3 +546,12 @@ feat_react_criteria_addendum:
     with the repository's own commands, and `config-check --contracts` reports clean. The only artifact
     diff is the `MeasureCoverageValue` description string; no schema, field or shape changed.
 
+closure:
+  state: done
+  closed_by: implementor
+  closed_at: 2026-12-12
+  revision: 192c0456948cf39b93d85679fddfc146e8017b58
+  evidence:
+    - "tasks(MAINT-01): mark the delivered queue done"
+
+objective: OBJ-007

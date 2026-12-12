@@ -67,3 +67,5 @@ codex_rework:
     appear in artifacts. Revalidate the workflow schema and keep current PR
     and daily scanner behavior. Hosted scheduling remains maintainer-owned.
   reference: https://docs.renovatebot.com/modules/platform/local/
+
+objective: OBJ-005

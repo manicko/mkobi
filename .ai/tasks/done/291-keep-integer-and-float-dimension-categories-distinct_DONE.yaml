@@ -22,3 +22,13 @@ amendments:
       applicable — there are no legacy or production dashboards and DP-205 was
       never observed on stored data. Nothing owns that repair, and no work is
       deferred to it.
+
+closure:
+  state: done
+  closed_by: implementor
+  closed_at: 2026-12-09
+  revision: 1e1760747094b8974d6b18fe0f5b4a922130e566
+  evidence:
+    - "docs(tasks): reconcile ingestion queue with acceptance record"
+
+objective: OBJ-002

@@ -48,3 +48,33 @@ out_of_scope:
   - Tasks 302 and 314 own implementation and independent verification. Algorithm changes to query grouping and ranking are outside this finding.
 tests_to_run:
   - '.\Makefile.ps1 fe-test-fast managedChartConversion.test.ts ManagedChartRenderer.test.tsx'
+
+closure:
+  state: done
+  closed_by: implementor
+  closed_at: 2026-12-08
+  revision: d5b3b44e797c5afeeaa2c3eae53c24840ad03465
+  evidence:
+    - "docs(research): record the Theiss series-colour research for task 311 (no milestone)"
+
+research_verdict: go-with-changes
+
+residual_items:
+  - id: "THEISS-02"
+    disposition: "covered by the report's verdict; the disposition is the report section cited by this record"
+    detail: ".ai/problems/04_theiss_dashboard_followup_problems.md"
+  - id: "W1"
+    disposition: "design/requirements waiver for a result-scoped assignment, blocking until the waiver is recorded (report section 8)"
+    owner: "maintainer"
+  - id: "W2"
+    disposition: "the accepted consumer list (report section 8)"
+    owner: "implementer"
+  - id: "W3"
+    disposition: "the reservation strategy (report section 8)"
+    owner: "implementer"
+  - id: "W4"
+    disposition: "the assignment and overflow strategy (report section 8)"
+    owner: "implementer"
+  - id: "W5"
+    disposition: "the residual above ten rendered identities is stated in 302's acceptance (report section 8)"
+    owner: "implementer"

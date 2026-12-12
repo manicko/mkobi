@@ -173,3 +173,13 @@ addendum:
       The new members of `BatchStatus` and `BatchMemberStatus` are entered as
       optional in `frontend/src/shared/types/ingestionBatch.types.ts` by task
       351, so existing fixtures keep compiling against an older payload.
+
+closure:
+  state: done
+  closed_by: implementor
+  closed_at: 2026-12-10
+  revision: 0749074e32708b581bae82548a5f13f1665a96e0
+  evidence:
+    - "feat(ingestion): publish measured managed upload stage progress (task 350, TRR-02)"
+
+objective: OBJ-007

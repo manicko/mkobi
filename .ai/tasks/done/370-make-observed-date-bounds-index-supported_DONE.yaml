@@ -122,3 +122,5 @@ out_of_scope:
   - "The option grouping key and statement count, which belong to 371."
   - "Chart-read capacity and any index or `work_mem` decision, which belong to 365 and 339."
   - "The period control's panel slider domain, which is fed from a chart response and is not this statement."
+
+objective: OBJ-008

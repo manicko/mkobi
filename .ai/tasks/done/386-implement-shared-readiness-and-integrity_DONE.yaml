@@ -1,7 +1,7 @@
 id: '386'
 title: "Implement one shared readiness, dependency and integrity engine"
 type: implementation
-status: pending
+status: done
 priority: high
 risk: high
 roadmap_milestone: PWF-01
@@ -254,3 +254,11 @@ documentation_impact:
     No hand-written `docs/` prose change: the readiness and integrity semantics are stated once in the
     process document by 385, and the only document this task touches is the generated `Now` region it
     regenerates.
+
+closure:
+  state: done
+  closed_by: implementor
+  closed_at: 2026-12-12
+  revision: 8e6a908a26bb78ebeafec6aee956401ae3add857
+  evidence:
+    - "feat(PWF-01): add one shared readiness, dependency and integrity engine (386)"

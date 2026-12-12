@@ -213,3 +213,5 @@ g1_addendum:
     cap from `data.max_rows_per_graph` rather than a numeric literal in prose; and state what happens to
     the `missing_dimension_facts` clause. A shortfall against that checklist is reported as a documentation
     finding, not as a blocked ruling.
+
+objective: OBJ-007

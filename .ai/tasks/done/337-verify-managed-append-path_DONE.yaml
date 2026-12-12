@@ -101,3 +101,13 @@ tests_to_run:
   - '.\Makefile.ps1 test-select tests/dashboard_packages/test_batch_api.py tests/dashboard_packages/test_batch_publication.py tests/dashboard_packages/test_batch_repository.py tests/dashboard_packages/test_batch_recovery.py tests/dashboard_packages/test_batch_null_aggregates.py -q'
   - '.\Makefile.ps1 test-select tests/test_storage_manager.py tests/test_storage_set_based_write.py tests/test_data_service.py -q'
   - '.\Makefile.ps1 fe-test-fast managedBatchOverlapAndStop.test.ts useManagedBatchController.test.ts'
+
+closure:
+  state: done
+  closed_by: implementor
+  closed_at: 2026-12-10
+  revision: 9dc1163afe943c2203486c64288093ac951e374d
+  evidence:
+    - "tasks: mark 319-337 done and link them to TRR-01"
+
+objective: OBJ-006

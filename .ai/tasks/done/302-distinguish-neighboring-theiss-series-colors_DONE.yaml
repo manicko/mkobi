@@ -141,3 +141,11 @@ amendments:
       `src/mkobi/dashboard_packages/` contains only `theiss`, so P14's "managed
       Theiss V2 charts only" is the entire surface of this code: no package gate
       and no export-snapshot field may be added for it.
+
+closure:
+  state: done
+  closed_by: implementor
+  closed_at: 2026-12-09
+  revision: b794f08aa2994bd9a6bd976c1bab4eff521f8c2e
+  evidence:
+    - "fix(dashboards): neighbour-aware series colours for Theiss V2 (task 302, no milestone)"

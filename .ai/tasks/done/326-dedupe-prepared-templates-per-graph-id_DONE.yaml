@@ -88,3 +88,13 @@ out_of_scope:
     Any change to the conflict target, to canonical `dims`, or to the chunk size.
 tests_to_run:
   - '.\Makefile.ps1 test-select tests/test_storage_set_based_write.py tests/dashboard_packages/test_batch_preparation.py tests/dashboard_packages/test_batch_capacity.py -q'
+
+closure:
+  state: done
+  closed_by: implementor
+  closed_at: 2026-12-10
+  revision: b3747c9bd9100a8e0f6282248484cdec769bbcdd
+  evidence:
+    - "rework 325/326: consumers and helpers for the collapsed binding"
+
+objective: OBJ-006

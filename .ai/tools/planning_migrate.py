@@ -1040,13 +1040,13 @@ ORPHAN_REPORTS: tuple[ReconcileRow, ...] = (
 
 
 def _cells(line: str) -> list[str]:
-    """Return the cells of one Markdown table row, unadorned."""
+    """Return the cells of one Markdown table row, without emphasis markup."""
     text = line.strip()
     if text.startswith("|"):
         text = text[1:]
     if text.endswith("|"):
         text = text[:-1]
-    return [cell.strip().strip("*").strip("`").strip() for cell in text.split("|")]
+    return [re.sub(r"[*`]", "", cell).strip() for cell in text.split("|")]
 
 
 def read_table(
@@ -2100,10 +2100,12 @@ def render_report(
             )
         )
         lines.append("")
-        lines.append(
-            "An unproven record is never terminalised from a filename, a plan or a",
-            "missing report. It keeps its visible non-terminal marker and is owned by",
-            "`maintainer`.",
+        lines.extend(
+            [
+                "An unproven record is never terminalised from a filename, a plan or a",
+                "missing report. It keeps its visible non-terminal marker and is owned by",
+                "`maintainer`.",
+            ]
         )
     else:
         lines.append("Empty: every record the migration touched is proven.")
@@ -2140,6 +2142,7 @@ def render_report(
         "The ledger and the retrofit values were validated against the reports. A row"
     )
     lines.append("below is a disagreement the migration reports, never repairs.")
+    lines.append("")
     lines.extend(
         _table(
             ("Record", "Planner's mapping", "Observed at this revision", "Owner"),
@@ -2227,8 +2230,10 @@ def render_report(
             "## 10. Warnings after the cutover",
             "",
             "Every remaining warning is enumerable and owned. A class with no finding is",
-            "absent; `done-status` is a `FAIL` class from this commit because the",
-            "migration leaves it empty.",
+            "absent. `done-status` and `closure-state` are not promoted: the records the",
+            "migration could not prove are still live findings there, and each names the",
+            "`maintainer` who owns the undecided record. No value was rewritten to make",
+            "one pass.",
             "",
         ]
     )

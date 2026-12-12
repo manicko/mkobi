@@ -474,3 +474,5 @@ perf_01_handover:
       reachable; reaching it is still measured here, with a before/after record per change, and is never
       assumed delivered by the dependency. The 10x verdict is not inherited from any PERF-01 task and
       cannot be discharged by them.
+
+objective: [OBJ-007, OBJ-011]

@@ -60,3 +60,13 @@ tests_to_run:
 out_of_scope:
   - The broader delivery lifecycle, cohort settlement and residence tasks (266, 279, 283) are untouched.
   - The admitted-budget semantics, `effective_deadline`'s clamp, the RQ grace and the persisted deadline are not redesigned; a monotonic-deadline parameter carried through `ensure_batch_delivery` is the larger alternative and is not chosen here.
+
+closure:
+  state: done
+  closed_by: implementor
+  closed_at: 2026-12-09
+  revision: 077c05aebb9f7d22059623f9e78123eaa6ba9059
+  evidence:
+    - "fix(ingestion): keep the admitted execution duration on batch delivery (task 317, PA-ING-06)"
+
+objective: OBJ-003

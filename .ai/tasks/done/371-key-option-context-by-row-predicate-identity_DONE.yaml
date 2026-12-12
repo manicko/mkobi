@@ -176,3 +176,5 @@ out_of_scope:
   - "The published sentence in `docs/02-dashboards/dashboards-managed-query-api.md` about per-control statements, which is corrected by 380 rather than in this commit."
   - "Vocabulary indexing, the GIN disposition and the chart-read capacity campaign, which belong to 339 and 365."
   - "The date-bounds statement itself, delivered by 370; this task does not touch `_observed_bounds`."
+
+objective: OBJ-008

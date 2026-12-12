@@ -175,3 +175,5 @@ out_of_scope:
   - "The coverage discriminator, which belongs to 372."
   - "The retained-search UI affordance that discloses which panels refresh; only the re-issue scope changes here."
   - "Read admission and any queue priority, which stay as shipped."
+
+objective: OBJ-008
