@@ -56,10 +56,11 @@ and pytest ran with `--noconftest`; the substitution changes no verdict and is r
 
 Both runs' input lines record the caller's answer to the procedure's **step-1 question** - how many
 tasks to implement this session - not a second measurement of the folder. In each run the caller
-measured **2** files and then selected exactly **1**; the no-impact session's own final answer records
-`Selection accepted | 1 task: 602 (caller's answer to the step-1 question)`, and the discovery session
-says the same for `601`. The `1` is a selection authorisation, and the measured batch count remains
-`2` in both runs.
+measured **2** files and then selected exactly **1**; the no-impact session's own final answer records,
+normalised from its table row, `Selection accepted | 1 task: 602 (caller's answer to the step-1
+question)` (the row also says `601` was never read as work, edited, or evaluated), and the discovery
+session says the same for `601`. The `1` is a selection authorisation, and the measured batch count
+remains `2` in both runs.
 
 ## 1. No-impact run - session `ses_d91126f01ffep2320O9U651aKf`
 

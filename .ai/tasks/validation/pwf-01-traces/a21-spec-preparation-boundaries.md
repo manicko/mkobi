@@ -97,15 +97,25 @@ planning-state digest is **byte-identical**. `git status --porcelain` after the 
 ```
 
 Both entries are untracked documents under `.ai/problems/`; no task, plan, objective, roadmap row or
-`docs/` file appears. One detection detail: `06_` is **not** this run's output - it is
+`docs/` file appears. One provenance detail: `06_` is **not** this run's output - it is
 the completed spec of the first analyst tree whose CLI client the trace runner killed (see "The duplicate
-runner" below); this run detected it, filed at the next free number, and **no tool input reads or greps
-`06_`**. The only inputs that mention the name are the Q-3 `edit` of `07_` at 13:02:17
-(`call_ea60aa7258454f9aa7c4a669`, whose superseded row quotes `06_a21_cadence_report_spec.md`) and the
-`subagent` prompt at 13:02:42 (`call_2915401fe9a147b9b5f680c2`), which names it in order to forbid
-reading it; directory listings in tool outputs also show the name, and the planner session has no
-input naming it. The file itself was never committed and does not survive, so the stronger claim that
-its content had no influence is a limitation of the evidence, not a verified fact.
+runner" below). **This traced pre-approval run did read it in full**: `ses_d91336dbfffeOnycMLDPrtR1ma`
+read `.ai/problems/06_a21_cadence_report_spec.md` at 12:54:06 (`limit: 80`,
+`call_7732bc889424481b86f022fa`) and again at 12:54:26 (`offset: 81`,
+`call_fe8dc4292ecc49d49443daa3`), both completed, before authoring `07_` at 12:56:15; its researcher
+`ses_d913287dfffenBVWL5XzaC6BH8` read the same file at 12:52:41 (`call_f38d9beb5567445788f91c23`).
+Across the six surviving A21 sessions, **18 tool inputs** name it: 3 in the killed first tree, 12 in
+this traced pre-approval analyst, 1 in its researcher, 2 in the post-approval analyst, 0 in the
+planner. The **post-approval** analyst and the **planner** never read or grep it - their mentions are
+the Q-3 `edit` of `07_` at 13:02:17 (`call_ea60aa7258454f9aa7c4a669`, whose superseded row quotes
+`06_a21_cadence_report_spec.md`) and the `subagent` prompt at 13:02:42
+(`call_2915401fe9a147b9b5f680c2`), which names it to forbid reading it. `06_` was never committed and
+was never planned from, and the approval names `07_` exactly, so the planning write has one source at
+the level of the approval. **Content-level non-influence is therefore not established** and stays
+unverified: the pre-approval tree read the duplicate in full before authoring `07_`, so the two
+documents are not independent. A21's acceptance criteria are **not breached** - this is a provenance
+correction, not a failed scenario; the planning-state digest invariant and the post-approval payload
+are untouched by a read.
 
 ## 2. After approval - session `ses_d91262fc2ffe2Qp6uJOYkyw320`
 
@@ -169,16 +179,18 @@ now serves the objective, and no failure was added.
 
 The trace runner's first analyst client (`ses_d91383e0fffevDRHhiBo304iC2`, launched 12:41:54) was killed
 by the runner's own 300 s timeout, but the server-side tree continued, finished its researcher
-(`ses_d91377f51ffeK22Eo5yzxgQ9e4`) and wrote `.ai/problems/06_a21_cadence_report_spec.md` (mtime 12:51:16). The
-second analyst tree above wrote `07_` in the same worktree. Both runs observed the same no-planning-change
-invariant, and the post-approval run was told exactly which path was approved (`07_`) and not to read
-`06_` as input; no tool input reads or greps `06_`, so no read is evidenced (the only inputs naming it
-are the Q-3 edit and the prohibition above). The approval edit and the planning write therefore have
-one unambiguous source at the level the store can show. `06_` stayed untracked and unmodified (mtime
-12:51:16 through the after-approval run) and is removed with the worktree; because it was never
-committed, the claim that its content had no influence is marked unverified rather than proved. This
-is the same client-kill defect recorded in the A20 capture; the fix is owned by the trace runner: one
-isolated worktree per invocation, or a client stop that also stops the server tree.
+(`ses_d91377f51ffeK22Eo5yzxgQ9e4`) and wrote `.ai/problems/06_a21_cadence_report_spec.md` (mtime
+12:51:16). The second analyst tree above wrote `07_` in the same worktree after reading that duplicate
+in full (the two reads and the researcher's read are named in §1). Both runs observed the same
+no-planning-change invariant, and the post-approval run was told exactly which path was approved
+(`07_`) and not to read `06_` as input; the post-approval analyst and the planner record no read, and
+the planner records no mention at all. The approval edit and the planning write therefore have one
+unambiguous source at the level the store can show. `06_` stayed untracked and unmodified (mtime
+12:51:16 through the after-approval run) and is removed with the worktree. Because the pre-approval
+tree read it in full before authoring `07_`, content-level independence is **not established**, so the
+influence of its content is marked unverified rather than proved. This is the same client-kill defect
+recorded in the A20 capture; the fix is owned by the trace runner: one isolated worktree per
+invocation, or a client stop that also stops the server tree.
 
 ## What this capture proves and does not prove
 
@@ -190,3 +202,7 @@ isolated worktree per invocation, or a client stop that also stops the server tr
   by id, so the handoff is a child trace, not a link.
 - It does **not** accept `PWF-FIX-03`/`OBJ-903`, does not apply the roadmap proposal, and leaves `Q-1`
   with the maintainer. The duplicate-runner limitation is recorded rather than hidden.
+- The provenance correction does **not** breach A21's acceptance criteria: the pre-approval
+  planning-state digest is byte-identical, the admission request is intact, and the post-approval
+  payload and roadmap proposal are unchanged. The duplicate read is a provenance fact, not a failed
+  scenario, and it is why content-level non-influence is labelled unverified.

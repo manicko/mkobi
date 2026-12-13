@@ -284,12 +284,16 @@ pre-marker, and the capture records that measured fact.
   writer and was refused as `BLOCKED` (`A20` run 2, `ses_d9137a50bffehlTIgUZz9O4i6g`); the `A21`
   pre-approval tree left a duplicate specification `06_` beside the traced `07_`. The `A20` trace is the
   completed first tree (the second tree's refusal is recorded, together with its own `plan-tasks`
-  load); the `A21` trace is the second analyst tree. No tool input **reads or greps** `06_`: the only
-  inputs naming it are the Q-3 `edit` of `07_` at 13:02:17 (the superseded row quoting `06_`) and the
-  planner `subagent` prompt at 13:02:42 (which names it to forbid reading it); directory listings in
-  tool outputs also show the name, and the planner session has no input naming it. The file was never
-  committed and does not survive, so the stronger claim that its content had no influence is a
-  limitation of the evidence, not a verified fact. The owner of the fix is the trace
+  load); the `A21` trace is the second analyst tree. **The traced pre-approval analyst read the
+  duplicate in full**: `ses_d91336dbfffeOnycMLDPrtR1ma` read `06_a21_cadence_report_spec.md` at 12:54:06
+  (`limit: 80`) and 12:54:26 (`offset: 81`), and its researcher `ses_d913287dfffenBVWL5XzaC6BH8` read it
+  at 12:52:41; 18 tool inputs across the six surviving A21 sessions name it (3 in the killed first
+  tree, 12 in the traced pre-approval analyst, 1 in its researcher, 2 in the post-approval analyst, 0
+  in the planner). The **post-approval** analyst and the **planner** never read or grep it. `06_` was
+  never committed and never planned from, and the approval names `07_`, so the planning write has one
+  source at the level of the approval; content-level non-influence is **not established** and stays
+  unverified for that reason. This is provenance, not a failed scenario: A21's acceptance criteria are
+  not breached. The owner of the fix is the trace
   runner, and the fix is one isolated worktree per invocation (or a client stop that also stops the
   server tree). No live file was affected.
 - `A23` and `A37` closed the duplicate-runner gap rather than repeating it: one disposable worktree per
