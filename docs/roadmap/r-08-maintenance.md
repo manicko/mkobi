@@ -47,7 +47,25 @@ The authoritative records are read at their source:
 - [The generated roadmap](../ROADMAP.md) — the milestone hierarchy, the open tasks and their dependency
   edges.
 
+## MNT-02
+
+Hosted CI is a gate on the integrated revision, and it is not the local gate. `MNT-02` carries the
+obligation that remains after local acceptance: the first hosted CI run at the integrated `feat/react`
+revision, with its run id, trigger time, revision and verdict recorded. It stays open until that run
+exists; a workflow file, a local lane or an earlier revision is not the evidence.
+
+The rule is the same one `MNT-01` serves, stated once in
+[the development process § Gates](../00-overview/development-process.md#gates). The authoritative records
+are read at their source:
+
+- [`.ai/roadmap.yaml`](../../.ai/roadmap.yaml) — the `MNT-02` row.
+- [`.ai/plans/104-hosted-ci-verification-on-the-integrated-branch.md`](../../.ai/plans/104-hosted-ci-verification-on-the-integrated-branch.md)
+  — the plan: the F61 re-entry, the home decision and the verification task.
+- [`.ai/objectives.yaml`](../../.ai/objectives.yaml) — `OBJ-020`, its scope, criteria and continuation.
+- [The generated roadmap](../ROADMAP.md) — the milestone hierarchy and the blocked task.
+
 ## Navigation
+
 
 - [Roadmap entry point](../ROADMAP.md) — the generated view for every current milestone.
 - [Development process](../00-overview/development-process.md) — artifacts, lifecycle, retention and the

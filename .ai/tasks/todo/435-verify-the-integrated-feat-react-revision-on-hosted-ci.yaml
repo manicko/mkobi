@@ -1,0 +1,110 @@
+id: '435'
+title: "Verify the integrated feat/react revision on hosted CI after the maintainer pushes it"
+type: verification
+status: pending
+priority: high
+risk: medium
+roadmap_milestone: MNT-02
+objective: OBJ-020
+executor: maintainer
+verification_owner: validator
+ownership: hosted-ci
+validate_gate: validator
+
+depends_on: []
+
+blocked_by:
+  - >-
+    The maintainer's push of the integrated `feat/react` branch. Nothing is pushed now, so no hosted CI
+    run exists at an integrated revision; readiness clears only when that run exists, not when a
+    workflow file is re-read.
+
+unblocked: >-
+  The maintainer pushes the integrated `feat/react` branch (after PWF-01's local acceptance and the
+  branch integration) and records in this task the hosted CI run id, its trigger time, the integrated
+  revision it ran at, the platform run location and the verdict the run produced. The task then becomes
+  ready for the validator to independently confirm the revision and the verdict. The unblock is the
+  run's existence and its available conclusion, never a favourable outcome.
+
+source_reference: .ai/tasks/done/383-research-canonical-planning-model_DONE.yaml
+source_section: >-
+  Residual finding F61, re-disposed `bounded_deferred` by the maintainer's ruling of 2026-12-13: the
+  hosted CI verdict cannot be produced locally and the branch is not pushed, so the obligation is
+  carried by this task at MNT-02/OBJ-020, re-enters at the first hosted CI run at the integrated
+  `feat/react` revision, and remains explicit until that run passes.
+source_findings: ["F61"]
+
+description: >-
+  PWF-01's local acceptance was ruled on 2026-12-13: local acceptance is approved once every mandatory
+  local check passes, but the hosted CI verdict is not produced locally and the branch is not pushed.
+  That verdict is a real gate and must not be inferred from a workflow file, a local run or a passing
+  local lane. This verification task owns the hosted-CI obligation that F61 recorded: after the
+  maintainer pushes the integrated `feat/react` branch, the first hosted CI run at that integrated
+  revision is the evidence. The task records the run id, its trigger time, the exact integrated revision
+  (the commit SHA the run checked out) and the platform run location, and records the verdict the run
+  produced. A passing run proves the integrated branch green; a failing run is recorded as failed with
+  the failing job and step, and the branch returns to rework - a red run never becomes a green claim.
+  The task does not exist to make PWF-01 acceptable: it is a separate obligation with its own milestone
+  (MNT-02) and objective (OBJ-020), it names no PWF-01 criterion and it is not an open task of PWF-01,
+  so local PWF-01 acceptance and branch closure stand without it. Until the run exists, the obligation
+  is recorded as blocked with its owner and missing input in OBJ-020's continuation, never as passed by
+  omission.
+goals:
+  - after the push, identify the first hosted CI run at the integrated `feat/react` revision
+  - record the run id, trigger time, integrated revision and platform run location
+  - record the verdict the run produced, with the failing job and step when it is red
+  - keep the obligation explicit: no disposition may claim hosted CI passed before the run exists
+  - keep the task out of PWF-01's open-task set and off its acceptance gate
+
+acceptance_criteria:
+  - >-
+    The hosted CI run is identified by its own evidence: run id, trigger time, the exact integrated
+    revision it checked out (the `feat/react` commit SHA) and the platform run location. A workflow
+    file read, a local `test-all`, or a run on any other revision is not this run. Evidence: the run's
+    own identity fields, recorded verbatim.
+  - >-
+    The verdict is recorded and honest: a green run is recorded green at that integrated revision; a
+    red run is recorded red with the failing job and step named, and returns the branch to rework
+    rather than being reported as passed. No disposition claims hosted CI passed before the run exists.
+    Evidence: the run's conclusion and, when red, the failing job/step and its log excerpt.
+  - >-
+    The validator independently reads the run and confirms that the recorded revision is the integrated
+    `feat/react` revision and that the verdict matches the run, rather than trusting the executor's
+    summary. Evidence: the validator's confirmation against the same run.
+  - >-
+    The obligation stays separate from PWF-01: the task is not an open task of PWF-01, names no PWF-01
+    criterion, and neither PWF-01's local acceptance nor its branch closure is held by this task.
+    Evidence: the task's milestone/objective and PWF-01's open-task set and acceptance dry run, both
+    free of this task.
+
+acceptance_evidence:
+  - "The hosted CI run id, trigger time, integrated revision (commit SHA) and platform run location."
+  - "The run's verdict; for a red run, the failing job and step with a log excerpt, and the rework it triggers."
+  - "The validator's independent confirmation that the run is at the integrated feat/react revision and that the verdict matches."
+  - "PWF-01's open-task set and acceptance dry run, showing this task is not a member and does not block it."
+
+tests_to_run: []
+
+out_of_scope:
+  - >-
+    The local mandatory gates: `test-all`, `config-check --contracts` and their harness are MNT-01 /
+    OBJ-019, carried by tasks 432-434. A local green run never substitutes for the hosted run.
+  - >-
+    Pushing or integrating the branch itself beyond the maintainer's stated action, and any edit to the
+    hosted workflow, its thresholds or its jobs to make a run green. The existing workflow is read, not
+    edited; a defect the run exposes re-enters as a new task through `plan-tasks`.
+  - >-
+    PWF-01's claims, its acceptance, task 396, tasks 429-434, the reports, the decision register, the
+    objective ledger beyond OBJ-020's own record, and any record in the `neon-pixel` worktree.
+  - >-
+    Substituting a workflow-file read, a local pytest lane or an earlier hosted run for the integrated
+    revision's run. None of them is the evidence this task names.
+
+documentation_impact:
+  affected: []
+  no_impact_reason: >-
+    No command, rule or operator-visible contract changes: the task records an external run and its
+    verdict, and the rule it serves - a gate is never reported as passed by omission - is already
+    stated once in the development process's Gates clause. No workflow file is edited and no new
+    document is created; the obligation lives in the MNT-02 milestone row, OBJ-020's record and this
+    task, not in a second narrative.

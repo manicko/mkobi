@@ -1,0 +1,192 @@
+id: '434'
+title: "Restore a green full test-all by mounting the .agents tree and resolving documentation path anchors"
+type: implementation
+status: pending
+priority: high
+risk: high
+roadmap_milestone: MNT-01
+objective: OBJ-019
+executor: implementor
+verification_owner: validator
+ownership: test-harness
+validate_gate: validator
+
+depends_on: []
+
+source_reference: .ai/plans/103-mandatory-gate-closure.md
+source_section: >-
+  Finding GATE-01, the full `test-all` gate at the branch tip, and the residual the closure of task 432
+  records as its AC3 deviation: the gate still exits 1 with 55 failures after that task reconciled the
+  eight `TestReconcilerLoop` failures to zero. Of the 55, 54 are `/app/.venv/bin/python: can't open file
+  '/app/.agents/skills/implement-multiple-tasks/scripts/check_task_move.py'` because the `test-app`
+  service mounts `../.ai` but not `../.agents`, and 1 is
+  `tests/test_agent_entry_documentation.py::test_agent_entry_document_paths_exist` resolving
+  `docs/00-overview/development-process.md#objective-lifecycle` as a filename that includes the fragment.
+  Both predate task 432: the 47-failure pre-change selection at `b9f1e75d` carries the same two classes.
+source_findings: ["GATE-01"]
+
+description: >-
+  `.\Makefile.ps1 test-all` still exits 1 on this branch even though task 432 removed the eight
+  `TestReconcilerLoop` failures it owned. The residual is two harness defects that predate PWF-01 and
+  task 432, measured in the gate's own single-process covered run at `c2c6bb3f`: 54 failures raise
+  `/app/.venv/bin/python: can't open file '/app/.agents/skills/implement-multiple-tasks/scripts/...'`
+  because the `test-app` service mount list carries `../.ai` but not `../.agents`, so the helper the
+  planning suites execute is absent from the container; and
+  `test_agent_entry_documentation.py::test_agent_entry_document_paths_exist` fails because `_path_exists`
+  joins the whole Markdown target - including the `#objective-lifecycle` fragment - onto the repository
+  root and then asks whether that string is a filename. This task is the mandatory gate's closure, so it
+  repairs the mechanism the failure has rather than narrowing the gate: add the read-only
+  `../.agents:/app/.agents` mount on `test-app` in `docker/docker-compose.test.yml`, beside the existing
+  `../.ai` mount and for the same reason, and strip the fragment from a Markdown target before the
+  filesystem existence check in `_path_exists`. No test is skipped, marked, xfailed, deselected,
+  retried or reordered, no xdist adoption is made and the coverage floor and selection stay exactly as
+  they are. `.\Makefile.ps1 test-all` exiting 0 at the revision that carries the change, with its
+  passed, failed, skipped and deselected counts, is the acceptance; the two failure classes being
+  explicitly absent from the full run is the proof that the gate is green for the right reason.
+  Task 434 cites the closed task 432 rather than reopening it: 432 reconciled the eight
+  reconciler-loop failures to zero and recorded these 55 as an out-of-scope residual owned by the
+  objective that owns the mandatory gate, so this record says why 432's result is not yet enough and
+  removes the remainder.
+
+goals:
+  - record the pre-change full-run reading: 55 failed, with the 54 `.agents` can't-open-file failures and the 1 fragment failure named
+  - mount `../.agents:/app/.agents:ro` on the `test-app` service beside `../.ai`, so `/app/.agents/skills/...` resolves in the gate container
+  - strip the `#fragment` before the path existence check in `tests/test_agent_entry_documentation.py::_path_exists`
+  - prove `.\Makefile.ps1 test-all` exits 0 with its counts and both classes explicitly gone, without narrowing the gate
+  - leave `uv run --no-sync python .ai/tools/roadmap.py check` at 0 fail with no new warning class or instance
+
+files:
+  - path: docker/docker-compose.test.yml
+    targets:
+      - type: variable
+        name: test-app
+      - type: variable
+        name: volumes
+    semantic_anchors:
+      preserve:
+        - "the existing read-only `../.ai:/app/.ai:ro`, `../AGENTS.md:/app/AGENTS.md:ro`, `../docs:/app/docs` and `../frontend/src:/app/frontend/src:ro` mounts and the comments that explain them"
+        - "the `test-app` service's build target, environment, healthcheck, depends_on, restart policy and command; only the volume list gains one entry"
+  - path: tests/test_agent_entry_documentation.py
+    targets:
+      - type: function
+        name: _path_exists
+      - type: function
+        name: _normalise_root_relative
+      - type: method
+        name: test_agent_entry_document_paths_exist
+    semantic_anchors:
+      preserve:
+        - "URL and pure-fragment targets remain excluded by `_URL_PREFIXES`; a target that is only a fragment is still not a local path"
+        - "absolute Windows and POSIX-absolute handling, the recognised checkout-root prefixes and the repo-root-relative join are unchanged"
+        - "the inventory-coverage assertions in the same module and the generator round-trip are unchanged"
+
+changes:
+  - action: modify
+    description: >-
+      Reproduce the gate before touching anything: run `.\Makefile.ps1 test-all` at the revision before
+      the change and record the exact pass/fail/skip/deselect counts, the 54 `can't open file
+      '/app/.agents/skills/implement-multiple-tasks/scripts/...'` lines and the single
+      `test_agent_entry_document_paths_exist` fragment failure. A reading that does not show both
+      classes is not the pre-change control and the task is not done.
+  - action: modify
+    description: >-
+      Add `- ../.agents:/app/.agents:ro` to the `test-app` volume list in
+      `docker/docker-compose.test.yml`, with a comment that states why: the planning suites execute
+      `.agents/skills/implement-multiple-tasks/scripts/check_task_move.py` through the container's
+      interpreter, and `.dockerignore` excludes `.agents`, so the tree must be mounted read-only the
+      same way `.ai` is. Do not mount it writable and do not copy it into the image.
+  - action: modify
+    description: >-
+      Strip a Markdown target's `#fragment` before the existence check. The fix belongs on the path
+      resolver `_path_exists` (or `_normalise_root_relative` if the reading shows that is the single
+      place the target becomes a path) so the fragment is not part of the filename; a pure-fragment
+      target stays excluded as it is today. No other assertion in the module moves.
+  - action: add_test
+    description: >-
+      Pin the fragment handling where the resolver's own contract lives: a repo-relative target with
+      an anchor resolves to the file, a target whose path names a missing file still fails, and a
+      pure-fragment target is still not a filesystem path. Do not restate the full AGENTS.md link set
+      as a new fixture.
+
+acceptance_criteria:
+  - >-
+    The pre-change reading is recorded, not assumed: `.\Makefile.ps1 test-all` at the revision before
+    the change fails with 55 failed and names the two classes exactly - 54
+    `can't open file '/app/.agents/skills/implement-multiple-tasks/scripts/...'` failures across
+    `tests/test_check_task_move.py`, `tests/test_planning_retention.py`,
+    `tests/test_planning_acceptance.py`, `tests/test_planning_graph.py` and
+    `tests/dashboard_packages/test_batch_blank_diagnostics.py`, and one
+    `tests/test_agent_entry_documentation.py::test_agent_entry_document_paths_exist` failure on
+    `docs/00-overview/development-process.md#objective-lifecycle`. Evidence: the full pre-change run
+    output.
+  - >-
+    The repair is the measured mechanism, not a narrowed gate: the `.agents` failure class is removed
+    by the read-only `../.agents:/app/.agents` mount on `test-app`, and the fragment failure is removed
+    by stripping the fragment before the path existence check. No test is skipped, marked, xfailed,
+    deselected, retried or reordered; no `-n`/xdist or ordering plugin is added; the coverage floor,
+    `addopts` and the `test-all` selection are unchanged. Evidence: the compose-file diff, the resolver
+    diff and a pytest-configuration diff showing it unchanged.
+  - >-
+    The mandatory gate is green: `.\Makefile.ps1 test-all` exits `0` at the revision that carries the
+    change, with the passed, failed, skipped and deselected counts recorded, and with no line from
+    either class remaining - no `.agents` can't-open-file line and no fragment-as-filename failure.
+    The eight reconciler-loop tests stay green and no other test's assertion is relaxed. Evidence: the
+    full run output and its exit code.
+  - >-
+    `uv run --no-sync python .ai/tools/roadmap.py check` reports `0 fail` and exits `0` with no warning
+    class or instance introduced by this task against the revision's own baseline, which is 24 warnings
+    at the branch tip. A new warning class, or a count above the baseline, fails this criterion.
+    Evidence: the `roadmap.py check` output class by class.
+  - >-
+    The gate is not narrowed to reach green: the only files changed are the compose harness and the
+    path resolver, the only new coverage is the resolver's own fragment contract, and the full run is
+    the same command with the same floor. A green reached by any other edit is not satisfaction.
+
+acceptance_evidence:
+  - 'The full pre-change `.\Makefile.ps1 test-all` run: 55 failed, with the 54 `.agents` lines and the 1 fragment failure named.'
+  - "The `docker/docker-compose.test.yml` diff adding the read-only `../.agents:/app/.agents` mount on `test-app`."
+  - "The `tests/test_agent_entry_documentation.py` diff stripping the fragment before the existence check, with the pure-fragment exclusion preserved."
+  - "The resolver's fragment-contract test: an anchored target resolves, a missing path fails, a pure fragment is not a path."
+  - 'The full `.\Makefile.ps1 test-all` run at the change''s revision: exit 0 with the pass/fail/skip/deselect counts and neither class present.'
+  - "`uv run --no-sync python .ai/tools/roadmap.py check` output at the change's revision."
+
+tests_to_run:
+  - '.\Makefile.ps1 test-all'
+  - '.\Makefile.ps1 test-select tests/test_agent_entry_documentation.py -q --no-cov'
+  - 'uv run --no-sync python .ai/tools/roadmap.py check'
+
+out_of_scope:
+  - >-
+    Narrowing the gate: a reduced selection, a marker, a skip, an xfail, a retry plugin, an `-n`/xdist
+    adoption, a coverage-floor change or an ordering plugin. `test-all` is the acceptance and it stays
+    the same command with the same population.
+  - >-
+    The eight `TestReconcilerLoop` tests task 432 repaired and every assertion they carry. They stay
+    green; this task does not reopen 432 or touch `tests/test_data_worker.py`.
+  - >-
+    Any other pre-existing red or warning: the `check` warning baseline, the legacy loader tolerances,
+    and any test outside the two classes named here. Each keeps its own owner.
+  - >-
+    Copying `.agents` into the Docker image, mounting it writable, or changing `.dockerignore`. The
+    mount is read-only beside `.ai`, for the same reason.
+  - >-
+    PWF-01, task 396, research 383 and its findings, RTN-01, RTN-02, tasks 429-433, any report in
+    `.ai/tasks/validation/` or `.ai/tmp/`, the objective ledger and the decision register.
+  - >-
+    The `neon-pixel` worktree, which is a live branch and out of bounds for this task in every
+    direction.
+
+documentation_impact:
+  affected:
+    - path: docs/06-backend/testing.md
+      action: >-
+        update the canonical-gate paragraph to state that `test-app` mounts the committed `.agents`
+        tree read-only beside `.ai`, because the planning suites execute the task-move helper through
+        the container's interpreter and `.dockerignore` excludes `.agents`; and state that the
+        agent-entry meta-test compares a Markdown target's path before its `#fragment`, so an anchored
+        link resolves to the document it names
+  no_impact_reason: >-
+    No command, setting or operator-visible contract changes: `.\Makefile.ps1 test-all` is the same
+    command with the same floor and selection, and the two repairs are harness wiring. `.ai/context/commands.md`
+    therefore stays as it is, and no new document is created for a mount that is best explained beside
+    the gate paragraph it affects.

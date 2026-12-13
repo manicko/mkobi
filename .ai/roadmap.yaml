@@ -290,3 +290,14 @@ milestones:
       - "C1 · OBJ-019/C1 - test-all green at a pinned revision"
       - "C2 · OBJ-019/C2 - config-check --contracts clean against the live app"
 
+  - id: MNT-02
+    track: mnt
+    title: Hosted CI verification on the integrated branch
+    status: planned
+    owner: maintainer
+    plan: .ai/plans/104-hosted-ci-verification-on-the-integrated-branch.md
+    review_by: 2027-01-15
+    accepts_when:
+      - "C1 · OBJ-020/C1 - the hosted run is recorded at the integrated feat/react revision"
+      - "C2 · OBJ-020/C2 - the run's verdict is recorded honestly"
+

@@ -1700,3 +1700,78 @@ objectives:
 
       '
     owner: tech-lead
+- id: OBJ-020
+  statement: 'The integrated branch''s hosted CI verdict exists and is recorded, not inferred. A branch
+    is not finished on a local green run while the hosted pipeline that grades the integrated revision
+    has never executed it: the first hosted CI run at the integrated `feat/react` revision supplies the
+    run id, trigger time, revision and verdict, and no reading of a workflow file, a local lane or an
+    earlier revision stands in for it.
+
+    '
+  owner: maintainer
+  milestone: MNT-02
+  kind: maintenance
+  maintenance_justification: 'The obligation already exists and is already required: hosted CI is a gate
+    the repository treats as mandatory, research 383 recorded its absence as finding F61, and the
+    maintainer''s ruling of 2026-12-13 makes it an explicit outstanding obligation after local acceptance.
+    Repairing it records an outcome the repository already promises rather than adding a capability, and
+    no product behaviour is decided: the same classification the local mandatory-gate closure carries.
+
+    '
+  scope: 'The hosted CI verification of the integrated `feat/react` branch and nothing else: the identity
+    of one hosted run at the integrated revision - run id, trigger time, revision and platform location -
+    its recorded verdict, and the re-entry of a red run as rework. It does not absorb the local mandatory
+    gates (`OBJ-019`/`MNT-01` and tasks 432-434), PWF-01''s claims, its local acceptance or its branch
+    closure, the authoring or threshold of the hosted workflow itself, any second hosted obligation, or
+    any record in the `neon-pixel` worktree.
+
+    '
+  state: active
+  criteria:
+  - id: C1
+    statement: 'A hosted CI run exists at the integrated `feat/react` revision and is recorded by its
+      own fields: run id, trigger time, the exact commit SHA it checked out and the platform run
+      location. A workflow file, a local run or a run on another revision is not this run.
+
+      '
+    mandatory: true
+    requires_discovery: true
+    resolution_action: 'The run cannot be produced locally: the branch is not pushed, so no hosted run
+      exists at an integrated revision. The maintainer pushes the integrated `feat/react` branch and the
+      first hosted CI run at that revision supplies the fields; until it exists the criterion is reported
+      as blocked with its owner and missing input, never as passed.
+
+      '
+  - id: C2
+    statement: 'The run''s verdict is recorded honestly: a green run is recorded green at that integrated
+      revision, a red run is recorded red with the failing job and step and returns the branch to rework,
+      and no artifact or disposition claims hosted CI passed before the run exists.
+
+      '
+    mandatory: true
+    requires_discovery: false
+  sources:
+  - source: .ai/tasks/done/383-research-canonical-planning-model_DONE.yaml
+    section: 'Residual finding F61, re-disposed bounded_deferred by the maintainer ruling of 2026-12-13:
+      the hosted CI verdict is not produced locally, the branch is not pushed, hosted CI stays an explicit
+      outstanding obligation after local acceptance, and re-entry is the first hosted run at the integrated
+      feat/react revision'
+    findings:
+    - F61
+  - source: docs/00-overview/development-process.md
+    section: Gates - a gate is never reported as passed by omission, and acceptance is refused while a
+      mandatory condition is unproven
+    findings: []
+  amendments: []
+  continuation:
+    kind: blocker
+    title: 'Hosted CI verification waits on the maintainer''s push of the integrated feat/react branch
+
+      '
+    owner: maintainer
+    missing_input: 'The integrated `feat/react` branch is not pushed, so no hosted CI run exists at that
+      revision. The maintainer pushes it after PWF-01''s local acceptance and the branch integration, and
+      records the first run (id, trigger time, revision) in task 435; until then the obligation stays
+      visible as blocked, never passed.
+
+      '

@@ -538,11 +538,18 @@ residual_items:
       net, and .ai/tools stays package-free." Report: PWF-01 independent acceptance at 997dfe96
       (section 9).
   - id: "F61"
-    disposition: pending_decision
+    disposition: bounded_deferred
     owner: "maintainer"
     detail: >-
-      Open decision: run and record the hosted CI verdict at the pinned revision; the answer unblocks
-      A38's hosted-gate evidence. ci.yml was read, not run, at 997dfe96.
+      Held with a route back, not verified: the hosted CI verdict cannot be produced locally and the
+      branch is not pushed, so no hosted run exists at this revision, and a workflow file read is not a
+      run. Re-entry condition: the first hosted CI run at the integrated `feat/react` revision, after the
+      maintainer pushes the integrated branch; the obligation is carried by task 435 under MNT-02/OBJ-020,
+      whose evidence is the run id, trigger time, integrated revision and verdict. Review date:
+      2027-01-15. The maintainer ruled (2026-12-13) that this deferral does not block PWF-01's local
+      acceptance or local branch closure, and that hosted CI remains an explicit outstanding obligation
+      until the run at the integrated revision passes. No disposition may claim hosted CI passed before
+      that run exists.
   - id: "F62"
     disposition: verified_no_change
     owner: "tech-lead"
@@ -602,3 +609,16 @@ amendments:
       CI verdict is still unrun and is not deferred to please the gate, so PWF-01 stays in progress
       and is not accepted here. No other field of this record, and no research report, registry,
       ledger or acceptance criterion, is changed.
+  - actor: maintainer
+    date: "2026-12-13"
+    field: residual_items
+    rationale: >-
+      Re-dispose F61 from pending_decision to bounded_deferred by the maintainer's ruling of
+      2026-12-13. The hosted CI verdict cannot be produced locally and the branch is not pushed, so a
+      bounded deferral is the honest state rather than a verdict the branch cannot support. The
+      obligation does not disappear: it is carried by task 435 under the new MNT-02/OBJ-020 home, whose
+      evidence is the run id, trigger time, integrated revision and verdict of the first hosted CI run
+      at the integrated feat/react revision, reviewed 2027-01-15. The maintainer ruled that this
+      deferral does not block PWF-01's local acceptance or local branch closure and that hosted CI
+      stays an explicit outstanding obligation until that run passes. Only the F61 row changes; no
+      other residual row, research report, registry, ledger or acceptance criterion is changed.
