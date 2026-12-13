@@ -463,3 +463,19 @@ all four give **median 9,540.95 ms, spread 21.60 %**; the three V1 determination
 the runs it certifies; as written it is ~74× stricter than the same 5 % applied to a 200 s run.*
 
 The protocol is not amended here — its rules are the judge's to change before anything is re-run.
+
+---
+
+# Phase E — the recorded shares, and the 0.74 pp that is not an error
+
+The split's shares are **medians across three runs**, and a median of a sum is not the sum of
+medians: the recorded Python write-side total is **29.29 %** while its four named components
+(5.90 + 9.67 + 7.93 + 5.05) add to **28.55 %**, a 0.74 pp difference that is left unrepaired on
+purpose — it is not a missing 0.74 pp of work, and it must not be redistributed into the
+components or the remainder.
+
+The table itself stays where it was recorded and is not re-issued here:
+`.ai/research/386-publication-architecture.md` §6.3 (the measured split) and
+`.ai/research/386-publication-validation.md` §5.4(a) (the consolidated shares and the
+unattributed remainder). Task `386`'s Phase E criterion E1 carries the same sentence, so the
+criterion and this record agree rather than diverging.
