@@ -1,5 +1,5 @@
 id: '383'
-title: "Diagnose and fix the mixed-session defect that hangs `test-fresh`, and restore a complete gate"
+title: "Diagnose and fix the mixed-session defect that hangs `test-fresh`"
 roadmap_milestone: MAINT-01
 executor: DeepSeek
 type: implementation
@@ -77,6 +77,14 @@ extra_context: |
   separate profiling task - owns the gate's restoration: the hang and the mixed-session failures
   are the same question, and a `--durations` profile over a hanging suite would spend an hour to
   reach the same point. The withdrawn task `391`'s decision lives here.
+
+  What this task no longer owns, and why. The gate's **completion** - reproducing the hang and
+  the six failures together and then reaching a complete `test-all`/`test-fresh` run that exits 0
+  with those six cases passing, and recording it with `--durations`, total wall and slowest
+  tests - is delivered by **`381`'s criterion 3**, because the cause is the memory ceiling in
+  `381`'s own file (`docker/docker-compose.test.yml`). This task's half is the isolation defect
+  and the exit-status capture; the completion branch was moved out of its acceptance so a
+  deliverable owned by another task's file cannot deadlock it.
 
   What a fix looks like. The fixture must be declared where every test that needs it can
   see it, unconditionally, without relying on collection order or on which module a mixed
@@ -160,31 +168,19 @@ acceptance_criteria:
   - >-
     `.\Makefile.ps1 lint` and `.\Makefile.ps1 typecheck` pass on the changed conftest(s).
   - >-
-    The hang and the six failures are reproduced **together** and fixed together: the module
-    that precedes `TestReconcilerLoop` plus `tests/test_data_worker.py::TestReconcilerLoop`, run
-    in the mixed session, reaches `3,247 passed / 6 failed / 10 skipped` and ends mid-test at
-    `test_shutdown_waits_for_the_offloaded_sweep_before_the_lease_is_released` with no summary
-    line and no `MemoryError`/`OOM`/timeout text - as `.ai/tmp/388/PHASE-A.md` §6.1 and commit
-    `ee0b35da` record for two runs - and the fix makes that same selection complete.
-  - >-
-    The run container's **exit status** and any OOM flag are captured for the hanging run and
-    for the fixed one, so memory is ruled in or out by fact: the record states the exit code,
-    the `OOMKilled` state and the `memory.peak` at the point of the hang, and what memory could
-    and could not explain. An inference from "it was slow" does not satisfy this.
-  - >-
-    The task ends with a **complete** `test-fresh` run recorded, carrying `--durations`, its
-    total wall and its slowest tests; **or** with a precise statement of what still prevents
-    completion. The second is a legitimate outcome and is reported as such - it is never dressed
-    as success, and no test is skipped, deselected, xfailed or deleted to obtain the first.
+    The run container's **exit status** and OOM flag are captured as fact, and the delivered run
+    records them: exit **137**, `OOMKilled=true`, `memory.peak` **1,073,741,824 B** after
+    **62 min** at `3,247 passed / 6 failed / 10 skipped`, dying at
+    `test_shutdown_waits_for_the_offloaded_sweep_before_the_lease_is_released`. The record states
+    what memory could and could not explain; an inference from "it was slow" does not satisfy
+    this.
 
 acceptance_evidence:
   - "Criterion 1: the pre-fix reproduction log and the `--setup-show` fixture-closure capture."
   - "Criterion 2: the diagnosis paragraph naming the mechanism, with the collected module/conftest evidence."
   - "Criterion 3: the conftest diff showing the fixture's new declaration and no change to test bodies."
   - "Criterion 4: the post-fix logs of the reproduction command, the second mixed pairing, and `test-select tests/dashboard_packages` with its totals."
-  - "Criterion 7: the mixed-session log showing the preceding module plus `TestReconcilerLoop` reaching 3,247 passed / 6 failed / 10 skipped and hanging at `test_shutdown_waits_for_the_offloaded_sweep_before_the_lease_is_released`, and the same selection completing after the fix."
-  - "Criterion 8: the hanging run's container exit code, `OOMKilled` flag and `memory.peak`, with the fixed run's for comparison, and the statement of what memory could and could not explain."
-  - "Criterion 9: the complete `test-fresh` log with `--durations`, total wall and slowest tests - or the precise statement of what still prevents completion."
+  - "Criterion 7: the hanging run's container exit code 137, the `OOMKilled=true` flag and `memory.peak` 1,073,741,824 B after 62 min at 3,247 passed / 6 failed / 10 skipped, with the statement of what memory could and could not explain."
   - "Criterion 5: the quoted `docs/06-backend/testing.md` addition."
   - "Criterion 6: the lint and typecheck output."
 

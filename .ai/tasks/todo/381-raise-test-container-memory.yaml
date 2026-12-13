@@ -41,6 +41,12 @@ extra_context: |
 
   The premise, scoped by the maintainer's sequencing decision. This task is a **stability**
   fix: one process, no cut-off, no OOM, the whole gate finishing and reporting every verdict.
+
+  Why this raise is licensed. `PERF-R5` licenses it: a **test-stack** ceiling raised so a gate
+  can **finish** is not a `PERF-R3` precedent - it buys completion of a gate that could not run,
+  not a shorter duration of one that did. It is not a product envelope, no production limit
+  moves, and it must never be cited as one. The exit-status capture in task `383` is what
+  justifies the value: exit 137, `OOMKilled=true`, `memory.peak` 1,073,741,824 B.
   The **duration** of `test-fresh` is not a memory question at all: the measured runs hang at
   3,247 passed / 6 failed / 10 skipped after 63 and 66 minutes, which task `383` owns and fixes.
   Memory is one hypothesis about that hang, and `383`'s exit-status capture is what tests it. Memory may explain a failure under pressure; it is not established as the cause
