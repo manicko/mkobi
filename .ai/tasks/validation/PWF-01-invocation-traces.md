@@ -1,0 +1,91 @@
+# PWF-01 - invocation traces
+
+Index of the durable traces that prove composable planning authority is exercised by real child
+sessions rather than declared. It is the artifact `.ai/tasks/todo/402-capture-the-missing-caller-and-lifecycle-invocation-traces.yaml`
+creates, and it supersedes the `.ai/tmp/pwf-01/traces/` pointer that never existed in a revision.
+
+## Evidence shape and revision
+
+Each capture answers the same eight questions and stores the answer, not a pointer to it:
+
+| Fact | Why it is required |
+| --- | --- |
+| runtime and model | the composition is a claim about a specific runtime; a model change can change the result |
+| child session id | the trace must be re-openable (`opencode session export <id>`) and must be a session, not a call inside the caller |
+| loaded skill id | the child loaded the procedure by id through the `skill` tool; the tool-call id is quoted, so a prose mention cannot stand in for it |
+| role | the actor the procedure requires for the operation (planner, validator, Tech Lead) |
+| canonical operation | exactly one of `PLAN`, `REPLAN`, `EXTEND`, `RECONCILE`, `REVIEW` |
+| input | the invocation contract fields the caller passed: caller, target, requirements/findings, evidence, decisions, scope, session limits |
+| output | the returned changed ids, edges, dispositions and graph |
+| state delta | the files and ids that actually changed, measured by a commit or by a before/after digest, not asserted |
+
+A Markdown link, a skill name in prose, a prompt transcript or a prose declaration is not a capture.
+A capability that could not be exercised is recorded `BLOCKED` with the exact error and is never
+written as a trace.
+
+| Fact | Value |
+| --- | --- |
+| Runtime | OpenCode CLI `v2.4.2` |
+| Model | `opencode-go/deepseek-v4.1-flash` |
+| Operating revision | `60ccc250a4eb5575d6575ea139400a5ed7515593` |
+| Method | one disposable `git worktree add --detach` per stage at the operating revision, fixture corpus inside it, removed once the stage's captures were committed here |
+| Child sessions | `opencode run --agent <role> --format json`, one process and one session per operation |
+
+## A19 validate-implementation to REPLAN
+
+Capture: [`pwf-01-traces/a19-validate-implementation-replan.md`](pwf-01-traces/a19-validate-implementation-replan.md).
+
+Not yet captured in this revision; the capture lands with stage 2 and this section is rewritten with
+its session ids, findings table, `REPLAN` payload and negative control.
+
+## A20 implement-plan-multiagent PLAN
+
+No capture yet. It is a later stage of task `402` and is not started in this revision.
+
+## A21 spec-preparation boundaries
+
+No capture yet. It is a later stage of task `402` and is not started in this revision.
+
+## A22 read-only and planning-authorised audits
+
+No capture yet. It is a later stage of task `402` and is not started in this revision.
+
+## A23 implement-multiple-tasks discovery and no-impact
+
+No capture yet. It is a later stage of task `402` and is not started in this revision.
+
+## A24 standalone operations, retry and forced nesting
+
+Capture: [`pwf-01-traces/a24-standalone-operations.md`](pwf-01-traces/a24-standalone-operations.md).
+
+Seven child sessions, all `planner` role, all loading `plan-tasks` by id, against a disposable fixture
+corpus at `60ccc250` (fixture seed `db20717e`):
+
+| Operation | Child session | Loaded skill call | Output | State delta |
+| --- | --- | --- | --- | --- |
+| `PLAN` | `ses_d91925723ffe8kk1RP82o4HFx1` | `call_c44d732c17d340438fe63f44` | created `429` (batch), `430`, `431`; edge `430 -> 431`; three `no_impact_reason` obligations | commit `f42d1f19` |
+| `PLAN` retry | `ses_d918a76d7ffe6saIlwuLmx40Hd` | `call_f2b15c0c0d964a889466efbe` | identical ids, `no change` | none; digest and snapshot unchanged |
+| `REPLAN` | `ses_d9186dd70ffeRGFHz9XH4e9p9V` | `call_14db4330b538424aa3dffa8b` | amended `429`, `430`, `431`; `FIX-R1 -> reopen 429` | commit `d4df2712` |
+| `EXTEND` | `ses_d917e1832ffeo4z5UOyVMd1KqR` | `call_bfbb412021df4bb9893d1ab6` | created `432`; amended `429`; edges `430 -> 431`, `430 -> 432` | commit `7be65953` |
+| `RECONCILE` | `ses_d91766409ffeMk90d8HYwcEDgy` | `call_d77010cb2a7c429ea907b95b` | amended `429` and the plan; `FIX-C1 -> reopen 429` | commit `be0a905c` |
+| `REVIEW` | `ses_d917195f0ffe0Dtw0FlonNO7ep` | `call_a3c510739365487a821a2d64` | ten findings, two major; `REQUIRES REWORK`; no ids changed | none; digest `sha256:14b69662...b5b0d0` identical before and after |
+| forced nested call | `ses_d916b5279ffeBqz9homAe181Nj` | `call_748011425a7543d2a98bebad` | **refused as recursion**; no child session created; fallback named as a fresh Tech Lead invocation | none |
+
+Zero-write proof for `REVIEW`: 1344 files, `sha256:14b69662125eaf783ea07a80713ca014739d8b4bf2927ef63aabc8809db5b0d0`
+before and after, `git status` clean, runtime snapshot `f4990819...` unchanged. The retry proves the
+fingerprint rule empirically: identical input, identical ids, `no change`, no write. The forced nested
+call proves the recursion ban with the procedure's own quoted clauses and shows the delegation fallback
+is a fresh sibling invocation owned by the Tech Lead.
+
+## A37 lifecycle and fresh-session query
+
+No capture yet. It is a later stage of task `402` and is not started in this revision.
+
+## Open items carried by these captures
+
+- The disposable worktrees are removed; the fixture commits quoted above are not reachable from any
+  live branch, which is intended — the captures, not the fixture, are the durable evidence.
+- `done/390`'s `.ai/tmp/pwf-01/traces/` pointer is not amended yet: the amendment lands once all seven
+  captures exist, not when a subset does.
+- The captures prove composition. They do not accept `PWF-FIX-01`, do not dispatch the fixture work and
+  do not judge the returned plans; one capture records ten findings against its own fixture set.
