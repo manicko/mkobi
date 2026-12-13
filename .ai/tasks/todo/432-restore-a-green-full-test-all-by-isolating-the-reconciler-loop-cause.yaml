@@ -148,8 +148,14 @@ acceptance_criteria:
     holds stated in its docstring, a test that fails when the invariant is violated, and no behavioural
     change outside that function. The closure states the bound and the alternative that was refused.
   - >-
-    `uv run --no-sync python .ai/tools/roadmap.py check` reports `0 fail` and exits `0`, with the warning
-    count no higher than the 22 measured at `8e8727ae`.
+    `uv run --no-sync python .ai/tools/roadmap.py check` reports `0 fail` and exits `0` with no warning
+    class or instance introduced by this task against the revision's own baseline, which is 24 warnings at
+    `89b9f6d1`. Two of those 24 are honest pre-acceptance rows about other work that this task must leave
+    standing: `continuity: OBJ-001 is active with no continuation`, which clears when OBJ-001's continuation
+    is recorded, and `milestone-continuation: PWF-01 is in-progress with no open task`, which clears on
+    PWF-01's acceptance. The remaining 22 keep their owners; a new warning class, or a count above the
+    baseline, fails this criterion. Evidence: the `roadmap.py check` output at the change's revision,
+    compared class by class with the baseline at `89b9f6d1`.
 
 acceptance_evidence:
   - "The four probes and their readings at 8e8727ae, with the one that determines the cause named."
@@ -174,8 +180,9 @@ out_of_scope:
     The eight tests' behavioural expectations. They were written for the tick semantics the worker
     documents; this task changes how they are isolated, not what they assert.
   - >-
-    Every other pre-existing red or warning: the 22 `check` warnings, the legacy tolerances the loader
-    reports, and any test outside `tests/test_data_worker.py`. Each keeps its own owner.
+    Every other pre-existing red or warning: the pre-existing `check` warnings at the revision's
+    baseline, the legacy tolerances the loader reports, and any test outside `tests/test_data_worker.py`.
+    Each keeps its own owner.
   - >-
     PWF-01, task 396, research 383 and its findings, RTN-01, RTN-02, task 431, any report in `.ai/tasks/validation/`
     or `.ai/tmp/`, the objective ledger and the decision register.
