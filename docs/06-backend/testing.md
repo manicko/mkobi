@@ -993,6 +993,16 @@ environment changes have been undone, so a test that mutates `os.environ` cannot
 leak its configuration — including a foreign `JWT__SECRET_KEY` — into the next
 one, whatever the execution order.
 
+The harness value is restored by the fixture that branches it, not by a global
+teardown hook. `TestSettingsBase.clean_env` raises
+`UPLOAD__DATA_VOLUME_BUDGET_BYTES` to the guarded-tier value through
+`monkeypatch`, so its undo runs in the fixture's own ordered teardown. A raw
+`os.environ` write there would be reinstalled by a later `monkeypatch` undo after
+`_reset_config_cache` had restored the canonical value, and the next module's
+reconciler would take the aggregate-budget sweep branch against doubles that do
+not accept it. The ordered pair in `tests/test_config.py` pins the contract, and
+`tests/test_data_worker.py` asserts the post-condition after earlier modules.
+
 The manual `clear_config_cache()` calls inside tests are load-bearing, not
 redundant: a test that changes the environment and then reads configuration
 mid-test needs the cache cleared *before* that read, and teardown runs after it.

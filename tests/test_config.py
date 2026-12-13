@@ -1483,6 +1483,42 @@ class TestOwnedStagingRootRemoval:
         assert root in caplog.text
 
 
+class TestHarnessSettingsEnvironmentIsolation(TestSettingsBase):
+    """The guarded-tier volume budget cannot outlive the test that raises it.
+
+    ``TestSettingsBase.clean_env`` raises ``UPLOAD__DATA_VOLUME_BUDGET_BYTES`` to
+    the guarded-tier value for its own cases. The ordered pair pins the contract
+    that made a mixed session fail: a test that deletes the budget through
+    ``monkeypatch`` must still leave the harness value for the next test. With a
+    raw ``os.environ`` write in the fixture, ``monkeypatch``'s undo reinstalls
+    the raised value after the fixture's own teardown, so the second test reads
+    ``53687091200`` instead of ``0``; with the override on ``monkeypatch`` every
+    undo runs in the fixture's ordered teardown, and the next test observes the
+    harness value.
+    """
+
+    def test_a_settings_test_that_deletes_the_budget_through_monkeypatch(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        assert os.environ["UPLOAD__DATA_VOLUME_BUDGET_BYTES"] == str(53_687_091_200)
+        monkeypatch.delenv("UPLOAD__DATA_VOLUME_BUDGET_BYTES", raising=False)
+
+
+class TestHarnessSettingsEnvironmentIsolationAfter:
+    """Post-condition of the ordered pair; runs next in definition order.
+
+    Deliberately not a ``TestSettingsBase`` subclass: ``clean_env`` raises the
+    budget for every one of its own cases, so this observer stays outside that
+    fixture and reads what the preceding settings test left behind.
+    """
+
+    def test_the_next_test_observes_the_harness_budget(self) -> None:
+        from mkobi.config import get_config
+
+        assert os.environ.get("UPLOAD__DATA_VOLUME_BUDGET_BYTES") == "0"
+        assert get_config().upload.data_volume_budget_bytes == 0
+
+
 class TestEmailSettings(TestSettingsBase):
     """Tests for EmailSettings."""
 
