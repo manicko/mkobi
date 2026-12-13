@@ -31,6 +31,23 @@ written as a trace.
 | Method | one disposable `git worktree add --detach` per stage at the operating revision, fixture corpus inside it, removed once the stage's captures were committed here |
 | Child sessions | `opencode run --agent <role> --format json`, one process and one session per operation |
 
+## Live-tree digest window
+
+The trace runner measured `gentle-falcon` itself before, during and after the A23/A37 stages:
+
+| Moment | Whole tree | Scoped tree (`.ai/tmp/` excluded) | `git status` / HEAD |
+| --- | --- | --- | --- |
+| before any fixture work (13:19) | 1654 files, `sha256:9441fa54d86701ae82aafc5499e51a27d41da9884c32c3906c6a9eea22ab09b4` | 1352 files, tracked tree at `147c26d7` | clean / `147c26d7` |
+| after every fixture run, before the capture commits | 1672 files, `sha256:3b6a6d1862062408fc34278bc55ac378d056d4a6c8a4ae509c948a83adbb9e5f` | 1352 files, `sha256:330fe56242a56404cd0f42917003a8e2accaf2e60415474613a52ad1cabe6631` | clean / `147c26d7` |
+| after the capture commits | 1680 files, `sha256:dd612966ffe140c3ede1e6bacc60a895e104400ee34fa4fde873bb332e00cae0` | 1354 files, `sha256:3f8deafb441650fb54e6d6abc3d17ea497e16902189f2ae7f1e4642819082fe6` | clean / `c0934b44` |
+
+The whole-tree growth between rows 1 and 2 is exactly the trace runner's scratch under
+`.ai/tmp/pwf-01/` (seed scripts, prompts, session readers and probes); no fixture script wrote a
+tracked or non-scratch file, because the scoped digest stayed byte-identical while HEAD stayed
+`147c26d7`. The growth between rows 2 and 3 is exactly the two new capture files; `git diff
+--name-status 147c26d7..HEAD` lists only those files, this index and the one `done/390` amendment.
+`neon-pixel` was never opened.
+
 ## A19 validate-implementation to REPLAN
 
 Capture: [`pwf-01-traces/a19-validate-implementation-replan.md`](pwf-01-traces/a19-validate-implementation-replan.md).
