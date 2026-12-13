@@ -1,7 +1,7 @@
 id: '433'
 title: "Re-export the stale OpenAPI document in the pinned test-app image and prove the contracts lane clean"
 type: implementation
-status: pending
+status: done
 priority: high
 risk: medium
 roadmap_milestone: MNT-01
@@ -150,3 +150,52 @@ documentation_impact:
     artifacts are generated products whose content is not a documented claim. A command change would have
     made this obligation real; a re-export does not, and no new document is created to restate a route
     that already has one home.
+
+closure:
+  state: done
+  closed_by: implementor
+  closed_at: 2026-12-13
+  revision: >-
+    03a3f325484520acd01c5ee27f30465bb088be53, the artifact commit that re-exports
+    `.ai/context/openapi.json` and the TypeScript module it feeds; both gate readings below were
+    observed on that tree
+  evidence:
+    - >-
+      Drift proven before the repair: `docker compose -p mkobi-test -f docker/docker-compose.test.yml
+      run --rm --no-deps -v "$PWD/.ai/context:/app/.ai/context" test-app python
+      /app/.ai/tools/export_openapi.py --check` exits `1` with `OpenAPI document is out of date:
+      .ai/context/openapi.json` and `Regenerate it inside the pinned test-app image and commit the result.`
+    - >-
+      Re-exported in the pinned `test-app` image by the documented route (the same command without
+      `--check`): `Wrote OpenAPI document to .ai/context/openapi.json`, exit `0`. The artifact was never
+      hand-edited; its only author is the exporter.
+    - >-
+      The diff is a live-app change and is attributed: exactly two `components.schemas` `description`
+      fields moved, `GraphOverlap` and `OverlapReport`, whose expanded docstrings in
+      `src/mkobi/models/ingestion_batch.py` now document the aggregated-key level rule - `matching` decides
+      a Level 3 warning, `identical` and the per-graph counts are diagnostics only, and `date_overlap`
+      and `none` publish without a decision. The source docstrings match the exported text verbatim, so
+      the drift is the model's own since the last export, not an exporter defect; no route, operation,
+      schema or media type changed.
+    - >-
+      The projection follows the document: `npm --prefix frontend run generate` rewrote
+      `frontend/src/shared/api/generated/api.ts` (the same two doc-comments; `constraints.ts` unchanged),
+      and `npm --prefix frontend run check` exits `0` - `Generated API contract is current` for both
+      `api.ts` and `constraints.ts`.
+    - >-
+      `.\Makefile.ps1 config-check --contracts` exits `0` at the artifact commit, with all three pass
+      lines: `[pass] contracts.docker-engine: Docker engine 29.9.2 is available`;
+      `[pass] contracts.openapi-export: .ai/context/openapi.json matches the live application`;
+      `[pass] contracts.typescript-projection: the generated TypeScript modules match the committed
+      OpenAPI document`; `verdict: clean (exit 0)`.
+    - >-
+      The export is deterministic: a second run of the documented export command rewrote the artifact to
+      the identical SHA-256 `a70d8296130f2f6e8a6d16ce7039af48a90a5cab4c57f2c32e910cdbee2cd157`, so the
+      working tree carried no byte change.
+    - >-
+      `uv run --no-sync python .ai/tools/roadmap.py check` reports `0 fail, 24 warn (exit 0)`, class by
+      class identical to the baseline at `89b9f6d1` (continuity OBJ-001/OBJ-018; seven dependency rows;
+      milestone-continuation IA-01/PA-ING-05/PWF-01; six closure-state rows; two done-status rows; three
+      schema-missing-field rows; one task-status row). No new warning class or instance is introduced.
+    - >-
+      `uv run --no-sync python -m pytest tests/test_planning_docs.py -q --no-cov` is `33 passed`.
