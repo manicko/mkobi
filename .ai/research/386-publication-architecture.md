@@ -169,7 +169,7 @@ Shares of `store_ms` (%) — the reproducible quantity:
 | staging read + record construction | 35.74 | 39.80 | 37.30 | **37.30** |
 | **Python write-side assembly + validation** (`validate` + `addval` + `key` + `doc`) | 28.55 | 30.10 | 29.29 | **29.29** |
 | worker dict assembly | 1.97 | 0.96 | 1.05 | 1.05 |
-| **DB upsert round-trip** (`execute`) | 29.18 | 26.02 | 29.21 | **29.18** |
+| **DB upsert round-trip** (`execute`) - **not** pure server time: ~25.7 % of this span is the client-side JSON encode on the worker (~7.5 % of `store_ms`; see section 3), so server execution is ~21.7 % and every figure that reads this row as server time inherits the error | 29.18 | 26.02 | 29.21 | **29.18** |
 | DB probes (`graphs_exist` + stored-row probe) | 0.40 | 0.26 | 0.22 | 0.26 |
 | lease renewals (inside flush) | 0.29 | 0.18 | 0.21 | 0.21 |
 | gate query | 0.001 | 0.002 | 0.001 | 0.001 |
