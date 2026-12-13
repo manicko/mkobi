@@ -199,6 +199,20 @@ extra_context: |
       the executor that measured, and the register commit stands alone before any code commit.
       This is a condition of the phase: a ruling recorded by the party it judges is not a
       ruling.
+    - **The licensed scope includes the docstring the measurement falsified.** Phase C
+      delivers the correction of the claims at
+      `AggregatedDataRepository.dimension_presence_statement` (and `dimension_presence` if it
+      carries the same claim), alongside the two register rows: that *every arm is bounded by a
+      dashboard-keyed index on `aggregated_data`*, that *each answer stops at the first matching
+      row so the probe is never driven by the dashboard's stored row count when the key is
+      present*, and that *the negative branch scans the dashboard's slice*. Phase A measured all
+      three false - no dashboard-keyed index appeared in the present arm at 105,001 or 887,349
+      rows; the same statement at 887,349 rows examined 105,001 rows in 68.2 ms; and the
+      negative branch is the GIN's bitmap at the deployed shape and an empty GIN bitmap on the
+      real corpus. The corrected text states what the measurement supports and is committed in
+      Phase C, as the first commit after the standalone register commit, **not deferred to
+      Phase D** and not left in scratch: `.ai/tmp/388/PHASE-A.md` §7 must not remain the only
+      copy of the fact.
     - If the gate shows the presence arm is answered by the `dashboard_id` prefix and the GIN
       is dead weight, that is a ruling supported by a measurement - not an inference from
       `idx_scan = 0`. If the gate shows the GIN changes rows examined or buffers on the
@@ -322,6 +336,8 @@ files:
         name: "AggregatedDataRepository.dimension_presence_statement"
       - type: method
         name: "AggregatedDataRepository.dimension_presence"
+      - type: attribute
+        name: "the dimension_presence_statement docstring's three falsified claims (bounded by a dashboard-keyed index, first-matching-row stop, negative-branch slice scan) - corrected in Phase C with the ruling"
 
   - path: src/mkobi/db/models/aggregated_data.py
     targets:
@@ -535,7 +551,15 @@ acceptance_criteria:
   - >-
     Phase B criterion B2: the GIN's effect on the presence arm is measured on a populated
     table for both answers, with rows examined, buffers and execution time recorded with and
-    without it; the report states which answer the GIN actually helps and by how much.
+    without it; the report states which answer the GIN actually helps and by how much. **Every
+    figure is cited by arm and never by the clone alone:** **10,001 tuples / 1.44 ms** belongs to
+    the **100,000-row dashboard inside the 887,349-row clone** - not to the 677,349-row
+    standalone dashboard; **782,350 tuples / ~101 ms** belongs to the **677,349-row standalone
+    dashboard on that same clone**, scanned; and **1 tuple / 0.031 ms with an empty GIN bitmap**
+    belongs to the **delivery store** at 677,349 rows. The clone's negative-arm path and the
+    delivery store's disagree at nominally the same data, so **neither is the recorded scale**,
+    and Phase B must re-measure the negative arm without the GIN **on the delivery store**
+    before any ruling calls the index necessary or dead at that scale.
   - >-
     Phase B criterion B3: the unique btree's true size is separated from bloat using
     `pgstattuple` (`avg_leaf_density`, `free_percent`, `leaf_fragmentation`) plus `avg`, `max`
@@ -555,15 +579,32 @@ acceptance_criteria:
     `docs/00-overview/decision-register.md` - the GIN's necessity and the conflict-target
     shape - each carrying the gate evidence, the rejected alternative and the reopening
     condition. The row is written by a documentation owner dispatched by the tech lead who is
-    not the executor that measured, which is a condition of the phase, not advice.
+    not the executor that measured, which is a condition of the phase, not advice. The same
+    Phase C delivery includes the **docstring correction** at
+    `AggregatedDataRepository.dimension_presence_statement` (and `dimension_presence` if it
+    carries the same claim): the three claims Phase A falsified - bounded-by-a-dashboard-keyed
+    index on every arm, a first-matching-row stop that keeps the probe independent of the
+    stored row count, and a negative branch that scans the dashboard's slice - are replaced with
+    what the measurement supports, committed as the first commit after the standalone register
+    commit and not deferred to Phase D.
   - >-
     Phase C criterion C2: a ruling that the GIN is dead weight cites the gate measurement on
     a populated table (rows examined/buffers with and without it on the presence arm), never
     `idx_scan = 0` alone; a ruling that it is load-bearing cites the measured difference.
+    **Every figure it cites is attributed to its arm and never transferred between arms:**
+    **10,001 tuples / 1.44 ms** for the 100,000-row dashboard inside the 887,349-row clone,
+    **782,350 tuples / ~101 ms** for the 677,349-row standalone dashboard on that same clone,
+    and **1 tuple / 0.031 ms with an empty GIN bitmap** for the delivery store at 677,349 rows.
+    The clone's negative-arm path and the delivery store's disagree at nominally the same data,
+    so neither is the recorded scale.
   - >-
     Phase C criterion C3: if the evidence cannot separate "unused" from "unexercised", the
     row says so and no change is licensed; the exact licensed scope is empty and Phase D
-    applies nothing.
+    applies nothing. For this case the escape is explicit: a "dead weight" ruling that rests on
+    the clone is refused by C5, and a ruling that rests on the delivery store must name the
+    shape it measured - a standalone dashboard holding its own rows as a minority among other
+    dashboards' mass, which is the reachable production shape - rather than "677,349 rows on one
+    dashboard", which the product cannot reach because that corpus is package-bound.
   - >-
     Phase C criterion C4: the decision-register rows are committed alone before any code
     commit, and the exact licensed scope (or the measured `no-go`) is recorded before Phase D
@@ -637,13 +678,13 @@ acceptance_evidence:
   - "Phase A criterion A4: the throwaway-clone run with `idx_aggregated_data_dims_gin` dropped, the observed paths recorded under `.ai/tmp/388/`, the sensitivity proof on whichever case showed the change (the clone, or the synthetic case when the clone showed none), the statement of which outcome occurred and what it says about the index, and the green run on the delivered schema."
   - "Phase A criterion A5: the recorded baseline output plus `git rev-parse HEAD`, and the extended `test_both_probe_arms_reach_their_indexes` with the executed presence-arm assertion."
   - "Phase B criterion B1: the clone with/without-GIN publication comparison, the per-row and per-flush deltas, the `pg_stat_user_indexes.idx_tup_write` capture and the diagnostic label."
-  - "Phase B criterion B2: the populated-table presence-arm measurement with and without the GIN, with rows/buffers/time per answer and the statement of what it buys."
+  - "Phase B criterion B2: the populated-table presence-arm measurement with and without the GIN, with rows/buffers/time per answer, each figure attributed to its arm (10,001 tuples / 1.44 ms for the 100,000-row dashboard inside the 887,349-row clone; 782,350 tuples / ~101 ms for the 677,349-row standalone dashboard on that same clone; 1 tuple / 0.031 ms with an empty GIN bitmap for the delivery store at 677,349 rows), the statement of what it buys, and the negative-arm re-measurement without the GIN on the delivery store."
   - "Phase B criterion B3: the `pgstattuple` output and the `octet_length(dims::text)` distribution against the disputed key width, with live/total/bloat separated."
   - "Phase B criterion B4: the direct-`jsonb` versus `::text` btree comparison (size, build, insert cost, exact conflict grouping) and the corrected code comment and doc claim."
   - "Phase B criterion B5: the explicit statement that the evidence separates or cannot separate 'unused' from 'unexercised', with the measurement that would settle it if it cannot."
-  - "Phase C criterion C1: the quoted decision-register rows, one per ruling, each with gate evidence, rejected alternative and reopening condition, and the named documentation owner (not the measuring executor) who wrote them."
-  - "Phase C criterion C2: the ruling's cited populated-table presence-arm measurement, not `idx_scan = 0`."
-  - "Phase C criterion C3: the row's explicit 'cannot separate' statement and the empty licensed scope when it applies."
+  - "Phase C criterion C1: the quoted decision-register rows, one per ruling, each with gate evidence, rejected alternative and reopening condition, the named documentation owner (not the measuring executor) who wrote them, and the corrected `dimension_presence_statement` docstring committed as the first commit after the standalone register commit."
+  - "Phase C criterion C2: the ruling's cited populated-table presence-arm measurement, not `idx_scan = 0`, with each cited figure attributed to its arm and no figure transferred between the 100,000-row dashboard inside the clone, the 677,349-row standalone dashboard on the clone, and the delivery store."
+  - "Phase C criterion C3: the row's explicit 'cannot separate' statement and the empty licensed scope when it applies, including the explicit refusal of a clone-based 'dead weight' ruling and the named delivery-store shape for any ruling that rests there."
   - "Phase C criterion C4: the git history showing the standalone register commit before the first code commit, and the recorded exact licensed scope or `no-go`."
   - "Phase C criterion C5 (if a `no-go`): this task's own reproducible evidence (the presence-arm cost and access path, and the measured per-insert write cost), the residual's shares as `390` recorded them, and the named next decision."
   - "Phase D criterion D1: one before/after block per applied change with median, range, spread and the accept/revert decision."
