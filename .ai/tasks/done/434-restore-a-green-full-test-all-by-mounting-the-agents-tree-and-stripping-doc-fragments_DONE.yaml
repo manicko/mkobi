@@ -1,7 +1,7 @@
 id: '434'
 title: "Restore a green full test-all by mounting the .agents tree and resolving documentation path anchors"
 type: implementation
-status: pending
+status: done
 priority: high
 risk: high
 roadmap_milestone: MNT-01
@@ -244,3 +244,45 @@ amendments:
       scope keeps this task's oracle atomic while the gate's exit 0 stays with 436. Nothing is skipped,
       marked, deselected or retried, and `test-all` remains the same command with the same floor and
       selection. The original criterion and goal stay recorded above.
+
+closure:
+  state: done
+  closed_by: implementor
+  closed_at: 2026-12-14
+  revision: >-
+    8b4ed512211843054288c8d02f418e3efd52ae55, the harness-repair commit; the two-class selection, the
+    full gate run and the roadmap baseline were all observed on that tree (the planning commit that
+    follows changes only planning state and the already-rendered region, and this closure commit adds
+    the documentation sentence and the moved record, no test or product code)
+  evidence:
+    - >-
+      The two classes this task owns are green together in the gate container at 8b4ed512:
+      `.\Makefile.ps1 test-select tests/test_check_task_move.py tests/test_agent_entry_documentation.py
+      -q --no-cov` collects 56 items and reports `56 passed` (both files), so the read-only
+      `../.agents:/app/.agents` mount resolves the `.agents/skills/...` helper the planning suites run
+      and the fragment stripping in `_path_exists` resolves an anchored Markdown target.
+    - >-
+      The full `.\Makefile.ps1 test-all` run at 8b4ed512 reports `5 failed, 5435 passed, 139 skipped, 1
+      deselected, 64 warnings`, with zero `/app/.agents/skills/...` can't-open-file lines and
+      `tests/test_agent_entry_documentation.py::test_agent_entry_document_paths_exist` recorded PASSED:
+      both classes this task owns are gone from it. The five remaining failures are the four classes
+      this task does not own - the MNT-02 claim handle corrected in the same planning pass, the
+      in-container `docs-link` pair, the blank-diagnostics wire contract and the batch-recovery 2400 s
+      boundary - and the full gate's own exit 0 is task 436's oracle, not this task's acceptance.
+    - >-
+      The documentation obligation is fulfilled in `docs/06-backend/testing.md`: the canonical-gate
+      paragraph now states that `test-app` mounts the committed `.ai` and `.agents` trees read-only
+      (because the planning suites execute the `.agents/skills/implement-multiple-tasks/scripts/
+      check_task_move.py` helper through the container's interpreter and `.dockerignore` excludes both
+      trees), and that the agent-entry documentation check strips a Markdown target's `#fragment`
+      before it resolves the path, so an anchored link such as
+      `docs/00-overview/development-process.md#objective-lifecycle` resolves to the file the anchor
+      names.
+    - >-
+      `uv run --no-sync python .ai/tools/roadmap.py check` reports `0 fail, 24 warn (exit 0)` at the
+      branch tip, class by class the baseline: this task introduces no warning class or instance.
+      `uv run --no-sync ruff check tests/test_agent_entry_documentation.py` reports "All checks
+      passed", `ruff format --check tests/test_agent_entry_documentation.py` reports "1 file already
+      formatted", and the gate's own lint scope (`ruff check src tests alembic/env.py alembic/versions`)
+      passes; the only formatting drift ruff reports on the tree is the pre-existing preview-style
+      drift in the `tests/test_planning_*.py` and planning-move modules, untouched by this task.
