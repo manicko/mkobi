@@ -152,3 +152,134 @@ I performed none of the traced work and re-executed none of the traced sessions.
 comes from the committed captures, the index, the live tree at `ab8d51ee`, the git history, or a
 read-only query of the local session store. Where a claim could not be re-taken (item 6 above) it is
 listed as unverified rather than marked passed.
+
+---
+
+## Re-review at `dbe521c1`
+
+Re-review of the editorial correction of the 402 captures and index. The findings above are history and
+are not rewritten; this section records what the correction applied, what it got wrong, and the final
+verdict. I again ran none of the traced sessions.
+
+| Fact | Value |
+| --- | --- |
+| Reviewed revision | `dbe521c1` (HEAD), 8 files: the index and A19-A24/A37; `142 insertions(+), 58 deletions(-)` |
+| Prior review | `5ed9021d` |
+| Task record | `.ai/tasks/todo/402-...yaml`, **uncommitted by design** (`M` only), carries `amendments[].corrections` F1-F10 |
+| Gates I re-ran | `uv run --no-sync python .ai/tools/roadmap.py check` -> `0 fail, 23 warn (exit 0)` |
+| Method | re-read every corrected section; re-queried `session_v2`/`session_part` for the corrected ids, lifetimes, tool censuses and the fifth child; `git cat-file`/`git ls-tree`/`git show --numstat` for the commit facts; exported `1b67f825` to a scratch directory and re-ran its fixture suite |
+
+### My F6 was wrong
+
+**F6 was wrong, and the corrected capture is right.** I asserted that `7 passed` "cannot hold at the
+planning commit" because I inferred, from the capture's section order, that `1b67f825` preceded the
+implementor commits. I never checked the object graph, and the objects were in the shared store the whole
+time:
+
+- `git cat-file -p 1b67f825` -> `parent 34c41f335270cb110f5f06b4eb7c64a5ddc54c4c`. The chain is
+  `51166c77` (seed) -> `13ace208` (implementor 429) -> `34c41f33` (implementor 430) -> `1b67f825`
+  (planning write). The planning commit is the **last** commit of the fixture chain, not the first.
+- `git ls-tree -r --name-only 1b67f825 -- fixture_pwf01` lists all five paths, including both test
+  modules.
+- I exported `1b67f825` with `git archive`, ran `python -m pytest fixture_pwf01 --noconftest -q`, and got
+  **`7 passed`** (`6` in `test_cadence.py`, `1` in `test_cadence_note.py`), exactly as the corrected
+  capture states.
+
+So the original gate claim was true but under-documented - nothing in it said that `1b67f825` contains
+the implementor commits - and my finding turned that ambiguity into a false premise. The correction's
+parentage paragraph is the right fix, and I reproduced its result. F6 is withdrawn as a defect against
+the artifacts; the defect was mine. It survives only as a record-level problem (R2 below), because the
+`402` record still states my wrong premise as the correction to apply.
+
+### F1-F10: applied, and what I verified
+
+| Finding | Applied? | Independent verification |
+| --- | --- | --- |
+| F1 carrying commit per capture + index column | **yes** | `git log --diff-filter=A` per capture returns exactly the quoted commits: A19 `8bee9b25`, A20 `fd6fdf0c`, A21 `46b3c51e`, A22 `86cce772`, A23 `240a2457`, A24 `c0dfd13f`, A37 `c9fe6eb8`; the index carries the same seven in one table |
+| F2 A20 planner id | **yes** | `ses_d9135f1baffeSiC4C9UZ3LbSWU` resolves in `session_v2`; no occurrence of `ses_d9135f1a` remains in the captures or the index |
+| F3 A20 lifetime + fifth child | **yes** | `time_idle` = `13:11:13`; `ses_d9128ea61ffenkUALJmjnXM3hk` exists, `parent_id` = the run-1 caller, `12:58:39`-`13:07:30`, census **48** parts (`shell` 32, `read` 8, `grep` 5, `write` 2, `glob` 1) - the capture's numbers exactly; the caller's four writes are dated `13:08:46`-`13:09:42`, so the stated reason for the lifetime is real |
+| F4 run-2 tool call | **yes** | `call_40a12bbb1b814046afc7fff9` is a `plan-tasks` part of `ses_d9137a50bffehlTIgUZz9O4i6g` at `12:43:03`; the capture moves it to run 2 and also records run 2's own `implement-plan-multiagent` load `call_24aa0708bb1249ea8e265412` at `12:42:37` |
+| F5 A19 gate-lane statement | **yes** | The capture and the index row now read "no planning-state or committed write; one report under ignored `.ai/tmp/validate-impl/FIX-B02/gate-obj901-c1.md`", and the ignore-blindness of the snapshot is stated explicitly; the cited part `call_38ecdff0299c4a3186a653c1` is a completed `write` to that path at `12:20:33` |
+| F6 gate revision | **capture yes, record no** | The capture keeps `1b67f825`, proves the parentage and states the re-run; `7 passed` reproduced by me (above). The `402` record's `corrections[F6]` still says the revision "could not hold" and orders a move to `13ace208`/`34c41f33` - wrong (R2) |
+| F7 operating revisions | **yes** | `60ccc250` for A19/A24, `a857e88f` for A20/A21/A22, `147c26d7` for A23/A37; matches every capture header and my earlier measurement that the three revisions differ only in `.ai/tasks/validation/` |
+| F8 A21 planner id | **yes** | The index now quotes `ses_d9124e10fffeH7aNXRMPJLi1NA`, which resolves and matches the A21 capture |
+| F9 digest window | **yes, and stronger than labelled** | Row 1's live scoped digest is now explicitly "not taken", with the byte-identity claim withdrawn - the unverified item is labelled and no claim rests on it. The replacement fresh-checkout value is **reproducible**: using the algorithm in `.ai/tmp/pwf-01/digest.py`, an export of `147c26d7` gives `1344` files and `sha256:2a52149c8a4a1a494c03fab03d3cb8e74250fa2db1c52ca71e2fb4f594f13536`, character for character. The +8 explanation is also real: all eight named paths exist, are `git check-ignore`d, and carry `12-11`/`12-12` mtimes; a `147c26d7` export plus those eight files yields `1352`, and a `c0934b44` export plus them yields `1354`, so the restated scoped delta is verified. The rows' digests themselves remain live-tree measurements I cannot reproduce (different byte basis and the tree has since moved); that is unchanged and not a defect |
+| F10 numbers | **4 of 5 yes** | A19: `bd642cf7` numstat is `460 0` for the report path and the blob is `40491` bytes, `460` LF, `sha256 A87C...C8BB9` - both quoted values exact. A20: `13 s` at `12:54:49` and `11 s` at `12:54:51` both compute. A24: `61` matches the census. A22: `251 s`/`420 s` and `43`/`63` tool parts match the store exactly, including the `todowrite` 2 and `execute` 1 the correction now names. **A23 is not applied** (R3) |
+
+### The two unverified items
+
+1. **A21 `06_` content-level non-influence** - labelled unverified in the capture and the index, with the
+   stronger claim expressly downgraded to a limitation of the evidence. Correct handling. But the
+   sentence that carries the label asserts a store result that is false (R1 below).
+2. **Index digest-window row 1 live scoped digest** - labelled "live digest not taken", the earlier
+   byte-identity claim withdrawn, and the replacement value is one I reproduced exactly. This item is
+   cleanly handled, and the correction is better evidenced than the label claims.
+
+### New findings
+
+| id | Type | Finding |
+| --- | --- | --- |
+| R1 | `SPEC-DEVIATION` | **The A21 correction introduces a false store claim** (A21 capture §1 and the index). Both now say "no recorded tool part in the surviving post-approval analyst or planner session names `06_` (store query over all tool inputs)". The store shows **two tool inputs that name it** in `ses_d91262fc2ffe2Qp6uJOYkyw320`: the `edit` of `07_` at `13:02:17`, whose superseded Q-3 row quotes `06_a21_cadence_report_spec.md`, and the `subagent` prompt at `13:02:42`, which names it in a hard limit ("do not read it as input"). The planner session has `0`. The *substantive* statement is true and stays true: no `read`, `grep` or `shell` input opens or greps that file - the name appears only in the superseded Q-3 text, in the prohibition, and in directory listings (`git status`, `Get-ChildItem .ai/problems`, `git ls-files --others`). Restate it as "no tool input reads or greps `06_`", not "no tool part names `06_`" |
+| R2 | `SPEC-DEVIATION` | **The `402` record's `corrections[F6]` is false and does not describe what was applied.** It orders "restate the gate revision as the commit that carries the fixture module and its tests, `13ace208` with the tests at `34c41f33` ... the revision could not hold at the planning commit". `1b67f825` **is** the last commit (parent `34c41f33`), it carries all five fixture paths, and `7 passed` is reproducible there (above). The captures correctly kept `1b67f825` and added the parentage; the record must say that. As written it also breaks the record's own new acceptance criterion, which requires the rework to be applied "exactly as `amendments[].corrections` states it" |
+| R3 | `SPEC-DEVIATION` | **The `402` record's `corrections[F10]` claims an A23 correction that was not made.** It says "The A23 pair is explained, not reconciled away: the capture states what the 1 counts". The A23 capture is unchanged apart from its header: both runs still read "caller's count answer **1**" beside "Batch count measured by the caller **2**" with nothing that says what the `1` counts. Either state it in one line or drop the claim |
+
+### Advisories carried or added
+
+- **A1**: A20 §4.1 lists `C:\...\Temp\opencode\a20-pin-check.py` as a write; the store records that write
+  with `status: error` (permission rejected). One rejected attempt and one completed report is the
+  accurate reading; the current text over-counts rather than under-counts, so no claim is weakened.
+- **A2**: the index's new sentence "the corrections restate the disputed ids, times and counts to the
+  local store's observed values" does not describe F6 (parentage proof plus a re-run) or F9 (a claim
+  withdrawn and replaced with a checkout digest).
+- **A3** (unchanged from the first review): A37's blanket "pytest ran with `--noconftest`" still has one
+  counter-example in the recovery session (`python -m pytest fixture_pwf01/test_gate.py -q`).
+- **A4** (unchanged): A21's "Both runs observed the same no-planning-change invariant" still has a digest
+  pair for the second tree only.
+
+### Seven-row re-review tally
+
+| Scenario | First review | Re-review | Basis |
+| --- | --- | --- | --- |
+| A19 | ACCEPTED WITH ADVISORIES | **ACCEPTED** | F1/F5/F10 verified: report `460` LF, `sha256 A87C...`, numstat `460`; gate lane restated to "no planning-state or committed write, one report under ignored `.ai/tmp/`" with the snapshot's blind spot named, and the write part located (`12:20:33`) |
+| A20 | REQUIRES REWORK | **ACCEPTED WITH ADVISORIES** | F1/F2/F3/F4/F6/F10 verified: id resolves; lifetime `13:11:13`; fifth child with its exact `48`-part census, write paths and the caller's `13:08:46`-`13:09:42` writes; run-2 attribution; parentage proven and `7 passed` reproduced by me. Only A1 remains |
+| A21 | ACCEPTED WITH ADVISORIES | **REQUIRES REWORK** | F1/F10 applied and the `06_` non-influence is correctly labelled unverified, but the sentence carrying it states a store result the store contradicts (R1); A4 unchanged |
+| A22 | ACCEPTED WITH ADVISORIES | **ACCEPTED** | `251 s`/`420 s` and `43`/`63` tool parts match the store exactly, including `todowrite` 2 and the read-only `execute` |
+| A23 | ACCEPTED | **ACCEPTED WITH ADVISORIES** | F1 applied and the no-planning claim still holds; the F10 clarification the record says exists does not (R3) |
+| A24 | ACCEPTED | **ACCEPTED** | F1/F10 verified; `61` tool calls matches the census |
+| A37 | ACCEPTED | **ACCEPTED** | F1 verified; A3 unchanged |
+
+Index: F1, F7, F8, F9 verified; R1's sentence and A2 are its two remaining items.
+
+### Scope and gates after the correction
+
+| Gate | Result | Evidence |
+| --- | --- | --- |
+| Correction limited to the captures and the index | **PASS** | `git diff --name-status 5ed9021d..HEAD` = 8 files, all under `.ai/tasks/validation/`; `147c26d7..HEAD` = 10 files, all under `.ai/tasks/validation/` plus the `390` amendment |
+| Task record holds only its `amendments` | **PASS (by design)** | the working tree has exactly one entry, `M .ai/tasks/todo/402-...yaml`; the diff adds only `source_findings`, `amendments` and one appended acceptance criterion; left uncommitted and unreverted as instructed |
+| Live corpus otherwise unchanged | **PASS** | no ledger, registry, plan, task, `docs/` or `src/` path in either diff; `git status` otherwise clean |
+| `check` stays `0 fail` | **PASS** | `0 fail, 23 warn (exit 0)` |
+| `PWF-01` still `in-progress`, `402` still `pending` | **PASS** | unchanged by the correction commit; this review moves neither |
+
+### Final verdict
+
+**`REQUIRES REWORK`** - the correction is right on eight of ten items and its two best fixes (F6's
+parentage, F9's reproducible checkout digest) are stronger than the review asked for. Three bounded
+statements must change and nothing must be re-executed:
+
+1. **R1** - restate the A21/index `06_` sentence as "no tool input reads or greps it", naming the two
+   mentions that do exist (the superseded Q-3 text and the planner's prohibition).
+2. **R2** - correct `402`'s `corrections[F6]` to what the artifact proves: `1b67f825` is the last commit,
+   its parent is `34c41f33`, it carries all five fixture paths, and `7 passed` holds there. My original
+   F6 premise was false and must not survive in the durable record.
+3. **R3** - apply the A23 one-line clarification or drop the record's claim that it exists.
+
+No capture, index row or gate line is missing, no traced session needs re-running, and no mandatory item
+is blocked. Under the rule that a wrong correction returns `REQUIRES REWORK`, this is a rework of three
+sentences in the artifacts and the task record, not of the evidence.
+
+### Independence statement (re-review)
+
+I still performed none of the traced work. For this re-review I read the corrected artifacts, re-queried
+the local session store read-only, read commit objects, and exported one fixture commit to a scratch
+directory outside the repository to re-run a six-plus-one case pytest suite. I did not modify, revert or
+commit the task record, and I did not touch `neon-pixel`.
