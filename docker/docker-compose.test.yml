@@ -217,6 +217,11 @@ services:
       # same way Makefile.ps1 and docs/ are mounted.
       - ../AGENTS.md:/app/AGENTS.md:ro
       - ../.ai:/app/.ai:ro
+      # The planning suites execute
+      # .agents/skills/implement-multiple-tasks/scripts/check_task_move.py
+      # through the container's interpreter. .dockerignore excludes .agents, so
+      # the tree is not in the image: mount it read-only, the same way .ai is.
+      - ../.agents:/app/.agents:ro
       # .ai/tools/config_check.py reads frontend/src/app/routes.tsx for the
       # offline.spa-route-segments guard, and tests/test_config.py copies the
       # route source into its fixture. The test image carries no frontend/ tree

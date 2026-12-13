@@ -303,6 +303,33 @@ class TestAgentEntryDocumentationPathsExist:
         )
 
 
+class TestPathResolverStripsDocumentFragments:
+    """An anchored Markdown target normalises to the file it names.
+
+    The anchored link ``docs/.../development-process.md#objective-lifecycle``
+    names a document and an anchor within it; ``_normalise_root_relative`` strips
+    the fragment so the file probe resolves the document, a missing document
+    still fails, and a pure fragment is never a filesystem path.
+    """
+
+    def test_a_repo_relative_target_with_an_anchor_normalises_to_its_file(self) -> None:
+        normalised = _normalise_root_relative(
+            "docs/00-overview/development-process.md#objective-lifecycle"
+        )
+        assert normalised == "docs/00-overview/development-process.md"
+        assert _path_exists(normalised)
+
+    def test_a_missing_path_still_fails_even_with_an_anchor(self) -> None:
+        normalised = _normalise_root_relative(
+            "docs/00-overview/does-not-exist.md#objective-lifecycle"
+        )
+        assert normalised == "docs/00-overview/does-not-exist.md"
+        assert not _path_exists(normalised)
+
+    def test_a_pure_fragment_is_not_a_filesystem_path(self) -> None:
+        assert _normalise_root_relative("#objective-lifecycle") is None
+
+
 class TestAgentEntryInventoryCoversAllRoutes:
     """The committed inventory and the live application agree exactly."""
 
