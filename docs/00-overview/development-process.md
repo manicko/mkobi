@@ -181,6 +181,21 @@ A task that leaves the open queue records how it ended in a `closure` block. The
 
 Research and audit tasks add two fields, because their outcome is a decision rather than a diff: `research_verdict` is `go`, `go-with-changes` or `no-go`, and `residual_items` lists one `{id, disposition, owner?, detail?}` per material finding, with `disposition` naming what happens to the finding rather than restating it.
 
+That `disposition` value is a closed set, and each value obliges the entry to name the fields that make it checkable:
+
+| `disposition` | What it means | What the entry must name |
+| --- | --- | --- |
+| `reopen <task id>` | The finding reopens a named task: amended in place when that task is open, cited by a new task that says why a closed task's result is insufficient | The task id |
+| `new task` | The work is carried forward by a task | The target task id |
+| `mapped_to_objective` | The finding is carried by an objective rather than a task | `OBJ-NNN` and the criterion it changes |
+| `pending_decision` | An owner decision is open and nothing is authored against it | The decision request, the owner and what the answer unblocks |
+| `verified_no_change` | The finding is verified and no further change is needed | The evidence and the revision it was observed at |
+| `accepted_as_bound` | The finding is accepted as a bounded limit | The owner, the exact accepted wording and the report |
+| `rejected` | The finding is refused | The authority, the rationale and the date |
+| `bounded_deferred` | The finding is deferred with a route back | The owner, the re-entry condition and the review date |
+
+A value outside this set is undisposed, and an undisposed material finding refuses a research or audit closure and blocks the objective or milestone gate. A link to a report, a sentence in chat or a task created without naming its finding is not a disposition. Authoring one is the [Residual disposition](../../.agents/skills/plan-tasks/SKILL.md#residual-disposition) procedure; the vocabulary is fixed here and its steps stay there.
+
 Who writes it: the actor that owns the transition. An implementor closes `done` with the evidence that proves the work; an independent validator or the maintainer closes `accepted`; a maintainer or validator closes `cancelled` with the reason. No task writes `accepted` for itself, and a closure never follows from the file having moved.
 
 A batch parent's `done` is not one task's verdict but the integrated acceptance of its whole set, and the closure helper every task move already runs refuses it until eight conditions hold: every member is terminal (`BATCH-MEMBER-OPEN`), every acceptance criterion is mapped to evidence exactly once (`BATCH-CRITERION-UNMAPPED`), the acceptor is not the batch `executor` (`BATCH-SELF-ACCEPTANCE`), a durable validation report is cited (`BATCH-VALIDATION-ARTEFACT-MISSING`), every research or audit member is disposed (`BATCH-MEMBER-UNDISPOSED`), no member verifies another member of the same executor (`BATCH-VERIFIER-NOT-INDEPENDENT`), each cancelled member is covered by an owner-authorised amendment (`BATCH-CANCELLED-UNAMENDED`), and no member is open after the parent recorded `done` (`BATCH-MEMBER-REOPENED`). The conditions themselves are stated once in [Execution batches](#execution-batches). The helper is the only writer-side gate, so no alternate route records a parent's `done`, and the same helper re-runs over the settled queue as `closure-state` (see [Checks](#checks)).
