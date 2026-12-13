@@ -57,7 +57,7 @@ related:
 | [MAINT-01](roadmap/r-06-maintenance-quality.md#maint-01) | in-progress | tech-lead | none | 4 / 3 / 0 | 383 - Diagnose and fix the mixed-session defect that hangs `test-fresh` |
 | [PWF-01](roadmap/r-06-planning-workflow.md#pwf-01) | in-progress | tech-lead | active 1 | 0 / 0 / 0 | Acceptance gate: no open task; 8 delivered task(s) await acceptance |
 | [EB-01](roadmap/r-07-execution-batch.md#eb-01) | in-progress | tech-lead | active 1 | 2 / 0 / 2 | 414 blocked - prerequisite 413 is blocked: external blocker: Owner `maintainer`. The `PERF-01` and `PERF-02` records live only on the independent, still-developing branch `worktree/mkobi-neon-pixel-926ae853` in `C:\py_dev\mkobi\.worktrees\neon-pixel`, which is diverged from this branch and has independently reused task ids `381`-`386`, plan number `97` and track `r-06`. That line may not be modified, merged, rebased, renumbered or cleaned now, and this branch's task `386` is `done/386-implement-shared-readiness-and-integrity_DONE.yaml`, an unrelated planning task, while plan `97` here is the outcome-driven planning workflow. The migration cannot name a record that is not present on this branch, and inventing a parallel copy would create the second state this milestone exists to remove. The blocker is therefore the integration of that line into `feat/react`, not a missing decision: the maintainer has ruled (2026-12-13), and the ruling records that both branches stay active and independent until the line is completed and integrated. |
-| [RTN-01](roadmap/r-06-planning-workflow.md#rtn-01) | in-progress | tech-lead | active 1 | 0 / 0 / 0 | Acceptance gate: no open task; 1 delivered task(s) await acceptance |
+| [RTN-01](roadmap/r-06-planning-workflow.md#rtn-01) | in-progress | tech-lead | achieved 1 | 0 / 0 / 0 | Acceptance gate: no open task; 1 delivered task(s) await acceptance |
 | [AMC-01](roadmap/r-06-planning-workflow.md#amc-01) | planned | tech-lead | active 1 | 1 / 1 / 0 | 428 - Record each amendment's change class and prove a clarifies cannot remove an obligation |
 | [RTN-02](roadmap/r-06-planning-workflow.md#rtn-02) | planned | tech-lead | active 1 | 0 / 0 / 0 | No open task names this milestone; owner must plan work or record the decision |
 
@@ -95,7 +95,7 @@ flowchart TD
     o_OBJ_013["OBJ-013 · rejected"]
     o_OBJ_014["OBJ-014 · active"]
     o_OBJ_015["OBJ-015 · achieved"]
-    o_OBJ_016["OBJ-016 · active"]
+    o_OBJ_016["OBJ-016 · achieved"]
     o_OBJ_017["OBJ-017 · active"]
     o_OBJ_018["OBJ-018 · active"]
     m_AMC_01 --> o_OBJ_017
@@ -626,7 +626,7 @@ flowchart TD
 flowchart TD
     g_acceptance_OBJ_016["acceptance · RTN-01 acceptance review: prove the three accepts_when items at a pinned revision and record whether the milestone is awaiting acceptance or aband…"]
     m_RTN_01["RTN-01 · Acceptance retention scope ownership · in-progress"]
-    o_OBJ_016["OBJ-016 · active"]
+    o_OBJ_016["OBJ-016 · achieved"]
     t_427["427 · done · implementation"]
     g_acceptance_OBJ_016 -.-> o_OBJ_016
     m_RTN_01 --> o_OBJ_016

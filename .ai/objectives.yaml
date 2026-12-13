@@ -1356,46 +1356,43 @@ objectives:
     decided_at: 2026-12-13
     rationale: The maintainer accepted the independent qualification at the reports revision; the F-03
       gap is deferred by AM-2 and F-04/F-05 are advisories.
-
 - id: OBJ-016
-  statement: 'An acceptance pass deletes a research record only when the milestone can claim it: one
-    of the milestone''s own task records names the record as its evidence source or produced deliverable,
-    or the milestone''s plan cites it and no other milestone''s plan or task and no decision record
-    claims it. A plan citation of another owner''s research is provenance and never makes that record
-    disposable, while the preflight stays in place as the backstop that refuses a deletion set which
-    would take another owner''s evidence.
+  statement: 'An acceptance pass deletes a research record only when the milestone can claim it: one of
+    the milestone''s own task records names the record as its evidence source or produced deliverable,
+    or the milestone''s plan cites it and no other milestone''s plan or task and no decision record claims
+    it. A plan citation of another owner''s research is provenance and never makes that record disposable,
+    while the preflight stays in place as the backstop that refuses a deletion set which would take another
+    owner''s evidence.
 
     '
   owner: tech-lead
   milestone: RTN-01
   kind: maintenance
-  maintenance_justification: 'Retention already existed and was already stated as the life of the
-    milestone, and the scope construction delivered for PWF-01 by task 397 (commit c086e666) selects
-    research by citation rather than by ownership. Repairing that selection restores behaviour the
-    repository already promises instead of adding a capability, so the work is classified maintenance:
-    the defect refused the AMD-01 acceptance dry run at 2c8eb118 and blocked no product behaviour of
-    its own.
+  maintenance_justification: 'Retention already existed and was already stated as the life of the milestone,
+    and the scope construction delivered for PWF-01 by task 397 (commit c086e666) selects research by
+    citation rather than by ownership. Repairing that selection restores behaviour the repository already
+    promises instead of adding a capability, so the work is classified maintenance: the defect refused
+    the AMD-01 acceptance dry run at 2c8eb118 and blocked no product behaviour of its own.
 
     '
   scope: 'The ownership test in `.ai/tools/planning_retention.py` for research records - the predicate
     the scope construction applies and the preflight keeps as its backstop - together with its regression
-    fixtures in `tests/test_planning_retention.py` and the retention clause in
-    `docs/00-overview/development-process.md` that states ownership rather than citation. It does not
-    absorb the preflight refusals themselves, the archive and receipt protocol, the amendment history,
-    the `405` or `AM-1` records that cite the foreign artifact, the F-03 authority gap another lane
-    owns, or the mention-based selection of validation, lane and audit reports, which is recorded as a
-    bounded deferral with its own re-entry.
+    fixtures in `tests/test_planning_retention.py` and the retention clause in `docs/00-overview/development-process.md`
+    that states ownership rather than citation. It does not absorb the preflight refusals themselves,
+    the archive and receipt protocol, the amendment history, the `405` or `AM-1` records that cite the
+    foreign artifact, the F-03 authority gap another lane owns, or the mention-based selection of validation,
+    lane and audit reports, which is recorded as a bounded deferral with its own re-entry.
 
     '
-  state: active
+  state: achieved
   criteria:
   - id: C1
-    statement: 'A research record enters the deletion set only when the milestone can claim it, and
-      another owner always wins: a record a second milestone''s plan cites, a record a second milestone''s
-      task names in `source_reference` or in `files`/`deliverables`, and a record a decision-register
-      row or an ADR cites are all absent from `purge_scope`. Evidence: the fixture where a milestone
-      plan cites a foreign research record another milestone''s task owns, which fails at 2c8eb118 and
-      passes after the change.
+    statement: 'A research record enters the deletion set only when the milestone can claim it, and another
+      owner always wins: a record a second milestone''s plan cites, a record a second milestone''s task
+      names in `source_reference` or in `files`/`deliverables`, and a record a decision-register row or
+      an ADR cites are all absent from `purge_scope`. Evidence: the fixture where a milestone plan cites
+      a foreign research record another milestone''s task owns, which fails at 2c8eb118 and passes after
+      the change.
 
       '
     mandatory: true
@@ -1403,8 +1400,8 @@ objectives:
   - id: C2
     statement: 'The preflight is unchanged as the backstop and ownership still deletes: a forced deletion
       set containing a foreign record is still refused under `shared-evidence` and `decision-reference`,
-      and the milestone''s own research record is still in the scope and still removed by an apply.
-      Evidence: the refusal fixture and the own-artifact negative control.
+      and the milestone''s own research record is still in the scope and still removed by an apply. Evidence:
+      the refusal fixture and the own-artifact negative control.
 
       '
     mandatory: true
@@ -1423,8 +1420,8 @@ objectives:
       milestone plan mentions into the disposable set, and the preflight refusals that caught it'
     findings: []
   - source: docs/00-overview/development-process.md
-    section: 'Retention and hygiene - the "a milestone artifact" principle and the deleted-at-acceptance
-      row that still reads "every research record they or the milestone cite"'
+    section: Retention and hygiene - the "a milestone artifact" principle and the deleted-at-acceptance
+      row that still reads "every research record they or the milestone cite"
     findings: []
   amendments: []
   continuation:
@@ -1432,6 +1429,30 @@ objectives:
     title: 'RTN-01 acceptance review: prove the three accepts_when items at a pinned revision and record
       whether the milestone is awaiting acceptance or abandoned (task 427 verification)'
     owner: maintainer
+  result:
+    summary: 'RTN-01 fulfils OBJ-016: the acceptance pass now selects research by ownership, the preflight
+      remains the backstop, and the documents state ownership.'
+    evidence:
+    - criterion: C1
+      path: tests/test_planning_retention.py
+      revision: 4810c40c
+      observed: the foreign-claim forms are excluded with the record present, own research in both forms
+        is deleted, the mutual-report fixture passes
+    - criterion: C2
+      path: tests/test_planning_retention.py
+      revision: 4810c40c
+      observed: the preflight is unchanged and a forced foreign record is still refused under shared-evidence
+        and decision-reference; 46 passed
+    - criterion: C3
+      path: docs/00-overview/development-process.md
+      revision: 4810c40c
+      observed: the Retention-and-hygiene row and the Validation-and-rework consolidated-report sentence
+        state ownership; the module docstring matches
+  disposition:
+    decided_by: maintainer
+    decided_at: 2026-12-13
+    rationale: The maintainer accepted the independent verification of 427 and the ownership rule of 431;
+      the W1 deferral is satisfied by RTN-02/431 and recorded in the retained OBJ-018.
 - id: OBJ-017
   statement: 'The authority policy''s four change classes are all reachable from recorded data: an amendment
     records which class it belongs to, the loader, the `amend` CLI and the acceptance gate read that recorded
@@ -1442,14 +1463,15 @@ objectives:
   owner: tech-lead
   milestone: AMC-01
   kind: product
-  scope: 'The recorded change class in the amendment schema and the one matrix in `planning_authority`, together
-    with the three consumers that must stop supplying the class themselves - `planning_state` at load, the
-    `amend` CLI in `planning_lifecycle` and `planning_acceptance` at the gate - their regression fixtures,
-    the backward-compatibility rule for a record that carries no recorded class, and the documentation that
-    states the recorded class and the matrix. It does not absorb the two advisories the same acceptance bounded
-    (a proven evidence row that does not print its approval revision and date, and the warning baseline the
-    `check` lane carries), the accepted text of the register rows it rests on, the retention scope `RTN-01`
-    owns, the branch reconciliation `EB-01` waits for, or any reopening of an achieved objective.
+  scope: 'The recorded change class in the amendment schema and the one matrix in `planning_authority`,
+    together with the three consumers that must stop supplying the class themselves - `planning_state`
+    at load, the `amend` CLI in `planning_lifecycle` and `planning_acceptance` at the gate - their regression
+    fixtures, the backward-compatibility rule for a record that carries no recorded class, and the documentation
+    that states the recorded class and the matrix. It does not absorb the two advisories the same acceptance
+    bounded (a proven evidence row that does not print its approval revision and date, and the warning
+    baseline the `check` lane carries), the accepted text of the register rows it rests on, the retention
+    scope `RTN-01` owns, the branch reconciliation `EB-01` waits for, or any reopening of an achieved
+    objective.
 
     '
   state: active
@@ -1457,50 +1479,52 @@ objectives:
   - id: C1
     statement: 'An amendment records its change class in a named field of its own, with a closed vocabulary
       equal to the classes the authority policy declares, and the loader, the `amend` CLI and the acceptance
-      gate read that recorded value instead of supplying the unchanged-scope class themselves; the field is
-      not the existing `field` key, which keeps meaning authority to reduce or defer mandatory scope, and
-      recording a class never turns a criterion replacement into a scope reduction. Evidence: the schema and
-      the three call sites, and the refusal that rejects a replacement stored as a scope reduction.
+      gate read that recorded value instead of supplying the unchanged-scope class themselves; the field
+      is not the existing `field` key, which keeps meaning authority to reduce or defer mandatory scope,
+      and recording a class never turns a criterion replacement into a scope reduction. Evidence: the
+      schema and the three call sites, and the refusal that rejects a replacement stored as a scope reduction.
 
       '
     mandatory: true
     requires_discovery: false
   - id: C2
     statement: 'All four change classes resolve through the one matrix in `planning_authority.py`: a clarification
-      and a strengthening are approvable by a validator or the maintainer, while a weakening, a change of product
-      intent, an expansion of mandatory scope and the removal of an obligation require the maintainer. Each
-      unauthorised approver is refused at load, at the CLI and at the gate, and no consumer holds a second copy
-      of the matrix. Evidence: the per-class and per-role matrix presentation, and the three refusal sites.
+      and a strengthening are approvable by a validator or the maintainer, while a weakening, a change
+      of product intent, an expansion of mandatory scope and the removal of an obligation require the
+      maintainer. Each unauthorised approver is refused at load, at the CLI and at the gate, and no consumer
+      holds a second copy of the matrix. Evidence: the per-class and per-role matrix presentation, and
+      the three refusal sites.
 
       '
     mandatory: true
     requires_discovery: false
   - id: C3
-    statement: 'The negative control holds: a change whose recorded class is an obligation removal cannot be
-      approved as a clarification, because the approver requirement follows the recorded class and not the
-      author''s label; a validator approval of that record is refused at load, at the CLI and at the gate,
-      while a maintainer approval of the same record clears. Evidence: the single fixture read at all three
-      sites, with both approvers.
+    statement: 'The negative control holds: a change whose recorded class is an obligation removal cannot
+      be approved as a clarification, because the approver requirement follows the recorded class and
+      not the author''s label; a validator approval of that record is refused at load, at the CLI and
+      at the gate, while a maintainer approval of the same record clears. Evidence: the single fixture
+      read at all three sites, with both approvers.
 
       '
     mandatory: true
     requires_discovery: false
   - id: C4
-    statement: 'Backward compatibility is decided and stated: an amendment that carries no recorded class keeps
-      today''s meaning, resolved once in the loader as the unchanged-scope class, so the live approved replacement
-      of `OBJ-001/C8` still loads, renders and resolves to its effective text, while a value present but outside
-      the closed vocabulary is refused with an actionable code naming the field and the permitted values.
-      Evidence: the unchanged live record, its rendered effective text, and the refusal of an out-of-vocabulary
-      value.
+    statement: 'Backward compatibility is decided and stated: an amendment that carries no recorded class
+      keeps today''s meaning, resolved once in the loader as the unchanged-scope class, so the live approved
+      replacement of `OBJ-001/C8` still loads, renders and resolves to its effective text, while a value
+      present but outside the closed vocabulary is refused with an actionable code naming the field and
+      the permitted values. Evidence: the unchanged live record, its rendered effective text, and the
+      refusal of an out-of-vocabulary value.
 
       '
     mandatory: true
     requires_discovery: false
   - id: C5
-    statement: 'Criterion amendments in `docs/00-overview/development-process.md` names the recorded class, its
-      closed vocabulary and the one matrix, and the register gains an appended row that supersedes the accepted
-      `AM-2` row - never an edit of it - recording that every class is selectable and the negative control is
-      proven. Evidence: the amended clause, the new register row, and a `check` verdict with no new failure.
+    statement: 'Criterion amendments in `docs/00-overview/development-process.md` names the recorded class,
+      its closed vocabulary and the one matrix, and the register gains an appended row that supersedes
+      the accepted `AM-2` row - never an edit of it - recording that every class is selectable and the
+      negative control is proven. Evidence: the amended clause, the new register row, and a `check` verdict
+      with no new failure.
 
       '
     mandatory: true
@@ -1508,55 +1532,54 @@ objectives:
   sources:
   - source: docs/00-overview/decision-register.md
     section: 'the `AM-2` row the maintainer records on 2026-12-13 at the acceptance of the requirement-amendment
-      milestone: the authority policy declares four change classes, only the unchanged-scope class is reachable
-      from recorded data, a validator can therefore approve a clarification that removes an obligation, and exactly
-      one follow-up task is authorised to make all four classes selectable and prove the negative case'
+      milestone: the authority policy declares four change classes, only the unchanged-scope class is
+      reachable from recorded data, a validator can therefore approve a clarification that removes an
+      obligation, and exactly one follow-up task is authorised to make all four classes selectable and
+      prove the negative case'
     findings:
     - AM-2
   amendments: []
 - id: OBJ-018
   statement: 'An acceptance pass deletes a validation, lane or audit report only when the milestone can
-    claim it: the report is named for the milestone, or its path names no milestone and exactly one
-    milestone claims it as its plan''s citation, a task''s evidence source, a produced deliverable, or the
-    verification evidence a task closed on. A report that merely names the milestone in its text is not
-    disposable, a report another milestone is named for or claims is never disposable by this one, and the
-    preflight stays in place as the backstop that refuses a deletion set which would take another owner''s
-    evidence.
+    claim it: the report is named for the milestone, or its path names no milestone and exactly one milestone
+    claims it as its plan''s citation, a task''s evidence source, a produced deliverable, or the verification
+    evidence a task closed on. A report that merely names the milestone in its text is not disposable,
+    a report another milestone is named for or claims is never disposable by this one, and the preflight
+    stays in place as the backstop that refuses a deletion set which would take another owner''s evidence.
 
     '
   owner: tech-lead
   milestone: RTN-02
   kind: maintenance
-  maintenance_justification: 'Retention already existed and was already stated as the life of the
-    milestone, and the scope construction delivered for PWF-01 by task 397 selects validation, lane and
-    audit documents by the milestone token in their text rather than by ownership. Repairing that
-    selection restores behaviour the repository already promises instead of adding a capability, so the
-    work is classified maintenance: the defect refuses the RTN-01 acceptance dry run whole and would
-    silently delete RTN-01''s only verification report at PWF-01''s, and it blocks no product behaviour of
-    its own.
+  maintenance_justification: 'Retention already existed and was already stated as the life of the milestone,
+    and the scope construction delivered for PWF-01 by task 397 selects validation, lane and audit documents
+    by the milestone token in their text rather than by ownership. Repairing that selection restores behaviour
+    the repository already promises instead of adding a capability, so the work is classified maintenance:
+    the defect refuses the RTN-01 acceptance dry run whole and would silently delete RTN-01''s only verification
+    report at PWF-01''s, and it blocks no product behaviour of its own.
 
     '
-  scope: 'The ownership test in `.ai/tools/planning_retention.py` for the validation, lane and audit
-    documents `_add_mentioned` selects - the predicate the scope construction applies and the preflight
-    keeps as its backstop - together with its regression fixtures in `tests/test_planning_retention.py`
-    and the retention clauses in `docs/00-overview/development-process.md` that state ownership rather
-    than mention. It does not absorb the research selection task 427 delivered, the preflight refusals
-    themselves, the archive and receipt protocol, the amendment history, any validation report or the
-    findings it carries, the two candidate acceptances this work unblocks, or any route to a report that
-    no live record claims. This objective is the re-entry the W1 deferral recorded by task 427 and carried
-    in OBJ-016''s scope names, and it is the retained home of that fact.
+  scope: 'The ownership test in `.ai/tools/planning_retention.py` for the validation, lane and audit documents
+    `_add_mentioned` selects - the predicate the scope construction applies and the preflight keeps as
+    its backstop - together with its regression fixtures in `tests/test_planning_retention.py` and the
+    retention clauses in `docs/00-overview/development-process.md` that state ownership rather than mention.
+    It does not absorb the research selection task 427 delivered, the preflight refusals themselves, the
+    archive and receipt protocol, the amendment history, any validation report or the findings it carries,
+    the two candidate acceptances this work unblocks, or any route to a report that no live record claims.
+    This objective is the re-entry the W1 deferral recorded by task 427 and carried in OBJ-016''s scope
+    names, and it is the retained home of that fact.
 
     '
   state: active
   criteria:
   - id: C1
-    statement: 'Reports enter the deletion set by ownership, in both directions: a report the milestone is
-      named for, or one whose path names no milestone and that exactly one milestone claims through its
-      plan, a task''s evidence source, a produced deliverable or the closure evidence a task closed on, is
-      in `purge_scope`, while a report another milestone is named for or claims, and a report that only
-      names the milestone in its text, are absent. Evidence: the mutual-report fixture, which fails at
-      4752b043, and the two live acceptance dry runs, where neither set names the other milestone''s report
-      and neither refuses.
+    statement: 'Reports enter the deletion set by ownership, in both directions: a report the milestone
+      is named for, or one whose path names no milestone and that exactly one milestone claims through
+      its plan, a task''s evidence source, a produced deliverable or the closure evidence a task closed
+      on, is in `purge_scope`, while a report another milestone is named for or claims, and a report that
+      only names the milestone in its text, are absent. Evidence: the mutual-report fixture, which fails
+      at 4752b043, and the two live acceptance dry runs, where neither set names the other milestone''s
+      report and neither refuses.
 
       '
     mandatory: true
@@ -1565,8 +1588,8 @@ objectives:
     statement: 'The preflight is unchanged as the backstop and ownership still deletes: a forced deletion
       set containing a foreign report is still refused under `shared-evidence` and `decision-reference`
       with the same per-artifact lines, and each milestone''s own verification report is still in the
-      scope and still removed by an apply. Evidence: the backstop fixture, the own-report positive
-      controls and the two live dry runs'' counts.
+      scope and still removed by an apply. Evidence: the backstop fixture, the own-report positive controls
+      and the two live dry runs'' counts.
 
       '
     mandatory: true
@@ -1574,8 +1597,8 @@ objectives:
   - id: C3
     statement: 'The claim test exists once and the normative text and the module docstring state ownership
       instead of mention, so a later reader cannot re-derive the conflation from the documents. Evidence:
-      the diff''s call sites, the amended clauses at their closing revision and `roadmap.py check` with no
-      new failure.
+      the diff''s call sites, the amended clauses at their closing revision and `roadmap.py check` with
+      no new failure.
 
       '
     mandatory: true
@@ -1583,13 +1606,13 @@ objectives:
   sources:
   - source: .ai/tools/planning_retention.py
     section: '`purge_scope` and `_add_mentioned` - the construction that adds every validation, lane and
-      audit document whose text names the milestone to the disposable set, and the preflight refusals that
-      catch only what another milestone''s plan or task names'
+      audit document whose text names the milestone to the disposable set, and the preflight refusals
+      that catch only what another milestone''s plan or task names'
     findings:
     - W1
   - source: docs/00-overview/development-process.md
-    section: 'Retention and hygiene - the "a milestone artifact" principle, the deleted-at-acceptance row
-      that lists "its validation reports and lane reports" without an ownership test, and the
-      consolidated-report sentence that deletes both report classes with the milestone'
+    section: Retention and hygiene - the "a milestone artifact" principle, the deleted-at-acceptance row
+      that lists "its validation reports and lane reports" without an ownership test, and the consolidated-report
+      sentence that deletes both report classes with the milestone
     findings: []
   amendments: []
