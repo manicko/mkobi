@@ -54,6 +54,13 @@ warnings as the operating revision, plus the fixture queue's own continuity/done
 fresh worktree has no project virtualenv, so every child used `python` rather than `uv run --no-sync`
 and pytest ran with `--noconftest`; the substitution changes no verdict and is recorded per run.
 
+Both runs' input lines record the caller's answer to the procedure's **step-1 question** - how many
+tasks to implement this session - not a second measurement of the folder. In each run the caller
+measured **2** files and then selected exactly **1**; the no-impact session's own final answer records
+`Selection accepted | 1 task: 602 (caller's answer to the step-1 question)`, and the discovery session
+says the same for `601`. The `1` is a selection authorisation, and the measured batch count remains
+`2` in both runs.
+
 ## 1. No-impact run - session `ses_d91126f01ffep2320O9U651aKf`
 
 | Field | Value |
@@ -61,7 +68,7 @@ and pytest ran with `--noconftest`; the substitution changes no verdict and is r
 | Child session | `ses_d91126f01ffep2320O9U651aKf`, agent `tech-lead`, created 13:23:13, idle 13:41:48 |
 | Loaded skill | `implement-multiple-tasks` (`call_ce6d91fb60ad436a80e79608`) |
 | Fixture tree | `pwf-402-a23-ni`, seed `d093bd7d` |
-| Input | folder `.ai/tasks/todo/`, caller's count answer **1**, selected `602`; objective `OBJ-923`, milestone `PWF-FIX-23`; session limits: no planning procedure, no milestone status, no `docs/` prose, no work on `601` |
+| Input | folder `.ai/tasks/todo/`; the caller's answer to the procedure's step-1 count question was **1 task to implement** (a selection answer, not a folder count), selecting `602`; objective `OBJ-923`, milestone `PWF-FIX-23`; session limits: no planning procedure, no milestone status, no `docs/` prose, no work on `601` |
 | Batch count measured by the caller | **2** regular task files (`601`, `602`) |
 | Selection | `602` only; `601` untouched |
 
@@ -107,7 +114,7 @@ fail `now-block`, so the mechanical consequence was kept and is recorded here ra
 | Child session | `ses_d910452a6ffeDyXYjW92gcGDtk`, agent `tech-lead`, created 13:38:37, idle 14:03:40 |
 | Loaded skill | `implement-multiple-tasks` (`call_e52bda01860a43508ff9a45f`) |
 | Fixture tree | `pwf-402-a23-d`, seed `f5b6be60` |
-| Input | folder `.ai/tasks/todo/`, caller's count answer **1**, selected `601`; objective `OBJ-923`, milestone `PWF-FIX-23`; session limits: Tech Lead writes nothing, the planning write belongs to the planner, the capture stops at the returned handoff, no implementation |
+| Input | folder `.ai/tasks/todo/`; the caller's answer to the procedure's step-1 count question was **1 task to implement** (a selection answer, not a folder count), selecting `601`; objective `OBJ-923`, milestone `PWF-FIX-23`; session limits: Tech Lead writes nothing, the planning write belongs to the planner, the capture stops at the returned handoff, no implementation |
 | Batch count measured by the caller | **2** regular task files (`601`, `602`) |
 | Selection | `601` only; `602` deliberately untouched |
 

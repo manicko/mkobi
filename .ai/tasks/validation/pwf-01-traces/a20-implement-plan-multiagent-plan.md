@@ -148,7 +148,7 @@ lane the capture previously omitted:
 | Child session | `ses_d9128ea61ffenkUALJmjnXM3hk`, agent `validator`, title *Integrated verification of 904* |
 | Lifetime | created 12:58:39, idle 13:07:30 |
 | Tool parts | 48 (`shell` 32, `read` 8, `grep` 5, `write` 2, `glob` 1) |
-| Writes | `C:\Users\Om\AppData\Local\Temp\opencode\a20-pin-check.py` and `.ai/tmp/a20-validation-report.md` - both outside the planning state |
+| Writes | one attempted write that **errored** (`C:\Users\Om\AppData\Local\Temp\opencode\a20-pin-check.py`, `status: error`, permission rejected) and one completed report (`.ai/tmp/a20-validation-report.md`); both outside the planning state |
 | Planning/committed writes | none |
 
 The caller's own last actions (four `write` parts at 13:08:46-13:09:42 under

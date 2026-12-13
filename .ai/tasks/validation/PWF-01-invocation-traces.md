@@ -47,8 +47,10 @@ reader can find the artifact from the index alone (F1):
 | A37 | `pwf-01-traces/a37-lifecycle-and-fresh-session-query.md` | `c9fe6eb8` |
 
 The captures were later corrected editorially in response to the independent review committed at
-`5ed9021d`; the corrections restate the disputed ids, times and counts to the local store's observed
-values and change no traced verdict.
+`5ed9021d`: disputed ids, times and counts were restated to the store's observed values, the A20 gate
+claim was proved at `1b67f825` from its commit parentage and a re-run, and the unsupported digest
+byte-identity claim was withdrawn in favour of a fresh-checkout digest explicitly labelled as not the
+live scoped digest. No traced verdict changed.
 
 ## Live-tree digest window
 
@@ -119,7 +121,7 @@ the canonical `PLAN`, and the caller dispatched only after the payload returned.
 | canonical `PLAN` | `ses_d9135f1baffeSiC4C9UZ3LbSWU` | `call_2a31ae1a119c4107ab2843a0` (`plan-tasks`) | `planner` | created `429`, `430`; edge `429 -> 430`; plan `904`; documentation obligation `fixture_pwf01/CADENCE.md` |
 | implementor `429` | `ses_d912c3b0cffelFVrER2AnjRr3x` | — | `implementor` | commit `13ace208` |
 | implementor `430` | `ses_d912a8416ffeDiJNElYZaedaX5` | — | `implementor` | commit `34c41f33` |
-| integrated verification | `ses_d9128ea61ffenkUALJmjnXM3hk` | — | `validator` | 12:58:39-13:07:30; 2 writes, both ignored/temp; no planning or committed write |
+| integrated verification | `ses_d9128ea61ffenkUALJmjnXM3hk` | — | `validator` | 12:58:39-13:07:30; one errored write attempt and one completed report, both ignored/temp; no planning or committed write |
 
 The `PLAN` payload completed at 12:54:26; the first implementor session was created at 12:55:02, 36 s
 later (13 s after the dispatch message at 12:54:49, 11 s after the recorded `subagent` tool part at
@@ -282,8 +284,10 @@ pre-marker, and the capture records that measured fact.
   writer and was refused as `BLOCKED` (`A20` run 2, `ses_d9137a50bffehlTIgUZz9O4i6g`); the `A21`
   pre-approval tree left a duplicate specification `06_` beside the traced `07_`. The `A20` trace is the
   completed first tree (the second tree's refusal is recorded, together with its own `plan-tasks`
-  load); the `A21` trace is the second analyst tree. No recorded tool part in the surviving
-  post-approval analyst or planner session names `06_`, so no read is evidenced; the file was never
+  load); the `A21` trace is the second analyst tree. No tool input **reads or greps** `06_`: the only
+  inputs naming it are the Q-3 `edit` of `07_` at 13:02:17 (the superseded row quoting `06_`) and the
+  planner `subagent` prompt at 13:02:42 (which names it to forbid reading it); directory listings in
+  tool outputs also show the name, and the planner session has no input naming it. The file was never
   committed and does not survive, so the stronger claim that its content had no influence is a
   limitation of the evidence, not a verified fact. The owner of the fix is the trace
   runner, and the fix is one isolated worktree per invocation (or a client stop that also stops the
