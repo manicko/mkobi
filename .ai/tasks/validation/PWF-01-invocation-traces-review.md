@@ -1,0 +1,154 @@
+# PWF-01 - independent review of the 402 invocation traces
+
+Independent validation of task `402`
+(`.ai/tasks/todo/402-capture-the-missing-caller-and-lifecycle-invocation-traces.yaml`) performed by a
+`validator` that ran none of the traced sessions. This report writes the verdict only: it fixes
+nothing, closes nothing and accepts nothing. Task `402` stays `pending`.
+
+| Fact | Value |
+| --- | --- |
+| Target | seven captures under `.ai/tasks/validation/pwf-01-traces/`, the index `.ai/tasks/validation/PWF-01-invocation-traces.md`, and one `amendments` entry on `.ai/tasks/done/390-integrate-callers-with-canonical-planning_DONE.yaml` |
+| Reviewed revision | `ab8d51ee2efc89c061fcbb3496e1221d302d652d` (HEAD, working tree clean) |
+| Base of the capture set | `60ccc250a4eb5575d6575ea139400a5ed7515593` (parent of the first capture commit `c0dfd13f`) |
+| Carrying commits | A24 `c0dfd13f` (11:50) · A19 `8bee9b25` (12:29) · A22 `86cce772` (12:56) · A20 `fd6fdf0c` (13:01) · A21 `46b3c51e` (13:12) · A23 `240a2457` (14:18) · A37 `c9fe6eb8` (14:18) · `390` amendment `c0934b44` · index later amended by `22796679`, `147c26d7`, `ab8d51ee` |
+| Validator session | `ses_d90dc5679ffeVsYHM9Be4Kso0A`, agent `validator`, no participation in any traced run |
+| Environment | Windows, git worktree `gentle-falcon`, OpenCode CLI `v2.4.2` (matches the captured runtime), `opencode-go/deepseek-v4.1-flash` |
+| Method | read every capture and the index; re-ran the live gates; **`git diff`, `git ls-tree`, commit inspection**; and a **read-only query of the local session store** (`~/.local/share/opencode/opencode.db`, tables `session_v2` / `session_part`) to test the captures' own re-openability claim |
+| Out of bounds | no Docker/containers; `neon-pixel` never opened (its directory, worktree and database rows beyond a read-only `directory` count were not touched) |
+
+## Verdict
+
+**`REQUIRES REWORK`** - the evidence is substantially real and, for five of seven scenarios, fully
+reproducible; two captures and the index carry provably false statements that must be corrected
+before the set can stand as durable evidence. No scenario needs to be re-executed: every reading below
+rests on artifacts that still exist, and every rework item is a correction of a statement, not a missing
+trace. Nothing is `BLOCKED`; no mandatory gate failed.
+
+## Seven-row scenario tally
+
+| # | Capture | Key child sessions | Expected (task 402 AC) | Actual, independently observed | Evidence I used | Verdict |
+| --- | --- | --- | --- | --- | --- | --- |
+| A19 | `pwf-01-traces/a19-validate-implementation-replan.md` | review `ses_d9162630affepFr31ZabXJOY2y`; `REPLAN` `ses_d91593393ffeQx34N8dPexE5CC`; control `ses_d914806acffeQCjQ6zaZnfmRIz` | fixture batch with one intentional behavioural failure; findings table; canonical `REPLAN` payload; reopened/amended/created ids; revalidation proving no ready gate; duplicate authoring refused | 7 sessions exist, all parents/agents/agents' times match the capture; `validate-implementation` and `plan-tasks` skill calls exist with `state.input.id`; the control made **no** `write`/`edit` and refused `505`, citing open `502`; the `REPLAN` payload's ids match the quoted delta shape. **Two corrections:** the gate lane did write (`write` → `.ai/tmp/validate-impl/FIX-B02/gate-obj901-c1.md`, `status: completed`, session `ses_d914ef3d0ffeEoiDPTSXr408xY`), and the report line count does not match its commit | `session_v2` rows + `session_part` tool calls; report text of the control; index/A19 prose for the delta | **ACCEPTED WITH ADVISORIES** |
+| A20 | `pwf-01-traces/a20-implement-plan-multiagent-plan.md` | caller `ses_d913ce6eeffeyL7tYfUMduffn1`; planner `ses_d9135f1baffeSiC4C9UZ3LbSWU`; implementors `ses_d912c3b0cffelFVrER2AnjRr3x`, `ses_d912a8416ffeDiJNElYZaedaX5` | returned `PLAN` payload with created ids, edges and documentation obligations; dispatch started only after the payload returned | **Ordering is true and independent:** planner idle/payload `12:54:26`, first implementor session created `12:55:02`, second created `12:56:54` after the first idled `12:56:31`; `implement-plan-multiagent` and `plan-tasks` loads exist. **Five defects:** the planner id is mistyped (`…f1a…`, no such session); the caller idled `13:11:13`, not `12:58:02`; a **fifth child** `ses_d9128ea61ffenkUALJmjnXM3hk` ("Integrated verification of 904", 12:58:39-13:07:30) is unrecorded though the caller made 5 `subagent` calls; the `plan-tasks` load `call_40a12bbb1b814046afc7fff9` belongs to **run 2**, not the traced caller; "final gates at `1b67f825` … `7 passed`" cannot hold at the planning commit (the fixture module is created by `13ace208`) | `session_v2` + `session_part`; the capture's own commit list in §5 | **REQUIRES REWORK** |
+| A21 | `pwf-01-traces/a21-spec-preparation-boundaries.md` | pre-approval `ses_d91336dbfffeOnycMLDPrtR1ma`; post-approval `ses_d91262fc2ffe2Qp6uJOYkyw320`; planner `ses_d9124e10fffeH7aNXRMPJLi1NA` | no planning-state digest change before approval; post-approval payload with linked task, objective and roadmap proposal | Both analysts and the planner exist with the stated agents and times; both `spec-preparation` loads and the `plan-tasks` load exist; the killed first tree and its researcher exist as recorded. The pre-approval **planning-file count is independently reconciled**: the operating revision has 272 planning files and the seed adds plan `905`, giving the captured 273 | `session_v2`/`session_part`; `git ls-tree` count at `a857e88f`; capture digests | **ACCEPTED WITH ADVISORIES** |
+| A22 | `pwf-01-traces/a22-read-only-and-authorised-audits.md` | audit `ses_d91378261ffepGhuN72486UTJt`; `RECONCILE` `ses_d9132eef1ffete2ZGmCV3E5xPQ` | read-only audit wrote nothing (digests); authorised run disposed every material finding without implementing anything | Audit used **no `write`/`edit`/`subagent`** (its single `execute` call is a read-only `search` query), so the zero-write claim is corroborated on top of the quoted digest pair; the planning child ran after the audit idled and made 5 `edit` calls, matching the quoted 3-file delta. **Two corrections:** both quoted wall clocks disagree with the store (184 s vs 251 s; 471 s vs 420 s) and "47 tool calls" is 43 tool parts | `session_v2`/`session_part`; capture tables | **ACCEPTED WITH ADVISORIES** |
+| A23 | `pwf-01-traces/a23-implement-multiple-tasks-discovery-and-no-impact.md` | no-impact `ses_d91126f01ffep2320O9U651aKf`; discovery `ses_d910452a6ffeDyXYjW92gcGDtk`; planner `ses_d90fb8198ffeh0ZriWCmZrVn52` | durable scoped replan/handoff for the discovery; no-impact run triggered no full planning; batch count and role permissions recorded | Both trees exist separately; the no-impact tree contains **one** `skill` load (`implement-multiple-tasks`) and **no** `plan-tasks` call in any session, which proves "no planning ran" beyond the capture's prose; its Tech Lead made exactly 4 `subagent` calls and no `write`/`edit`, and its one `shell` call is `status: error / permission.rejected` exactly as claimed; the discovery Tech Lead wrote nothing and delegated 2 lanes | `session_v2`/`session_part` over `pwf-402-a23-ni` and `-d` | **ACCEPTED** |
+| A24 | `pwf-01-traces/a24-standalone-operations.md` | 7 sessions, `ses_d91925723…` … `ses_d916b5279…` | `REVIEW` wrote nothing; identical retry returned identical ids and `no change`; forced nested call exercised the fallback **or** was refused as recursion | All seven sessions exist with the quoted agents and operations; the retry and the nested call each loaded `plan-tasks`; the nested session created **no child session** (`parent_id` count 0) and returned a recursion refusal with the delegation fallback named; `REVIEW` used no `write`/`edit`, its ten `REV-901-01…10` findings and the `REQUIRES REWORK` verdict are in its own text; the tool-name breakdown for every run matches the capture exactly. Only "25 tool calls" is wrong (61) | `session_v2`/`session_part`; REVIEW and nested-call text | **ACCEPTED** |
+| A37 | `pwf-01-traces/a37-lifecycle-and-fresh-session-query.md` | admit/plan `ses_d9109f52d…`; dispatch/close `ses_d91049d84…`; verify/achieve `ses_d90ff80a0…`; query `ses_d90fa3bc4…`; acceptance `ses_d90f6136e…`; interrupt `ses_d90eb41f7…`; recovery `ses_d90e66ad7…` | uninterrupted lifecycle with per-transition traces; interrupted lifecycle recovered; fresh-session query answered from durable state alone; fixture acceptance explicitly authorised, no real milestone accepted | All nine sessions exist, in the two separate worktree directories, with the quoted agents and minute-exact times. The interruption child really ran `.ai/tmp/a37/interrupt_achieve.py OBJ-938 "C1|fixture_pwf01/gate.py|31ad6c91…"`; the recovery child really ran `planning_write.recover_pending(Path('.'))` twice (replay, then `()`), then `render`, `check`, two `achieve` dry runs and `accept-check PWF-FIX-38`. The fresh-session query made no `write`/`edit`. The live `.ai/roadmap.yaml` and the base..HEAD diff show **no real milestone accepted** | `session_part` shell commands for both lifecycles; `git diff` scope; `.ai/roadmap.yaml:139-145` | **ACCEPTED** |
+
+Tally: **3 ACCEPTED, 3 ACCEPTED WITH ADVISORIES, 1 REQUIRES REWORK**.
+
+## Findings
+
+### Approved findings
+
+| id | Type | Finding |
+| --- | --- | --- |
+| F1 | `SPEC-DEVIATION` | **AC1 is not met literally.** The task requires each capture to name "the commit that carries it". All seven say only "the commit that adds this file and rewrites the index section"; the index never supplies the mapping. The mapping does exist (`c0dfd13f` A24, `8bee9b25` A19, `86cce772` A22, `fd6fdf0c` A20, `46b3c51e` A21, `240a2457` A23, `c9fe6eb8` A37) and is one index column away |
+| F2 | `SPEC-DEVIATION` | **A20 planner session id does not resolve.** Capture and index quote `ses_d9135f1affeSiC4C9UZ3LbSWU`; the store holds `ses_d9135f1baffeSiC4C9UZ3LbSWU`. `opencode session export` on the quoted id fails, which is precisely the evidence property the index demands |
+| F3 | `SPEC-DEVIATION` | **A20 records the wrong caller lifetime and omits a child session.** The capture states "idle 12:58:02 (outcome succeeded)"; the store states `13:11:13`. A fifth child of the same caller - `ses_d9128ea61ffenkUALJmjnXM3hk`, "Integrated verification of 904", 12:58:39-13:07:30, 2 writes - is absent from a capture whose own claim is that it records "the completed first tree" and that "run 2 is the only other tree" |
+| F4 | `SPEC-DEVIATION` | **A20 misattributes a tool call.** "The caller also loaded `plan-tasks` once (`call_40a12bbb1b814046afc7fff9`)" is false: that call is a part of run 2 (`ses_d9137a50bffehlTIgUZz9O4i6g`). It is the same class of provenance error the capture declares it has recorded |
+| F5 | `SPEC-DEVIATION` | **A19's gate lane claim "no write" is false.** A19 §3 and the index row both say the revalidation lane wrote nothing and infer it from an unchanged runtime snapshot; the store shows a completed `write` to `.ai/tmp/validate-impl/FIX-B02/gate-obj901-c1.md`. The material claim (no planning or committed write) survives; the stated claim does not. This is the snapshot's blind spot for ignored scratch, not a planning-state breach |
+| F6 | `SPEC-DEVIATION` | **A20's gate revision is impossible.** "Final gates at `1b67f825` … `python -m pytest fixture_pwf01 --noconftest -q` -> `7 passed`" - `1b67f825` is the planning write; the fixture module and its tests enter at `13ace208`/`34c41f33`, which the same capture lists. The verdict is right, the revision is wrong |
+| F7 | `DOC-UPDATE` | **Index operating-revision row is wrong.** "`60ccc250…` for A19-A24 (as each capture states)" - only A19 and A24 state `60ccc250`; A20/A21/A22 state `a857e88f`, A23/A37 state `147c26d7`. Mitigating fact I measured: `60ccc250..a857e88f` and `a857e88f..147c26d7` touch **only** `.ai/tasks/validation/`, so the planning corpus is byte-identical across all seven runs and no verdict moves |
+| F8 | `DOC-UPDATE` | **Index mistranscribes the A21 planner id.** Index line 117 quotes `ses_d9124e10fffeH7aNXRPMJLi1NA`; the store and the A21 capture both hold `ses_d9124e10fffeH7aNXRMPJLi1NA` |
+| F9 | `DOC-UPDATE` | **Index digest-window row 1 carries no scoped digest.** The claim "the scoped digest stayed byte-identical while HEAD stayed `147c26d7`" is supported by one value (row 2) and one file count; row 1 gives no scoped `sha256`. The scoped file-count delta for rows 2-3 is verified (1344 → 1346 blobs, exactly the two new captures), and the whole-tree growth for the same span is `+8`, so "the growth between rows 2 and 3 is exactly the two new capture files" describes the scoped tree, not the whole tree it is stated over |
+| F10 | `BEST-PRACTICE` | **Unreconciled numbers that a durable capture should not carry**: A19 "386 lines" vs `460` insertions for the same path in `bd642cf7`; A20 "23 s after the caller's own recorded dispatch" vs `12:54:49 → 12:55:02` = 13 s in the same table; A24 run 1 "25 tool calls" vs 61 by its own components (which match the store exactly); A22 both wall clocks. Each is either corrected or sourced |
+
+### Rejected candidate findings
+
+| Candidate | Why rejected |
+| --- | --- |
+| "The captures are prose declarations" | Rejected on evidence: 45 of 48 quoted session ids resolve, every quoted `skill` call exists as a `skill` `tool` part with the stated `state.input.id`, and the A23/A24 negative controls hold at the tool level, not only in prose |
+| "`A20`'s dispatch ordering is a narrative" | Rejected: independent `session_v2` times reproduce payload `12:54:26` → first implementor `12:55:02` |
+| "`A21`'s planning-state proof is fabricated because the tree grew by 23 files" | Rejected: the growth is the specification plus researcher scratch; the planning digest is over 273 files and reconciles with the 272 planning files at `a857e88f` plus fixture plan `905` |
+| "`A37` accepted a real milestone" | Rejected: `.ai/roadmap.yaml` and the base..HEAD diff show no ledger, registry or task change; the acceptance is a fixture under `FW-A37-1` and lapsed with its worktree |
+| "`A23`'s batch count (2) contradicts the input line 'caller's count answer 1'" | Not a defect but an unexplained pair: the capture never says what the "1" is. Folded into F10 as an ambiguity, not a contradiction |
+| "The disposable worktrees still exist" | Rejected: `git worktree list` shows none of `pwf-01-*` / `pwf-402-*`, matching the captures' removal claim |
+
+### Merged
+
+F2, F3, F4 and F6 share one root cause - the A20 stage ran across a killed client and a live server tree, and the capture was written from a snapshot taken before the tail finished. They are listed separately because each needs its own correction, but they are one rework of one capture. F5 and F9 share the same root cause from the other side: the runtime snapshot is ignore-aware, so it cannot witness writes to ignored scratch, and the index leans on it for exactly that.
+
+## `390` amendment check - PASS
+
+- Exactly **one** `amendments` entry: `date: '2026-12-13'`, `actor: trace-runner (task 402)`, `field: acceptance_evidence`, `supersedes: ".ai/tmp/pwf-01/traces/"`, rationale, and 8 evidence paths. YAML parses; `amendments` has length 1.
+- No other field changed: the only textual delta in `c0934b44` is the appended block. The diff's `-1` is the record's final line, re-added byte-identically to give the block its blank line (the file still ends without a newline).
+- The amendment is scoped correctly: it rewrites the broken pointer, names the seven captures plus the index, and states that no other field of the closed record changes.
+
+## Scope and gates - PASS except as noted
+
+| Gate | Result | Evidence |
+| --- | --- | --- |
+| Diff limited to `.ai/tasks/validation/` and the `390` amendment | **PASS** | `git diff --name-status 60ccc250..HEAD` = 9 files: 8 under `.ai/tasks/validation/` + `M .ai/tasks/done/390-…_DONE.yaml`; `1964 insertions(+), 1 deletion(-)`; working tree clean |
+| Live corpus untouched by the fixture runs | **PASS (by committed state)** | no ledger, registry, plan, task, `docs/` or `src/` path appears in the diff; the index's own digest-row identity claim is weaker than this (F9) |
+| `roadmap.py check` `0 fail` | **PASS, both invocations** | `uv run --no-sync python .ai/tools/roadmap.py check` → `0 fail, 23 warn (exit 0)`; bare `python .ai/tools/roadmap.py check` → `0 fail, 24 warn (exit 0)`. The 23/24 difference is exactly `generated-parity: config-check --offline is unavailable (exit 2)` under bare `python`, so the index's explanation of the briefing's `23 warn` is **confirmed**, and the AC command yields the briefing's figure |
+| Live render pin current | **PASS** | `uv run --no-sync python -m pytest tests/test_roadmap_render.py -q` → `41 passed` (matches A23's rendered-suite figure); `check` reports no `roadmap-tree`/`now-block` failure, and A37 §3.1 shows `roadmap-tree` is a fail-level rule, so `0 fail` proves the pin. I did **not** run `roadmap render` - it writes |
+| `PWF-01` still `in-progress`, not accepted | **PASS** | `.ai/roadmap.yaml:139-145` `status: in-progress`, plan `97`, `review_by: 2027-01-15`; no accepted row and no acceptance commit in the diff |
+| Task `402` still `pending` | **PASS** | `.ai/tasks/todo/402-…yaml:4`; this review does not move it |
+
+## Material limitations
+
+1. **The duplicate runner is disclosed but understated (A20).** Both the capture and the index describe
+   a killed client whose server tree continued, and record run 2's `BLOCKED` refusal. The measured tail
+   is larger than disclosed: the first tree created a fifth lane, wrote two more files and idled 13
+   minutes after the time the capture records. The limitation is honest in kind and incomplete in
+   degree - and it is the root cause of F2-F4 and F6. **A20's scenario verdict carries it.**
+2. **The A21 duplicate run is disclosed and its effect is bounded.** `06_` is named, its mtime, its
+   origin tree, the fact it was discarded and never read as input, and the approval that names `07_`
+   exactly are all recorded; I could not verify "never read as input" (fixture removed), so that
+   sentence remains prose-only. Advisory only, because the approval path is unambiguous.
+3. **The A22 provenance defect is disclosed with its correction.** `O-1` is raised by the audit, kept
+   visible, and the `RECONCILE` corrects the plan's baseline to seed `ad6cb939` while leaving the
+   findings file's original label intact. Honest and correctly reflected in the capture's own
+   "limits recorded rather than smoothed over" section.
+4. **The A37 interruption-window correction is disclosed, measured and verifiable.** The driver's
+   pre-replacement assumption is named as false, the measured window is post-replacement/pre-marker,
+   no pre-replacement claim is made anywhere, and the recovery/`()` replay are both visible in the
+   child's own shell calls. This limitation strengthens, and does not weaken, the claim.
+5. **`neon-pixel` "was never opened" is an unverifiable negative.** It cannot be confirmed from inside
+   bounds; I did not investigate it. Nothing contradicts it, and no capture depends on it.
+6. **Measurements I could not re-take, and therefore do not score as verified:** the fixture commits
+   and their `--numstat` (`bd642cf7`, `1b67f825`, `13ace208`, `34c41f33`, `0040e417`, `4ffac58c`,
+   `5f63966c`, `aa8393a8`, `f42d1f19`, `d4df2712`, `7be65953`, `be0a905c`, and the A37 lifecycle set),
+   every whole-tree and planning digest, the A37 archive row, and the fixture `check` verdicts. They
+   are unreachable by design because the worktrees were removed; the captures are their only durable
+   home. Their absence is a recorded property of the method, not a defect.
+7. **The session store is local and mutable.** My corroboration (48 quoted ids, 45 resolved; tool-call
+   ids and their `input.id`) is evidence about this machine today. The committed captures remain the
+   primary artifact.
+
+## Required rework
+
+1. **A20** - correct the planner session id (F2); correct the caller lifetime and record the fifth
+   child and its 12:58:39-13:07:30 span (F3); move the `plan-tasks` load to run 2 or remove it (F4);
+   restate the final-gate revision (F6); fix "23 s" (F10).
+2. **A19** - restate the gate lane's write as "no planning or committed write; one report under ignored
+   `.ai/tmp/`", and stop using the runtime snapshot as a write-free witness for ignored paths (F5);
+   reconcile "386 lines" with `bd642cf7`'s `460` (F10).
+3. **Index** - correct the operating-revision row (F7); correct the A21 planner id (F8); supply the
+   row-1 scoped digest or drop the byte-identity claim, and restate the row 2-3 growth sentence over
+   the scoped tree (F9); add the capture→carrying-commit column (F1).
+4. **All captures** - one line per capture naming the carrying commit, or the index column (F1).
+
+No re-execution is required for any item, and no acceptance criterion of `402` fails other than AC1's
+literal wording; the rework is editorial on artifacts that already exist.
+
+## Advisory recommendations
+
+- State once, in "Evidence shape", that ids (`429`, `501`, `601`, `PWF-FIX-0x`, `OBJ-90x`, plans `9xx`)
+  are **per-fixture and not comparable across captures**; today `429` means three different tasks in
+  A20, A21 and A24, and `PWF-FIX-01`/`OBJ-901` appear in both A19 and A24.
+- Record the tool-call inventory per session from the store rather than from the runner's recollection;
+  it is already exact for A24 and would have caught F3, F5 and F10.
+- Prefer the whole-tree digest (which includes ignored scratch) over the runtime snapshot as the
+  zero-write witness; the snapshot silently cannot see `.ai/tmp`.
+- Do not run `-m pytest` without `--noconftest` in a fresh worktree claim set: A37's recovery session
+  contains one such call, contradicting the blanket sentence in the A37 header.
+
+## Independence statement
+
+I performed none of the traced work and re-executed none of the traced sessions. Every reading above
+comes from the committed captures, the index, the live tree at `ab8d51ee`, the git history, or a
+read-only query of the local session store. Where a claim could not be re-taken (item 6 above) it is
+listed as unverified rather than marked passed.
