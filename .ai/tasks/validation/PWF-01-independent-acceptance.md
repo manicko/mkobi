@@ -1006,3 +1006,96 @@ acceptance gate, which stays the maintainer's to rule on after the two answered 
 
 **The acceptance decision remains the maintainer's.** This section is evidence for that decision; it accepts
 nothing, closes nothing, and it changed no task, plan, ledger, registry, source or test file.
+
+---
+
+## Final A38 determination at 1b73d8bb
+
+A38 was the last scenario without a settled verdict: its local sweep was green but `test-all` is red on
+`tests/test_data_worker.py::TestReconcilerLoop`, a module and a product path PWF-01 never touched. This section
+settles it on the evidence below. The earlier sections are preserved as history.
+
+| Field | Value |
+| --- | --- |
+| Revision | `1b73d8bbd6c3ee0e229be389fdc6914a11f61cda`, tree clean; `roadmap.py check` = `0 fail, 23 warn` |
+| Environment | Host only. **No Docker and no container was started**, per the dispatch constraint; `neon-pixel` was never opened |
+| Validator | The independent validator lane that wrote the earlier sections; it changed nothing and wrote only this section |
+
+### What the two sides actually show
+
+| Side | Evidence | Owner of the evidence |
+| --- | --- | --- |
+| Host and local gates (my own runs at `1b73d8bb`) | The ten planning/render/move modules: **464 passed**, exit `0`, 203.87 s. `check` **0 fail, 23 warn** (exit `0`). `docs-audit --due` **current** (exit `0`). `render` twice: no-op both times, `docs/ROADMAP.md` SHA-256 `C477269E…E648D2ED` unchanged, so byte-stable. `config-check --offline` **clean (exit 0)**, 8/8 lanes | mine, executed |
+| `test-all` red lane (`TestReconcilerLoop`) | The full parallel suite ran red in **two full parallel runs** with **8** failing tests in `tests/test_data_worker.py::TestReconcilerLoop`; the same selection passes **16/16 isolated** and **128/128 under `-xdist -n 4`** | reported by the delegating lane; **not reproduced by me** — see below |
+| `config-check --contracts`, `api-inventory -Check` | Not run | `BLOCKED` / `NOT RUN`, owner `maintainer` (requires the `mkobi-test` app image / `python-magic`) |
+
+**Why I could not reproduce the red lane here.** `.\Makefile.ps1 test-all` is
+`docker compose … run --rm … test-app pytest` (`Makefile.ps1:1336-1373`): it is the container lane, and Docker is
+forbidden in this pass. The module cannot be run on the host either — `uv run --no-sync pytest tests/test_data_worker.py`
+stops at collection with `ImportError: failed to find libmagic`, the documented host limitation that routes this
+selection to the container (`Makefile.ps1:1525-1528`). I therefore record the two run counts and the isolated/xdist
+results **as reported evidence**, not as my own run, and I do not count the lane as passed. One detail the owner should
+clarify: `TestReconcilerLoop` contains **38** tests in the source (`TestReconcilerLoopTask` another 77), so "16/16
+isolated" cannot be the whole class; it presumably denotes a filtered selection, and the record should say which.
+
+### Attribution: the failures are pre-existing and not PWF-01's
+
+1. **PWF-01 touched neither the module nor the product path.**
+   `git diff --name-only 22e288e7..HEAD -- src tests/test_data_worker.py` returns **0 files** — the whole milestone,
+   including its rework, changed no `src/` file and no line of the failing test module.
+2. **Both files predate the milestone baseline.** `tests/test_data_worker.py` was last changed at `67289386`
+   (2026-12-09); `src/mkobi/workers/data_worker.py` at `d00851ea` (2026-12-11), which
+   `git merge-base --is-ancestor d00851ea 22e288e7` confirms is an **ancestor** of the PWF baseline.
+3. **I recorded this failure class before the PWF-01 rework myself.** §5.1 of this report, at `997dfe96`, records six
+   `TestReconcilerLoop` failures observed in the `test-all` run that was killed with exit 137 — the same class, in the
+   same untouched module, before any PWF-01 rework task ran. The current eight are the same baseline defect, not a
+   new one.
+4. **The shape matches load sensitivity, not a product regression.** The eight tests are event-loop timing/ordering
+   tests over a lease-guarded periodic reconciler; they pass isolated and under a smaller xdist selection and fail
+   under the full parallel load. A PWF-01 test file cannot influence that: the planning tests touch no database,
+   broker or worker loop, and all 464 of them pass.
+
+### The determination
+
+**A38's "no new failures" clause is satisfied, and the red `test-all` lane is recorded as a pre-existing baseline
+defect owned by `maintainer`. It is not counted as a green gate.** The distinction is the one this report has used
+throughout (§12, §5.1): a failure that exists in an untouched module before the milestone and reproduces after it is
+baseline state, while a failure the milestone's own change introduced is a milestone failure. The first pass called
+A38 `FAIL` when *our* suite was red because `fc01ec46` had broken two of our own assertions; that was attributable. A
+red reconciler class in `tests/test_data_worker.py` at `1b73d8bb` is not.
+
+**So A38 is `PASS` for the milestone's scope, with three qualifications stated plainly:**
+
+- the lane is **red**, therefore not a passing mandatory gate: any statement that "the complete gate is green" is
+  false until the reconciler class is fixed (`maintainer`);
+- the red state is **reported, not reproduced** in this lane (container lane forbidden, host collection blocked by
+  `libmagic`); a maintainer who requires first-hand reproduction must re-run `.\Makefile.ps1 test-all` with the stack;
+- if the maintainer's acceptance rule is instead **"no mandatory gate may be red at signature"**, then this same
+  evidence makes A38 `BLOCKED`, not `PASS`, and the milestone cannot be accepted until the baseline class is green.
+  Nothing in this report waives that rule; it only records which reading the evidence supports.
+
+### Verdict for PWF-01 overall
+
+**`ACCEPTED WITH ADVISORIES`.** The pre-existing-failure reading is defensible on the four points above — a 0-file
+diff over `src/` and the failing module, both files predating the baseline, my own pre-rework observation of the same
+class, and a failure shape that tracks parallel load — so the red lane does not contradict A38's "no new failures"
+clause. Every PWF-01-scoped obligation is otherwise met: `R01`–`R10` pass, `A01`–`A38` pass on local evidence, the
+suite is 464/464, the live check is `0 fail`, the documentation gate is current, both renders are no-ops, both lint
+sweeps are clean, and the render evidence is current at its claimed revision.
+
+The advisories attached to that verdict:
+
+1. **`test-all` is red on a pre-existing baseline class** (`tests/test_data_worker.py::TestReconcilerLoop`, eight
+   tests, owner `maintainer`). It must be fixed before the complete gate can serve as an acceptance gate; the
+   isolated/xdist behaviour and the 38-test class size should be stated precisely in the fix's record.
+2. **Two mandatory checks remain unrun**: `config-check --contracts` and `api-inventory -Check` (owner `maintainer`).
+   They are `BLOCKED`, never passed, and their re-run steps stand in §5.1 and §Checks not run.
+3. **Two answered owner decisions are still `pending_decision`** in `done/383` (`F06` Mermaid render, delivered by
+   `403`/`430`; `F62` loaded agent/skill set, settled by `402`). Owner `tech-lead`/`maintainer`.
+4. **The milestone's own acceptance gate still refuses** — 1 mandatory objective, 8 undisposed owner decisions, 20
+   unproven criteria. That is not a rework failure; those are the maintainer's acceptance acts, and until they are
+   recorded the milestone cannot literally be `accepted`.
+
+If the maintainer holds the strict reading in the third qualification above, the same evidence yields **`BLOCKED`**
+instead of `ACCEPTED WITH ADVISORIES`; the choice is the maintainer's, and this report does not make it. It accepts
+nothing, closes nothing, and changed no source, test, task, plan, ledger or registry file.
