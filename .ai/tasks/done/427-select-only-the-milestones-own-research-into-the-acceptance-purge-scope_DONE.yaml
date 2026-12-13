@@ -1,7 +1,7 @@
 id: '427'
 title: "Select only the milestone's own research into the acceptance purge scope"
 type: implementation
-status: pending
+status: done
 priority: high
 risk: medium
 roadmap_milestone: RTN-01
@@ -181,3 +181,46 @@ documentation_impact:
       action: >-
         Restate the module docstring's deleted-at-acceptance sentence with the ownership rule, so the
         code and the process clause cannot drift apart.
+
+closure:
+  state: done
+  closed_by: implementor
+  closed_at: 2026-12-13
+  revision: 4963f7fdb8f0550480c10b0c468c669c67a40ae1
+  evidence:
+    - >-
+      AC1: eight new fixtures in `tests/test_planning_retention.py` hold the record present while
+      `purge_scope` leaves it out - a second milestone's plan, a second milestone's task
+      `source_reference`, a second milestone's task `files`, and a decision row or ADR - and the
+      positive control still deletes own research in the `files` mapping form and the legacy
+      `deliverables` string form plus a plan-cited record nobody else claims. Seven fail on the
+      pre-change module at `1fb60f2d` in a scratch copy (the retained plan-citation control passes
+      there); all 39 pass after the change.
+    - >-
+      AC2: the blocked acceptance clears on the live repository. The AMD-01 dry run at
+      `4963f7fdb8f0550480c10b0c468c669c67a40ae1` prints no `refuse [` line, `delete (15)` - the
+      abort's 16 minus `.ai/research/405-execution-batch-blast-radius.md` - the same `keep (13)`
+      inventory as the abort, and still deletes
+      `.ai/research/415-requirement-amendment-blast-radius.md`, the record AMD-01 owns. No `--apply`
+      was run; no milestone status was set.
+    - >-
+      AC3: `cleanup_preflight` reads its claims from `_foreign_claims`, the same function
+      `_add_research` applies, so no second text scan of the milestone plan exists; its codes, owner
+      names and per-artifact lines are unchanged and the forced foreign record still returns
+      `shared-evidence` and `decision-reference`.
+    - >-
+      AC4: the deleted-at-acceptance row of `docs/00-overview/development-process.md` and the module
+      docstring both state ownership rather than citation; `roadmap.py check` reports 0 fail, 30 warn.
+    - >-
+      AC6: sibling selections read at the revision - `_add_plan` (the registry's declared plan),
+      `_add_done_records` (the milestone's own tasks and batch members) and `_add_scratch` (entries
+      named for the milestone) select by ownership and share nothing; `_add_mentioned` still selects
+      validation, lane and audit reports by mention, the adjacency the plan records as a bounded
+      deferral. None of them is changed here.
+    - >-
+      Observation, not this task's work: `tests/test_planning_acceptance.py`'s
+      `test_every_live_claim_is_a_reference_to_a_criterion_of_its_own_milestone` and
+      `test_no_live_claim_duplicates_the_criterion_it_references` already fail at `1fb60f2d` - the
+      live claim count is 78 against their pinned 75, because the same planning commit that
+      registered RTN-01 registered its three `OBJ-016` claims. Task 427 changes no claim and leaves
+      that to the milestone's owner.

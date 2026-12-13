@@ -35,7 +35,7 @@ related:
 | [PWF-01](roadmap/r-06-planning-workflow.md#pwf-01) | in-progress | tech-lead | 7 | 398 - Restate the 383 residual dispositions in the documented vocabulary |
 | [EB-01](roadmap/r-07-execution-batch.md#eb-01) | in-progress | tech-lead | 2 | 414 blocked - prerequisite 413 is blocked: external blocker: Owner `maintainer`. The maintainer has not ruled how the `neon-pixel` worktree is reconciled with this branch. PERF-01's twelve accepted tasks and PERF-02's monolithic task `386` exist only in `C:\py_dev\mkobi\.worktrees\neon-pixel`, which diverged 30 commits each way from this branch and independently reused task ids `381`-`386`, plan number `97` and track `r-06`. Task `386` on this branch is `done/386-implement-shared-readiness-and-integrity_DONE.yaml`, an unrelated planning task, and plan `97` here is the outcome-driven planning workflow. The migration cannot name a record it cannot resolve, and inventing a parallel copy would create the second state this milestone exists to remove. |
 | [AMD-01](roadmap/r-06-planning-workflow.md#amd-01) | in-progress | tech-lead | 0 | Acceptance gate: no open task; 12 delivered task(s) await acceptance |
-| [RTN-01](roadmap/r-06-planning-workflow.md#rtn-01) | in-progress | tech-lead | 1 | 427 - Select only the milestone's own research into the acceptance purge scope |
+| [RTN-01](roadmap/r-06-planning-workflow.md#rtn-01) | in-progress | tech-lead | 0 | Acceptance gate: no open task; 1 delivered task(s) await acceptance |
 | [M03](roadmap/r-02-m03-release.md#m03) | blocked | maintainer | 2 | Maintainer publishes the PR workflow, runs the hosted pilot, and supplies the registry and rollback inputs |
 <!-- END:now -->
 <!-- BEGIN:roadmap-tree -->
@@ -57,7 +57,7 @@ related:
 | [PWF-01](roadmap/r-06-planning-workflow.md#pwf-01) | in-progress | tech-lead | active 1 | 6 / 3 / 0 | 398 - Restate the 383 residual dispositions in the documented vocabulary |
 | [EB-01](roadmap/r-07-execution-batch.md#eb-01) | in-progress | tech-lead | active 1 | 2 / 0 / 2 | 414 blocked - prerequisite 413 is blocked: external blocker: Owner `maintainer`. The maintainer has not ruled how the `neon-pixel` worktree is reconciled with this branch. PERF-01's twelve accepted tasks and PERF-02's monolithic task `386` exist only in `C:\py_dev\mkobi\.worktrees\neon-pixel`, which diverged 30 commits each way from this branch and independently reused task ids `381`-`386`, plan number `97` and track `r-06`. Task `386` on this branch is `done/386-implement-shared-readiness-and-integrity_DONE.yaml`, an unrelated planning task, and plan `97` here is the outcome-driven planning workflow. The migration cannot name a record it cannot resolve, and inventing a parallel copy would create the second state this milestone exists to remove. |
 | [AMD-01](roadmap/r-06-planning-workflow.md#amd-01) | in-progress | tech-lead | achieved 1 | 0 / 0 / 0 | Acceptance gate: no open task; 12 delivered task(s) await acceptance |
-| [RTN-01](roadmap/r-06-planning-workflow.md#rtn-01) | in-progress | tech-lead | active 1 | 1 / 1 / 0 | 427 - Select only the milestone's own research into the acceptance purge scope |
+| [RTN-01](roadmap/r-06-planning-workflow.md#rtn-01) | in-progress | tech-lead | active 1 | 0 / 0 / 0 | Acceptance gate: no open task; 1 delivered task(s) await acceptance |
 
 ## Global milestone map
 
@@ -657,15 +657,15 @@ flowchart TD
 flowchart TD
     m_RTN_01["RTN-01 · Acceptance retention scope ownership · in-progress"]
     o_OBJ_016["OBJ-016 · active"]
-    t_427["427 · ready · implementation"]
+    t_427["427 · done · implementation"]
     m_RTN_01 --> o_OBJ_016
     o_OBJ_016 --> t_427
+    classDef done fill:#e8f5e9,stroke:#2e7d32,color:#1b5e20
     classDef milestone fill:#e0e7ff,stroke:#6366f1,color:#000000
     classDef objective fill:#fef3c7,stroke:#d97706,color:#000000
-    classDef task fill:#cfe8ff,stroke:#2f6f9f,color:#000000
+    class t_427 done
     class m_RTN_01 milestone
     class o_OBJ_016 objective
-    class t_427 task
 ```
 
 ## Amended criteria
@@ -1147,6 +1147,7 @@ Colour is an entity cue; the label carries the state.
 ## Integrity findings
 
 - **continuity** · `OBJ-011` — is active with no continuation: no ready task serves it and it records no planned stage, decision, gate or owned blocker. Owner `tech-lead`: supply a ready task, a planned stage with a trigger, a pending decision, an owned blocker or a ready acceptance gate.
+- **continuity** · `OBJ-016` — is active with no continuation: no ready task serves it and it records no planned stage, decision, gate or owned blocker. Owner `tech-lead`: supply a ready task, a planned stage with a trigger, a pending decision, an owned blocker or a ready acceptance gate.
 - **dependency** · `028` prerequisite `098` — is neither a task in either queue nor a retired id with an archive receipt. Owner `maintainer`: resolve the reference as a durable receipt, repair it with its reason, or record the missing prerequisite as a visible blocker.
 - **dependency** · `106` prerequisite `105` — is neither a task in either queue nor a retired id with an archive receipt. Owner `maintainer`: resolve the reference as a durable receipt, repair it with its reason, or record the missing prerequisite as a visible blocker.
 - **dependency** · `154` prerequisite `153` — is neither a task in either queue nor a retired id with an archive receipt. Owner `maintainer`: resolve the reference as a durable receipt, repair it with its reason, or record the missing prerequisite as a visible blocker.
@@ -1158,6 +1159,7 @@ Colour is an entity cue; the label carries the state.
 - **milestone-continuation** · `IA-01` — is in-progress with no open task, so nothing distinguishes acceptance from abandonment. Owner `tech-lead`: accept the milestone or record the next stage.
 - **milestone-continuation** · `PA-ING-05` — is in-progress with no open task, so nothing distinguishes acceptance from abandonment. Owner `implementor`: accept the milestone or record the next stage.
 - **milestone-continuation** · `PA-ING-06` — is in-progress with no open task, so nothing distinguishes acceptance from abandonment. Owner `implementor`: accept the milestone or record the next stage.
+- **milestone-continuation** · `RTN-01` — is in-progress with no open task, so nothing distinguishes acceptance from abandonment. Owner `tech-lead`: accept the milestone or record the next stage.
 
 <!-- END:roadmap-tree -->
 
