@@ -259,24 +259,30 @@ closure:
       validation, lane and audit report by path name and keeps `MENTION_ONLY` as its own retention
       assertion. At `4752b043` the old `_add_mentioned` selects the mention-only and the foreign report
       (a scratch copy selects `.ai/tasks/validation/joint-review.md`, `m1-report.md` and
-      `m2-verification.md`); the new selector on the same tree selects only `m1-report.md`.
+      `m2-verification.md`); the new selector on the same tree selects only `m1-report.md`. Run against
+      the module at `4752b043`, six of the seven new fixtures fail and the seventh,
+      `test_a_report_two_milestones_claim_is_retained_by_both`, passes there because the old
+      mention-based selector retained every report it did not see mentioned; that fixture pins a
+      behaviour the old rule had for the wrong reason rather than a defect this change fixed.
     - >-
       Documentation states ownership: the module docstring's disposable-class paragraph, the Retention
       and hygiene deleted-at-acceptance row and lane-and-gate row, and the Validation and rework
       consolidated-report sentence now read ownership instead of mention; `roadmap.py check` adds no
       failure.
     - >-
-      `RTN-01` acceptance dry run (no `--apply`, no status write): `delete (3)` -
-      `.ai/plans/100-acceptance-retention-scope.md`, `.ai/tasks/done/427-...DONE.yaml` and its own
+      `RTN-01` acceptance dry run (no `--apply`, no status write): `delete (3)` - the milestone's own
+      plan, whose recorded deferral of the mention-based selection now survives in the retained
+      objective `OBJ-018` as the durable re-entry record, together with
+      `.ai/tasks/done/427-...DONE.yaml` and its own
       `.ai/tasks/validation/RTN-01-retention-scope.md` - with `keep (8)` and no `refuse [` line at all;
       the foreign `PWF-01-independent-acceptance.md` is in neither list. Before the change it was
       `delete (4)` with twelve refusal lines.
     - >-
       `PWF-01` acceptance dry run: `delete (275)` - the foreign
-      `.ai/tasks/validation/RTN-01-retention-scope.md` absent and the six own trace documents `a19`-`a24`
-      under `.ai/tasks/validation/pwf-01-traces/` recovered into the set - with the same four refusals
-      (three `open-objective`, one `open-task`) and `keep (9)`. Before the change it was `delete (270)`
-      including RTN-01's report.
+      `.ai/tasks/validation/RTN-01-retention-scope.md` absent and the seven own trace documents
+      `a19`-`a24` and `a37` under `.ai/tasks/validation/pwf-01-traces/` recovered into the set - with
+      the same four refusals (three `open-objective`, one `open-task`) and `keep (9)`. Before the change
+      it was `delete (270)` including RTN-01's report.
     - >-
       Gates at the implementation commit: `uv run --no-sync pytest tests/test_planning_retention.py -q
       --no-cov` is `46 passed`; the planning suites (write, state, retention, migrate, lifecycle, graph,
@@ -287,3 +293,23 @@ closure:
       The `W1` deferral is satisfied: this task is its re-entry, recorded in the retained objective
       `OBJ-018` (maintenance, active) rather than in records acceptance deletes. The `RTN-01` plan,
       task `427` and `OBJ-016` scope are unchanged by this run.
+
+amendments:
+  - actor: implementor
+    date: 2026-12-13
+    field: closure.evidence
+    rationale: >-
+      Correct the closure evidence to the facts the independent verification
+      (`.ai/tasks/validation/RTN-02-report-ownership.md`) measured, without changing the implementation.
+      F1: the before-change result is six of the seven new fixtures failing at `4752b043`, not the
+      mention-only and two-claimant pair both failing; `test_a_report_two_milestones_claim_is_retained_by_both`
+      passes on the old module because the old mention-based selector retained every report it did not
+      see mentioned, and the evidence now states that exception. F3: the `PWF-01` dry run recovers seven
+      trace documents (`a19`-`a24` and `a37`), not six. F2: the evidence named the `RTN-01` plan's
+      repository path, and because `_closure_cites` reads a done task's closure evidence as a foreign
+      claim, that citation made the `shared-evidence` preflight refuse `RTN-01`'s own purge. The path is
+      removed from the evidence and the deferral it recorded is described instead, with the retained
+      `OBJ-018` named as the durable re-entry record. The plan is `RTN-01`'s own, is deleted at its
+      acceptance, and task `431` does not depend on it, so naming it here would manufacture a live
+      dependency that does not exist and block that acceptance; this removes an accidental claim, it
+      hides no real one.
