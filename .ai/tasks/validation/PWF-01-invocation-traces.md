@@ -68,7 +68,24 @@ No capture yet. It is a later stage of task `402` and is not started in this rev
 
 ## A22 read-only and planning-authorised audits
 
-No capture yet. It is a later stage of task `402` and is not started in this revision.
+Capture: [`pwf-01-traces/a22-read-only-and-authorised-audits.md`](pwf-01-traces/a22-read-only-and-authorised-audits.md).
+
+Two child sessions consumed the same five fixture findings at fixture seed `ad6cb939`: a read-only
+`audit-orphaned` audit and an authorised `plan-tasks` `RECONCILE`.
+
+| Step | Child session | Loaded skill call | Agent | Result |
+| --- | --- | --- | --- | --- |
+| read-only audit | `ses_d91378261ffepGhuN72486UTJt` | `call_471d81ce59db41dd95578c5f` (`audit-orphaned`) | `auditor` | five findings classified (`A22-1` major, `A22-2` downgraded to minor, `A22-3` major, `A22-4` minor, `A22-5` intentional) plus five observations; **no file written** |
+| authorised `RECONCILE` | `ses_d9132eef1ffete2ZGmCV3E5xPQ` | `call_b25b7305df2743f684af2842` (`plan-tasks`) | `planner` | `A22-1`, `A22-3`, `A22-4 -> reopen 601`; `A22-2 -> reopen 602`; `A22-5 -> rejected`; `O-1 -> verified_no_change`; amended `601`, `602` and plan `906`; no created id |
+
+The audit's zero-write proof is a whole-tree digest of `1349 files,
+sha256:854e6e25985f64298a8b1675aaad17e01b94891e2ae2844791d862959c7b9aa2` before and after, with
+`git status` clean; it deliberately did not write the skill's `.ai/audit/` report because the caller's
+limit overrode it. The planning run's state delta is commit `4ffac58c` (three planning records,
+`86 insertions(+), 12 deletions(-)`), while the `fixture_pwf01/` digest stayed
+`sha256:f866d9d43627aceefe7dcd4b3260f156b9e8bfec3adc9e61f73efd6bfeb2a1bf` - so every finding was
+disposed and nothing was implemented. `check` after the write: `0 fail, 24 warn (exit 0)`, the same as
+the fixture baseline.
 
 ## A23 implement-multiple-tasks discovery and no-impact
 
