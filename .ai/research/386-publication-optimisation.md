@@ -479,3 +479,128 @@ The table itself stays where it was recorded and is not re-issued here:
 `.ai/research/386-publication-validation.md` §5.4(a) (the consolidated shares and the
 unattributed remainder). Task `386`'s Phase E criterion E1 carries the same sentence, so the
 criterion and this record agree rather than diverging.
+
+---
+
+# Phase E - the licence as executed
+
+This is the record `.ai/research/386-publication-validation.md` §7.8 requires and to which `386`'s E6
+evidence line points: the licensed scope of validation §5.2 as it was actually spent. Every figure
+below is already carried by a section of this file, by the validation record, or by a commit body;
+nothing here is a new measurement.
+
+## E1. Scope, and how it was spent
+
+| change | revision | state | record |
+|---|---|---|---|
+| `L1` guard the additive key render | `3f81f492` | **applied** | commit body; §15 (oracle); §21 (span) |
+| `L2` dict-level additive check | `dfb368e4` | **built, then removed** by `8367c1a2` | commits `dfb368e4`, `7ffbf893`, `8367c1a2`; decision `29c041a4` |
+| `L3` Pydantic-free publication record | - | **not started** | validation §5.2/L3 |
+| `L4` one-slot prefetch | - | **not started** | validation §5.2/L4 |
+
+Four changes were licensed (validation §5.2). One shipped, one was built and removed, two were
+never started.
+
+## E2. `L1`, and the basis it is accepted on
+
+With the stored-row map empty the identity lookup cannot match, so the key render and the per-row
+copy were removed and the chunk is returned as-is (commit `3f81f492`). The evidence:
+
+- output identity over the corpus's own **677,349** stored rows, replayed through the pre-change
+  branch and the shipped method and compared under `json.dumps(..., sort_keys=True, default=str)`:
+  one sha256 per side, equal (`20f5ad31…da09e6`), with the populated-graph negative control proving
+  the guard cannot silently disable merging (commit `3f81f492`); the slice-scope append oracle in
+  §15 shows the same identity end to end on a live second publication;
+- the removed work's span, **8.85–10.91 s per publication across four determinations, median 9.54 s,
+  spread 21.6 %** (§21);
+- two paired deltas of **40.1 s and 8.7 s** (commit `3f81f492`), both inside the **18.7–26.6 %**
+  spread that the same commit records between runs of identical code. **No phase-level effect is
+  claimed.**
+
+The acceptance basis is therefore not a measurement above a threshold: it is that the removed work
+is **unreachable** -- with an empty stored-row map the lookup cannot match, so the render cannot
+change a result -- which is a proof about the code, not a timing (decision `29c041a4`, register row
+`PERF-R6`). That decision is the recorded supersession of the window protocol's revert rule for this
+change: the threshold governs timing-based changes, and this change is judged by unreachability.
+
+## E3. `L2`: proved, then removed on the principle
+
+`L2` read the six invariants out of a shape-certain dict instead of
+`AggregateCoverage.model_validate`, and fell back to the model for anything else (commit
+`dfb368e4`). It was proved: the differential cost of the replaced function was **5.05–5.75 s per
+publication** (25.8 µs/row pre-change against 17.3 µs/row shipped -- a **1.49×** ratio, not the
+15.0–20.8× the lanes' microbenchmark implied, validation §1.2), and the equivalence held over the
+corpus's **677,349** stored rows and over the **28** adversarial documents -- the 26 cases of the
+original differential plus the two two-arm cases added by `7ffbf893` -- with no verdict difference
+(commits `dfb368e4`, `7ffbf893`).
+
+It was removed anyway (commit `8367c1a2`, decision `29c041a4`). The shape predicate mirrored the
+model's schema -- a widened model would disable it silently, a narrowed one would leave it more
+permissive -- and the refusal class became branch-dependent. The recorded principle is **one
+authoritative schema: the boundary validates through the model, and performance may not fork the
+contract** (`PERF-R6`). **The effect was real and the removal is on the principle**; it was measured,
+not discarded as wrong, and its 2.6–3.2 % of `store_ms` is recorded as real (decision `29c041a4`).
+Retained with it: `enforce_population_invariants` and `enforce_pair_sum_parity`, with the
+module-level `_pair_measures` they need, as the single implementation of the rules, called by the
+model validators (commit `8367c1a2`) -- the store reaches them only through
+`AggregateCoverage.model_validate`, so they are not a second path.
+
+## E4. `L3` and `L4`, unspent, and what reopens each
+
+`L3` (14–28 % of `store_ms`, validation §5.2/L3) never started: its estimate came from the same
+host-microbenchmark × 1.686 bridge that overestimated `L2` by 3–4× (decision `29c041a4`). It reopens
+only on a direct measurement of the staging decode-versus-construction split, its own falsifier
+(staging at ≥ 70 % Polars decode falsifies the estimate and must revert the change, validation
+§5.2/L3 rollback) and measured RSS headroom against the 512 MiB ceiling (the same row's oracle).
+`L4` never started because its ceiling is `min(staging, DB-busy)` (validation §5.2/L4, §2 D-3):
+shrinking staging first lowers that ceiling, so `L4` is measured only after `L3`. The two licences
+are cumulative -- `L3`'s conditions must all hold and `L4` waits on `L3`'s result -- and neither
+reopens alone.
+
+## E5. What the licence never touched, and the share each carries
+
+| component | share of `store_ms` |
+|---|---:|
+| staging + record construction | **37.30 %** |
+| DB round-trip | **29.18 %**, of which ~**25.7 %** of `execute` is a client-side `json.dumps` on the worker (validation §1.3) |
+| Python write-side, total | **29.29 %** |
+| — `validate` (dims bytes + record validation) | 5.90 % |
+| — `addval` (returns to its recorded share now that `L2` is removed) | 9.67 % |
+| — `key` (the term `L1` removes by unreachability) | 7.93 % |
+| — `doc` (document build) | 5.05 % |
+| worker dict assembly | 1.05 % |
+| DB probes | 0.26 % |
+| lease renewals | 0.21 % |
+| the gate query | 0.001 % |
+| explicitly unattributed remainder | 2.52 % |
+
+The shares are **medians across three runs** (validation §5.4(a)), and a median of a sum is not the
+sum of medians: the write-side total is 29.29 % while its four named components add to 28.55 %, and
+that 0.74 pp difference is left unrepaired on purpose (the Phase E section immediately above).
+
+The **untimed publication remainder** -- the single commit and its WAL flush of ~677 k rows over
+seven indexes plus the heap, the advisory lock, `enter_publication`, `store_overlap_report`, the
+deadline CAS and `complete_publication` -- sits outside `store_ms` by construction and is measured by
+nothing in this record (validation §5.3). It is the largest named unknown and carries **no figure
+assigned**, because nothing measured it.
+
+## E6. The environment finding, as a property of the measurement
+
+§20 measured the host, not the code: over 120 probe repetitions the floor is 2.630 s, the median
+2.744 s and the mean 3.433 s, so **22.8 % of wall time is lost** to discrete ~2 s bursts recurring at
+roughly one every two minutes, while the floor itself does not drift (36/40 minima inside a 3.8 %
+band). Runs of identical code in this window spread **18.7–26.6 %** (commit `3f81f492`). The
+consequence is a property of the measurement: **on this host an effect below ~3 % cannot be
+demonstrated by the phase timer** -- `L2`'s differential effect was 2.6–3.2 % of `store_ms` (decision
+`29c041a4`) -- which is why its licence could not be spent as a timing, and why no further
+Python-side change is proposed here.
+
+## E7. What the successors owe
+
+- **`389`** makes a corpus-scale APPEND startable: the append-overlap pass outlives the 120 s
+  execution lease before the first flush (§14), and `389`'s scope is to remove exactly that.
+- **`390`** profiles a fresh publication and an APPEND end to end at corpus scale and prices the
+  staging split, and delivers the environment duty cycle and the decode-versus-construction split as
+  its headline results -- the two measurements `L3` is waiting on.
+- **`388`** audits and decides the `aggregated_data` index block against `390`'s two-path profile
+  (decision `29c041a4`, register row `PERF-R7`).
