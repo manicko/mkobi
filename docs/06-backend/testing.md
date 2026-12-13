@@ -446,9 +446,40 @@ sequence.
   session's **root** transaction, so rows a test commits survive the rollback and stay
   visible to later tests; cross-test cleanup is the test's own responsibility (see
   [Database Isolation](#database-isolation))
-- **Migrations** — the Alembic chain is applied to this run's database during session
+- **Migrations** - the Alembic chain is applied to this run's database during session
   setup, by `conftest`, not by the `test-migrate` service (see
   [Docker Guide](../11-guides/docker.md#testing))
+- **Pairing cache** - `package_batch._pairing` is a process-global memo, and the root
+  `tests/conftest.py` declares the autouse `_clear_pairing_cache`, which clears it
+  before and after every test. The invariant: *the pairing cache is cleared around
+  every test that asserts it is cold, in any session shape*. It is declared at the
+  root rather than in `tests/dashboard_packages/conftest.py` because pytest registers
+  a directory conftest's autouse fixtures against the directory node that loaded
+  that conftest, and a mixed session that collects a module from
+  `tests/dashboard_packages`, then a module elsewhere under `tests/`, then another
+  module from `tests/dashboard_packages` builds a second node for that path; the
+  conftest is already imported by path, so nothing registers for the second node and
+  its items silently lose the fixture. Measured at `ee0b35da`: in that session
+  `test_preparation_resolves_each_distinct_chart_measure_tuple_once` ran with only
+  `_auto_mock_redis`/`_reset_config_cache` in its closure, read 0/1 because the cache
+  was warm, and passed the moment it ran alone. The regression check is
+
+  ```powershell
+  .\Makefile.ps1 test-select tests/dashboard_packages/test_theiss_grain_parity.py tests/test_aggregate_row_caps.py tests/dashboard_packages/test_batch_preparation.py --setup-show -k "pairing_resolution or resolves_each_distinct or grain_parity_per_scope or shared_graph"
+  ```
+
+  and the `--setup-show` closure must list `_clear_pairing_cache` on every selected
+  item. The earlier workaround ("run those modules inside the package or alone") is
+  no longer required.
+- **The complete gate is bounded by the test-app container's memory.** The covered
+  full run (`test-fresh`) dies at the container's 1 GiB limit, not in this suite's
+  isolation: run `383-full` on 2026-12-13 exited `137` with `OOMKilled=true` and
+  `memory.peak` 1,073,741,824 B (exactly `1G`), after 62 min 06 s and 3,247 passed /
+  6 failed / 10 skipped, mid-test at
+  `tests/test_data_worker.py::TestReconcilerLoop::test_shutdown_waits_for_the_offloaded_sweep_before_the_lease_is_released`,
+  with no pytest summary. The limit is `docker/docker-compose.test.yml`
+  (`test-app` -> `deploy.resources.limits.memory: 1G`); raising it is task `381`'s
+  scope, not a test-isolation change.
 
 ### The Fixture Is Declared, Not Forced
 

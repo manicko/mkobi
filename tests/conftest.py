@@ -912,6 +912,42 @@ def _clear_redis_client_caches() -> None:
             cache_clear()
 
 
+#: The invariant: the pairing cache is cleared around every test that asserts it
+#: is cold, in any session shape.
+@pytest.fixture(autouse=True)
+def _clear_pairing_cache():
+    """Keep ``package_batch``'s process-global pairing cache cold around every test.
+
+    ``mkobi.data.processing.package_batch._pairing`` is a process-wide memo keyed
+    on the measure-id tuple, and the packaged definition it reads is process-global
+    state too. A test that replaces either must not hand its pairs to the next
+    test, so the cache is cleared before and after every test in the suite -- the
+    two preparation tests in ``tests/dashboard_packages`` assert exactly this.
+
+    Declared here, at the root, and no longer in
+    ``tests/dashboard_packages/conftest.py`` where it used to live: pytest
+    registers a conftest's autouse fixtures against the directory node that loaded
+    that conftest, so a mixed session that collects a module from
+    ``tests/dashboard_packages``, then a module from elsewhere under ``tests/``,
+    then another module from ``tests/dashboard_packages`` builds a **second**
+    directory node for that path; the conftest is already imported by path, so
+    nothing registers for the second node and every item under it silently loses
+    the fixture from its closure. Observed at ``ee0b35da`` with ``--setup-show``:
+    ``test_preparation_resolves_each_distinct_chart_measure_tuple_once`` ran with
+    only ``_auto_mock_redis``/``_reset_config_cache`` in its closure, read 0/1
+    because the cache was warm, and passed the moment it ran alone. The root
+    directory node is created once per session, so a fixture declared here cannot
+    be separated from an item by collection order.
+    """
+    from mkobi.data.processing import package_batch
+
+    package_batch._pairing.cache_clear()
+    try:
+        yield
+    finally:
+        package_batch._pairing.cache_clear()
+
+
 # Captured at import time, before any fixture can patch the module.
 try:
     from mkobi.core.redis_client import (
