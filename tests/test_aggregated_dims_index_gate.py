@@ -18,50 +18,95 @@ could not turn anything red.
 
 What the gate pins
 ------------------
-On a **standalone** dashboard (``config`` has no ``package_binding``) holding at
-least 100,000 stored rows, so the package-bound early returns cannot short-circuit
-and the failure mode -- cost that scales with the dashboard slice -- can show:
+On a **standalone** dashboard (``config`` has no ``package_binding``) holding
+``ROW_FLOOR`` stored rows **as a minority of the store** -- the shape the product
+can actually reach, where a standalone dashboard shares ``aggregated_data`` with
+other dashboards' mass -- so the package-bound early returns cannot short-circuit
+and the failure mode, cost that scales with the slice, can show:
 
 * the **present** answer stops early: it examines a bounded number of rows that
   does not grow with the slice, and no subplan filters the slice away;
 * the **absent** answer costs its own dashboard's slice plus the key's candidate
-  rows and never more, whether the planner reaches it through the dashboard
-  prefix or through the key's index; at the deployed store shape -- the same
-  fixture rows sharing the table with a corpus-scale dashboard -- the same bound
-  is what fails when the key's access path is taken away, which is measured on a
-  throwaway clone and recorded under ``.ai/tmp/388/``;
+  rows and never more. The ceiling is expressed against the probed dashboard's
+  own row count, and the unrelated mass is several times that count, so a
+  whole-table scan fails it by construction rather than by luck of size;
 * one vocabulary-silent filtered read returns the same four readiness verdicts the
   rule always returned (``ready``, ``no_data``, ``dimension_absent``,
-  ``generation_mixed``) through the service seam, and stays bounded in time;
-* the measurement itself is **sensitive**: the same detector reports a different
-  access path when the path provably changes, so a green run is not a constant.
+  ``generation_mixed``) through **both** public seams that issue the statement --
+  the data-service filter check and the dashboard-detail publication -- and stays
+  bounded in time.
 
 Assertions are behavioural and bounded. A plan name is never the only assertion:
 every measurement carries rows examined, buffers and execution time, and the path
 is read from the plan tree rather than guessed.
 
-The measurements run inside one rolled-back transaction that hides every
-aggregated row of another dashboard and re-takes the statistics, so the planner
-sees the fixture's store rather than whatever earlier tests left behind. The
-delete never leaves that transaction: no other session sees it and no other test
-loses a row. Without it the fixture would be measured against a store whose shape
-the gate does not control, and the same assertion would pass or fail with test
-order.
+Sensitivity, stated exactly
+---------------------------
+The in-suite control (``test_gate_detects_an_access_path_change``) proves the
+detector distinguishes two plans *for one statement* when a planner setting is
+removed: a count over a key one row carries reaches the index at the planner's
+defaults and scans when both index paths are disabled. That is a property of the
+detector. It says nothing about the index under audit, because the product never
+issues that predicate.
 
-The 100,000 floor is the accepted gate spec's (the failure mode scales with the
-dashboard slice). The corpus-scale re-measurement (677,349 rows on one standalone
-dashboard) cannot run in the suite without dominating it; it is recorded with the
-same assertions on a throwaway clone under ``.ai/tmp/388/``. That clone diagnostic
-is never a production measurement.
+The presence arm's sensitivity to the index is **measured, not asserted**, and it
+is a diagnostic replay on a throwaway clone at this fixture's shape (``.ai/tmp/388/``):
+with ``idx_aggregated_data_dims_gin`` the absent answer is the GIN's Bitmap Index
+Scan -- 1,000 candidates, 2,001 tuples examined, 27 buffers, 0.18 ms -- and passes
+the ceiling; with the index dropped it is a scan of the whole store -- 401,001
+tuples, 13,156 buffers, 45.9 ms -- and fails the ceiling by 3.9x. The present
+answer is unchanged by the drop (2 tuples), and every readiness verdict is
+unchanged.
 
-Fixture volume is inserted as plain rows through the table, not through
-``StorageManager``: the subject is the read statement, and the writer's per-row
-validation is what makes a 100,000-row fixture cost more than the gate it feeds.
+At the earlier, smaller fixture this gate used (105,001 rows) dropping the index
+changed nothing at all: the planner answered the absent arm with a scan of that
+table either way. A bound that cannot fail is not a gate, so the fixture was
+rebuilt to the shape above, where the same assertion fails when the index goes.
+The ceiling is also satisfied by the dashboard-prefix path (100,001 tuples on
+this slice), so the gate does not require the index: it requires that the answer
+is not paid for by the store.
+
+The corpus-scale clause (A1)
+----------------------------
+The 677,349-row re-measurement is satisfied **diagnostically only**. Seeding that
+volume per suite run would cost more than the suite it feeds, and the deployment's
+677,349-row corpus is a package-bound dashboard, which is not the shape this gate
+serves. On a clone at 677,349 rows the statement was measured at both answers and
+at every readiness verdict, and its absent-arm path was found to depend on the
+store's shape -- the GIN's empty bitmap where the key exists nowhere, a small
+bitmap where it exists on a sibling dashboard, a whole-table scan where the probed
+dashboard dominates the store. Those figures are diagnostic and are never
+presented as the recorded scale.
+
+Fixtures, isolation and cost
+----------------------------
+Volume is seeded as plain rows through the table rather than through
+``StorageManager`` (the subject is the read statement; the writer's per-row
+validation is what would make the fixture cost more than the gate it feeds), the
+index's pending list is merged before measuring (a per-run bulk seed leaves every
+entry pending, and the planner prices that transient state rather than the index
+the deployment has), and each measurement runs inside one rolled-back transaction
+that hides every aggregated row of another dashboard and re-takes the statistics --
+so the planner sees the fixture's store, not whatever earlier tests left behind,
+and no other test loses a row. The fixture seeds ``ROW_FLOOR + OTHER_ROWS +
+MASS_ROWS`` rows, logs the seed's wall-clock cost when it runs, and the delivery
+record carries the measured cost of a suite run.
+
+Adjudication
+------------
+Phase A was accepted **with conditions** on 2026-12-13 by a validator session that
+did not author this gate. The executor authored it; the adjudicator did not. The
+conditions are applied here: the fixture was rebuilt so the absent ceiling can
+fail, the sensitivity claim was narrowed to what the suite proves and what the
+clone measures, the corpus-scale clause is recorded as diagnostic rather than as
+the recorded scale, the detail-read seam is driven, and the amended readiness
+assertion runs in the same isolated transaction this module uses.
 """
 
 from __future__ import annotations
 
 import json
+import logging
 import time
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
@@ -73,6 +118,7 @@ from sqlalchemy import Text, func, literal, select, text
 from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker
 
 from mkobi.db.models.aggregated_data import AggregatedData
+from mkobi.db.repositories.access_repo import AccessRepository
 from mkobi.db.repositories.aggregated_data_repo import AggregatedDataRepository
 from mkobi.db.repositories.dashboard_filter_repo import DashboardFilterRepository
 from mkobi.db.repositories.dashboard_filter_values_repo import (
@@ -83,36 +129,51 @@ from mkobi.db.repositories.filter_repo import FilterRepository
 from mkobi.db.repositories.graph_repo import GraphRepository
 from mkobi.db.repositories.processing_log_repo import ProcessingLogRepository
 from mkobi.models.dashboard import FilterAvailability, FilterUnavailableReason
-from mkobi.models.enums import ErrorCode, FilterType, GraphType
+from mkobi.models.enums import (
+    DashboardPermission,
+    ErrorCode,
+    FilterType,
+    GraphType,
+)
+from mkobi.services.dashboard_service import DashboardService
 from mkobi.services.data_service import DataService
 from mkobi.services.effective_filters import filter_fields_readiness
 from mkobi.services.managed_dashboard_guard import package_binding
 from mkobi.utils.exceptions import AppException
 
-#: The accepted gate spec's row floor. Below it the failure mode -- probe cost
-#: scaling with the dashboard's stored slice -- cannot show.
+logger = logging.getLogger(__name__)
+
+#: The accepted gate spec's row floor: the probed dashboard's stored slice.
+#: Below it the failure mode -- probe cost scaling with the slice -- cannot show.
 ROW_FLOOR = 100_000
 
-#: Rows on the second dashboard, which carries the key the gate's dashboard does
-#: not. This is what makes the negative answer the realistic one: the key exists
-#: in the store, just not on this dashboard, so the key's own index has a
-#: candidate set to reject and the dashboard scope has to do the rejecting.
-OTHER_ROWS = 5_000
+#: Rows on the sibling dashboard that carries the key the probed dashboard does
+#: not. This makes the negative answer the realistic one: the key exists in the
+#: store, just not on this dashboard, so the key's own index has a candidate set
+#: and the dashboard scope has to reject it. Kept small on purpose: the index's
+#: cost is proportional to it, and a small candidate set keeps the index's win over
+#: a table scan wide enough to be stable across statistics samples.
+OTHER_ROWS = 1_000
 
-#: Rows of the gate dashboard that also carry the pre-cutover bound-name key.
+#: The unrelated mass the probed dashboard shares the store with -- other
+#: dashboards' rows, shaped like a managed dashboard's. A whole-table scan is
+#: several times the probed slice because of it, which is what makes the absent
+#: ceiling able to fail.
+MASS_ROWS = 300_000
+
+#: Rows of the probed dashboard that also carry the pre-cutover bound-name key.
 LEGACY_ROWS = 1_000
 
 #: The present answer stops at the first matching row. The ceiling is a hundredth
-#: of the floor: two orders of magnitude below the slice, so "the probe scanned the
-#: dashboard" can never pass it, while the handful of rows a warm cache adds cannot
+#: of the slice: two orders of magnitude below it, so "the probe scanned the
+#: dashboard" can never pass, while the handful of rows a warm cache adds cannot
 #: fail it.
 PRESENT_ROW_CEILING = ROW_FLOOR // 100
 
-#: The absent answer may cost its own dashboard's slice plus the key's candidate
-#: rows, and never more. On this fixture the planner answers it either through the
-#: dashboard prefix (the slice) or through the key's own index plus the dashboard
-#: filter (the candidates); a plan that reads the store twice, or that a cardinality
-#: change makes quadratic, is above this ceiling.
+#: The absent answer may cost the probed dashboard's slice plus the key's candidate
+#: rows, and never more -- expressed against the slice, not against the table. With
+#: ``MASS_ROWS`` in the store a whole-table scan examines
+#: ``ROW_FLOOR + OTHER_ROWS + MASS_ROWS`` and cannot pass this.
 ABSENT_ROW_CEILING = ROW_FLOOR + 2 * OTHER_ROWS
 
 #: A generous wall-clock ceiling for one vocabulary-silent filtered read on the
@@ -286,6 +347,7 @@ class _Volume:
 
     dashboard_id: UUID
     carrier_dashboard_id: UUID
+    mass_dashboard_id: UUID
     present_field: str
     legacy_field: str
     absent_field: str
@@ -294,9 +356,69 @@ class _Volume:
     empty_dashboard_id: UUID
 
 
+_PROBED_INSERT = text(
+    """
+    INSERT INTO aggregated_data (dashboard_id, graph_id, dims, metrics)
+    SELECT
+        CAST(:dashboard_id AS uuid),
+        CAST(:graph_id AS uuid),
+        jsonb_build_object(
+            CAST(:present AS text), 'North-' || (g % 10),
+            CAST(:legacy AS text), 'W 30-50',
+            'row', g
+        )
+        || CASE WHEN g <= :legacy_rows THEN
+               jsonb_build_object(CAST(:legacy_key AS text), 'W 30-50')
+           ELSE '{}'::jsonb END
+        || CASE WHEN g = :rare_row THEN
+               jsonb_build_object(CAST(:rare AS text), 'one')
+           ELSE '{}'::jsonb END,
+        jsonb_build_object('value', 1)
+    FROM generate_series(1, :rows) AS g
+    """
+)
+
+_CARRIER_INSERT = text(
+    """
+    INSERT INTO aggregated_data (dashboard_id, graph_id, dims, metrics)
+    SELECT
+        CAST(:dashboard_id AS uuid),
+        CAST(:graph_id AS uuid),
+        jsonb_build_object(CAST(:absent AS text), 'S-' || (g % 7), 'row', g),
+        jsonb_build_object('value', 1)
+    FROM generate_series(1, :rows) AS g
+    """
+)
+
+#: The unrelated mass, shaped like a managed dashboard's stored rows: several
+#: dims keys per row and a per-row identity, so its heap pages are what a shared
+#: store's pages look like rather than a synthetic minimum-width row.
+_MASS_INSERT = text(
+    """
+    INSERT INTO aggregated_data (dashboard_id, graph_id, dims, metrics)
+    SELECT
+        CAST(:dashboard_id AS uuid),
+        CAST(:graph_id AS uuid),
+        jsonb_build_object(
+            'advertiser', 'adv-' || (g % 97),
+            'brand', 'brand-' || (g % 31),
+            'category', 'cat-' || (g % 53),
+            'date', '2026-01-' || lpad((1 + g % 28)::text, 2, '0'),
+            'audience', 'W ' || (20 + g % 30),
+            'channel', 'ch-' || (g % 11),
+            'position', 'pos-' || (g % 13),
+            'row', g
+        ),
+        jsonb_build_object('value', 1)
+    FROM generate_series(1, :rows) AS g
+    """
+)
+
+
 async def _dashboard_with_graph(
     session: Any, name: str, fields: list[str]
 ) -> tuple[UUID, UUID]:
+    """Create one dashboard and its single graph; return both identifiers."""
     dashboard = await DashboardRepository().create(
         db=session,
         name=name,
@@ -319,34 +441,11 @@ async def _dashboard_with_graph(
     return dashboard.id, graph.id
 
 
-async def _insert_rows(
-    session: Any,
-    dashboard_id: UUID,
-    graph_id: UUID,
-    rows: list[dict[str, Any]],
-    batch: int = 5_000,
-) -> None:
-    table = AggregatedData.__table__
-    for start in range(0, len(rows), batch):
-        await session.execute(
-            table.insert(),
-            [
-                {
-                    "dashboard_id": dashboard_id,
-                    "graph_id": graph_id,
-                    "dims": dims,
-                    "metrics": {"value": 1},
-                }
-                for dims in rows[start : start + batch]
-            ],
-        )
-
-
 @pytest.fixture(scope="module")
 async def gate_volume(
     async_session_maker: async_sessionmaker,
 ) -> AsyncIterator[_Volume]:
-    """A standalone dashboard at the row floor, its carrier sibling, an empty one.
+    """A standalone dashboard as a store minority, its carrier, mass and an empty one.
 
     Every field name is unique to this run, so no other test's stored rows can
     reach the probe's candidate set and the measured candidate count is exactly
@@ -354,17 +453,17 @@ async def gate_volume(
 
     The three answers the readiness rule distinguishes live on this one store:
 
-    * ``present_field`` -- on every row, no pre-cutover key: **ready**;
+    * ``present_field`` -- on every row of the probed dashboard: **ready**;
     * ``legacy_field`` -- on every row, and its bound control's old name on
       ``LEGACY_ROWS`` rows: **generation_mixed**;
-    * ``absent_field`` -- on no row of this dashboard, but on every row of the
-      sibling dashboard: **dimension_absent**;
+    * ``absent_field`` -- on no row of the probed dashboard, but on every row of
+      the carrier: **dimension_absent**;
     * the empty dashboard -- no rows at all: **no_data**.
 
-    Two more fixtures shape the measurement, not the answers: a sibling dashboard
-    of ``OTHER_ROWS`` rows carrying the field this dashboard never stores -- the
-    key's real candidate set -- and a single rare key on one row of this
-    dashboard, which is the sensitivity control's predicate.
+    ``MASS_ROWS`` rows on a fourth dashboard carry none of the probe's fields.
+    They are the store's unrelated mass, and they are what lets the absent
+    ceiling fail: without them the table is the fixture, and a scan of it would
+    satisfy any ceiling the slice may satisfy.
     """
     suffix = uuid4().hex[:8]
     present_field = f"gate388_present_{suffix}"
@@ -373,6 +472,7 @@ async def gate_volume(
     rare_key = f"gate388_rare_{suffix}"
     fields = [present_field, legacy_field, absent_field]
 
+    started = time.perf_counter()
     async with async_session_maker() as session:
         dashboard_id, graph_id = await _dashboard_with_graph(
             session, f"gate388_{suffix}", fields
@@ -389,43 +489,69 @@ async def gate_volume(
             await DashboardFilterRepository().bind_filter(
                 dashboard_id=dashboard_id, filter_id=bound.id, db=session
             )
-        other_id, other_graph = await _dashboard_with_graph(
+        carrier_id, carrier_graph = await _dashboard_with_graph(
             session, f"gate388_other_{suffix}", fields
+        )
+        mass_id, mass_graph = await _dashboard_with_graph(
+            session, f"gate388_mass_{suffix}", []
         )
         empty_id, _ = await _dashboard_with_graph(
             session, f"gate388_empty_{suffix}", fields
         )
         await session.commit()
 
-        rows = [
+        await session.execute(
+            _PROBED_INSERT,
             {
-                present_field: f"North-{index % 10}",
-                legacy_field: "W 30-50",
-                "row": index,
-            }
-            for index in range(1, ROW_FLOOR + 1)
-        ]
-        for dims in rows[:LEGACY_ROWS]:
-            dims[legacy_key] = "W 30-50"
-        rows[ROW_FLOOR // 2][rare_key] = "one"
-        await _insert_rows(session, dashboard_id, graph_id, rows)
-
-        await _insert_rows(
-            session,
-            other_id,
-            other_graph,
-            [
-                {absent_field: f"S-{index % 7}", "row": index}
-                for index in range(1, OTHER_ROWS + 1)
-            ],
+                "dashboard_id": dashboard_id,
+                "graph_id": graph_id,
+                "present": present_field,
+                "legacy": legacy_field,
+                "legacy_key": legacy_key,
+                "rare": rare_key,
+                "legacy_rows": LEGACY_ROWS,
+                "rare_row": ROW_FLOOR // 2,
+                "rows": ROW_FLOOR,
+            },
+        )
+        await session.execute(
+            _CARRIER_INSERT,
+            {
+                "dashboard_id": carrier_id,
+                "graph_id": carrier_graph,
+                "absent": absent_field,
+                "rows": OTHER_ROWS,
+            },
+        )
+        await session.execute(
+            _MASS_INSERT,
+            {
+                "dashboard_id": mass_id,
+                "graph_id": mass_graph,
+                "rows": MASS_ROWS,
+            },
         )
         await session.commit()
+        # Merge the index's pending list before measuring. A per-run bulk seed
+        # leaves every entry in the GIN's pending list, and the planner prices
+        # that transient state (measured on a clone: the same Bitmap Index Scan
+        # is estimated at 1,071.30 right after the seed and at 17.30 once the
+        # list is merged), which would hide the path the deployed index serves.
+        await session.execute(
+            text("select gin_clean_pending_list('idx_aggregated_data_dims_gin')")
+        )
         await session.execute(text("ANALYZE aggregated_data"))
         await session.commit()
+        logger.info(
+            "gate388 fixture seeded rows=%d in %.2fs",
+            ROW_FLOOR + OTHER_ROWS + MASS_ROWS,
+            time.perf_counter() - started,
+        )
 
         volume = _Volume(
             dashboard_id=dashboard_id,
-            carrier_dashboard_id=other_id,
+            carrier_dashboard_id=carrier_id,
+            mass_dashboard_id=mass_id,
             present_field=present_field,
             legacy_field=legacy_field,
             absent_field=absent_field,
@@ -438,7 +564,7 @@ async def gate_volume(
         finally:
             await session.execute(
                 text("delete from dashboards where id = any(:ids)"),
-                {"ids": [dashboard_id, other_id, empty_id]},
+                {"ids": [dashboard_id, carrier_id, mass_id, empty_id]},
             )
             await session.execute(
                 text("delete from filters where name like :prefix"),
@@ -471,6 +597,7 @@ class TestPresenceArmAccessPath:
             isolate_to=(
                 gate_volume.dashboard_id,
                 gate_volume.carrier_dashboard_id,
+                gate_volume.mass_dashboard_id,
             ),
         )
         answer = await repository.dimension_presence(
@@ -497,13 +624,11 @@ class TestPresenceArmAccessPath:
     ) -> None:
         """A key no row of this dashboard carries is answered without the table.
 
-        The key exists on the sibling dashboard, so the candidate set is real and
-        the dashboard scope has to reject it. On the delivered schema the planner
-        answers this fixture through the dashboard prefix -- measured, and
-        recorded as evidence about the index rather than assumed either way -- so
-        the assertion is the bound both candidate paths satisfy and a table scan
-        does not: the negative answer may examine its own dashboard's slice plus
-        the key's candidate rows, and never the whole table.
+        The key exists on the carrier dashboard, so the candidate set is real and
+        the dashboard scope has to reject it. The ceiling is the probed slice plus
+        the candidates; a whole-table scan -- which is what the statement becomes
+        when the key's own access path is taken away, measured on a clone of this
+        fixture -- examines the store and fails it.
         """
         repository = AggregatedDataRepository()
         statement = repository.dimension_presence_statement(
@@ -515,6 +640,7 @@ class TestPresenceArmAccessPath:
             isolate_to=(
                 gate_volume.dashboard_id,
                 gate_volume.carrier_dashboard_id,
+                gate_volume.mass_dashboard_id,
             ),
         )
         answer = await repository.dimension_presence(
@@ -531,18 +657,17 @@ class TestPresenceArmAccessPath:
         gate_volume: _Volume,
         async_test_engine: AsyncEngine,
     ) -> None:
-        """Sensitivity control: the detector sees the path change when it must.
+        """Sensitivity control: the detector sees a path change when there is one.
 
         The predicate is a key only one row carries, unscoped, and the query
         counts its matches -- so the index is the only access path that can answer
-        it at a cost below a scan of the table. At the planner's defaults the plan
+        it at a cost below a scan of the store. At the planner's defaults the plan
         reaches the index; with both index paths disabled it must scan. The two
-        measurements differ in the reported path and in rows examined, which is
-        what "sensitive to the access path" means for the assertions above.
+        measurements differ in the reported path and in rows examined.
 
-        The index-dropped half of the criterion is a clone diagnostic (a throwaway
-        database, recorded under ``.ai/tmp/388/``): the suite may not drop an index
-        from its own schema to prove a gate.
+        This proves the detector, not the index: the product never issues this
+        predicate. The presence arm's sensitivity to the index under audit is the
+        clone measurement named in the module docstring.
         """
         statement = (
             select(func.count())
@@ -555,6 +680,7 @@ class TestPresenceArmAccessPath:
             isolate_to=(
                 gate_volume.dashboard_id,
                 gate_volume.carrier_dashboard_id,
+                gate_volume.mass_dashboard_id,
             ),
         )
         forced = await _measure(
@@ -564,6 +690,7 @@ class TestPresenceArmAccessPath:
             isolate_to=(
                 gate_volume.dashboard_id,
                 gate_volume.carrier_dashboard_id,
+                gate_volume.mass_dashboard_id,
             ),
         )
 
@@ -573,19 +700,19 @@ class TestPresenceArmAccessPath:
 
 
 class TestReadinessReadAtVolume:
-    """One vocabulary-silent filtered read, end to end, on the populated store."""
+    """One vocabulary-silent filtered read, end to end, through both public seams."""
 
-    async def test_vocabulary_silent_read_keeps_the_four_verdicts(
+    async def test_data_service_seam_keeps_the_four_verdicts(
         self,
         gate_volume: _Volume,
         async_db_session,
     ) -> None:
-        """The presence path runs and the rule's four answers are unchanged.
+        """The rule's four answers are unchanged, and the filter check enforces them.
 
         None of these fields has a published option vocabulary, so every one of
         them takes the degraded arm and executes the presence statement. The
-        verdicts are the rule's; the service seam's answers corroborate them, and
-        the whole read is bounded in time.
+        verdicts are the rule's; the data-service seam's answers corroborate them,
+        and the whole read is bounded in time.
         """
         service = DataService(
             AggregatedDataRepository(),
@@ -667,3 +794,50 @@ class TestReadinessReadAtVolume:
             )
         assert mixed.value.code is ErrorCode.DASHBOARD_FILTER_DIMENSION_UNAVAILABLE
         assert mixed.value.details["state"] == "generation_mixed"
+
+    async def test_detail_read_seam_publishes_the_same_verdicts(
+        self,
+        gate_volume: _Volume,
+        async_db_session,
+        test_user: dict[str, Any],
+    ) -> None:
+        """The dashboard-detail seam publishes the verdicts the filter check enforces.
+
+        ``DashboardService.get_dashboard`` reaches ``_effective_filters``, which
+        issues the same ``filter_fields_readiness`` call for every published
+        definition. Neither seam caches, so the control the UI renders and the
+        answer a direct API client receives come from one statement each, and the
+        bundle's ``package_binding`` early return is not taken because this
+        dashboard is standalone.
+        """
+        await AccessRepository().grant_access(
+            db=async_db_session,
+            user_id=test_user["id"],
+            dashboard_id=gate_volume.dashboard_id,
+            permission=DashboardPermission.VIEW,
+        )
+        await async_db_session.commit()
+
+        service = DashboardService(DashboardRepository(), AccessRepository())
+        started = time.perf_counter()
+        dashboard = await service.get_dashboard(
+            gate_volume.dashboard_id, test_user["id"], async_db_session
+        )
+        duration_ms = (time.perf_counter() - started) * 1000.0
+
+        assert dashboard is not None
+        assert duration_ms < READ_DURATION_CEILING_MS, duration_ms
+        effective = dashboard.effective_filters
+        assert effective is not None
+        published = {
+            definition.field: definition for definition in effective.definitions
+        }
+
+        present = published[gate_volume.present_field]
+        legacy = published[gate_volume.legacy_field]
+        absent = published[gate_volume.absent_field]
+        assert present.availability is FilterAvailability.READY
+        assert legacy.availability is FilterAvailability.UNAVAILABLE
+        assert legacy.unavailable_reason is FilterUnavailableReason.GENERATION_MIXED
+        assert absent.availability is FilterAvailability.UNAVAILABLE
+        assert absent.unavailable_reason is FilterUnavailableReason.DIMENSION_ABSENT

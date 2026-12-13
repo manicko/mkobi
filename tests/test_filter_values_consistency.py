@@ -1342,7 +1342,7 @@ class TestReadinessProbePlans:
     """
 
     async def test_both_probe_arms_reach_their_indexes(
-        self, async_db_session, test_user: dict
+        self, async_db_session, async_test_engine, test_user: dict
     ) -> None:
         import json
 
@@ -1417,18 +1417,38 @@ class TestReadinessProbePlans:
         # A plan name is not the assertion: execute the statement the readiness
         # rule runs, at the planner's own settings (the plans above were taken
         # with the sequential scan disabled, which is why they are shape evidence
-        # only), and check what it answers and what it reads. The populated-volume
-        # bound lives in ``tests/test_aggregated_dims_index_gate.py``; this
-        # fixture's two stored rows are enough to prove the statement executes and
-        # answers, so a name-only match can no longer satisfy the test.
-        await async_db_session.execute(text("SET LOCAL enable_seqscan = on"))
-        executed = await async_db_session.execute(
-            text(f"EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) {_plan(presence_statement)}")
-        )
-        raw_plan = executed.scalar_one()
+        # only), and check what it answers and what it reads.
+        #
+        # The execution is isolated the same way ``tests/test_aggregated_dims_index_gate.py``
+        # isolates its populated measurements: one rolled-back transaction hides
+        # every other dashboard's aggregated rows and re-takes the statistics, so
+        # the bound below is about this fixture and not about the rows earlier
+        # modules left in the shared test database. Without it a sequential scan
+        # invited by the fixture's two rows would filter whatever else is stored
+        # and the bound would fail with test order.
+        async with async_test_engine.connect() as connection:
+            transaction = await connection.begin()
+            try:
+                await connection.execute(
+                    text(
+                        "delete from aggregated_data where dashboard_id <> "
+                        "CAST(:keep AS uuid)"
+                    ),
+                    {"keep": str(dashboard_id)},
+                )
+                await connection.execute(text("analyze aggregated_data"))
+                executed = await connection.execute(
+                    text(
+                        "EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) "
+                        f"{_plan(presence_statement)}"
+                    )
+                )
+                raw_plan = executed.scalar_one()
+            finally:
+                await transaction.rollback()
         executed_plan = json.loads(raw_plan) if isinstance(raw_plan, str) else raw_plan
 
-        def _filtered_rows(node: dict) -> float:
+        def _filtered_rows(node: dict[str, Any]) -> float:
             """The largest ``Rows Removed by Filter`` anywhere in a plan tree."""
             total = (node.get("Rows Removed by Filter") or 0) * (
                 node.get("Actual Loops") or 1
