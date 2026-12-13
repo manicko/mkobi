@@ -146,200 +146,444 @@ research_verdict: go-with-changes
 
 residual_items:
   - id: "PWF-01"
-    disposition: "the milestone this report serves; its disposition table is retained as the archive evidence at the pinned revision"
-    detail: ".ai/plans/97-outcome-driven-planning-workflow.md"
+    disposition: mapped_to_objective
+    owner: "tech-lead"
+    detail: >-
+      OBJ-001/C3: a research outcome closes with a question-specific verdict and a disposition for
+      every material finding; the 65-row disposition table is retained as the archive evidence at the
+      pinned revision (.ai/plans/97-outcome-driven-planning-workflow.md).
   - id: "F01"
-    disposition: "implemented by 393"
-    owner: "393"
+    disposition: verified_no_change
+    owner: "tech-lead"
+    detail: >-
+      Delivered by 393 (closure a50c389e): the GitHub slug rule keeps `_` and the docs-wide link gate
+      lives in planning_docs.py; report A28/A29 PASS at 997dfe96.
   - id: "F02"
-    disposition: "implemented by 394"
-    owner: "394"
+    disposition: verified_no_change
+    owner: "tech-lead"
+    detail: >-
+      Delivered by 394 (closure 3696e257): the seven genuinely broken anchors were corrected; the
+      anchor baseline is empty per report A29/A33 at 997dfe96.
   - id: "F03"
-    disposition: "accepted bound"
-    owner: "396"
+    disposition: accepted_as_bound
+    owner: "tech-lead"
+    detail: >-
+      Accepted wording: "The milestone accepts 7 + 10 as the baseline bound. 393's declared list and
+      394's fix use these figures; the clean baseline claim is deleted rather than carried forward."
+      Report: PWF-01 independent acceptance at 997dfe96 (A29/A33).
   - id: "F04"
-    disposition: "implemented by 393"
-    owner: "393"
+    disposition: verified_no_change
+    owner: "tech-lead"
+    detail: >-
+      Delivered by 393 (closure a50c389e): one docs-wide link and anchor gate over docs/**; report
+      A28/A29 PASS at 997dfe96.
   - id: "F05"
-    disposition: "implemented by 393"
-    owner: "393"
+    disposition: "new task"
+    owner: "tech-lead"
+    detail: >-
+      Carried by 401 (F-04 rework): correct the eight docs/07-frontend `related` entries and empty
+      KNOWN_FRONTMATTER_GAPS; at 997dfe96 the eight declared rows survived, so 393's frontmatter class
+      is not proven strict (A33's "temporary exceptions removed" clause fails).
   - id: "F06"
-    disposition: "explicit unknown"
-    owner: "392/396"
+    disposition: pending_decision
+    owner: "maintainer"
+    detail: >-
+      Open decision: supply or authorise a Mermaid parser/renderer and record a real render of the
+      generated blocks; the answer unblocks A26 and is carried by 403. Render validity cannot be
+      established offline at 997dfe96.
   - id: "F07"
-    disposition: "implemented by 392"
-    owner: "392"
+    disposition: verified_no_change
+    owner: "tech-lead"
+    detail: >-
+      Delivered by 392 (closure 5ae53ef8): the hand-written Gates diagram is replaced by the generated
+      dependency graph with 393's structural validator; report A27/A29 PASS at 997dfe96 (a real render
+      remains 403's).
   - id: "F08"
-    disposition: "implemented by 393"
-    owner: "393"
+    disposition: verified_no_change
+    owner: "tech-lead"
+    detail: >-
+      Delivered by 393 (closure a50c389e): the local due record, mandatory report and overdue FAIL;
+      the report proves the local fallback and records hosted scheduling unproven (A31 sub-item,
+      owner maintainer) at 997dfe96.
   - id: "F09"
-    disposition: "implemented by 394"
-    owner: "394"
+    disposition: verified_no_change
+    owner: "tech-lead"
+    detail: >-
+      Delivered by 394 (closure 3696e257): the track pages are navigation-only; report section 8 F1
+      (IA-01 status mirror) and F2 (TRR-02 condition count) were fixed in the same change set at
+      997dfe96.
   - id: "F10"
-    disposition: "authorised rejection"
+    disposition: rejected
     owner: "maintainer"
+    detail: >-
+      Authority: plan 97 "Non-goals" (cosmetic hygiene), maintainer ruling. Rationale: .ai/plans/ is
+      a working artifact class deleted at acceptance and numbering restarts at 97, so renaming the
+      duplicate prefixes buys no requirement. Date: 2026-12-11 (research report).
   - id: "F11"
-    disposition: "implemented by 384"
-    owner: "384"
+    disposition: verified_no_change
+    owner: "tech-lead"
+    detail: >-
+      Delivered by 384 (closure ba66092e): the strict loader, typed records and post-load uniqueness
+      pass in planning_state.py; report R02/A02 PASS at 997dfe96.
   - id: "F12"
-    disposition: "implemented by 384"
-    owner: "384"
+    disposition: verified_no_change
+    owner: "tech-lead"
+    detail: >-
+      Delivered by 384 (closure ba66092e): date-accepting review_by and quoted string ids model the
+      YAML 1.1 coercions; report R02 PASS at 997dfe96.
   - id: "F13"
-    disposition: "implemented by 384"
-    owner: "384"
+    disposition: verified_no_change
+    owner: "tech-lead"
+    detail: >-
+      Delivered by 384 (closure ba66092e): LEGACY_TASK_FIELDS accepts the live field set by name
+      under WARN, and 385 gives the template the real set; report R02 PASS at 997dfe96.
   - id: "F14"
-    disposition: "implemented by 384"
-    owner: "384"
+    disposition: verified_no_change
+    owner: "tech-lead"
+    detail: >-
+      Delivered by 384 (closure ba66092e): blocked_by is modelled as the list-or-string union, one
+      test per shape; report R02 PASS at 997dfe96.
   - id: "F15"
-    disposition: "implemented by 384"
-    owner: "384"
+    disposition: verified_no_change
+    owner: "tech-lead"
+    detail: >-
+      Delivered by 384 (closure ba66092e): task_template.yaml is read as a multi-document fixture and
+      templates/ stays out of the scan; report R02 PASS at 997dfe96.
   - id: "F16"
-    disposition: "implemented by 384"
-    owner: "384/395"
+    disposition: verified_no_change
+    owner: "tech-lead"
+    detail: >-
+      Delivered by 384 (closure ba66092e) as schema warnings and 395 (closure 9bb73fc8) as per-record
+      dispositions; report A33 records the residual rows at 997dfe96.
   - id: "F17"
-    disposition: "implemented by 384, 386"
-    owner: "384/386"
+    disposition: verified_no_change
+    owner: "tech-lead"
+    detail: >-
+      Delivered by 384 (closure ba66092e) parsing the inert fields and 386 (closure 8e6a908a)
+      consuming them in readiness and acceptance; report R05/A15 PASS at 997dfe96.
   - id: "F18"
-    disposition: "implemented by 386"
-    owner: "386"
+    disposition: verified_no_change
+    owner: "tech-lead"
+    detail: >-
+      Delivered by 386 (closure 8e6a908a): readiness and priority ordering replace the lowest-prefix
+      sort; report A15 PASS at 997dfe96.
   - id: "F19"
-    disposition: "implemented by 386"
-    owner: "386"
+    disposition: verified_no_change
+    owner: "tech-lead"
+    detail: >-
+      Delivered by 386 (closure 8e6a908a): one integrity class for cycle, dangling, self, ambiguous
+      and cancelled/superseded edges; report A16 PASS at 997dfe96.
   - id: "F20"
-    disposition: "implemented by 386, 395"
-    owner: "386/395"
+    disposition: verified_no_change
+    owner: "tech-lead"
+    detail: >-
+      Delivered by 386 (closure 8e6a908a) reporting the seven dangling references and 395 (closure
+      9bb73fc8) recording each; report A16/A33 at 997dfe96.
   - id: "F21"
-    disposition: "implemented by 389, 395"
-    owner: "389/395"
+    disposition: verified_no_change
+    owner: "tech-lead"
+    detail: >-
+      Delivered by 389 (closure 7da5ef93) making closure state-bearing and 395 (closure 9bb73fc8)
+      classifying each record; report A14/A32/A33 at 997dfe96.
   - id: "F22"
-    disposition: "implemented by 389"
-    owner: "389"
+    disposition: verified_no_change
+    owner: "tech-lead"
+    detail: >-
+      Delivered by 389 (closure 7da5ef93): the closure contract produces cancellation with authority,
+      reason and date; report A11 PASS at 997dfe96.
   - id: "F23"
-    disposition: "implemented by 389"
-    owner: "389"
+    disposition: verified_no_change
+    owner: "tech-lead"
+    detail: >-
+      Delivered by 389 (closure 7da5ef93): tests/test_check_task_move.py exists; the report records 29
+      passing tests at 997dfe96.
   - id: "F24"
-    disposition: "implemented by 389"
-    owner: "389"
+    disposition: verified_no_change
+    owner: "tech-lead"
+    detail: >-
+      Delivered by 389 (closure 7da5ef93): the protected projection plus whole-record digest with
+      LIFECYCLE_FIELDS as the only permitted delta; report A14 PASS at 997dfe96.
   - id: "F25"
-    disposition: "implemented by 391"
-    owner: "391"
+    disposition: verified_no_change
+    owner: "tech-lead"
+    detail: >-
+      Delivered by 391 (closure 1f6539e3): milestone acceptance, archive append, reference preflight
+      and purge tooling; report R09 and 22 acceptance tests PASS at 997dfe96.
   - id: "F26"
-    disposition: "implemented by 387, 392"
-    owner: "387/392"
+    disposition: verified_no_change
+    owner: "tech-lead"
+    detail: >-
+      Delivered by 387 (closure a50c389e) as the write protocol and 392 (closure 5ae53ef8) as its
+      first mutating client; report A17/A18 PASS at 997dfe96.
   - id: "F27"
-    disposition: "accepted bound"
-    owner: "387"
+    disposition: accepted_as_bound
+    owner: "tech-lead"
+    detail: >-
+      Accepted wording: "Temp file beside the target, writer lock, bounded retry, and check treating
+      a transient unreadable file as environment (exit 2), never as clean." Report: PWF-01
+      independent acceptance at 997dfe96 (R10/A17-A18).
   - id: "F28"
-    disposition: "implemented by 388, 390"
-    owner: "388/390"
+    disposition: "new task"
+    owner: "tech-lead"
+    detail: >-
+      Carried by 402 (B-01): seven durable child-session captures for A19-A24 and A37's trace half
+      under .ai/tasks/validation/; 390's closure ee76ed80 names no trace and .ai/tmp/pwf-01/traces/
+      is absent, so composition by child trace is unproven at 997dfe96.
   - id: "F29"
-    disposition: "implemented by 390"
-    owner: "390"
+    disposition: bounded_deferred
+    owner: "maintainer"
+    detail: >-
+      Held with a route back: 390 (closure ee76ed80) delivered only the planning-contract lines;
+      .opencode/agents/tech-lead.md still carries a broad edit: * and .codex acknowledges the
+      wildcard, so the permission matrix is not fixed here. Re-entry condition: the runtime-tree
+      consolidation that owns the agent permission matrix. Review date: 2027-01-15.
   - id: "F30"
-    disposition: "implemented by 385"
-    owner: "385"
+    disposition: verified_no_change
+    owner: "tech-lead"
+    detail: >-
+      Delivered by 385 (closure 90bd1038): the three development-process claims are corrected and one
+      closure contract is stated; report R07 at 997dfe96.
   - id: "F31"
-    disposition: "implemented by 394"
-    owner: "394"
+    disposition: verified_no_change
+    owner: "tech-lead"
+    detail: >-
+      Delivered by 394 (closure 3696e257): the 25-row inventory, owner per category, review cadence
+      and ROADMAP legend; report A33 records the inventory complete at 997dfe96.
   - id: "F32"
-    disposition: "accepted bound"
-    owner: "396"
+    disposition: accepted_as_bound
+    owner: "tech-lead"
+    detail: >-
+      Accepted wording: "Verified no-change; recorded here so it is not rediscovered as new work and
+      re-checked at acceptance." Report: PWF-01 independent acceptance at 997dfe96 (A16/A33; the
+      279-283 cycle is resolved and the 282-318 edge is present).
   - id: "F33"
-    disposition: "accepted bound"
-    owner: "396"
+    disposition: accepted_as_bound
+    owner: "tech-lead"
+    detail: >-
+      Accepted wording: "The audit's live check stands; the finding is corrected, not inherited, and
+      the correction is carried into the acceptance report." Report: PWF-01 independent acceptance at
+      997dfe96 (A02/A33; A02's O3 premise is not instantiated).
   - id: "F34"
-    disposition: "implemented by 384"
-    owner: "384"
+    disposition: verified_no_change
+    owner: "tech-lead"
+    detail: >-
+      Delivered by 384 (closure ba66092e): source-qualified finding ids with per-source uniqueness in
+      the objective sources record; report R01/A02 PASS at 997dfe96.
   - id: "F35"
-    disposition: "implemented by 395"
-    owner: "395"
+    disposition: verified_no_change
+    owner: "tech-lead"
+    detail: >-
+      Delivered by 395 (closure 9bb73fc8): THEISS-03 is backfilled with an objective or an explicit
+      unknown (F48); report A33 at 997dfe96.
   - id: "F36"
-    disposition: "implemented by 391 after A1"
-    owner: "391"
+    disposition: verified_no_change
+    owner: "tech-lead"
+    detail: >-
+      Delivered by 391 (closure 1f6539e3): the mutating acceptance apply (archive-row append, receipt
+      block, purge preflight, idempotent retry) exists; report R09 and 22 acceptance tests PASS at
+      997dfe96.
   - id: "F37"
-    disposition: "implemented by 391 after A1"
-    owner: "391/396"
+    disposition: verified_no_change
+    owner: "tech-lead"
+    detail: >-
+      Delivered by 391 (closure 1f6539e3): the acceptance/cleanup mechanism A36 exercises exists and
+      passes by fixture; A37's trace half is carried by 402 at 997dfe96.
   - id: "F38"
-    disposition: "implemented by 391 after A1"
-    owner: "391"
+    disposition: verified_no_change
+    owner: "tech-lead"
+    detail: >-
+      Delivered by 391 (closure 1f6539e3): the acceptance pass now writes the receipt block; report
+      R09/A35 PASS at 997dfe96.
   - id: "F39"
-    disposition: "implemented by 395"
-    owner: "395"
+    disposition: verified_no_change
+    owner: "tech-lead"
+    detail: >-
+      Delivered by 395 (closure 9bb73fc8): the 24 unresolvable source_reference values are recorded
+      with the original value and an unresolved disposition, never rewritten; report section 7 at
+      997dfe96.
   - id: "F40"
-    disposition: "implemented by 395"
-    owner: "395"
+    disposition: verified_no_change
+    owner: "tech-lead"
+    detail: >-
+      Delivered by 395 (closure 9bb73fc8): orphan reports and uncited reports are reconciled to an
+      objective or a recorded disposition; report A33 at 997dfe96.
   - id: "F41"
-    disposition: "bounded deferral"
+    disposition: bounded_deferred
     owner: "maintainer"
+    detail: >-
+      Held with a route back: .ai/problems/ is an undocumented intake class; the home is the artifact
+      table in docs/00-overview/development-process.md (owned by 385). Re-entry condition: the next
+      revision of that table. Review date: 2027-01-15.
   - id: "F42"
-    disposition: "authorised rejection"
+    disposition: rejected
     owner: "maintainer"
+    detail: >-
+      Authority: plan 97 "Non-goals" (cosmetic hygiene), maintainer ruling. Rationale:
+      order_template.yaml is an orphan of the retired .kilo command and its deletion is a
+      .kilo-retirement action, not a planning-workflow action. Date: 2026-12-11 (research report).
   - id: "F43"
-    disposition: "authorised rejection"
+    disposition: rejected
     owner: "maintainer"
+    detail: >-
+      Authority: plan 97 "Non-goals", maintainer ruling. Rationale: AGENTS.md prose hygiene has no
+      planning-behaviour effect and 385's editorial authority covers docs/, not AGENTS.md. Date:
+      2026-12-11 (research report).
   - id: "F44"
-    disposition: "authorised rejection"
+    disposition: rejected
     owner: "maintainer"
+    detail: >-
+      Authority: plan 97 "Non-goals", maintainer ruling. Rationale: contracts.md:13 points at the dead
+      mko_bazuna path; 390 rewrites the planning lines of that file but is not authorised to repair
+      this path. Date: 2026-12-11 (research report).
   - id: "F45"
-    disposition: "authorised rejection"
+    disposition: rejected
     owner: "maintainer"
+    detail: >-
+      Authority: plan 97 "Non-goals", maintainer ruling. Rationale: the absolute host SSOT path in
+      .ai/context/commands.md is resolved by a separate commands-reference decision, not by a parity
+      checker. Date: 2026-12-11 (research report).
   - id: "F46"
-    disposition: "authorised rejection"
+    disposition: rejected
     owner: "maintainer"
+    detail: >-
+      Authority: plan 97 "Non-goals", maintainer ruling. Rationale: .kilo cross-references and
+      *.kilo/* allowances are runtime-tree consolidation beyond the planning-contract lines. Date:
+      2026-12-11 (research report).
   - id: "F47"
-    disposition: "bounded deferral"
+    disposition: bounded_deferred
     owner: "maintainer"
+    detail: >-
+      Held with a route back: .ai/config.json is read by no skill as configuration; it is an
+      older-harness knob file. Re-entry condition: the next runtime-tree consolidation. Review date:
+      2027-01-15.
   - id: "F48"
-    disposition: "explicit unknown"
-    owner: "395"
+    disposition: pending_decision
+    owner: "maintainer"
+    detail: >-
+      Open decision: recover THEISS-03's original residual list and 304/305's withdrawn bodies from
+      git history (4ae624f1) or record them unobtainable; the answer unblocks the THEISS-03 source
+      disposition. They are absent from the live tree at 997dfe96.
   - id: "F49"
-    disposition: "implemented by 395"
-    owner: "395"
+    disposition: verified_no_change
+    owner: "tech-lead"
+    detail: >-
+      Delivered by 395 (closure 9bb73fc8): O3 gets an objective and a continuation before 366's
+      out_of_scope trace disappears; report A33 at 997dfe96.
   - id: "F50"
-    disposition: "explicit unknown"
-    owner: "395"
+    disposition: pending_decision
+    owner: "maintainer"
+    detail: >-
+      Open decision: state the O4 product ruling, or record that no artifact ever stated one; the
+      answer unblocks TRR-R8 acceptance. No artifact states it at 997dfe96.
   - id: "F51"
-    disposition: "implemented by 395"
-    owner: "395"
+    disposition: verified_no_change
+    owner: "tech-lead"
+    detail: >-
+      Delivered by 395 (closure 9bb73fc8): O5 gets an objective and a continuation (pending decision,
+      owner, trigger); the ruling itself stays with the maintainer. Report A33 at 997dfe96.
   - id: "F52"
-    disposition: "implemented by 395"
-    owner: "395"
+    disposition: verified_no_change
+    owner: "tech-lead"
+    detail: >-
+      Delivered by 395 (closure 9bb73fc8): the 22 milestone/prose contradictions are reported, not
+      rewritten; report A33 at 997dfe96.
   - id: "F53"
-    disposition: "implemented by 386, 392, 395"
-    owner: "386/392/395"
+    disposition: verified_no_change
+    owner: "tech-lead"
+    detail: >-
+      Delivered by 386 (closure 8e6a908a) continuity findings, 392 (closure 5ae53ef8) rendering the
+      real action, and 395 (closure 9bb73fc8) classifying the records; report A25/A33 at 997dfe96.
   - id: "F54"
-    disposition: "implemented by 395 after A3 (plan corrected)"
-    owner: "395"
+    disposition: verified_no_change
+    owner: "tech-lead"
+    detail: >-
+      Delivered by 395 (closure 9bb73fc8) after A3: the plan's legacy-closure boundary is corrected
+      and the cutover classifies 68-69 records, not 62; report section 7 at 997dfe96.
   - id: "F55"
-    disposition: "implemented by 395"
-    owner: "395"
+    disposition: verified_no_change
+    owner: "tech-lead"
+    detail: >-
+      Delivered by 395 (closure 9bb73fc8): 7 dangling references across 6 tasks, with the 216 row
+      resolving two; report section 7 at 997dfe96.
   - id: "F56"
-    disposition: "implemented by 386 after A2"
-    owner: "386"
+    disposition: verified_no_change
+    owner: "tech-lead"
+    detail: >-
+      Delivered by 386 (closure 8e6a908a) after A2: the readiness reorder re-renders the Now block
+      and replaces the silent dash with the explicit blocker action; report A25/A27 at 997dfe96.
   - id: "F57"
-    disposition: "implemented by 386 after A2"
-    owner: "386"
+    disposition: verified_no_change
+    owner: "tech-lead"
+    detail: >-
+      Delivered by 386 (closure 8e6a908a) after A2: the priority weight table closes over
+      high/medium/normal/absent with a named fallback; report A15 at 997dfe96.
   - id: "F58"
-    disposition: "bounded deferral"
-    owner: "tech-lead (bootstrap author)"
+    disposition: bounded_deferred
+    owner: "tech-lead"
+    detail: >-
+      Held with a route back: OBJ-001.sources[0].section cited "the eight claims" against the plan's
+      ten. Re-entry condition: correct the locator before 384 validates the ledger; it now reads "the
+      ten claims ... (C1-C10)". Review date: 2026-12-12 (384 closure).
   - id: "F59"
-    disposition: "implemented by 395"
-    owner: "395"
+    disposition: verified_no_change
+    owner: "tech-lead"
+    detail: >-
+      Delivered by 395 (closure 9bb73fc8): 343 is classified from git evidence with a visible
+      non-terminal marker if evidence is absent; report A33 at 997dfe96.
   - id: "F60"
-    disposition: "accepted bound"
-    owner: "396"
+    disposition: accepted_as_bound
+    owner: "tech-lead"
+    detail: >-
+      Accepted wording: "The plan refuses to widen the gates; host-only negative tests are the safety
+      net, and .ai/tools stays package-free." Report: PWF-01 independent acceptance at 997dfe96
+      (section 9).
   - id: "F61"
-    disposition: "explicit unknown"
-    owner: "396"
+    disposition: pending_decision
+    owner: "maintainer"
+    detail: >-
+      Open decision: run and record the hosted CI verdict at the pinned revision; the answer unblocks
+      A38's hosted-gate evidence. ci.yml was read, not run, at 997dfe96.
   - id: "F62"
-    disposition: "explicit unknown"
-    owner: "390/396"
+    disposition: pending_decision
+    owner: "tech-lead"
+    detail: >-
+      Open decision: establish which agent and skill set a session actually loads; 402's captures
+      (runtime, model, loaded skill id) settle it and unblock A37's fresh-session proof. Liveness was
+      inferred from config only at 997dfe96.
   - id: "F63"
-    disposition: "explicit unknown"
-    owner: "396"
+    disposition: pending_decision
+    owner: "maintainer"
+    detail: >-
+      Open decision: execute the Docker/service-backed lanes (test-all, config-check --contracts) and
+      record their verdicts; the answer unblocks A29/A38's container evidence. They were not executed
+      here (host-side only) at 997dfe96.
   - id: "F64"
-    disposition: "explicit unknown"
-    owner: "395"
+    disposition: pending_decision
+    owner: "maintainer"
+    detail: >-
+      Open decision: recover the 20 deleted .ai/tmp/theiss-row-reduction sources or record them
+      unrecoverable; the answer unblocks the TRR source provenance. The paths do not resolve and
+      .ai/tmp is gitignored at 997dfe96.
   - id: "F65"
-    disposition: "explicit unknown"
-    owner: "395"
+    disposition: pending_decision
+    owner: "maintainer"
+    detail: >-
+      Open decision: state whether PA-ING-05 and IA-01 await acceptance or were forgotten, and the
+      evidence that separates them; the answer unblocks R04 continuity for both. It is not derivable
+      from the repository at 997dfe96.
+amendments:
+  - actor: tech-lead
+    date: "2026-12-13"
+    field: residual_items
+    rationale: >-
+      Restate all 66 residual dispositions of task 383 in the documented vocabulary after finding
+      F-02 of .ai/tasks/validation/PWF-01-independent-acceptance.md: the retrofit task 395 wrote free
+      prose, so roadmap.py milestone accept-check PWF-01 reported 66 undisposed-finding blockers.
+      Mapping rule: each row is re-read against the research report, the qualification report and the
+      delivering task's closure block, and keeps exactly one documented value - verified_no_change
+      only where the report does not contradict the delivered evidence, and new task where it does.
+      Two contradiction sets override convenience: B-01 (no invocation traces for A19-A24 or A37's
+      trace half) routes the affected rows to 402, and F-04 (the eight frontmatter exemptions
+      survived the cutover) routes the affected row to 401. Owner is one role; task ids, revisions and
+      report names live in detail. No other field of this record, and no research report, archive
+      table or acceptance criterion, is changed.
