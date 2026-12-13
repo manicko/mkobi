@@ -1,7 +1,7 @@
 id: '403'
 title: "Record a real Mermaid render of the generated roadmap blocks"
 type: verification
-status: pending
+status: done
 priority: medium
 risk: low
 roadmap_milestone: PWF-01
@@ -129,3 +129,29 @@ documentation_impact:
   no_impact_reason: >-
     No `docs/` change: the generated document is read-only for this task, and the render is a validation
     artifact that evidences it.
+
+closure:
+  state: done
+  closed_by: implementor
+  closed_at: 2026-12-13
+  revision: 60ccc250
+  evidence:
+    - >-
+      The render evidence committed at `60ccc250` under `.ai/tasks/validation/pwf-01-mermaid-render/`:
+      `@mermaid-js/mermaid-cli` 12.2.0 rendered both generated blocks of `docs/ROADMAP.md` (extracted at
+      `eef502ab`) to `hierarchy.svg` and `dependency.svg`, carrying every source node with none dropped
+      (24/24 for the hierarchy, 158/158 for the dependency graph), each render exiting 0 with no parse
+      error and no warning to quote.
+    - >-
+      The exact commands, inputs, outputs and SHA-256 values recorded in `README.md` and
+      `render-outputs.md`: `hierarchy.mmd` and `dependency.mmd` hash `cc6295ad27486f19...` and
+      `cd73683bd9f4c50b...`, the two SVGs hash `8a7bdf953743cdc8...` and `a805b58812fb653a...`, and the
+      second render is byte-identical to the first.
+    - >-
+      `docs/ROADMAP.md` was unchanged by the run (digest `3a98e0035c43ebc7...` before and after) and
+      `uv run --no-sync python .ai/tools/roadmap.py check` stays `0 fail, 23 warn` (exit 0). The closure
+      commit re-renders the region and re-pins `LIVE_REGION_SHA256`, because closing 403 changes its own
+      label inside both blocks, exactly as the report states.
+    - >-
+      `closed_by: implementor` rests on the maintainer's explicit `2026-12-13` authorisation for the
+      `npx` `@mermaid-js/mermaid-cli` download named in the evidence, run on the host with no container.
