@@ -34,7 +34,6 @@ related:
 | [MAINT-01](roadmap/r-06-maintenance-quality.md#maint-01) | in-progress | tech-lead | 4 | 383 - Diagnose and fix the mixed-session defect that hangs `test-fresh` |
 | [PWF-01](roadmap/r-06-planning-workflow.md#pwf-01) | in-progress | tech-lead | 1 | Acceptance gate: no open task; 8 delivered task(s) await acceptance |
 | [EB-01](roadmap/r-07-execution-batch.md#eb-01) | in-progress | tech-lead | 2 | 414 blocked - prerequisite 413 is blocked: external blocker: Owner `maintainer`. The `PERF-01` and `PERF-02` records live only on the independent, still-developing branch `worktree/mkobi-neon-pixel-926ae853` in `C:\py_dev\mkobi\.worktrees\neon-pixel`, which is diverged from this branch and has independently reused task ids `381`-`386`, plan number `97` and track `r-06`. That line may not be modified, merged, rebased, renumbered or cleaned now, and this branch's task `386` is `done/386-implement-shared-readiness-and-integrity_DONE.yaml`, an unrelated planning task, while plan `97` here is the outcome-driven planning workflow. The migration cannot name a record that is not present on this branch, and inventing a parallel copy would create the second state this milestone exists to remove. The blocker is therefore the integration of that line into `feat/react`, not a missing decision: the maintainer has ruled (2026-12-13), and the ruling records that both branches stay active and independent until the line is completed and integrated. |
-| [RTN-01](roadmap/r-06-planning-workflow.md#rtn-01) | in-progress | tech-lead | 0 | Acceptance gate: no open task; 1 delivered task(s) await acceptance |
 | [M03](roadmap/r-02-m03-release.md#m03) | blocked | maintainer | 2 | Maintainer publishes the PR workflow, runs the hosted pilot, and supplies the registry and rollback inputs |
 | [AMC-01](roadmap/r-06-planning-workflow.md#amc-01) | planned | tech-lead | 1 | 428 - Record each amendment's change class and prove a clarifies cannot remove an obligation |
 | [RTN-02](roadmap/r-06-planning-workflow.md#rtn-02) | planned | tech-lead | 0 | No open task names this milestone; owner must plan work or record the decision |
@@ -57,11 +56,10 @@ related:
 | [MAINT-01](roadmap/r-06-maintenance-quality.md#maint-01) | in-progress | tech-lead | none | 4 / 3 / 0 | 383 - Diagnose and fix the mixed-session defect that hangs `test-fresh` |
 | [PWF-01](roadmap/r-06-planning-workflow.md#pwf-01) | in-progress | tech-lead | active 1 | 0 / 0 / 0 | Acceptance gate: no open task; 8 delivered task(s) await acceptance |
 | [EB-01](roadmap/r-07-execution-batch.md#eb-01) | in-progress | tech-lead | active 1 | 2 / 0 / 2 | 414 blocked - prerequisite 413 is blocked: external blocker: Owner `maintainer`. The `PERF-01` and `PERF-02` records live only on the independent, still-developing branch `worktree/mkobi-neon-pixel-926ae853` in `C:\py_dev\mkobi\.worktrees\neon-pixel`, which is diverged from this branch and has independently reused task ids `381`-`386`, plan number `97` and track `r-06`. That line may not be modified, merged, rebased, renumbered or cleaned now, and this branch's task `386` is `done/386-implement-shared-readiness-and-integrity_DONE.yaml`, an unrelated planning task, while plan `97` here is the outcome-driven planning workflow. The migration cannot name a record that is not present on this branch, and inventing a parallel copy would create the second state this milestone exists to remove. The blocker is therefore the integration of that line into `feat/react`, not a missing decision: the maintainer has ruled (2026-12-13), and the ruling records that both branches stay active and independent until the line is completed and integrated. |
-| [RTN-01](roadmap/r-06-planning-workflow.md#rtn-01) | in-progress | tech-lead | achieved 1 | 0 / 0 / 0 | Acceptance gate: no open task; 1 delivered task(s) await acceptance |
 | [AMC-01](roadmap/r-06-planning-workflow.md#amc-01) | planned | tech-lead | active 1 | 1 / 1 / 0 | 428 - Record each amendment's change class and prove a clarifies cannot remove an obligation |
 | [RTN-02](roadmap/r-06-planning-workflow.md#rtn-02) | planned | tech-lead | active 1 | 0 / 0 / 0 | No open task names this milestone; owner must plan work or record the decision |
 
-Non-milestone and deferred work: OBJ-015 (achieved).
+Non-milestone and deferred work: OBJ-015 (achieved), OBJ-016 (achieved).
 
 ## Global milestone map
 
@@ -76,7 +74,6 @@ flowchart TD
     m_PA_ING_05["PA-ING-05 · Ingestion correctness and typed boundaries · in-progress"]
     m_PA_ING_06["PA-ING-06 · Ingestion capacity, locks and residence · in-progress"]
     m_PWF_01["PWF-01 · Outcome-driven planning workflow · in-progress"]
-    m_RTN_01["RTN-01 · Acceptance retention scope ownership · in-progress"]
     m_RTN_02["RTN-02 · Acceptance report ownership · planned"]
     m_TRR_01["TRR-01 · Theiss row reduction and additive APPEND · in-progress"]
     m_TRR_02["TRR-02 · Theiss dashboard follow-ups · in-progress"]
@@ -106,7 +103,6 @@ flowchart TD
     m_PA_ING_05 --> o_OBJ_002
     m_PA_ING_06 --> o_OBJ_003
     m_PWF_01 --> o_OBJ_001
-    m_RTN_01 --> o_OBJ_016
     m_RTN_02 --> o_OBJ_018
     m_TRR_01 --> o_OBJ_006
     m_TRR_01 --> o_OBJ_009
@@ -117,7 +113,7 @@ flowchart TD
     m_TRR_02 --> o_OBJ_012
     classDef milestone fill:#e0e7ff,stroke:#6366f1,color:#000000
     classDef objective fill:#fef3c7,stroke:#d97706,color:#000000
-    class m_AMC_01,m_DAI_01,m_EB_01,m_IA_01,m_M03,m_MAINT_01,m_PA_ING_05,m_PA_ING_06,m_PWF_01,m_RTN_01,m_RTN_02,m_TRR_01,m_TRR_02 milestone
+    class m_AMC_01,m_DAI_01,m_EB_01,m_IA_01,m_M03,m_MAINT_01,m_PA_ING_05,m_PA_ING_06,m_PWF_01,m_RTN_02,m_TRR_01,m_TRR_02 milestone
     class o_OBJ_001,o_OBJ_002,o_OBJ_003,o_OBJ_004,o_OBJ_005,o_OBJ_006,o_OBJ_007,o_OBJ_008,o_OBJ_009,o_OBJ_010,o_OBJ_011,o_OBJ_012,o_OBJ_013,o_OBJ_014,o_OBJ_015,o_OBJ_016,o_OBJ_017,o_OBJ_018 objective
 ```
 
@@ -620,27 +616,6 @@ flowchart TD
     class t_413,t_414 task
 ```
 
-### RTN-01 · Acceptance retention scope ownership
-
-```mermaid
-flowchart TD
-    g_acceptance_OBJ_016["acceptance · RTN-01 acceptance review: prove the three accepts_when items at a pinned revision and record whether the milestone is awaiting acceptance or aband…"]
-    m_RTN_01["RTN-01 · Acceptance retention scope ownership · in-progress"]
-    o_OBJ_016["OBJ-016 · achieved"]
-    t_427["427 · done · implementation"]
-    g_acceptance_OBJ_016 -.-> o_OBJ_016
-    m_RTN_01 --> o_OBJ_016
-    o_OBJ_016 --> t_427
-    classDef done fill:#e8f5e9,stroke:#2e7d32,color:#1b5e20
-    classDef gate fill:#ffffff,stroke:#2f6f9f,stroke-dasharray:4 3,color:#000000
-    classDef milestone fill:#e0e7ff,stroke:#6366f1,color:#000000
-    classDef objective fill:#fef3c7,stroke:#d97706,color:#000000
-    class t_427 done
-    class g_acceptance_OBJ_016 gate
-    class m_RTN_01 milestone
-    class o_OBJ_016 objective
-```
-
 ### AMC-01 · Amendment authority completeness
 
 ```mermaid
@@ -1124,7 +1099,6 @@ Colour is an entity cue; the label carries the state.
 - **milestone-continuation** · `PA-ING-05` — is in-progress with no open task, so nothing distinguishes acceptance from abandonment. Owner `implementor`: accept the milestone or record the next stage.
 - **milestone-continuation** · `PA-ING-06` — is in-progress with no open task, so nothing distinguishes acceptance from abandonment. Owner `implementor`: accept the milestone or record the next stage.
 - **milestone-continuation** · `PWF-01` — is in-progress with no open task, so nothing distinguishes acceptance from abandonment. Owner `tech-lead`: accept the milestone or record the next stage.
-- **milestone-continuation** · `RTN-01` — is in-progress with no open task, so nothing distinguishes acceptance from abandonment. Owner `tech-lead`: accept the milestone or record the next stage.
 
 <!-- END:roadmap-tree -->
 

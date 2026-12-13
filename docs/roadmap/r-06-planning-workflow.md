@@ -99,15 +99,14 @@ refuses any deletion set which would still take another owner's evidence. The fa
 are owned:
 
 - [`.ai/roadmap.yaml`](../../.ai/roadmap.yaml) — the `RTN-01` row: identity, status, claims, plan and review date.
-- [`.ai/plans/100-acceptance-retention-scope.md`](../../.ai/plans/100-acceptance-retention-scope.md)
-  — the finding, the home decision, the ownership rule, the split rationale, the task, the documentation
-  obligations and the proof commands.
 - [`.ai/objectives.yaml`](../../.ai/objectives.yaml) — `OBJ-016` and its criteria.
 
 The defect it repairs was found at the acceptance gate of the previous milestone, not by an audit: the
 `AMD-01` dry run refused a deletion set that named a research record `EB-01` owns. That trace and the
 reason this is a maintenance objective rather than a reopened `OBJ-015` are recorded in the plan, not
 here.
+
+`RTN-01` is accepted: its plan, done record and verification report are purged, and the archive row at `docs/roadmap/archive/2026.md` plus the dependency receipts keep the retired id and the pre-deletion revision resolvable. The `_add_mentioned` deferral is satisfied by `RTN-02`/`431` and recorded in the retained `OBJ-018`.
 
 ## AMC-01
 
