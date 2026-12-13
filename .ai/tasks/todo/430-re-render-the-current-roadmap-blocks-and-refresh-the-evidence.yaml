@@ -1,7 +1,7 @@
 id: '430'
 title: "Re-render the current roadmap blocks and refresh the render evidence to its own revision"
 type: verification
-status: pending
+status: done
 priority: high
 risk: low
 roadmap_milestone: PWF-01
@@ -247,3 +247,62 @@ documentation_impact:
       action: >-
         Replace the extraction capture, both render captures and the second-render captures with this
         run's output, verbatim.
+
+closure:
+  state: done
+  closed_by: implementor
+  closed_at: 2026-12-13
+  revision: >-
+    the commit that carries the refreshed artifact, subject `test(PWF-01): re-render the current
+    roadmap blocks and refresh the render evidence (430)`; its full hash is recorded here by the
+    move into `done/`, because a file cannot name the hash of the commit that contains it
+  evidence:
+    - >-
+      Authority: the maintainer authorised the network download and the local, host-only run of
+      `@mermaid-js/mermaid-cli` on 2026-12-13 (`executor: maintainer` in task 403), and that
+      decision covers this re-run. This closure is written by the implementor under that
+      authorisation; no container and no Docker is involved.
+    - >-
+      The extraction at the artifact commit, verbatim in
+      `.ai/tasks/validation/pwf-01-mermaid-render/render-outputs.md`: document `53985 bytes, 1191
+      lines`, `13` diagrams in the region, hierarchy source lines `545-606` digesting
+      `56e0f1862bbc8880a1d059f579ad244dd13e3a79f81221cfadf5362679ba04a5` (`26` nodes, `25` edges,
+      `0` structural findings) and dependency source lines `705-1131` digesting
+      `eb10c37c831d7e0c2e265ec1f86a48b7be98843d87f06d2d0f194b4f06efbc28` (`160` nodes, `258` edges,
+      `0` structural findings). Both `.mmd` files are the fenced bodies in the CRLF form the tool
+      writes, covered by the `-text` entry in `.gitattributes`.
+    - >-
+      The render, `@mermaid-js/mermaid-cli` `12.2.0` on Node `v24.15.0` / npm `11.12.1`, host-only
+      under the authorisation above: `npx -y @mermaid-js/mermaid-cli -i hierarchy.mmd -o
+      hierarchy.svg` and the same command for `dependency.mmd` each exited `0`, printing
+      `Generating single mermaid chart` with nothing on stderr, so both blocks parsed and no parse
+      error exists to report.
+    - >-
+      No node and no edge was dropped: `verify_svg.py` reports `26` source and `26` rendered nodes
+      with `25` and `25` edges for the hierarchy, and `160` and `160` with `258` and `258` for the
+      dependency graph, with every missing and extra set empty, `PASS` per block and `verdict:
+      PASS`.
+    - >-
+      The outputs digest `b12cb992617902aea95e0f23be9d4e668b8e0b93bd56fa23d1043b12df461148`
+      (`hierarchy.svg`, `229285` bytes) and
+      `97985fdf97252364f1f35ab8adcc1d60e2005c8dbde5e1621f4516408671a74e` (`dependency.svg`,
+      `533376` bytes); a second render of each block is byte-identical to its first
+      (`hierarchy.second.svg` and `dependency.second.svg` carry the same two digests) and the
+      repeated comparison is also `PASS`.
+    - >-
+      `docs/ROADMAP.md` digests
+      `eeb715d2997c282bb368402eee506f401c82ab7fafa4784786def35411280e2d` before and after the
+      renders, its `roadmap-tree` region digests
+      `627a43176d6e039bcb43e694306eec6d2ca0c24e79195db2996ad4d35504b3ef`, and `LIVE_REGION_SHA256`
+      in `tests/test_roadmap_render.py` carries that value at the artifact commit, so the
+      re-render and the re-pin are one commit.
+    - >-
+      The gates at the artifact commit: `uv run --no-sync python .ai/tools/roadmap.py check` is `0
+      fail, 22 warn` (exit `0`), the count the queue carried before the closure, and `uv run
+      --no-sync pytest tests/test_roadmap_render.py -q --no-cov` is `41 passed`.
+    - >-
+      The earlier artifact was stale and 403's closure claimed the refresh this task performs: the
+      committed inputs digested `cc6295ad…` and `cd73683b…`, which this directory's own extraction
+      reproduces from `docs/ROADMAP.md` at `eef502ab`, while the live document produces the digests
+      above. `403`'s record, closure block and evidence are unchanged by this run - the staleness
+      is recorded in `README.md` and in this block, never rewritten in the closed record.

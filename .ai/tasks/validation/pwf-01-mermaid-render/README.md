@@ -1,11 +1,11 @@
-# Real Mermaid render of the generated roadmap blocks (task 403)
+# Real Mermaid render of the generated roadmap blocks (task 430, refreshing 403)
 
 This directory holds the executed render evidence for the two Mermaid blocks
 [`docs/ROADMAP.md`](../../../docs/ROADMAP.md) generates: the `PWF-01`
-milestone/objective/task hierarchy and the separate dependency graph. It
-replaces the honest "structurally valid, render unverified" statement the
-independent acceptance made when no renderer was available in that lane
-(`.ai/tasks/validation/PWF-01-independent-acceptance.md`, scenario `A26`).
+milestone/objective/task hierarchy and the separate dependency graph. Task `430`
+re-runs the recorded extraction and both renders against the document at the
+revision that carries this directory, because the artifact `403` recorded
+described an earlier revision than the one it was closed at.
 
 The blocks are read out of the document exactly as the renderer emits them.
 Nothing here edits the document, the generated region or the structural
@@ -13,29 +13,49 @@ validator, and the render is evidence rather than a new gate.
 
 ## Status of the task it evidences
 
-The render is complete and recorded here, but **task 403 is not closed**. Task
-403 declares `depends_on: 402`, and 402 is still open in `todo/` with status
-`pending`, so the closure helper every task move runs refuses the move with
+`403` recorded this directory at `60ccc250` and closed at `27a17f3f` on the
+statement that the region-scoped digests had been refreshed in the closing
+commit. They had not. The two `.mmd` inputs committed here digested
+`cc6295ad27486f1984eb644c58afb510553271834fe5c3c58982fb00f38e28bc` (2155 bytes)
+and `cd73683bd9f4c50b24bebf30f8e9c99a1a7475db0990ad1a551580ddc6285327`
+(14076 bytes), and re-running this directory's own extraction against
+`docs/ROADMAP.md` at `eef502ab0597be9138ce14b8d654121cfad1bc13` reproduces both
+of those digests byte for byte, together with the same `24` nodes / `23` edges
+and `158` nodes / `255` edges. The artifact therefore described `eef502ab`, not
+the revision that closed `403`.
 
-```text
-OPEN-PREREQUISITE: depends_on names '402' in the open queue with non-terminal status 'pending'
-```
+That is the finding this task answers. The artifact was stale, and this run is
+the refresh: the inputs below are the fenced bodies of the `roadmap-tree` region
+at the commit that carries this directory, including this task's own
+post-closure `done` label. `403`'s record, its closure block and its closure
+evidence are a closed record and are cited here, never edited; `403`'s render
+claim itself survives, because the node and edge sets it proved were complete
+and the parse was real.
 
-Recorded closure has to wait for 402, and the region below is the one the
-document has while 403 is open. That is deliberate: closing 403 changes its own
-label inside both blocks, so the digests here are revision-scoped and must be
-refreshed, together with `LIVE_REGION_SHA256`, in the commit that closes 403.
+The digests here are revision-scoped by construction, not durable. Any later
+change to a task state label inside the two blocks - above all the next closure
+that moves a task between queues - makes every input and output digest below,
+and `LIVE_REGION_SHA256`, stale together.
 
 ## Authority and revision
 
 - Authority: the maintainer authorised the network download and the local,
-  host-only run of `@mermaid-js/mermaid-cli` on `2026-12-13` for this task
-  (`executor: maintainer` in task 403). No container or Docker is involved.
-- Task: `.ai/tasks/todo/403-record-a-real-mermaid-render-of-the-generated-roadmap-blocks.yaml`.
-- Revision the evidence is observed at: `eef502ab0597be9138ce14b8d654121cfad1bc13`.
-  `docs/ROADMAP.md` there digests
-  `3a98e0035c43ebc722e74a8a5ca1b4aaed38b2cce18160ed40b87c589e5f3732`, which is
-  the document the inputs below are copied from, byte for byte.
+  host-only run of `@mermaid-js/mermaid-cli` on `2026-12-13` (`executor:
+  maintainer` in task `403`). That decision covers this re-run: no new
+  permission is involved, and no container or Docker is used.
+- Task: `.ai/tasks/todo/430-re-render-the-current-roadmap-blocks-and-refresh-the-evidence.yaml`,
+  whose closure block names this artifact's commit.
+- Revision the evidence is observed at: the commit that carries this directory,
+  subject `test(PWF-01): re-render the current roadmap blocks and refresh the
+  render evidence (430)`. The move that closes `430` records its full hash in
+  this bullet and in the closure block, because a file cannot name the hash of
+  the commit that contains it. `docs/ROADMAP.md` there digests
+  `eeb715d2997c282bb368402eee506f401c82ab7fafa4784786def35411280e2d`, and
+  its `roadmap-tree` region digests
+  `627a43176d6e039bcb43e694306eec6d2ca0c24e79195db2996ad4d35504b3ef`, which is
+  the value `LIVE_REGION_SHA256` carries in
+  [`tests/test_roadmap_render.py`](../../../tests/test_roadmap_render.py) at the
+  same commit.
 
 ## Tool and command
 
@@ -52,6 +72,8 @@ Commands, in order, from this directory:
 npx -y @mermaid-js/mermaid-cli --version
 npx -y @mermaid-js/mermaid-cli -i hierarchy.mmd -o hierarchy.svg
 npx -y @mermaid-js/mermaid-cli -i dependency.mmd -o dependency.svg
+npx -y @mermaid-js/mermaid-cli -i hierarchy.mmd -o hierarchy.second.svg
+npx -y @mermaid-js/mermaid-cli -i dependency.mmd -o dependency.second.svg
 ```
 
 Each render exited `0`. Combined stdout and stderr captured per render is the
@@ -67,12 +89,20 @@ region holds 13 diagrams; these are the two the finding names.
 
 | Block | Heading in the document | Source lines | File | Bytes | SHA-256 |
 | --- | --- | --- | --- | --- | --- |
-| `PWF-01` hierarchy | `### PWF-01 · Outcome-driven planning workflow` | 545-602 | `hierarchy.mmd` | 2155 | `cc6295ad27486f1984eb644c58afb510553271834fe5c3c58982fb00f38e28bc` |
-| Dependency graph | `## Dependency graph` | 697-1118 | `dependency.mmd` | 14076 | `cd73683bd9f4c50b24bebf30f8e9c99a1a7475db0990ad1a551580ddc6285327` |
+| `PWF-01` hierarchy | `### PWF-01 · Outcome-driven planning workflow` | 545-606 | `hierarchy.mmd` | 2297 | `56e0f1862bbc8880a1d059f579ad244dd13e3a79f81221cfadf5362679ba04a5` |
+| Dependency graph | `## Dependency graph` | 705-1131 | `dependency.mmd` | 14231 | `eb10c37c831d7e0c2e265ec1f86a48b7be98843d87f06d2d0f194b4f06efbc28` |
 
-Each `.mmd` is the fenced body verbatim plus one trailing newline.
-`render-outputs.md` records the extraction, including the structural validator's
-finding count per block, which is `0` for both.
+Each `.mmd` is the fenced body verbatim plus one trailing newline, written in
+the tool's CRLF form and preserved byte for byte by the `-text` entry in the
+repository `.gitattributes`. `render-outputs.md` records the extraction,
+including the structural validator's finding count per block, which is `0` for
+both.
+
+The two blocks moved as the document moved: the earlier artifact's inputs had
+`24` nodes in the hierarchy and `158` in the dependency graph, and the live
+corpus now carries `26` and `160`, because `428` and `430` were admitted after
+`eef502ab`. Nothing was dropped by the refresh; the counts are what this
+revision produces.
 
 ## Milestone hierarchy render
 
@@ -81,8 +111,8 @@ npx -y @mermaid-js/mermaid-cli -i hierarchy.mmd -o hierarchy.svg
 ```
 
 - Exit code: `0`; captured output: `Generating single mermaid chart`; stderr empty.
-- Output: `hierarchy.svg`, 227987 bytes,
-  SHA-256 `8a7bdf953743cdc8b33ceb1978d1554258099186cf622a7b5fd8a3107a13ad2c`.
+- Output: `hierarchy.svg`, 229285 bytes,
+  SHA-256 `b12cb992617902aea95e0f23be9d4e668b8e0b93bd56fa23d1043b12df461148`.
 - The SVG carries one `<g class="node ...">` group per source node and one
   `flowchart-link` path per source edge.
 
@@ -93,9 +123,9 @@ npx -y @mermaid-js/mermaid-cli -i dependency.mmd -o dependency.svg
 ```
 
 - Exit code: `0`; captured output: `Generating single mermaid chart`; stderr empty.
-- Output: `dependency.svg`, 527841 bytes,
-  SHA-256 `a805b58812fb653a91fc31ad82c05c747ec0924eed925fc80199302c54bad7fd`.
-- The graph is wide (158 nodes), and the renderer laid it out without dropping a
+- Output: `dependency.svg`, 533376 bytes,
+  SHA-256 `97985fdf97252364f1f35ab8adcc1d60e2005c8dbde5e1621f4516408671a74e`.
+- The graph is wide (160 nodes), and the renderer laid it out without dropping a
   node or an edge.
 
 ## The render parsed, and dropped nothing
@@ -112,11 +142,11 @@ Two independent readings of the same render:
 
 | Block | Source nodes | Rendered nodes | Source edges | Rendered edges | Missing | Extra | Verdict |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| `PWF-01` hierarchy | 24 | 24 | 23 | 23 | none | none | `PASS` |
-| Dependency graph | 158 | 158 | 255 | 255 | none | none | `PASS` |
+| `PWF-01` hierarchy | 26 | 26 | 25 | 25 | none | none | `PASS` |
+| Dependency graph | 160 | 160 | 258 | 258 | none | none | `PASS` |
 
-The hierarchy's 24 nodes are the milestone `PWF-01`, its objective `OBJ-001` and
-its 22 retained tasks; the dependency graph's 158 nodes are 148 task nodes plus
+The hierarchy's 26 nodes are the milestone `PWF-01`, its objective `OBJ-001` and
+its 24 retained tasks; the dependency graph's 160 nodes are 150 task nodes plus
 10 gate nodes the renderer synthesises for external blockers, the blocked `M03`
 milestone and unresolved prerequisites. `render-outputs.md` holds the full
 comparison.
@@ -125,27 +155,37 @@ comparison.
 
 | Artefact | SHA-256 |
 | --- | --- |
-| `docs/ROADMAP.md` at `eef502ab`, before the render run | `3a98e0035c43ebc722e74a8a5ca1b4aaed38b2cce18160ed40b87c589e5f3732` |
-| `docs/ROADMAP.md` after the render run | `3a98e0035c43ebc722e74a8a5ca1b4aaed38b2cce18160ed40b87c589e5f3732` |
-| `hierarchy.mmd` | `cc6295ad27486f1984eb644c58afb510553271834fe5c3c58982fb00f38e28bc` |
-| `dependency.mmd` | `cd73683bd9f4c50b24bebf30f8e9c99a1a7475db0990ad1a551580ddc6285327` |
-| `hierarchy.svg` | `8a7bdf953743cdc8b33ceb1978d1554258099186cf622a7b5fd8a3107a13ad2c` |
-| `dependency.svg` | `a805b58812fb653a91fc31ad82c05c747ec0924eed925fc80199302c54bad7fd` |
-| `LIVE_REGION_SHA256` at `eef502ab` (unchanged by the run) | `32f8af08ee78169cfd5ff4e3bbc7cbf946124fdb462a5ef6e1f5356be4bfd3e9` |
+| `docs/ROADMAP.md` at the artifact commit, before the render run | `eeb715d2997c282bb368402eee506f401c82ab7fafa4784786def35411280e2d` |
+| `docs/ROADMAP.md` after the render run | `eeb715d2997c282bb368402eee506f401c82ab7fafa4784786def35411280e2d` |
+| `hierarchy.mmd` | `56e0f1862bbc8880a1d059f579ad244dd13e3a79f81221cfadf5362679ba04a5` |
+| `dependency.mmd` | `eb10c37c831d7e0c2e265ec1f86a48b7be98843d87f06d2d0f194b4f06efbc28` |
+| `hierarchy.svg` | `b12cb992617902aea95e0f23be9d4e668b8e0b93bd56fa23d1043b12df461148` |
+| `dependency.svg` | `97985fdf97252364f1f35ab8adcc1d60e2005c8dbde5e1621f4516408671a74e` |
+| `hierarchy.second.svg` | `b12cb992617902aea95e0f23be9d4e668b8e0b93bd56fa23d1043b12df461148` |
+| `dependency.second.svg` | `97985fdf97252364f1f35ab8adcc1d60e2005c8dbde5e1621f4516408671a74e` |
+| `LIVE_REGION_SHA256` at the artifact commit (unchanged by the run) | `627a43176d6e039bcb43e694306eec6d2ca0c24e79195db2996ad4d35504b3ef` |
 
 `docs/ROADMAP.md` digests the same value before and after the render run: the
-renderer reads the document and writes only its own outputs.
+renderer reads the document and writes only its own outputs. The live input
+digests in the `-text` CRLF form the tool writes are the two `.mmd` values above,
+against the previous artifact's `cc6295ad…` and `cd73683b…`, which belong to
+`eef502ab`.
 
 ## The run changed nothing it should not
 
 - `docs/ROADMAP.md`: the digest before the render run equals the digest after it
-  (`3a98e003…`), so neither render touched the document.
-- `uv run --no-sync python .ai/tools/roadmap.py check`: `0 fail, 23 warn`
-  (exit 0).
+  (`eeb715d2…`), so neither render touched the document.
+- `uv run --no-sync python .ai/tools/roadmap.py check`: `0 fail, 22 warn`
+  (exit 0) - the same count the queue carried before the closure, with no new
+  warning.
+- `uv run --no-sync pytest tests/test_roadmap_render.py -q --no-cov`: `41
+  passed`, so the region and its pin are the ones the module asserts.
 - Second render: the second render recorded in `render-outputs.md` renders both
   blocks again to `hierarchy.second.svg` and `dependency.second.svg`; each is
-  byte-identical to its first render (`8a7bdf95…` and `a805b588…`), and the
+  byte-identical to its first render (`b12cb992…` and `97985fdf…`), and the
   repeated node and edge comparison passes with `PASS` for both.
+- `403`: `git diff --stat` lists no change under `.ai/tasks/done/403-…`; the
+  stale claim is recorded here instead of being rewritten to look met.
 
 ## Files
 
@@ -168,16 +208,20 @@ uv run --no-sync python .ai/tasks/validation/pwf-01-mermaid-render/extract_block
 uv run --no-sync python .ai/tasks/validation/pwf-01-mermaid-render/verify_svg.py
 ```
 
-then the three commands in "Tool and command" from this directory. A different
+then the five commands in "Tool and command" from this directory. A different
 Mermaid version may lay a diagram out differently and change the SVG digest; the
 node and edge comparison is the version-independent claim, and the digests above
-belong to `12.2.0` and to `docs/ROADMAP.md` at `eef502ab`.
+belong to `12.2.0` and to `docs/ROADMAP.md` at the artifact commit.
 
 ## Not claimed here
 
-- No closure of 403 while its prerequisite 402 is open, and no acceptance of
-  `PWF-01` or of any other task.
+- No acceptance of `PWF-01` and no acceptance or re-closure of `403`: this
+  directory replaces stale evidence with current evidence and asserts nothing
+  about acceptance.
 - No claim about the other eleven diagrams in the region; this evidence covers
   the two the finding names.
 - No claim that the renderer's layout is stable across versions, or that the
   render is a repository gate.
+- No claim that these digests are durable: they are revision-scoped, and the
+  next change to a task state label inside the blocks makes them stale on
+  purpose.

@@ -138,14 +138,14 @@ flowchart LR
     t_393["393 · done · implementation"]
     t_394["394 · done · documentation"]
     t_395["395 · done · implementation"]
-    t_396["396 · pending · verification"]
+    t_396["396 · ready · verification"]
     t_397["397 · done · implementation"]
     t_398["398 · done · implementation"]
     t_399["399 · done · implementation"]
     t_400["400 · done · documentation"]
     t_401["401 · done · implementation"]
-    t_402["402 · ready · verification"]
-    t_403["403 · pending · verification"]
+    t_402["402 · done · verification"]
+    t_403["403 · done · verification"]
     t_404["404 · done · documentation"]
     t_405["405 · done · audit"]
     t_406["406 · done · implementation"]
@@ -157,6 +157,8 @@ flowchart LR
     t_412["412 · done · documentation"]
     t_413["413 · blocked · implementation"]
     t_414["414 · blocked · verification"]
+    t_429["429 · done · implementation"]
+    t_430["430 · done · verification"]
     g_external_282_0 -.-> t_282
     g_external_413_0 -.-> t_413
     g_milestone_M03 -.-> t_210
@@ -412,9 +414,12 @@ flowchart LR
     t_411 --> t_414
     t_412 --> t_414
     t_413 --> t_414
+    t_429 --> t_396
+    t_429 --> t_430
+    t_430 --> t_396
     classDef blocker fill:#fdecea,stroke:#c0392b,color:#7b241c
     classDef done fill:#e8f5e9,stroke:#2e7d32,color:#1b5e20
     classDef task fill:#cfe8ff,stroke:#2f6f9f,color:#000000
     class g_external_282_0,g_external_413_0,g_milestone_M03,g_unresolved_028_0,g_unresolved_106_0,g_unresolved_154_0,g_unresolved_187_0,g_unresolved_210_1,g_unresolved_216_0,g_unresolved_216_1 blocker
-    class t_028,t_106,t_154,t_187,t_208,t_209,t_248,t_251,t_259,t_260,t_262,t_263,t_264,t_265,t_267,t_268,t_269,t_270,t_271,t_273,t_274,t_275,t_276,t_277,t_278,t_279,t_280,t_281,t_283,t_284,t_289,t_290,t_293,t_294,t_295,t_296,t_301,t_302,t_306,t_307,t_308,t_310,t_311,t_312,t_313,t_318,t_319,t_320,t_321,t_322,t_323,t_324,t_325,t_326,t_327,t_328,t_329,t_330,t_331,t_332,t_333,t_334,t_335,t_336,t_337,t_340,t_341,t_342,t_343,t_344,t_345,t_346,t_347,t_348,t_349,t_350,t_351,t_352,t_353,t_354,t_355,t_356,t_357,t_363,t_364,t_366,t_383,t_384,t_385,t_386,t_387,t_388,t_389,t_390,t_391,t_392,t_393,t_394,t_395,t_397,t_398,t_399,t_400,t_401,t_404,t_405,t_406,t_407,t_408,t_409,t_410,t_411,t_412 done
-    class t_210,t_216,t_252,t_282,t_309,t_314,t_315,t_316,t_338,t_358,t_359,t_360,t_361,t_362,t_365,t_368,t_369,t_370,t_371,t_372,t_373,t_374,t_375,t_376,t_377,t_378,t_379,t_380,t_381,t_382,t_396,t_402,t_403,t_413,t_414 task
+    class t_028,t_106,t_154,t_187,t_208,t_209,t_248,t_251,t_259,t_260,t_262,t_263,t_264,t_265,t_267,t_268,t_269,t_270,t_271,t_273,t_274,t_275,t_276,t_277,t_278,t_279,t_280,t_281,t_283,t_284,t_289,t_290,t_293,t_294,t_295,t_296,t_301,t_302,t_306,t_307,t_308,t_310,t_311,t_312,t_313,t_318,t_319,t_320,t_321,t_322,t_323,t_324,t_325,t_326,t_327,t_328,t_329,t_330,t_331,t_332,t_333,t_334,t_335,t_336,t_337,t_340,t_341,t_342,t_343,t_344,t_345,t_346,t_347,t_348,t_349,t_350,t_351,t_352,t_353,t_354,t_355,t_356,t_357,t_363,t_364,t_366,t_383,t_384,t_385,t_386,t_387,t_388,t_389,t_390,t_391,t_392,t_393,t_394,t_395,t_397,t_398,t_399,t_400,t_401,t_402,t_403,t_404,t_405,t_406,t_407,t_408,t_409,t_410,t_411,t_412,t_429,t_430 done
+    class t_210,t_216,t_252,t_282,t_309,t_314,t_315,t_316,t_338,t_358,t_359,t_360,t_361,t_362,t_365,t_368,t_369,t_370,t_371,t_372,t_373,t_374,t_375,t_376,t_377,t_378,t_379,t_380,t_381,t_382,t_396,t_413,t_414 task
