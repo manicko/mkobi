@@ -17,9 +17,15 @@ the machine never overrides or recomputes that verdict.
 The disposable and retained classes
 -----------------------------------
 :data:`DISPOSABLE_CLASSES` is the closed set of milestone-private artifacts the
-process document deletes at acceptance: the plan, the research it cites, the
-``done/`` records, the validation and lane reports, the audit findings written
-only for the milestone, and its scratch. :data:`RETAINED_CLASSES` is the set the
+process document deletes at acceptance: the plan, the research the milestone
+owns, the ``done/`` records, the validation and lane reports, the audit findings
+written only for the milestone, and its scratch. A research record is owned,
+never merely cited: one of the milestone's own tasks names it as its evidence
+source or as a delivered file - under ``files`` or the legacy ``deliverables`` -
+or the milestone's plan cites it and no other owner claims it. A record another
+milestone's plan or task, a decision-register row or an ADR names belongs to
+that owner, and the plan's citation of it is provenance rather than disposal.
+:data:`RETAINED_CLASSES` is the set the
 process document never deletes: the objective ledger, the dependency receipts,
 the archive row, decision records and product documentation. An objective's
 amendment history is retained by the same exemption: it is appended to the
@@ -583,21 +589,42 @@ def _add_research(
     corpus: planning_state.Corpus,
     artifacts: dict[str, str],
 ) -> None:
-    """Add every research record the plan or the milestone's tasks cite."""
+    """Add the research records the milestone owns, not every one it cites.
+
+    A record is disposable when one of the milestone's own task records names it
+    as its source or as a delivered file - the mapping form under ``files`` or
+    the legacy string form under ``deliverables`` - or when the milestone's plan
+    cites it. Either way, another owner's claim keeps it out of the deletion set:
+    a second milestone's plan or task, a decision-register row or an ADR names
+    it, and the milestone's own citation is then provenance, never a disposal.
+    The claim test is :func:`_foreign_claims`, the same one the preflight applies
+    as the backstop, so the construction and the guard cannot disagree.
+    """
+    members = _batch_members(corpus, milestone.id)
+    others = _foreign_tasks(corpus, milestone.id)
+    owners = _milestone_owners(corpus)
     cited: set[str] = set()
-    if milestone.plan and (root / milestone.plan).is_file():
-        cited.update(
-            _RESEARCH_REFERENCE.findall((root / milestone.plan).read_text(encoding="utf-8"))
-        )
     for task in corpus.tasks:
-        if task.roadmap_milestone != milestone.id:
+        if task.roadmap_milestone != milestone.id and task.id not in members:
             continue
         reference = (task.source_reference or "").strip()
         if reference.startswith(".ai/research/"):
             cited.add(reference)
-    for relative in cited:
-        if (root / relative).is_file():
-            artifacts[relative] = "research"
+        cited.update(
+            path for path in _named_paths(task) if path.startswith(".ai/research/")
+        )
+    if milestone.plan and (root / milestone.plan).is_file():
+        cited.update(
+            _RESEARCH_REFERENCE.findall(
+                (root / milestone.plan).read_text(encoding="utf-8")
+            )
+        )
+    for relative in sorted(cited):
+        if not (root / relative).is_file():
+            continue
+        if _foreign_claims(root, relative, corpus, milestone.id, others, owners):
+            continue
+        artifacts[relative] = "research"
 
 
 def _batch_members(
@@ -625,6 +652,24 @@ def _batch_members(
         for task in corpus.tasks
         if task.batch_parent in parents and task.id not in parents
     }
+
+
+def _foreign_tasks(
+    corpus: planning_state.Corpus,
+    milestone_id: str,
+) -> tuple[planning_state.TaskRecord, ...]:
+    """Return every task outside one milestone's deletion unit.
+
+    A member of the milestone's own batch is part of the unit, whatever its own
+    ``roadmap_milestone`` says, so it is never an "other" record its own parent's
+    artifacts are judged against.
+    """
+    members = _batch_members(corpus, milestone_id)
+    return tuple(
+        task
+        for task in corpus.tasks
+        if task.roadmap_milestone != milestone_id and task.id not in members
+    )
 
 
 def _add_done_records(
@@ -790,21 +835,17 @@ def cleanup_preflight(
     """
     loaded = corpus or planning_state.load_corpus(root)
     refusals: list[PreflightRefusal] = []
-    members = _batch_members(loaded, milestone.id)
-    others = [
-        task
-        for task in loaded.tasks
-        if task.roadmap_milestone != milestone.id and task.id not in members
-    ]
+    others = _foreign_tasks(loaded, milestone.id)
     owners = _milestone_owners(loaded)
     scope_paths = frozenset(scope.paths)
     durable = _pinned_integrated_evidence(loaded, milestone)
     for artifact in scope.artifacts:
-        refusals.extend(
-            _shared_refusals(root, artifact, loaded, milestone.id, others, owners)
+        claims = _foreign_claims(
+            root, artifact.path, loaded, milestone.id, others, owners
         )
+        refusals.extend(_claim_refusals(artifact, claims, "shared-evidence"))
         refusals.extend(_live_refusals(artifact, others, owners))
-        refusals.extend(_decision_refusals(root, artifact))
+        refusals.extend(_claim_refusals(artifact, claims, "decision-reference"))
         refusals.extend(
             _objective_refusals(
                 artifact,
@@ -837,16 +878,33 @@ def _only_copy_refusals(artifact: DisposableArtifact) -> list[PreflightRefusal]:
     ]
 
 
-def _shared_refusals(
+@dataclass(frozen=True)
+class _Claim:
+    """One owner other than the accepted milestone that names a path."""
+
+    code: str
+    entity: str
+    owner: str
+    detail: str
+
+
+def _foreign_claims(
     root: Path,
-    artifact: DisposableArtifact,
+    path: str,
     corpus: planning_state.Corpus,
     accepted_milestone: str,
     others: Sequence[planning_state.TaskRecord],
     owners: Mapping[str, str],
-) -> list[PreflightRefusal]:
-    """Refuse a path another milestone's plan or task references."""
-    refusals: list[PreflightRefusal] = []
+) -> tuple[_Claim, ...]:
+    """Return every other owner that names ``path``, in citation order.
+
+    One reading answers the two questions this module asks of a citation: the
+    construction asks whether a research record may enter the deletion set, and
+    the preflight asks whether a path already in it must be refused. A record
+    both this reading and the accepted milestone's own records name is shared
+    evidence: the milestone's citation is provenance, never a disposal claim.
+    """
+    claims: list[_Claim] = []
     registry = corpus.registry
     milestones = registry.milestones if registry is not None else ()
     for other in milestones:
@@ -855,29 +913,81 @@ def _shared_refusals(
         plan = other.plan
         if not plan or not (root / plan).is_file():
             continue
-        text = (root / plan).read_text(encoding="utf-8")
-        if artifact.path in text:
-            refusals.append(
-                PreflightRefusal(
+        if path in (root / plan).read_text(encoding="utf-8"):
+            claims.append(
+                _Claim(
                     "shared-evidence",
-                    artifact.path,
                     f"the plan of {other.id}",
                     owners.get(other.id, other.owner),
                     f"deleting it would break {plan}, which cites the same artifact",
                 )
             )
     for task in others:
-        if task.source_reference == artifact.path or _file_targets(task, artifact.path):
-            refusals.append(
-                PreflightRefusal(
+        if task.source_reference == path or _file_targets(task, path):
+            claims.append(
+                _Claim(
                     "shared-evidence",
-                    artifact.path,
                     f"task {task.id} of {task.roadmap_milestone}",
                     owners.get(task.roadmap_milestone or "", "tech-lead"),
                     "another milestone still names the artifact",
                 )
             )
-    return refusals
+    claims.extend(_decision_claims(root, path))
+    return tuple(claims)
+
+
+def _decision_claims(root: Path, path: str) -> list[_Claim]:
+    """Return the decision rows and ADRs that name ``path``."""
+    claims: list[_Claim] = []
+    register = root / DECISION_REGISTER
+    if register.is_file():
+        for line in register.read_text(encoding="utf-8").splitlines():
+            if path not in line:
+                continue
+            match = _TABLE_ID.match(line.strip())
+            row = match.group(1) if match else DECISION_REGISTER.name
+            claims.append(
+                _Claim(
+                    "decision-reference",
+                    f"decision row {row}",
+                    "maintainer",
+                    f"{DECISION_REGISTER.as_posix()} cites the artifact",
+                )
+            )
+            break
+    adr = root / ADR_DIR
+    if adr.is_dir():
+        for record in sorted(adr.glob("*.md")):
+            if path in record.read_text(encoding="utf-8"):
+                claims.append(
+                    _Claim(
+                        "decision-reference",
+                        f"decision record {record.stem}",
+                        "maintainer",
+                        "an ADR cites the artifact",
+                    )
+                )
+                break
+    return claims
+
+
+def _claim_refusals(
+    artifact: DisposableArtifact,
+    claims: Sequence[_Claim],
+    code: str,
+) -> list[PreflightRefusal]:
+    """Return one refusal per claim of ``code``, naming artifact, entity, owner."""
+    return [
+        PreflightRefusal(
+            claim.code,
+            artifact.path,
+            claim.entity,
+            claim.owner,
+            claim.detail,
+        )
+        for claim in claims
+        if claim.code == code
+    ]
 
 
 def _live_refusals(
@@ -900,43 +1010,6 @@ def _live_refusals(
                     "an open task still reads the artifact",
                 )
             )
-    return refusals
-
-
-def _decision_refusals(root: Path, artifact: DisposableArtifact) -> list[PreflightRefusal]:
-    """Refuse a path a decision-register row or an ADR names."""
-    refusals: list[PreflightRefusal] = []
-    register = root / DECISION_REGISTER
-    if register.is_file():
-        for line in register.read_text(encoding="utf-8").splitlines():
-            if artifact.path not in line:
-                continue
-            match = _TABLE_ID.match(line.strip())
-            row = match.group(1) if match else DECISION_REGISTER.name
-            refusals.append(
-                PreflightRefusal(
-                    "decision-reference",
-                    artifact.path,
-                    f"decision row {row}",
-                    "maintainer",
-                    f"{DECISION_REGISTER.as_posix()} cites the artifact",
-                )
-            )
-            break
-    adr = root / ADR_DIR
-    if adr.is_dir():
-        for path in sorted(adr.glob("*.md")):
-            if artifact.path in path.read_text(encoding="utf-8"):
-                refusals.append(
-                    PreflightRefusal(
-                        "decision-reference",
-                        artifact.path,
-                        f"decision record {path.stem}",
-                        "maintainer",
-                        "an ADR cites the artifact",
-                    )
-                )
-                break
     return refusals
 
 
@@ -1194,13 +1267,42 @@ def _objective_cites(objective: planning_state.ObjectiveRecord, path: str) -> bo
 
 
 def _file_targets(task: planning_state.TaskRecord, path: str) -> bool:
-    """Return whether a task's ``files`` targets name ``path``."""
+    """Return whether a task names ``path`` as a file it touches or delivers."""
+    return any(named == path for named in _named_paths(task))
+
+
+def _named_paths(task: planning_state.TaskRecord) -> Iterator[str]:
+    """Yield every path a task names under ``files`` or legacy ``deliverables``.
+
+    The corpus states a task's files in two forms: the canonical mapping under
+    ``files`` and the legacy string list under ``deliverables``. A reader that
+    honours one form and not the other would miss half the ownership a record
+    states, so both are read here and by :func:`_file_targets`.
+    """
     for entry in task.files:
         if not isinstance(entry, Mapping):
             continue
-        if str(entry.get("path", "")).strip() == path:
-            return True
-    return False
+        path = str(entry.get("path", "")).strip()
+        if path:
+            yield path
+    for entry in _as_entries(task.legacy.get("deliverables")):
+        if isinstance(entry, Mapping):
+            path = str(entry.get("path", "")).strip()
+        else:
+            path = str(entry).strip()
+        if path:
+            yield path
+
+
+def _as_entries(value: Any) -> tuple[Any, ...]:
+    """Return ``value`` as entries, reading one scalar as one entry."""
+    if value is None:
+        return ()
+    if isinstance(value, str | bytes):
+        return (value,)
+    if isinstance(value, Sequence):
+        return tuple(value)
+    return (value,)
 
 
 def _milestone_owners(corpus: planning_state.Corpus) -> dict[str, str]:

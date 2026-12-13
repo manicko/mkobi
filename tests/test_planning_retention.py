@@ -933,6 +933,219 @@ def test_purge_scope_refuses_a_retained_class_by_construction(
 
 
 # ---------------------------------------------------------------------------
+# RS-1: research enters the scope by ownership, never by citation
+# ---------------------------------------------------------------------------
+
+
+def _m1_scope(
+    planning_retention: types.ModuleType,
+    planning_state: types.ModuleType,
+    root: Path,
+) -> Any:
+    """Return the M1 purge scope of the repository at ``root``."""
+    milestone = _milestone_record(root, planning_state)
+    return planning_retention.purge_scope(
+        root, milestone, corpus=planning_state.load_corpus(root)
+    )
+
+
+def _apply_m1(planning_retention: types.ModuleType, root: Path) -> Any:
+    """Apply the M1 acceptance over the repository at ``root`` and return it."""
+    return planning_retention.accept_apply(
+        root,
+        "M1",
+        accepted_by="maintainer",
+        revision="pinned-abc",
+        apply=True,
+        accepted_at=date(2026, 12, 12),
+        today=date(2026, 12, 12),
+    )
+
+
+def test_a_second_milestones_plan_keeps_a_research_record_out_of_the_scope(
+    planning_retention: types.ModuleType,
+    planning_state: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """M1 cites the record, M2's plan cites it too, so it belongs to neither purge."""
+    root = _repository(
+        tmp_path,
+        m2_plan_body=f"# 98 - milestone two\n\nCites `{RESEARCH}`.\n",
+    )
+    scope = _m1_scope(planning_retention, planning_state, root)
+    assert RESEARCH not in scope.paths
+    # The exclusion is a decision, not a deletion: the record still exists.
+    assert (root / RESEARCH).is_file()
+    assert RESEARCH not in _apply_m1(planning_retention, root).deleted
+    assert (root / RESEARCH).is_file()
+
+
+def test_a_second_milestones_task_source_reference_keeps_the_record_out(
+    planning_retention: types.ModuleType,
+    planning_state: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """An M2 task reads the record as its source, so M1 may not dispose of it."""
+    root = _repository(tmp_path)
+    _write(
+        root,
+        ".ai/tasks/todo/502-consumer.yaml",
+        yaml.safe_dump(
+            _task("502", status="pending", milestone="M2", source_reference=RESEARCH),
+            sort_keys=False,
+        ),
+    )
+    scope = _m1_scope(planning_retention, planning_state, root)
+    assert RESEARCH not in scope.paths
+    assert (root / RESEARCH).is_file()
+    assert RESEARCH not in _apply_m1(planning_retention, root).deleted
+    assert (root / RESEARCH).is_file()
+
+
+def test_a_second_milestones_task_files_keeps_the_record_out(
+    planning_retention: types.ModuleType,
+    planning_state: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """An M2 task names the record under ``files``, so it is that task's evidence."""
+    root = _repository(tmp_path, m2_task_files=[{"path": RESEARCH, "targets": []}])
+    scope = _m1_scope(planning_retention, planning_state, root)
+    assert RESEARCH not in scope.paths
+    assert (root / RESEARCH).is_file()
+    assert RESEARCH not in _apply_m1(planning_retention, root).deleted
+    assert (root / RESEARCH).is_file()
+
+
+def test_a_decision_record_keeps_the_research_record_out(
+    planning_retention: types.ModuleType,
+    planning_state: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """A register row or an ADR that cites the record rules on text that survives."""
+    registered = _repository(tmp_path / "register", decision_cites=RESEARCH)
+    scope = _m1_scope(planning_retention, planning_state, registered)
+    assert RESEARCH not in scope.paths
+    assert (registered / RESEARCH).is_file()
+
+    ruled = _repository(tmp_path / "adr")
+    _write(
+        ruled,
+        "docs/90-adr/adr-099-research-provenance.md",
+        _document("adr-099", f"The ruling rests on `{RESEARCH}`."),
+    )
+    scope = _m1_scope(planning_retention, planning_state, ruled)
+    assert RESEARCH not in scope.paths
+    assert (ruled / RESEARCH).is_file()
+
+
+def test_the_milestones_own_research_in_the_mapping_form_is_deleted(
+    planning_retention: types.ModuleType,
+    planning_state: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """A record its own task names under ``files`` is disposable without a citation."""
+    root = _repository(
+        tmp_path,
+        m1_plan_body="# 97 - milestone one\n\nNo research record is cited here.\n",
+    )
+    scope = _m1_scope(planning_retention, planning_state, root)
+    assert RESEARCH in scope.paths
+    report = _apply_m1(planning_retention, root)
+    assert report.applied and report.permitted
+    assert RESEARCH in report.deleted
+    assert not (root / RESEARCH).exists()
+
+
+def test_the_milestones_own_research_in_the_legacy_string_form_is_deleted(
+    planning_retention: types.ModuleType,
+    planning_state: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """A record its own task lists under ``deliverables`` is disposable too."""
+    root = _repository(
+        tmp_path,
+        m1_plan_body="# 97 - milestone one\n\nNo research record is cited here.\n",
+    )
+    _write(
+        root,
+        DONE_383,
+        yaml.safe_dump(
+            _task(
+                "383",
+                status="done",
+                milestone="M1",
+                objective="OBJ-001",
+                deliverables=[RESEARCH],
+            ),
+            sort_keys=False,
+        ),
+    )
+    scope = _m1_scope(planning_retention, planning_state, root)
+    assert RESEARCH in scope.paths
+    report = _apply_m1(planning_retention, root)
+    assert report.applied and report.permitted
+    assert RESEARCH in report.deleted
+    assert not (root / RESEARCH).exists()
+
+
+def test_a_plan_cited_research_record_nobody_else_claims_is_deleted(
+    planning_retention: types.ModuleType,
+    planning_state: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """A plan citation of an unclaimed record remains a disposal claim."""
+    root = _repository(tmp_path)
+    _write(
+        root,
+        DONE_383,
+        yaml.safe_dump(
+            _task("383", status="done", milestone="M1", objective="OBJ-001"),
+            sort_keys=False,
+        ),
+    )
+    scope = _m1_scope(planning_retention, planning_state, root)
+    assert RESEARCH in scope.paths
+    report = _apply_m1(planning_retention, root)
+    assert report.applied and report.permitted
+    assert RESEARCH in report.deleted
+    assert not (root / RESEARCH).exists()
+
+
+def test_the_preflight_still_refuses_a_forced_foreign_research_record(
+    planning_retention: types.ModuleType,
+    planning_state: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """The construction excludes the record, and the unchanged guard still refuses it."""
+    root = _repository(
+        tmp_path,
+        m2_plan_body=f"# 98 - milestone two\n\nCites `{RESEARCH}`.\n",
+        decision_cites=RESEARCH,
+    )
+    milestone = _milestone_record(root, planning_state)
+    corpus = planning_state.load_corpus(root)
+    assert RESEARCH not in planning_retention.purge_scope(
+        root, milestone, corpus=corpus
+    ).paths
+
+    forced = _scope(planning_retention, RESEARCH)
+    refusals = planning_retention.cleanup_preflight(
+        root, milestone, forced, corpus=corpus
+    )
+    codes = _codes(refusals)
+    assert "shared-evidence" in codes
+    assert "decision-reference" in codes
+    shared = [item for item in refusals if item.code == "shared-evidence"]
+    assert shared[0].artifact == RESEARCH
+    assert "M2" in shared[0].entity
+    assert shared[0].owner == "maintainer"
+    decision = [item for item in refusals if item.code == "decision-reference"]
+    assert decision[0].artifact == RESEARCH
+    assert "D-1" in decision[0].entity
+    assert decision[0].owner == "maintainer"
+
+
+# ---------------------------------------------------------------------------
 # The contract: dry run, usage, the never-accepts proof and the CLI
 # ---------------------------------------------------------------------------
 
