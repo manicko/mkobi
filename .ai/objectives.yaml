@@ -13,1155 +13,1346 @@
 # `docs/00-overview/development-process.md#objective-lifecycle`.
 
 version: 1
-
 objectives:
-  - id: OBJ-001
-    statement: >
-      Replace the repository's planning artifacts with an outcome-driven workflow: an objective that
-      exists before discovery and carries per-criterion evidence, one typed canonical state with a
-      single owner per fact, one shared readiness and integrity engine, one composable planning
-      procedure, documentation drift that blocks acceptance, a generated living roadmap, and
-      evidence-gated acceptance with recoverable state transitions — delivered without a second
-      state store, a database or a requirements-management platform.
+- id: OBJ-001
+  statement: 'Replace the repository''s planning artifacts with an outcome-driven workflow: an objective
+    that exists before discovery and carries per-criterion evidence, one typed canonical state with a
+    single owner per fact, one shared readiness and integrity engine, one composable planning procedure,
+    documentation drift that blocks acceptance, a generated living roadmap, and evidence-gated acceptance
+    with recoverable state transitions — delivered without a second state store, a database or a requirements-management
+    platform.
+
+    '
+  owner: tech-lead
+  milestone: PWF-01
+  kind: product
+  scope: 'The process, tooling and documentation that govern planning, dispatch and acceptance in this
+    repository: the new `.ai/tools/planning_*.py` modules and the existing `roadmap.py` CLI, check and
+    render; `.ai/roadmap.yaml`, this ledger and `.ai/tasks/**` including the move-check helper; `.agents/skills/plan-tasks/**`
+    and every live caller of it, with the planning lines of the agent role definitions; `docs/00-overview/development-process.md`,
+    `docs/roadmap/**`, `docs/ROADMAP.md` and the existing CI entry points; and the live migration of the
+    current task, milestone and historical-residual state. Product runtime behaviour, unrelated runtime-tree
+    consolidation and cosmetic hygiene are excluded.
+
+    '
+  state: active
+  criteria:
+  - id: C1
+    statement: 'An objective exists with a stable, never-reused id before any finding does, carrying its
+      owner, scope and per-criterion evidence obligation; findings attach to it without replacing it,
+      task membership is derived from task references, and its statement and criteria survive an amendment
+      unchanged.
+
+      '
+    mandatory: true
+    requires_discovery: false
+  - id: C2
+    statement: '`.ai/roadmap.yaml`, this ledger, `.ai/tasks/` and the decision register each keep their
+      appointed facts, a typed versioned loader rejects a duplicate key, a duplicate id, an unknown field
+      and an unknown version, and no second state store exists.
+
+      '
+    mandatory: true
+    requires_discovery: false
+  - id: C3
+    statement: 'A task closes with a recorded terminal state and its evidence while its original requirements
+      are proven unchanged, a research outcome closes with a question-specific verdict and a disposition
+      for every material finding, and after migration no `done/` file contradicts its queue.
+
+      '
+    mandatory: true
+    requires_discovery: false
+  - id: C4
+    statement: 'Every active objective has a real resolvable continuation — ready work, a planned stage
+      with trigger and owner, a pending decision, a ready gate or an owned blocker — and no active objective
+      is left with zero actionable continuation while sibling objectives have work.
+
+      '
+    mandatory: true
+    requires_discovery: false
+  - id: C5
+    statement: 'One readiness implementation is consumed by `roadmap.py check`, its render, dispatch selection
+      and the acceptance gates, and it rejects dangling, self, cyclic, ambiguous, cancelled and superseded
+      prerequisites while resolving a retired id through a durable receipt.
+
+      '
+    mandatory: true
+    requires_discovery: false
+  - id: C6
+    statement: '`plan-tasks` is the only task-authoring procedure, every live caller states its caller,
+      mode, inputs, output contract and permission barrier, and composition is proven by an actual delegated
+      execution trace with a state delta rather than by a link.
+
+      '
+    mandatory: true
+    requires_discovery: false
+  - id: C7
+    statement: 'Links and anchors across `docs/**`, frontmatter and id integrity, record schema, generated
+      region freshness and Mermaid structure are checked in the existing `roadmap-check` lane with the
+      GitHub slug rule; the review cadence is a warning in that shared lane and a hard failure in the
+      read-only `docs-audit --due` command and at acceptance; and a structural pass is never reported
+      as a render.
+
+      '
+    mandatory: true
+    requires_discovery: false
+  - id: C8
+    statement: '`docs/ROADMAP.md` renders a global map of every current milestone and, per current milestone,
+      one top-down `Milestone → Objective → Task` hierarchy that includes retained done and cancelled
+      tasks with task type, id and state labels, plus separate dependency graphs with prerequisite-to-dependent
+      arrows and dashed external gates, and a second render is byte-identical with hand prose preserved.
+
+      '
+    mandatory: true
+    requires_discovery: false
+  - id: C9
+    statement: 'Objective and milestone acceptance is refused while a mandatory criterion is unproven,
+      a material finding is undisposed or mandatory documentation has drifted; an accepted milestone''s
+      archive row and durable objective outcome evidence survive cleanup at the revision they actually
+      exist in, and a cancelled prerequisite never satisfies a dependent.
+
+      '
+    mandatory: true
+    requires_discovery: false
+  - id: C10
+    statement: 'One authorized writer per operation under a single-writer and optimistic revision guard;
+      a multi-file state transition recovers from interruption, a duplicate invocation is safe, no partially
+      applied state is ever reported or accepted, and bounded session authority is preserved.
+
+      '
+    mandatory: true
+    requires_discovery: false
+  sources:
+  - source: .ai/plans/97-outcome-driven-planning-workflow.md
+    section: Acceptance mapping — the ten claims PWF-01 is accepted against (C1–C10, one per R01–R10)
+    findings:
+    - PWF-01
+  - source: .ai/roadmap.yaml
+    section: milestones.PWF-01.accepts_when
+    findings:
+    - PWF-01
+  amendments:
+  - actor: product-owner
+    date: 2026-12-12
+    rationale: 'R08 (PWF-01 C8) amended by the Product Owner ruling of 2026-12-12, delegated to the execution-batch
+      planning lane: the rendered hierarchy reads Milestone -> Objective -> [Optional Batch Parent] ->
+      Task, and membership, orchestration and scheduling dependencies are visibly distinct. The claim''s
+      accepted text stays in `.ai/roadmap.yaml` and only gains the amendment clause; this entry is the
+      attributed record. The authoritative contract is written once in the process document by task 411
+      and rendered by task 410. A milestone row itself cannot carry an `amendments` key - the loader''s
+      `MilestoneRecord` forbids extra fields - which is why the amendment lives with the objective bound
+      to that milestone.'
+    field: accepts_when
+  - actor: product-owner
+    date: 2026-12-12
+    rationale: 'Reconstructed as audit 415 11.2 records it. Commit 472886e8 amended the R08 claim by editing
+      its text in place, because a milestone row cannot carry an amendment and AmendmentRecord had no
+      replacement field, so the admitted promise was recoverable only from Git history. The admitted statement
+      is unchanged here; the effective text is that statement with the recovered 97-character insertion
+      ''; hierarchy amended to include an optional batch parent by the Product Owner ruling of 2026-12-12''
+      applied before its final period. The classification is clarifies: the batch parent is optional,
+      no obligation is removed and a milestone with no batch renders exactly as before (audit 415 11.3).
+      The authority is EB-1, the Product Owner''s binding decision of 2026-12-12 that the rendered hierarchy
+      reads Milestone -> Objective -> [Optional Batch Parent] -> Task.'
+    kind: replacement
+    state: approved
+    criterion: C8
+    replacement: '`docs/ROADMAP.md` renders a global map of every current milestone and, per current milestone,
+      one top-down `Milestone → Objective → Task` hierarchy that includes retained done and cancelled
+      tasks with task type, id and state labels, plus separate dependency graphs with prerequisite-to-dependent
+      arrows and dashed external gates, and a second render is byte-identical with hand prose preserved;
+      hierarchy amended to include an optional batch parent by the Product Owner ruling of 2026-12-12.'
+    classification: clarifies
+    authority: EB-1
+    approved_by: product-owner
+    approved_at: 2026-12-12
+- id: OBJ-002
+  statement: 'Ingestion correctness and typed boundaries
+
+    '
+  owner: implementor
+  milestone: PA-ING-05
+  kind: product
+  scope: 'The ingestion-artifact batch''s correctness outcomes for this milestone: one domain code per
+    failure class, declared group-by keys driving year-over-year identity, graph preflight, one bounded
+    vocabulary rebuild, APPEND''s stored measure-key compatibility refusal, one shared numeric renderer,
+    the legacy-job lifecycle, and operator documentation that matches the shipped keys. It does not absorb
+    staging capacity, locks or residence (OBJ-003), identity and access (OBJ-004), the Theiss stored grain
+    or the APPEND overlap contract (OBJ-006), any product gap this reconciliation uncovers, or a change
+    to the milestone''s status.
+
+    '
+  state: active
+  criteria:
+  - id: C1
+    statement: 'Every failure class carries one domain code from source through admission and durable
+      detail
+
+      '
+    mandatory: true
+    requires_discovery: false
+  - id: C2
+    statement: 'Year-over-year entity keys derive from the declared group-by keys
+
+      '
+    mandatory: true
+    requires_discovery: false
+  - id: C3
+    statement: 'Graph preflight blocks both write tables being cleared when a declared dimension or measure
+      is missing
+
+      '
+    mandatory: true
+    requires_discovery: false
+  - id: C4
+    statement: 'One bounded vocabulary rebuild runs unconditionally in both write modes
+
+      '
+    mandatory: true
+    requires_discovery: false
+  - id: C5
+    statement: 'APPEND refuses an incompatible stored measure-key set before any mutation
+
+      '
+    mandatory: true
+    requires_discovery: false
+  - id: C6
+    statement: 'Writer and reader share one numeric renderer; no legacy data repair is required because
+      no legacy data exists
+
+      '
+    mandatory: true
+    requires_discovery: false
+  - id: C7
+    statement: 'Legacy jobs carry a deterministic identity, refusal is inspected, claim is conditional
+      and settlement is cohort-gated
+
+      '
+    mandatory: true
+    requires_discovery: false
+  - id: C8
+    statement: 'Operator documentation matches the shipped keys, expressions and field list
+
+      '
+    mandatory: true
+    requires_discovery: false
+  sources:
+  - source: .ai/roadmap.yaml
+    section: milestones.PA-ING-05.accepts_when
+    findings:
+    - PA-ING-05
+  - source: .ai/plans/86-ingestion-artifacts-execution-plan.md
+    section: the ingestion-artifacts batch this milestone's tasks were dispatched from
+    findings:
+    - PA-ING-05
+  amendments: []
+  continuation:
+    kind: acceptance_gate
+    title: 'PA-ING-05 acceptance review: prove the eight accepts_when items at a pinned revision and record
+      whether the milestone is awaiting acceptance or abandoned (research 383 F65)
+
+      '
     owner: tech-lead
-    milestone: PWF-01
-    kind: product
-    scope: >
-      The process, tooling and documentation that govern planning, dispatch and acceptance in this
-      repository: the new `.ai/tools/planning_*.py` modules and the existing `roadmap.py` CLI, check
-      and render; `.ai/roadmap.yaml`, this ledger and `.ai/tasks/**` including the move-check helper;
-      `.agents/skills/plan-tasks/**` and every live caller of it, with the planning lines of the agent
-      role definitions; `docs/00-overview/development-process.md`, `docs/roadmap/**`, `docs/ROADMAP.md`
-      and the existing CI entry points; and the live migration of the current task, milestone and
-      historical-residual state. Product runtime behaviour, unrelated runtime-tree consolidation and
-      cosmetic hygiene are excluded.
-    state: active
-    criteria:
-      - id: C1
-        statement: >
-          An objective exists with a stable, never-reused id before any finding does, carrying its
-          owner, scope and per-criterion evidence obligation; findings attach to it without replacing
-          it, task membership is derived from task references, and its statement and criteria survive
-          an amendment unchanged.
-        mandatory: true
-        requires_discovery: false
-      - id: C2
-        statement: >
-          `.ai/roadmap.yaml`, this ledger, `.ai/tasks/` and the decision register each keep their
-          appointed facts, a typed versioned loader rejects a duplicate key, a duplicate id, an
-          unknown field and an unknown version, and no second state store exists.
-        mandatory: true
-        requires_discovery: false
-      - id: C3
-        statement: >
-          A task closes with a recorded terminal state and its evidence while its original
-          requirements are proven unchanged, a research outcome closes with a question-specific
-          verdict and a disposition for every material finding, and after migration no `done/` file
-          contradicts its queue.
-        mandatory: true
-        requires_discovery: false
-      - id: C4
-        statement: >
-          Every active objective has a real resolvable continuation — ready work, a planned stage with
-          trigger and owner, a pending decision, a ready gate or an owned blocker — and no active
-          objective is left with zero actionable continuation while sibling objectives have work.
-        mandatory: true
-        requires_discovery: false
-      - id: C5
-        statement: >
-          One readiness implementation is consumed by `roadmap.py check`, its render, dispatch
-          selection and the acceptance gates, and it rejects dangling, self, cyclic, ambiguous,
-          cancelled and superseded prerequisites while resolving a retired id through a durable
-          receipt.
-        mandatory: true
-        requires_discovery: false
-      - id: C6
-        statement: >
-          `plan-tasks` is the only task-authoring procedure, every live caller states its caller,
-          mode, inputs, output contract and permission barrier, and composition is proven by an actual
-          delegated execution trace with a state delta rather than by a link.
-        mandatory: true
-        requires_discovery: false
-      - id: C7
-        statement: >
-          Links and anchors across `docs/**`, frontmatter and id integrity, record schema, generated
-          region freshness and Mermaid structure are checked in the existing `roadmap-check` lane with
-          the GitHub slug rule; the review cadence is a warning in that shared lane and a hard failure
-          in the read-only `docs-audit --due` command and at acceptance; and a structural pass is never
-          reported as a render.
-        mandatory: true
-        requires_discovery: false
-      - id: C8
-        statement: >
-          `docs/ROADMAP.md` renders a global map of every current milestone and, per current
-          milestone, one top-down `Milestone → Objective → Task` hierarchy that includes retained done
-          and cancelled tasks with task type, id and state labels, plus separate dependency graphs with
-          prerequisite-to-dependent arrows and dashed external gates, and a second render is
-          byte-identical with hand prose preserved.
-        mandatory: true
-        requires_discovery: false
-      - id: C9
-        statement: >
-          Objective and milestone acceptance is refused while a mandatory criterion is unproven, a
-          material finding is undisposed or mandatory documentation has drifted; an accepted
-          milestone's archive row and durable objective outcome evidence survive cleanup at the revision
-          they actually exist in, and a cancelled prerequisite never satisfies a dependent.
-        mandatory: true
-        requires_discovery: false
-      - id: C10
-        statement: >
-          One authorized writer per operation under a single-writer and optimistic revision guard; a
-          multi-file state transition recovers from interruption, a duplicate invocation is safe, no
-          partially applied state is ever reported or accepted, and bounded session authority is
-          preserved.
-        mandatory: true
-        requires_discovery: false
-    sources:
-      - source: .ai/plans/97-outcome-driven-planning-workflow.md
-        section: "Acceptance mapping — the ten claims PWF-01 is accepted against (C1–C10, one per R01–R10)"
-        findings: [PWF-01]
-      - source: .ai/roadmap.yaml
-        section: "milestones.PWF-01.accepts_when"
-        findings: [PWF-01]
-    amendments:
-      - actor: product-owner
-        date: 2026-12-12
-        field: accepts_when
-        rationale: >-
-          R08 (PWF-01 C8) amended by the Product Owner ruling of 2026-12-12, delegated to the
-          execution-batch planning lane: the rendered hierarchy reads
-          Milestone -> Objective -> [Optional Batch Parent] -> Task, and membership, orchestration and
-          scheduling dependencies are visibly distinct. The claim's accepted text stays in
-          `.ai/roadmap.yaml` and only gains the amendment clause; this entry is the attributed record.
-          The authoritative contract is written once in the process document by task 411 and rendered
-          by task 410. A milestone row itself cannot carry an `amendments` key - the loader's
-          `MilestoneRecord` forbids extra fields - which is why the amendment lives with the objective
-          bound to that milestone.
-      - actor: product-owner
-        date: 2026-12-12
-        kind: replacement
-        state: approved
-        criterion: C8
-        replacement: >-
-          `docs/ROADMAP.md` renders a global map of every current milestone and, per current milestone,
-          one top-down `Milestone → Objective → Task` hierarchy that includes retained done and
-          cancelled tasks with task type, id and state labels, plus separate dependency graphs with
-          prerequisite-to-dependent arrows and dashed external gates, and a second render is
-          byte-identical with hand prose preserved; hierarchy amended to include an optional batch
-          parent by the Product Owner ruling of 2026-12-12.
-        classification: clarifies
-        authority: EB-1
-        approved_by: product-owner
-        approved_at: 2026-12-12
-        rationale: >-
-          Reconstructed as audit 415 11.2 records it. Commit 472886e8 amended the R08 claim by editing
-          its text in place, because a milestone row cannot carry an amendment and AmendmentRecord had
-          no replacement field, so the admitted promise was recoverable only from Git history. The
-          admitted statement is unchanged here; the effective text is that statement with the recovered
-          97-character insertion '; hierarchy amended to include an optional batch parent by the Product
-          Owner ruling of 2026-12-12' applied before its final period. The classification is clarifies:
-          the batch parent is optional, no obligation is removed and a milestone with no batch renders
-          exactly as before (audit 415 11.3). The authority is EB-1, the Product Owner's binding
-          decision of 2026-12-12 that the rendered hierarchy reads Milestone -> Objective -> [Optional
-          Batch Parent] -> Task.
+- id: OBJ-003
+  statement: 'Ingestion capacity, locks and residence
 
-  # ---------------------------------------------------------------------------
-  # Backfilled by task 395 (PWF-01), 2026-12-12. One objective per current
-  # milestone, plus the recoverable historical residuals research 383 and the
-  # planning review traced to no owner. A milestone objective's statement is the
-  # registry title copied verbatim; its criteria mirror that milestone's
-  # `accepts_when` items one-to-one. Membership stays derived from each task's
-  # `objective:` field and is not stored here.
-  # ---------------------------------------------------------------------------
+    '
+  owner: implementor
+  milestone: PA-ING-06
+  kind: product
+  scope: 'The capacity, lock and residence outcomes of the ingestion stack: one volume guard with a positive
+    reserve, refusal above the reserve without a partial, stripe-scoped serialization with a non-blocking
+    per-batch mutex, bounded lock retirement, the same reserve for managed members and worker intermediates,
+    one configured staging root with a non-creating resolver for the sweep, and the capacity runbooks
+    with their counters. It does not absorb PA-ING-05''s correctness outcomes (OBJ-002), the container
+    acceptance that needs evidence no longer in-tree (C9 is the discovery item), or any product gap this
+    reconciliation uncovers.
 
-  - id: OBJ-002
-    statement: >
-      Ingestion correctness and typed boundaries
+    '
+  state: active
+  criteria:
+  - id: C1
+    statement: 'UPLOAD_STORAGE_UNAVAILABLE is published across every tier
+
+      '
+    mandatory: true
+    requires_discovery: false
+  - id: C2
+    statement: 'One volume guard primitive with a positive reserve setting
+
+      '
+    mandatory: true
+    requires_discovery: false
+  - id: C3
+    statement: 'Legacy uploads refuse above the reserve without leaving a partial
+
+      '
+    mandatory: true
+    requires_discovery: false
+  - id: C4
+    statement: 'Fixed stripes serialize open and acquire only; the per-batch mutex stays non-blocking
+
+      '
+    mandatory: true
+    requires_discovery: false
+  - id: C5
+    statement: 'Lock retirement is bounded and the historical pass is cursored and counted
+
+      '
+    mandatory: true
+    requires_discovery: false
+  - id: C6
+    statement: 'Managed members and worker intermediates respect the same reserve and leave no partial
+
+      '
+    mandatory: true
+    requires_discovery: false
+  - id: C7
+    statement: 'Staging residence resolves under the single configured root, with a non-creating resolver
+      for the sweep
+
+      '
+    mandatory: true
+    requires_discovery: false
+  - id: C8
+    statement: 'Capacity and lock runbooks exist and the counters are published on the existing component
+
+      '
+    mandatory: true
+    requires_discovery: false
+  - id: C9
+    statement: 'Container and constrained-volume acceptance passes with plan 10 and plan 11
+
+      '
+    mandatory: true
+    requires_discovery: true
+    resolution_action: 'Re-establish the two inputs the acceptance needs: a live constrained-volume stack
+      (the real non-root read-only image with the multipart spool and the staging reserve both provisioned)
+      and the plan 11 capacity measurement, which no longer exists in-tree. Task 282 records the same
+      missing input; until it is supplied this criterion is reported as blocked with its owner, never
+      as passed.
+
+      '
+  sources:
+  - source: .ai/roadmap.yaml
+    section: milestones.PA-ING-06.accepts_when
+    findings:
+    - PA-ING-06
+  - source: .ai/plans/86-ingestion-artifacts-execution-plan.md
+    section: the ingestion-artifacts batch this milestone's tasks were dispatched from
+    findings:
+    - PA-ING-06
+  amendments: []
+  continuation:
+    kind: blocker
+    title: 'PA-ING-06 blocker: task 282 is the only open task and it is blocked; nothing else is ready
+
+      '
     owner: implementor
-    milestone: PA-ING-05
-    kind: product
-    scope: >
-      The ingestion-artifact batch's correctness outcomes for this milestone: one domain code per failure
-      class, declared group-by keys driving year-over-year identity, graph preflight, one bounded
-      vocabulary rebuild, APPEND's stored measure-key compatibility refusal, one shared numeric renderer,
-      the legacy-job lifecycle, and operator documentation that matches the shipped keys. It does not
-      absorb staging capacity, locks or residence (OBJ-003), identity and access (OBJ-004), the Theiss
-      stored grain or the APPEND overlap contract (OBJ-006), any product gap this reconciliation uncovers,
-      or a change to the milestone's status.
-    state: active
-    criteria:
-      - id: C1
-        statement: >
-          Every failure class carries one domain code from source through admission and durable detail
-        mandatory: true
-        requires_discovery: false
-      - id: C2
-        statement: >
-          Year-over-year entity keys derive from the declared group-by keys
-        mandatory: true
-        requires_discovery: false
-      - id: C3
-        statement: >
-          Graph preflight blocks both write tables being cleared when a declared dimension or measure is
-          missing
-        mandatory: true
-        requires_discovery: false
-      - id: C4
-        statement: >
-          One bounded vocabulary rebuild runs unconditionally in both write modes
-        mandatory: true
-        requires_discovery: false
-      - id: C5
-        statement: >
-          APPEND refuses an incompatible stored measure-key set before any mutation
-        mandatory: true
-        requires_discovery: false
-      - id: C6
-        statement: >
-          Writer and reader share one numeric renderer; no legacy data repair is required because no
-          legacy data exists
-        mandatory: true
-        requires_discovery: false
-      - id: C7
-        statement: >
-          Legacy jobs carry a deterministic identity, refusal is inspected, claim is conditional and
-          settlement is cohort-gated
-        mandatory: true
-        requires_discovery: false
-      - id: C8
-        statement: >
-          Operator documentation matches the shipped keys, expressions and field list
-        mandatory: true
-        requires_discovery: false
-    sources:
-      - source: .ai/roadmap.yaml
-        section: "milestones.PA-ING-05.accepts_when"
-        findings: [PA-ING-05]
-      - source: .ai/plans/86-ingestion-artifacts-execution-plan.md
-        section: "the ingestion-artifacts batch this milestone's tasks were dispatched from"
-        findings: [PA-ING-05]
-    continuation:
-      kind: acceptance_gate
-      title: >
-        PA-ING-05 acceptance review: prove the eight accepts_when items at a pinned revision and
-        record whether the milestone is awaiting acceptance or abandoned (research 383 F65)
-      owner: tech-lead
+    missing_input: 'A live constrained-volume stack (the real non-root read-only image with the multipart
+      spool and the staging reserve both provisioned) plus the plan 11 capacity measurement evidence,
+      which no longer exists in-tree; plan 10 OPS-017 has shipped, so it is no longer a blocker.
 
-  - id: OBJ-003
-    statement: >
-      Ingestion capacity, locks and residence
-    owner: implementor
-    milestone: PA-ING-06
-    kind: product
-    scope: >
-      The capacity, lock and residence outcomes of the ingestion stack: one volume guard with a positive
-      reserve, refusal above the reserve without a partial, stripe-scoped serialization with a
-      non-blocking per-batch mutex, bounded lock retirement, the same reserve for managed members and
-      worker intermediates, one configured staging root with a non-creating resolver for the sweep, and
-      the capacity runbooks with their counters. It does not absorb PA-ING-05's correctness outcomes
-      (OBJ-002), the container acceptance that needs evidence no longer in-tree (C9 is the discovery
-      item), or any product gap this reconciliation uncovers.
-    state: active
-    criteria:
-      - id: C1
-        statement: >
-          UPLOAD_STORAGE_UNAVAILABLE is published across every tier
-        mandatory: true
-        requires_discovery: false
-      - id: C2
-        statement: >
-          One volume guard primitive with a positive reserve setting
-        mandatory: true
-        requires_discovery: false
-      - id: C3
-        statement: >
-          Legacy uploads refuse above the reserve without leaving a partial
-        mandatory: true
-        requires_discovery: false
-      - id: C4
-        statement: >
-          Fixed stripes serialize open and acquire only; the per-batch mutex stays non-blocking
-        mandatory: true
-        requires_discovery: false
-      - id: C5
-        statement: >
-          Lock retirement is bounded and the historical pass is cursored and counted
-        mandatory: true
-        requires_discovery: false
-      - id: C6
-        statement: >
-          Managed members and worker intermediates respect the same reserve and leave no partial
-        mandatory: true
-        requires_discovery: false
-      - id: C7
-        statement: >
-          Staging residence resolves under the single configured root, with a non-creating resolver for the
-          sweep
-        mandatory: true
-        requires_discovery: false
-      - id: C8
-        statement: >
-          Capacity and lock runbooks exist and the counters are published on the existing component
-        mandatory: true
-        requires_discovery: false
-      - id: C9
-        statement: >
-          Container and constrained-volume acceptance passes with plan 10 and plan 11
-        mandatory: true
-        requires_discovery: true
-        resolution_action: >
-          Re-establish the two inputs the acceptance needs: a live constrained-volume stack (the real
-          non-root read-only image with the multipart spool and the staging reserve both provisioned) and
-          the plan 11 capacity measurement, which no longer exists in-tree. Task 282 records the same
-          missing input; until it is supplied this criterion is reported as blocked with its owner, never
-          as passed.
-    sources:
-      - source: .ai/roadmap.yaml
-        section: "milestones.PA-ING-06.accepts_when"
-        findings: [PA-ING-06]
-      - source: .ai/plans/86-ingestion-artifacts-execution-plan.md
-        section: "the ingestion-artifacts batch this milestone's tasks were dispatched from"
-        findings: [PA-ING-06]
-    continuation:
-      kind: blocker
-      title: >
-        PA-ING-06 blocker: task 282 is the only open task and it is blocked; nothing else is ready
-      owner: implementor
-      missing_input: >
-        A live constrained-volume stack (the real non-root read-only image with the multipart spool and the
-        staging reserve both provisioned) plus the plan 11 capacity measurement evidence, which no longer
-        exists in-tree; plan 10 OPS-017 has shipped, so it is no longer a blocker.
+      '
+- id: OBJ-004
+  statement: 'Identity and access remediation
 
-  - id: OBJ-004
-    statement: >
-      Identity and access remediation
+    '
+  owner: tech-lead
+  milestone: IA-01
+  kind: product
+  scope: 'The four remediation families the milestone''s source plans enumerate, with the coverage audit
+    that closes them: database concurrency, authentication, authorization and the security baseline. It
+    is admitted as one objective rather than four because the registry states one acceptance over the
+    four and names one rework owner, so a reviewer accepts or rejects them at that single gate; a split
+    would fabricate acceptance gates the registry does not have. It does not absorb ingestion outcomes
+    (OBJ-002, OBJ-003), dashboard behaviour (OBJ-007, OBJ-008), or the maintained ruling ADR-007 waits
+    for, which TRR-01 owns.
+
+    '
+  state: active
+  criteria:
+  - id: C1
+    statement: 'Database concurrency remediation lands with its isolation and lock evidence
+
+      '
+    mandatory: true
+    requires_discovery: false
+  - id: C2
+    statement: 'Authentication remediation lands: token handling, refresh, logout and session boundaries
+      enforced
+
+      '
+    mandatory: true
+    requires_discovery: false
+  - id: C3
+    statement: 'Authorization remediation lands: dashboard access, admin audience and refusal normalisation
+
+      '
+    mandatory: true
+    requires_discovery: false
+  - id: C4
+    statement: 'Security baseline remediation lands: rate limits, headers, secret handling and admin gating
+
+      '
+    mandatory: true
+    requires_discovery: false
+  - id: C5
+    statement: 'Every numbered step of the four source plans is accounted for, with deferred items named
+      and owned
+
+      '
+    mandatory: true
+    requires_discovery: false
+  sources:
+  - source: .ai/roadmap.yaml
+    section: milestones.IA-01.accepts_when
+    findings:
+    - IA-01
+  - source: .ai/plans/86-identity-access-remediation-execution.md
+    section: the four remediation plans this milestone's tasks execute
+    findings:
+    - IA-01
+  amendments: []
+  continuation:
+    kind: acceptance_gate
+    title: 'IA-01 acceptance review: prove the five accepts_when items at a pinned revision and record
+      whether the milestone is awaiting acceptance or abandoned (research 383 F65)
+
+      '
     owner: tech-lead
-    milestone: IA-01
-    kind: product
-    scope: >
-      The four remediation families the milestone's source plans enumerate, with the coverage audit that
-      closes them: database concurrency, authentication, authorization and the security baseline. It is
-      admitted as one objective rather than four because the registry states one acceptance over the four
-      and names one rework owner, so a reviewer accepts or rejects them at that single gate; a split would
-      fabricate acceptance gates the registry does not have. It does not absorb ingestion outcomes
-      (OBJ-002, OBJ-003), dashboard behaviour (OBJ-007, OBJ-008), or the maintained ruling ADR-007 waits
-      for, which TRR-01 owns.
-    state: active
-    criteria:
-      - id: C1
-        statement: >
-          Database concurrency remediation lands with its isolation and lock evidence
-        mandatory: true
-        requires_discovery: false
-      - id: C2
-        statement: >
-          Authentication remediation lands: token handling, refresh, logout and session boundaries
-          enforced
-        mandatory: true
-        requires_discovery: false
-      - id: C3
-        statement: >
-          Authorization remediation lands: dashboard access, admin audience and refusal normalisation
-        mandatory: true
-        requires_discovery: false
-      - id: C4
-        statement: >
-          Security baseline remediation lands: rate limits, headers, secret handling and admin gating
-        mandatory: true
-        requires_discovery: false
-      - id: C5
-        statement: >
-          Every numbered step of the four source plans is accounted for, with deferred items named and
-          owned
-        mandatory: true
-        requires_discovery: false
-    sources:
-      - source: .ai/roadmap.yaml
-        section: "milestones.IA-01.accepts_when"
-        findings: [IA-01]
-      - source: .ai/plans/86-identity-access-remediation-execution.md
-        section: "the four remediation plans this milestone's tasks execute"
-        findings: [IA-01]
-    continuation:
-      kind: acceptance_gate
-      title: >
-        IA-01 acceptance review: prove the five accepts_when items at a pinned revision and record
-        whether the milestone is awaiting acceptance or abandoned (research 383 F65)
-      owner: tech-lead
+- id: OBJ-005
+  statement: 'Hosted CI, dependency reports and release qualification
 
-  - id: OBJ-005
-    statement: >
-      Hosted CI, dependency reports and release qualification
+    '
+  owner: maintainer
+  milestone: M03
+  kind: product
+  scope: 'The three hosted outcomes the milestone accepts: a pull-request release-gate run that reports
+    a receipt, an automatic weekly dependency-candidate workflow, and a release-image qualification with
+    a recorded rollback. It does not absorb dependency policy values, runtime-tree consolidation, or any
+    claim that a workflow nobody has run is proven: hosted execution stays unproven until the registry''s
+    blocker is supplied.
+
+    '
+  state: active
+  criteria:
+  - id: C1
+    statement: 'The hosted workflow runs the release gate on a pull request and reports a receipt
+
+      '
+    mandatory: true
+    requires_discovery: false
+  - id: C2
+    statement: 'Weekly dependency candidates are produced by an automatic workflow
+
+      '
+    mandatory: true
+    requires_discovery: false
+  - id: C3
+    statement: 'The release images qualify and roll back on a recorded run
+
+      '
+    mandatory: true
+    requires_discovery: false
+  sources:
+  - source: .ai/roadmap.yaml
+    section: milestones.M03.accepts_when
+    findings:
+    - M03
+  - source: .ai/plans/codex/78-dependency-upgrade-roadmap.md
+    section: the dependency and toolchain roadmap this milestone qualifies
+    findings:
+    - M03
+  amendments: []
+  continuation:
+    kind: blocker
+    title: 'M03 blocker: the registry records the milestone as blocked and no open task is ready
+
+      '
     owner: maintainer
-    milestone: M03
-    kind: product
-    scope: >
-      The three hosted outcomes the milestone accepts: a pull-request release-gate run that reports a
-      receipt, an automatic weekly dependency-candidate workflow, and a release-image qualification with a
-      recorded rollback. It does not absorb dependency policy values, runtime-tree consolidation, or any
-      claim that a workflow nobody has run is proven: hosted execution stays unproven until the registry's
-      blocker is supplied.
-    state: active
-    criteria:
-      - id: C1
-        statement: >
-          The hosted workflow runs the release gate on a pull request and reports a receipt
-        mandatory: true
-        requires_discovery: false
-      - id: C2
-        statement: >
-          Weekly dependency candidates are produced by an automatic workflow
-        mandatory: true
-        requires_discovery: false
-      - id: C3
-        statement: >
-          The release images qualify and roll back on a recorded run
-        mandatory: true
-        requires_discovery: false
-    sources:
-      - source: .ai/roadmap.yaml
-        section: "milestones.M03.accepts_when"
-        findings: [M03]
-      - source: .ai/plans/codex/78-dependency-upgrade-roadmap.md
-        section: "the dependency and toolchain roadmap this milestone qualifies"
-        findings: [M03]
-    continuation:
-      kind: blocker
-      title: >
-        M03 blocker: the registry records the milestone as blocked and no open task is ready
-      owner: maintainer
-      missing_input: >
-        Maintainer publishes the PR workflow, runs the hosted pilot, and supplies the registry and rollback
-        inputs.
+    missing_input: 'Maintainer publishes the PR workflow, runs the hosted pilot, and supplies the registry
+      and rollback inputs.
 
-  - id: OBJ-006
-    statement: >
-      Theiss row reduction and additive APPEND
-    owner: tech-lead
-    milestone: TRR-01
-    kind: product
-    scope: >
-      The retained-grain reduction and the additive APPEND contract: the retained-grain specification and
-      every document that states APPEND adds while RESET + LOAD replaces, the shipped definition with no
-      stored `source_channel` and one base graph for G01-G04, managed additive merge with the pinned
-      legacy/generic asymmetry, set-based overlap detection at the segment grain with its recorded plan and
-      wall-clock bound, the Level 3 confirmation with its digest and re-confirmation, the test-proved
-      idempotency and atomicity, the clean gate set, and the end-to-end APPEND verification. It does not
-      absorb TRR-02's dashboard follow-ups (OBJ-007), the unapproved upload-contract extensions O3 (OBJ-009)
-      and O4 (OBJ-010), or the coarsening decisions ADR-008 refused (OBJ-013).
-    state: active
-    criteria:
-      - id: C1
-        statement: >
-          The retained-grain specification, the decision register and every contract, operator, schema,
-          index, data-flow, frontend and reference document state APPEND adds and RESET + LOAD replaces,
-          with three overlap levels and no channel-completeness rule
-        mandatory: true
-        requires_discovery: false
-      - id: C2
-        statement: >
-          The shipped Theiss definition stores no `source_channel` and publishes one base graph for
-          G01-G04 after its apply, with no additional re-upload for the collapse and every chart returning
-          the same values as before at the documented tolerance
-        mandatory: true
-        requires_discovery: false
-      - id: C3
-        statement: >
-          Managed APPEND merges additively with per-component proof; legacy and generic APPEND still
-          replace and a test pins the asymmetry
-        mandatory: true
-        requires_discovery: false
-      - id: C4
-        statement: >
-          Overlap detection is set-based at the segment-graph grain, its plan is recorded, and its
-          wall-clock meets the pre-registered bound or the batch reports that it does not
-        mandatory: true
-        requires_discovery: false
-      - id: C5
-        statement: >
-          Level 3 stops in AWAITING_CONFIRMATION with a required digest and re-confirms when the revision
-          moved; a stale digest returns the refreshed report as problem+json; Level 2 auto-proceed exists
-          only after the merge
-        mandatory: true
-        requires_discovery: false
-      - id: C6
-        statement: >
-          Idempotency, atomicity, freshness and reset/overwrite are proved by tests rather than asserted in
-          prose
-        mandatory: true
-        requires_discovery: false
-      - id: C7
-        statement: >
-          test-all, check, migration-check, config-check --offline/--contracts, api-inventory -Check and the
-          frontend build are clean at the pinned revision
-        mandatory: true
-        requires_discovery: false
-      - id: C8
-        statement: >
-          The APPEND path is verified end to end: every level loads, duplication never permanently blocks,
-          Append anyway completes an additive load, and the appended totals equal a single full load
-        mandatory: true
-        requires_discovery: false
-    sources:
-      - source: .ai/roadmap.yaml
-        section: "milestones.TRR-01.accepts_when"
-        findings: [TRR-01]
-      - source: .ai/plans/91-theiss-row-reduction-and-additive-append.md
-        section: "the delivered row-reduction and APPEND batch this milestone accepts"
-        findings: [TRR-01]
-      - source: .ai/research/364-managed-append-duplicate-detection-and-correction-semantics.md
-        section: "6.2 owner decisions O1-O6 and 8. Verdict, whose O1 and O2 the TRR-R8 ruling settles"
-        findings: [O1, O2]
+      '
+- id: OBJ-006
+  statement: 'Theiss row reduction and additive APPEND
 
-  - id: OBJ-007
-    statement: >
-      Theiss dashboard follow-ups
-    owner: tech-lead
-    milestone: TRR-02
-    kind: product
-    scope: >
-      The six independent verification outcomes the registry accepts: the read and filter path on a
-      populated fixture, neighbour-distinguishable series with deterministic styles, the profile-year switch
-      inside the applied scope with V2 G11 following the selected year, the weekly axis labelled by ISO week
-      start, the aggregate path changing no chart value with its measured cost recorded, and completeness on
-      both read branches with exact "Showing N of M" counters. Task 365 is the only proof of the 10x
-      capacity clause, and its own objective OBJ-011 owns the remediation that produces that proof. It does
-      not absorb TRR-01's stored grain or APPEND contract (OBJ-006), the visible-dimension decision
-      (OBJ-012), or the recovered THEISS-03 residual, which is carried here as a source and not as a second
-      objective because it re-entered as THF-02 and its coverage outcome is criterion C6.
-    state: active
-    criteria:
-      - id: C1
-        statement: >
-          The Theiss read and filter path is verified on a populated fixture: request counts per
-          interaction, multi-select controls, saved and empty audience states, and a matched timing campaign,
-          with every blocked scenario reported rather than assumed
-        mandatory: true
-        requires_discovery: false
-      - id: C2
-        statement: >
-          Neighboring chart series are distinguishable on the rendered and exported surfaces, with
-          deterministic styles for identical ordered data
-        mandatory: true
-        requires_discovery: false
-      - id: C3
-        statement: >
-          A profile-year switch applies immediately inside the last applied main filter scope, leaves
-          unrelated draft edits on Apply, and V2 G11 follows the selected profile_year intersected with the
-          applied date interval
-        mandatory: true
-        requires_discovery: false
-      - id: C4
-        statement: >
-          The weekly axis labels the start date of each week at the accepted density and geometry, with
-          exact ISO alignment across the long and the short range
-        mandatory: true
-        requires_discovery: false
-      - id: C5
-        statement: >
-          The verified aggregate path changes no chart value at the documented tolerance and its measured
-          cost is recorded, or the gate reports that it does not
-        mandatory: true
-        requires_discovery: false
-      - id: C6
-        statement: >
-          Completeness is verified on both read branches: managed V1/V2 charts and exports present no
-          Partial coverage statement while source and dimension diagnostics remain machine-readable, and the
-          ordinary path returns every matching row inside the confirmed capacity with exact 'Showing N of M'
-          counters beyond it; the full-dashboard managed 10x capacity criterion is satisfied by task 365,
-          and single-chart or ordinary-branch results never stand in for it
-        mandatory: true
-        requires_discovery: false
-    sources:
-      - source: .ai/roadmap.yaml
-        section: "milestones.TRR-02.accepts_when"
-        findings: [TRR-02]
-      - source: .ai/plans/92-theiss-dashboard-followups-acceptance.md
-        section: "0. Original verification scope and 1. Gates in the batch"
-        findings: [TRR-02]
-      - source: .ai/research/303-theiss-partial-metric-coverage.md
-        section: >
-          8. research_gate verdict: no-go for 304/305 on genuine source gaps; the same subject re-entered as
-          THF-02 and its user-facing outcome is carried by criterion C6, so THEISS-03 is traced here rather
-          than re-admitted as a second objective
-        findings: [THEISS-03]
+    '
+  owner: tech-lead
+  milestone: TRR-01
+  kind: product
+  scope: 'The retained-grain reduction and the additive APPEND contract: the retained-grain specification
+    and every document that states APPEND adds while RESET + LOAD replaces, the shipped definition with
+    no stored `source_channel` and one base graph for G01-G04, managed additive merge with the pinned
+    legacy/generic asymmetry, set-based overlap detection at the segment grain with its recorded plan
+    and wall-clock bound, the Level 3 confirmation with its digest and re-confirmation, the test-proved
+    idempotency and atomicity, the clean gate set, and the end-to-end APPEND verification. It does not
+    absorb TRR-02''s dashboard follow-ups (OBJ-007), the unapproved upload-contract extensions O3 (OBJ-009)
+    and O4 (OBJ-010), or the coarsening decisions ADR-008 refused (OBJ-013).
 
-  - id: OBJ-008
-    statement: >
-      Dashboard interaction architecture and filter performance
-    owner: tech-lead
-    milestone: DAI-01
-    kind: product
-    scope: >
-      The interaction rules the milestone makes normative and their regression protection: a draft edit
-      dispatching no chart read, figure reconstruction or Plotly render, options-only reads without chart or
-      coverage calculation, backend-declared filter dependencies, Apply availability following established
-      validity, generation fencing with applied-only chart reads, the normative documents, the automated
-      regression protection across every dashboard template, and integrated before/after evidence against
-      the 200 ms p95 target. It does not absorb Theiss-specific chart or filter behaviour (OBJ-007) or any
-      product gap a later verification uncovers.
-    state: active
-    criteria:
-      - id: C1
-        statement: >
-          A draft filter edit dispatches no chart data read, reconstructs no chart figure and produces no
-          Plotly render while the applied selection and every legitimate chart input are unchanged; a local
-          control responds within 100 ms and no draft-attributable main-thread long task exceeds 150 ms
-        mandatory: true
-        requires_discovery: false
-      - id: C2
-        statement: >
-          Options-only reads perform no chart calculation and no full-relation coverage calculation;
-          observed bounds are served from index-supportable predicates, and an uncomputed coverage value is
-          explicitly distinguishable from a computed one and never reported as zero
-        mandatory: true
-        requires_discovery: false
-      - id: C3
-        statement: >
-          Filter dependencies are declared by the backend on the option control contract and consumed by
-          the client without inferring semantics locally; an edit revalidates only the controls whose
-          declared context changed, and established validity evidence is reused while its authoritative
-          context and data generation are unchanged
-        mandatory: true
-        requires_discovery: false
-      - id: C4
-        statement: >
-          Apply availability follows established selection validity rather than the existence of a pending
-          request: an invalid or not-yet-established potentially affected selection still blocks Apply,
-          while a pending revalidation of an unaffected control does not
-        mandatory: true
-        requires_discovery: false
-      - id: C5
-        statement: >
-          Generation fencing, complete-relation validity and applied-only chart reads are preserved, and a
-          stale or out-of-order response can never overwrite newer filter state or validity evidence
-        mandatory: true
-        requires_discovery: false
-      - id: C6
-        statement: >
-          The rules are normative in the decision register, the frontend architecture, the managed query
-          contract and the dashboard template guidance, each distinguishing approved requirement, current
-          behaviour, known gap and planned remediation
-        mandatory: true
-        requires_discovery: false
-      - id: C7
-        statement: >
-          Automated regression protection fails when a later change reintroduces a draft-driven chart read,
-          a draft-driven chart render, a whole-store option invalidation or a pending-request Apply block,
-          on every dashboard template rather than on Theiss alone
-        mandatory: true
-        requires_discovery: false
-      - id: C8
-        statement: >
-          Integrated verification on the documented harness and representative datasets reports
-          before/after evidence for every criterion and evaluates the 200 ms p95 options-only latency target
-          reproducibly
-        mandatory: true
-        requires_discovery: false
-    sources:
-      - source: .ai/roadmap.yaml
-        section: "milestones.DAI-01.accepts_when"
-        findings: [DAI-01]
-      - source: .ai/plans/96-dashboard-interaction-and-render-isolation.md
-        section: "the interaction and render-isolation plan this milestone's tasks execute"
-        findings: [DAI-01]
+    '
+  state: active
+  criteria:
+  - id: C1
+    statement: 'The retained-grain specification, the decision register and every contract, operator,
+      schema, index, data-flow, frontend and reference document state APPEND adds and RESET + LOAD replaces,
+      with three overlap levels and no channel-completeness rule
 
-  - id: OBJ-009
-    statement: >
-      Whether an exact re-upload should be detected and warned about. Reliable identity is available only at
-      file level today (member sha256, not stored). Requires storing member digests and comparing with prior
-      publications; catches exact replays, not re-exports, partial overlaps or corrections.
+      '
+    mandatory: true
+    requires_discovery: false
+  - id: C2
+    statement: 'The shipped Theiss definition stores no `source_channel` and publishes one base graph
+      for G01-G04 after its apply, with no additional re-upload for the collapse and every chart returning
+      the same values as before at the documented tolerance
+
+      '
+    mandatory: true
+    requires_discovery: false
+  - id: C3
+    statement: 'Managed APPEND merges additively with per-component proof; legacy and generic APPEND still
+      replace and a test pins the asymmetry
+
+      '
+    mandatory: true
+    requires_discovery: false
+  - id: C4
+    statement: 'Overlap detection is set-based at the segment-graph grain, its plan is recorded, and its
+      wall-clock meets the pre-registered bound or the batch reports that it does not
+
+      '
+    mandatory: true
+    requires_discovery: false
+  - id: C5
+    statement: 'Level 3 stops in AWAITING_CONFIRMATION with a required digest and re-confirms when the
+      revision moved; a stale digest returns the refreshed report as problem+json; Level 2 auto-proceed
+      exists only after the merge
+
+      '
+    mandatory: true
+    requires_discovery: false
+  - id: C6
+    statement: 'Idempotency, atomicity, freshness and reset/overwrite are proved by tests rather than
+      asserted in prose
+
+      '
+    mandatory: true
+    requires_discovery: false
+  - id: C7
+    statement: 'test-all, check, migration-check, config-check --offline/--contracts, api-inventory -Check
+      and the frontend build are clean at the pinned revision
+
+      '
+    mandatory: true
+    requires_discovery: false
+  - id: C8
+    statement: 'The APPEND path is verified end to end: every level loads, duplication never permanently
+      blocks, Append anyway completes an additive load, and the appended totals equal a single full load
+
+      '
+    mandatory: true
+    requires_discovery: false
+  sources:
+  - source: .ai/roadmap.yaml
+    section: milestones.TRR-01.accepts_when
+    findings:
+    - TRR-01
+  - source: .ai/plans/91-theiss-row-reduction-and-additive-append.md
+    section: the delivered row-reduction and APPEND batch this milestone accepts
+    findings:
+    - TRR-01
+  - source: .ai/research/364-managed-append-duplicate-detection-and-correction-semantics.md
+    section: 6.2 owner decisions O1-O6 and 8. Verdict, whose O1 and O2 the TRR-R8 ruling settles
+    findings:
+    - O1
+    - O2
+  amendments: []
+- id: OBJ-007
+  statement: 'Theiss dashboard follow-ups
+
+    '
+  owner: tech-lead
+  milestone: TRR-02
+  kind: product
+  scope: 'The six independent verification outcomes the registry accepts: the read and filter path on
+    a populated fixture, neighbour-distinguishable series with deterministic styles, the profile-year
+    switch inside the applied scope with V2 G11 following the selected year, the weekly axis labelled
+    by ISO week start, the aggregate path changing no chart value with its measured cost recorded, and
+    completeness on both read branches with exact "Showing N of M" counters. Task 365 is the only proof
+    of the 10x capacity clause, and its own objective OBJ-011 owns the remediation that produces that
+    proof. It does not absorb TRR-01''s stored grain or APPEND contract (OBJ-006), the visible-dimension
+    decision (OBJ-012), or the recovered THEISS-03 residual, which is carried here as a source and not
+    as a second objective because it re-entered as THF-02 and its coverage outcome is criterion C6.
+
+    '
+  state: active
+  criteria:
+  - id: C1
+    statement: 'The Theiss read and filter path is verified on a populated fixture: request counts per
+      interaction, multi-select controls, saved and empty audience states, and a matched timing campaign,
+      with every blocked scenario reported rather than assumed
+
+      '
+    mandatory: true
+    requires_discovery: false
+  - id: C2
+    statement: 'Neighboring chart series are distinguishable on the rendered and exported surfaces, with
+      deterministic styles for identical ordered data
+
+      '
+    mandatory: true
+    requires_discovery: false
+  - id: C3
+    statement: 'A profile-year switch applies immediately inside the last applied main filter scope, leaves
+      unrelated draft edits on Apply, and V2 G11 follows the selected profile_year intersected with the
+      applied date interval
+
+      '
+    mandatory: true
+    requires_discovery: false
+  - id: C4
+    statement: 'The weekly axis labels the start date of each week at the accepted density and geometry,
+      with exact ISO alignment across the long and the short range
+
+      '
+    mandatory: true
+    requires_discovery: false
+  - id: C5
+    statement: 'The verified aggregate path changes no chart value at the documented tolerance and its
+      measured cost is recorded, or the gate reports that it does not
+
+      '
+    mandatory: true
+    requires_discovery: false
+  - id: C6
+    statement: 'Completeness is verified on both read branches: managed V1/V2 charts and exports present
+      no Partial coverage statement while source and dimension diagnostics remain machine-readable, and
+      the ordinary path returns every matching row inside the confirmed capacity with exact ''Showing
+      N of M'' counters beyond it; the full-dashboard managed 10x capacity criterion is satisfied by task
+      365, and single-chart or ordinary-branch results never stand in for it
+
+      '
+    mandatory: true
+    requires_discovery: false
+  sources:
+  - source: .ai/roadmap.yaml
+    section: milestones.TRR-02.accepts_when
+    findings:
+    - TRR-02
+  - source: .ai/plans/92-theiss-dashboard-followups-acceptance.md
+    section: 0. Original verification scope and 1. Gates in the batch
+    findings:
+    - TRR-02
+  - source: .ai/research/303-theiss-partial-metric-coverage.md
+    section: '8. research_gate verdict: no-go for 304/305 on genuine source gaps; the same subject re-entered
+      as THF-02 and its user-facing outcome is carried by criterion C6, so THEISS-03 is traced here rather
+      than re-admitted as a second objective
+
+      '
+    findings:
+    - THEISS-03
+  amendments: []
+- id: OBJ-008
+  statement: 'Dashboard interaction architecture and filter performance
+
+    '
+  owner: tech-lead
+  milestone: DAI-01
+  kind: product
+  scope: 'The interaction rules the milestone makes normative and their regression protection: a draft
+    edit dispatching no chart read, figure reconstruction or Plotly render, options-only reads without
+    chart or coverage calculation, backend-declared filter dependencies, Apply availability following
+    established validity, generation fencing with applied-only chart reads, the normative documents, the
+    automated regression protection across every dashboard template, and integrated before/after evidence
+    against the 200 ms p95 target. It does not absorb Theiss-specific chart or filter behaviour (OBJ-007)
+    or any product gap a later verification uncovers.
+
+    '
+  state: active
+  criteria:
+  - id: C1
+    statement: 'A draft filter edit dispatches no chart data read, reconstructs no chart figure and produces
+      no Plotly render while the applied selection and every legitimate chart input are unchanged; a local
+      control responds within 100 ms and no draft-attributable main-thread long task exceeds 150 ms
+
+      '
+    mandatory: true
+    requires_discovery: false
+  - id: C2
+    statement: 'Options-only reads perform no chart calculation and no full-relation coverage calculation;
+      observed bounds are served from index-supportable predicates, and an uncomputed coverage value is
+      explicitly distinguishable from a computed one and never reported as zero
+
+      '
+    mandatory: true
+    requires_discovery: false
+  - id: C3
+    statement: 'Filter dependencies are declared by the backend on the option control contract and consumed
+      by the client without inferring semantics locally; an edit revalidates only the controls whose declared
+      context changed, and established validity evidence is reused while its authoritative context and
+      data generation are unchanged
+
+      '
+    mandatory: true
+    requires_discovery: false
+  - id: C4
+    statement: 'Apply availability follows established selection validity rather than the existence of
+      a pending request: an invalid or not-yet-established potentially affected selection still blocks
+      Apply, while a pending revalidation of an unaffected control does not
+
+      '
+    mandatory: true
+    requires_discovery: false
+  - id: C5
+    statement: 'Generation fencing, complete-relation validity and applied-only chart reads are preserved,
+      and a stale or out-of-order response can never overwrite newer filter state or validity evidence
+
+      '
+    mandatory: true
+    requires_discovery: false
+  - id: C6
+    statement: 'The rules are normative in the decision register, the frontend architecture, the managed
+      query contract and the dashboard template guidance, each distinguishing approved requirement, current
+      behaviour, known gap and planned remediation
+
+      '
+    mandatory: true
+    requires_discovery: false
+  - id: C7
+    statement: 'Automated regression protection fails when a later change reintroduces a draft-driven
+      chart read, a draft-driven chart render, a whole-store option invalidation or a pending-request
+      Apply block, on every dashboard template rather than on Theiss alone
+
+      '
+    mandatory: true
+    requires_discovery: false
+  - id: C8
+    statement: 'Integrated verification on the documented harness and representative datasets reports
+      before/after evidence for every criterion and evaluates the 200 ms p95 options-only latency target
+      reproducibly
+
+      '
+    mandatory: true
+    requires_discovery: false
+  sources:
+  - source: .ai/roadmap.yaml
+    section: milestones.DAI-01.accepts_when
+    findings:
+    - DAI-01
+  - source: .ai/plans/96-dashboard-interaction-and-render-isolation.md
+    section: the interaction and render-isolation plan this milestone's tasks execute
+    findings:
+    - DAI-01
+  amendments: []
+- id: OBJ-009
+  statement: 'Whether an exact re-upload should be detected and warned about. Reliable identity is available
+    only at file level today (member sha256, not stored). Requires storing member digests and comparing
+    with prior publications; catches exact replays, not re-exports, partial overlaps or corrections.
+
+    '
+  owner: maintainer
+  milestone: TRR-01
+  kind: product
+  scope: 'The exact-replay signal in the managed upload contract and nothing else: whether a member digest
+    is stored and compared with prior publications, and whether that raises a new warning class as an
+    addendum to TRR-R8''s overlap rule. It does not absorb O4''s base-key confirmation question (OBJ-010),
+    O1 and O2, which the TRR-R8 ruling of 2026-12-10 settled, fact-identity idempotency across batches,
+    or any upload behaviour this milestone''s APPEND contract already fixes. Research 383 F49 records
+    why this residual had no home: 366 excluded it in an `out_of_scope` line that goes with the task file
+    at acceptance, so the ledger is now its only durable record.
+
+    '
+  state: active
+  criteria:
+  - id: C1
+    statement: 'The maintainer records one ruling: an exact-replay warning class exists with its trigger,
+      its storage cost and its register addendum, or it is refused with the reason stated
+
+      '
+    mandatory: true
+    requires_discovery: false
+  - id: C2
+    statement: 'If the warning is adopted, a byte-identical re-upload raises the distinct warning while
+      a re-export, a partial overlap and a correction do not, pinned by a test at a named revision
+
+      '
+    mandatory: true
+    requires_discovery: false
+  sources:
+  - source: .ai/research/364-managed-append-duplicate-detection-and-correction-semantics.md
+    section: 6.2 owner decisions O1-O6, row O3, and A4 in the candidate table
+    findings:
+    - O3
+  - source: .ai/research/383-planning-workflow-model.md
+    section: 3. Finding disposition table, row F49
+    findings:
+    - F49
+  amendments: []
+  continuation:
+    kind: pending_decision
+    title: 'Exact-replay warning: no task, no register row and no gate has ever owned O3
+
+      '
     owner: maintainer
-    milestone: TRR-01
-    kind: product
-    scope: >
-      The exact-replay signal in the managed upload contract and nothing else: whether a member digest is
-      stored and compared with prior publications, and whether that raises a new warning class as an
-      addendum to TRR-R8's overlap rule. It does not absorb O4's base-key confirmation question (OBJ-010),
-      O1 and O2, which the TRR-R8 ruling of 2026-12-10 settled, fact-identity idempotency across batches,
-      or any upload behaviour this milestone's APPEND contract already fixes. Research 383 F49 records why
-      this residual had no home: 366 excluded it in an `out_of_scope` line that goes with the task file at
-      acceptance, so the ledger is now its only durable record.
-    state: active
-    criteria:
-      - id: C1
-        statement: >
-          The maintainer records one ruling: an exact-replay warning class exists with its trigger, its
-          storage cost and its register addendum, or it is refused with the reason stated
-        mandatory: true
-        requires_discovery: false
-      - id: C2
-        statement: >
-          If the warning is adopted, a byte-identical re-upload raises the distinct warning while a
-          re-export, a partial overlap and a correction do not, pinned by a test at a named revision
-        mandatory: true
-        requires_discovery: false
-    sources:
-      - source: .ai/research/364-managed-append-duplicate-detection-and-correction-semantics.md
-        section: "6.2 owner decisions O1-O6, row O3, and A4 in the candidate table"
-        findings: [O3]
-      - source: .ai/research/383-planning-workflow-model.md
-        section: "3. Finding disposition table, row F49"
-        findings: [F49]
-    continuation:
-      kind: pending_decision
-      title: >
-        Exact-replay warning: no task, no register row and no gate has ever owned O3
-      owner: maintainer
-      decision_request: >
-        Rule whether an exact re-upload is detected and warned about — store a member sha256 per admitted
-        member and raise a distinct warning on a byte-identical replay, or refuse the warning class as
-        outside the upload contract. Either ruling is a register addendum to TRR-R8; no artifact states one
-        today.
+    decision_request: 'Rule whether an exact re-upload is detected and warned about — store a member sha256
+      per admitted member and raise a distinct warning on a byte-identical replay, or refuse the warning
+      class as outside the upload contract. Either ruling is a register addendum to TRR-R8; no artifact
+      states one today.
 
-  - id: OBJ-010
-    statement: >
-      Whether a base-key collision should raise Level 2 to a confirmation. It would catch base-dimension
-      corrections and base-key top-ups, at the cost of confirming legitimate segment top-ups like S5.
+      '
+- id: OBJ-010
+  statement: 'Whether a base-key collision should raise Level 2 to a confirmation. It would catch base-dimension
+    corrections and base-key top-ups, at the cost of confirming legitimate segment top-ups like S5.
+
+    '
+  owner: maintainer
+  milestone: TRR-01
+  kind: product
+  scope: 'The overlap trigger for a collision visible only at a coarser key than the dashboard''s declared
+    grain, and nothing else. It does not absorb O3''s exact-replay signal (OBJ-009) or O1 and O2, which
+    TRR-R8 settled; it also does not reopen TRR-R8''s grain rule, which fixes where overlaps are decided.
+    Research 383 F50 records that no artifact states this ruling, which is why it is admitted as a pending
+    decision rather than disposed from TRR-R8''s text.
+
+    '
+  state: active
+  criteria:
+  - id: C1
+    statement: 'The maintainer records one ruling on the trigger, stated as an addendum to TRR-R8''s grain
+      rule or as a refusal that names the over-warning it avoids
+
+      '
+    mandatory: true
+    requires_discovery: false
+  - id: C2
+    statement: 'If the trigger is extended, a base-dimension correction raises a confirmation while a
+      legitimate segment top-up that shares only a base key still publishes at Level 2 without one, both
+      pinned by a test at a named revision
+
+      '
+    mandatory: true
+    requires_discovery: false
+  sources:
+  - source: .ai/research/364-managed-append-duplicate-detection-and-correction-semantics.md
+    section: 6.2 owner decisions O1-O6, row O4, and A2 in the candidate table
+    findings:
+    - O4
+  - source: .ai/research/383-planning-workflow-model.md
+    section: '3. Finding disposition table, row F50 (explicit unknown: no artifact states the ruling)'
+    findings:
+    - F50
+  - source: docs/00-overview/decision-register.md
+    section: TRR-R8, the grain that decides an overlap and the no-confirmation Level 2 rule
+    findings:
+    - TRR-R8
+  amendments: []
+  continuation:
+    kind: pending_decision
+    title: 'Base-key confirmation: implicit only, so the ledger holds the question until an owner rules
+
+      '
     owner: maintainer
-    milestone: TRR-01
-    kind: product
-    scope: >
-      The overlap trigger for a collision visible only at a coarser key than the dashboard's declared
-      grain, and nothing else. It does not absorb O3's exact-replay signal (OBJ-009) or O1 and O2, which
-      TRR-R8 settled; it also does not reopen TRR-R8's grain rule, which fixes where overlaps are decided.
-      Research 383 F50 records that no artifact states this ruling, which is why it is admitted as a pending
-      decision rather than disposed from TRR-R8's text.
-    state: active
-    criteria:
-      - id: C1
-        statement: >
-          The maintainer records one ruling on the trigger, stated as an addendum to TRR-R8's grain rule or
-          as a refusal that names the over-warning it avoids
-        mandatory: true
-        requires_discovery: false
-      - id: C2
-        statement: >
-          If the trigger is extended, a base-dimension correction raises a confirmation while a legitimate
-          segment top-up that shares only a base key still publishes at Level 2 without one, both pinned by
-          a test at a named revision
-        mandatory: true
-        requires_discovery: false
-    sources:
-      - source: .ai/research/364-managed-append-duplicate-detection-and-correction-semantics.md
-        section: "6.2 owner decisions O1-O6, row O4, and A2 in the candidate table"
-        findings: [O4]
-      - source: .ai/research/383-planning-workflow-model.md
-        section: "3. Finding disposition table, row F50 (explicit unknown: no artifact states the ruling)"
-        findings: [F50]
-      - source: docs/00-overview/decision-register.md
-        section: "TRR-R8, the grain that decides an overlap and the no-confirmation Level 2 rule"
-        findings: [TRR-R8]
-    continuation:
-      kind: pending_decision
-      title: >
-        Base-key confirmation: implicit only, so the ledger holds the question until an owner rules
-      owner: maintainer
-      decision_request: >
-        Decide whether a base-key-only collision raises an upload from Level 2 to a Level 3 confirmation.
-        TRR-R8 fixes the deciding grain as the most detailed grain the dashboard declares and states that
-        Level 2 needs no confirmation, while TRR-R4 refused date-only over-warning; a ruling is an addendum
-        to TRR-R8, not an inference from it.
+    decision_request: 'Decide whether a base-key-only collision raises an upload from Level 2 to a Level
+      3 confirmation. TRR-R8 fixes the deciding grain as the most detailed grain the dashboard declares
+      and states that Level 2 needs no confirmation, while TRR-R4 refused date-only over-warning; a ruling
+      is an addendum to TRR-R8, not an inference from it.
 
-  - id: OBJ-011
-    statement: >
-      Remediate managed read-path capacity for the full-dashboard 10x read
-    owner: tech-lead
-    milestone: TRR-02
-    kind: product
-    scope: >
-      The capacity residual research 342 measured and plan 95 gave a home: the census family and the channel
-      graph's dashboard-wide scan, which make a full-dashboard managed read at 10x miss the budget, together
-      with the truthful refusal past the per-chart series cap. Task 365 is its ready work and carries two
-      independent claims. It does not restate TRR-02's completeness criterion (OBJ-007 C6), which names 365
-      as the only proof of the 10x capacity clause: delivery here satisfies that reference and neither
-      objective absorbs the other's remaining claims.
-    state: active
-    criteria:
-      - id: C1
-        statement: >
-          A full-dashboard managed read at 10x the representative real baseline completes inside the
-          existing 30 s budget with complete and correct results, and repeatable benchmark evidence proves
-          it
-        mandatory: true
-        requires_discovery: false
-      - id: C2
-        statement: >
-          A cardinality-growth scenario that crosses the per-chart series cap refuses truthfully with exact
-          counters
-        mandatory: true
-        requires_discovery: false
-    sources:
-      - source: .ai/research/342-complete-chart-results-and-capacity.md
-        section: "0. Verdict and 4.4 consequences for OI-3's ordering"
-        findings: [OI-3]
-      - source: .ai/tasks/todo/365-remediate-managed-read-path-capacity.yaml
-        section: "description and source_findings"
-        findings: [OI-3]
-      - source: .ai/plans/95-complete-chart-results-and-input-benchmark.md
-        section: "the row that created task 365 because OI-3's capacity work had no task"
-        findings: [OI-3]
+      '
+- id: OBJ-011
+  statement: 'Remediate managed read-path capacity for the full-dashboard 10x read
 
-  - id: OBJ-012
-    statement: >
-      A visible dimension notice is a separate decision (OI-5), not an accident of the coverage formatter.
-      Under the shipped rule `missing_dimension_facts` disappears from the screen because its clause lives
-      in the suppressed sentence, so the count survives in the API payload and in nothing visible.
+    '
+  owner: tech-lead
+  milestone: TRR-02
+  kind: product
+  scope: 'The capacity residual research 342 measured and plan 95 gave a home: the census family and the
+    channel graph''s dashboard-wide scan, which make a full-dashboard managed read at 10x miss the budget,
+    together with the truthful refusal past the per-chart series cap. Task 365 is its ready work and carries
+    two independent claims. It does not restate TRR-02''s completeness criterion (OBJ-007 C6), which names
+    365 as the only proof of the 10x capacity clause: delivery here satisfies that reference and neither
+    objective absorbs the other''s remaining claims.
+
+    '
+  state: active
+  criteria:
+  - id: C1
+    statement: 'A full-dashboard managed read at 10x the representative real baseline completes inside
+      the existing 30 s budget with complete and correct results, and repeatable benchmark evidence proves
+      it
+
+      '
+    mandatory: true
+    requires_discovery: false
+  - id: C2
+    statement: 'A cardinality-growth scenario that crosses the per-chart series cap refuses truthfully
+      with exact counters
+
+      '
+    mandatory: true
+    requires_discovery: false
+  sources:
+  - source: .ai/research/342-complete-chart-results-and-capacity.md
+    section: 0. Verdict and 4.4 consequences for OI-3's ordering
+    findings:
+    - OI-3
+  - source: .ai/tasks/todo/365-remediate-managed-read-path-capacity.yaml
+    section: description and source_findings
+    findings:
+    - OI-3
+  - source: .ai/plans/95-complete-chart-results-and-input-benchmark.md
+    section: the row that created task 365 because OI-3's capacity work had no task
+    findings:
+    - OI-3
+  amendments: []
+- id: OBJ-012
+  statement: 'A visible dimension notice is a separate decision (OI-5), not an accident of the coverage
+    formatter. Under the shipped rule `missing_dimension_facts` disappears from the screen because its
+    clause lives in the suppressed sentence, so the count survives in the API payload and in nothing visible.
+
+    '
+  owner: maintainer
+  milestone: TRR-02
+  kind: product
+  scope: 'Whether the managed dashboard shows a visible dimension notice, and nothing else. It does not
+    reopen the source-gap classification that 342 settled, the removal of the Partial coverage statement,
+    or TRR-02''s requirement that source and dimension diagnostics stay machine-readable; a visible notice
+    is additive to that requirement if it is approved. It is admitted here because research 342 §5.3 leaves
+    the question with the maintainer and the planning review names OI-5 among the residuals that had no
+    owner.
+
+    '
+  state: active
+  criteria:
+  - id: C1
+    statement: 'The maintainer records one ruling: a visible dimension notice exists with its surface,
+      its wording and its interaction with the machine-readable diagnostics, or it is refused with the
+      reason stated
+
+      '
+    mandatory: true
+    requires_discovery: false
+  - id: C2
+    statement: 'Whatever is ruled, `missing_dimension_facts` stays available in the API payload and neither
+      the managed chart nor the export presents a Partial coverage statement, so TRR-02''s completeness
+      criterion is not weakened by the decision
+
+      '
+    mandatory: true
+    requires_discovery: false
+  sources:
+  - source: .ai/research/342-complete-chart-results-and-capacity.md
+    section: 5.3 the coverage contract, where the missing-dimension count leaves the visible surface
+    findings:
+    - OI-5
+  - source: .ai/research/planning-workflow-review-2026-12-11.md
+    section: 3.4 chains and 9.4, the review that names OI-5 among the lost residuals
+    findings:
+    - OI-5
+  amendments: []
+  continuation:
+    kind: pending_decision
+    title: 'Visible dimension notice: the machine-readable count exists, the visible one is undecided
+
+      '
     owner: maintainer
-    milestone: TRR-02
-    kind: product
-    scope: >
-      Whether the managed dashboard shows a visible dimension notice, and nothing else. It does not reopen
-      the source-gap classification that 342 settled, the removal of the Partial coverage statement, or
-      TRR-02's requirement that source and dimension diagnostics stay machine-readable; a visible notice is
-      additive to that requirement if it is approved. It is admitted here because research 342 §5.3 leaves
-      the question with the maintainer and the planning review names OI-5 among the residuals that had no
-      owner.
-    state: active
-    criteria:
-      - id: C1
-        statement: >
-          The maintainer records one ruling: a visible dimension notice exists with its surface, its wording
-          and its interaction with the machine-readable diagnostics, or it is refused with the reason stated
-        mandatory: true
-        requires_discovery: false
-      - id: C2
-        statement: >
-          Whatever is ruled, `missing_dimension_facts` stays available in the API payload and neither the
-          managed chart nor the export presents a Partial coverage statement, so TRR-02's completeness
-          criterion is not weakened by the decision
-        mandatory: true
-        requires_discovery: false
-    sources:
-      - source: .ai/research/342-complete-chart-results-and-capacity.md
-        section: "5.3 the coverage contract, where the missing-dimension count leaves the visible surface"
-        findings: [OI-5]
-      - source: .ai/research/planning-workflow-review-2026-12-11.md
-        section: "3.4 chains and 9.4, the review that names OI-5 among the lost residuals"
-        findings: [OI-5]
-    continuation:
-      kind: pending_decision
-      title: >
-        Visible dimension notice: the machine-readable count exists, the visible one is undecided
-      owner: maintainer
-      decision_request: >
-        Decide whether the managed dashboard shows a visible dimension notice for `missing_dimension_facts`
-        or keeps the count machine-readable only. TRR-02's completeness criterion requires the diagnostics
-        to stay machine-readable, so an approved notice is additive and a refusal leaves the shipped
-        behaviour unchanged.
-      due: 2026-12-24
+    due: 2026-12-24
+    decision_request: 'Decide whether the managed dashboard shows a visible dimension notice for `missing_dimension_facts`
+      or keeps the count machine-readable only. TRR-02''s completeness criterion requires the diagnostics
+      to stay machine-readable, so an approved notice is additive and a refusal leaves the shipped behaviour
+      unchanged.
 
-  - id: OBJ-013
-    statement: >
-      Product decisions a coarsening candidate would require — named exactly, because a contract change
-      needs a decision-register ruling.
+      '
+- id: OBJ-013
+  statement: 'Product decisions a coarsening candidate would require — named exactly, because a contract
+    change needs a decision-register ruling.
+
+    '
+  owner: maintainer
+  milestone: TRR-01
+  kind: product
+  scope: 'The five business-visible decisions a coarsened Theiss store would have required, admitted as
+    one objective because they share one premise: a month-split weekly store. ADR-008''s first rejected
+    alternative refuses that premise, and TRR-R2 keeps the daily base for exactly the reason it fails,
+    so a reviewer would not rule the five separately. It does not absorb the index-and-predicate read-path
+    improvement 307 recommended and 308 delivered, any future coarsening proposal — that re-enters as
+    a new objective under ADR-008''s "When to revisit" — or the upload-contract residuals OBJ-009 and
+    OBJ-010.
+
+    '
+  state: rejected
+  criteria:
+  - id: C1
+    statement: 'May the dashboard''s period control accept only whole ISO weeks, ISO weeks plus month
+      boundaries, or must it keep exact days and therefore keep a daily base
+
+      '
+    mandatory: true
+    requires_discovery: false
+  - id: C2
+    statement: 'For a partial current week, does G11 exclude the week (changing its Y value) or serve
+      the whole week (over-reporting), and is the beta or label change acceptable
+
+      '
+    mandatory: true
+    requires_discovery: false
+  - id: C3
+    statement: 'Is week-level coverage acceptable in the chart metadata and the "Partial coverage" banner,
+      where `observed_date_count` and `observed_gaps` are day-level today
+
+      '
+    mandatory: true
+    requires_discovery: false
+  - id: C4
+    statement: 'Is a week-granular overlap warning acceptable in place of the day-exact `represented_dates_for_graph`
+
+      '
+    mandatory: true
+    requires_discovery: false
+  - id: C5
+    statement: 'Must a partial-week upload be refused, or re-aggregated against stored daily data — which
+      requires storing days again and defeats the purpose
+
+      '
+    mandatory: true
+    requires_discovery: false
+  sources:
+  - source: .ai/research/307-theiss-dashboard-storage-grain.md
+    section: 0. Verdict in one page and 9. Product decisions a coarsening candidate would require
+    findings:
+    - THEISS-05
+  - source: docs/90-adr/adr-008-theiss-row-reduction-grain-and-collapse.md
+    section: Rejected alternatives, item 1 (time-grain coarsening) and When to revisit
+    findings:
+    - TRR-R2
+  - source: docs/00-overview/decision-register.md
+    section: TRR-R2, which keeps the daily base because arbitrary period endpoints can cut a week or year
+    findings:
+    - TRR-R2
+  amendments: []
+  disposition:
+    decided_by: maintainer
+    decided_at: 2026-12-10
+    rationale: 'Time-grain coarsening is refused, so the five decisions it would have required have no
+      subject and are disposed as one refusal rather than five separate ones. The evidence is ADR-008''s
+      first rejected alternative (accepted 2026-12-10, owner rulings dated 2026-12-09): a month-split
+      ISO-week store is non-exact and dominated, because it breaks the period control, G03''s day cutoff,
+      G04/G11 partial weeks, the coverage counts, the day-exact overlap warning and APPEND slice identity,
+      while the week-by-month base is already larger than the exact base. TRR-R2 records the same ruling
+      in the register, and research 307 carried the exact index-and-predicate candidate into task 308
+      instead of a grain change. A future coarsening proposal is a new objective under ADR-008''s "When
+      to revisit", with the decisions above as its mandatory criteria.
+
+      '
+- id: OBJ-014
+  statement: 'Execution batches make a decision cycle one coordinated, independently accepted unit.
+
+    '
+  owner: tech-lead
+  milestone: EB-01
+  kind: product
+  scope: 'The planning model, tooling, documentation and live migration for a coordinated execution and
+    acceptance boundary: membership derived from child `batch_parent` references in `.ai/roadmap.yaml`
+    and `.ai/tasks/**` with no separate registry; `.ai/tools/planning_state.py`, `planning_graph.py`,
+    `planning_acceptance.py`, `planning_lifecycle.py`, `planning_retention.py`, `planning_render.py` and
+    the `roadmap.py` check, render and CLI surface; the planning skills and agent instructions that author,
+    execute and validate a batch; `docs/00-overview/development-process.md`, the decision-register row
+    the documentation lane records, the `eb` track document and the generated `docs/ROADMAP.md`; and the
+    migration that converts PERF-02''s monolithic task into a batch with PERF-01''s accepted tasks as
+    the negative control. It does not absorb product runtime behaviour, a new entity, a new lifecycle
+    status, a nested batch, a second membership store or an independent child dispatch path, and it does
+    not decide the branch reconciliation PERF-01 and PERF-02 need in the `neon-pixel` worktree: that stays
+    a maintainer decision the migration task is blocked on.
+
+    '
+  state: active
+  criteria:
+  - id: C1
+    statement: 'A batch is a body of task records joined by `batch_parent` to one existing parent task
+      of the batch type, with no separate membership registry, and a deliberately invalid graph is refused:
+      a nested batch, a second parent, a parent that is not a batch, a cross-milestone member, a hierarchy
+      cycle and a global or internal dependency cycle.
+
+      '
+    mandatory: true
+    requires_discovery: false
+  - id: C2
+    statement: 'A batch supports one or more objectives within one milestone; every member names at least
+      one objective, each member''s objective set is a subset of its parent''s, the members together cover
+      every declared parent objective, and incomplete coverage is refused.
+
+      '
+    mandatory: true
+    requires_discovery: false
+  - id: C3
+    statement: 'A request for a child resolves to its parent as the sole external execution entry point;
+      global readiness is separate from internal child readiness, the parent enters `in-progress` when
+      execution starts rather than when it is eligible, and no independent child dispatch or premature
+      downstream execution is possible.
+
+      '
+    mandatory: true
+    requires_discovery: false
+  - id: C4
+    statement: 'Every subagent receives the shared batch context - objectives, integrated acceptance criteria,
+      constraints, preceding findings, decisions and expected evidence - and an actual multiagent run
+      demonstrates the propagation rather than asserting it.
+
+      '
+    mandatory: true
+    requires_discovery: false
+  - id: C5
+    statement: 'Safe parallelism is preserved and conflicting findings are reconciled before dependent
+      work proceeds, evidenced by a concurrent execution whose conflicting results are resolved rather
+      than serialised away or silently dropped.
+
+      '
+    mandatory: true
+    requires_discovery: false
+  - id: C6
+    statement: 'The batch context is persisted and progressively updated, so an interrupted execution
+      is resumed by a fresh agent from durable state alone without reconstructing intent from conversation
+      or git history.
+
+      '
+    mandatory: true
+    requires_discovery: false
+  - id: C7
+    statement: 'Newly discovered work and failed verification re-enter through `plan-tasks` as a REPLAN
+      within the batch, with the created or amended ids, the new edges and the preserved original requirements
+      recorded rather than left as a chat decision.
+
+      '
+    mandatory: true
+    requires_discovery: false
+  - id: C8
+    statement: 'The parent''s `closure.state: done` is refused until every mandatory child obligation
+      is satisfied, every parent acceptance criterion is mapped to evidence, findings and residuals are
+      disposed, documentation and architectural constraints are verified, and an independent Validator
+      accepts at a pinned revision; the Tech Lead cannot self-accept, a `no-go` rejects the approach rather
+      than the objective, and premature parent closure is refused on a fixture.
+
+      '
+    mandatory: true
+    requires_discovery: false
+  - id: C9
+    statement: 'Downstream work becomes ready only after the parent''s integrated acceptance is recorded;
+      a member''s independent completion never releases a dependent, and a cancelled prerequisite never
+      satisfies one.
+
+      '
+    mandatory: true
+    requires_discovery: false
+  - id: C10
+    statement: '`roadmap render` produces the batch hierarchy, the internal batch graph and the real next
+      actions automatically with membership, orchestration and scheduling dependencies visibly distinct;
+      retention preserves the integrated outcome evidence in the objective records while keeping retired
+      ids resolvable; and independent task execution outside a batch shows no regression.
+
+      '
+    mandatory: true
+    requires_discovery: false
+  sources:
+  - source: docs/00-overview/decision-register.md
+    section: 'the `EB-1` ruling the documentation lane records on 2026-12-12 from the Product Owner''s
+      approved architecture: one batch is a coordinated execution and acceptance boundary inside the existing
+      task schema, not a new entity or lifecycle status'
+    findings:
+    - EB-01
+  - source: .ai/plans/98-execution-batch.md
+    section: '"Authority" - the Product Owner ruling of 2026-12-12 quoted verbatim, and the boundaries
+      this planning lane may and may not write'
+    findings:
+    - EB-01
+  amendments:
+  - actor: planner
+    date: 2026-12-12
+    rationale: 'C2 overstated the ruling. The owner''s decision is that a batch supports multiple objectives
+      within one milestone - a capability, not a minimum - and the delivered `planning_state` enforces
+      exactly three things: every member names at least one objective, each member''s objective set is
+      a subset of its parent''s, and the members together cover every declared parent objective (refusals
+      `batch-child-objective` and `batch-objective-uncovered`). A single-objective batch is legal and
+      common. No new requirement is added and the coverage rule is not weakened; only the false two-objective
+      minimum is removed. The same correction is made to `EB-01`''s registry claim `C2` and to the claim
+      table in `.ai/plans/98-execution-batch.md`.'
+    field: criteria
+  continuation:
+    kind: blocker
+    title: 'EB-01 continuation: task 413 is the only open work serving this objective and it is blocked,
+      so task 414 is not ready either; the maintainer''s ruling is the missing input'
     owner: maintainer
-    milestone: TRR-01
-    kind: product
-    scope: >
-      The five business-visible decisions a coarsened Theiss store would have required, admitted as one
-      objective because they share one premise: a month-split weekly store. ADR-008's first rejected
-      alternative refuses that premise, and TRR-R2 keeps the daily base for exactly the reason it fails, so
-      a reviewer would not rule the five separately. It does not absorb the index-and-predicate read-path
-      improvement 307 recommended and 308 delivered, any future coarsening proposal — that re-enters as a
-      new objective under ADR-008's "When to revisit" — or the upload-contract residuals OBJ-009 and OBJ-010.
-    state: rejected
-    criteria:
-      - id: C1
-        statement: >
-          May the dashboard's period control accept only whole ISO weeks, ISO weeks plus month boundaries,
-          or must it keep exact days and therefore keep a daily base
-        mandatory: true
-        requires_discovery: false
-      - id: C2
-        statement: >
-          For a partial current week, does G11 exclude the week (changing its Y value) or serve the whole
-          week (over-reporting), and is the beta or label change acceptable
-        mandatory: true
-        requires_discovery: false
-      - id: C3
-        statement: >
-          Is week-level coverage acceptable in the chart metadata and the "Partial coverage" banner, where
-          `observed_date_count` and `observed_gaps` are day-level today
-        mandatory: true
-        requires_discovery: false
-      - id: C4
-        statement: >
-          Is a week-granular overlap warning acceptable in place of the day-exact
-          `represented_dates_for_graph`
-        mandatory: true
-        requires_discovery: false
-      - id: C5
-        statement: >
-          Must a partial-week upload be refused, or re-aggregated against stored daily data — which
-          requires storing days again and defeats the purpose
-        mandatory: true
-        requires_discovery: false
-    sources:
-      - source: .ai/research/307-theiss-dashboard-storage-grain.md
-        section: "0. Verdict in one page and 9. Product decisions a coarsening candidate would require"
-        findings: [THEISS-05]
-      - source: docs/90-adr/adr-008-theiss-row-reduction-grain-and-collapse.md
-        section: "Rejected alternatives, item 1 (time-grain coarsening) and When to revisit"
-        findings: [TRR-R2]
-      - source: docs/00-overview/decision-register.md
-        section: "TRR-R2, which keeps the daily base because arbitrary period endpoints can cut a week or year"
-        findings: [TRR-R2]
-    disposition:
-      decided_by: maintainer
-      decided_at: 2026-12-10
-      rationale: >
-        Time-grain coarsening is refused, so the five decisions it would have required have no subject and
-        are disposed as one refusal rather than five separate ones. The evidence is ADR-008's first rejected
-        alternative (accepted 2026-12-10, owner rulings dated 2026-12-09): a month-split ISO-week store is
-        non-exact and dominated, because it breaks the period control, G03's day cutoff, G04/G11 partial
-        weeks, the coverage counts, the day-exact overlap warning and APPEND slice identity, while the
-        week-by-month base is already larger than the exact base. TRR-R2 records the same ruling in the
-        register, and research 307 carried the exact index-and-predicate candidate into task 308 instead of
-        a grain change. A future coarsening proposal is a new objective under ADR-008's "When to revisit",
-        with the decisions above as its mandatory criteria.
+    missing_input: One decision-register ruling that names how the `neon-pixel` worktree is reconciled
+      with this branch - rebase or merge with its `381`-`386` ids renumbered, or re-admit PERF-01 and
+      PERF-02 here under fresh ids, plan and track numbers - and names the exact ids the twelve PERF-01
+      records and the PERF-02 parent and members carry on this branch at a named revision. Task 413 records
+      the same condition in its `unblocked` field, and migration resumes only when those records resolve
+      in this branch's `.ai/tasks/`.
+- id: OBJ-015
+  statement: 'An approved requirement change is representable, authorised, revalidated and never silently
+    weakened: an objective criterion keeps its admitted text and stable id, an authorised replacement
+    is stored as an append-only amendment from which the effective criterion is derived, evidence is bound
+    to the criterion revision so an amendment forces revalidation, acceptance claims reference the objective
+    criterion instead of copying it, and the history survives archival cleanup.
 
-  - id: OBJ-014
-    statement: >
-      Execution batches make a decision cycle one coordinated, independently accepted unit.
-    owner: tech-lead
-    milestone: EB-01
-    kind: product
-    scope: >
-      The planning model, tooling, documentation and live migration for a coordinated execution and
-      acceptance boundary: membership derived from child `batch_parent` references in `.ai/roadmap.yaml`
-      and `.ai/tasks/**` with no separate registry; `.ai/tools/planning_state.py`,
-      `planning_graph.py`, `planning_acceptance.py`, `planning_lifecycle.py`,
-      `planning_retention.py`, `planning_render.py` and the `roadmap.py` check, render and CLI surface;
-      the planning skills and agent instructions that author, execute and validate a batch;
-      `docs/00-overview/development-process.md`, the decision-register row the documentation lane
-      records, the `eb` track document and the generated `docs/ROADMAP.md`; and the migration that
-      converts PERF-02's monolithic task into a batch with PERF-01's accepted tasks as the negative
-      control. It does not absorb product runtime behaviour, a new entity, a new lifecycle status, a
-      nested batch, a second membership store or an independent child dispatch path, and it does not
-      decide the branch reconciliation PERF-01 and PERF-02 need in the `neon-pixel` worktree: that
-      stays a maintainer decision the migration task is blocked on.
-    state: active
-    criteria:
-      - id: C1
-        statement: >
-          A batch is a body of task records joined by `batch_parent` to one existing parent task of the
-          batch type, with no separate membership registry, and a deliberately invalid graph is refused:
-          a nested batch, a second parent, a parent that is not a batch, a cross-milestone member, a
-          hierarchy cycle and a global or internal dependency cycle.
-        mandatory: true
-        requires_discovery: false
-      - id: C2
-        statement: >
-          A batch supports one or more objectives within one milestone; every member names at least one
-          objective, each member's objective set is a subset of its parent's, the members together cover
-          every declared parent objective, and incomplete coverage is refused.
-        mandatory: true
-        requires_discovery: false
-      - id: C3
-        statement: >
-          A request for a child resolves to its parent as the sole external execution entry point;
-          global readiness is separate from internal child readiness, the parent enters `in-progress`
-          when execution starts rather than when it is eligible, and no independent child dispatch or
-          premature downstream execution is possible.
-        mandatory: true
-        requires_discovery: false
-      - id: C4
-        statement: >
-          Every subagent receives the shared batch context - objectives, integrated acceptance criteria,
-          constraints, preceding findings, decisions and expected evidence - and an actual multiagent run
-          demonstrates the propagation rather than asserting it.
-        mandatory: true
-        requires_discovery: false
-      - id: C5
-        statement: >
-          Safe parallelism is preserved and conflicting findings are reconciled before dependent work
-          proceeds, evidenced by a concurrent execution whose conflicting results are resolved rather
-          than serialised away or silently dropped.
-        mandatory: true
-        requires_discovery: false
-      - id: C6
-        statement: >
-          The batch context is persisted and progressively updated, so an interrupted execution is
-          resumed by a fresh agent from durable state alone without reconstructing intent from
-          conversation or git history.
-        mandatory: true
-        requires_discovery: false
-      - id: C7
-        statement: >
-          Newly discovered work and failed verification re-enter through `plan-tasks` as a REPLAN within
-          the batch, with the created or amended ids, the new edges and the preserved original
-          requirements recorded rather than left as a chat decision.
-        mandatory: true
-        requires_discovery: false
-      - id: C8
-        statement: >
-          The parent's `closure.state: done` is refused until every mandatory child obligation is
-          satisfied, every parent acceptance criterion is mapped to evidence, findings and residuals are
-          disposed, documentation and architectural constraints are verified, and an independent
-          Validator accepts at a pinned revision; the Tech Lead cannot self-accept, a `no-go` rejects the
-          approach rather than the objective, and premature parent closure is refused on a fixture.
-        mandatory: true
-        requires_discovery: false
-      - id: C9
-        statement: >
-          Downstream work becomes ready only after the parent's integrated acceptance is recorded; a
-          member's independent completion never releases a dependent, and a cancelled prerequisite never
-          satisfies one.
-        mandatory: true
-        requires_discovery: false
-      - id: C10
-        statement: >
-          `roadmap render` produces the batch hierarchy, the internal batch graph and the real next
-          actions automatically with membership, orchestration and scheduling dependencies visibly
-          distinct; retention preserves the integrated outcome evidence in the objective records while
-          keeping retired ids resolvable; and independent task execution outside a batch shows no
-          regression.
-        mandatory: true
-        requires_discovery: false
-    sources:
-      - source: docs/00-overview/decision-register.md
-        section: >-
-          the `EB-1` ruling the documentation lane records on 2026-12-12 from the Product Owner's
-          approved architecture: one batch is a coordinated execution and acceptance boundary inside the
-          existing task schema, not a new entity or lifecycle status
-        findings: [EB-01]
-      - source: .ai/plans/98-execution-batch.md
-        section: >-
-          "Authority" - the Product Owner ruling of 2026-12-12 quoted verbatim, and the boundaries this
-          planning lane may and may not write
-        findings: [EB-01]
-    continuation:
-      kind: blocker
-      title: >-
-        EB-01 continuation: task 413 is the only open work serving this objective and it is blocked, so
-        task 414 is not ready either; the maintainer's ruling is the missing input
-      owner: maintainer
-      missing_input: >-
-        One decision-register ruling that names how the `neon-pixel` worktree is reconciled with this
-        branch - rebase or merge with its `381`-`386` ids renumbered, or re-admit PERF-01 and PERF-02
-        here under fresh ids, plan and track numbers - and names the exact ids the twelve PERF-01 records
-        and the PERF-02 parent and members carry on this branch at a named revision. Task 413 records the
-        same condition in its `unblocked` field, and migration resumes only when those records resolve in
-        this branch's `.ai/tasks/`.
-    amendments:
-      - actor: planner
-        date: 2026-12-12
-        field: criteria
-        rationale: >-
-          C2 overstated the ruling. The owner's decision is that a batch supports multiple objectives
-          within one milestone - a capability, not a minimum - and the delivered `planning_state`
-          enforces exactly three things: every member names at least one objective, each member's
-          objective set is a subset of its parent's, and the members together cover every declared
-          parent objective (refusals `batch-child-objective` and `batch-objective-uncovered`). A
-          single-objective batch is legal and common. No new requirement is added and the coverage rule
-          is not weakened; only the false two-objective minimum is removed. The same correction is made
-          to `EB-01`'s registry claim `C2` and to the claim table in `.ai/plans/98-execution-batch.md`.
+    '
+  owner: tech-lead
+  milestone: AMD-01
+  kind: product
+  scope: 'The planning model, tooling, documentation and live repair for requirement amendments: the amendment
+    schema and effective-text derivation in `planning_state`; evidence revision binding and the acceptance
+    gate in `planning_acceptance`; the propose/approve authority rules in `planning_lifecycle amend` and
+    the `roadmap.py` objective CLI; the registry''s `accepts_when` reference and stable-id convention
+    with the `PWF-01` and `EB-01` migrations; effective-text resolution in the renderer; amendment-history
+    retention; and the process, template and `plan-tasks` documentation that states the impact-analysis
+    and REPLAN rule. It includes the recovery of the original `R08` wording from Git history and the reconstruction
+    of its authorised amendment without fabricated evidence. It does not absorb product runtime behaviour,
+    a second state store, a new lifecycle status, or a rewrite of the admitted text of any existing objective
+    or task record.
 
-  - id: OBJ-015
-    statement: >
-      An approved requirement change is representable, authorised, revalidated and never silently
-      weakened: an objective criterion keeps its admitted text and stable id, an authorised replacement
-      is stored as an append-only amendment from which the effective criterion is derived, evidence is
-      bound to the criterion revision so an amendment forces revalidation, acceptance claims reference
-      the objective criterion instead of copying it, and the history survives archival cleanup.
-    owner: tech-lead
-    milestone: AMD-01
-    kind: product
-    scope: >
-      The planning model, tooling, documentation and live repair for requirement amendments: the
-      amendment schema and effective-text derivation in `planning_state`; evidence revision binding and
-      the acceptance gate in `planning_acceptance`; the propose/approve authority rules in
-      `planning_lifecycle amend` and the `roadmap.py` objective CLI; the registry's `accepts_when`
-      reference and stable-id convention with the `PWF-01` and `EB-01` migrations; effective-text
-      resolution in the renderer; amendment-history retention; and the process, template and
-      `plan-tasks` documentation that states the impact-analysis and REPLAN rule. It includes the
-      recovery of the original `R08` wording from Git history and the reconstruction of its authorised
-      amendment without fabricated evidence. It does not absorb product runtime behaviour, a second
-      state store, a new lifecycle status, or a rewrite of the admitted text of any existing objective
-      or task record.
-    state: active
-    criteria:
-      - id: C1
-        statement: >
-          An objective criterion keeps its admitted text and stable id; an authorised replacement is
-          stored as an append-only amendment, and the effective criterion is derived from its approved
-          amendment history rather than by rewriting the admitted text. Evidence: the
-          effective-derivation fixture, a second derivation returning identical text, and the unchanged
-          14-objective ledger.
-        mandatory: true
-        requires_discovery: false
-      - id: C2
-        statement: >
-          Criterion replacement is its own amendment kind, distinguishable from scope reduction and
-          waiver, and the amendment records the criterion, the replacement text, the actor, the date,
-          the rationale, the classification (`clarifies`, `strengthens` or `weakens`) and the approval
-          authority, while `field` carries one meaning only. Evidence: the amendment-schema fixtures and
-          the refusal that rejects a replacement stored as a scope reduction.
-        mandatory: true
-        requires_discovery: false
-      - id: C3
-        statement: >
-          The planner proposes; a validator may approve a clarification or a stronger verification
-          inside approved scope; maintainer approval is mandatory for a weakening, a change of product
-          intent, an expansion of mandatory scope or the removal of an obligation; and a scope
-          authorisation names the specific affected criterion, so a generic authorisation permits no
-          unrelated reduction. Evidence: the authority matrix per role and classification, and a
-          generic-authorisation refusal.
-        mandatory: true
-        requires_discovery: false
-      - id: C4
-        statement: >
-          Evidence binds to the criterion revision or a deterministic content fingerprint; prior
-          evidence does not automatically satisfy an amended criterion; and an explicit revalidation or
-          new evidence is required. Evidence: a before-and-after amendment fixture where the stale
-          evidence is refused and the revalidated evidence passes.
-        mandatory: true
-        requires_discovery: false
-      - id: C5
-        statement: >
-          A milestone acceptance claim that represents an objective criterion references `OBJ-NNN/Cn`
-          rather than copying its text; genuine milestone-wide criteria stay in the registry with stable
-          ids rather than positional `item-N`; and generated plans and roadmap views resolve the
-          effective text. Evidence: the migrated `PWF-01` and `EB-01` claims, the valid remaining rows,
-          and the reference-resolution test.
-        mandatory: true
-        requires_discovery: false
-      - id: C6
-        statement: >
-          An approved amendment triggers impact analysis across affected objectives, tasks, batches,
-          dependencies, documentation and verification; `plan-tasks` REPLAN is invoked where a replan is
-          needed; and acceptance against a superseded requirement is refused. Evidence: a recorded
-          impact and REPLAN trace plus the superseded-requirement refusal fixture.
-        mandatory: true
-        requires_discovery: false
-      - id: C7
-        statement: >
-          An acceptance report shows the admitted and the effective text when they differ, with the
-          authority, the revision and the matching evidence, and the amendment history survives
-          archival cleanup. Evidence: the report-rendering fixture and the retention fixture that
-          preserves the history.
-        mandatory: true
-        requires_discovery: false
-      - id: C8
-        statement: >
-          Existing objective records remain compatible; affected milestone claims and references are
-          explicitly migrated; and the original `R08` wording is recovered from Git history and its
-          authorised amendment reconstructed without fabricating evidence. Evidence: the unchanged
-          14-objective and 165-task corpus, the R08 recovery report, and the reconstructed amendment
-          record.
-        mandatory: true
-        requires_discovery: false
-    sources:
-      - source: docs/00-overview/decision-register.md
-        section: >-
-          the `AM-1` ruling the documentation lane records on 2026-12-12 from the Product Owner's
-          binding decision: a criterion is an admitted promise with immutable text, a replacement is a
-          distinct append-only amendment, authority is role- and classification-bound, evidence is
-          revision-aware, and milestone claims reference the objective criterion
-        findings: [AM-1]
-      - source: .ai/plans/99-requirement-amendments.md
-        section: >-
-          "Authority" - the Product Owner's binding decision of 2026-12-12 quoted in the eight fixed
-          decisions, and the boundaries this planning lane may and may not write
-        findings: [AM-1]
+    '
+  state: achieved
+  criteria:
+  - id: C1
+    statement: 'An objective criterion keeps its admitted text and stable id; an authorised replacement
+      is stored as an append-only amendment, and the effective criterion is derived from its approved
+      amendment history rather than by rewriting the admitted text. Evidence: the effective-derivation
+      fixture, a second derivation returning identical text, and the unchanged 14-objective ledger.
+
+      '
+    mandatory: true
+    requires_discovery: false
+  - id: C2
+    statement: 'Criterion replacement is its own amendment kind, distinguishable from scope reduction
+      and waiver, and the amendment records the criterion, the replacement text, the actor, the date,
+      the rationale, the classification (`clarifies`, `strengthens` or `weakens`) and the approval authority,
+      while `field` carries one meaning only. Evidence: the amendment-schema fixtures and the refusal
+      that rejects a replacement stored as a scope reduction.
+
+      '
+    mandatory: true
+    requires_discovery: false
+  - id: C3
+    statement: 'The planner proposes; a validator may approve a clarification or a stronger verification
+      inside approved scope; maintainer approval is mandatory for a weakening, a change of product intent,
+      an expansion of mandatory scope or the removal of an obligation; and a scope authorisation names
+      the specific affected criterion, so a generic authorisation permits no unrelated reduction. Evidence:
+      the authority matrix per role and classification, and a generic-authorisation refusal.
+
+      '
+    mandatory: true
+    requires_discovery: false
+  - id: C4
+    statement: 'Evidence binds to the criterion revision or a deterministic content fingerprint; prior
+      evidence does not automatically satisfy an amended criterion; and an explicit revalidation or new
+      evidence is required. Evidence: a before-and-after amendment fixture where the stale evidence is
+      refused and the revalidated evidence passes.
+
+      '
+    mandatory: true
+    requires_discovery: false
+  - id: C5
+    statement: 'A milestone acceptance claim that represents an objective criterion references `OBJ-NNN/Cn`
+      rather than copying its text; genuine milestone-wide criteria stay in the registry with stable ids
+      rather than positional `item-N`; and generated plans and roadmap views resolve the effective text.
+      Evidence: the migrated `PWF-01` and `EB-01` claims, the valid remaining rows, and the reference-resolution
+      test.
+
+      '
+    mandatory: true
+    requires_discovery: false
+  - id: C6
+    statement: 'An approved amendment triggers impact analysis across affected objectives, tasks, batches,
+      dependencies, documentation and verification; `plan-tasks` REPLAN is invoked where a replan is needed;
+      and acceptance against a superseded requirement is refused. Evidence: a recorded impact and REPLAN
+      trace plus the superseded-requirement refusal fixture.
+
+      '
+    mandatory: true
+    requires_discovery: false
+  - id: C7
+    statement: 'An acceptance report shows the admitted and the effective text when they differ, with
+      the authority, the revision and the matching evidence, and the amendment history survives archival
+      cleanup. Evidence: the report-rendering fixture and the retention fixture that preserves the history.
+
+      '
+    mandatory: true
+    requires_discovery: false
+  - id: C8
+    statement: 'Existing objective records remain compatible; affected milestone claims and references
+      are explicitly migrated; and the original `R08` wording is recovered from Git history and its authorised
+      amendment reconstructed without fabricating evidence. Evidence: the unchanged 14-objective and 165-task
+      corpus, the R08 recovery report, and the reconstructed amendment record.
+
+      '
+    mandatory: true
+    requires_discovery: false
+  sources:
+  - source: docs/00-overview/decision-register.md
+    section: 'the `AM-1` ruling the documentation lane records on 2026-12-12 from the Product Owner''s
+      binding decision: a criterion is an admitted promise with immutable text, a replacement is a distinct
+      append-only amendment, authority is role- and classification-bound, evidence is revision-aware,
+      and milestone claims reference the objective criterion'
+    findings:
+    - AM-1
+  - source: .ai/plans/99-requirement-amendments.md
+    section: '"Authority" - the Product Owner''s binding decision of 2026-12-12 quoted in the eight fixed
+      decisions, and the boundaries this planning lane may and may not write'
+    findings:
+    - AM-1
+  amendments: []
+  result:
+    summary: The amendment mechanism is delivered and independently qualified.
+    evidence:
+    - criterion: C1
+      path: tests/test_planning_state.py
+      revision: 8880d422
+      observed: 'The effective-derivation fixtures pass: a second derivation returns identical text, the
+        admitted statement is never written, and .ai/objectives.yaml differs from baseline 253edc92 by
+        135 added and 0 removed lines, so the 14 pre-existing objectives carry 0 admitted-field changes.'
+    - criterion: C2
+      path: tests/test_planning_state.py
+      revision: 8880d422
+      observed: 'The amendment-schema fixtures pass: a replacement is its own amendment kind, `field`
+        beside a replacement is refused, a replacement stored as a scope reduction is refused, and state,
+        classification, authority and the approval facts are required.'
+    - criterion: C3
+      path: tests/test_planning_acceptance.py
+      revision: 8880d422
+      observed: 'The four-case authority matrix passes including the negative control: a validator-approved
+        weakening is refused at load, at the CLI and at the gate, a maintainer-approved weakening clears,
+        a role written as the instrument clears nothing, and a generic scope authorisation clears nothing.'
+    - criterion: C4
+      path: tests/test_planning_acceptance.py
+      revision: 8880d422
+      observed: 'The before/after amendment fixture passes: evidence fingerprinted to the admitted text
+        is refused as stale-evidence naming the invalidating amendment, and revalidated evidence carrying
+        the effective fingerprint passes.'
+    - criterion: C5
+      path: .ai/roadmap.yaml
+      revision: 8880d422
+      observed: 75/75 live claims are `Cn . OBJ-NNN/Cn - handle` references that resolve inside their
+        own milestone; no handle copies its effective criterion text as a substring or a five-word run;
+        the test asserts seen == checked == 75 with no exemption.
+    - criterion: C6
+      path: tests/test_planning_acceptance.py
+      revision: 8880d422
+      observed: Acceptance against a superseded requirement is refused as stale-evidence; the impact-analysis
+        and REPLAN rule is stated at docs/00-overview/development-process.md (Criterion amendments) and
+        .agents/skills/plan-tasks/SKILL.md (An approved amendment is an event); this milestones REPLAN
+        trace is recorded in the audit 415 amendments.
+    - criterion: C7
+      path: tests/test_planning_retention.py
+      revision: 8880d422
+      observed: The acceptance report prints the admitted and the effective text with classification and
+        authority, and the amendment history survives accept_apply with the ledger byte-identical.
+    - criterion: C8
+      path: .ai/objectives.yaml
+      revision: 8880d422
+      observed: 15 objectives, 88 criteria, 3 amendments and 177 task records load with 4 non-failing
+        findings and 0 modified or deleted baseline task records; OBJ-001/C8 carries the recovered 97-character
+        insertion as an approved clarifies amendment by EB-1/product-owner dated 2026-12-12.
+  disposition:
+    decided_by: maintainer
+    decided_at: 2026-12-13
+    rationale: The maintainer accepted the independent qualification at the reports revision; the F-03
+      gap is deferred by AM-2 and F-04/F-05 are advisories.
