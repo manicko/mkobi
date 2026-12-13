@@ -1,7 +1,7 @@
 id: '401'
 title: "Correct the eight frontmatter related entries and empty the declared baseline"
 type: implementation
-status: pending
+status: done
 priority: high
 risk: medium
 roadmap_milestone: PWF-01
@@ -133,3 +133,46 @@ documentation_impact:
       action: update
     - path: docs/07-frontend/upload-ui.md
       action: update
+
+closure:
+  state: done
+  closed_by: implementor
+  closed_at: 2026-12-13
+  revision: a693e1c00038bfe0a83d316e6a41faf3accc5222
+  evidence:
+    - >-
+      check before, `uv run --no-sync python .ai/tools/roadmap.py check` at `dfacafbb`:
+      0 fail, 31 warn, split as 8 `frontmatter` (the declared baseline), 7 `dependency`,
+      3 `milestone-continuation` (IA-01, PA-ING-05, RTN-01), 6 `closure-state`, 2 `done-status`,
+      3 `schema-missing-field`, 1 `continuity` (OBJ-016) and 1 `task-status`. The task text's
+      literal "29 warn, 8 frontmatter" is stale by two warnings the tree gained after it was
+      authored; the eight `frontmatter` findings it describes are exactly the live set, and the
+      two continuity-family warnings it told the executor to expect are present (OBJ-016
+      `continuity`, RTN-01 `milestone-continuation`).
+    - >-
+      check after, same command at `a693e1c0`: 0 fail, 23 warn, zero `frontmatter` findings. The
+      total drops by exactly the eight frontmatter rows (31 - 8 = 23) and every other class is
+      unchanged, including the OBJ-016 `continuity` and RTN-01 `milestone-continuation` warnings.
+    - >-
+      The scoped docs diff (`git diff -- docs/07-frontend/`, commit `a693e1c0`) touches only the
+      `related` list of six frontmatter blocks: `pages` -> `ui-pages` in `architecture.md`,
+      `auth-flow.md`, `fsd-structure.md` and `upload-ui.md`, and `auth-flow` ->
+      `frontend-auth-flow` in `frontend-security.md`, `fsd-structure.md` and `pages.md` - eight
+      entries in total. `ui-pages` is the id of `docs/07-frontend/pages.md` and
+      `frontend-auth-flow` the id of `docs/07-frontend/auth-flow.md`, so each entry resolves to the
+      document it means. No body prose, no tag, no title and no document id changed, and no
+      document was created.
+    - >-
+      `KNOWN_FRONTMATTER_GAPS` is an empty tuple in the same commit `a693e1c0`, and
+      `check_frontmatter` keeps its stale-exemption refusal, so a declared row that starts
+      resolving still fails; the module and function docstrings that described the eight-row
+      baseline now describe the empty one.
+    - >-
+      `uv run --no-sync pytest tests/test_planning_docs.py -q --no-cov`: 33 passed. The suite keeps
+      the missing-field, injected dangling-entry, declared-baseline and stale-exemption cases.
+    - >-
+      `uv run --no-sync ruff check .ai/tools/planning_docs.py`: All checks passed.
+    - >-
+      `uv run --no-sync python .ai/tools/roadmap.py render`: "Now block and milestone tree already
+      current" - no region change, as expected for a documentation-only correction - and
+      `uv run --no-sync pytest tests/test_roadmap_render.py -q --no-cov`: 41 passed.
