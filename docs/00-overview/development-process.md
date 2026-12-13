@@ -341,6 +341,8 @@ The classes below complete the lane's contract. The typed record loader at [`.ai
 
 One compatibility rule governs the first two rows while the window is open: a legacy record reports `WARN` and a record the new schema owns reports `FAIL`. A class is promoted to `FAIL` in the same commit that removes its findings and never later, so the published verdict never hides a defect and never reddens the build for one the milestone has already scheduled. The amendment classes divide the same way: `claim-shape` and the amended-criteria projection fail `check`; `stale-evidence` warns there and blocks at the gate; `claim-reference` and `unauthorised-amendment` are gate refusals that `check` does not reproduce, so a green `check` never implies either.
 
+A test that observes the live corpus derives its expectation from that corpus, or names each finding it expects with the finding's owner; it never pins a count, a total or a member list that a lawful admission invalidates. A live test reddened by state the registry legitimately records is a defect of the test, not of the corpus, and it is repaired by deriving the expectation - as `399` did for two stale live assertions at `177cb192` and the sibling repair at `40eaf034` did for the live claim count - never by widening the class, filtering the finding or suppressing the assertion. This is the test-side complement of the re-render and re-pin rule in [Closure](#closure), not a restatement of it.
+
 ## What a skill must not do
 
 - Do not restate this lifecycle, the artifact table or the status vocabulary in skill text; link here.

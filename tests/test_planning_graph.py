@@ -1930,39 +1930,168 @@ def test_live_now_block_is_the_generated_document(
     assert dict(graph.batch_children) == {}
 
 
-def test_live_graph_findings_are_pinned(
+#: The integrity findings the live corpus published before the execution-batch
+#: and outcome-driven split: the seven invalid `dependency` edges and the two
+#: `milestone-continuation` rows for the milestones that already awaited
+#: acceptance. They are the compatibility baseline the derivation below extends
+#: but never replaces, so a regression that drops one fails here even when the
+#: corpus would not derive it again.
+PRE_SPLIT_FINDINGS: tuple[tuple[str, str, str], ...] = (
+    ("dependency", "028", "098"),
+    ("dependency", "106", "105"),
+    ("dependency", "154", "153"),
+    ("dependency", "187", "186"),
+    ("dependency", "210", "234"),
+    ("dependency", "216", "214"),
+    ("dependency", "216", "215"),
+    ("milestone-continuation", "IA-01", ""),
+    ("milestone-continuation", "PA-ING-05", ""),
+)
+
+
+def _finding_triples(findings: Any) -> tuple[tuple[str, str, str], ...]:
+    """Return the ``(check, subject, reference)`` triples of one finding set."""
+    return tuple(
+        sorted((finding.check, finding.subject, finding.reference) for finding in findings)
+    )
+
+
+def _derived_findings(
+    planning_graph: types.ModuleType,
+    graph: Any,
+    baseline: tuple[tuple[str, str, str], ...],
+) -> tuple[tuple[str, str, str], ...]:
+    """Return the findings one corpus is expected to publish, derived from it.
+
+    A live corpus grows lawfully, so an observer may not pin a finding count: a
+    record admitted with the state it really holds changes what the engine
+    publishes without any defect, and a test reddened by that growth is the
+    defect. ``399`` repaired two such live assertions at ``177cb192``, and the
+    sibling repair at ``40eaf034`` stopped pinning the live claim count for the
+    same reason. The expectation is therefore the named ``baseline`` plus one
+    rule per class, applied to the corpus the engine just loaded:
+
+    * a milestone that is ``in-progress`` with no open task publishes exactly one
+      ``milestone-continuation`` finding, because nothing distinguishes its
+      acceptance from its abandonment;
+    * an active objective with no ready task serving it and no stored
+      continuation publishes exactly one ``continuity`` finding.
+
+    A class that gains a further sub-rule - a stale planned stage, an overdue
+    deferral - adds that rule here when the corpus first exercises it. The
+    comparison stays an equality, so no finding is tolerated silently.
+    """
+    expected = set(baseline)
+    for milestone_id in sorted(graph.milestones):
+        if graph.milestones[milestone_id].status != "in-progress":
+            continue
+        if graph.open_tasks(milestone_id=milestone_id):
+            continue
+        expected.add((planning_graph.CHECK_MILESTONE_CONTINUATION, milestone_id, ""))
+    for objective in graph.objectives:
+        if objective.state != "active" or objective.continuation is not None:
+            continue
+        if planning_graph.ready_tasks(graph, objective_id=objective.id):
+            continue
+        expected.add((planning_graph.CHECK_CONTINUITY, objective.id, ""))
+    return tuple(sorted(expected))
+
+
+def test_live_graph_findings_are_derived_from_the_corpus(
     planning_state: types.ModuleType,
     planning_graph: types.ModuleType,
     roadmap: types.ModuleType,
 ) -> None:
-    """The live corpus publishes the same graph classes and findings as before."""
+    """The live findings are exactly what the loaded corpus predicts.
+
+    No count is pinned and nothing is filtered: the expectation is the pre-split
+    baseline plus every class the corpus itself justifies, compared as an
+    equality against what the engine publishes.
+
+    ``RTN-01`` carries a ``milestone-continuation`` warning by design, and it is
+    accepted pre-acceptance rather than repaired. A milestone record stores no
+    continuation, so no writer can clear the row short of acceptance; its only
+    task ``427`` is delivered and independently verified ``ACCEPTED``
+    (``.ai/tasks/validation/RTN-01-retention-scope.md``); its ``Now`` cell
+    already renders the acceptance gate; ``IA-01`` and ``PA-ING-05`` carry the
+    same warning with their owners; and ``AMD-01`` carried its pre-acceptance
+    warnings until its acceptance at ``790529c1``. The owner of the determination
+    is ``tech-lead``, the milestone owner, and the maintainer's acceptance of
+    ``RTN-01`` is the event that retires the warning. No task is invented to
+    hold the milestone open.
+    """
     graph = _live(planning_state, planning_graph)
     findings = planning_graph.integrity_findings(graph)
-    assert [
-        (finding.check, finding.subject, finding.reference)
-        for finding in findings
-    ] == [
-        ("dependency", "028", "098"),
-        ("dependency", "106", "105"),
-        ("dependency", "154", "153"),
-        ("dependency", "187", "186"),
-        ("dependency", "210", "234"),
-        ("dependency", "216", "214"),
-        ("dependency", "216", "215"),
-        ("milestone-continuation", "IA-01", ""),
-        ("milestone-continuation", "PA-ING-05", ""),
-    ]
+    expected = _derived_findings(planning_graph, graph, PRE_SPLIT_FINDINGS)
+    assert set(PRE_SPLIT_FINDINGS) <= set(expected)
+    assert _finding_triples(findings) == expected
     published = roadmap.run_checks(_REPO_ROOT)
     assert [finding for finding in published if finding.level == "FAIL"] == []
-    # The compatibility control for the check wiring: the graph publishes the
-    # same nine findings it published before the split, and the full verdict
-    # stays at its pinned 0 fail, 29 warn.
-    assert len([
-        finding
+    # The wiring control: the lane publishes every finding the engine produces,
+    # once each and with the detail the engine renders, and nothing the
+    # derivation does not predict.
+    assert sorted(
+        (finding.check, finding.detail)
         for finding in published
         if finding.check in planning_graph.GRAPH_CHECKS
-    ]) == len(findings)
-    assert len([finding for finding in published if finding.level == "WARN"]) == 29
+    ) == sorted((finding.check, finding.detail) for finding in findings)
+
+
+def test_a_lawful_corpus_growth_predicts_the_new_findings(
+    planning_state: types.ModuleType,
+    planning_graph: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """One admitted milestone and objective predict exactly two more findings.
+
+    The same helper the live test calls produces the expectation, and no literal
+    is edited to accommodate the growth: the added facts are the only change.
+    """
+    before = _derived_findings(
+        planning_graph,
+        _graph(planning_state, planning_graph, _repository(tmp_path / "before")),
+        (),
+    )
+    assert before == ()
+    grown = _graph(
+        planning_state,
+        planning_graph,
+        _repository(
+            tmp_path / "grown",
+            milestones=[_milestone(), _milestone(id="M2", title="Milestone two")],
+            objectives=[_objective()],
+        ),
+    )
+    after = _derived_findings(planning_graph, grown, ())
+    assert set(after) - set(before) == {
+        ("milestone-continuation", "M2", ""),
+        ("continuity", "OBJ-001", ""),
+    }
+    assert len(after) == len(before) + 2
+    assert _finding_triples(planning_graph.integrity_findings(grown)) == after
+
+
+def test_the_derived_expectation_cannot_tolerate_a_missing_finding(
+    planning_state: types.ModuleType,
+    planning_graph: types.ModuleType,
+) -> None:
+    """Dropping one predicted finding fails the comparison the live test makes.
+
+    Tolerance must not become suppression: the expectation is an equality, so a
+    class that stops publishing one of its findings trips the same assertion.
+    """
+    graph = _live(planning_state, planning_graph)
+    findings = planning_graph.integrity_findings(graph)
+    expected = _derived_findings(planning_graph, graph, PRE_SPLIT_FINDINGS)
+    assert _finding_triples(findings) == expected
+    dropped = expected[-1]
+    kept = tuple(
+        finding
+        for finding in findings
+        if (finding.check, finding.subject, finding.reference) != dropped
+    )
+    assert dropped not in _finding_triples(kept)
+    assert _finding_triples(kept) != expected
 
 
 # ---------------------------------------------------------------------------
