@@ -23,9 +23,10 @@ description: >-
   independent researcher lanes, each required to verify Phase A. Phase C validates the
   audit and the three reports, records one decision-register row per ruling and licenses an
   exact scope - or records a measured `no-go`. Phase D applies only that licensed scope, one
-  change at a time. **Nothing is edited before Phase C produces its decision.** Index work
-  is in scope when Phase A prices it and Phase C licenses it, but every index candidate
-  must pass the accepted read-path gates and show no read regression.
+  change at a time. **Nothing is edited before Phase C produces its decision.** Index work was
+  in scope only if Phase A priced it and Phase C licensed it, and every index candidate would
+  have had to pass the accepted read-path gates and show no read regression. Phase C licensed
+  none of it; the index block is task `388`'s, and Phase E records that.
 
   No number in this task is an acceptance target for the audit or the research: the
   acceptance is that the split exists and reconciles to the recorded `store_ms`, that the
@@ -33,6 +34,42 @@ description: >-
   and that the decision is recorded before any code moves. A measured `no-go` is a valid
   terminal outcome when its three conditions are met. The task is complete only when Phase
   D lands or Phase C records that `no-go`.
+
+  Phase D ran, and the maintainer has now ruled on its outcome, which Phase E records.
+  Phase A's split reproduced and was accepted. L1 was applied and is accepted on output
+  identity, a populated-graph negative control and a declared-slice oracle, not on a timing
+  effect. L2 was delivered in a form the maintainer rejected: its dict-level fast path is
+  removed and the store validates through the model again, while the two extracted invariant
+  functions stay as the single implementation of their rules. L3 and L4 are deferred, each
+  with a named reopening condition. The measurement window was closed unrun and its gate
+  withdrawn, and the unspent licence is recorded as exhausted rather than as a milestone
+  closure: the host cannot resolve an effect below about 3 %, and the record carries the
+  split, the residual and the next decision that `PERF-R4` requires of a scope closed without
+  a demonstrated effect. `PERF-02` is not closed by this - it continues through tasks `389`,
+  `390` and `388`, and it is accepted only when its own bullet 1 index evidence exists at the
+  recorded scale. Phases A-D remain the history that produced that outcome; Phase E is the
+  outcome. The priority from here is fixed by the same ruling: restore APPEND execution at
+  corpus scale (task `389`), then profile a fresh publication and an APPEND end to end at
+  corpus scale (task `390`), and only then decide the index block (task `388`). No further
+  publication-path optimisation is proposed or dispatched before that profile exists.
+
+goals:
+  - >-
+    Reproduce the publication phase's internal split at corpus scale and record each
+    component's measured share with an explicit unattributed remainder.
+  - >-
+    Accept or reject every candidate on evidence and record the ruling, so no code moves before
+    a decision exists.
+  - >-
+    Ship only what the evidence licenses, with output-identity and control proofs rather than an
+    asserted speedup.
+  - >-
+    Record the outcome accurately: the split, L1's four proofs, L2's removal on the
+    one-authoritative-schema principle, L3's and L4's deferral, the window's closure and the
+    licence's exhaustion with its successor measurements.
+  - >-
+    Leave every successor named with the measurement it needs and the task that owns it, and
+    close no milestone this task does not own.
 
 extra_context: |
   Finding label. B1 in this batch's advisory list. This single task owns **B1a** (audit,
@@ -75,7 +112,9 @@ extra_context: |
   protocol: one request carrying all eleven charts, audience `W 30-50`, empty brand scope,
   no date/advertiser/category filters, warm, at least three reads, server `duration_ms` and
   payload bytes compared with the baseline in commit `df0d98c9`; the harness is recreated
-  under `.ai/tmp/386/` because the report was purged at acceptance. An index revision also
+  under `.ai/tmp/386/`; the T2 baseline is recoverable at
+  `git show df0d98c9:.ai/tasks/validation/perf-01-verification.md` §3, and the harness is
+  recreated from that artefact. An index revision also
   follows `docs/09-database/migration-index-policy.md` - including the out-of-band build on
   a populated table - and keeps `tests/test_migration_index_policy.py` green. That policy
   page is frozen in this task: if a licensed index candidate needs the out-of-band operator
@@ -120,9 +159,12 @@ extra_context: |
   `src/mkobi/data/storage/manager.py`, `src/mkobi/models/ingestion_batch.py` and
   `src/mkobi/db/models/aggregated_data.py` - is **read-only in Phases A and B**:
   per-flush timing, captured statements, scratch copies and clone experiments live in
-  `.ai/tmp/386/`, and no instrumentation is committed under `src/`. This task is the sole
-  writer of that path in Phase D, after Phase C has licensed the scope, so there is no
-  concurrent writer. If a measurement needs a temporary branch of the code, it is a scratch
+  `.ai/tmp/386/`, and no instrumentation is committed under `src/`. This task was the writer
+  of that path in Phase D, after Phase C licensed the scope; its remaining work is governance
+  only - the Phase E record and this task file - and it touches no worker, manager or model
+  file. Task `389` later shares `ingestion_batch_worker.py` and lands alone before `390` and
+  `388`, so the tasks are serialised by dependency rather than by a claim of exclusive
+  ownership. If a measurement needs a temporary branch of the code, it is a scratch
   copy under `.ai/tmp/386/`, never a commit on the publication files.
 
   The recorded baseline (PERF-01 verification at 960a629c, cited by commit df0d98c9; no
@@ -304,14 +346,38 @@ files:
     targets:
       - type: function
         name: "validate_additive_metrics"
+      - type: function
+        name: "enforce_population_invariants"
+      - type: function
+        name: "enforce_pair_sum_parity"
+      - type: method
+        name: "AggregateCoverage.counts_within_their_population"
+      - type: method
+        name: "PairObservation.sums_state_exactly_the_joint_observation"
   - path: src/mkobi/db/models/aggregated_data.py
     targets:
       - type: attribute
         name: "AggregatedData.__table_args__"
+  - path: tests/test_additive_coverage_contract.py
+    targets:
+      - type: function
+        name: "test_the_store_check_validates_through_the_model"
+      - type: function
+        name: "test_the_model_validators_call_the_shared_rules"
+      - type: function
+        name: "test_the_six_arms_refuse_with_the_model_class_and_sentence"
+  - path: tests/test_storage_manager.py
+    targets:
+      - type: function
+        name: "test_additive_write_skips_the_key_render_when_no_stored_rows_were_read"
+      - type: function
+        name: "test_additive_write_renders_the_key_and_merges_on_a_populated_graph"
+      - type: function
+        name: "test_additive_validation_refuses_malformed_rows_before_the_guard"
   - path: alembic/versions/
     targets:
       - type: module
-        name: "an index revision, only if Phase C licenses one"
+        name: "no revision is licensed - the licensed scope is exhausted, so this path stays untouched (Phase E criteria E3 and E6)"
   - path: docs/03-processing/processing-api.md
     targets:
       - type: section
@@ -402,7 +468,37 @@ changes:
     apply nothing, record the withdrawal with the reproducible split, the residual's
     measured shares of the phase and of T1, and the named next decision, and return the
     finding unresolved.
+  - >-
+    Phase E - record the ruling on the outcome, and make the tree match it. Remove the L2
+    dict-level fast path together with the shape predicate that mirrored the model's schema
+    and the divergent message contract, restore `validate_additive_metrics` to
+    `coverage_of` -> `AggregateCoverage.model_validate`, and keep
+    `enforce_population_invariants` and `enforce_pair_sum_parity` as the single
+    implementation of their rules, called by the model validators. State the principle where
+    the code carries it (one authoritative schema; the store validates through the model; no
+    shadow validator, no parallel structural path, no divergent error contract), and re-pin
+    the six arms and the model path by test. Document L1's non-mutation contract in
+    `_merge_additive_chunk` and at `_write_set_based`. Update
+    `.ai/research/386-publication-optimisation.md` with the Phase E outcome: the split and
+    its unattributed remainder, L1's four proofs and its below-resolution timing effect, the
+    rejected L2 form with its measured worth, L3's and L4's deferral and reopening
+    conditions, the window's closure with its cause, the licence's exhaustion with the
+    environment's resolution limit, and the successor measurements with their task ids.
+    `PERF-R4` is cited for its reporting requirement - split, residual, next decision - and not
+    as the closure of a milestone.
+  - >-
+    Phase E - record what the ruling changed about judging, not only what it decided. Write
+    E7's three dispositive-conflict statements into the delivery record, so that a later
+    reader sees that D1's revert rule would have reverted L1, that L1 is accepted on proof
+    of dead work and output identity instead, and that every later change on this path is
+    judged by mechanism and identity first and by timing only against a measured threshold.
+    Correct the `execute_ms` label and the derived-figure labels wherever the split is
+    restated. Edit no roadmap row and no milestone status.
 
+# ── Phases A-D: history. These are the criteria the task was dispatched under and the
+# verdict each reached. They are kept unchanged on purpose. Phase E states the outcome the
+# maintainer ruled; where a Phase D criterion and Phase E disagree, E7 names the disagreement
+# and Phase E is the disposition - no Phase D criterion is edited to fit it.
 acceptance_criteria:
   - >-
     Phase A criterion A1: the architecture audit maps the publication path and every
@@ -528,8 +624,13 @@ acceptance_criteria:
     The T2 protocol is one request carrying all eleven charts, audience `W 30-50`, empty
     brand scope, no date/advertiser/category filters, warm, at least three reads, with
     server `duration_ms` and payload bytes compared against the baseline recorded in commit
-    `df0d98c9`; the report was purged at acceptance, so the harness is recreated under
-    `.ai/tmp/386/`. The index revision follows `docs/09-database/migration-index-policy.md`,
+    `df0d98c9`. The baseline is **not** lost: it is recoverable at
+    `git show df0d98c9:.ai/tasks/validation/perf-01-verification.md` §3, which carries two
+    rows - "all 9 reads" at 2,335.750 ms and "warm 6" at 2,249.732 ms / 876,911 B - and the
+    harness is recreated under `.ai/tmp/386/` from that artefact. **No comparator rows are
+    added here**: no read-path change shipped in this task, so D6 is satisfied by absence, and
+    the frozen-artefact check lives in D7. The index revision follows
+    `docs/09-database/migration-index-policy.md`,
     including the out-of-band build on a populated table, and
     `tests/test_migration_index_policy.py` is green.
   - >-
@@ -550,15 +651,195 @@ acceptance_criteria:
     `.ai/tasks/todo/386-re-derive-publication-dominant-term.yaml`; any other path fails.
     Every `git diff`/`git status`/`git log` check in this task asserts - an explicit
     `$LASTEXITCODE` check after `git diff --quiet`, an empty status, or a validated log; no
-    `if ($diff)` that ignores the exit code. The reviewer validates `git log --format=%s
-    <last-entry-before-Phase-C>..HEAD`: the first commit is the standalone Phase C register
-    commit `decision(PERF-02):` whose `git show --name-only --format=` is exactly
-    `docs/00-overview/decision-register.md`; every later commit is a Phase C artefacts
-    commit `research(PERF-02):` or a Phase D code commit `perf(PERF-02):`; any other commit
-    fails.
+    `if ($diff)` that ignores the exit code. The commit-class check is scoped to the decision
+    lineage and to nothing else: it validates `git log
+    6e29a20293eb2e8a1e417794fef6e059735700a7..<decision commit>` - the baseline is that
+    concrete commit, pinned here and in the command, not the last line of
+    `.ai/tmp/386/phase-a-b-tree-checks.log`, because A6 permits a later re-checkpoint and a
+    permitted append must not move the range past the delivery. The log is evidence that the
+    two Phase A/B checkpoints happened; it is not the range's anchor. The decision commit is
+    the newest ancestor of `HEAD` whose subject is `decision(PERF-02):`, and it must be newer
+    than the Phase C register commit. Inside that range the first commit is the standalone
+    Phase C register commit `decision(PERF-02):` whose `git show --name-only --format=` is
+    exactly `docs/00-overview/decision-register.md`; every commit after it except the final
+    decision commit is a Phase C artefacts commit `research(PERF-02):` or a Phase D code
+    commit `perf(PERF-02):`; and the final decision commit is a governance commit that touches
+    no `src`, `tests` or `alembic` path. Commits after the decision commit - the task-tree
+    update that authored tasks `388`-`390` and amended this task, the decision-register rows
+    and the architecture-section amendment - are governance: they sit outside the range, D7
+    does not judge them, and the range is fixed here in advance of the commits it excludes.
+    Any other commit inside the range fails.
   - >-
-    Completion criterion G1: the task is complete only when Phase D lands or Phase C
-    records the `no-go` - not before. A `no-go` without Phase A's reproducible split is a
+    Completion criterion G1 (history; superseded for this delivery by G2): the task is complete
+    only when Phase D lands or Phase C records the `no-go` - not before. A `no-go` without
+    Phase A's reproducible split is a failure, not a result. Both conditions are now recorded,
+    so G1 is met and no longer decides completion; it is kept unchanged as history and must not
+    be read as an alternative completion path. G2 governs.
+
+# ── Phase E: the outcome. What was actually established, rejected, deferred and closed, and
+# the evidence each statement rests on. Every criterion here names its evidence in
+# `acceptance_evidence` below.
+  - >-
+    Phase E criterion E1 - the split. The publication phase's internal split is reproduced
+    and recorded at the recorded corpus scale, with each component's measured share and the
+    residual explicitly unattributed. The recorded shares of `store_ms` (medians over three
+    runs) are: staging and record construction 37.30 %; Python write-side passes 29.29 %
+    (`validate` 5.90, `addval` 9.67, `key` 7.93, `doc` 5.05); worker dict assembly 1.05 %;
+    DB round trip 29.18 %; DB probes 0.26 %; lease renewals 0.21 %; the one gate query
+    0.001 %; and an explicitly unattributed remainder of 2.52 %. The shares do not sum
+    exactly, and the record says so instead of distributing the difference: a median of a sum
+    is not the sum of medians. That sentence is written where the split is read, not only
+    here - `.ai/research/386-publication-optimisation.md`, its `Phase E` section on the
+    recorded shares and the 0.74 pp difference, carries it beside pointers to the two tables
+    it describes, and neither table is recomputed or repaired. `options_ms` and
+    `overlap_ms` stay outside the split, and the
+    absolute magnitudes are never quoted as effects because they are not comparable across
+    runs - only shares and within-window comparisons are. The `execute_ms` label is corrected
+    wherever the split is restated to name the client-side JSON encode inside it (~7.5 % of
+    `store_ms`), and every figure that is derived rather than measured is labelled derived.
+  - >-
+    Phase E criterion E2 - L1 accepted. The empty-map guard in
+    `StorageManager._merge_additive_chunk` stays, and its acceptance rests on four proofs,
+    all recorded. The acceptance is independent of any timer: when `existing` is empty the
+    removed call is unreachable - the canonical key is rendered only to look a row up in that
+    map, so an empty map makes the render incapable of producing anything but a dead result -
+    and that is a proof about the code, not a measurement. A reader must therefore not read
+    this acceptance as accepting a timing that could not be shown: no timing effect is
+    claimed, and the proofs below are identity and control, not seconds. The four proofs are:
+    (a) output identity - the emitted document stream of the corpus's own 677,349 stored
+    rows replays byte-identical through the pre-change empty-map branch and through the
+    shipped method with all graphs proven empty at start, one sha256 per side and identical
+    (20f5ad3190960b161a42baa94611045850e01f4526f274079368364eacda09e6); the dims-only digest
+    matches end to end (f70c8aa3f17a...), 677,349 rows are stored and the revision advances
+    exactly once. The stored `metrics` byte differences (147,572 of 677,349 rows, float tails
+    only) are shown to occur between two pre-change runs as well, so they are an upstream
+    aggregation property and not the guard's;
+    (b) the populated-graph negative control - on a populated store the guard is not taken:
+    exactly one `_aggregate_key` render for one incoming row and an additive merge to 12.0 /
+    observed 3; both empty-map shapes render zero keys with byte-equal documents (probe
+    skipped, and probe ran and matched nothing); and the ordering proof that the per-row
+    `validate_additive_metrics` still runs before the guard, with the refusals unchanged;
+    (c) oracle (c) at declared slice scope - a second publication onto an already-published
+    dashboard on a declared slice (the first 10,000 data rows of each of the same eleven
+    members: 110,000 source rows -> 80,688 stored aggregate rows, 8 graphs, 12 flush writes):
+    keys 80,688 vs 80,688 with 0 mismatches and 0 one-sided, every float leaf compared under
+    the stated twelve-significant-digit rule that masks tails only, every additive count
+    exactly doubled (322,752 measure `observed` and 161,376 pair `joint_observed` counts, none
+    odd), each batch advancing `published_revision` by exactly one and emitting exactly one
+    `publication_committed`, and the atomicity proof holding on the aborted full-corpus
+    attempts (677,349 rows, revision 1, no partial write, no second stage event). The
+    full-corpus form is blocked by task `389`, so the oracle is accepted at its declared slice
+    scope and is never extrapolated to corpus scale;
+    (d) the non-mutation contract is documented in the method and at its consumer - a
+    "Non-mutation" paragraph in `_merge_additive_chunk` stating that the returned rows may be
+    the caller's own objects on the empty-map path and that a consumer must treat them as
+    read-only, and the matching statement in `StorageManager._write_set_based` that those rows
+    are read to build the document and are never mutated. The single consumer is named in the
+    method so a future second consumer cannot silently inherit the aliasing.
+  - >-
+    Phase E criterion E3 - L2 rejected and removed. The dict-level fast path, the shape
+    predicate that mirrored the model's schema and the divergent error contract are removed
+    from the tree, and `validate_additive_metrics` validates through `coverage_of` ->
+    `AggregateCoverage.model_validate` again. The principle is stated where the code that
+    carries it lives: one authoritative schema; the store validates through the model; no
+    shadow validator, no parallel structural path, no divergent error contract. The two
+    extracted invariant functions, `enforce_population_invariants` and
+    `enforce_pair_sum_parity`, are retained as the single implementation of their rules and
+    are called by the model validators (`AggregateCoverage.counts_within_their_population`
+    and `PairObservation.sums_state_exactly_the_joint_observation`); they stay because the
+    rules must remain exercisable over plain data, not because a second path needs them.
+    Every one of the six arms still refuses with the model's class and sentence, pinned by
+    test, and no arm was dropped with the removal. The rejected form's measured worth is
+    recorded beside the rejection (2.6-3.2 % of `store_ms`, from the direct 1.49x differential
+    of 25.8 -> 17.3 us/row that corrected the licence's 9.0-9.7 % microbench figure), and the
+    record states plainly that the rejection rests on the principle, not on the effect: a
+    real saving is not thereby an admissible design.
+  - >-
+    Phase E criterion E4 - L3 and L4 deferred, each with its reopening condition named. L3
+    (record construction without a Pydantic object per row) is deferred because its 14-28 %
+    estimate came from the same microbench times 1.686 host-to-container bridge that
+    overestimated L2 by 3-4x; it may return only after the decode-versus-construction split
+    inside staging is measured directly, by instrumentation or by differential, and the
+    licence's own falsifier stands (if staging is at least 70 % Polars decode, the candidate
+    collapses and must be reverted). L4 (one-slot staging prefetch) is deferred because its
+    ceiling depends on L3's result and because peak worker RSS carries no established
+    headroom (429.5-438.4 MiB in the D0 reference, 387.7-413.9 MiB in the L1 window, against
+    the shipped 512 MiB ceiling); it reopens only after L3's result and only with RSS headroom
+    established by measurement, never assumed. Neither is implemented, prototyped, priced as
+    delivered, or carried into another task as a licence.
+  - >-
+    Phase E criterion E5 - the measurement window's closure is recorded with its cause. The
+    window was closed unrun and its pre-registered gate withdrawn as defective in both
+    directions. False rejection: a percentage threshold applied to a 2.7 s probe that was
+    never normalised to the 200 s run it certifies - the same stall is 0.16 % there, a factor
+    of 74. False acceptance, the worse half: the probe reports the minimum of three
+    repetitions, so it estimates peak capacity and discards the duty cycle by construction.
+    The host loses 22.8 % of wall time to ~2 s bursts at minute scale (96.3 s of a 422.9 s
+    wall; floor 2.630 s, median 2.744 s, mean 3.433 s, 35 % of 120 repetitions above 3.5 s),
+    so it runs at about 77 % of its own peak on average - a level a paired design handles -
+    while the variance is the 18.7-26.6 % spread observed across two pairs of identical code
+    in the L1 window, which is not stationary at the scale of a nine-run set. The record
+    states that no gate can certify a 70-minute set against non-stationarity of that period,
+    that the set was not run, that no replacement gate was invented, and what a successor
+    window needs: a host whose duty-cycle loss is measured by a long uninstrumented run and
+    bounded below a few percent, or a comparison unit short enough that the bursts are
+    common-mode.
+  - >-
+    Phase E criterion E6 - the outcome is recorded accurately and narrowly: the Phase D
+    Python-side licence is **exhausted**, and this is **not** a milestone closure. `PERF-R4`
+    closes a milestone as "explained, not improved"; that is not what happened here, and the
+    record must not say it did. E6 records four facts:
+    (i) the licence is exhausted - L1 shipped, L2 rejected on the one-authoritative-schema
+    principle (not on its measured worth), L3 deferred on a corrected estimate, L4 deferred
+    behind L3;
+    (ii) the measurement environment cannot resolve an effect below about 3 % on this host,
+    which is why the remaining licence could not be spent - recorded with the duty-cycle
+    figure (22.8 % of wall time lost to ~2 s bursts at minute scale) and the 18.7-26.6 % spread
+    on identical code;
+    (iii) capacity continues inside `PERF-02` through task `389` (restore APPEND execution at
+    corpus scale), task `390` (the reference profile of both publication paths, the duty
+    cycle, the staging split and the untimed remainder) and task `388` (the index block
+    measured against that profile on both paths); `PERF-02` is accepted only when its own
+    bullet 1 index evidence exists at the recorded scale, which is task `388`'s, so the
+    milestone cannot be accepted before it and no row of this task closes it;
+    (iv) the reopening condition for any further Python-side change, and it is **cumulative**:
+    such a change requires E4's specific condition - the decode-versus-construction split inside
+    staging measured directly, the 70 %-decode falsifier applied, and RSS headroom established
+    by measurement - **as well as** a profile from task `390` showing a term worth more than the
+    environment can resolve. E6(iv) opens nothing by itself: it is a statement of what must both
+    hold, not a generic licence, and it can neither relicense `L3` nor relax `E4`'s conditions,
+    its falsifier or the RSS bound. Until both hold, no further Python-side change is proposed
+    or dispatched.
+    `PERF-R4` is cited only for what it governs here: a scope closed without a demonstrated
+    effect still reports its split, its residual and its next decision - E1's shares, the
+    residual's share of the phase and of T1 (bounded by `share x 0.692`: staging <= 25.8 %,
+    write-side Python <= 20.3 %, DB round trip <= 20.2 %, with the untimed publication
+    remainder named as unmeasured and assigned no figure), and the successor measurements
+    listed in (iii). The record states that the remaining licence is unspendable on this host,
+    not that the rejected or deferred changes were worthless.
+  - >-
+    Phase E criterion E7 - the ruling's dispositive conflicts are recorded rather than
+    resolved silently, in the delivery record and not only in a commit message.
+    (i) Phase D criterion D1 and the protocol's revert rule - an effect that does not exceed
+    the spread is not demonstrated and is reverted - would have reverted L1, whose paired
+    `store_ms` deltas (40.1 s and 8.7 s) sat inside the window's 18.7 % and 26.6 % spread.
+    L1 is accepted anyway, on E2's proven-dead work and output identity, with the measured
+    effect reported as below the measurement's resolution and no timing effect claimed. E2
+    therefore supersedes D1's disposition for L1 on that stated basis and reinterprets D1 for
+    no other change. (ii) L2 is rejected on principle while its effect was real, so no "not
+    demonstrated" claim is made about it. (iii) For as long as no window with a measured
+    duty-cycle loss below a few percent exists, every later change on this path is judged by
+    mechanism and output identity first and by timing only against a measured threshold; a
+    later task that judges such a change by a point estimate is out of contract and says so.
+  - >-
+    Completion criterion G2 (supersedes G1 for this delivery): the task is complete when Phase
+    E exists and each of its criteria is proved or its missing input is named - the split
+    recorded, L1 accepted on its four proofs, L2 removed, L3 and L4 deferred with their
+    reopening conditions, the window's closure recorded with its cause, and the licence's
+    exhaustion recorded with the environment's resolution limit, the residual, and the successor
+    measurements named. G1's own condition is already satisfied, so G1 is not an alternative
+    path: a delivery that meets G1 and not G2 is not complete and must not be reported as such.
+    Phase D landing a subset does not satisfy G2, and a closure record without E1's split is a
     failure, not a result.
 
 acceptance_evidence:
@@ -581,9 +862,17 @@ acceptance_evidence:
   - "Phase D criterion D3: the T1 table (absolute, percent, spread) and the residual list with measured shares."
   - "Phase D criterion D4: the diff review showing no cap/timeout/budget/deadline change, no validation removal, and the rejected-candidate list with rejecting measurements."
   - "Phase D criterion D5: the docs diff (only where behaviour moved), the research record, and proof `.ai/roadmap.yaml` is untouched."
-  - "Phase D criterion D6 (if an index change is licensed): the named coverage/refusal cases in `tests/dashboard_packages/test_dashboard_query_coverage.py` and `tests/test_aggregate_row_caps.py::TestAggregateRowCaps` green with no regression, the reconstructed T2 protocol's `duration_ms` and payload bytes against the `df0d98c9` baseline, plus `test_migration_index_policy.py` green and the policy-following revision/out-of-band build evidence."
+  - "Phase D criterion D6: the named coverage/refusal cases in `tests/dashboard_packages/test_dashboard_query_coverage.py` and `tests/test_aggregate_row_caps.py::TestAggregateRowCaps` green with no regression; the statement that D6 is satisfied by absence, because no read-path change shipped, with the two `df0d98c9` baseline rows cited from `git show df0d98c9:.ai/tasks/validation/perf-01-verification.md` §3 and no comparator rows added; plus `test_migration_index_policy.py` green and the policy-following revision/out-of-band build evidence if an index change is licensed."
   - "Phase D criterion D7: the empty `git diff --quiet df0d98c9 -- tests/test_aggregate_row_caps.py tests/test_migration_index_policy.py tests/dashboard_packages/test_dashboard_query_coverage.py docs/09-database/migration-index-policy.md` (explicit non-zero check), the clean `src tests alembic` delivery check with only the listed task artefacts exempt, and the validated `git log --format=%s <last-entry-before-Phase-C>..HEAD` showing the standalone `decision(PERF-02):` register commit first, then only `research(PERF-02):` or `perf(PERF-02):` commits."
   - "Completion criterion G1: the delivery record showing Phase D landed or the `no-go` was recorded at Phase C."
+  - "Phase E criterion E1: the split table in `.ai/research/386-publication-architecture.md` and its consolidated form in `.ai/research/386-publication-validation.md` §1.3 and §5.4(a), with each component's share, the reconciliation arithmetic, the explicit 2.52 % unattributed remainder, the corrected `execute_ms` label and the derived-figure labels; plus the `Phase E` section on the recorded shares and the 0.74 pp difference in `.ai/research/386-publication-optimisation.md`, quoted, showing the medians explanation is recorded where the split is read."
+  - "Phase E criterion E2: the L1 commit record and its artefact set - the per-side document-stream sha256 pair (20f5ad31...), the dims-only digest pair (f70c8aa3...), the 677,349-row and one-revision result, the `tests/test_storage_manager.py` counting tests for both empty-map shapes and the populated negative control (one render, merge to 12.0 / observed 3), the ordering test, the oracle (c) slice record (80,688 keys, 0 mismatches, 322,752 + 161,376 counts with none odd, revision 1 -> 2, one `publication_committed` per batch), the atomicity reading after the aborted corpus-scale attempts, and the quoted non-mutation paragraphs in `_merge_additive_chunk` and `_write_set_based`."
+  - "Phase E criterion E3: the diff removing the fast path, the shape predicate and the divergent messages; the quoted one-authoritative-schema principle at its home; the retained `enforce_population_invariants` and `enforce_pair_sum_parity` and their model-validator call sites; and `tests/test_additive_coverage_contract.py::test_the_store_check_validates_through_the_model`, `::test_the_model_validators_call_the_shared_rules` and `::test_the_six_arms_refuse_with_the_model_class_and_sentence` green, with the 2.6-3.2 % differential and its 1.49x ratio recorded beside the rejection."
+  - "Phase E criterion E4: the deferral record with L3's bridge arithmetic, its direct-measurement reopening condition and its 70 %-decode falsifier, and L4's dependency on L3 plus the RSS readings against 512 MiB; and the statement that neither was implemented, prototyped or licensed onward."
+  - "Phase E criterion E5: `.ai/research/386-publication-window-protocol.md` §4a and §6 and `.ai/research/386-publication-optimisation.md` §§17-22, carrying the verbatim gate reading, the two-direction defect, the 22.8 % duty-cycle loss with its distribution, the 18.7-26.6 % spread across identical code, the not-run statement and the successor-window requirement."
+  - "Phase E criterion E6: the four-part outcome record - the licence's exhaustion with each change's disposition, the environment's ~3 % resolution limit with the 22.8 % duty-cycle figure and the 18.7-26.6 % spread, the continuation inside `PERF-02` through tasks 389/390/388 with the bullet-1 index evidence as the acceptance condition, and the reopening condition; plus the `PERF-R4` reporting evidence (E1's shares, the residual's T1 bound arithmetic, the untimed remainder named as unmeasured) quoted as a reporting requirement and explicitly not as a milestone closure."
+  - "Phase E criterion E7: the three dispositive-conflict statements as written in the delivery record, with D1's revert rule, L1's paired deltas and the window spread quoted beside the acceptance basis, and the standing judging rule for later changes on this path."
+  - "Completion criterion G2: the Phase E delivery record itself, read against each of its own criteria, with any missing input named rather than counted as passed."
 
 # Phases A and B are measurement phases: their proof is the harness and captures under
 # `.ai/tmp/386/` plus the reproducibility gates, not a test suite (task 377 precedent). The
@@ -593,9 +882,20 @@ acceptance_evidence:
 # byte-identical to the first Phase A revision and prints the post-baseline commit list for
 # the reviewer; the remaining commands are the Phase D code gate, all documented in
 # `.ai/context/commands.md`.
+#
+# Commit-class scope. The check judges `git log
+# 6e29a20293eb2e8a1e417794fef6e059735700a7..<decision commit>` and nothing beyond it. The
+# baseline is that pinned commit, not the last line of
+# `.ai/tmp/386/phase-a-b-tree-checks.log` - the log is evidence that the two Phase A/B
+# checkpoints happened, and A6 permits a later re-checkpoint that must not move the range.
+# The decision commit is the newest `decision(PERF-02):` ancestor of HEAD and must be newer than
+# the Phase C register commit; everything after it is governance (the task-tree update that
+# authored 388-390, the register rows, the architecture-section amendment) and is not judged by
+# D7. The range is stated here before those commits exist.
 tests_to_run:
   - 'git diff --quiet df0d98c9 -- tests/test_aggregate_row_caps.py tests/test_migration_index_policy.py tests/dashboard_packages/test_dashboard_query_coverage.py docs/09-database/migration-index-policy.md; if ($LASTEXITCODE -ne 0) { throw "gate artefacts changed since df0d98c9" }; git diff --quiet -- src tests alembic; if ($LASTEXITCODE -ne 0) { throw "src/tests/alembic tree is dirty at delivery" }; $status = git status --porcelain -- src tests alembic; if ($status) { throw "uncommitted src/tests/alembic paths: $status" }; $all = git status --porcelain; $exempt = "^(.. )?(\.ai/research/386-publication-(architecture|validation|optimisation)\.md|\.ai/research/386-publication-research/|\.ai/tmp/386/|\.ai/tasks/todo/386-re-derive-publication-dominant-term\.yaml)"; $outside = $all | Where-Object { $_ -notmatch $exempt }; if ($outside) { throw "tree dirty outside the listed task artefacts: $outside" }'
-  - '$baseline = (Get-Content .ai/tmp/386/phase-a-b-tree-checks.log | Select-Object -Last 1).Split()[0]; $commits = git log --format=%s "$baseline..HEAD"; if ($LASTEXITCODE -ne 0) { throw "git log failed" }; if (-not $commits) { throw "no Phase C/D commits" }; $first = $commits | Select-Object -First 1; if ($first -notmatch "^decision\(PERF-02\):") { throw "first commit after the baseline is not the Phase C register commit" }; $sha = (git rev-list --reverse "$baseline..HEAD" | Select-Object -First 1); $files = git show --name-only --format= $sha; if ($files -ne "docs/00-overview/decision-register.md") { throw "the Phase C register commit is not alone: $files" }; $later = $commits | Select-Object -Skip 1; $bad = $later | Where-Object { $_ -notmatch "^(research|perf)\(PERF-02\):" }; if ($bad) { throw "commit outside the allowed Phase C/D classes: $bad" }'
+  - '$baseline = "6e29a20293eb2e8a1e417794fef6e059735700a7"; git cat-file -e "$baseline^{commit}"; if ($LASTEXITCODE -ne 0) { throw "the pinned Phase A/B baseline commit is missing" }; $decisionLine = git log --format="%H %s" HEAD | Where-Object { $_ -match "^[0-9a-f]{40} decision\(PERF-02\):" } | Select-Object -First 1; if ($LASTEXITCODE -ne 0) { throw "git log failed" }; if (-not $decisionLine) { throw "no decision(PERF-02): commit found on HEAD" }; $decision = $decisionLine.Split(" ")[0]; $commits = git log --format=%s --reverse "$baseline..$decision"; if ($LASTEXITCODE -ne 0) { throw "git log failed" }; if (-not $commits) { throw "no commits in the decision lineage" }; if ($commits.Count -lt 2) { throw "the decision range ends at the Phase C register commit - a decision(PERF-02): commit recording the Phase E adjudication must exist and be newer than it" }; $first = $commits | Select-Object -First 1; if ($first -notmatch "^decision\(PERF-02\):") { throw "first commit after the baseline is not the Phase C register commit" }; $firstSha = (git rev-list --reverse "$baseline..$decision" | Select-Object -First 1); if ($LASTEXITCODE -ne 0) { throw "git rev-list failed" }; $files = git show --name-only --format= $firstSha; if ($LASTEXITCODE -ne 0) { throw "git show failed" }; if ($files -ne "docs/00-overview/decision-register.md") { throw "the Phase C register commit is not alone: $files" }; $last = $commits | Select-Object -Last 1; if ($last -notmatch "^decision\(PERF-02\):") { throw "the decision range does not end at a decision(PERF-02): governance commit" }; $touched = git show --name-only --format= $decision; if ($LASTEXITCODE -ne 0) { throw "git show failed" }; $code = $touched | Where-Object { $_ -match "^(src|tests|alembic)/" }; if ($code) { throw "the decision commit is not governance-only: $code" }; $middle = $commits | Select-Object -Skip 1 | Select-Object -SkipLast 1; $bad = $middle | Where-Object { $_ -notmatch "^(research|perf)\(PERF-02\):" }; if ($bad) { throw "commit outside the allowed Phase C/D classes inside the decision range: $bad" }'
+  - '.\Makefile.ps1 test-select tests/test_additive_coverage_contract.py tests/test_storage_manager.py'
   - '.\Makefile.ps1 test-select tests/dashboard_packages/test_batch_publication.py tests/dashboard_packages/test_batch_stage_timing.py tests/dashboard_packages/test_batch_preparation.py tests/dashboard_packages/test_batch_null_aggregates.py'
   - '.\Makefile.ps1 test-select tests/dashboard_packages'
   - '.\Makefile.ps1 test-select tests/dashboard_packages/test_dashboard_query_coverage.py tests/test_aggregate_row_caps.py tests/test_migration_index_policy.py'
@@ -605,30 +905,53 @@ tests_to_run:
 
 out_of_scope:
   - >-
-    The test gate, test environment and test isolation owned by MAINT-01 (tasks 381-385),
-    and the command reference (task 384).
+    The APPEND defect: a dashboard that already holds the recorded corpus (677,349 stored
+    rows) cannot be re-loaded, because `detect_append_overlap`'s second full staging pass
+    (0.25-0.28 ms per stored row, 171-189 s projected at corpus scale) outlives the 120 s
+    execution lease. That is task `389`. It is independent of this licence, must not ride on
+    a `perf(PERF-02):` commit, and is the first priority of the ruling this task records.
   - >-
-    Re-opening the completeness derivation or the `_ScopeCensus` ruling (task 385); both
-    are inputs, not variables. Index work **is** in scope when Phase A prices it and Phase C
-    licenses it, but the read path is a gate on that work, never a variable: every index
-    candidate must pass the accepted read-path checks and show no read regression (Phase D
-    criterion D6).
+    The aggregated-data index block - any GIN, secondary-btree, conflict-target, migration,
+    schema or partition change, the `pgstattuple` / `avg(octet_length(dims::text))` pair, and
+    the presence-arm gate that must exist before any GIN decision. That is task `388`, and it
+    may be measured only against task `390`'s reference profile, on both publication paths.
+    No index work was licensed by Phase C and none is absorbed here.
+  - >-
+    The end-to-end reference profile - a fresh publication and an APPEND on the recorded
+    corpus, each with `store_ms`, the `finalize -> terminal` wall, `preparation`,
+    `options_ms`, `overlap_ms`, peak worker RSS and the per-phase components; the environment
+    measured as a duty cycle; the decode-versus-construction split inside staging; the append
+    path's per-row cost; and the untimed publication remainder measured as a span. That is
+    task `390`. This task records the closure and names those measurements; it does not take
+    them.
+  - >-
+    Any resource change of any kind - the worker 0.5 CPU / 512 MiB envelope, the job
+    deadline, the execution lease, the aggregate/intermediate/compressed budgets,
+    `PUBLICATION_ROWS_PER_WRITE`, any timeout, cap or read limit - and any change to
+    atomicity, idempotency, completeness, exactness or the APPEND additive semantics
+    (`PERF-R3`).
+  - >-
+    L3 and L4 themselves: this task records their deferral and their reopening conditions; it
+    does not implement, prototype or price them as delivered.
+  - >-
+    The test gate, test environment and test isolation owned by MAINT-01 (tasks 381-385), and
+    the command reference (task 384).
+  - >-
+    Re-opening the completeness derivation or the `_ScopeCensus` ruling (task 385), and
+    re-opening the read-path **contract**: both are inputs, not variables. The T2
+    re-measurement is a regression check against the accepted `df0d98c9` baseline, not a
+    redesign. The 69.2 % share itself is not disputed: this task explains and acts on it.
   - >-
     Grain changes, retained-grain work and any ADR-008 decision: the stored grain and the
     canonical aggregate identity are inputs, not variables.
   - >-
-    Any resource increase - the worker 512 MiB ceiling, the job deadline, the
-    aggregate/intermediate budgets, any timeout or any cap - and any change to atomicity,
-    idempotency, completeness, exactness or APPEND additive semantics.
-  - >-
-    Re-opening the read-path **contract** or the completeness derivation; the T2
-    re-measurement D6 requires is a regression check against the accepted baseline, not a
-    redesign. The 69.2 % share itself is not disputed: this task explains and acts on it.
-  - >-
-    Applying any index, migration, schema, constant or setting change that Phase C did not
-    license, and the preparation phase's remaining cost.
+    The preparation phase's remaining cost, and applying any index, migration, schema,
+    constant or setting change that Phase C did not license - which, after Phase E, is every
+    one of them.
   - >-
     Amending `docs/09-database/migration-index-policy.md`. The page is frozen and
-    byte-identical to `df0d98c9`; if a licensed index candidate requires the out-of-band
-    operator section the policy mandates, the planner authors a separate task after the
-    Phase C decision.
+    byte-identical to `df0d98c9`; if task `388` needs the out-of-band operator section the
+    policy mandates, the planner authors it there, not here.
+  - >-
+    Editing `.ai/roadmap.yaml` or the `PERF-02` milestone status. Milestone state is owned by
+    the roadmap and the verdict lane, not by this task.

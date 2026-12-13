@@ -1,0 +1,677 @@
+id: '388'
+title: "Audit the aggregated_data index block, decide it, and apply only what the decision licenses"
+roadmap_milestone: PERF-02
+executor: DeepSeek
+type: implementation
+status: pending
+priority: high
+
+# Ordered after 386 on purpose, and now after 389 and 390 as well. 386's Phase D landed the
+# Python-side change it kept (L1), rejected (L2) and deferred (L3/L4); 389 restores the
+# corpus-scale APPEND this task must be able to measure; 390 produces the reference profile
+# this task's numbers may be compared against. The index block is decided only after all
+# three, and its claims must name the path they were measured on. Task id 387 is retired and
+# is never reused.
+depends_on:
+  - "386"
+  - "389"
+  - "390"
+
+source_reference: df0d98c9
+source_section: "PERF-02 residual index block - the clone-diagnostic index maintenance share is 79.4 % of the clone insert, the GIN alone 54.6 % of it (W-3: a diagnostic replay, not a transferable per-row constant), the unique ((dims)::text) btree 1.68 GB live; three lanes disagreed on whether the GIN is load-bearing"
+source_findings: ["index-block", "idx_aggregated_data_dims_gin", "uq_aggregated_data_dashboard_graph_dims"]
+
+description: >-
+  Publication is still 69.2 % of T1 after the accepted PERF-01, and inside the insert the
+  index block is the largest measured term - with the caveat that must travel with these two
+  figures: they come from the **clone diagnostic** (`W-3`), an `INSERT ... SELECT` replay with
+  the GIN built at default `fastupdate`, not the live flush regime, so they are diagnostic and
+  not transferable per-row constants. As recorded, index maintenance is 79.4 % of that clone
+  insert, the GIN on `dims` alone is 54.6 % of it, and the unique `((dims)::text)` btree is
+  1.68 GB live against a 128 MB `shared_buffers`. Three independent lanes agreed the index block is the
+  largest remaining term and disagreed on whether the GIN is load-bearing, because
+  `aggregated_data_repo.py::dimension_presence_statement` emits `dims ? key` and is called
+  from `effective_filters.py::filter_fields_readiness` - but for a package-bound dashboard
+  both callers return early, and the T2 protocol carries no vocabulary-silent filter, so no
+  existing gate can see a regression on that path. `idx_scan = 0` was recorded in a window
+  that contained no reads; it is not evidence that the index is unused.
+
+  This is one task with four internal phases, not a chain of tasks. `PERF-R4` and the plan's
+  `## Split rationale` make the audit, the decision and the licensed change gates inside one
+  acceptance, because splitting them would let a measurement be accepted while the change it
+  licenses is never judged. Phase A builds the missing gate and proves it is **sensitive** -
+  able to detect a change in the access path - and names an adjudicator who is not the executor.
+  Phase B
+  measures the GIN's per-insert cost, its benefit on the presence arm, the unique btree's
+  true size against bloat, and a btree directly on `jsonb` versus the `::text` expression.
+  Phase C records one decision-register row per ruling the evidence forces - or records that
+  the evidence cannot separate "unused" from "unexercised", in which case no change is
+  licensed. Phase D applies only what Phase C licensed. A measured `no-go` is a valid
+  terminal outcome under `PERF-R4`. The task completes only when Phase D lands or Phase C
+  records the `no-go`.
+
+goals:
+  - >-
+    Build the gate that can detect a change in the presence arm's access path, before any
+    measurement or change, and have it adjudicated by a lane that is not the executor.
+  - >-
+    Measure, on the delivered code and against `390`'s reference profile, what the GIN costs per
+    insert and what it buys on the presence arm, and separate the unique btree's true size from
+    bloat.
+  - >-
+    Record one decision-register row per ruling the evidence forces, with its rejected
+    alternative and reopening condition, in a commit that stands alone before any code commit.
+  - >-
+    Apply only the licensed scope, or record a `no-go` on this task's own reproducible evidence -
+    the presence-arm cost and plan and the measured write cost - and name the next decision.
+  - >-
+    Correct the stale GIN and UPSERT documentation with the measurement, in the same delivery.
+
+extra_context: |
+  Why the index block, and why now. `386` re-derived the publication split and licensed
+  Python-side changes, of which only `L1` shipped; its Phase C licensed **no** index change.
+  `386` delivers first, so the numbers below are measured against the delivered code (`L1`
+  present, `L2` absent), not the pre-386 tree.
+
+  Correction, recorded by the maintainer's ruling on `386`'s outcome, and it moves this task
+  later rather than earlier. `386`'s Phase E landed `L1` only; the dict-level `L2` form was
+  rejected and removed, and `L3` and `L4` are deferred with named reopening conditions. The
+  measurement window was closed unrun - the host loses ~22.8 % of wall time to minute-scale
+  bursts, so it cannot resolve a 2.6-3.2 % effect - and `386` records a measured `no-go` for
+  its unspent licence. What follows for this task: the index block may be measured **only**
+  against task `390`'s reference profile, on **both** publication paths - a fresh publication
+  and an APPEND onto an already-published dashboard - and every claim this task makes, in
+  Phase B, Phase C or the decision-register row, must name which of the two paths it was
+  measured on. The ordering is fixed: restore APPEND execution at corpus scale (`389`), then
+  the end-to-end profile of both paths (`390`), and only then this decision; `depends_on`
+  carries all three. No further publication-path optimisation is proposed or dispatched before
+  that profile exists, and the index block is not an exception to it.
+  The residual is the index block: on the recorded PERF-01 corpus publication is 311.558 s
+  of a 450.317 s T1 (69.2 %). The two index figures that follow are clone-diagnostic (`W-3`):
+  they replay an `INSERT ... SELECT` into disposable tables with the GIN at default
+  `fastupdate`, not the flush-shaped upsert into a populated index, so they are a valid
+  measurement of *that* workload and are not transferable per-row constants. With that
+  qualifier: index maintenance is 79.4 % of the clone insert, the GIN on `dims` alone is 54.6 %
+  of it, and `idx_scan = 0` was observed in a window that contained no reads. The unique
+  `((dims)::text)` btree is 1.68 GB live against a 128 MB `shared_buffers`. Three lanes
+  independently ranked the index block first and disagreed on one question: is the GIN
+  load-bearing for the readiness presence path, or dead weight?
+
+  The disagreement is real, and it is a gate problem, not a database problem.
+  `AggregatedDataRepository.dimension_presence_statement` emits `dims ? key`
+  (`src/mkobi/db/repositories/aggregated_data_repo.py`), which the default `jsonb_ops` GIN
+  serves. Its service caller is `services/effective_filters.py::filter_fields_readiness`
+  (`effective_filters.py:367`). But `services/data_service.py::_refuse_unavailable_dimension`
+  returns early for a package-bound dashboard (`package_binding(config) is not None`) and
+  `services/dashboard_service.py::_effective_filters` does the same, so a package-bound
+  dashboard never reaches the presence statement. The T2 protocol carries no
+  vocabulary-silent filter, so it never reaches it either. `idx_scan = 0` therefore proves
+  only that the sampled window had no reads, never that the predicate is unused. The
+  existing plan test `tests/test_filter_values_consistency.py::TestReadinessProbePlans::
+  test_both_probe_arms_reach_their_indexes` sets `enable_seqscan = off`, asserts the GIN name
+  only for a synthetic `dims ? field` predicate, and never executes the presence statement
+  with `ANALYZE`; it cannot fail on a missing GIN in the presence arm. That is why Phase A
+  builds the gate before anything is measured or changed.
+
+  Phase A - build the missing gate (no schema change). Deliverables: `tests/
+  test_aggregated_dims_index_gate.py` plus small extensions to the existing readiness tests.
+  The gate must be **sensitive** - able to detect a change in the access path - and its
+  adjudicator is named below:
+    - a populated standalone (non-package) dashboard fixture carrying **at least 100,000**
+      stored `aggregated_data` rows (the accepted gate spec's floor: the failure mode scales
+      with the dashboard slice, so a fixture-sized table cannot show it), with a
+      re-measurement at the corpus's own scale of 677,349 rows on one standalone dashboard,
+      because that is the number the deployment holds per managed dashboard
+      (`.ai/research/386-publication-validation.md:217`); the fixture must let
+      `dimension_presence` actually execute rather than being short-circuited by the
+      package-bound early return;
+    - the presence arm measured in both answers - key present and key absent - with
+      `EXPLAIN (ANALYZE, BUFFERS)`: rows examined, shared/local/temp buffers and execution
+      time recorded (the assertion is behavioural and bounded, never a bare plan-name match,
+      and the primary assertion is the **path** itself);
+    - a T2-style read variant carrying one filter on a field whose vocabulary is not
+      published, so the presence path is exercised end to end through
+      `filter_fields_readiness`, with the resulting `FilterReadiness` verdict asserted;
+    - a **sensitivity** demonstration, not a predetermined failure: the gate must detect a
+      path change on a case where the path provably changes. Run it against a clone in a
+      throwaway database with `idx_aggregated_data_dims_gin` dropped and record what the
+      access path becomes. If dropping the GIN changes nothing on that fixture, that is
+      **evidence about the index** and is recorded as such - the sensitivity proof then moves
+      to a synthetic case where the path must change (for example a predicate and a row
+      distribution on which the GIN is the only access path), so the criterion is satisfiable
+      in both outcomes. The clone lives in a throwaway database, never the shared test
+      database; the procedure, the observed paths and their `EXPLAIN` output are recorded
+      under `.ai/tmp/388/`.
+    - an **adjudicator who is not the executor that measures**: Phase A is accepted by a
+      validator session that did not author the gate, and the Phase C ruling is written by a
+      documentation owner dispatched by the tech lead. This is a condition of the phase, not
+      advice: a gate written by the change's proponent and accepted by the same party is not a
+      gate.
+
+  Phase B - measure, on the delivered code, against `390`'s reference profile and the recorded
+  environment.
+    - What the GIN costs per insert: run the same publication workload with and without the
+      GIN on a disposable clone, keep the unique conflict target, and derive a per-row CPU
+      constant (difference in seconds divided by rows) and a per-flush figure. Corroborate
+      with `pg_stat_user_indexes.idx_tup_write` and index size/build time. Report client and
+      server time separately where possible; anything that cannot be separated is reported as
+      unattributed, never assigned by guess.
+    - What the GIN buys on the presence arm: rows examined, buffers and execution time with
+      and without it, on a populated table, for both the key-present and key-absent answers.
+      The key-absent arm scans the dashboard's slice by design; the question is the
+      key-present arm, where the GIN can stop early and a dashboard-prefix scan cannot.
+    - The unique btree's true size separated from bloat: `pgstattuple` (`avg_leaf_density`,
+      `free_percent`, `leaf_fragmentation`) plus `avg(octet_length(dims::text))`, `max` and a
+      percentile spread, against the key width the lanes disagree on. Report live bytes,
+      total relation bytes and the bloat delta separately; a single number is not a
+      measurement of the key.
+    - The price of a btree directly on `jsonb` versus the `::text` expression. PostgreSQL 19
+      ships btree operator classes for `jsonb`, so the code comment on
+      `AggregatedData.__table_args__` ("JSONB requires cast to text for uniqueness") and the
+      `schema-processing.md` statement that a plain `dims` conflict target cannot exist are
+      false as written. Measure both shapes on a clone: index size, build time, insert cost,
+      and the exactness of the conflict grouping on a populated table. The task corrects the
+      comment and the doc with the measurement, whether it confirms or refutes the direct
+      `jsonb` btree.
+    - The `insert-only` corpus meant the APPEND merge path was unmeasured when `386` ran; it
+      is measured by task `390`, whose record is cited rather than re-measured here. Any change
+      touching the conflict target must exercise a second, overlapping publication before it
+      can be accepted, and must prove the same conflict grouping as the current
+      `((dims)::text)` target.
+
+  Phase C - decide, on the evidence, one row per ruling.
+    - One row in `docs/00-overview/decision-register.md` per ruling the evidence forces: the
+      GIN's necessity and the conflict-target shape. Each row carries the gate evidence, the
+      rejected alternative and the reopening condition.
+    - The ruling is written by a documentation owner dispatched by the tech lead, who is not
+      the executor that measured, and the register commit stands alone before any code commit.
+      This is a condition of the phase: a ruling recorded by the party it judges is not a
+      ruling.
+    - If the gate shows the presence arm is answered by the `dashboard_id` prefix and the GIN
+      is dead weight, that is a ruling supported by a measurement - not an inference from
+      `idx_scan = 0`. If the gate shows the GIN changes rows examined or buffers on the
+      present arm, it is load-bearing and the ruling keeps it (possibly with a shape change
+      only if Phase B proves the alternative is cheaper and exact).
+    - If the evidence cannot separate "unused" from "unexercised" (fixture too small,
+      planner unstable, no second overlapping publication), the row says so explicitly and
+      no change is licensed.
+    - The decision commit stands alone before any code commit, so the barrier is visible in
+      history. The exact licensed scope (or the measured `no-go`) is recorded before Phase D
+      starts.
+
+  Phase D - apply only what Phase C licensed.
+    - An index revision follows `docs/09-database/migration-index-policy.md`, including its
+      out-of-band build path for a populated table (`CREATE INDEX CONCURRENTLY` outside
+      Alembic, then a no-op revision; refuse an invalid index). Add a new per-index
+      operator-record section in the §5/§8/§10 convention; do not edit §1, §5.2 or §8.2. Keep
+      `tests/test_migration_index_policy.py` green and `.\Makefile.ps1 check` (which includes
+      migration drift) clean.
+    - The accepted read-path gates stay green: the three coverage/refusal cases in
+      `tests/dashboard_packages/test_dashboard_query_coverage.py`, `tests/
+      test_aggregate_row_caps.py::TestAggregateRowCaps`, and the reconstructible T2 protocol.
+      They are run as gates and are never edited to accommodate the change.
+    - T2 protocol: one request carrying all eleven charts, audience `W 30-50`, empty brand
+      scope, no date/advertiser/category filters, warm, at least three reads; server
+      `duration_ms` and payload bytes compared against the `df0d98c9` baseline. The report
+      was purged at acceptance, so the harness is recreated under `.ai/tmp/388/`. A
+      regression is a revert, not a re-baseline.
+    - The invariants hold: 677,349 stored rows on this corpus, one revision increment, one
+      atomic commit after the stage timers, unchanged idempotency/revision/confirmation,
+      unchanged APPEND additive semantics and per-row `validate_additive_metrics`, and peak
+      worker RSS inside the 512 MiB ceiling.
+    - A measured `no-go` is a valid terminal outcome under `PERF-R4`: apply nothing, record
+      the withdrawal on **this task's own** reproducible evidence - the presence-arm cost and
+      access path with and without the GIN, and the measured per-insert write cost - together
+      with the residual's measured share of the publication phase and of T1 as `390` recorded
+      them, and the named next decision. `388` does not produce a publication split and must
+      not claim one; `386`'s split stands as recorded and is cited.
+
+  Constraints that bind every phase.
+    - No resource increase as a remedy (`PERF-R3`): the worker 0.5 CPU / 512 MiB envelope,
+      the job deadline, the aggregate/intermediate budgets and the read caps are unchanged.
+      A finding is closed by removing work, never by spending capacity.
+    - The conflict key's exactness is not negotiable (`PERF-R2`, DP-103): no digest, no
+      surrogate, no "nearly unique". A change of shape is allowed only if identity stays
+      exact and provable, on the corpus and on a second overlapping publication.
+    - Completeness, exactness, atomicity, idempotency and the APPEND additive semantics keep
+      their meaning exactly; a candidate that wins only by relaxing one is rejected, not
+      implemented.
+    - The corpus is insert-only. The APPEND path was unmeasured when `386` ran and is measured
+      by task `390`; any conflict-target change must exercise a second, overlapping publication
+      before acceptance, and cite `390`'s append figures rather than re-measuring them.
+    - `docs/09-database/indexes.md` (section `4. idx_aggregated_data_dims_gin`) and
+      `docs/09-database/schema-processing.md` (the `Indexes` list and the
+      `UPSERT Expression Index` section) currently claim the application emits nothing
+      GIN-indexable. That is stale: `dimension_presence_statement` emits `dims ? key`. The
+      task must correct both with the evidence it produces, in the same delivery.
+    - Per-phase acceptance: each phase's criteria are proved before the next starts. The task
+      completes only when Phase D lands or Phase C records the `no-go`.
+
+  Recorded baseline and environment (inherited from `df0d98c9` and `386`; re-read the actual
+  cgroup values at run time rather than trusting this list):
+    - T1 (11-archive managed import, n=3, one process): median 450.317 s, range
+      433.483-472.185 s, spread 8.6 %;
+    - publication (`publication_committed.store_ms`): median 311.558 s, range
+      305.605-330.878 s, spread 8.1 %; 69.2 % of T1;
+    - corpus: 11 archives / 34,220,706 compressed bytes; 1,044,533 source rows / 886,198
+      eligible / 158,335 excluded / 677,349 stored aggregate rows / 683,911 member-pass rows;
+      `expanded_bytes` 451,412,832; `intermediate_bytes` ~67.1 MB against the 128 MiB budget;
+    - accepted policy: `max_aggregate_rows` 1,400,000; `max_intermediate_bytes` 134,217,728;
+      `max_total_expanded_bytes` 536,870,912; `max_member_expanded_bytes` 104,857,600;
+      `execution_duration_seconds` 3600; `max_total_compressed_bytes` 536,870,912;
+      `max_member_compressed_bytes` 104,857,600; job deadline 3,600 s;
+    - container envelope: worker 0.5 CPU / 536,870,912 B (swap total 1,073,741,824 B), app
+      and db 1 CPU / 1 GiB each, Redis 0.5 CPU / 256 MiB; PostgreSQL 19.0 with
+      `shared_buffers` 128 MB, `work_mem` 4 MB, `effective_cache_size` 4 GB, `jit` off;
+    - the run-to-run spread recorded at the same revision is the significance threshold; an
+      effect that does not exceed it is reported as not demonstrated and reverted;
+    - if the environment must move, re-pin it in the report with the reason and keep every
+      before/after comparison inside one environment; a comparison that crosses a re-pin is
+      reported as not comparable.
+
+  Index block under audit (`AggregatedData.__table_args__`), all maintained by every write:
+  `idx_aggregated_data_graph_id`, `idx_aggregated_data_dashboard_id`,
+  `idx_aggregated_data_dashboard_graph`,
+  `idx_aggregated_data_dashboard_graph_audience` (expression on `dims->>'audience'`),
+  `idx_aggregated_data_dashboard_graph_date` (expression on `dims->>'date'`),
+  `idx_aggregated_data_dims_gin` (GIN on `dims`), and the unique
+  `uq_aggregated_data_dashboard_graph_dims` (`dashboard_id`, `graph_id`,
+  `((dims)::text)` - the UPSERT conflict target). The primary key on `id` is maintained too
+  and is counted separately. This task owns the GIN, the unique conflict target and the
+  correctness of the docs that describe them; it does not re-decide the other indexes unless
+  Phase B's clone experiment proves one is part of the same term and Phase C licenses it.
+
+  Evidence homes. Phase A/B gate evidence, clone captures, `EXPLAIN (ANALYZE, BUFFERS)`
+  output, `pgstattuple` output and the index-absent failure demonstration live under
+  `.ai/tmp/388/`. The durable decision rows live in `docs/00-overview/decision-register.md`.
+  The corrected index and UPSERT documentation lives in `docs/09-database/indexes.md` and
+  `docs/09-database/schema-processing.md`, with the licensed operator record in
+  `docs/09-database/migration-index-policy.md`. Scratch is never the only copy of a durable
+  fact. `.ai/roadmap.yaml` is never edited by this task.
+
+  Write boundary. This task file is authored under `.ai/tasks/todo/`; it does not edit `386`,
+  the plan, `.ai/roadmap.yaml`, the milestone status, or any source, test or document. The
+  implementor's write scope is exactly the `files` list below, plus the scratch under
+  `.ai/tmp/388/`.
+
+files:
+  - path: src/mkobi/db/repositories/aggregated_data_repo.py
+    targets:
+      - type: method
+        name: "AggregatedDataRepository.dimension_presence_statement"
+      - type: method
+        name: "AggregatedDataRepository.dimension_presence"
+
+  - path: src/mkobi/db/models/aggregated_data.py
+    targets:
+      - type: attribute
+        name: "AggregatedData.__table_args__"
+      - type: attribute
+        name: "AggregatedData.dims"
+
+  - path: docs/00-overview/decision-register.md
+    targets:
+      - type: table_row
+        name: "One row per Phase C ruling - the GIN's necessity and the conflict-target shape - each with gate evidence, rejected alternative, reopening condition and status, written by a documentation owner who is not the measuring executor"
+
+  - path: docs/09-database/migration-index-policy.md
+    targets:
+      - type: section
+        name: "A new per-index operator-record section for the licensed change - out-of-band build on a populated table, the refusal path and the rollback - following the section 5 / 8 / 10 convention; sections 1, 5.2 and 8.2 are not edited. This task is the single owner of that section; no planner-authored successor task writes it"
+
+  - path: docs/09-database/indexes.md
+    targets:
+      - type: section
+        name: "### 4. `idx_aggregated_data_dims_gin`"
+      - type: section
+        name: "### `uq_aggregated_data_dashboard_graph_dims`"
+
+  - path: docs/09-database/schema-processing.md
+    targets:
+      - type: section
+        name: "### `aggregated_data` - Aggregated Chart Data (CORE) (its `**Indexes:**` list)"
+      - type: section
+        name: "### UPSERT Expression Index"
+      - type: section
+        name: "### Dimension identity"
+
+  - path: tests/test_aggregated_dims_index_gate.py
+    targets:
+      - type: module
+        name: "Phase A gate: populated standalone (non-package) dashboard fixture at the accepted row floor and at corpus scale, presence arm present/absent under EXPLAIN (ANALYZE, BUFFERS) asserting the path, the T2-style vocabulary-silent filter, and the access-path sensitivity control"
+
+  - path: tests/test_filter_values_consistency.py
+    targets:
+      - type: class
+        name: "TestReadinessProbePlans"
+      - type: function
+        name: "test_both_probe_arms_reach_their_indexes"
+
+  - path: tests/test_aggregated_read_path.py
+    targets:
+      - type: function
+        name: "_assert_dimension_presence_probe"
+
+  - path: tests/dashboard_packages/test_dashboard_query_coverage.py
+    targets:
+      - type: function
+        name: "test_refusal_states_the_limit_and_coverage_follows_the_pre_count_census (read-only gate: run, never edit)"
+      - type: function
+        name: "test_refusal_states_the_same_coverage_as_the_complete_chart (read-only gate: run, never edit)"
+      - type: function
+        name: "test_reduction_refusal_boundary_sits_exactly_at_the_true_count (read-only gate: run, never edit)"
+
+  - path: tests/test_aggregate_row_caps.py
+    targets:
+      - type: class
+        name: "TestAggregateRowCaps (read-only gate: run, never edit)"
+
+  - path: tests/test_migration_index_policy.py
+    targets:
+      - type: function
+        name: "test_policy_states_concurrent_index_is_not_expressible (read-only gate: run, never edit)"
+      - type: function
+        name: "test_no_fenced_upgrade_body_issues_a_concurrent_create (read-only gate: run, never edit)"
+
+changes:
+  - >-
+    Phase A - build the gate. Add `tests/test_aggregated_dims_index_gate.py`. It creates a
+    populated standalone (non-package) dashboard whose `config` has no `package_binding`, so
+    `data_service.py::_refuse_unavailable_dimension` and `dashboard_service.py::
+    _effective_filters` do not return early and `dimension_presence` executes. Run
+    `dimension_presence_statement` for a key that is present and for a key that is absent;
+    execute each with `EXPLAIN (ANALYZE, BUFFERS)` and assert the three answers plus a
+    measured bound on rows examined/buffers for the present arm. Add a T2-style read variant
+    carrying one filter on a field whose option vocabulary is not published; assert the
+    resulting `FilterReadiness` (the presence path is exercised, not the vocabulary arm).
+    Make the gate fail when the GIN is absent by running the same statement against a
+    throwaway database clone with `idx_aggregated_data_dims_gin` dropped, record the failing
+    assertion and the `EXPLAIN` output under `.ai/tmp/388/`, and keep the gate green on the
+    delivered schema.
+  - >-
+    Phase A - extend the existing shape tests so a plan-name match is not the only
+    assertion. `tests/test_filter_values_consistency.py::TestReadinessProbePlans::
+    test_both_probe_arms_reach_their_indexes` currently uses `enable_seqscan = off` and
+    asserts the GIN name only for a synthetic `dims ? field` predicate. Keep that check, and
+    add the executed presence-arm assertion (answers plus rows/buffers/time) so the path is
+    proved, not inferred. `tests/test_aggregated_read_path.py::_assert_dimension_presence_probe`
+    stays a shape helper and is not weakened.
+  - >-
+    Phase A - baseline capture. On the unmodified tree, run the new gate and the readiness
+    suite, record the exact baseline output and `git rev-parse HEAD` under `.ai/tmp/388/`.
+    No source or schema change is made in Phase A.
+  - >-
+    Phase B - price the GIN per insert. On a disposable clone with the same schema, run the
+    recorded publication workload with and without `idx_aggregated_data_dims_gin` (the unique
+    conflict target stays). Report the per-row CPU constant and the per-flush delta, separate
+    client round trip from server execution where possible, and corroborate with
+    `pg_stat_user_indexes.idx_tup_write`, index size and build time. Label the clone
+    comparison diagnostic: nothing ships from it.
+  - >-
+    Phase B - price the GIN on the presence arm. On a populated table, run the exact
+    `dimension_presence_statement` for the key-present and key-absent answers with
+    `EXPLAIN (ANALYZE, BUFFERS)`, with and without the GIN, and record rows examined, buffers
+    and execution time. Report what the GIN actually buys and on which answer.
+  - >-
+    Phase B - separate the unique btree's true size from bloat. Run `pgstattuple` on
+    `uq_aggregated_data_dashboard_graph_dims` (`avg_leaf_density`, `free_percent`,
+    `leaf_fragmentation`) and compute `avg`, `max` and a percentile spread of
+    `octet_length(dims::text)` against the key width the lanes disagree on. Report live
+    bytes, total relation bytes and the bloat delta separately.
+  - >-
+    Phase B - price a btree directly on `jsonb` versus the `::text` expression. On a clone,
+    build a unique btree on `dims` directly (PostgreSQL 19 btree operator classes) and the
+    current `((dims)::text)` expression; measure index size, build time, insert cost and the
+    exactness of the conflict grouping on a populated table. Prove or refute the code
+    comment on `AggregatedData.__table_args__` ("JSONB requires cast to text for uniqueness")
+    and the matching `schema-processing.md` claim with the measurement. Any conflict-target
+    shape change must be exercised by a second, overlapping publication.
+  - >-
+    Phase C - decide. Write one row per ruling in `docs/00-overview/decision-register.md`:
+    the GIN's necessity and the conflict-target shape. Each row states the gate evidence, the
+    rejected alternative and the reopening condition. If the GIN is shown to be dead weight
+    for the presence arm on a populated table, the row records that as a measurement, not an
+    `idx_scan = 0` inference. If the evidence cannot separate "unused" from "unexercised",
+    the row says so and licenses no change. Commit the register rows alone before any code
+    commit, and record the exact licensed scope or the measured `no-go`.
+  - >-
+    Phase D - apply only the licensed scope, one change at a time. For an index change, write
+    the revision under `docs/09-database/migration-index-policy.md`, including the
+    out-of-band build path for a populated table and the refusal path for an absent or
+    invalid index; keep `tests/test_migration_index_policy.py` green. Run the before/after at
+    the same scope, policy and container envelope with at least three runs, and revert an
+    effect that does not exceed the spread.
+  - >-
+    Phase D - prove the read path and the invariants. Run the three coverage/refusal cases in
+    `tests/dashboard_packages/test_dashboard_query_coverage.py`, `tests/
+    test_aggregate_row_caps.py::TestAggregateRowCaps` and the reconstructed T2 protocol
+    (all eleven charts, audience `W 30-50`, empty brand scope, no date/advertiser/category
+    filters, warm, at least three reads, `duration_ms` and payload bytes against `df0d98c9`).
+    Prove 677,349 stored rows, one revision increment, one atomic commit, unchanged
+    idempotency/revision/confirmation, unchanged APPEND semantics and per-row validation, and
+    peak worker RSS inside 512 MiB. If the conflict target changes, exercise a second,
+    overlapping publication first.
+  - >-
+    Phase D - correct the stale documentation with the evidence produced. `docs/09-database/
+    indexes.md` section `4. idx_aggregated_data_dims_gin` and `docs/09-database/
+    schema-processing.md` (`Indexes` and `UPSERT Expression Index`) currently say the
+    application emits nothing GIN-indexable. Replace that claim with the measured behaviour of
+    `dimension_presence_statement` (`dims ? key`) and the outcome the decision licensed. If the
+    ruling is a `no-go`, record the measured reason the claim is being kept or qualified.
+  - >-
+    Phase D - close or record the `no-go`. If Phase C records a `no-go`, apply nothing and
+    record the withdrawal on this task's own reproducible evidence (the presence-arm cost and
+    access path, and the measured per-insert write cost), with the residual's shares as `390`
+    recorded them and the named next decision. The task is complete only when Phase D lands or
+    Phase C records that `no-go`.
+
+acceptance_criteria:
+  - >-
+    Phase A criterion A1: `tests/test_aggregated_dims_index_gate.py` creates a populated
+    standalone (non-package) dashboard fixture - its `config` has no `package_binding` - that
+    carries **at least 100,000** stored `aggregated_data` rows, with a re-measurement at the
+    corpus's own scale of 677,349 rows on one standalone dashboard, because a fixture-sized
+    table cannot show the failure mode (`.ai/research/386-publication-validation.md:217`). It
+    executes `dimension_presence` through `filter_fields_readiness` rather than being
+    short-circuited by the package-bound early return in `data_service.py::
+    _refuse_unavailable_dimension` or `dashboard_service.py::_effective_filters`, and Phase A
+    is accepted by a validator session that did not author the gate.
+  - >-
+    Phase A criterion A2: the presence arm is measured in both answers - key present and key
+    absent - with `EXPLAIN (ANALYZE, BUFFERS)`, and rows examined, shared/local/temp buffers
+    and execution time are recorded for each; the assertion on the present arm is
+    behavioural and bounded, not a bare plan-name match, and the path itself is asserted
+    (`enable_seqscan` at its default).
+  - >-
+    Phase A criterion A3: a T2-style read variant carrying one filter on a field whose option
+    vocabulary is not published exercises the presence path end to end, and the resulting
+    `FilterReadiness` verdict is asserted (ready, no-data, dimension-absent or
+    generation-mixed, as the fixture dictates).
+  - >-
+    Phase A criterion A4 - sensitivity, not a predetermined failure: the gate detects a change
+    in the access path on a case where the path provably changes. The same statement is run
+    against a throwaway database clone with `idx_aggregated_data_dims_gin` dropped, and the
+    observed paths with and without it are recorded under `.ai/tmp/388/`; the gate is green on
+    the delivered schema. If dropping the GIN changes nothing on that fixture, that is recorded
+    as **evidence about the index** (not as a failed gate), and the sensitivity proof is made on
+    a synthetic case where the path must change. Either outcome satisfies this criterion; an
+    unsatisfiable-in-one-branch demand does not.
+  - >-
+    Phase A criterion A5: the baseline gate and readiness suite are recorded on the
+    unmodified tree (output plus `git rev-parse HEAD`) under `.ai/tmp/388/`, and the existing
+    `TestReadinessProbePlans::test_both_probe_arms_reach_their_indexes` is extended with the
+    executed presence-arm assertion so a plan-name match alone cannot satisfy it; no source or
+    schema change is made in Phase A.
+  - >-
+    Phase B criterion B1: the GIN's per-insert cost is measured on a clone with and without
+    it - a per-row CPU constant and a per-flush delta, with client round trip and server
+    execution separated where possible, corroborated by `pg_stat_user_indexes.idx_tup_write`,
+    index size and build time - and the clone comparison is labelled diagnostic.
+  - >-
+    Phase B criterion B2: the GIN's effect on the presence arm is measured on a populated
+    table for both answers, with rows examined, buffers and execution time recorded with and
+    without it; the report states which answer the GIN actually helps and by how much.
+  - >-
+    Phase B criterion B3: the unique btree's true size is separated from bloat using
+    `pgstattuple` (`avg_leaf_density`, `free_percent`, `leaf_fragmentation`) plus `avg`, `max`
+    and a percentile spread of `octet_length(dims::text)`, reported against the key width the
+    lanes disagree on, with live bytes, total relation bytes and the bloat delta distinct.
+  - >-
+    Phase B criterion B4: a btree directly on `jsonb` is priced against the `((dims)::text)`
+    expression on a clone - size, build time, insert cost and the exactness of the conflict
+    grouping - and the code comment and the `schema-processing.md` claim are corrected with
+    the measurement, confirming or refuting the direct `jsonb` btree.
+  - >-
+    Phase B criterion B5: the evidence either separates "unused" from "unexercised" with a
+    measurement on a populated table, or states explicitly that it cannot and names the
+    measurement that would.
+  - >-
+    Phase C criterion C1: one row per ruling is written in
+    `docs/00-overview/decision-register.md` - the GIN's necessity and the conflict-target
+    shape - each carrying the gate evidence, the rejected alternative and the reopening
+    condition. The row is written by a documentation owner dispatched by the tech lead who is
+    not the executor that measured, which is a condition of the phase, not advice.
+  - >-
+    Phase C criterion C2: a ruling that the GIN is dead weight cites the gate measurement on
+    a populated table (rows examined/buffers with and without it on the presence arm), never
+    `idx_scan = 0` alone; a ruling that it is load-bearing cites the measured difference.
+  - >-
+    Phase C criterion C3: if the evidence cannot separate "unused" from "unexercised", the
+    row says so and no change is licensed; the exact licensed scope is empty and Phase D
+    applies nothing.
+  - >-
+    Phase C criterion C4: the decision-register rows are committed alone before any code
+    commit, and the exact licensed scope (or the measured `no-go`) is recorded before Phase D
+    starts.
+  - >-
+    Phase C criterion C5: a `no-go` is accepted only on this task's own reproducible evidence -
+    the presence-arm cost and access path with and without the GIN on a populated standalone
+    dashboard, and the measured per-insert write cost - together with the residual's measured
+    share of the publication phase and of T1 as `390` recorded them, and a named next decision
+    (owner and reopening condition, or a named successor). This task does not produce a
+    publication split and does not claim one.
+  - >-
+    Phase D criterion D1: only the `Phase C` licensed scope is implemented, one change at a
+    time; each applied change carries its own before/after at the same scope, policy and
+    container envelope with at least three runs and the run-to-run spread stated; an effect
+    below the spread is reported as not demonstrated and reverted.
+  - >-
+    Phase D criterion D2: an index change follows `docs/09-database/migration-index-policy.md`
+    - including its out-of-band build path for a populated table and its refusal path for an
+    absent or invalid index, in a new per-index section that does not edit sections 1, 5.2 or
+    8.2 - and `tests/test_migration_index_policy.py` and the migration-drift lane inside
+    `.\Makefile.ps1 check` are green.
+  - >-
+    Phase D criterion D3: the accepted read-path gates are green and are not edited - the
+    three named coverage/refusal cases in
+    `tests/dashboard_packages/test_dashboard_query_coverage.py`,
+    `tests/test_aggregate_row_caps.py::TestAggregateRowCaps` - and the reconstructed T2
+    protocol shows no regression: server `duration_ms` and payload bytes compared against the
+    `df0d98c9` baseline, warm, at least three reads.
+  - >-
+    Phase D criterion D4: any change touching the conflict target exercises a second,
+    overlapping publication before acceptance and proves the same conflict grouping as the
+    current `((dims)::text)` target; no digest, surrogate or "nearly unique" key is used
+    (`PERF-R2`, DP-103).
+  - >-
+    Phase D criterion D5: the invariants hold - 677,349 stored rows on this corpus, one
+    revision increment, one atomic commit after the stage timers, unchanged
+    idempotency/revision/confirmation, unchanged APPEND additive semantics and per-row
+    `validate_additive_metrics`, and peak worker RSS inside the 512 MiB ceiling.
+  - >-
+    Phase D criterion D6: `docs/09-database/indexes.md` (section
+    `4. idx_aggregated_data_dims_gin`) and `docs/09-database/schema-processing.md` (the
+    `Indexes` list and the `UPSERT Expression Index` section) no longer claim the application
+    emits nothing GIN-indexable; they state the measured behaviour of `dims ? key` in
+    `dimension_presence_statement` and the outcome the decision licensed.
+  - >-
+    Phase D criterion D7: no resource increase is offered or applied - the worker 0.5 CPU /
+    512 MiB envelope, the job deadline, the aggregate/intermediate budgets and the read caps
+    are unchanged - and no forbidden substitute trades completeness, exactness, atomicity,
+    idempotency or the APPEND additive semantics for speed.
+  - >-
+    Phase D criterion D8: if Phase C records a `no-go`, nothing is applied and the withdrawal
+    records this task's own reproducible evidence (the presence-arm cost and access path, and
+    the measured per-insert write cost), the residual's measured share of the publication phase
+    and of T1 as `390` recorded them, and the named next decision.
+  - >-
+    Completion criterion G1: the task is complete only when Phase D lands or Phase C records
+    the `no-go` - not before. A `no-go` without this task's own reproducible evidence is a
+    failure, not a result.
+
+acceptance_evidence:
+  - "Phase A criterion A1: the gate module's populated standalone fixture (config without `package_binding`; at least 100,000 stored rows, re-measured at 677,349), the executed `dimension_presence` call, the captured statement showing the presence path ran, and the validator session that accepted the gate named beside the executor."
+  - "Phase A criterion A2: the `EXPLAIN (ANALYZE, BUFFERS)` output for the key-present and key-absent answers with rows examined, buffers and execution time, the asserted access path at default `enable_seqscan`, and the bounded present-arm assertion."
+  - "Phase A criterion A3: the T2-style vocabulary-silent filtered read, the captured presence statement and the asserted `FilterReadiness` verdict."
+  - "Phase A criterion A4: the throwaway-clone run with `idx_aggregated_data_dims_gin` dropped, the observed paths recorded under `.ai/tmp/388/`, the sensitivity proof on whichever case showed the change (the clone, or the synthetic case when the clone showed none), the statement of which outcome occurred and what it says about the index, and the green run on the delivered schema."
+  - "Phase A criterion A5: the recorded baseline output plus `git rev-parse HEAD`, and the extended `test_both_probe_arms_reach_their_indexes` with the executed presence-arm assertion."
+  - "Phase B criterion B1: the clone with/without-GIN publication comparison, the per-row and per-flush deltas, the `pg_stat_user_indexes.idx_tup_write` capture and the diagnostic label."
+  - "Phase B criterion B2: the populated-table presence-arm measurement with and without the GIN, with rows/buffers/time per answer and the statement of what it buys."
+  - "Phase B criterion B3: the `pgstattuple` output and the `octet_length(dims::text)` distribution against the disputed key width, with live/total/bloat separated."
+  - "Phase B criterion B4: the direct-`jsonb` versus `::text` btree comparison (size, build, insert cost, exact conflict grouping) and the corrected code comment and doc claim."
+  - "Phase B criterion B5: the explicit statement that the evidence separates or cannot separate 'unused' from 'unexercised', with the measurement that would settle it if it cannot."
+  - "Phase C criterion C1: the quoted decision-register rows, one per ruling, each with gate evidence, rejected alternative and reopening condition, and the named documentation owner (not the measuring executor) who wrote them."
+  - "Phase C criterion C2: the ruling's cited populated-table presence-arm measurement, not `idx_scan = 0`."
+  - "Phase C criterion C3: the row's explicit 'cannot separate' statement and the empty licensed scope when it applies."
+  - "Phase C criterion C4: the git history showing the standalone register commit before the first code commit, and the recorded exact licensed scope or `no-go`."
+  - "Phase C criterion C5 (if a `no-go`): this task's own reproducible evidence (the presence-arm cost and access path, and the measured per-insert write cost), the residual's shares as `390` recorded them, and the named next decision."
+  - "Phase D criterion D1: one before/after block per applied change with median, range, spread and the accept/revert decision."
+  - "Phase D criterion D2: the policy-following revision with the out-of-band build evidence, `tests/test_migration_index_policy.py` green and the `check` migration-drift lane output."
+  - "Phase D criterion D3: the named coverage/refusal cases and `TestAggregateRowCaps` green, plus the reconstructed T2 `duration_ms` and payload bytes against the `df0d98c9` baseline."
+  - "Phase D criterion D4: the second overlapping publication run and the proof that the conflict grouping is identical, with no digest or surrogate key in the diff."
+  - "Phase D criterion D5: the invariant run (row count, revision, atomic commit, idempotency/confirmation, APPEND merge, `validate_additive_metrics`) and the peak RSS capture per run."
+  - "Phase D criterion D6: the `indexes.md` and `schema-processing.md` diffs replacing the stale 'nothing GIN-indexable' claim with the measured `dims ? key` behaviour."
+  - "Phase D criterion D7: the diff review showing no envelope, deadline, budget or cap change and no completeness/exactness/atomicity/idempotency/APPEND relaxation."
+  - "Phase D criterion D8 (if a `no-go`): the withdrawal record with this task's own reproducible evidence, the residual's shares as `390` recorded them, and the named next decision."
+  - "Completion criterion G1: the delivery record showing Phase D landed or Phase C recorded the `no-go`, with the evidence named per criterion."
+
+tests_to_run:
+  - '.\Makefile.ps1 test-select tests/test_aggregated_dims_index_gate.py tests/test_filter_values_consistency.py::TestReadinessProbePlans tests/test_aggregated_read_path.py'
+  - '.\Makefile.ps1 test-select tests/dashboard_packages/test_dashboard_query_coverage.py tests/test_aggregate_row_caps.py tests/test_migration_index_policy.py'
+  - '.\Makefile.ps1 test-select tests/dashboard_packages'
+  - '.\Makefile.ps1 test-fresh'
+  - '.\Makefile.ps1 lint'
+  - '.\Makefile.ps1 typecheck'
+  - '.\Makefile.ps1 check'
+
+out_of_scope:
+  - >-
+    Re-opening the PERF-01 read-path contract. The T2 re-measurement this task requires is a
+    regression check against the accepted `df0d98c9` baseline, not a redesign of the read
+    path.
+  - >-
+    Any ADR-008 / grain change or retained-grain work. The stored grain and the canonical
+    aggregate identity are inputs, not variables; only the conflict-target shape may be
+    re-decided, and only while identity stays exact and provable.
+  - >-
+    Any resource increase - the worker 512 MiB ceiling, the job deadline, the
+    aggregate/intermediate budgets, any timeout or any read cap - and any change to
+    completeness, exactness, atomicity, idempotency or the APPEND additive semantics
+    (`PERF-R3`).
+  - >-
+    The preparation phase's remaining cost and the Python-side changes `386` owns: `L1` is
+    shipped and is not re-opened here, `L2` was rejected and removed, and `L3` and `L4` are
+    deferred. This task owns only the `aggregated_data` index block.
+  - >-
+    Re-opening the 69.2 % publication share or the PERF-01 corpus/policy/envelope. Those are
+    inherited facts and this task explains and acts on the index block inside them.
+  - >-
+    Applying any index, migration, schema, constant, comment or documentation change that
+    Phase C did not license, and any change to the other index relations unless Phase B's
+    clone experiment places one in the same measured term and Phase C licenses it.
+  - >-
+    Rewriting the accepted read-path gate assertions to accommodate a change. The three
+    coverage/refusal cases in
+    `tests/dashboard_packages/test_dashboard_query_coverage.py`,
+    `tests/test_aggregate_row_caps.py::TestAggregateRowCaps` and
+    `tests/test_migration_index_policy.py` are run as gates and are never edited by this task.
+  - >-
+    Editing sections 1, 5.2 or 8.2 of `docs/09-database/migration-index-policy.md`. The
+    permitted DDL conventions are frozen; this task adds a new per-index operator-record
+    section only.
+  - >-
+    Editing task `386`, the batch plan `.ai/plans/97-publication-capacity-and-test-environment.md`,
+    `.ai/roadmap.yaml` or the `PERF-02` milestone status. Milestone state is owned by the
+    roadmap and the verdict lane, not by this task.
+  - >-
+    Reusing task id `387`, which is retired, or id `388`, which this task owns.

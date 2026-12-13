@@ -1,0 +1,406 @@
+id: '389'
+
+title: "Make a corpus-scale APPEND startable: the append-overlap pass must not outlive the execution lease"
+
+roadmap_milestone: TRR-01
+
+executor: DeepSeek
+
+type: bugfix
+
+status: pending
+
+priority: critical
+
+# Independent of 386. The defect is pre-existing and reproduced on the pre-386 revision
+# (`42016391`) and on the post-L1 revision (`3f81f492`) alike, so it does not wait for
+# PERF-02's licence and must not be folded into it. Task `390` depends on this task; task
+# `388` depends on both.
+depends_on: []
+
+source_reference: 66f8b250
+
+source_section: "386-publication-optimisation.md, section '14. A dashboard that already holds the corpus cannot be re-loaded' (recorded at 66f8b250) - a second publication onto an already-published dashboard failed on all three attempts at renew_publication with 'Batch state changed or its deadline elapsed', after stop_heartbeat and during detect_append_overlap's second full staging pass"
+
+source_findings: ["detect_append_overlap", "execution-lease", "renew_publication", "append-unstartable"]
+
+description: >-
+  A dashboard that already holds the recorded Theiss corpus (677,349 stored rows) cannot be
+  re-loaded. The second publication of the same eleven members fails on every attempt with
+  `Batch state changed or its deadline elapsed` raised at `renew_publication`
+  (`src/mkobi/workers/ingestion_batch_worker.py:475`), **before the first flush**, so the
+  publication never writes anything and the dashboard keeps its previous revision.
+
+  The mechanism is measured, not inferred. `stop_heartbeat` runs at `:452`; the same-session
+  renewal at `:453` succeeds; the only work between that renewal and the failing one at `:475`
+  is `detect_append_overlap` (`:463-474`) - a second full pass over the prepared stream plus
+  `segment_key_overlap` - and nothing renews the execution lease while it runs. Its cost is
+  **0.26-0.28 ms per stored row** (measured at 80,688 rows: `overlap_ms` 22,495.7 / 20,379.7 /
+  21,570.3 on three runs), so at 677,349 rows it is **176-189 s** against a **120 s** lease.
+  The observed failure landed at 193 s, which matches the projection.
+
+  The consequence is a functional defect, not a slow path: the APPEND feature cannot be
+  exercised at the corpus scale the deployment actually holds, and the more data a dashboard
+  already has, the more certain the refusal. It contradicts the accepted milestone line that
+  "Append anyway completes an additive load" and the requirement that overlap detection
+  "meets the pre-registered bound or the batch reports that it does not" - the batch does not
+  report a bound violation, it aborts.
+
+  Atomicity survived the failure and must keep surviving it: after the abort the dashboard
+  still held exactly 677,349 rows at revision 1, with no partial write. That is the property
+  the fix must not trade away.
+
+  **The maintainer's ruling makes this the priority.** Restoring APPEND execution at corpus
+  scale comes before the end-to-end reference profile (`390`) and the index-block decision
+  (`388`), and nothing is dispatched on the publication path ahead of it. The acceptance is
+  stated exactly and is not negotiable in this task: a second publication of the recorded
+  corpus onto an already-published dashboard reaches terminal completion with **one revision
+  increment, one commit, 677,349 stored rows, and totals exactly doubled per key**. A fix
+  that makes the batch start but not complete, or completes without doubling the additive
+  totals exactly, does not satisfy it. The second publication of identical keys is a Level 3
+  (`key_overlap`) batch by construction, so it pauses in `AWAITING_CONFIRMATION`; the
+  confirmation round trip - `POST /ingestion-batches/{batch_id}/load` with a `BatchLoadRequest`
+  echoing the generation, the warning revision and the report digest the batch returned - is
+  part of the acceptance path, not an obstacle to work around.
+
+goals:
+  - >-
+    Restore APPEND execution at the recorded corpus scale, as the priority ahead of the
+    reference profile and the index-block decision.
+  - >-
+    Make the append-overlap pass fit the execution lease by renewal discipline or by bounded
+    cost, without touching the lease, the deadline, the heartbeat interval, a budget or a
+    container resource.
+  - >-
+    Keep the single commit, the atomic-failure guarantee, the `graphs_empty_at_start` proof
+    and the advisory-lock discipline exactly as they are.
+  - >-
+    Keep overlap detection's answer unchanged: the three levels, the per-graph report, the
+    digest and the confirmation round trip.
+  - >-
+    Prove the corpus-scale APPEND with one revision increment, one commit, 677,349 unique
+    stored keys and totals exactly doubled per key against the first publication.
+  - >-
+    Leave a test that fails before the fix and passes after it, and the measured per-row cost
+    with the renewal sequence, so the TRR-01 bound is evidence rather than assertion.
+
+extra_context: |
+  Where this came from. `386`'s Phase D ran oracle (c) - a second publication onto an
+  already-published dashboard, to prove the additive merge still behaves - and the full-corpus
+  form could not start on either revision. The oracle was then executed on a declared slice
+  (110,000 source rows -> 80,688 stored, 8 graphs, 12 flushes) where it passed exactly: 0 of
+  80,688 keys differed, every additive count doubled evenly, one revision increment and one
+  `publication_committed` per batch. That slice also produced the first direct measurement of
+  the append path's per-row cost, and it is why `overlap_ms` exists as a number at all.
+
+  Why it is not in `386`. `386`'s licensed scope (`386-publication-validation.md` §5.3)
+  explicitly names this pass as "a genuine second read of the whole prepared stream on the
+  append path, measured nowhere ... Named as a next measurement, not licensed". It also
+  forbids every lease, timeout and resource change. Fixing it under a performance commit would
+  be exactly the smuggling that licence was written to prevent. `386`'s Phase E records the
+  defect and names this task as its successor; it does not fix it.
+
+  Priority and ordering, fixed by the maintainer's ruling. The order from here is: restore
+  APPEND execution at corpus scale (this task), then a fresh full-corpus end-to-end profile of
+  both a fresh publication and an APPEND (task `390`, which `depends_on: ['389']` because the
+  APPEND arm is only possible once this lands), and only then the index-block decision (task
+  `388`, which `depends_on: ['386', '389', '390']`). No further publication-path optimisation
+  is proposed or dispatched before that profile exists, so nothing may ride with this fix.
+
+  The acceptance, in the maintainer's words: "a second publication of the recorded corpus onto
+  an already-published dashboard reaches terminal completion with one revision increment, one
+  commit, 677,349 rows, and totals exactly doubled per key." One revision increment and one
+  commit are the atomicity contract; 677,349 is the unique-key count and not a doubled row
+  count; "totals exactly doubled per key" is checked on the stored identity with the corpus's
+  float tails masked by the stated twelve-significant-digit rule and nothing else masked (the
+  same rule `386`'s oracle (c) used at slice scope).
+
+  What is *not* the fix, and must not be proposed:
+  - raising the 120 s lease, the 3600 s deadline, the heartbeat interval or any budget
+    (`PERF-R3`: a resource may be named as evidence, never used as the remedy);
+  - moving the overlap pass outside the transaction or off the worker, which would change the
+    single-commit and `graphs_empty_at_start` guarantees;
+  - removing overlap detection, or reducing it to a sampling pass: its answer is a product
+    requirement (three overlap levels, a report digest, a confirmation round trip);
+  - skipping the pass when the batch is "expected to overlap", which would make the report
+    depend on a prediction instead of on the data;
+  - splitting the publication into several transactions, committing between flushes, or
+    parallelising flushes.
+
+  What the shape of a fix probably is, stated as a hypothesis to test rather than a plan: the
+  pass must either renew the lease at a bounded cadence from inside its own loop (the same
+  discipline the flush loop already uses), or be bounded so that its worst case fits the lease
+  by construction - and its per-row cost (0.28 ms/row for a set-based segment-grain probe) says
+  the second is plausible without changing its answer. Both must be measured before either is
+  applied. The gate that must exist first is one that fails today.
+
+  Code shape the fix has to touch, by symbol rather than by position:
+  - `src/mkobi/workers/ingestion_batch_worker.py::publish_prepared` owns the transaction, the
+    `stop_heartbeat` call, the pre- and post-overlap `renew_publication` calls, the single
+    commit and the stage timers (`overlap_ms` is measured around `detect_append_overlap` and
+    sits outside `store_ms`);
+  - `::detect_append_overlap` is the pass itself: one `represented_dates_for_graph` probe, the
+    date-overlap decision, then - only when dates overlap and the package has segment charts -
+    a second full read of the prepared stream through `iter_prepared_graph_chunks`, with
+    `_canonicalize_dims(record.dims)` materialised per row, fed to
+    `AggregatedDataRepository.segment_key_overlap`;
+  - `::renew_publication` is the lease round trip whose failure is observed; the renewal
+    cadence and the renewal count are what the fix changes, not its contract;
+  - `src/mkobi/data/storage/manager.py::_canonicalize_dims` is the rendering the writer also
+    applies, so any change to how the pass materialises `dims` must keep the probe's rendering
+    byte-identical to the stored one (a numeric segment would otherwise never match its stored
+    key);
+  - `src/mkobi/db/repositories/aggregated_data_repo.py::segment_key_overlap` is the set-based
+    probe. Its answer is a product surface: do not narrow it.
+
+  Recorded corpus, policy and envelope for the corpus-scale acceptance run (inherited from
+  `df0d98c9` and `386`; re-read the actual cgroup values at run time rather than trusting this
+  list):
+  - corpus: 11 `.csv.gz` members / 34,220,706 compressed bytes; 1,044,533 source rows /
+    886,198 eligible / 158,335 excluded / 677,349 stored aggregate rows / 683,911 member-pass
+    rows; `expanded_bytes` 451,412,832; `intermediate_bytes` ~67.1 MB against the 128 MiB
+    budget; 8 graphs;
+  - accepted policy: `max_aggregate_rows` 1,400,000; `max_intermediate_bytes` 134,217,728;
+    `max_total_expanded_bytes` 536,870,912; `max_member_expanded_bytes` 104,857,600;
+    `execution_duration_seconds` 3600; `max_total_compressed_bytes` 536,870,912;
+    `max_member_compressed_bytes` 104,857,600; job deadline 3,600 s;
+  - the lease that must fit is `managed_batch.execution_lease_seconds` at its shipped value
+    (120 s). It is an input: it is named as evidence and is never raised;
+  - container envelope: worker 0.5 CPU / 536,870,912 B (swap total 1,073,741,824 B), app and db
+    1 CPU / 1 GiB each, Redis 0.5 CPU / 256 MiB; PostgreSQL 19.0 with `shared_buffers` 128 MB,
+    `work_mem` 4 MB, `effective_cache_size` 4 GB, `jit` off;
+  - the acceptance run is the manual measurement protocol, not part of the test suite: one
+    dashboard, the eleven members uploaded sequentially and finalized, the first publication
+    polled to terminal and verified at 677,349 rows and revision 1, then the same eleven members
+    published a second time onto that same dashboard with no reset in between.
+
+  Evidence homes. The failing-then-passing test and the corpus-scale run record belong in the
+  delivery's own record; per-run captures (lease renewal sequence, `overlap_ms`, `store_ms`,
+  peak RSS, table state before and after, the per-key doubling comparison) live under
+  `.ai/tmp/389/`. Scratch is never the only copy of a durable fact, and `.ai/roadmap.yaml` is
+  never edited by this task.
+
+files:
+  - path: src/mkobi/workers/ingestion_batch_worker.py
+    targets:
+      - type: function
+        name: "publish_prepared"
+      - type: function
+        name: "detect_append_overlap"
+      - type: function
+        name: "renew_publication"
+      - type: function
+        name: "stop_heartbeat"
+
+  - path: src/mkobi/data/storage/manager.py
+    targets:
+      - type: function
+        name: "_canonicalize_dims"
+
+  - path: src/mkobi/db/repositories/aggregated_data_repo.py
+    targets:
+      - type: method
+        name: "AggregatedDataRepository.segment_key_overlap"
+      - type: method
+        name: "AggregatedDataRepository.represented_dates_for_graph"
+
+  - path: tests/dashboard_packages/test_batch_publication.py
+    targets:
+      - type: function
+        name: "the new regression test - an append-overlap pass whose work exceeds the lease completes with one revision increment and writes nothing twice"
+
+  - path: tests/dashboard_packages/test_batch_stage_timing.py
+    targets:
+      - type: function
+        name: "the renewal-sequence assertions for the overlap pass - cadence, count and every gap inside the lease"
+
+  - path: docs/03-processing/processing-api.md
+    targets:
+      - type: section
+        name: "Managed batch stage and timing"
+
+  - path: docs/06-backend/testing.md
+    targets:
+      - type: section
+        name: "Complete and integration checks"
+
+changes:
+  - >-
+    Reproduce the corpus-scale APPEND abort as a failing test before changing anything: a pass
+    whose overlap work exceeds the lease must complete, not abort.
+  - >-
+    Keep the 120 s lease, the 3600 s deadline, the heartbeat semantics and every budget exactly
+    as they are; the remedy is renewal discipline or bounded cost, never a bigger lease.
+  - >-
+    Renew the execution lease from inside the append-overlap pass at a bounded cadence, or
+    bound the pass so its worst case fits the lease by construction - whichever the measurement
+    supports, with the other recorded as rejected.
+  - >-
+    Preserve the single commit, the `graphs_empty_at_start` proof, the advisory-lock discipline
+    and the pre-existing guarantee that a failure at any point leaves the previous revision
+    intact.
+  - >-
+    Record the per-row cost and the renewal sequence of the same run, so the bound in the
+    TRR-01 acceptance line is evidence rather than an assertion.
+  - >-
+    Run the corpus-scale acceptance as the manual protocol it is: one dashboard, the eleven
+    members published once and verified at 677,349 rows and revision 1, then the same eleven
+    members published again onto that dashboard with no reset, polled to terminal, and compared
+    per key against the first publication under the twelve-significant-digit float rule.
+  - >-
+    State the maintainer's priority in the delivery: this fix lands alone, ahead of `390` and
+    `388`, and carries no publication-path optimisation, no L3/L4 work, no index, no schema and
+    no resource value from `386`.
+  - >-
+    Leave the corpus-scale starting point recorded for `390`: the dashboard id, its revision,
+    its row count and its table state after the APPEND, so the end-to-end profile's APPEND arm
+    has a declared starting point rather than an assumed one.
+
+acceptance_criteria:
+  - >-
+    A corpus-scale APPEND completes: the recorded eleven-member corpus (677,349 stored rows)
+    published a second time onto an already-published dashboard stops in
+    `AWAITING_CONFIRMATION` with `level: key_overlap` - a second publication of the same members
+    matches stored keys by construction, so the confirmation is part of the path and not an
+    accident - and the run then reaches terminal `completed` only after the confirmation round
+    trip is delivered: `POST /ingestion-batches/{batch_id}/load` with a `BatchLoadRequest`
+    echoing the generation, the warning revision and the report digest the batch returned, which
+    `IngestionBatchService.load` -> `IngestionBatchRepository.confirm_load` verifies before the
+    publication resumes. The completed run advances `published_revision` exactly once, makes one
+    commit, and holds 677,349 stored rows (the unique-key count, not a doubled count). A run
+    that stops at the confirmation, or whose confirmation is skipped or bypassed, does not
+    satisfy this criterion.
+  - >-
+    The additive result equals a single full load's: every measure value, observation count and
+    pair joint count is exactly doubled relative to the first publication, compared per key on
+    the stored identity, with the corpus's float tails masked by the stated 12-significant-digit
+    rule and nothing else masked.
+  - >-
+    The 120 s execution lease, the 3600 s deadline, the heartbeat interval and every container
+    and admission budget are byte-identical before and after: `git diff` shows no change to the
+    accepted policy, no settings value, and no limit in either tree.
+  - >-
+    A test fails on the pre-fix code and passes after it: it constructs an append-overlap pass
+    whose work exceeds the lease and asserts the batch completes with one revision increment.
+    The test must not pass by mocking away the lease - it must exercise the real renewal path,
+    or a fake clock injected at the lease boundary rather than at the pass.
+  - >-
+    The lease-renewal sequence of the fixed run is recorded (count, cadence, and the span of
+    each renewal gap) and every gap is inside the lease with margin; `overlap_ms` for that run
+    is recorded beside it.
+  - >-
+    Overlap detection's answer is unchanged, and the comparison is declared at slice scope
+    because the corpus scale has no pre-fix answer to compare against: the pre-fix pass aborts
+    at corpus scale (recorded in the description), so "the same results as today" is asserted on
+    the declared slice the `386` oracle already used - the first 10,000 data rows of each of the
+    same eleven members, 110,000 source rows producing 80,688 stored aggregate rows across 8
+    graphs and 12 flush writes - where the levels, the report contents, the digest and the
+    confirmation round trip must return the same results before and after the fix. The
+    corpus-scale claim is therefore about *reaching* the flush and completing, not about
+    comparing an answer that never existed at that scale. The overlap report's plan is recorded
+    before and after if the pass's shape changes.
+  - >-
+    Atomicity is preserved on failure: a forced failure at the end of the overlap pass leaves
+    the dashboard at its previous revision with no partial write, proved by test rather than
+    asserted.
+  - >-
+    If the pass's per-row cost is reduced instead of, or as well as, renewing, the reduction is
+    measured on the recorded corpus with the accepted protocol and the set-based segment-grain
+    semantics are proved identical by a per-input differential.
+  - >-
+    The documentation states the corpus-scale limit that existed and the bound the fix
+    establishes: the overlap pass's measured cost per row, the lease it must fit, and the scale
+    at which the old code ceased to start.
+  - >-
+    The delivery keeps the priority it was given: the fix is its own delivery, it carries no
+    publication-path optimisation, no index, schema, partition or resource change and none of
+    `386`'s licensed scope, and the recorded starting point for `390`'s APPEND arm (dashboard,
+    revision, row count, table state) is written down rather than assumed.
+  - >-
+    The corpus-scale run is its own evidence and not a projection: the overlap pass's total
+    duration at 677,349 stored rows and the number of lease renewals it performed are measured
+    in that run and recorded beside the per-row constant, so the TRR-01 line "its wall-clock
+    meets the pre-registered bound or the batch reports that it does not" is answered by a
+    number at corpus scale.
+
+acceptance_evidence:
+  - >-
+    Criterion 1: the corpus-scale APPEND run record - the `AWAITING_CONFIRMATION` state with
+    `level: key_overlap` and the digest it returned, the accepted `POST
+    /ingestion-batches/{batch_id}/load` echo (generation, warning revision, report digest),
+    terminal `completed` only after it, `published_revision` before and after (1 -> 2), the
+    commit count, the stored row count (677,349), `store_ms`, `overlap_ms`, peak worker RSS,
+    and the reset proof of its table start.
+  - >-
+    Criterion 2: the per-key doubling comparison over all 677,349 keys, with the comparison
+    rule stated (stored identity join; every float leaf compared at twelve significant decimal
+    digits; strings, nulls, keys and lists exact) and the one-sided count reported.
+  - >-
+    Criterion 3: the `git diff` proving no lease, deadline, heartbeat, budget, policy or
+    container value moved in either tree.
+  - >-
+    Criterion 4: the failing-then-passing test output at both revisions, with the failure
+    quoted, and the statement of where the clock is injected.
+  - >-
+    Criterion 5: the renewal-gap table for the fixed corpus-scale run, with the count, the
+    cadence and the maximum gap against the lease.
+  - >-
+    Criterion 6: the before/after overlap report on the declared slice (110,000 source rows ->
+    80,688 stored, 8 graphs, 12 flush writes) for the same inputs - levels, per-graph counts,
+    digest, confirmation round trip - and the report's plan if the pass's shape changed.
+  - >-
+    Criterion 7: the forced-failure test output and the post-failure table state showing the
+    previous revision and no partial write.
+  - >-
+    Criterion 8 (only if the cost is reduced): the corpus-scale measurement and the per-input
+    differential proving the set-based semantics identical.
+  - >-
+    Criterion 9: the documentation diff quoting the measured per-row cost, the lease and the
+    scale at which the old code ceased to start.
+  - >-
+    Criterion 10: the delivery's changed-path list against the provenance rule (no PERF-02
+    change, no index, schema or resource change), and the recorded dashboard id, revision, row
+    count and table state handed to `390`.
+  - >-
+    Criterion 11: the corpus-scale run's `overlap_ms`, its renewal count and its per-row
+    quotient, with the projection of 176-189 s from 0.26-0.28 ms per stored row and the observed
+    failure at 193 s beside it.
+
+# The corpus-scale acceptance run is the manual measurement protocol (task 386 precedent), not a
+# test: its home is the delivery record plus `.ai/tmp/389/`. The commands below are the code
+# gate, all documented in `.ai/context/commands.md`.
+tests_to_run:
+  - '.\Makefile.ps1 test-select tests/dashboard_packages/test_batch_publication.py tests/dashboard_packages/test_batch_stage_timing.py'
+  - '.\Makefile.ps1 test-select tests/dashboard_packages/test_batch_preparation.py tests/dashboard_packages/test_batch_null_aggregates.py'
+  - '.\Makefile.ps1 test-select tests/test_storage_manager.py'
+  - '.\Makefile.ps1 test-select tests/dashboard_packages'
+  - '.\Makefile.ps1 lint'
+  - '.\Makefile.ps1 typecheck'
+  - '.\Makefile.ps1 check'
+
+out_of_scope:
+  - >-
+    Any increase to the execution lease, the batch deadline, the heartbeat interval, a cap, a
+    budget or a container resource (`PERF-R3`).
+  - >-
+    Changing the additive merge, the conflict target, `dims` identity or any stored byte.
+  - >-
+    Changing the three overlap levels, the report shape, the digest rule or the confirmation
+    protocol.
+  - >-
+    Removing, sampling or deferring the overlap pass so that its answer depends on a prediction
+    rather than on the data.
+  - >-
+    Any index, schema, migration or partitioning change.
+  - >-
+    `386`'s licensed Python-side changes; this task must not carry any of them.
+  - >-
+    Splitting the publication into multiple transactions or moving work outside the
+    single-commit boundary.
+  - >-
+    Any publication-path optimisation, the deferred L3/L4 work, the index block (task `388`) or
+    the end-to-end reference profile (task `390`): this task restores startability and lands
+    ahead of them, and `390` measures the fix rather than this task measuring the profile.
+  - >-
+    Editing `.ai/roadmap.yaml`, the `TRR-01` milestone status, or tasks `386`, `388` and `390`.
+    Milestone state is owned by the roadmap and the verdict lane.
