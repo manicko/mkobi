@@ -46,6 +46,11 @@ PostgreSQL
 3. **Access control is enforced on every request** — the backend validates permissions for every API call.
 4. **No overengineering** — proven libraries are used directly without unnecessary abstraction layers.
 5. **Internationalization** — Full Cyrillic and Latin character support through UTF-8 encoding. The standard user-facing date format is `dd/mm/yyyy`.
+6. **Profile first** — capacity work is admitted only on a measurement of both publication paths with the environment's interference measured; a component span evidences that work was removed, never that a phase improved. See [`PERF-R7`](../00-overview/decision-register.md#capacity-and-admission).
+7. **One source for every contract** — a contract defined by a model has one definition and one validation path into storage; the boundary validates through it, and no performance change may fork it. See [`PERF-R6`](../00-overview/decision-register.md#performance-and-single-pass-processing) and the section below.
+8. **No unnecessary computation** — a transformation runs once per input, and work whose result cannot be read is not performed; where unreachability can be proved, that proof replaces a timing. See [`PERF-R1`](../00-overview/decision-register.md#performance-and-single-pass-processing) and [`PERF-R6`](../00-overview/decision-register.md#performance-and-single-pass-processing).
+9. **No compensation by resources** — a performance finding is answered by removing the redundancy, never by more CPU, memory, replicas, timeouts, caps or budgets. See [`PERF-R3`](../00-overview/decision-register.md#performance-and-single-pass-processing).
+10. **Evidence and provenance** — every number states its method, conditions and scope; a diagnostic is labelled and never presented as a production measurement; a corrected figure is reported beside the measured one, never instead of it. See [`PERF-R8`](../00-overview/decision-register.md#performance-and-single-pass-processing).
 
 ## Layer Responsibilities
 
