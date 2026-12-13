@@ -266,3 +266,15 @@ milestones:
       - "C4 · OBJ-017/C4 - live replacement still resolves"
       - "C5 · OBJ-017/C5 - normative text and superseding row"
 
+  - id: RTN-02
+    track: pwf
+    title: Acceptance report ownership
+    status: planned
+    owner: tech-lead
+    plan: .ai/plans/102-acceptance-report-ownership.md
+    review_by: 2027-01-15
+    accepts_when:
+      - "C1 · OBJ-018/C1 - reports enter the scope by ownership, both directions"
+      - "C2 · OBJ-018/C2 - preflight backstop and own-report deletion"
+      - "C3 · OBJ-018/C3 - one claim test and the retention clause states ownership"
+

@@ -129,6 +129,27 @@ The gap it closes is a bounded one the maintainer accepted at the previous accep
 audit found: the ruling, the interim consequence and the one-task authorisation live in the decision
 register and are read there, not restated here.
 
+## RTN-02
+
+`RTN-02` - Acceptance report ownership. The milestone owns the sibling question to `RTN-01` about the
+deletion pass: what makes a validation, lane or audit report **the milestone's** artifact rather than
+another milestone's evidence whose text happens to name it. The answer is ownership again - a report is
+named for a milestone, or claimed by exactly one - stated once in the process document and implemented
+once in the scope construction, with the preflight left as the backstop. The facts are read where they
+are owned:
+
+- [`.ai/roadmap.yaml`](../../.ai/roadmap.yaml) - the `RTN-02` row: identity, status, claims, plan and review date.
+- [`.ai/plans/102-acceptance-report-ownership.md`](../../.ai/plans/102-acceptance-report-ownership.md)
+  - the finding, the measured dry runs, the home decision, the ownership rule, the split rationale, the
+  task, the documentation obligations and the proof commands.
+- [`.ai/objectives.yaml`](../../.ai/objectives.yaml) - `OBJ-018` and its criteria.
+
+The class was deferred by the retention work that repaired the research half, with an owner and a
+re-entry condition. The milestone is that re-entry, taken earlier than the deferral's named triggers
+because the two acceptances it endangers come first and because the trigger itself lived only in
+artifacts those acceptances would delete. The measured evidence and the reason this is a second
+milestone rather than a reopened `OBJ-016` are recorded in the plan, not here.
+
 ## Navigation
 
 - [Roadmap entry point](../ROADMAP.md) — the generated view for every current milestone.

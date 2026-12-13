@@ -1,0 +1,230 @@
+id: '431'
+title: "Select only the milestone's own reports into the acceptance purge scope"
+type: implementation
+status: pending
+priority: high
+risk: medium
+roadmap_milestone: RTN-02
+objective: OBJ-018
+executor: implementor
+verification_owner: validator
+ownership: planning-retention
+
+depends_on: []
+
+source_reference: .ai/tools/planning_retention.py
+source_section: >-
+  `_add_mentioned` - the scope construction that adds every validation, lane and audit document under
+  `VALIDATION_DIR`, `LANE_DIR` and `AUDIT_DIR` whose text names the milestone as a whole token - and
+  `purge_scope` which consumes it three times; finding `W1`, the mention-based selection deferred by
+  task 427 and carried in `OBJ-016`'s scope, whose re-entry condition this task satisfies.
+source_findings: ["W1"]
+
+description: >-
+  Build the report part of the acceptance deletion set by ownership, not by mention. At 4752b043 the
+  two live milestones that are nearest acceptance name each other in their validation reports, so each
+  one's purge scope selects the other's report. Read on the read-only acceptance dry runs of both, the
+  `RTN-01` set is refused whole - eleven `shared-evidence` lines and one `live-task-reference` line all
+  naming the neighbouring milestone's report - while the `PWF-01` set lists the same kind of foreign
+  report with no refusal line at all, so accepting it first would silently delete the only verification
+  report of the milestone beside it. `_add_mentioned` treats the word in a report's text as ownership;
+  the preflight only sees what another milestone's plan or task names, which is why one direction
+  refuses and the other is silent. The fix belongs in the construction: a report enters the scope only
+  when the milestone can claim it without taking it from someone else, while the preflight stays exactly
+  as it is as the backstop. Do not make either dry run pass by editing the two reports, either
+  milestone's plan, task or done record, any validation report, the decision register or the guard.
+  This task is the re-entry of the `W1` deferral recorded by task 427 and by `OBJ-016`'s scope: those
+  closed records are not rewritten, and the objective `OBJ-018` is the retained home that records the
+  deferral as satisfied.
+
+goals:
+  - build the validation, lane and audit part of the deletion set from ownership instead of from a document's text
+  - state the ownership test once and let the construction and the preflight call the same reader
+  - keep the preflight, its refusal codes, its owners and its per-artifact lines unchanged as the backstop
+  - keep a milestone's own report disposable in every form the corpus uses, including the name its path carries
+  - prove the defect with fixtures that fail at 4752b043 and pass after the change
+  - prove both directions with the two live dry runs and with the two reports they name
+
+files:
+  - path: .ai/tools/planning_retention.py
+    targets:
+      - type: function
+        name: _add_mentioned
+      - type: function
+        name: purge_scope
+      - type: function
+        name: _foreign_claims
+      - type: function
+        name: _mentions
+      - type: function
+        name: _named_paths
+      - type: function
+        name: _file_targets
+    semantic_anchors:
+      insert_after:
+        type: function
+        value: _add_mentioned
+
+  - path: tests/test_planning_retention.py
+    targets:
+      - type: module
+        name: test_planning_retention
+      - type: function
+        name: _repository
+      - type: function
+        name: _m1_scope
+    semantic_anchors:
+      insert_after:
+        type: function
+        value: _apply_m1
+
+  - path: docs/00-overview/development-process.md
+    targets:
+      - type: section
+        name: Retention and hygiene
+      - type: section
+        name: Validation and rework
+    semantic_anchors:
+      insert_before:
+        type: section
+        value: Decision records
+
+changes:
+  - action: modify_code
+    description: >-
+      Select the three scanned trees by ownership. A document under `VALIDATION_DIR`, `LANE_DIR` or
+      `AUDIT_DIR` enters the deletion set only when the milestone claims it and no other owner does. The
+      claim forms are: the document's own repository path names the milestone - a file name or a
+      directory segment carrying the id as a whole token, case-insensitive, which is the signal
+      `_add_scratch` already uses for the milestone's scratch - or its path names no milestone and one of
+      the milestone's own task records names it in `source_reference`, or under `files`/`deliverables`,
+      or in `closure.evidence`, or the milestone's plan cites it. A path that names another milestone is
+      that milestone's artifact and no citation transfers it: that is the measured case, where one
+      milestone's task cites the other's report in its closure evidence, and it must not make the citing
+      milestone a disposer. `_add_mentioned` therefore takes the milestone record and the corpus, reads
+      no document text, and `_mentions` goes with the text scan it served.
+  - action: refactor
+    description: >-
+      Keep one claim test instead of two copies. The construction and `cleanup_preflight` must answer
+      "does another owner claim this path" from the same function: extend `_foreign_claims` with the two
+      claim forms the report rule needs - a foreign task's `closure.evidence` citation, and another
+      milestone's id naming the artifact's own path - and add the name reader once, so the own-claim half
+      and the foreign half read it from the same place. Reuse the existing readers (`_named_paths`,
+      `_file_targets`, the milestone-plan reader, the decision-register and ADR reader) rather than
+      re-parsing text. The preflight keeps its refusal codes, its owner names and its per-artifact lines:
+      it is not weakened, reordered or bypassed, and no code is added to `REFUSAL_CODES`.
+  - action: add_tests
+    description: >-
+      Add the mutual-report fixture, which is the live shape: two milestones whose validation reports
+      each name the other in their text, each report claimed by its own milestone - one by a task's
+      `files` entry, one by the name its path carries - and neither purge scope may contain the other's
+      report while the reports exist in the fixture repository and each scope reports and applies the
+      deletion of its own. Add the unnamed-report fixtures: a report cited only by one milestone's own
+      task `closure.evidence` is disposable there, one cited only by another milestone's task
+      `closure.evidence` is retained, one that merely names the milestone and no record claims it is
+      retained, and one that two milestones claim with no name on its path is retained by both. Add the
+      name fixture: a report whose path carries a milestone's id is disposable to that milestone and to
+      no other, even when the other milestone's task cites it in `closure.evidence`. Add the backstop
+      control: forcing a foreign report into a deletion set still returns `shared-evidence` and
+      `decision-reference`, with the same lines the preflight printed at 4752b043. Repair the fixture
+      baseline: `_repository` seeds its validation, lane and audit documents as mention-only, which the
+      old rule selected and the new one retains, so the end-to-end acceptance fixture must give `M1` an
+      owned report in the form the rule reads, and the mention-only document becomes its own retention
+      assertion instead of an accidental deletion.
+  - action: document
+    description: >-
+      Update the module docstring's deleted-at-acceptance paragraph so the code states ownership where
+      it states the classes today, and state that a report's text naming a milestone is not a claim.
+
+acceptance_criteria:
+  - >-
+    A report another milestone is named for or claims never enters `purge_scope`, in either direction of
+    the live case: two milestones whose validation reports each name the other, each report with an
+    owner, produce scopes that exclude the other's report while the report is present in the repository,
+    and neither scope refuses. Evidence: the mutual-report fixture, which fails at 4752b043, and the two
+    live dry runs.
+  - >-
+    The milestone's own reports are still disposable in every form the corpus uses: a report its path
+    names for the milestone, one its own task names in `source_reference`, under `files` or under
+    `deliverables` in mapping and legacy string form, one its own task cites in `closure.evidence`, and
+    one its plan cites while nobody else claims it, are each in the scope and are removed by an apply.
+    Evidence: the positive half of every new fixture and the existing end-to-end acceptance fixture.
+  - >-
+    Mention is not ownership: a document whose text names the milestone and which no record claims is
+    absent from the scope, and a report two milestones claim whose path carries no milestone name is
+    retained by both. Evidence: the mention-only and two-claimant fixtures, both failing at 4752b043.
+  - >-
+    The preflight is unchanged as the backstop: a deletion set forced to contain a foreign report is
+    still refused under `shared-evidence` and `decision-reference`, naming the artifact and its owner,
+    with the per-artifact line text the preflight printed at 4752b043, and no refusal code is added,
+    removed or weakened. Evidence: the backstop fixture and the untouched refusal path.
+  - >-
+    The claim test exists once: the construction and the preflight call the same reader for the foreign
+    half, the name reader is defined once, and no second text scan of a document under the three trees
+    is introduced. Evidence: the diff and the module's call sites; the probe over the live corpus shows
+    the two new claim forms change no live research selection.
+  - >-
+    Both live acceptances are correct after the change: the `RTN-01` dry run prints no `refuse [` line
+    and deletes 3 paths instead of 4 while still deleting its own verification report, and the `PWF-01`
+    dry run no longer lists the neighbouring milestone's report and deletes 275 paths instead of 270 -
+    it gains the six own trace documents under a directory named for the milestone, which the mention
+    test never reached, and retains the joint audit finding that two live milestones claim. Evidence:
+    both dry-run outputs quoted in the closure with the counts, read on the output and not on the exit
+    code; no `--apply` and no status write.
+  - >-
+    The normative clause and the module docstring state ownership: the deleted-at-acceptance row and the
+    consolidated-report sentence no longer read as if any report naming the milestone is deleted, and the
+    module reads the same. Evidence: the documentation diff and `roadmap.py check` with no new failure.
+  - >-
+    The deferral is closed where the record survives: the closure records that this task is the re-entry
+    of the `W1` deferral, and names `OBJ-018` as the retained home of that fact. Evidence: the closure
+    block and the unchanged `RTN-01` plan, task 427 and `OBJ-016` scope.
+
+acceptance_evidence:
+  - "`uv run --no-sync pytest tests/test_planning_retention.py -q --no-cov`: the new fixtures pass, and each is shown failing against the module at 4752b043 in a scratch copy outside the worktree."
+  - "`uv run --no-sync ruff check .ai/tools/planning_retention.py tests/test_planning_retention.py`."
+  - "`uv run --no-sync python .ai/tools/roadmap.py check`: no new failure."
+  - "The two dry-run outputs, quoted in the closure with their counts and their refusal lines: `RTN-01` and `PWF-01`."
+  - "The documentation diff of the retention clause, the consolidated-report sentence and the module docstring."
+
+tests_to_run:
+  - "uv run --no-sync pytest tests/test_planning_retention.py -q --no-cov"
+  - "uv run --no-sync ruff check .ai/tools/planning_retention.py tests/test_planning_retention.py"
+  - "uv run --no-sync python .ai/tools/roadmap.py check"
+  - "uv run --no-sync python .ai/tools/roadmap.py milestone accept-apply RTN-01 --accepted-by validator --revision <pinned>"
+  - "uv run --no-sync python .ai/tools/roadmap.py milestone accept-apply PWF-01 --accepted-by validator --revision <pinned>"
+
+out_of_scope:
+  - >-
+    Editing the guard to make a dry run pass: the preflight, its codes, its owner names and its
+    per-artifact lines are unchanged, and a deletion set it would refuse is still refused.
+  - >-
+    Editing any record that made the case: the two live validation reports, either milestone's plan,
+    task or done record, and the decision register. The defect is in the construction, not in them.
+  - >-
+    The research selection task 427 repaired. The shared reader gains two claim forms and the live
+    corpus shows no research selection moves; a change to the research rule itself is not this task.
+  - >-
+    Any route to a report that no live record claims: the acceptance pass retains it by the rule this
+    task states, and the orphan rule, not this task, owns its removal. Recorded as advisory `B1` in the
+    plan with owner `tech-lead`.
+  - >-
+    Reading batch members in `_add_research`, which the module calls one deletion unit while that
+    selector does not join them. No live batch cites its own research record. Recorded as advisory `B2`.
+  - >-
+    Accepting, rejecting or purging any milestone, dispatch state, and every milestone status write.
+
+documentation_impact:
+  affected:
+    - path: docs/00-overview/development-process.md
+      action: >-
+        Update the deleted-at-acceptance row of "Retention and hygiene" and the consolidated-report
+        sentence in "Validation and rework": a validation, lane or audit report is deleted when the
+        milestone owns it - named for it, or claimed by exactly one milestone through its plan, a task's
+        evidence source, a produced deliverable or closure evidence - while a report whose text merely
+        names the milestone is retained and one another milestone is named for or claims is never
+        disposable.
+    - path: .ai/tools/planning_retention.py
+      action: >-
+        Restate the module docstring's deleted-at-acceptance paragraph with the ownership rule for
+        reports, so the code and the process clause cannot drift apart.

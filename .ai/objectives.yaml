@@ -1514,3 +1514,82 @@ objectives:
     findings:
     - AM-2
   amendments: []
+- id: OBJ-018
+  statement: 'An acceptance pass deletes a validation, lane or audit report only when the milestone can
+    claim it: the report is named for the milestone, or its path names no milestone and exactly one
+    milestone claims it as its plan''s citation, a task''s evidence source, a produced deliverable, or the
+    verification evidence a task closed on. A report that merely names the milestone in its text is not
+    disposable, a report another milestone is named for or claims is never disposable by this one, and the
+    preflight stays in place as the backstop that refuses a deletion set which would take another owner''s
+    evidence.
+
+    '
+  owner: tech-lead
+  milestone: RTN-02
+  kind: maintenance
+  maintenance_justification: 'Retention already existed and was already stated as the life of the
+    milestone, and the scope construction delivered for PWF-01 by task 397 selects validation, lane and
+    audit documents by the milestone token in their text rather than by ownership. Repairing that
+    selection restores behaviour the repository already promises instead of adding a capability, so the
+    work is classified maintenance: the defect refuses the RTN-01 acceptance dry run whole and would
+    silently delete RTN-01''s only verification report at PWF-01''s, and it blocks no product behaviour of
+    its own.
+
+    '
+  scope: 'The ownership test in `.ai/tools/planning_retention.py` for the validation, lane and audit
+    documents `_add_mentioned` selects - the predicate the scope construction applies and the preflight
+    keeps as its backstop - together with its regression fixtures in `tests/test_planning_retention.py`
+    and the retention clauses in `docs/00-overview/development-process.md` that state ownership rather
+    than mention. It does not absorb the research selection task 427 delivered, the preflight refusals
+    themselves, the archive and receipt protocol, the amendment history, any validation report or the
+    findings it carries, the two candidate acceptances this work unblocks, or any route to a report that
+    no live record claims. This objective is the re-entry the W1 deferral recorded by task 427 and carried
+    in OBJ-016''s scope names, and it is the retained home of that fact.
+
+    '
+  state: active
+  criteria:
+  - id: C1
+    statement: 'Reports enter the deletion set by ownership, in both directions: a report the milestone is
+      named for, or one whose path names no milestone and that exactly one milestone claims through its
+      plan, a task''s evidence source, a produced deliverable or the closure evidence a task closed on, is
+      in `purge_scope`, while a report another milestone is named for or claims, and a report that only
+      names the milestone in its text, are absent. Evidence: the mutual-report fixture, which fails at
+      4752b043, and the two live acceptance dry runs, where neither set names the other milestone''s report
+      and neither refuses.
+
+      '
+    mandatory: true
+    requires_discovery: false
+  - id: C2
+    statement: 'The preflight is unchanged as the backstop and ownership still deletes: a forced deletion
+      set containing a foreign report is still refused under `shared-evidence` and `decision-reference`
+      with the same per-artifact lines, and each milestone''s own verification report is still in the
+      scope and still removed by an apply. Evidence: the backstop fixture, the own-report positive
+      controls and the two live dry runs'' counts.
+
+      '
+    mandatory: true
+    requires_discovery: false
+  - id: C3
+    statement: 'The claim test exists once and the normative text and the module docstring state ownership
+      instead of mention, so a later reader cannot re-derive the conflation from the documents. Evidence:
+      the diff''s call sites, the amended clauses at their closing revision and `roadmap.py check` with no
+      new failure.
+
+      '
+    mandatory: true
+    requires_discovery: false
+  sources:
+  - source: .ai/tools/planning_retention.py
+    section: '`purge_scope` and `_add_mentioned` - the construction that adds every validation, lane and
+      audit document whose text names the milestone to the disposable set, and the preflight refusals that
+      catch only what another milestone''s plan or task names'
+    findings:
+    - W1
+  - source: docs/00-overview/development-process.md
+    section: 'Retention and hygiene - the "a milestone artifact" principle, the deleted-at-acceptance row
+      that lists "its validation reports and lane reports" without an ownership test, and the
+      consolidated-report sentence that deletes both report classes with the milestone'
+    findings: []
+  amendments: []
