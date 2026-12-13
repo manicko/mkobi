@@ -1,0 +1,183 @@
+id: '427'
+title: "Select only the milestone's own research into the acceptance purge scope"
+type: implementation
+status: pending
+priority: high
+risk: medium
+roadmap_milestone: RTN-01
+objective: OBJ-016
+executor: implementor
+verification_owner: validator
+ownership: planning-retention
+
+depends_on: []
+
+source_reference: .ai/tools/planning_retention.py
+source_section: >-
+  `_add_research` - the scope construction that adds every research path the milestone plan's text
+  mentions, and `purge_scope` which consumes it; finding `RS-1`.
+source_findings: ["RS-1"]
+
+description: >-
+  Build the acceptance deletion set by ownership, not by citation. Found by the aborted AMD-01
+  acceptance dry run at 2c8eb118, which refused shared-evidence and decision-reference on
+  `.ai/research/405-execution-batch-blast-radius.md`: that record is EB-01's audit deliverable, cited by
+  task 405 and by register row AM-1, and the AMD-01 plan mentions it only as the provenance of the
+  amendment defect it later repaired. `_add_research` sweeps every research path a plan mentions into
+  the disposable set, so a citation became a deletion claim; the preflight then refused, correctly, and
+  the whole acceptance stopped. The fix belongs in the construction: a research record enters the scope
+  only when the milestone can claim it without taking it from someone else, while the preflight stays
+  exactly as it is as the backstop. Do not make the dry run pass by editing the plan, the register row,
+  task 405, the research record or the guard.
+
+goals:
+  - build the research part of the deletion set from ownership instead of from a plan's citations
+  - keep the preflight, its refusal codes and its owners unchanged as the backstop
+  - keep a milestone's own research disposable, in both forms the corpus uses
+  - prove the defect with a fixture that fails at 2c8eb118 and passes after the change
+  - prove the protected half with the live milestone that was blocked and with its own research record
+
+files:
+  - path: .ai/tools/planning_retention.py
+    targets:
+      - type: function
+        name: _add_research
+      - type: function
+        name: purge_scope
+      - type: function
+        name: _file_targets
+      - type: function
+        name: _shared_refusals
+      - type: function
+        name: _decision_refusals
+    semantic_anchors:
+      insert_after:
+        type: function
+        value: _add_research
+
+  - path: tests/test_planning_retention.py
+    targets:
+      - type: module
+        name: test_planning_retention
+    semantic_anchors:
+      insert_after:
+        type: function
+        value: test_purge_scope_refuses_a_retained_class_by_construction
+
+changes:
+  - action: modify_code
+    description: >-
+      State the ownership test once: a research record is disposable when one of the milestone's own
+      task records names it in `source_reference` or in `files`/`deliverables`, or when the milestone's
+      plan cites it and no other owner claims it. Another owner claims it when a second milestone's plan
+      cites it, when a second milestone's task names it in `source_reference` or `files`/`deliverables`,
+      or when a decision-register row or an ADR cites it. A plan citation of a record another owner
+      claims is provenance and never a deletion claim. Apply the test in `_add_research` for both
+      sources it reads: the plan's mentions and the milestone's own task references.
+  - action: refactor
+    description: >-
+      Keep one claim test instead of two copies: the construction and the preflight must answer "does
+      another owner claim this path" from the same function. Reuse the readers that already exist
+      (`_file_targets` for task files, the milestone-plan reader, the decision-register and ADR reader)
+      rather than re-parsing text. The preflight keeps its refusal codes, its owner names and its
+      per-artifact lines: it is not weakened, reordered or bypassed.
+  - action: add_tests
+    description: >-
+      Add the fixture that fails today: a milestone plan cites a foreign research record that another
+      milestone's task owns (as `source_reference` in one case and as a `files` path in another), and
+      `purge_scope` must not contain it while the record still exists in the fixture repository. Add
+      the decision-reference variant: a record an ADR or register row cites is likewise excluded. Add
+      the positive half: the same foreign record, when it is the milestone's own task evidence, is in
+      the scope and is removed by an apply; and a plan-only citation nobody else claims stays in the
+      scope. Add the backstop control: forcing a foreign record into the deletion set still returns
+      `shared-evidence` and `decision-reference`.
+  - action: document
+    description: >-
+      Update the module docstring so the code states ownership where it states the deleted and retained
+      classes today.
+
+acceptance_criteria:
+  - >-
+    A research record another owner claims never enters `purge_scope`: a second milestone's plan
+    citation, a second milestone's task naming it in `source_reference`, a second milestone's task
+    naming it under `files`, and a decision-register or ADR citation are each excluded, with the record
+    present in the fixture repository so absence cannot pass by deletion. Evidence: the new fixtures,
+    which fail at 2c8eb118.
+  - >-
+    The milestone's own research is still disposable: a record its own task names in `source_reference`
+    or under `files`, in mapping or legacy string form, and a plan-cited record nobody else claims, are
+    in the scope and are removed by an apply. Evidence: the own-artifact negative control and the
+    existing end-to-end acceptance fixture.
+  - >-
+    The preflight is unchanged as the backstop: a deletion set forced to contain a foreign record is
+    still refused under `shared-evidence` and `decision-reference`, naming the artifact and its owner,
+    and no refusal code is added, removed or weakened. Evidence: the backstop fixture and the untouched
+    refusal path.
+  - >-
+    The claim test exists once: the construction and the preflight call the same function, and no second
+    text-scan of the milestone plan is introduced. Evidence: the diff and the module's call sites.
+  - >-
+    The blocked acceptance now clears on the live repository: the dry run for AMD-01 prints no `refuse [`
+    line, deletes exactly one fewer path than at 2c8eb118, keeps the same retained inventory, and still
+    deletes the research record AMD-01 owns. Evidence: the dry-run output quoted in the closure.
+  - >-
+    The conflation is audited where it could recur: the closing report states, with the evidence read at
+    the revision, which sibling selections in `purge_scope` share the conflation and which do not, and
+    the task does not change them. Evidence: the report's sibling table and the unchanged selections.
+  - >-
+    The normative clause states ownership: the deleted-at-acceptance row of the process document no
+    longer says that every record a plan cites is deleted, and the module docstring reads the same.
+    Evidence: the documentation diff and `roadmap.py check` with no new failure.
+
+acceptance_evidence:
+  - "`uv run --no-sync pytest tests/test_planning_retention.py -q --no-cov`: the new fixtures pass, and each is shown failing on the pre-change code at 2c8eb118."
+  - "`uv run --no-sync ruff check .ai/tools/planning_retention.py tests/test_planning_retention.py`."
+  - "`uv run --no-sync python .ai/tools/roadmap.py check`: no new failure."
+  - "The dry-run output of the blocked acceptance, quoted in the closure with its four readings: no refusal line, delete (15), keep (13), own research still deleted."
+  - "The documentation diff of the retention clause and the module docstring."
+
+tests_to_run:
+  - "uv run --no-sync pytest tests/test_planning_retention.py -q --no-cov"
+  - "uv run --no-sync ruff check .ai/tools/planning_retention.py tests/test_planning_retention.py"
+  - "uv run --no-sync python .ai/tools/roadmap.py check"
+  - "uv run --no-sync python .ai/tools/roadmap.py milestone accept-apply AMD-01 --accepted-by maintainer --revision 2c8eb118"
+
+out_of_scope:
+  - >-
+    Editing the guard to make a dry run pass: the preflight, its codes and its refusals are unchanged,
+    and a deletion set it would refuse is still refused.
+  - >-
+    Editing any record that made the case: the milestone plan that cites the foreign record, the
+    register row that cites it, task 405, the research record itself, and the accepted milestone's
+    validation report. The defect is in the construction, not in them.
+  - >-
+    The mention-based selection in `_add_mentioned` for validation, lane and audit reports. Four live
+    reports name more than one milestone; three are named by a task of their own milestone and the
+    preflight refuses a cross-selection, while one consolidated report is named by no task record at
+    all. That class asks who owns a report a joint review produced, which is a different question from
+    this finding, so it is recorded as a bounded deferral with owner `tech-lead` and re-entry before the
+    acceptance of whichever of PA-ING-05, PA-ING-06, IA-01 or M03 comes first - that acceptance would
+    delete a report the other three still read.
+  - >-
+    Reading batch members in `_add_research`. The module calls a batch one deletion unit and this
+    selector does not join members, but no batch record exists in the live corpus at 2c8eb118; recorded
+    as a bounded deferral with owner `tech-lead` and re-entry on the first batch whose member cites its
+    own research record.
+  - >-
+    The F-03 authority gap and the objective-transition render-and-pin advisory. Both are carried by
+    other owners and are not part of this finding.
+  - >-
+    Accepting, rejecting or purging any milestone, and dispatch state.
+
+documentation_impact:
+  affected:
+    - path: docs/00-overview/development-process.md
+      action: >-
+        Update the deleted-at-acceptance row of "Retention and hygiene": a research record is deleted
+        when it is the milestone's own - named by one of its tasks as evidence source or produced
+        deliverable, or cited by its plan and claimed by no other owner - and a citation of another
+        owner's record is provenance, never disposal.
+    - path: .ai/tools/planning_retention.py
+      action: >-
+        Restate the module docstring's deleted-at-acceptance sentence with the ownership rule, so the
+        code and the process clause cannot drift apart.

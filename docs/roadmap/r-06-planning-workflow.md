@@ -90,6 +90,26 @@ revision is revalidated instead of carried over. The facts are read where they a
 
 The contract those mechanisms implement — the amendment, the effective text and the binding of evidence to it — is stated once in the process document, under [Criterion amendments](../00-overview/development-process.md#criterion-amendments) and [Validation and rework](../00-overview/development-process.md#validation-and-rework).
 
+## RTN-01
+
+`RTN-01` — Acceptance retention scope ownership. The milestone owns one question about the deletion pass
+that ends a milestone: what makes a research record **the milestone's** artifact rather than another
+owner's evidence a plan happens to mention. The answer is ownership, stated once in the process
+document and implemented once in the scope construction, with the preflight left as the backstop that
+refuses any deletion set which would still take another owner's evidence. The facts are read where they
+are owned:
+
+- [`.ai/roadmap.yaml`](../../.ai/roadmap.yaml) — the `RTN-01` row: identity, status, claims, plan and review date.
+- [`.ai/plans/100-acceptance-retention-scope.md`](../../.ai/plans/100-acceptance-retention-scope.md)
+  — the finding, the home decision, the ownership rule, the split rationale, the task, the documentation
+  obligations and the proof commands.
+- [`.ai/objectives.yaml`](../../.ai/objectives.yaml) — `OBJ-016` and its criteria.
+
+The defect it repairs was found at the acceptance gate of the previous milestone, not by an audit: the
+`AMD-01` dry run refused a deletion set that named a research record `EB-01` owns. That trace and the
+reason this is a maintenance objective rather than a reopened `OBJ-015` are recorded in the plan, not
+here.
+
 ## Navigation
 
 - [Roadmap entry point](../ROADMAP.md) — the generated view for every current milestone.

@@ -240,3 +240,15 @@ milestones:
       - "C7 · OBJ-015/C7 - amendment transparency"
       - "C8 · OBJ-015/C8 - compatibility and recovery"
 
+  - id: RTN-01
+    track: pwf
+    title: Acceptance retention scope ownership
+    status: planned
+    owner: tech-lead
+    plan: .ai/plans/100-acceptance-retention-scope.md
+    review_by: 2027-01-15
+    accepts_when:
+      - "C1 · OBJ-016/C1 - research ownership, not citation"
+      - "C2 · OBJ-016/C2 - preflight backstop and own-artifact deletion"
+      - "C3 · OBJ-016/C3 - the retention clause states ownership"
+
