@@ -14,7 +14,7 @@ returned task ids only after that payload was returned.
 | Child role | `tech-lead` for the caller, `auditor`, `planner` and `implementor` for the delegated lanes |
 | Loaded skill ids | `implement-plan-multiagent` in the caller (tool call `call_fe90675345f547199feb9c15`); `plan-tasks` in the planner (tool call `call_2a31ae1a119c4107ab2843a0`) |
 | Disposable worktree | `C:\py_dev\mkobi\.worktrees\pwf-01-a20`, `git worktree add --detach ... a857e88f`, removed after this capture was committed |
-| Live corpus | untouched: whole-tree digest in `gentle-falcon` `1651 files, sha256:6a38c21306567d43380f996c7d98503495e70c62a8cbde38f35ec3b54fa0bbff` before the runs and identical after all three stage runs, `git status` clean; `neon-pixel` was never opened |
+| Live corpus | untouched: whole-tree digest in `gentle-falcon` `1651 files, sha256:6a38c21306567d43380f996c7d98503495e70c62a8cbde38f35ec3b54fa0bbff` at 12:36 and identical at 13:00 after the A20/A22 runs; the later A21 post-approval run changed no live file either - `git status` stayed clean and the final `git diff --stat a857e88f..HEAD` lists only `.ai/tasks/validation/` paths. `neon-pixel` was never opened |
 
 ## Evidence shape
 

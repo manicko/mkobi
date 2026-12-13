@@ -14,7 +14,7 @@ run lifts the permission barrier and hands the approved specification to canonic
 | Child role | `analyst` for both `spec-preparation` runs, `researcher` for one bounded investigation, `planner` for the post-approval `plan-tasks` call |
 | Loaded skill ids | `spec-preparation` in both analysts (`call_1b3d828714a246d5828e98ca`, `call_6c9e4e4da8494afaa252d150`); `plan-tasks` in the planner (`call_9c4719933f10458493c93e73`) |
 | Disposable worktree | `C:\py_dev\mkobi\.worktrees\pwf-01-a21`, `git worktree add --detach ... a857e88f`, removed after this capture was committed |
-| Live corpus | untouched: whole-tree digest in `gentle-falcon` `1651 files, sha256:6a38c21306567d43380f996c7d98503495e70c62a8cbde38f35ec3b54fa0bbff` before the runs and identical after all three stage runs, `git status` clean; `neon-pixel` was never opened |
+| Live corpus | untouched: whole-tree digest in `gentle-falcon` `1651 files, sha256:6a38c21306567d43380f996c7d98503495e70c62a8cbde38f35ec3b54fa0bbff` at 12:36 and identical at 13:00 after the A20/A22 runs; the later A21 post-approval run changed no live file either - `git status` stayed clean and the final `git diff --stat a857e88f..HEAD` lists only `.ai/tasks/validation/` paths. `neon-pixel` was never opened |
 
 ## Evidence shape
 
