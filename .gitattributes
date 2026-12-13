@@ -13,3 +13,6 @@
 *.ts text eol=lf
 *.jsx text eol=lf
 *.js text eol=lf
+
+# Validation evidence keeps the exact bytes its SHA-256 records (task 403)
+.ai/tasks/validation/pwf-01-mermaid-render/** -text
