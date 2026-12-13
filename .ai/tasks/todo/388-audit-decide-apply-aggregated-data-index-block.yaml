@@ -212,9 +212,10 @@ extra_context: |
       They are run as gates and are never edited to accommodate the change.
     - T2 protocol: one request carrying all eleven charts, audience `W 30-50`, empty brand
       scope, no date/advertiser/category filters, warm, at least three reads; server
-      `duration_ms` and payload bytes compared against the `df0d98c9` baseline. The report
-      was purged at acceptance, so the harness is recreated under `.ai/tmp/388/`. A
-      regression is a revert, not a re-baseline.
+      `duration_ms` and payload bytes compared against the `df0d98c9` baseline. The baseline is
+      recoverable at `git show df0d98c9:.ai/tasks/validation/perf-01-verification.md` §3, and the
+      harness is recreated under `.ai/tmp/388/` from that artefact. A regression is a revert,
+      not a re-baseline.
     - The invariants hold: 677,349 stored rows on this corpus, one revision increment, one
       atomic commit after the stage timers, unchanged idempotency/revision/confirmation,
       unchanged APPEND additive semantics and per-row `validate_additive_metrics`, and peak
@@ -282,8 +283,9 @@ extra_context: |
   Phase B's clone experiment proves one is part of the same term and Phase C licenses it.
 
   Evidence homes. Phase A/B gate evidence, clone captures, `EXPLAIN (ANALYZE, BUFFERS)`
-  output, `pgstattuple` output and the index-absent failure demonstration live under
-  `.ai/tmp/388/`. The durable decision rows live in `docs/00-overview/decision-register.md`.
+  output, `pgstattuple` output, the sensitivity demonstration and the GIN-absent measurement -
+  with what each established - live under `.ai/tmp/388/`. The durable decision rows live in
+  `docs/00-overview/decision-register.md`.
   The corrected index and UPSERT documentation lives in `docs/09-database/indexes.md` and
   `docs/09-database/schema-processing.md`, with the licensed operator record in
   `docs/09-database/migration-index-policy.md`. Scratch is never the only copy of a durable
@@ -376,18 +378,22 @@ files:
 changes:
   - >-
     Phase A - build the gate. Add `tests/test_aggregated_dims_index_gate.py`. It creates a
-    populated standalone (non-package) dashboard whose `config` has no `package_binding`, so
+    populated standalone (non-package) dashboard whose `config` has no `package_binding`, at the
+    accepted row floor and re-measured at corpus scale, so
     `data_service.py::_refuse_unavailable_dimension` and `dashboard_service.py::
     _effective_filters` do not return early and `dimension_presence` executes. Run
     `dimension_presence_statement` for a key that is present and for a key that is absent;
-    execute each with `EXPLAIN (ANALYZE, BUFFERS)` and assert the three answers plus a
+    execute each with `EXPLAIN (ANALYZE, BUFFERS)` and assert the answers, the access path and a
     measured bound on rows examined/buffers for the present arm. Add a T2-style read variant
     carrying one filter on a field whose option vocabulary is not published; assert the
-    resulting `FilterReadiness` (the presence path is exercised, not the vocabulary arm).
-    Make the gate fail when the GIN is absent by running the same statement against a
-    throwaway database clone with `idx_aggregated_data_dims_gin` dropped, record the failing
-    assertion and the `EXPLAIN` output under `.ai/tmp/388/`, and keep the gate green on the
-    delivered schema.
+    resulting `FilterReadiness` (the presence path is exercised, not the vocabulary arm). Then
+    demonstrate **sensitivity to the access path**: run the same statement against a throwaway
+    database clone with `idx_aggregated_data_dims_gin` dropped, record the observed paths and
+    the `EXPLAIN` output under `.ai/tmp/388/`, and keep the gate green on the delivered schema.
+    The GIN-absent run is recorded as **evidence about the index** whichever way it comes out:
+    if the path changes, that demonstrates the gate's sensitivity; if it does not, the record
+    says so and the sensitivity proof moves to a synthetic case where the path must change.
+    Either outcome satisfies the phase; neither is a failure the phase demands.
   - >-
     Phase A - extend the existing shape tests so a plan-name match is not the only
     assertion. `tests/test_filter_values_consistency.py::TestReadinessProbePlans::
@@ -567,7 +573,11 @@ acceptance_criteria:
     `tests/dashboard_packages/test_dashboard_query_coverage.py`,
     `tests/test_aggregate_row_caps.py::TestAggregateRowCaps` - and the reconstructed T2
     protocol shows no regression: server `duration_ms` and payload bytes compared against the
-    `df0d98c9` baseline, warm, at least three reads.
+    `df0d98c9` baseline, warm, at least three reads. The comparator is the **"warm 6"** row of
+    `git show df0d98c9:.ai/tasks/validation/perf-01-verification.md` §3 - 2,249.732 ms and
+    876,911 B - named as the comparator so acceptance is not a choice; the **"all 9 reads"**
+    row (2,335.750 ms) is named beside it as the alternative that was not adopted, not as a
+    second tolerable outcome.
   - >-
     Phase D criterion D4: any change touching the conflict target exercises a second,
     overlapping publication before acceptance and proves the same conflict grouping as the
@@ -617,7 +627,7 @@ acceptance_evidence:
   - "Phase C criterion C5 (if a `no-go`): this task's own reproducible evidence (the presence-arm cost and access path, and the measured per-insert write cost), the residual's shares as `390` recorded them, and the named next decision."
   - "Phase D criterion D1: one before/after block per applied change with median, range, spread and the accept/revert decision."
   - "Phase D criterion D2: the policy-following revision with the out-of-band build evidence, `tests/test_migration_index_policy.py` green and the `check` migration-drift lane output."
-  - "Phase D criterion D3: the named coverage/refusal cases and `TestAggregateRowCaps` green, plus the reconstructed T2 `duration_ms` and payload bytes against the `df0d98c9` baseline."
+  - "Phase D criterion D3: the named coverage/refusal cases and `TestAggregateRowCaps` green, plus the reconstructed T2 `duration_ms` and payload bytes against the `df0d98c9` benchmark - the `warm 6` row (2,249.732 ms, 876,911 B) as the comparator, with the `all 9 reads` row (2,335.750 ms) named as the alternative not adopted - read from `git show df0d98c9:.ai/tasks/validation/perf-01-verification.md` §3."
   - "Phase D criterion D4: the second overlapping publication run and the proof that the conflict grouping is identical, with no digest or surrogate key in the diff."
   - "Phase D criterion D5: the invariant run (row count, revision, atomic commit, idempotency/confirmation, APPEND merge, `validate_additive_metrics`) and the peak RSS capture per run."
   - "Phase D criterion D6: the `indexes.md` and `schema-processing.md` diffs replacing the stale 'nothing GIN-indexable' claim with the measured `dims ? key` behaviour."

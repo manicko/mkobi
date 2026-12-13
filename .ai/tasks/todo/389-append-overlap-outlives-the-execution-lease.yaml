@@ -63,6 +63,11 @@ description: >-
   echoing the generation, the warning revision and the report digest the batch returned - is
   part of the acceptance path, not an obstacle to work around.
 
+  This task makes a corpus-scale second publication **possible**, and proves it here. It does
+  not hand `390` a starting state: `390`'s append arm publishes onto the dashboard its own fresh
+  arm produced (its criterion P2), and the two states this run records - after the first
+  publication and after the APPEND - are evidence about this run, labelled by event.
+
 goals:
   - >-
     Restore APPEND execution at the recorded corpus scale, as the priority ahead of the
@@ -252,9 +257,12 @@ changes:
     `388`, and carries no publication-path optimisation, no L3/L4 work, no index, no schema and
     no resource value from `386`.
   - >-
-    Leave the corpus-scale starting point recorded for `390`: the dashboard id, its revision,
-    its row count and its table state after the APPEND, so the end-to-end profile's APPEND arm
-    has a declared starting point rather than an assumed one.
+    Record **both** states of the acceptance run, and say which is which: the dashboard's state
+    after the **first** publication (677,349 stored rows, `published_revision` 1) and its state
+    after the **APPEND** (`published_revision` 2, totals doubled per key, one commit). The two
+    are labelled by event, not left as one "table state", so no later reader can mistake the
+    post-append state for the pre-append one. This task makes the second publication *possible*;
+    it does not hand any successor a starting state to reuse.
 
 acceptance_criteria:
   - >-
@@ -314,8 +322,9 @@ acceptance_criteria:
   - >-
     The delivery keeps the priority it was given: the fix is its own delivery, it carries no
     publication-path optimisation, no index, schema, partition or resource change and none of
-    `386`'s licensed scope, and the recorded starting point for `390`'s APPEND arm (dashboard,
-    revision, row count, table state) is written down rather than assumed.
+    `386`'s licensed scope, and the acceptance run records both of its states - after the first
+    publication (677,349 rows, revision 1) and after the APPEND (revision 2, totals doubled) -
+    labelled by event, with no claim that a successor reuses either as a starting state.
   - >-
     The corpus-scale run is its own evidence and not a projection: the overlap pass's total
     duration at 677,349 stored rows and the number of lease renewals it performed are measured
@@ -359,8 +368,9 @@ acceptance_evidence:
     scale at which the old code ceased to start.
   - >-
     Criterion 10: the delivery's changed-path list against the provenance rule (no PERF-02
-    change, no index, schema or resource change), and the recorded dashboard id, revision, row
-    count and table state handed to `390`.
+    change, no index, schema or resource change), and the two labelled states of the acceptance
+    run (after the first publication, and after the APPEND) recorded as evidence about this
+    task's own run.
   - >-
     Criterion 11: the corpus-scale run's `overlap_ms`, its renewal count and its per-row
     quotient, with the projection of 176-189 s from 0.26-0.28 ms per stored row and the observed

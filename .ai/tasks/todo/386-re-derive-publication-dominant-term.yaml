@@ -160,9 +160,10 @@ extra_context: |
   `src/mkobi/db/models/aggregated_data.py` - is **read-only in Phases A and B**:
   per-flush timing, captured statements, scratch copies and clone experiments live in
   `.ai/tmp/386/`, and no instrumentation is committed under `src/`. This task was the writer
-  of that path in Phase D, after Phase C licensed the scope; its remaining work is governance
-  only - the Phase E record and this task file - and it touches no worker, manager or model
-  file. Task `389` later shares `ingestion_batch_worker.py` and lands alone before `390` and
+  of that path in Phase D, after Phase C licensed the scope; every code target in its `files`
+  list is that Phase D delivery, already made. Its remaining work is governance only - the
+  Phase E record and this task file - and it edits no worker, manager or model file from here.
+  Task `389` later shares `ingestion_batch_worker.py` and lands alone before `390` and
   `388`, so the tasks are serialised by dependency rather than by a claim of exclusive
   ownership. If a measurement needs a temporary branch of the code, it is a scratch
   copy under `.ai/tmp/386/`, never a commit on the publication files.
@@ -293,6 +294,13 @@ extra_context: |
       is updated in the same delivery);
     - peak worker RSS stays inside the 512 MiB ceiling.
 
+# Write scope, stated so it is not misread as current intent. Every code, test and migration
+# target in this list is the Phase D delivery, ALREADY MADE: the licensed scope was applied and
+# its commits are in history. The remaining write scope of this task is the Phase E record
+# (`.ai/research/386-publication-optimisation.md`, plus the outcome sections of the other three
+# research artefacts) and this task file only - no worker, manager or model file is edited from
+# here. The list is kept because it is what the task was dispatched to touch, not because those
+# edits are still owed.
 files:
   - path: .ai/research/386-publication-architecture.md
     targets:
@@ -535,9 +543,11 @@ acceptance_criteria:
     Phase C, run `git diff --quiet -- src tests alembic`; if `$LASTEXITCODE -ne 0`, stop.
     Run `git status --porcelain -- src tests alembic`; if non-empty, stop. On each success,
     append a UTC timestamp and `git rev-parse HEAD` to the monotonic append-only record
-    `.ai/tmp/386/phase-a-b-tree-checks.log`; a later re-checkpoint is appended, never
-    overwritten, and the delivery check reads the **last entry before Phase C** as its
-    baseline. This is a recorded checkpoint, not a delivery-time `tests_to_run` clean-tree
+    `.ai/tmp/386/phase-a-b-tree-checks.log`; a later re-checkpoint may be appended, never
+    overwritten. The log is evidence that the Phase A and Phase B checkpoints happened; it is
+    **not** the delivery range's anchor - D7 pins the literal baseline commit
+    `6e29a20293eb2e8a1e417794fef6e059735700a7`, so a permitted later re-checkpoint cannot move
+    the range. This is a recorded checkpoint, not a delivery-time `tests_to_run` clean-tree
     assertion. `.\Makefile.ps1 test-select
     tests/dashboard_packages/test_batch_publication.py` is green on that unmodified tree.
     The audit records the eleven-archive corpus import as the **manual measurement
@@ -848,7 +858,7 @@ acceptance_evidence:
   - "Phase A criterion A3: the assumptions table and the invalidation condition for each."
   - "Phase A criterion A4: the split table with per-component seconds, shares of `store_ms` and the reconciliation arithmetic including the remainder, over at least three runs with median, range and the spread that Phase D uses as its threshold; the captured upsert statement, EXPLAIN output, `pg_stat_user_indexes`/size captures, the diagnostic index-dropped comparison, and the per-flush distribution with the bimodality statement."
   - "Phase A criterion A5: the environment manifest (images, cgroups, PostgreSQL settings, corpus, policy), the fresh-dashboard run protocol, and peak RSS per run against the 512 MiB ceiling."
-  - "Phase A criterion A6: the `git diff --quiet -- src tests alembic` exit 0 and the empty `git status --porcelain -- src tests alembic` output at the end of Phases A and B, the append-only `.ai/tmp/386/phase-a-b-tree-checks.log` with exactly two `HEAD` plus timestamp entries, the green `test_batch_publication.py` run on an unmodified tree, and the manifest's corpus checksum, policy and cgroup readings declared as the manual measurement protocol."
+  - "Phase A criterion A6: the `git diff --quiet -- src tests alembic` exit 0 and the empty `git status --porcelain -- src tests alembic` output at the end of Phases A and B, and the append-only `.ai/tmp/386/phase-a-b-tree-checks.log` whose first two entries are the Phase A and Phase B checkpoints (`HEAD` plus UTC timestamp each) - later re-checkpoints are permitted, are appended rather than overwritten, and cannot move D7's range because it is pinned to the literal baseline commit; the green `test_batch_publication.py` run on an unmodified tree, and the manifest's corpus checksum, policy and cgroup readings declared as the manual measurement protocol."
   - "Phase A criterion A7: the ranked candidate table with mechanism, arithmetic, adoption cost, blast radius, verification and falsifier per entry."
   - "Phase B criterion B1: the three named lane reports, the recorded verbatim brief checksum, one session identity per lane, and the statement that each ran without a view of the others."
   - "Phase B criterion B2: each lane's mechanism, arithmetic, cost, blast radius, verification, falsifier and do-not-take list."
@@ -863,7 +873,7 @@ acceptance_evidence:
   - "Phase D criterion D4: the diff review showing no cap/timeout/budget/deadline change, no validation removal, and the rejected-candidate list with rejecting measurements."
   - "Phase D criterion D5: the docs diff (only where behaviour moved), the research record, and proof `.ai/roadmap.yaml` is untouched."
   - "Phase D criterion D6: the named coverage/refusal cases in `tests/dashboard_packages/test_dashboard_query_coverage.py` and `tests/test_aggregate_row_caps.py::TestAggregateRowCaps` green with no regression; the statement that D6 is satisfied by absence, because no read-path change shipped, with the two `df0d98c9` baseline rows cited from `git show df0d98c9:.ai/tasks/validation/perf-01-verification.md` §3 and no comparator rows added; plus `test_migration_index_policy.py` green and the policy-following revision/out-of-band build evidence if an index change is licensed."
-  - "Phase D criterion D7: the empty `git diff --quiet df0d98c9 -- tests/test_aggregate_row_caps.py tests/test_migration_index_policy.py tests/dashboard_packages/test_dashboard_query_coverage.py docs/09-database/migration-index-policy.md` (explicit non-zero check), the clean `src tests alembic` delivery check with only the listed task artefacts exempt, and the validated `git log --format=%s <last-entry-before-Phase-C>..HEAD` showing the standalone `decision(PERF-02):` register commit first, then only `research(PERF-02):` or `perf(PERF-02):` commits."
+  - "Phase D criterion D7: the empty `git diff --quiet df0d98c9 -- tests/test_aggregate_row_caps.py tests/test_migration_index_policy.py tests/dashboard_packages/test_dashboard_query_coverage.py docs/09-database/migration-index-policy.md` (explicit non-zero check), the clean `src tests alembic` delivery check with only the listed task artefacts exempt, and the output of the pinned command `git log --format=%s 6e29a20293eb2e8a1e417794fef6e059735700a7..<decision commit>` (the `tests_to_run` line quoted verbatim, with its own checks) showing the standalone `decision(PERF-02):` register commit first, then only `research(PERF-02):` or `perf(PERF-02):` commits up to a final `decision(PERF-02):` governance commit that touches no `src`, `tests` or `alembic` path."
   - "Completion criterion G1: the delivery record showing Phase D landed or the `no-go` was recorded at Phase C."
   - "Phase E criterion E1: the split table in `.ai/research/386-publication-architecture.md` and its consolidated form in `.ai/research/386-publication-validation.md` §1.3 and §5.4(a), with each component's share, the reconciliation arithmetic, the explicit 2.52 % unattributed remainder, the corrected `execute_ms` label and the derived-figure labels; plus the `Phase E` section on the recorded shares and the 0.74 pp difference in `.ai/research/386-publication-optimisation.md`, quoted, showing the medians explanation is recorded where the split is read."
   - "Phase E criterion E2: the L1 commit record and its artefact set - the per-side document-stream sha256 pair (20f5ad31...), the dims-only digest pair (f70c8aa3...), the 677,349-row and one-revision result, the `tests/test_storage_manager.py` counting tests for both empty-map shapes and the populated negative control (one render, merge to 12.0 / observed 3), the ordering test, the oracle (c) slice record (80,688 keys, 0 mismatches, 322,752 + 161,376 counts with none odd, revision 1 -> 2, one `publication_committed` per batch), the atomicity reading after the aborted corpus-scale attempts, and the quoted non-mutation paragraphs in `_merge_additive_chunk` and `_write_set_based`."

@@ -55,9 +55,9 @@ goals:
     envelope, carrying its whole-run figures and citing `386`'s recorded internal split rather
     than re-deriving it.
   - >-
-    Produce the matching APPEND reference profile of the same corpus onto a dashboard that
-    already holds it, so the production re-load shape has a measured reference for the first
-    time.
+    Produce the matching APPEND reference profile by publishing the same corpus onto the
+    dashboard this task's own fresh arm produced, so the production re-load shape has a measured
+    reference for the first time.
   - >-
     Measure the host as a duty cycle - the fraction of wall time a fixed workload loses - as a
     reported figure of the profile in its own right, and so every later comparison can be
@@ -265,20 +265,24 @@ acceptance_criteria:
     peak worker RSS - and `390` does not re-open or re-derive `386`'s internal split of
     `store_ms`: it cites `.ai/research/386-publication-architecture.md` §6.3 and
     `.ai/research/386-publication-validation.md` §5.4(a) for that split, which stands as
-    recorded. The new measurements this task owns are exactly three - the untimed publication
-    remainder as a span (P6), the append path's per-row cost against the fresh path's (P5) and
-    the staging decode-versus-construction split (P4). The two profiles are separate records,
+    recorded. The new measurements this task owns are exactly four, in the order the criteria
+    state them: the staging decode-versus-construction split (P4), the append path's per-row cost
+    against the fresh path's (P5), the untimed publication remainder as a span (P6) and the
+    duty-cycle figures as a headline result (P3). The two profiles are separate records,
     each denominator is named, and no figure from one arm is compared with the other without
     stating which denominator it is on.
   - >-
-    P2 - the APPEND arm starts where `389` left the corpus, and no substitute state counts. The
-    dashboard the APPEND arm profiles is the one task `389` produced: it already holds the
-    recorded corpus at 677,349 stored rows with the revision and table state `389` recorded, so
-    the arm is the production re-load shape and not a re-creation of it. The arm's own
-    completion contract - `AWAITING_CONFIRMATION` with `level: key_overlap`, the confirmation
-    round trip, terminal `completed`, one revision increment, one commit, 677,349 unique keys
-    and totals exactly doubled per key - is `389`'s criterion 1 and 2 and is cited here, not
-    restated or re-accepted. A profile taken on a slice, a partial corpus, a dashboard built by
+    P2 - the APPEND arm starts from the dashboard `390`'s own fresh arm produced, and no
+    substitute state counts. The fresh arm publishes the eleven members onto a fresh disposable
+    dashboard; that dashboard - 677,349 stored rows at revision 1, exactly the state the fresh
+    arm's record captured - is the dashboard the APPEND arm then publishes the same eleven
+    members onto. The append arm is therefore self-contained: it consumes no state recorded by
+    another task, and its numerical expectation is the doubling of **the fresh arm's own per-key
+    values** in that same run set, never a comparison against a stored third-party state. It
+    must traverse the path `389` established, whose shape is cited rather than restated -
+    `AWAITING_CONFIRMATION` with `level: key_overlap`, the confirmation echo, then terminal
+    `completed` with one revision increment and one commit (`389` criterion 1). A profile taken
+    on a slice, a partial corpus, a dashboard built by
     another route, or a first publication onto an empty dashboard does not satisfy this
     criterion, and the arm is reported as not run if the corpus-scale APPEND cannot start or
     cannot be confirmed.
@@ -337,12 +341,13 @@ acceptance_evidence:
     the three new measurements (P4, P5, P6) with the statement that no other component was
     re-derived.
   - >-
-    P2: the starting state `389` handed over (dashboard id, 677,349 stored rows, revision and
-    table state) quoted from `389`'s record, and the arm's terminal completion cited to `389`'s
-    criteria 1 and 2 with the confirmation round trip named; the record states that the
-    completion contract is `389`'s and is not restated, and names the substitute states (slice,
-    partial corpus, other-route dashboard, first publication onto an empty dashboard) that do
-    not satisfy this criterion.
+    P2: the fresh arm's own recorded end state quoted (dashboard id, 677,349 stored rows,
+    revision 1) as the append arm's start, the `AWAITING_CONFIRMATION` / `key_overlap` stop and
+    the confirmation echo, the terminal `completed` with one revision increment and one commit
+    cited to `389` criterion 1, and the per-key doubling compared against **the fresh arm's own
+    values** in the same run set; the record names the substitute states (slice, partial corpus,
+    other-route dashboard, a dashboard whose revision is not the fresh arm's) that do not
+    satisfy this criterion.
   - >-
     P3: the duty-cycle log with the long uninstrumented run's floor, median, mean, burst
     duration, burst rate, the lost fraction of wall time as the profile's own headline figure
