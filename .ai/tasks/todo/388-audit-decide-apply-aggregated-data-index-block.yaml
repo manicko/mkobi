@@ -6,16 +6,20 @@ type: implementation
 status: pending
 priority: high
 
-# Ordered after 386 on purpose, and now after 389 and 390 as well. 386's Phase D landed the
-# Python-side change it kept (L1), rejected (L2) and deferred (L3/L4); 389 restores the
-# corpus-scale APPEND this task must be able to measure; 390 produces the reference profile
-# this task's numbers may be compared against. The index block is decided only after all
-# three, and its claims must name the path they were measured on. Task id 387 is retired and
-# is never reused.
+# Ordered after 386 on purpose, and now after 389, 390 and the test-gate restoration as well.
+# 386's Phase D landed the Python-side change it kept (L1), rejected (L2) and deferred (L3/L4);
+# 389 restores the corpus-scale APPEND this task must be able to measure; 390 produces the
+# reference profile this task's numbers may be compared against; and 391 profiles the test gate
+# this task's Phase B-D need. 381 is deliberately absent: it may become a no-op, and a
+# dependency on a withdrawn task would block this one for nothing. Phase A is delivered
+# (`b1c892e6`) and is not re-opened by any of these edges. Task id 387 is retired and is never
+# reused; 382 is withdrawn and its id is never reused either.
 depends_on:
   - "386"
   - "389"
   - "390"
+  - "391"
+  - "383"
 
 source_reference: df0d98c9
 source_section: "PERF-02 residual index block - the clone-diagnostic index maintenance share is 79.4 % of the clone insert, the GIN alone 54.6 % of it (W-3: a diagnostic replay, not a transferable per-row constant), the unique ((dims)::text) btree 1.68 GB live; three lanes disagreed on whether the GIN is load-bearing"
@@ -41,12 +45,12 @@ description: >-
   acceptance, because splitting them would let a measurement be accepted while the change it
   licenses is never judged. Phase A builds the missing gate and proves it is **sensitive** -
   able to detect a change in the access path - and names an adjudicator who is not the executor.
-  Phase B
-  measures the GIN's per-insert cost, its benefit on the presence arm, the unique btree's
-  true size against bloat, and a btree directly on `jsonb` versus the `::text` expression.
+  Phase B is two measurements: the presence arm's access path on the **delivery store** for the
+  reachable shape, and the arbiter's width versus bloat.
   Phase C records one decision-register row per ruling the evidence forces - or records that
   the evidence cannot separate "unused" from "unexercised", in which case no change is
-  licensed. Phase D applies only what Phase C licensed. A measured `no-go` is a valid
+  licensed. Phase D applies only what Phase C licensed; if C licenses no index change, D is the
+  docstring correction and nothing else. A measured `no-go` is a valid
   terminal outcome under `PERF-R4`. The task completes only when Phase D lands or Phase C
   records the `no-go`.
 
@@ -55,9 +59,8 @@ goals:
     Build the gate that can detect a change in the presence arm's access path, before any
     measurement or change, and have it adjudicated by a lane that is not the executor.
   - >-
-    Measure, on the delivered code and against `390`'s reference profile, what the GIN costs per
-    insert and what it buys on the presence arm, and separate the unique btree's true size from
-    bloat.
+    Measure, on the delivery store, whether the presence arm's access path uses the GIN for the
+    reachable production shape, and separate the unique arbiter's true width from bloat.
   - >-
     Record one decision-register row per ruling the evidence forces, with its rejected
     alternative and reopening condition, in a commit that stands alone before any code commit.
@@ -78,13 +81,13 @@ extra_context: |
   rejected and removed, and `L3` and `L4` are deferred with named reopening conditions. The
   measurement window was closed unrun - the host loses ~22.8 % of wall time to minute-scale
   bursts, so it cannot resolve a 2.6-3.2 % effect - and `386` records a measured `no-go` for
-  its unspent licence. What follows for this task: the index block may be measured **only**
-  against task `390`'s reference profile, on **both** publication paths - a fresh publication
-  and an APPEND onto an already-published dashboard - and every claim this task makes, in
-  Phase B, Phase C or the decision-register row, must name which of the two paths it was
-  measured on. The ordering is fixed: restore APPEND execution at corpus scale (`389`), then
-  the end-to-end profile of both paths (`390`), and only then this decision; `depends_on`
-  carries all three. No further publication-path optimisation is proposed or dispatched before
+  its unspent licence. What follows for this task: the index block is measured against
+  task `390`'s reference profile where the claim is **comparative** - a before/after or a
+  figure compared across time - and a claim that is not comparative (a path observed, a
+  count taken) needs no such comparison and must not invent one. Every comparative claim names
+  the path it was measured on. The ordering is fixed: restore APPEND execution at corpus scale
+  (`389`), then the end-to-end profile of both paths (`390`), and only then this decision. No
+  further publication-path optimisation is proposed or dispatched before
   that profile exists, and the index block is not an exception to it.
   The residual is the index block: on the recorded PERF-01 corpus publication is 311.558 s
   of a 450.317 s T1 (69.2 %). The two index figures that follow are clone-diagnostic (`W-3`):
@@ -96,6 +99,13 @@ extra_context: |
   `((dims)::text)` btree is 1.68 GB live against a 128 MB `shared_buffers`. Three lanes
   independently ranked the index block first and disagreed on one question: is the GIN
   load-bearing for the readiness presence path, or dead weight?
+
+  Phases B-D wait for the test gate to be restored. Task `391` profiles `test-fresh`, `383` is
+  its own defect diagnosis and `381` may be a no-op depending on what `391` measures; `388`'s
+  Phase B, C and D run only once that gate completes and reports every verdict at a pinned
+  revision. **Phase A is delivered** - commit `b1c892e6` plus the conditions recorded with it -
+  and none of these dependencies re-opens it: the gate, its sensitivity demonstration, its
+  adjudicator and its baseline stand as delivered.
 
   The disagreement is real, and it is a gate problem, not a database problem.
   `AggregatedDataRepository.dimension_presence_statement` emits `dims ? key`
@@ -148,53 +158,26 @@ extra_context: |
       advice: a gate written by the change's proponent and accepted by the same party is not a
       gate.
 
-  Phase B - measure, on the delivered code, against `390`'s reference profile and the recorded
-  environment.
-    - What the GIN costs per insert - **clone-based research, kept and marked**. The maintainer
-      keeps this research in Phase B, on these exact terms: it runs the same publication
-      workload with and without the GIN on a **throwaway clone**, as an `INSERT ... SELECT`
-      replay with the GIN built at default `fastupdate`, plus **one 8,000-row upsert
-      demonstration** of the production statement shape; keep the unique conflict target, and
-      derive a per-row CPU constant (difference in seconds divided by rows) and a per-flush
-      figure. Corroborate with `pg_stat_user_indexes.idx_tup_write` and index size/build time.
-      Report client and server time separately where possible; anything that cannot be
-      separated is reported as unattributed, never assigned by guess. **Its consequence is part
-      of the method, not a footnote:** the ratios are valid for what that replay measured and
-      are not transferable per-row constants for the working process, because the replay is not
-      the flush-shaped upsert into a populated index inside one long transaction.
-    - **Provenance travels with every figure that research produces.** Each clone-derived
-      number is recorded with its provenance - throwaway clone, `INSERT ... SELECT`,
-      default `fastupdate`, one 8,000-row upsert demonstration, and the limits above - in the
-      same sentence or the same table row, and is **never** presented as a production
-      measurement: not in the Phase C ruling, not in the decision-register row, not in the
-      milestone record. A figure separated from that marking is a defect in the record.
-    - What the GIN buys on the presence arm: rows examined, buffers and execution time with
-      and without it, on a populated table, for both the key-present and key-absent answers.
-      The key-absent arm scans the dashboard's slice by design; the question is the
-      key-present arm, where the GIN can stop early and a dashboard-prefix scan cannot.
-    - The unique btree's true size separated from bloat: `pgstattuple` (`avg_leaf_density`,
-      `free_percent`, `leaf_fragmentation`) plus `avg(octet_length(dims::text))`, `max` and a
-      percentile spread, against the key width the lanes disagree on. Report live bytes,
-      total relation bytes and the bloat delta separately; a single number is not a
-      measurement of the key.
-    - The price of a btree directly on `jsonb` versus the `::text` expression. PostgreSQL 19
-      ships btree operator classes for `jsonb`, so the code comment on
-      `AggregatedData.__table_args__` ("JSONB requires cast to text for uniqueness") and the
-      `schema-processing.md` statement that a plain `dims` conflict target cannot exist are
-      false as written. Measure both shapes on a clone: index size, build time, insert cost,
-      and the exactness of the conflict grouping on a populated table. The task corrects the
-      comment and the doc with the measurement, whether it confirms or refutes the direct
-      `jsonb` btree.
-    - The `insert-only` corpus meant the APPEND merge path was unmeasured when `386` ran; it
-      is measured by task `390`, whose record is cited rather than re-measured here. Any change
-      touching the conflict target must exercise a second, overlapping publication before it
-      can be accepted, and must prove the same conflict grouping as the current
-      `((dims)::text)` target.
+  Phase B - two measurements, on the delivery store and the recorded environment.
+    - **(i) The presence arm's access path, on the delivery store.** Run
+      `dimension_presence_statement` for the key-present and key-absent answers against the
+      **reachable production shape** - a standalone dashboard holding its own rows as a minority
+      among other dashboards' mass - with the index in place, under `EXPLAIN (ANALYZE, BUFFERS)`
+      at the default planner settings, recording the access path plus rows examined, buffers and
+      execution time for each answer. **If the path uses the index, the index is used and
+      dropping it is not considered**: that is the decision (i) exists to make, and it is made
+      on the delivery store rather than on a clone. If the path does not use it, the record
+      names the path it used instead.
+    - **(ii) The arbiter's width versus bloat.** On the same store: `count(*)`,
+      `avg(octet_length(dims::text))` with `max` and a percentile spread, and `pgstattuple`
+      (`avg_leaf_density`, `free_percent`, `leaf_fragmentation`) **when the extension is
+      available**. Report live bytes, total relation bytes and the bloat delta separately; a
+      single number is not a measurement of the key.
 
   Phase C - decide, on the evidence, one row per ruling.
     - One row in `docs/00-overview/decision-register.md` per ruling the evidence forces: the
-      GIN's necessity and the conflict-target shape. Each row carries the gate evidence, the
-      rejected alternative and the reopening condition.
+      GIN's necessity, and any further ruling the evidence supports. Each row carries the gate
+      evidence, the rejected alternative and the reopening condition.
     - The ruling is written by a documentation owner dispatched by the tech lead, who is not
       the executor that measured, and the register commit stands alone before any code commit.
       This is a condition of the phase: a ruling recorded by the party it judges is not a
@@ -248,7 +231,7 @@ extra_context: |
       worker RSS inside the 512 MiB ceiling.
     - A measured `no-go` is a valid terminal outcome under `PERF-R4`: apply nothing, record
       the withdrawal on **this task's own** reproducible evidence - the presence-arm cost and
-      access path with and without the GIN, and the measured per-insert write cost - together
+      access path, and the measured arbiter width and bloat figures - together
       with the residual's measured share of the publication phase and of T1 as `390` recorded
       them, and the named next decision. `388` does not produce a publication split and must
       not claim one; `386`'s split stands as recorded and is cited.
@@ -442,35 +425,22 @@ changes:
     suite, record the exact baseline output and `git rev-parse HEAD` under `.ai/tmp/388/`.
     No source or schema change is made in Phase A.
   - >-
-    Phase B - price the GIN per insert. On a disposable clone with the same schema, run the
-    recorded publication workload with and without `idx_aggregated_data_dims_gin` (the unique
-    conflict target stays). Report the per-row CPU constant and the per-flush delta, separate
-    client round trip from server execution where possible, and corroborate with
-    `pg_stat_user_indexes.idx_tup_write`, index size and build time. Label the clone
-    comparison diagnostic: nothing ships from it.
+    Phase B - observe the presence arm's access path on the delivery store. Run the exact
+    `dimension_presence_statement` for the key-present and key-absent answers against a
+    standalone dashboard holding its own rows as a minority among other dashboards' mass, with
+    `EXPLAIN (ANALYZE, BUFFERS)` at the default planner settings and the index in place; record
+    the path, rows examined, buffers and execution time. If the path uses the index, dropping it
+    is not considered.
   - >-
-    Phase B - price the GIN on the presence arm. On a populated table, run the exact
-    `dimension_presence_statement` for the key-present and key-absent answers with
-    `EXPLAIN (ANALYZE, BUFFERS)`, with and without the GIN, and record rows examined, buffers
-    and execution time. Report what the GIN actually buys and on which answer.
-  - >-
-    Phase B - separate the unique btree's true size from bloat. Run `pgstattuple` on
-    `uq_aggregated_data_dashboard_graph_dims` (`avg_leaf_density`, `free_percent`,
-    `leaf_fragmentation`) and compute `avg`, `max` and a percentile spread of
-    `octet_length(dims::text)` against the key width the lanes disagree on. Report live
-    bytes, total relation bytes and the bloat delta separately.
-  - >-
-    Phase B - price a btree directly on `jsonb` versus the `::text` expression. On a clone,
-    build a unique btree on `dims` directly (PostgreSQL 19 btree operator classes) and the
-    current `((dims)::text)` expression; measure index size, build time, insert cost and the
-    exactness of the conflict grouping on a populated table. Prove or refute the code
-    comment on `AggregatedData.__table_args__` ("JSONB requires cast to text for uniqueness")
-    and the matching `schema-processing.md` claim with the measurement. Any conflict-target
-    shape change must be exercised by a second, overlapping publication.
+    Phase B - separate the arbiter's width from bloat on that store. `count(*)`,
+    `avg(octet_length(dims::text))` with `max` and a percentile spread, and `pgstattuple` when
+    the extension is available; report live bytes, total relation bytes and the bloat delta
+    separately.
   - >-
     Phase C - decide. Write one row per ruling in `docs/00-overview/decision-register.md`:
-    the GIN's necessity and the conflict-target shape. Each row states the gate evidence, the
-    rejected alternative and the reopening condition. If the GIN is shown to be dead weight
+    the GIN's necessity, and any further ruling the evidence supports. Each row states the gate
+    evidence, the rejected alternative and the reopening condition. If the GIN is shown to be
+    dead weight
     for the presence arm on a populated table, the row records that as a measurement, not an
     `idx_scan = 0` inference. If the evidence cannot separate "unused" from "unexercised",
     the row says so and licenses no change. Commit the register rows alone before any code
@@ -502,7 +472,7 @@ changes:
   - >-
     Phase D - close or record the `no-go`. If Phase C records a `no-go`, apply nothing and
     record the withdrawal on this task's own reproducible evidence (the presence-arm cost and
-    access path, and the measured per-insert write cost), with the residual's shares as `390`
+    access path, and the measured arbiter width and bloat figures), with the residual's shares as `390`
     recorded them and the named next decision. The task is complete only when Phase D lands or
     Phase C records that `no-go`.
 
@@ -544,40 +514,22 @@ acceptance_criteria:
     executed presence-arm assertion so a plan-name match alone cannot satisfy it; no source or
     schema change is made in Phase A.
   - >-
-    Phase B criterion B1: the GIN's per-insert cost is measured on a clone with and without
-    it - a per-row CPU constant and a per-flush delta, with client round trip and server
-    execution separated where possible, corroborated by `pg_stat_user_indexes.idx_tup_write`,
-    index size and build time - and the clone comparison is labelled diagnostic.
+    Phase B criterion B1: the presence arm's access path is observed on the **delivery store**
+    for the reachable production shape - a standalone dashboard holding its own rows as a
+    minority among other dashboards' mass - for the key-present and key-absent answers, with the
+    index in place, under `EXPLAIN (ANALYZE, BUFFERS)` at the default planner settings, recording
+    the path plus rows examined, buffers and execution time. If the path uses the index, the
+    record says so and dropping it is not considered; if it does not, the record names the path
+    it used instead. Each figure is attributed to that store and not transferred from a clone.
   - >-
-    Phase B criterion B2: the GIN's effect on the presence arm is measured on a populated
-    table for both answers, with rows examined, buffers and execution time recorded with and
-    without it; the report states which answer the GIN actually helps and by how much. **Every
-    figure is cited by arm and never by the clone alone:** **10,001 tuples / 1.44 ms** belongs to
-    the **100,000-row dashboard inside the 887,349-row clone** - not to the 677,349-row
-    standalone dashboard; **782,350 tuples / ~101 ms** belongs to the **677,349-row standalone
-    dashboard on that same clone**, scanned; and **1 tuple / 0.031 ms with an empty GIN bitmap**
-    belongs to the **delivery store** at 677,349 rows. The clone's negative-arm path and the
-    delivery store's disagree at nominally the same data, so **neither is the recorded scale**,
-    and Phase B must re-measure the negative arm without the GIN **on the delivery store**
-    before any ruling calls the index necessary or dead at that scale.
-  - >-
-    Phase B criterion B3: the unique btree's true size is separated from bloat using
-    `pgstattuple` (`avg_leaf_density`, `free_percent`, `leaf_fragmentation`) plus `avg`, `max`
-    and a percentile spread of `octet_length(dims::text)`, reported against the key width the
-    lanes disagree on, with live bytes, total relation bytes and the bloat delta distinct.
-  - >-
-    Phase B criterion B4: a btree directly on `jsonb` is priced against the `((dims)::text)`
-    expression on a clone - size, build time, insert cost and the exactness of the conflict
-    grouping - and the code comment and the `schema-processing.md` claim are corrected with
-    the measurement, confirming or refuting the direct `jsonb` btree.
-  - >-
-    Phase B criterion B5: the evidence either separates "unused" from "unexercised" with a
-    measurement on a populated table, or states explicitly that it cannot and names the
-    measurement that would.
+    Phase B criterion B2: the arbiter's width is separated from bloat on the same store -
+    `count(*)`, `avg(octet_length(dims::text))` with `max` and a percentile spread, and
+    `pgstattuple` when the extension is available - with live bytes, total relation bytes and the
+    bloat delta reported distinctly.
   - >-
     Phase C criterion C1: one row per ruling is written in
-    `docs/00-overview/decision-register.md` - the GIN's necessity and the conflict-target
-    shape - each carrying the gate evidence, the rejected alternative and the reopening
+    `docs/00-overview/decision-register.md` - the GIN's necessity, and any further ruling the
+    evidence forces - each carrying the gate evidence, the rejected alternative and the reopening
     condition. The row is written by a documentation owner dispatched by the tech lead who is
     not the executor that measured, which is a condition of the phase, not advice. The same
     Phase C delivery includes the **docstring correction** at
@@ -611,8 +563,8 @@ acceptance_criteria:
     starts.
   - >-
     Phase C criterion C5: a `no-go` is accepted only on this task's own reproducible evidence -
-    the presence-arm cost and access path with and without the GIN on a populated standalone
-    dashboard, and the measured per-insert write cost - together with the residual's measured
+    the presence-arm cost and access path on a populated standalone
+    dashboard, and the measured arbiter width and bloat figures - together with the residual's measured
     share of the publication phase and of T1 as `390` recorded them, and a named next decision
     (owner and reopening condition, or a named successor). This task does not produce a
     publication split and does not claim one. The withdrawal also states whether the index
@@ -664,7 +616,7 @@ acceptance_criteria:
   - >-
     Phase D criterion D8: if Phase C records a `no-go`, nothing is applied and the withdrawal
     records this task's own reproducible evidence (the presence-arm cost and access path, and
-    the measured per-insert write cost), the residual's measured share of the publication phase
+    the measured arbiter width and bloat figures), the residual's measured share of the publication phase
     and of T1 as `390` recorded them, and the named next decision.
   - >-
     Completion criterion G1: the task is complete only when Phase D lands or Phase C records
@@ -677,16 +629,13 @@ acceptance_evidence:
   - "Phase A criterion A3: the T2-style vocabulary-silent filtered read, the captured presence statement and the asserted `FilterReadiness` verdict."
   - "Phase A criterion A4: the throwaway-clone run with `idx_aggregated_data_dims_gin` dropped, the observed paths recorded under `.ai/tmp/388/`, the sensitivity proof on whichever case showed the change (the clone, or the synthetic case when the clone showed none), the statement of which outcome occurred and what it says about the index, and the green run on the delivered schema."
   - "Phase A criterion A5: the recorded baseline output plus `git rev-parse HEAD`, and the extended `test_both_probe_arms_reach_their_indexes` with the executed presence-arm assertion."
-  - "Phase B criterion B1: the clone with/without-GIN publication comparison, the per-row and per-flush deltas, the `pg_stat_user_indexes.idx_tup_write` capture and the diagnostic label."
-  - "Phase B criterion B2: the populated-table presence-arm measurement with and without the GIN, with rows/buffers/time per answer, each figure attributed to its arm (10,001 tuples / 1.44 ms for the 100,000-row dashboard inside the 887,349-row clone; 782,350 tuples / ~101 ms for the 677,349-row standalone dashboard on that same clone; 1 tuple / 0.031 ms with an empty GIN bitmap for the delivery store at 677,349 rows), the statement of what it buys, and the negative-arm re-measurement without the GIN on the delivery store."
-  - "Phase B criterion B3: the `pgstattuple` output and the `octet_length(dims::text)` distribution against the disputed key width, with live/total/bloat separated."
-  - "Phase B criterion B4: the direct-`jsonb` versus `::text` btree comparison (size, build, insert cost, exact conflict grouping) and the corrected code comment and doc claim."
-  - "Phase B criterion B5: the explicit statement that the evidence separates or cannot separate 'unused' from 'unexercised', with the measurement that would settle it if it cannot."
+  - "Phase B criterion B1: the presence-arm `EXPLAIN (ANALYZE, BUFFERS)` capture on the delivery store for the reachable shape, both answers, the access path and rows/buffers/time, and the statement that the index is used (and dropping it not considered) or the path actually taken."
+  - "Phase B criterion B2: the `count(*)`, `octet_length(dims::text)` distribution and `pgstattuple` output where available, with live/total/bloat separated."
   - "Phase C criterion C1: the quoted decision-register rows, one per ruling, each with gate evidence, rejected alternative and reopening condition, the named documentation owner (not the measuring executor) who wrote them, and the corrected `dimension_presence_statement` docstring committed as the first commit after the standalone register commit."
   - "Phase C criterion C2: the ruling's cited populated-table presence-arm measurement, not `idx_scan = 0`, with each cited figure attributed to its arm and no figure transferred between the 100,000-row dashboard inside the clone, the 677,349-row standalone dashboard on the clone, and the delivery store."
   - "Phase C criterion C3: the row's explicit 'cannot separate' statement and the empty licensed scope when it applies, including the explicit refusal of a clone-based 'dead weight' ruling and the named delivery-store shape for any ruling that rests there."
   - "Phase C criterion C4: the git history showing the standalone register commit before the first code commit, and the recorded exact licensed scope or `no-go`."
-  - "Phase C criterion C5 (if a `no-go`): this task's own reproducible evidence (the presence-arm cost and access path, and the measured per-insert write cost), the residual's shares as `390` recorded them, and the named next decision."
+  - "Phase C criterion C5 (if a `no-go`): this task's own reproducible evidence (the presence-arm cost and access path, and the measured arbiter width and bloat figures), the residual's shares as `390` recorded them, and the named next decision."
   - "Phase D criterion D1: one before/after block per applied change with median, range, spread and the accept/revert decision."
   - "Phase D criterion D2: the policy-following revision with the out-of-band build evidence, `tests/test_migration_index_policy.py` green and the `check` migration-drift lane output."
   - "Phase D criterion D3: the named coverage/refusal cases and `TestAggregateRowCaps` green, plus the reconstructed T2 `duration_ms` and payload bytes against the `df0d98c9` benchmark - the `warm 6` row (2,249.732 ms, 876,911 B) as the comparator, with the `all 9 reads` row (2,335.750 ms) named as the alternative not adopted - read from `git show df0d98c9:.ai/tasks/validation/perf-01-verification.md` §3."

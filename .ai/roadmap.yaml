@@ -12,7 +12,7 @@
 # Accepted history is frozen in `docs/roadmap/archive/<year>.md`; it is never re-edited, only appended.
 
 version: 1
-updated: 2026-12-11
+updated: 2026-12-13
 
 # Track to document mapping. `render` builds the milestone link as `<doc>#<milestone id, lowercased>`.
 tracks:
@@ -166,13 +166,15 @@ milestones:
       - The T1 effect is reported absolutely and in percent with the run-to-run spread as the significance threshold, and whatever is not accelerated is listed with its measured share of the budget
       - The publication bimodality recorded at fixture scale is either explained at corpus scale or recorded as not reproduced there, with the observation attached
       - The PERF-01 measurement environment is reused verbatim, or a re-pin records why it moved and keeps every before/after inside one environment
+      - Task `388` resumes only after the test gate is restored - `391` profiled and `383` landed, with `381` applied or withdrawn as a no-op - and no index-block ruling is measured against a gate that cannot complete
 
   - id: MAINT-01
     track: maint
     title: Test environment and queue hygiene
-    status: planned
+    status: in-progress
     owner: tech-lead
     plan: .ai/plans/97-publication-capacity-and-test-environment.md
+    review_by: 2026-12-27
     accepts_when:
       - The full test gate runs in the shipped test container, or the limitation is resolved and its resulting command recorded, or the residual is bounded with evidence and a named owner
       - The test-isolation defect carries a recorded reproducer, a diagnosis, and a fix or an explicit bound, and the mixed-session failure no longer depends on fixture closure by accident
