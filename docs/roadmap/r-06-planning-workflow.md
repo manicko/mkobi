@@ -83,10 +83,9 @@ criterion is derived from its approved amendment history, and evidence collected
 revision is revalidated instead of carried over. The facts are read where they are owned:
 
 - [`.ai/roadmap.yaml`](../../.ai/roadmap.yaml) — the `AMD-01` row: identity, status, claims, plan and review date.
-- [`.ai/plans/99-requirement-amendments.md`](../../.ai/plans/99-requirement-amendments.md)
-  — scope, non-goals, the fixed decisions, the compatibility policy, the dispatch order, the claims,
-  the R08 repair input, the task graph and the documentation obligations.
 - [`.ai/objectives.yaml`](../../.ai/objectives.yaml) — `OBJ-015` and its criteria.
+
+`AMD-01` is accepted: its plan, research, done records and validation report are purged, and the archive row at `docs/roadmap/archive/2026.md` plus the dependency receipts keep every retired id and the pre-deletion revision resolvable.
 
 The contract those mechanisms implement — the amendment, the effective text and the binding of evidence to it — is stated once in the process document, under [Criterion amendments](../00-overview/development-process.md#criterion-amendments) and [Validation and rework](../00-overview/development-process.md#validation-and-rework).
 

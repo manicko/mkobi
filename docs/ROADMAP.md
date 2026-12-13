@@ -34,7 +34,6 @@ related:
 | [MAINT-01](roadmap/r-06-maintenance-quality.md#maint-01) | in-progress | tech-lead | 4 | 383 - Diagnose and fix the mixed-session defect that hangs `test-fresh` |
 | [PWF-01](roadmap/r-06-planning-workflow.md#pwf-01) | in-progress | tech-lead | 7 | 398 - Restate the 383 residual dispositions in the documented vocabulary |
 | [EB-01](roadmap/r-07-execution-batch.md#eb-01) | in-progress | tech-lead | 2 | 414 blocked - prerequisite 413 is blocked: external blocker: Owner `maintainer`. The maintainer has not ruled how the `neon-pixel` worktree is reconciled with this branch. PERF-01's twelve accepted tasks and PERF-02's monolithic task `386` exist only in `C:\py_dev\mkobi\.worktrees\neon-pixel`, which diverged 30 commits each way from this branch and independently reused task ids `381`-`386`, plan number `97` and track `r-06`. Task `386` on this branch is `done/386-implement-shared-readiness-and-integrity_DONE.yaml`, an unrelated planning task, and plan `97` here is the outcome-driven planning workflow. The migration cannot name a record it cannot resolve, and inventing a parallel copy would create the second state this milestone exists to remove. |
-| [AMD-01](roadmap/r-06-planning-workflow.md#amd-01) | in-progress | tech-lead | 0 | Acceptance gate: no open task; 12 delivered task(s) await acceptance |
 | [RTN-01](roadmap/r-06-planning-workflow.md#rtn-01) | in-progress | tech-lead | 0 | Acceptance gate: no open task; 1 delivered task(s) await acceptance |
 | [M03](roadmap/r-02-m03-release.md#m03) | blocked | maintainer | 2 | Maintainer publishes the PR workflow, runs the hosted pilot, and supplies the registry and rollback inputs |
 <!-- END:now -->
@@ -56,14 +55,14 @@ related:
 | [MAINT-01](roadmap/r-06-maintenance-quality.md#maint-01) | in-progress | tech-lead | none | 4 / 3 / 0 | 383 - Diagnose and fix the mixed-session defect that hangs `test-fresh` |
 | [PWF-01](roadmap/r-06-planning-workflow.md#pwf-01) | in-progress | tech-lead | active 1 | 6 / 3 / 0 | 398 - Restate the 383 residual dispositions in the documented vocabulary |
 | [EB-01](roadmap/r-07-execution-batch.md#eb-01) | in-progress | tech-lead | active 1 | 2 / 0 / 2 | 414 blocked - prerequisite 413 is blocked: external blocker: Owner `maintainer`. The maintainer has not ruled how the `neon-pixel` worktree is reconciled with this branch. PERF-01's twelve accepted tasks and PERF-02's monolithic task `386` exist only in `C:\py_dev\mkobi\.worktrees\neon-pixel`, which diverged 30 commits each way from this branch and independently reused task ids `381`-`386`, plan number `97` and track `r-06`. Task `386` on this branch is `done/386-implement-shared-readiness-and-integrity_DONE.yaml`, an unrelated planning task, and plan `97` here is the outcome-driven planning workflow. The migration cannot name a record it cannot resolve, and inventing a parallel copy would create the second state this milestone exists to remove. |
-| [AMD-01](roadmap/r-06-planning-workflow.md#amd-01) | in-progress | tech-lead | achieved 1 | 0 / 0 / 0 | Acceptance gate: no open task; 12 delivered task(s) await acceptance |
 | [RTN-01](roadmap/r-06-planning-workflow.md#rtn-01) | in-progress | tech-lead | active 1 | 0 / 0 / 0 | Acceptance gate: no open task; 1 delivered task(s) await acceptance |
+
+Non-milestone and deferred work: OBJ-015 (achieved).
 
 ## Global milestone map
 
 ```mermaid
 flowchart TD
-    m_AMD_01["AMD-01 · Requirement amendment semantics · in-progress"]
     m_DAI_01["DAI-01 · Dashboard interaction architecture and filter performance · in-progress"]
     m_EB_01["EB-01 · Execution batches for coordinated decision cycles · in-progress"]
     m_IA_01["IA-01 · Identity and access remediation · in-progress"]
@@ -91,7 +90,6 @@ flowchart TD
     o_OBJ_014["OBJ-014 · active"]
     o_OBJ_015["OBJ-015 · achieved"]
     o_OBJ_016["OBJ-016 · active"]
-    m_AMD_01 --> o_OBJ_015
     m_DAI_01 --> o_OBJ_008
     m_EB_01 --> o_OBJ_014
     m_IA_01 --> o_OBJ_004
@@ -109,7 +107,7 @@ flowchart TD
     m_TRR_02 --> o_OBJ_012
     classDef milestone fill:#e0e7ff,stroke:#6366f1,color:#000000
     classDef objective fill:#fef3c7,stroke:#d97706,color:#000000
-    class m_AMD_01,m_DAI_01,m_EB_01,m_IA_01,m_M03,m_MAINT_01,m_PA_ING_05,m_PA_ING_06,m_PWF_01,m_RTN_01,m_TRR_01,m_TRR_02 milestone
+    class m_DAI_01,m_EB_01,m_IA_01,m_M03,m_MAINT_01,m_PA_ING_05,m_PA_ING_06,m_PWF_01,m_RTN_01,m_TRR_01,m_TRR_02 milestone
     class o_OBJ_001,o_OBJ_002,o_OBJ_003,o_OBJ_004,o_OBJ_005,o_OBJ_006,o_OBJ_007,o_OBJ_008,o_OBJ_009,o_OBJ_010,o_OBJ_011,o_OBJ_012,o_OBJ_013,o_OBJ_014,o_OBJ_015,o_OBJ_016 objective
 ```
 
@@ -612,45 +610,6 @@ flowchart TD
     class t_413,t_414 task
 ```
 
-### AMD-01 · Requirement amendment semantics
-
-```mermaid
-flowchart TD
-    m_AMD_01["AMD-01 · Requirement amendment semantics · in-progress"]
-    o_OBJ_015["OBJ-015 · achieved"]
-    t_415["415 · done · audit"]
-    t_416["416 · done · implementation"]
-    t_417["417 · done · implementation"]
-    t_418["418 · done · implementation"]
-    t_419["419 · done · implementation"]
-    t_420["420 · done · implementation"]
-    t_421["421 · done · implementation"]
-    t_422["422 · done · implementation"]
-    t_423["423 · done · documentation"]
-    t_424["424 · done · verification"]
-    t_425["425 · done · implementation"]
-    t_426["426 · done · implementation"]
-    m_AMD_01 --> o_OBJ_015
-    o_OBJ_015 --> t_415
-    o_OBJ_015 --> t_416
-    o_OBJ_015 --> t_417
-    o_OBJ_015 --> t_418
-    o_OBJ_015 --> t_419
-    o_OBJ_015 --> t_420
-    o_OBJ_015 --> t_421
-    o_OBJ_015 --> t_422
-    o_OBJ_015 --> t_423
-    o_OBJ_015 --> t_424
-    o_OBJ_015 --> t_425
-    o_OBJ_015 --> t_426
-    classDef done fill:#e8f5e9,stroke:#2e7d32,color:#1b5e20
-    classDef milestone fill:#e0e7ff,stroke:#6366f1,color:#000000
-    classDef objective fill:#fef3c7,stroke:#d97706,color:#000000
-    class t_415,t_416,t_417,t_418,t_419,t_420,t_421,t_422,t_423,t_424,t_425,t_426 done
-    class m_AMD_01 milestone
-    class o_OBJ_015 objective
-```
-
 ### RTN-01 · Acceptance retention scope ownership
 
 ```mermaid
@@ -840,18 +799,6 @@ flowchart LR
     t_412["412 · done · documentation"]
     t_413["413 · blocked · implementation"]
     t_414["414 · blocked · verification"]
-    t_415["415 · done · audit"]
-    t_416["416 · done · implementation"]
-    t_417["417 · done · implementation"]
-    t_418["418 · done · implementation"]
-    t_419["419 · done · implementation"]
-    t_420["420 · done · implementation"]
-    t_421["421 · done · implementation"]
-    t_422["422 · done · implementation"]
-    t_423["423 · done · documentation"]
-    t_424["424 · done · verification"]
-    t_425["425 · done · implementation"]
-    t_426["426 · done · implementation"]
     g_external_282_0 -.-> t_282
     g_external_399_0 -.-> t_399
     g_external_413_0 -.-> t_413
@@ -1085,47 +1032,11 @@ flowchart LR
     t_411 --> t_414
     t_412 --> t_414
     t_413 --> t_414
-    t_415 --> t_416
-    t_415 --> t_419
-    t_415 --> t_423
-    t_415 --> t_424
-    t_416 --> t_417
-    t_416 --> t_418
-    t_416 --> t_419
-    t_416 --> t_420
-    t_416 --> t_421
-    t_416 --> t_422
-    t_416 --> t_423
-    t_416 --> t_424
-    t_416 --> t_425
-    t_417 --> t_418
-    t_417 --> t_419
-    t_417 --> t_423
-    t_417 --> t_424
-    t_418 --> t_419
-    t_418 --> t_420
-    t_418 --> t_423
-    t_418 --> t_424
-    t_419 --> t_421
-    t_419 --> t_423
-    t_419 --> t_424
-    t_419 --> t_425
-    t_420 --> t_421
-    t_420 --> t_423
-    t_420 --> t_424
-    t_421 --> t_423
-    t_421 --> t_424
-    t_422 --> t_423
-    t_422 --> t_424
-    t_423 --> t_424
-    t_425 --> t_423
-    t_425 --> t_424
-    t_426 --> t_424
     classDef blocker fill:#fdecea,stroke:#c0392b,color:#7b241c
     classDef done fill:#e8f5e9,stroke:#2e7d32,color:#1b5e20
     classDef task fill:#cfe8ff,stroke:#2f6f9f,color:#000000
     class g_external_282_0,g_external_399_0,g_external_413_0,g_milestone_M03,g_unresolved_028_0,g_unresolved_106_0,g_unresolved_154_0,g_unresolved_187_0,g_unresolved_210_1,g_unresolved_216_0,g_unresolved_216_1 blocker
-    class t_028,t_106,t_154,t_187,t_208,t_209,t_248,t_251,t_259,t_260,t_262,t_263,t_264,t_265,t_267,t_268,t_269,t_270,t_271,t_273,t_274,t_275,t_276,t_277,t_278,t_279,t_280,t_281,t_282,t_283,t_284,t_289,t_290,t_293,t_294,t_295,t_296,t_301,t_302,t_306,t_307,t_308,t_310,t_311,t_312,t_313,t_318,t_319,t_320,t_321,t_322,t_323,t_324,t_325,t_326,t_327,t_328,t_329,t_330,t_331,t_332,t_333,t_334,t_335,t_336,t_337,t_340,t_341,t_342,t_343,t_344,t_345,t_346,t_347,t_348,t_349,t_350,t_351,t_352,t_353,t_354,t_355,t_356,t_357,t_363,t_364,t_366,t_367,t_368,t_369,t_370,t_371,t_372,t_373,t_374,t_375,t_376,t_377,t_378,t_379,t_380,t_381,t_387,t_391,t_393,t_397,t_399,t_405,t_406,t_407,t_408,t_409,t_410,t_411,t_412,t_415,t_416,t_417,t_418,t_419,t_420,t_421,t_422,t_423,t_424,t_425,t_426 done
+    class t_028,t_106,t_154,t_187,t_208,t_209,t_248,t_251,t_259,t_260,t_262,t_263,t_264,t_265,t_267,t_268,t_269,t_270,t_271,t_273,t_274,t_275,t_276,t_277,t_278,t_279,t_280,t_281,t_282,t_283,t_284,t_289,t_290,t_293,t_294,t_295,t_296,t_301,t_302,t_306,t_307,t_308,t_310,t_311,t_312,t_313,t_318,t_319,t_320,t_321,t_322,t_323,t_324,t_325,t_326,t_327,t_328,t_329,t_330,t_331,t_332,t_333,t_334,t_335,t_336,t_337,t_340,t_341,t_342,t_343,t_344,t_345,t_346,t_347,t_348,t_349,t_350,t_351,t_352,t_353,t_354,t_355,t_356,t_357,t_363,t_364,t_366,t_367,t_368,t_369,t_370,t_371,t_372,t_373,t_374,t_375,t_376,t_377,t_378,t_379,t_380,t_381,t_387,t_391,t_393,t_397,t_399,t_405,t_406,t_407,t_408,t_409,t_410,t_411,t_412 done
     class t_210,t_216,t_252,t_309,t_314,t_315,t_316,t_338,t_358,t_359,t_360,t_361,t_362,t_365,t_382,t_383,t_384,t_386,t_388,t_389,t_390,t_392,t_398,t_400,t_401,t_402,t_403,t_404,t_413,t_414 task
 ```
 
@@ -1155,7 +1066,6 @@ Colour is an entity cue; the label carries the state.
 - **dependency** · `210` prerequisite `234` — is neither a task in either queue nor a retired id with an archive receipt. Owner `maintainer`: resolve the reference as a durable receipt, repair it with its reason, or record the missing prerequisite as a visible blocker.
 - **dependency** · `216` prerequisite `214` — is neither a task in either queue nor a retired id with an archive receipt. Owner `maintainer`: resolve the reference as a durable receipt, repair it with its reason, or record the missing prerequisite as a visible blocker.
 - **dependency** · `216` prerequisite `215` — is neither a task in either queue nor a retired id with an archive receipt. Owner `maintainer`: resolve the reference as a durable receipt, repair it with its reason, or record the missing prerequisite as a visible blocker.
-- **milestone-continuation** · `AMD-01` — is in-progress with no open task, so nothing distinguishes acceptance from abandonment. Owner `tech-lead`: accept the milestone or record the next stage.
 - **milestone-continuation** · `IA-01` — is in-progress with no open task, so nothing distinguishes acceptance from abandonment. Owner `tech-lead`: accept the milestone or record the next stage.
 - **milestone-continuation** · `PA-ING-05` — is in-progress with no open task, so nothing distinguishes acceptance from abandonment. Owner `implementor`: accept the milestone or record the next stage.
 - **milestone-continuation** · `PA-ING-06` — is in-progress with no open task, so nothing distinguishes acceptance from abandonment. Owner `implementor`: accept the milestone or record the next stage.

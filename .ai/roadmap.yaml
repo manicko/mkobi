@@ -226,7 +226,7 @@ milestones:
   - id: AMD-01
     track: pwf
     title: Requirement amendment semantics
-    status: in-progress
+    status: accepted
     owner: tech-lead
     plan: .ai/plans/99-requirement-amendments.md
     review_by: 2027-01-15
