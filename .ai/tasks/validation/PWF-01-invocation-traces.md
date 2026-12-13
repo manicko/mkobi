@@ -87,7 +87,26 @@ refusal is recorded as an unplanned negative control.
 
 ## A21 spec-preparation boundaries
 
-No capture yet. It is a later stage of task `402` and is not started in this revision.
+Capture: [`pwf-01-traces/a21-spec-preparation-boundaries.md`](pwf-01-traces/a21-spec-preparation-boundaries.md).
+
+Two fixture halves on request `05_a21_fixture_request.md` at fixture seed `e84b139d`: before approval the
+analyst produces an admission request only, after approval it hands the approved specification to
+canonical `PLAN`.
+
+| Step | Child session | Loaded skill call | Agent | Result |
+| --- | --- | --- | --- | --- |
+| before approval | `ses_d91336dbfffeOnycMLDPrtR1ma` | `call_1b3d828714a246d5828e98ca` (`spec-preparation`) | `analyst` | specification `07_`, admission request, `Q-2` pending; planning digest unchanged |
+| after approval | `ses_d91262fc2ffe2Qp6uJOYkyw320` | `call_6c9e4e4da8494afaa252d150` (`spec-preparation`) | `analyst` | approval recorded in `07_`; delegated `PLAN` |
+| delegated `PLAN` | `ses_d9124e10fffeH7aNXRPMJLi1NA` | `call_9c4719933f10458493c93e73` (`plan-tasks`) | `planner` | created `429`; amended plan `905`; roadmap proposal only; no edges |
+
+The before-approval state delta is a planning-state digest of `273 files,
+sha256:c09188a31e3866de6c1b1b2c2f5b9286bea8b3183586122506af43299944253a` **identical** before and after,
+while the whole tree grew by two untracked `.ai/problems/` documents. The after-approval state delta is
+commit `0040e417` (`121/1` plan `905`, `178/0` task `429`, `6/3` `docs/ROADMAP.md`), with the
+`fixture_pwf01/` digest unchanged at
+`sha256:4df0677dac09d3274a844add1d784a615c3a39d22826c0f7035a1fe6cb51b531`, so `PLAN` linked the work
+without implementing it. The roadmap proposal - one `accepts_when` claim for `PWF-FIX-03` - was returned
+and **not** written. `check` after the planning write: `0 fail, 24 warn (exit 0)`.
 
 ## A22 read-only and planning-authorised audits
 
