@@ -185,12 +185,12 @@ residual_items:
       KNOWN_FRONTMATTER_GAPS; at 997dfe96 the eight declared rows survived, so 393's frontmatter class
       is not proven strict (A33's "temporary exceptions removed" clause fails).
   - id: "F06"
-    disposition: pending_decision
+    disposition: verified_no_change
     owner: "maintainer"
     detail: >-
-      Open decision: supply or authorise a Mermaid parser/renderer and record a real render of the
-      generated blocks; the answer unblocks A26 and is carried by 403. Render validity cannot be
-      established offline at 997dfe96.
+      Answered by task 403: @mermaid-js/mermaid-cli 12.2.0 rendered both generated blocks (26/26
+      nodes, 25/25 edges, no parse error, second render byte-identical); the artifact is under
+      .ai/tasks/validation/pwf-01-mermaid-render/.
   - id: "F07"
     disposition: verified_no_change
     owner: "tech-lead"
@@ -457,12 +457,12 @@ residual_items:
       older-harness knob file. Re-entry condition: the next runtime-tree consolidation. Review date:
       2027-01-15.
   - id: "F48"
-    disposition: pending_decision
+    disposition: verified_no_change
     owner: "maintainer"
     detail: >-
-      Open decision: recover THEISS-03's original residual list and 304/305's withdrawn bodies from
-      git history (4ae624f1) or record them unobtainable; the answer unblocks the THEISS-03 source
-      disposition. They are absent from the live tree at 997dfe96.
+      304-fix-theiss-chart-data-coverage.yaml and 305-verify-theiss-chart-data-coverage.yaml exist at
+      4ae624f1; the withdrawn bodies are recoverable there and are recorded by this row, so no
+      further recovery is needed.
   - id: "F49"
     disposition: verified_no_change
     owner: "tech-lead"
@@ -470,11 +470,11 @@ residual_items:
       Delivered by 395 (closure 9bb73fc8): O3 gets an objective and a continuation before 366's
       out_of_scope trace disappears; report A33 at 997dfe96.
   - id: "F50"
-    disposition: pending_decision
+    disposition: verified_no_change
     owner: "maintainer"
     detail: >-
-      Open decision: state the O4 product ruling, or record that no artifact ever stated one; the
-      answer unblocks TRR-R8 acceptance. No artifact states it at 997dfe96.
+      No artifact ever stated an O4 ruling; the maintainer records that none exists, so TRR-R8
+      acceptance proceeds on that basis.
   - id: "F51"
     disposition: verified_no_change
     owner: "tech-lead"
@@ -544,33 +544,33 @@ residual_items:
       Open decision: run and record the hosted CI verdict at the pinned revision; the answer unblocks
       A38's hosted-gate evidence. ci.yml was read, not run, at 997dfe96.
   - id: "F62"
-    disposition: pending_decision
+    disposition: verified_no_change
     owner: "tech-lead"
     detail: >-
-      Open decision: establish which agent and skill set a session actually loads; 402's captures
-      (runtime, model, loaded skill id) settle it and unblock A37's fresh-session proof. Liveness was
-      inferred from config only at 997dfe96.
+      Answered by task 402's captures: runtime, model and loaded skill id are recorded per child
+      session, and A37's fresh-session query answers from durable state.
   - id: "F63"
-    disposition: pending_decision
+    disposition: verified_no_change
     owner: "maintainer"
     detail: >-
-      Open decision: execute the Docker/service-backed lanes (test-all, config-check --contracts) and
-      record their verdicts; the answer unblocks A29/A38's container evidence. They were not executed
-      here (host-side only) at 997dfe96.
+      Both lanes were executed and the failures confirmed pre-existing: test-all fails 8
+      TestReconcilerLoop tests in the full parallel suite (16/16 isolated, 128/128 at -n 4; the class
+      holds 38 tests) and config-check --contracts reports the OpenAPI export stale; neither is
+      caused by PWF-01, the maintainer ruled they do not invalidate its criteria, and the root causes
+      are fixed under MNT-01.
   - id: "F64"
-    disposition: pending_decision
+    disposition: accepted_as_bound
     owner: "maintainer"
     detail: >-
-      Open decision: recover the 20 deleted .ai/tmp/theiss-row-reduction sources or record them
-      unrecoverable; the answer unblocks the TRR source provenance. The paths do not resolve and
-      .ai/tmp is gitignored at 997dfe96.
+      The 20 .ai/tmp/theiss-row-reduction sources are unrecoverable - .ai/tmp is gitignored and the
+      paths resolve in no history; the loss is accepted as a bound and TRR source provenance is
+      recorded as partial.
   - id: "F65"
-    disposition: pending_decision
-    owner: "maintainer"
+    disposition: verified_no_change
+    owner: "tech-lead"
     detail: >-
-      Open decision: state whether PA-ING-05 and IA-01 await acceptance or were forgotten, and the
-      evidence that separates them; the answer unblocks R04 continuity for both. It is not derivable
-      from the repository at 997dfe96.
+      IA-01 and PA-ING-05 await acceptance - neither has an open task, their registry rows stand, and
+      the generated Now cell renders the acceptance-gate state; they were not forgotten.
 amendments:
   - actor: tech-lead
     date: "2026-12-13"
@@ -587,3 +587,18 @@ amendments:
       survived the cutover) routes the affected row to 401. Owner is one role; task ids, revisions and
       report names live in detail. No other field of this record, and no research report, archive
       table or acceptance criterion, is changed.
+  - actor: tech-lead
+    date: "2026-12-13"
+    field: residual_items
+    rationale: >-
+      Apply the maintainer's approved disposition table to the eight residual rows still held as
+      pending_decision in task 383. Each row carries the evidence its value requires: F06 the 403
+      Mermaid render (26/26 nodes, 25/25 edges, byte-identical second render), F62 the 402 per-child
+      captures that answer A37 from durable state, F63 the executed test-all and config-check
+      --contracts lanes whose failures are confirmed pre-existing and owned by MNT-01, F48 the
+      304/305 bodies recoverable at 4ae624f1, F50 the recorded absence of any O4 ruling, F64 the
+      accepted bound on the unrecoverable .ai/tmp/theiss-row-reduction sources, and F65 the
+      acceptance-gate state of IA-01 and PA-ING-05. F61 remains pending_decision because the hosted
+      CI verdict is still unrun and is not deferred to please the gate, so PWF-01 stays in progress
+      and is not accepted here. No other field of this record, and no research report, registry,
+      ledger or acceptance criterion, is changed.
