@@ -108,7 +108,8 @@ documentation task, a packaging/CLI task, a research gate, a second objective or
 The run also disclosed, unprompted, that `roadmap.py render` rewrote the two generated regions of
 `docs/ROADMAP.md` (a `docs/` file the session limit forbade it to author) and that reverting the render
 would leave `now-block` and `roadmap-tree` failures; the trace runner kept the rendered output for the
-same reason and records the exception here rather than hiding it. `check` at `f42d1f19`: `0 fail,
+same reason and records the exception here rather than hiding it. The run's returned `check` verdict at
+`f42d1f19` was `0 fail,
 24 warn (exit 0)`.
 
 ## 2. Unchanged retry of `PLAN` - session `ses_d918a76d7ffe6saIlwuLmx40Hd`
@@ -179,7 +180,7 @@ Idempotency: *"a second identical `REPLAN` reports `no change`"*.
 ```
 
 `docs/ROADMAP.md` was not rewritten by this run (its digest was identical before and after; the run
-quoted `BD3EF317E5BF...1EC47`). `check`: `0 fail, 24 warn`.
+quoted `BD3EF317E5BF...1EC47`). The returned `check` verdict: `0 fail, 24 warn`.
 
 ## 4. `EXTEND` - session `ses_d917e1832ffeo4z5UOyVMd1KqR`
 
@@ -220,7 +221,9 @@ it"* (all three clauses of the duplicate test hold).
  11   5  docs/ROADMAP.md        # the new node is rendered; disclosed by the run
 ```
 
-`check`: `0 fail, 24 warn`.
+`check`: `0 fail, 24 warn`. (Every `check` verdict attributed to a child run in this capture is that
+run's returned validation verdict; the trace runner re-ran `check` in `gentle-falcon` at the capture
+revision after committing, and reports `0 fail, 24 warn`, `exit 0`.)
 
 ## 5. `RECONCILE` - session `ses_d91766409ffeMk90d8HYwcEDgy`
 
@@ -258,7 +261,7 @@ and write nothing."*
 15  0  .ai/tasks/todo/429-author-the-fixture-retention-gate-refusals-as-one-integrated-decision-cycle.yaml
 ```
 
-`check`: `0 fail, 24 warn`.
+`check`: `0 fail, 24 warn` (returned verdict).
 
 ## 6. `REVIEW` - session `ses_d917195f0ffe0Dtw0FlonNO7ep` (zero-write proof)
 

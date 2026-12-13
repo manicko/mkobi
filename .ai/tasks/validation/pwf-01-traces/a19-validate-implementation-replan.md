@@ -258,7 +258,7 @@ second disposition for `D1`, because a material finding carries exactly one.
 
 | Check | Verdict |
 | --- | --- |
-| `python .ai/tools/roadmap.py check` (pin / post-`REPLAN` / negative control) | `0 fail, 26 warn` -> `0 fail, 24 warn` -> `0 fail, 24 warn` |
+| `python .ai/tools/roadmap.py check` (pin / post-`REPLAN` / negative control) | `0 fail, 26 warn` -> `0 fail, 24 warn` -> `0 fail, 24 warn` (the pin and negative-control verdicts are the runs' returned verdicts; the post-`REPLAN` one was re-run by the trace runner and is what commit `bd642cf7` carries) |
 | `python -m pytest fixture_pwf01 --noconftest -q` | `3 passed` — green, and it certifies the inverse of `AC1`, which is the finding |
 | independent probe at the pin | `[] -> []`, `six -> 'REFUSAL_CAPACITY'`, `five -> [1,2,3,4,5]` |
 | `git diff 312d5167..6611200 -- fixture_pwf01` | empty — no drift between delivery and pin |

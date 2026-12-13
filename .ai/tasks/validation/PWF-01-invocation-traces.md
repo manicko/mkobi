@@ -115,3 +115,8 @@ No capture yet. It is a later stage of task `402` and is not started in this rev
   (`ModuleNotFoundError: No module named 'yaml'`), and the fixture test ran with
   `python -m pytest fixture_pwf01 --noconftest -q` because the repository-wide `tests/conftest.py`
   needs that virtualenv.
+- Verdict provenance: a `check` verdict in a capture is the child run's returned verdict unless the text
+  says the trace runner re-ran it. The trace runner's own `check` in `gentle-falcon` at the capture
+  revision is `0 fail, 24 warn (exit 0)`; the briefing for this stage quoted `23 warn`, and the
+  difference is the environment-dependent `generated-parity: config-check --offline is unavailable
+  (exit 2)` advisory, which is present in this worktree and is not a new failure.
