@@ -1,0 +1,146 @@
+id: '433'
+title: "Re-export the stale OpenAPI document in the pinned test-app image and prove the contracts lane clean"
+type: implementation
+status: pending
+priority: high
+risk: medium
+roadmap_milestone: MNT-01
+objective: OBJ-019
+executor: implementor
+verification_owner: validator
+ownership: api-contracts
+validate_gate: validator
+
+depends_on: []
+
+source_reference: .ai/plans/103-mandatory-gate-closure.md
+source_section: >-
+  The findings at 8e8727ae - finding GATE-02 and the measured reading the maintainer's order of
+  2026-12-13 carries: `config-check --contracts` fails on `contracts.openapi-export` because
+  `.ai/context/openapi.json` is stale against the live app in the pinned `test-app` image, while the
+  `contracts.typescript-projection` probe passes against that same committed document.
+source_findings: ["GATE-02"]
+
+description: >-
+  `.\Makefile.ps1 config-check --contracts` is red on this branch and was red before it: the pinned
+  `test-app` image reports `.ai/context/openapi.json` out of date against the live application, which is
+  the export half of task 223's lane, while the TypeScript projection half passes because the generated
+  module matches the stale document it was generated from. The artifact is generated and must never be
+  hand-edited, so the repair is the documented route and nothing else: re-export the document inside the
+  pinned `test-app` image with `docker/docker-compose.test.yml` and
+  `.ai/tools/export_openapi.py`, and regenerate the TypeScript module the same document feeds if the
+  export changes it - a projection left behind would move the failure from one half of the lane to the
+  other. The diff is attributed rather than accepted on trust: the export has a stable key order and no
+  timestamp, so a second export must produce no diff, and the change it carries is named as the live-app
+  surface that moved since the last export (routes, schemas or response shapes) - or, when the diff is
+  the exporter's own, the exporter is the defect and is fixed before the artifact is re-exported. The
+  lane's exit code at the revision that carries the change is the acceptance; no route, handler, schema
+  or generated file is hand-written to make it clean, and no gate command changes.
+
+goals:
+  - re-export `.ai/context/openapi.json` in the pinned `test-app` image by the documented route
+  - regenerate the TypeScript projection when the document change reaches it
+  - attribute the diff to the live-app surface that moved, or fix the exporter if the diff is its own
+  - prove the lane exits 0, a second export is byte-identical, and the roadmap check keeps 0 fail
+
+files:
+  - path: .ai/context/openapi.json
+    targets:
+      - type: file
+        name: openapi.json
+    semantic_anchors:
+      preserve:
+        - "the exported document's stable key order and its absence of a timestamp, which is what makes a repeat export byte-identical"
+  - path: frontend/src/shared/api/generated/api.ts
+    targets:
+      - type: file
+        name: api.ts
+    semantic_anchors:
+      preserve:
+        - "the module is produced by `npm --prefix frontend run generate` from the committed document; it is never edited by hand"
+
+changes:
+  - action: modify
+    description: >-
+      Run the documented export in the pinned `test-app` image -
+      `docker compose -p mkobi-test -f docker/docker-compose.test.yml run --rm --no-deps -v "$PWD/.ai/context:/app/.ai/context" test-app python /app/.ai/tools/export_openapi.py`
+      - and commit the regenerated `.ai/context/openapi.json`. Read the diff first: every changed path,
+      operation, schema or media type is named in the closure as a live-app change, and a diff that no
+      application change explains is handled as an exporter defect instead of being committed.
+  - action: modify
+    description: >-
+      Regenerate the TypeScript module with `npm --prefix frontend run generate` when the document change
+      reaches it, and commit the generated module. The projection is checked, not trusted: `npm --prefix
+      frontend run check` must exit 0 on the tree that carries the new document.
+  - action: add_test
+    description: >-
+      No new test surface is authored: the lane and the two existing projections are the tests, and the
+      repeat-export check is the determinism control. If an exporter defect is found, the exporter's
+      regression is pinned where the export script's own contract lives.
+
+acceptance_criteria:
+  - >-
+    `.ai/context/openapi.json` is regenerated in the pinned `test-app` image by the documented command,
+    with no hand edit to any byte of it: the file's own generation is the only author. Evidence: the
+    command with its output, and the artifact diff.
+  - >-
+    The diff is attributed: every changed path, operation, schema or media type is named as a live-app
+    surface that moved since the previous export, or the drift is shown to be the exporter's own and the
+    exporter is fixed before the artifact is re-exported. An unexplained diff fails this criterion.
+  - >-
+    `.\Makefile.ps1 config-check --contracts` exits `0` at the revision that carries the change, with
+    both `contracts.openapi-export` and `contracts.typescript-projection` passing; at `8e8727ae` the same
+    command exits `1` on `contracts.openapi-export`. Evidence: both readings, quoted with their exit
+    codes.
+  - >-
+    The projection follows the document: `npm --prefix frontend run check` exits `0` on the committed
+    tree, and if the document change reaches the generated module, `npm --prefix frontend run generate`
+    produced it and its diff is committed. A clean lane reached by leaving the module stale is not
+    satisfaction.
+  - >-
+    The export is deterministic: running the documented export command a second time leaves the working
+    tree unmodified (no diff, byte-identical artifact).
+  - >-
+    `uv run --no-sync python .ai/tools/roadmap.py check` reports `0 fail` and exits `0`, with the warning
+    count no higher than the 22 measured at `8e8727ae`.
+
+acceptance_evidence:
+  - "The export command and its output in the pinned test-app image, at the revision that carries the change."
+  - "The artifact diff with each changed path, operation, schema or media type attributed to a live-app change (or the exporter fix that explains it)."
+  - "`.\\Makefile.ps1 config-check --contracts` failing at 8e8727ae and exiting 0 afterwards, both quoted."
+  - "`npm --prefix frontend run check` and, when used, `npm --prefix frontend run generate` with the committed module diff."
+  - "The second export producing no diff."
+  - "`roadmap.py check` output at the change's revision."
+
+tests_to_run:
+  - "docker compose -p mkobi-test -f docker/docker-compose.test.yml run --rm --no-deps -v \"$PWD/.ai/context:/app/.ai/context\" test-app python /app/.ai/tools/export_openapi.py"
+  - "docker compose -p mkobi-test -f docker/docker-compose.test.yml run --rm --no-deps -v \"$PWD/.ai/context:/app/.ai/context\" test-app python /app/.ai/tools/export_openapi.py --check"
+  - ".\\Makefile.ps1 config-check --contracts"
+  - "npm --prefix frontend run check"
+  - "uv run --no-sync python .ai/tools/roadmap.py check"
+
+out_of_scope:
+  - >-
+    Hand-editing the generated artifact or the generated TypeScript module, or reaching green by
+    deleting a path from the document. Both artifacts have one author: their generator.
+  - >-
+    Changing a gate command, adding a lane, widening `config-check`, or repairing the other lanes:
+    `--offline` and `--guarded` keep their readings, and `.ai/context/api-inventory.json` is a different
+    artifact with its own `api-inventory -Check` reading.
+  - >-
+    Application behaviour: no route, handler, schema or response shape is changed to make the export
+    match. If the live app is wrong, that is a product finding for a product objective, not this repair.
+  - >-
+    PWF-01, task 396, research 383 and its findings, RTN-01, RTN-02, task 431, any report in
+    `.ai/tasks/validation/` or `.ai/tmp/`, the objective ledger and the decision register.
+  - >-
+    The `neon-pixel` worktree, which is a live branch and out of bounds for this task in every direction.
+
+documentation_impact:
+  affected: []
+  no_impact_reason: >-
+    No command changes and no document states a rule this repair alters: the export and projection route
+    is already written in `.ai/context/commands.md` and in `docs/06-backend/configuration.md`, and both
+    artifacts are generated products whose content is not a documented claim. A command change would have
+    made this obligation real; a re-export does not, and no new document is created to restate a route
+    that already has one home.

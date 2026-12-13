@@ -1,0 +1,196 @@
+id: '432'
+title: "Restore a green full test-all by isolating the measured cause of the reconciler-loop failures"
+type: implementation
+status: pending
+priority: high
+risk: high
+roadmap_milestone: MNT-01
+objective: OBJ-019
+executor: implementor
+verification_owner: validator
+ownership: data-worker
+validate_gate: validator
+
+depends_on: []
+
+source_reference: .ai/plans/103-mandatory-gate-closure.md
+source_section: >-
+  The findings at 8e8727ae - finding GATE-01 and the measured readings the maintainer's order of
+  2026-12-13 carries: eight failures from `tests/test_data_worker.py::TestReconcilerLoop` in the
+  single-process covered full run, an identical set across two full runs, `16/16` isolated, `128/128`
+  under `-xdist -n 4`, and an empty `git diff 22e288e7..HEAD -- src tests/test_data_worker.py`.
+source_findings: ["GATE-01"]
+
+description: >-
+  `.\Makefile.ps1 test-all` is red on this branch and was red before it: eight tests of
+  `tests/test_data_worker.py::TestReconcilerLoop` fail in the gate's own run, which is one pytest
+  process in the pinned `test-app` image with coverage instrumentation, and the same class passes when it
+  is selected alone or distributed over `-xdist -n 4`. Narrowing the scope, marking the tests, adopting
+  xdist or re-running until green are all refused by this task: the branch cannot close with a failing
+  mandatory check, so the failure has to be understood and removed at the layer that actually causes it.
+  This task therefore measures first. At `8e8727ae` four families are open and only one of them is the
+  cause: a loop task or renewal job that outlives a test and keeps ticking into the next test's recorder,
+  because the suite runs one session-scoped event loop and nearly every test in the class starts a real
+  task;
+  a fixed yield budget (`_run_until` with a 200-tick, 5 ms budget) that a tick doing real database work
+  cannot meet once coverage slows the process, which two of the failing tests request through
+  `setup_test_database`; a shared namespace (Redis key, staging root or database) that one test leaves
+  dirty for the next; and a genuine product race in the loop or in the lease renewal. The measurement
+  has to discriminate, not guess: the same eight failures reproduced from a short deterministic
+  selection, with the alternative families excluded by a named probe each. Whatever the reading is, the
+  fix lands at that layer and the eight assertions stay exactly as they are - if the honest fix is a
+  per-test fixture that owns the loop's lifetime and waits on a condition instead of a wall clock, that
+  is the fix; if the honest cause is a product race, the fix is bounded to the named function with an
+  invariant and a regression test that fails on the race, and the closure says so. The gate reading after
+  the change is the acceptance: `.\Makefile.ps1 test-all` exits 0 with the coverage floor untouched and
+  nothing deselected, skipped, retried or reordered.
+
+goals:
+  - reproduce the eight failures deterministically from a short selection, before changing anything
+  - name the mechanism with the measurement that excludes the other families, and the layer it lives in
+  - fix it at that layer, keeping every existing assertion and the class's test count
+  - prove a control that fails at the pre-change revision with the same eight tests and passes after
+  - leave `.\Makefile.ps1 test-all` exiting 0 with the coverage floor and the selection unchanged
+
+files:
+  - path: tests/test_data_worker.py
+    targets:
+      - type: class
+        name: TestReconcilerLoop
+      - type: method
+        name: _run_for
+      - type: method
+        name: _run_until
+      - type: method
+        name: _stop
+      - type: method
+        name: test_zero_row_tick_still_updates_last_success
+      - type: method
+        name: test_tick_publishes_files_failed_in_its_own_field
+    semantic_anchors:
+      preserve:
+        - "the assertion set of every test in the class, including the eight that fail today: no assertion is relaxed, removed or reordered to reach green"
+        - "the class's test count and the names of the eight failing tests, so the control selection names the same tests before and after"
+  - path: tests/conftest.py
+    targets:
+      - type: function
+        name: _auto_mock_redis
+      - type: function
+        name: _reset_config_cache
+      - type: function
+        name: _configure_upload_staging_isolation
+      - type: function
+        name: setup_test_database
+    semantic_anchors:
+      preserve:
+        - "the documented per-run database name and per-run staging root; a change to either is a change to docs/06-backend/testing.md and must be evidenced as the measured cause"
+        - "the autouse Redis mock and the config-cache reset that make an unrelated module independent of service state"
+  - path: src/mkobi/workers/data_worker.py
+    targets:
+      - type: function
+        name: start_stale_processing_cleanup_task
+      - type: function
+        name: _renew_lease_while_holder
+      - type: function
+        name: _sweep_stale_temp_files_off_loop
+    semantic_anchors:
+      preserve:
+        - "the documented fail-open lease semantics: an unreachable Redis still sweeps and only a proven foreign holder skips"
+        - "the per-operation failure boundary that keeps a failing sweep from skipping the others"
+        - "the injected `sleep` seam, which is the deterministic time source a test may use instead of a wall clock"
+
+changes:
+  - action: modify
+    description: >-
+      Measure before touching anything: drive the shortest selection that reproduces the eight failures
+      in one process with coverage on, record which probe excludes each alternative family - a leaked
+      task or renewal job after a test, a yield budget that a slower tick cannot meet, a namespace left
+      dirty by a neighbour, or a product race - and write the reading into the task's closure. A
+      diagnosis that cannot exclude the alternatives is not a diagnosis and does not release the fix.
+  - action: modify
+    description: >-
+      Fix at the layer the reading names. If a test leaves work running, add one isolation seam that the
+      class uses for every test: the loop task and its renewal job are started and cancelled through it,
+      the fixture asserts no task from the test is still alive when it ends, and a wait is expressed as
+      a condition with a bound rather than a fixed number of event-loop yields. If a namespace is dirty,
+      isolate it per test inside the existing per-run model instead of widening the per-run names. If a
+      product race is proven, bound the fix to the named function, state the invariant it now holds and
+      show the test that fails on the race.
+  - action: add_test
+    description: >-
+      Pin the mechanism so it cannot return silently: the isolation seam refuses a leaked task from a
+      test of this class, and the control selection reproduces the eight failures if the seam is removed.
+      The pin tests the mechanism, not the symptom, and it does not restate the eight behavioural tests.
+
+acceptance_criteria:
+  - >-
+    The mechanism is named with evidence, not attributed to flakiness. The closure states which family
+    causes the eight failures and which measurement excludes each of the others - a leaked loop task or
+    renewal job, a yield budget a slower tick cannot meet, a shared namespace, a product race - and names
+    the layer the fix sits in (test isolation, shared fixture, or product code). Evidence: the probes with
+    their readings, run at `8e8727ae` before the change.
+  - >-
+    The control holds: one short deterministic selection, recorded verbatim (text and exit code), exits
+    non-zero at the pre-change revision with exactly the eight named tests failing, and exits `0` at the
+    revision that carries the fix. A control that fails for a different reason, or that needs the full
+    suite to reproduce, is not the control and the task is not done.
+  - >-
+    The mandatory gate is green: `.\Makefile.ps1 test-all` exits `0` at the revision that carries the
+    change, with `--cov-fail-under` unchanged, no test deselected or skipped, no `xfail`, `skipif` or
+    marker added, no retry plugin, no `-n`/xdist adoption and no ordering plugin. Evidence: the gate
+    output including its coverage line, and a diff of the pytest configuration showing it unchanged.
+  - >-
+    The eight tests keep their names and their assertions, the class keeps its test count, and the
+    isolation seam is the only new shared fixture surface: a reader of the diff sees no relaxed
+    expectation and no assertion moved into a different test.
+  - >-
+    If the measured cause is a product race, the fix is bounded: one named function, the invariant it now
+    holds stated in its docstring, a test that fails when the invariant is violated, and no behavioural
+    change outside that function. The closure states the bound and the alternative that was refused.
+  - >-
+    `uv run --no-sync python .ai/tools/roadmap.py check` reports `0 fail` and exits `0`, with the warning
+    count no higher than the 22 measured at `8e8727ae`.
+
+acceptance_evidence:
+  - "The four probes and their readings at 8e8727ae, with the one that determines the cause named."
+  - "The control selection quoted verbatim with both readings: the failing eight before, exit 0 after."
+  - 'The full `.\Makefile.ps1 test-all` output and exit code at the revision that carries the fix, coverage floor unchanged.'
+  - "The diff of the class, the shared fixtures and (only if implicated) the worker function, showing no relaxed assertion and the isolation seam."
+  - "The regression pin that fails when the seam is removed."
+  - "`roadmap.py check` output at the change's revision."
+
+tests_to_run:
+  - '.\Makefile.ps1 test-select tests/test_data_worker.py -q --no-cov'
+  - '.\Makefile.ps1 test-select tests/test_data_worker.py -q --cov=src/mkobi --cov-report=term-missing --cov-fail-under=0'
+  - '.\Makefile.ps1 test-all'
+  - 'uv run --no-sync python .ai/tools/roadmap.py check'
+
+out_of_scope:
+  - >-
+    Narrowing the gate: a reduced selection, a marker, a skip, a retry, a wall-clock bump done without a
+    diagnosis, an xdist adoption, or a coverage-floor change. `test-all` is the acceptance and it stays
+    the same command.
+  - >-
+    The eight tests' behavioural expectations. They were written for the tick semantics the worker
+    documents; this task changes how they are isolated, not what they assert.
+  - >-
+    Every other pre-existing red or warning: the 22 `check` warnings, the legacy tolerances the loader
+    reports, and any test outside `tests/test_data_worker.py`. Each keeps its own owner.
+  - >-
+    PWF-01, task 396, research 383 and its findings, RTN-01, RTN-02, task 431, any report in `.ai/tasks/validation/`
+    or `.ai/tmp/`, the objective ledger and the decision register.
+  - >-
+    The `neon-pixel` worktree, which is a live branch and out of bounds for this task in every direction.
+
+documentation_impact:
+  affected:
+    - path: docs/06-backend/testing.md
+      action: >-
+        update only when the measured cause is one this document describes - the per-run database, the
+        staging root or the Redis isolation - and then state the rule the fix now enforces; when the cause
+        is the lifetime of a test's own loop task, the document states no rule the fix changes and the
+        closure records that reading instead
+  no_impact_reason: >-
+    No command, setting or operator-visible contract changes: `.\Makefile.ps1 test-all` is the same
+    command with the same floor, and the fix is in test isolation. `.ai/context/commands.md` therefore
+    stays as it is, and no new document is created for a fixture convention that lives with its tests.

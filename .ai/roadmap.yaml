@@ -25,6 +25,7 @@ tracks:
   perf: docs/roadmap/r-05-dashboard-performance.md
   maint: docs/roadmap/r-06-maintenance-quality.md
   eb: docs/roadmap/r-07-execution-batch.md
+  mnt: docs/roadmap/r-08-maintenance.md
 
 milestones:
   - id: PA-ING-05
@@ -277,4 +278,15 @@ milestones:
       - "C1 · OBJ-018/C1 - reports enter the scope by ownership, both directions"
       - "C2 · OBJ-018/C2 - preflight backstop and own-report deletion"
       - "C3 · OBJ-018/C3 - one claim test and the retention clause states ownership"
+
+  - id: MNT-01
+    track: mnt
+    title: Mandatory gate closure
+    status: planned
+    owner: tech-lead
+    plan: .ai/plans/103-mandatory-gate-closure.md
+    review_by: 2027-01-15
+    accepts_when:
+      - "C1 · OBJ-019/C1 - test-all green at a pinned revision"
+      - "C2 · OBJ-019/C2 - config-check --contracts clean against the live app"
 

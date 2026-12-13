@@ -1616,3 +1616,87 @@ objectives:
       sentence that deletes both report classes with the milestone
     findings: []
   amendments: []
+- id: OBJ-019
+  statement: 'A branch does not close while a mandatory check fails, pre-existing or not. The two mandatory
+    gates that were measured red at `8e8727ae` and were owned by no milestone - the full `test-all` suite,
+    which fails eight `TestReconcilerLoop` tests in the single-process covered run, and `config-check --contracts`,
+    which reports `.ai/context/openapi.json` stale against the live app in the pinned `test-app` image
+    - are green at a pinned revision, by the mechanism the failure actually has rather than by a narrowed
+    scope, a deselection or a hand-edited generated artifact.
+
+    '
+  owner: tech-lead
+  milestone: MNT-01
+  kind: maintenance
+  maintenance_justification: 'Both gates already exist, are already required before a milestone or a
+    branch is accepted, and are red for a reason no record owns: the eight reconciler-loop failures were
+    attributed to cross-test state before PWF-01 (`git diff 22e288e7..HEAD -- src tests/test_data_worker.py`
+    is empty) and were carried as a baseline instead of being repaired, and the OpenAPI export was left
+    behind by an earlier live-app change. Repairing them restores checks the repository already promises
+    rather than adding a capability, and no product behaviour is decided by this objective: the same
+    classification the retention and acceptance-report repairs carry.
+
+    '
+  scope: 'The two measured gates and nothing else: the mechanism of the eight `tests/test_data_worker.py::TestReconcilerLoop`
+    failures in the single-process covered run and the per-test or per-worker isolation that removes it,
+    with the test module, the shared fixture surface and - only where the measured cause is a product race
+    - the named worker function it implicates; and the re-export of `.ai/context/openapi.json` from the
+    pinned `test-app` image by the documented route together with the TypeScript projection that reads
+    it. It does not absorb the `check` warning baseline (22 warnings at `8e8727ae`), any other gate, the
+    assertion set or the count of any existing test, the coverage floor, an xdist or ordering adoption,
+    a re-run or retry policy, PWF-01 and its qualifying tasks, RTN-01, RTN-02 or task 431, any report,
+    the objective ledger, the decision register, or any record in the `neon-pixel` worktree.
+
+    '
+  state: active
+  criteria:
+  - id: C1
+    statement: '`.\Makefile.ps1 test-all` exits `0` at the revision that carries the change, in the pinned
+      `test-app` image, with the coverage floor unchanged and no test skipped, xfailed, deselected, marked,
+      re-run or reordered to reach it, and the eight failing tests pass because the mechanism the failure
+      actually has was fixed - proven by a control selection that fails before the change and passes after
+      it, and by a closure that names the mechanism and the layer it lives in. Evidence: the two gate
+      readings, the control''s two readings, and the attribution with the measurement that distinguishes
+      it from the alternatives.
+
+      '
+    mandatory: true
+    requires_discovery: true
+    resolution_action: 'The mechanism is unidentified at admission. The measured facts are: eight failures
+      from one class, an identical set across two full runs, `16/16` isolated and `128/128` under `-xdist
+      -n 4`, an empty `git diff 22e288e7..HEAD -- src tests/test_data_worker.py`, and a gate command that
+      runs the suite single-process with coverage instrumentation. Task 432 measures the mechanism at
+      `8e8727ae` before it changes anything, and reports it as test isolation or as a product race; until
+      that reading exists the criterion is reported as discovery pending, never as passed.
+
+      '
+  - id: C2
+    statement: '`.\Makefile.ps1 config-check --contracts` exits `0` at the revision that carries the change,
+      with `.ai/context/openapi.json` re-exported from the pinned `test-app` image by the documented route,
+      never hand-edited, the TypeScript projection that reads the document regenerated where the document
+      change reaches it so `npm --prefix frontend run check` also exits `0`, and a second export producing
+      no diff. Evidence: the export and projection commands'' output, the artifact diff with its attribution,
+      and the lane''s exit code.
+
+      '
+    mandatory: true
+    requires_discovery: false
+  sources:
+  - source: .ai/plans/103-mandatory-gate-closure.md
+    section: 'The two findings and the maintainer''s order of 2026-12-13 that a branch cannot close with
+      a failing mandatory check: the measured readings, the attribution evidence and the two tasks'
+    findings:
+    - GATE-01
+    - GATE-02
+  - source: docs/00-overview/development-process.md
+    section: Gates - a gate is never reported as passed by omission, and acceptance is refused while a
+      mandatory condition is unproven
+    findings: []
+  amendments: []
+  continuation:
+    kind: acceptance_gate
+    title: 'MNT-01 acceptance review: prove both gate readings exit 0 at a pinned revision and that the
+      attribution names the mechanism, then record whether the milestone is awaiting acceptance or abandoned
+
+      '
+    owner: tech-lead
