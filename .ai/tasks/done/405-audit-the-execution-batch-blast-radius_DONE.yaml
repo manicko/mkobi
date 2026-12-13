@@ -188,12 +188,19 @@ residual_items:
       A milestone row has no amendment home (`MilestoneRecord` inherits `extra="forbid"`); carried by
       411, which documents the objective-ledger amendment path.
   - id: "G4"
-    disposition: "pending_decision"
+    disposition: "verified_no_change"
     owner: "tech-lead"
     detail: >-
-      A criterion cannot be replaced: the amendment path records a scope change and never rewrites the
-      statement. Needs a ruling on replacement semantics; until then the append-never-replace rule
-      stands.
+      The defect was that a criterion could not be replaced: the amendment path recorded a scope
+      change and never rewrote the statement, so an admitted promise could only be edited in place.
+      Ruling AM-1 settled replacement semantics and AMD-01 delivered them: the append-only
+      amendment, the effective text derived from approved history, authority on the approving role,
+      and evidence bound to the criterion revision. The independent qualification at 8d0c0c93
+      passed all eight product-owner items and OBJ-015 C1-C8, and AMD-01 was accepted at 790529c1
+      with OBJ-015 achieved. No further change is needed in EB-01: G4 is closed by the delivered
+      mechanism, and no EB-01 criterion depended on it remaining open. The deviation accepted at
+      AMD-01 acceptance (F-03, three change classes unreachable from recorded data) is carried by
+      AM-2 and task 428 under AMC-01, not by G4.
   - id: "G5"
     disposition: "new task"
     owner: "implementor"
@@ -216,4 +223,15 @@ residual_items:
     detail: >-
       Orchestration is not a stored fact; carried by 410, which defines it from `type: batch`,
       membership and parent status.
+
+amendments:
+  - actor: tech-lead
+    date: 2026-12-13
+    field: residual_items
+    rationale: >-
+      G4 is disposed as verified_no_change on ruling AM-1 and the AMD-01 delivery. Evidence: the
+      independent qualification at 8d0c0c93, retrievable at 40eaf034, and the acceptance at
+      790529c1 with OBJ-015 achieved. Superseded text: "A criterion cannot be replaced: the
+      amendment path records a scope change and never rewrites the statement. Needs a ruling on
+      replacement semantics; until then the append-never-replace rule stands."
 
