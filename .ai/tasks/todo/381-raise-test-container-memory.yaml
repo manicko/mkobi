@@ -5,13 +5,11 @@ executor: DeepSeek
 type: implementation
 status: pending
 priority: high
-# Ordered after `391` on purpose: this task's value is a raised harness ceiling, and whether
-# the cut-off was memory pressure at all - and whether memory bears on the duration - is what
-# `391` measures. Specifying the value before that finding would raise a ceiling for a cause the
-# profile may not support. `383` is not a prerequisite: it is a defect diagnosis, independent of
-# this premise.
+# Ordered after `383` on purpose: `383` captures the hanging run's container exit status and OOM
+# flag, which is what rules memory in or out. Raising the ceiling before that fact exists would
+# spend a harness resource on an unconfirmed cause - exactly what `PERF-R9` forbids.
 depends_on:
-  - '391'
+  - '383'
 
 source_reference: df0d98c9
 source_section: "PERF-01 independent verification, R7 P3 - the full coverage gate did not complete as one process at 960a629c"
@@ -43,14 +41,15 @@ extra_context: |
 
   The premise, scoped by the maintainer's sequencing decision. This task is a **stability**
   fix: one process, no cut-off, no OOM, the whole gate finishing and reporting every verdict.
-  The **duration** of `test-fresh` - which exceeds two hours and was cut off once - is a
-  separate question, owned by task `391` (which profiles it) and task `382` (which decides the
-  environment). Memory may explain a failure under pressure; it is not established as the cause
-  of the elapsed time, and this task claims nothing about the duration. Task `391` measures
-  whether memory bears on the cut-off at all, and this task's `depends_on` carries it: the
-  value to raise the ceiling to, and whether raising it is the right lever, are read from that
-  profile rather than assumed here. If that run shows the cut-off was the harness window rather
-  than memory, this task becomes a no-op and is withdrawn rather than implemented. Nothing in
+  The **duration** of `test-fresh` is not a memory question at all: the measured runs hang at
+  3,247 passed / 6 failed / 10 skipped after 63 and 66 minutes, which task `383` owns and fixes.
+  Memory is one hypothesis about that hang, and `383`'s exit-status capture is what tests it. Memory may explain a failure under pressure; it is not established as the cause
+  of the elapsed time, and this task claims nothing about the duration. Task `383` captures the hanging run's
+  container exit status and OOM flag, and this task's `depends_on` carries it: the value to raise
+  the ceiling to, and whether raising it is the right lever, are read from that evidence rather
+  than assumed here. If `383`'s exit-status capture shows no memory pressure, this task is
+  **withdrawn rather than implemented** - memory is a hypothesis the measurement has not
+  supported, and a fix for an unconfirmed cause is the thing `PERF-R9` exists to prevent. Nothing in
   this task's acceptance criteria changes: it still
   proves one-process completion, the measured peak, the ceiling value and the documented test
   stack.

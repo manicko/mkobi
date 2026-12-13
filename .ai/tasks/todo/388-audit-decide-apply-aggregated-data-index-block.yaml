@@ -9,16 +9,15 @@ priority: high
 # Ordered after 386 on purpose, and now after 389, 390 and the test-gate restoration as well.
 # 386's Phase D landed the Python-side change it kept (L1), rejected (L2) and deferred (L3/L4);
 # 389 restores the corpus-scale APPEND this task must be able to measure; 390 produces the
-# reference profile this task's numbers may be compared against; and 391 profiles the test gate
-# this task's Phase B-D need. 381 is deliberately absent: it may become a no-op, and a
-# dependency on a withdrawn task would block this one for nothing. Phase A is delivered
+# reference profile this task's numbers may be compared against; and 383 restores the test gate
+# this task's Phase B-D need. 381 is deliberately absent: it may be withdrawn, and a dependency
+# on a task that never lands would block this one for nothing. Phase A is delivered
 # (`b1c892e6`) and is not re-opened by any of these edges. Task id 387 is retired and is never
 # reused; 382 is withdrawn and its id is never reused either.
 depends_on:
   - "386"
   - "389"
   - "390"
-  - "391"
   - "383"
 
 source_reference: df0d98c9
@@ -100,10 +99,10 @@ extra_context: |
   independently ranked the index block first and disagreed on one question: is the GIN
   load-bearing for the readiness presence path, or dead weight?
 
-  Phases B-D wait for the test gate to be restored. Task `391` profiles `test-fresh`, `383` is
-  its own defect diagnosis and `381` may be a no-op depending on what `391` measures; `388`'s
-  Phase B, C and D run only once that gate completes and reports every verdict at a pinned
-  revision. **Phase A is delivered** - commit `b1c892e6` plus the conditions recorded with it -
+  Phases B-D wait for the test gate to be restored. The restoration is **`383`** - which
+  reproduces and fixes the hang and the six `TestReconcilerLoop` failures together - and `381`
+  if it survives `383`'s evidence; `388`'s Phase B, C and D run only once that gate completes
+  and reports every verdict at a pinned revision. **Phase A is delivered** - commit `b1c892e6` plus the conditions recorded with it -
   and none of these dependencies re-opens it: the gate, its sensitivity demonstration, its
   adjudicator and its baseline stand as delivered.
 
