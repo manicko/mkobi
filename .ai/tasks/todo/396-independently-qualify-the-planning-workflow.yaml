@@ -30,6 +30,8 @@ depends_on:
   - "402"
   - "403"
   - "404"
+  - "429"
+  - "430"
 verifies:
   - "383"
   - "384"
@@ -68,6 +70,14 @@ amendments:
       `.ai/tasks/validation/PWF-01-independent-acceptance.md` (F-01, F-02, F-03, F-04, B-01, A26 and
       D-01). The qualification may not be re-run against unfixed state, so tasks 398 to 404 join the
       prerequisites and the verified set. The original 383 to 397 edges are unchanged.
+  - actor: planner
+    date: 2026-12-13
+    field: "depends_on"
+    rationale: >-
+      REPLAN after the re-qualification at 27a17f3f
+      (`.ai/tasks/validation/PWF-01-independent-acceptance.md`, N-1 and N-2). The qualification may not
+      be re-run against unfixed state, so tasks 429 and 430 join the prerequisites; `verifies` is
+      unchanged and the original 383 to 397 edges stand.
 
 description: >-
   The mandatory independent qualification of the whole milestone. This lane executes every scenario

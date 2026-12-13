@@ -1,0 +1,249 @@
+id: '430'
+title: "Re-render the current roadmap blocks and refresh the render evidence to its own revision"
+type: verification
+status: pending
+priority: high
+risk: low
+roadmap_milestone: PWF-01
+objective: OBJ-001
+executor: maintainer
+verification_owner: validator
+ownership: roadmap-render-evidence
+
+depends_on:
+  - "429"
+
+verifies:
+  - "403"
+
+source_reference: .ai/tasks/validation/PWF-01-independent-acceptance.md
+source_section: >-
+  "Re-qualification at 27a17f3f" -> "New findings at this revision" -> N-2. The same section's A26 row
+  qualifies `403`'s render as proven and the artifact as stale, and its "Verdict at 27a17f3f" paragraph
+  records the same defect as the third reason the milestone cannot be accepted.
+source_findings: ["N-2"]
+
+description: >-
+  `A26`'s render evidence no longer describes the blocks the queue produces. The inputs committed under
+  `.ai/tasks/validation/pwf-01-mermaid-render/` reproduce `docs/ROADMAP.md` at `eef502ab` exactly - the
+  fenced bodies there diff empty against `hierarchy.mmd` and `dependency.mmd`, and the document digests
+  to the `3a98e003...` the README cites - while at `27a17f3f` both live blocks differ in four diff hunks:
+  `396` is `ready` where the artifact says `pending`, `402` and `403` are `done` where it says
+  `ready`/`pending`, and the `done` and `task` class lists carry `t_402` and `t_403` on the other side.
+  The node and edge sets are unchanged (24/23 and 158/255), so the parse and render claim itself
+  survives; what fails is the artifact's own refresh obligation, which its README states ("the digests
+  here are revision-scoped and must be refreshed, together with `LIVE_REGION_SHA256`, in the commit that
+  closes 403") and which `403`'s closure evidence claims was met when it was not. The live input
+  digests in the `-text` CRLF form the tool writes are `29f0f9a6e5784145422e48f27b5a8e17c6a20fd833bb6bb793aed54adb0b3558`
+  for the hierarchy and `072db3fc8fabfdc3d4ae52cb1a9ba6f2c30f0defc84109f7ccd843bef6f021bc` for the
+  dependency graph, against the committed `cc6295ad...` and `cd73683b...`. This task re-runs the
+  recorded extraction and both renders at the revision that closes the rework, refreshes every hash and
+  both prose documents, and - because `403`'s closure is a closed record that must not be rewritten -
+  records the staleness honestly against `403` rather than editing it. It changes no renderer, emitter,
+  validator or generated content, and it produces its artifact from the exact bytes of the commit that
+  carries it, so it does not recreate the defect it repairs. The maintainer's 2026-12-13 decision already
+  authorises the `npx` download of `@mermaid-js/mermaid-cli` and the local host-only run, so no new
+  permission is needed; no container and no Docker is involved.
+goals:
+  - re-extract both generated blocks from the region at the closing revision, in the `-text` CRLF form
+  - re-render both blocks with the real renderer and keep the second render byte-identical
+  - refresh the document digest, both input digests, both output digests, both second renders and the region pin in the artifact
+  - prove no node or edge is dropped, against the counts the extraction prints at this revision
+  - record that the earlier artifact described `eef502ab` and that `403` claimed the refresh, citing `403` and editing nothing
+  - produce the artifact from the exact bytes of the commit that carries it
+
+files:
+  - path: .ai/tasks/validation/pwf-01-mermaid-render/hierarchy.mmd
+    targets:
+      - type: file
+        name: hierarchy.mmd
+    semantic_anchors:
+      preserve:
+        - "the file is the fenced body verbatim plus one trailing newline, written with the tool's CRLF form and covered by the `-text` attribute"
+  - path: .ai/tasks/validation/pwf-01-mermaid-render/dependency.mmd
+    targets:
+      - type: file
+        name: dependency.mmd
+    semantic_anchors:
+      preserve:
+        - "the file is the fenced body verbatim plus one trailing newline, written with the tool's CRLF form and covered by the `-text` attribute"
+  - path: .ai/tasks/validation/pwf-01-mermaid-render/hierarchy.svg
+    targets:
+      - type: file
+        name: hierarchy.svg
+  - path: .ai/tasks/validation/pwf-01-mermaid-render/dependency.svg
+    targets:
+      - type: file
+        name: dependency.svg
+  - path: .ai/tasks/validation/pwf-01-mermaid-render/hierarchy.second.svg
+    targets:
+      - type: file
+        name: hierarchy.second.svg
+  - path: .ai/tasks/validation/pwf-01-mermaid-render/dependency.second.svg
+    targets:
+      - type: file
+        name: dependency.second.svg
+  - path: .ai/tasks/validation/pwf-01-mermaid-render/README.md
+    targets:
+      - type: section
+        name: "Status of the task it evidences"
+      - type: section
+        name: "Authority and revision"
+      - type: section
+        name: "Inputs"
+      - type: section
+        name: "Hashes and revision"
+      - type: section
+        name: "The run changed nothing it should not"
+    semantic_anchors:
+      preserve:
+        - "the extraction and verification scripts and the tool and command tables stay as they are: the renderer version and the command are re-recorded, not changed"
+  - path: .ai/tasks/validation/pwf-01-mermaid-render/render-outputs.md
+    targets:
+      - type: section
+        name: "extract_blocks.py"
+      - type: section
+        name: "hierarchy render"
+      - type: section
+        name: "dependency render"
+      - type: section
+        name: "second render"
+    semantic_anchors:
+      preserve:
+        - "each capture is the command's output verbatim, including the run host's absolute path"
+  - path: docs/ROADMAP.md
+    targets:
+      - type: section
+        name: "roadmap-tree"
+    semantic_anchors:
+      preserve:
+        - "read, never edited: the document digest before and after every render is identical, and the hand prose outside the markers is untouched"
+
+changes:
+  - action: regenerate
+    description: >-
+      Run the recorded extraction from `.ai/tasks/validation/pwf-01-mermaid-render/extract_blocks.py`
+      against the live document at the closing revision and let it rewrite `hierarchy.mmd` and
+      `dependency.mmd` in the CRLF form it writes; record the printed document shape, source line
+      ranges, per-block digest, node and edge counts and structural finding count.
+  - action: render
+    description: >-
+      Run the two recorded `npx -y @mermaid-js/mermaid-cli` commands for both blocks, then run them a
+      second time into `hierarchy.second.svg` and `dependency.second.svg`, and compare both blocks with
+      `verify_svg.py`. Record the renderer version, the exact commands, each exit code and each
+      captured output line verbatim.
+  - action: modify
+    description: >-
+      Rewrite the artifact instead of appending to it: `README.md` carries the new revision, the
+      renderer version and commands, the document digest, both input digests, both output digests, both
+      second-render identities, the node and edge tables and `LIVE_REGION_SHA256` as the test module
+      holds it at that revision; `render-outputs.md` carries the new captures verbatim. Replace the
+      "Status of the task it evidences" section, which still says `403` is open and that the digests
+      must be refreshed in the commit that closes it, with the honest account: the artifact reproduces
+      `eef502ab`, `403`'s closure claimed a refresh it did not make, and this run records the blocks at
+      the stated revision. `403`'s record and closure are cited and never edited.
+  - action: state
+    description: >-
+      Pin the artifact to the commit that carries it. Closing this task changes its own label inside
+      both blocks, so the closure sequence is: write the closure block, run `roadmap.py render`, set
+      `LIVE_REGION_SHA256` to the regenerated region digest, then extract and render from that tree and
+      commit once. If that sequence cannot be satisfied, the artifact states its exact revision and the
+      one self-caused label drift explicitly instead of claiming currency.
+
+acceptance_criteria:
+  - >-
+    Both `.mmd` inputs are the fenced bodies of the `docs/ROADMAP.md` region at the revision this task
+    names, in the CRLF form the extraction tool writes and the `-text` attribute preserves, and their
+    digests are the ones the tool prints at that revision. The earlier values `cc6295ad...` and
+    `cd73683b...` are replaced rather than kept beside the new ones. Evidence: the extraction capture
+    and the recomputed digests.
+  - >-
+    Both blocks parse and render with a real Mermaid renderer: a named version, the exact commands, exit
+    code `0`, no parse error on stderr, and the second render byte-identical to the first for both
+    blocks. Evidence: `render-outputs.md` and the two `.second.svg` files.
+  - >-
+    No node and no edge is dropped at this revision: the extraction's node and edge counts equal the
+    groups and `flowchart-link` paths `verify_svg.py` counts, with nothing missing and nothing extra,
+    for both blocks, and the counts are the ones the live corpus produces here rather than the values
+    recorded at `eef502ab`. Evidence: the two comparison tables with `PASS` per block.
+  - >-
+    The artifact is internally consistent and honest about its predecessor: `README.md` and
+    `render-outputs.md` carry the new revision, renderer version, commands, document digest, both input
+    digests, both output digests, the second-render identities, `LIVE_REGION_SHA256` as the test module
+    holds it, and a status section that states the artifact previously reproduced `eef502ab` and that
+    `403`'s closure claimed the refresh which this task performs. No claim of a render exists for an
+    unrendered block, and the phrase "structurally valid, render unverified" is not reintroduced.
+    Evidence: the two documents read against the committed files and their digests.
+  - >-
+    The artifact belongs to the commit that carries it: the blocks record the queue as it stands in
+    that same commit, including this task's own post-closure label, and the region's digest equals
+    `LIVE_REGION_SHA256` there. Where that cannot be achieved, the artifact names its exact revision and
+    the one drift it carries instead of asserting currency. Evidence: the closing commit's `git show`
+    and the matching digests.
+  - >-
+    The run changes nothing it should not: `docs/ROADMAP.md` digests the same value before and after
+    every render, no renderer, emitter, validator, generated content or task record is edited, and
+    `403`'s closure is untouched. Evidence: the before/after document digest, the changed-path list and
+    the untouched `done/403` record.
+  - >-
+    The gates are green at that revision: `roadmap.py check` reports no failure and no new warning, and
+    the render module's suite passes. Evidence: the commands in `tests_to_run` with their exit codes.
+
+acceptance_evidence:
+  - "The extraction capture: document shape, source line ranges, per-block SHA-256, node and edge counts, structural findings."
+  - "The renderer version, the exact commands, and both renders' exit codes and captured output, verbatim."
+  - "The two `verify_svg.py` comparison tables, `PASS` per block, with source and rendered node/edge counts."
+  - "The recomputed SHA-256 of `hierarchy.mmd`, `dependency.mmd`, `hierarchy.svg`, `dependency.svg`, the second renders, `docs/ROADMAP.md` and the region, all equal to the values recorded in `README.md`."
+  - "The status section stating the `eef502ab` provenance and citing `403` while its record stays unedited: `git diff --stat` lists no `done/403` change."
+  - "`uv run --no-sync python .ai/tools/roadmap.py check` and `uv run --no-sync pytest tests/test_roadmap_render.py -q --no-cov` at the artifact's revision."
+  - "The closing commit's `git show --stat`, showing the artifact, the regenerated region, the region pin and this task's closure block in one commit."
+
+tests_to_run:
+  - "uv run --no-sync python .ai/tasks/validation/pwf-01-mermaid-render/extract_blocks.py"
+  - "npx -y @mermaid-js/mermaid-cli --version"
+  - "npx -y @mermaid-js/mermaid-cli -i hierarchy.mmd -o hierarchy.svg"
+  - "npx -y @mermaid-js/mermaid-cli -i dependency.mmd -o dependency.svg"
+  - "npx -y @mermaid-js/mermaid-cli -i hierarchy.mmd -o hierarchy.second.svg"
+  - "npx -y @mermaid-js/mermaid-cli -i dependency.mmd -o dependency.second.svg"
+  - "uv run --no-sync python .ai/tasks/validation/pwf-01-mermaid-render/verify_svg.py"
+  - "uv run --no-sync python .ai/tools/roadmap.py render"
+  - "uv run --no-sync python .ai/tools/roadmap.py check"
+  - "uv run --no-sync pytest tests/test_roadmap_render.py -q --no-cov"
+
+out_of_scope:
+  - >-
+    Rewriting `403`'s record, its closure block, its closure evidence or its acceptance: the staleness is
+    recorded here, against `403`, and a closed record is not edited to make its claim true.
+  - >-
+    The other eleven diagrams in the `roadmap-tree` region, and any acceptance of their structure or
+    render: this artifact covers the two blocks the finding names.
+  - >-
+    Changing the renderer version, the emitter, the structural validator, the legend, the region or
+    `LIVE_REGION_SHA256` beyond what the re-pin the closure contract already requires at the closing
+    revision. The pin moves because the region moves; the renderer is not upgraded and no diagram is
+    reshaped.
+  - >-
+    Docker, containers and the `mkobi-test` stack: the run is host-only under the maintainer's
+    2026-12-13 authorisation, and no worktree other than the one that carries this task is read or run.
+  - >-
+    `.\\Makefile.ps1 test-all`, `config-check --contracts`, `api-inventory -Check` and the hosted
+    documentation scheduler. Each is a blocked obligation with its own owner (`maintainer`) and its own
+    re-run steps in the qualification report; none is this artifact's claim.
+  - >-
+    Accepting `PWF-01`, closing `396`, or claiming that a fresh render makes the milestone acceptable:
+    this task replaces stale evidence with current evidence and asserts nothing about acceptance.
+  - >-
+    Treating the refreshed digests as durable: they are revision-scoped by construction, and the README
+    states the trigger that makes them stale (any later change to a task state label inside the blocks).
+
+documentation_impact:
+  affected:
+    - path: .ai/tasks/validation/pwf-01-mermaid-render/README.md
+      action: >-
+        Rewrite the revision, the status, the tool and command facts, the input and output digest tables
+        and the node and edge tables for this run, and replace the "403 is not closed / refresh it in the
+        closing commit" status with the honest account of the `eef502ab` provenance and of this refresh.
+    - path: .ai/tasks/validation/pwf-01-mermaid-render/render-outputs.md
+      action: >-
+        Replace the extraction capture, both render captures and the second-render captures with this
+        run's output, verbatim.

@@ -1427,6 +1427,11 @@ objectives:
       row that still reads "every research record they or the milestone cite"'
     findings: []
   amendments: []
+  continuation:
+    kind: acceptance_gate
+    title: 'RTN-01 acceptance review: prove the three accepts_when items at a pinned revision and record
+      whether the milestone is awaiting acceptance or abandoned (task 427 verification)'
+    owner: maintainer
 - id: OBJ-017
   statement: 'The authority policy''s four change classes are all reachable from recorded data: an amendment
     records which class it belongs to, the loader, the `amend` CLI and the acceptance gate read that recorded
