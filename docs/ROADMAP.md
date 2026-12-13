@@ -55,7 +55,7 @@ related:
 | [MAINT-01](roadmap/r-06-maintenance-quality.md#maint-01) | in-progress | tech-lead | none | 4 / 3 / 0 | 383 - Diagnose and fix the mixed-session defect that hangs `test-fresh` |
 | [PWF-01](roadmap/r-06-planning-workflow.md#pwf-01) | in-progress | tech-lead | active 1 | 6 / 3 / 0 | 398 - Restate the 383 residual dispositions in the documented vocabulary |
 | [EB-01](roadmap/r-07-execution-batch.md#eb-01) | in-progress | tech-lead | active 1 | 2 / 0 / 2 | 414 blocked - prerequisite 413 is blocked: external blocker: Owner `maintainer`. The maintainer has not ruled how the `neon-pixel` worktree is reconciled with this branch. PERF-01's twelve accepted tasks and PERF-02's monolithic task `386` exist only in `C:\py_dev\mkobi\.worktrees\neon-pixel`, which diverged 30 commits each way from this branch and independently reused task ids `381`-`386`, plan number `97` and track `r-06`. Task `386` on this branch is `done/386-implement-shared-readiness-and-integrity_DONE.yaml`, an unrelated planning task, and plan `97` here is the outcome-driven planning workflow. The migration cannot name a record it cannot resolve, and inventing a parallel copy would create the second state this milestone exists to remove. |
-| [AMD-01](roadmap/r-06-planning-workflow.md#amd-01) | in-progress | tech-lead | active 1 | 0 / 0 / 0 | Acceptance gate: no open task; 12 delivered task(s) await acceptance |
+| [AMD-01](roadmap/r-06-planning-workflow.md#amd-01) | in-progress | tech-lead | achieved 1 | 0 / 0 / 0 | Acceptance gate: no open task; 12 delivered task(s) await acceptance |
 
 ## Global milestone map
 
@@ -86,7 +86,7 @@ flowchart TD
     o_OBJ_012["OBJ-012 · active"]
     o_OBJ_013["OBJ-013 · rejected"]
     o_OBJ_014["OBJ-014 · active"]
-    o_OBJ_015["OBJ-015 · active"]
+    o_OBJ_015["OBJ-015 · achieved"]
     m_AMD_01 --> o_OBJ_015
     m_DAI_01 --> o_OBJ_008
     m_EB_01 --> o_OBJ_014
@@ -612,7 +612,7 @@ flowchart TD
 ```mermaid
 flowchart TD
     m_AMD_01["AMD-01 · Requirement amendment semantics · in-progress"]
-    o_OBJ_015["OBJ-015 · active"]
+    o_OBJ_015["OBJ-015 · achieved"]
     t_415["415 · done · audit"]
     t_416["416 · done · implementation"]
     t_417["417 · done · implementation"]
@@ -1125,7 +1125,6 @@ Colour is an entity cue; the label carries the state.
 ## Integrity findings
 
 - **continuity** · `OBJ-011` — is active with no continuation: no ready task serves it and it records no planned stage, decision, gate or owned blocker. Owner `tech-lead`: supply a ready task, a planned stage with a trigger, a pending decision, an owned blocker or a ready acceptance gate.
-- **continuity** · `OBJ-015` — is active with no continuation: no ready task serves it and it records no planned stage, decision, gate or owned blocker. Owner `tech-lead`: supply a ready task, a planned stage with a trigger, a pending decision, an owned blocker or a ready acceptance gate.
 - **dependency** · `028` prerequisite `098` — is neither a task in either queue nor a retired id with an archive receipt. Owner `maintainer`: resolve the reference as a durable receipt, repair it with its reason, or record the missing prerequisite as a visible blocker.
 - **dependency** · `106` prerequisite `105` — is neither a task in either queue nor a retired id with an archive receipt. Owner `maintainer`: resolve the reference as a durable receipt, repair it with its reason, or record the missing prerequisite as a visible blocker.
 - **dependency** · `154` prerequisite `153` — is neither a task in either queue nor a retired id with an archive receipt. Owner `maintainer`: resolve the reference as a durable receipt, repair it with its reason, or record the missing prerequisite as a visible blocker.
