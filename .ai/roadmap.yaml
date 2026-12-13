@@ -298,6 +298,12 @@ milestones:
     plan: .ai/plans/104-hosted-ci-verification-on-the-integrated-branch.md
     review_by: 2027-01-15
     accepts_when:
-      - "C1 · OBJ-020/C1 - the hosted run is recorded at the integrated feat/react revision"
-      - "C2 · OBJ-020/C2 - the run's verdict is recorded honestly"
+      # Reworded 2026-12-14 by the planner for the 434 full-gate correction. The
+      # previous C1 handle repeated the five-word run "at the integrated feat/react
+      # revision" from OBJ-020/C1, and the previous C2 handle was a substring of
+      # OBJ-020/C2, so the live anti-duplication test rejected both on host and in
+      # the container. Only these handles changed: both admitted criterion
+      # statements are untouched and each claim still references its criterion.
+      - "C1 · OBJ-020/C1 - post-integration hosted CI evidence"
+      - "C2 · OBJ-020/C2 - honest verdict, red returns rework"
 

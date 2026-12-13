@@ -1,0 +1,255 @@
+id: '436'
+title: "Close the remaining full-gate classes so the full test-all exits 0"
+type: implementation
+status: pending
+priority: high
+risk: high
+roadmap_milestone: MNT-01
+objective: OBJ-019
+executor: implementor
+verification_owner: validator
+ownership: mandatory-gate
+validate_gate: validator
+
+depends_on:
+  - '434'
+
+source_reference: .ai/plans/103-mandatory-gate-closure.md
+source_section: >-
+  Finding GATE-01's remaining residual after task 434: the full `.\Makefile.ps1 test-all` run at
+  `8b4ed512` reports `5 failed, 5435 passed, 139 skipped, 1 deselected, 64 warnings` (exit 1). Task
+  434's two classes are gone from it - zero `/app/.agents/skills/...` can't-open-file lines and
+  `test_agent_entry_document_paths_exist` PASSED. Of the five remaining failures, one is the MNT-02
+  claim handle that duplicated OBJ-020/C1 (corrected in planning state, not this task). The other four
+  are the three classes this task owns: the in-container `docs-link` check reddens
+  `tests/test_planning_graph.py::test_live_check_is_green_and_enumerates_its_classes` and
+  `::test_live_graph_findings_are_derived_from_the_corpus`;
+  `tests/dashboard_packages/test_batch_blank_diagnostics.py::test_serialized_route_response_matches_the_frontend_diagnostics_shape`;
+  and `tests/dashboard_packages/test_batch_recovery.py::test_delivery_uses_the_admitted_duration_not_live_settings[2400]`.
+source_findings: ["GATE-01"]
+
+description: >-
+  The mandatory gate `.\Makefile.ps1 test-all` still exits 1 at `8b4ed512` after task 434 removed its
+  own two classes. Four failures remain in three classes, and this task closes them so the same command
+  exits 0 for the right reason. First, the in-container `roadmap.py check` reports two `docs-link`
+  FAILs that the host does not: `test-app` mounts neither `.github/` nor `.kilo/`, while
+  `docs/00-overview/development-process.md` links to `../../.github/workflows/ci.yml` and
+  `docs/06-backend/testing.md` links to `../../.kilo/rules/commands.md`; the missing targets redden the
+  two live planning-graph tests, so the repair is to mount both trees read-only on `test-app`, exactly
+  as `.agents` is now mounted, not to weaken the check or the two tests. Second, the blank-diagnostics
+  route test asserts an exact member key set that omits `preparing_started_at` and `prepared_at`, which
+  migration `000000000012` adds to `ingestion_batch_members` and which the frontend
+  `BatchMemberStatus` type and the generated client already publish; the executor determines from those
+  sources whether the product or the test is wrong and fixes that side, never by deleting the contract
+  or relaxing the exact-set assertion into a subset. Third, `test_delivery_uses_the_admitted_duration_not_live_settings[2400]`
+  observes `2401 == 2400` in the full run but is green in isolation: the product's single conversion
+  point ceil-rounds `deadline - now_mono`, which can overshoot by one second at some monotonic
+  instants even though a dedicated regression test pins the truncation-to-2399 case; the executor
+  determines whether the test's exact equality or the product's rounding is wrong and makes the
+  admitted 2400 s deterministic, with the timeout never shorter than the admitted duration or the
+  remaining persisted lifetime. The acceptance of all three is the same gate: `.\Makefile.ps1 test-all`
+  exits 0 at the fix revision, with counts recorded and no test skipped, marked, xfailed, deselected,
+  retried or reordered, no retry or xdist or ordering plugin added, and the coverage floor, `addopts`
+  and selection unchanged.
+goals:
+  - reproduce the four remaining failures at `8b4ed512` and record them class by class, excluding the MNT-02 claim failure the planning pass corrects
+  - mount `../.github:/app/.github:ro` and `../.kilo:/app/.kilo:ro` on the `test-app` service beside `.ai` and `.agents`
+  - settle the blank-diagnostics member contract from the migration, the frontend type and the generated client, and fix the side that is wrong
+  - settle the 2400 s delivery boundary from the conversion and its regression, and make it deterministic without widening a tolerance
+  - prove the full `.\Makefile.ps1 test-all` exits 0 at the fix revision with its counts and no narrowed gate
+  - leave `uv run --no-sync python .ai/tools/roadmap.py check` at 0 fail with no new warning class or instance
+
+files:
+  - path: docker/docker-compose.test.yml
+    targets:
+      - type: variable
+        name: test-app
+      - type: variable
+        name: volumes
+    semantic_anchors:
+      preserve:
+        - "the existing read-only `../.ai:/app/.ai:ro`, `../.agents:/app/.agents:ro`, `../AGENTS.md:/app/AGENTS.md:ro`, `../docs:/app/docs` and `../frontend/src:/app/frontend/src:ro` mounts and the comments that explain them"
+        - "the `test-app` service's build target, environment, healthcheck, depends_on, restart policy and command; only the volume list gains two read-only entries"
+  - path: tests/dashboard_packages/test_batch_blank_diagnostics.py
+    targets:
+      - type: function
+        name: test_serialized_route_response_matches_the_frontend_diagnostics_shape
+      - type: class
+        name: _BlankNumericCellDiagnostics
+    semantic_anchors:
+      preserve:
+        - "the exact-set comparison against the published member contract: no subset, no superset tolerance and no filtering of the payload"
+        - "the blank-cell diagnostics validation, the no-absolute-path assertion and the no-cell-value assertion"
+  - path: src/mkobi/services/ingestion_batch_service.py
+    targets:
+      - type: method
+        name: _deliver
+    semantic_anchors:
+      preserve:
+        - "the single delivery seam: initial delivery and redelivery pass the same timeout through `ensure_batch_delivery`"
+        - "the clamp to the remaining persisted lifetime and the floor of one second; the 60 s `MANAGED_DELIVERY_GRACE_SECONDS` stays owned by `core/task_queue.py`"
+  - path: tests/dashboard_packages/test_batch_recovery.py
+    targets:
+      - type: function
+        name: test_delivery_uses_the_admitted_duration_not_live_settings
+      - type: function
+        name: test_delivery_keeps_the_admitted_duration_across_the_float_round_trip
+    semantic_anchors:
+      preserve:
+        - "the `[30, 900, 2400]` parametrisation and the assertion that live `job_timeout_seconds` does not change delivery"
+        - "the float-round-trip regression that pins the truncation-to-2399 defect, so a repair of the overshoot does not reintroduce the truncation"
+
+changes:
+  - action: modify
+    description: >-
+      Reproduce the gate before touching anything: at the pre-change revision run
+      `.\Makefile.ps1 test-all` (or the shortest selection that reproduces all four failures) and record
+      the exact passed/failed/skipped/deselected counts and the four failures class by class. The MNT-02
+      claim failure is not reproduced as this task's work; it is corrected in the planning state and its
+      absence is confirmed, not repaired here. A reading that does not show the other four is not the
+      pre-change control.
+  - action: modify
+    description: >-
+      Add `- ../.github:/app/.github:ro` and `- ../.kilo:/app/.kilo:ro` to the `test-app` volume list in
+      `docker/docker-compose.test.yml`, beside the existing read-only `.ai` and `.agents` mounts, with a
+      comment stating why: the in-container roadmap check grades Markdown links, and
+      `docs/00-overview/development-process.md` targets `../../.github/workflows/ci.yml` while
+      `docs/06-backend/testing.md` targets `../../.kilo/rules/commands.md`; `.dockerignore` excludes both
+      trees, so they must be mounted read-only rather than copied into the image. Do not widen the
+      `docs-link` check, do not add a skip to the two planning-graph tests, and do not edit the two
+      documents to remove the links.
+  - action: modify
+    description: >-
+      Determine the blank-diagnostics side from its sources and fix that side. Read migration
+      `000000000012_add_ingestion_batch_stage_instants.py`, the `BatchMemberStatus` projection in
+      `src/mkobi/services/ingestion_batch_service.py`, `frontend/src/shared/types/ingestionBatch.types.ts`
+      and `frontend/src/shared/api/generated/api.ts`, plus the OpenAPI `BatchMemberStatus` schema. If the
+      two nullable stage fields are part of the published contract (as the current sources show), add
+      them to the test's expected exact set and keep the equality exact; if the reading proves the
+      product emits a field outside the published contract, fix the product projection instead. Never
+      satisfy the test by deleting a published field from the contract or by replacing exact equality
+      with a subset check.
+  - action: modify
+    description: >-
+      Determine the 2400 s side from its evidence and fix that side. The seam is
+      `_deliver`'s conversion of `effective_deadline(...) - now_mono` into the whole-second broker
+      timeout, and the two existing tests pin opposite failure modes: truncation delivers 2399 s, and
+      `math.ceil` can deliver 2401 s when the float sum rounds up at another monotonic instant. Decide
+      from that evidence whether the exact-equality test or the conversion is wrong, record the reading,
+      and make the admitted 2400 s yield exactly 2400 s at every monotonic instant while never falling
+      below the admitted duration or the remaining persisted lifetime. The repair is one deterministic
+      conversion in `_deliver` or one corrected test expectation, not a retry, a widened tolerance, a
+      sleep or a new grace value. Keep the truncation regression green.
+  - action: add_test
+    description: >-
+      Pin the solved 2400 s boundary at the instant that reproduces it, so the full-run overshoot cannot
+      return: the conversion returns exactly the admitted whole second at that monotonic instant and
+      still returns the remaining persisted lifetime when that is the binding deadline. The pin tests
+      the conversion's contract, not the parametrised symptom, and it does not restate the truncation
+      regression.
+
+acceptance_criteria:
+  - >-
+    The in-container `docs-link` class is green for the right reason: `test-app` mounts
+    `../.github:/app/.github:ro` and `../.kilo:/app/.kilo:ro` beside the existing `.ai` and `.agents`
+    mounts, and an in-container `uv run --no-sync python .ai/tools/roadmap.py check` reports zero
+    `docs-link` FAILs, so `tests/test_planning_graph.py::test_live_check_is_green_and_enumerates_its_classes`
+    and `::test_live_graph_findings_are_derived_from_the_corpus` pass without a skip or a weakened
+    assertion. The host check stays `0 fail`. Evidence: the compose diff and both checks' output.
+  - >-
+    The blank-diagnostics member contract is settled from its sources, not by loosening the assertion:
+    the executor records whether the product or the test is wrong, using migration
+    `000000000012`, the frontend `BatchMemberStatus` type, the generated client and the published
+    OpenAPI schema, and repairs that side so
+    `test_serialized_route_response_matches_the_frontend_diagnostics_shape` passes with its exact key-set
+    equality and its no-path/no-cell-value assertions intact. Deleting a published field from the
+    expected set, filtering the payload, or changing equality to a subset is a failed criterion.
+    Evidence: the source reading and the corrected assertion or projection.
+  - >-
+    The 2400 s delivery boundary is deterministic and honest: the executor records whether the test's
+    margin or the product's rounding is wrong, and the repair makes
+    `test_delivery_uses_the_admitted_duration_not_live_settings[2400]` pass at the full-run instant with
+    `calls[-1][1] == 2400`, while
+    `test_delivery_keeps_the_admitted_duration_across_the_float_round_trip` stays green. The timeout is
+    never shorter than the admitted duration or the remaining persisted lifetime, and the repair is one
+    conversion or one corrected expectation - not a retry, a widened tolerance, a sleep or a new grace
+    value. Evidence: the failing case green, the truncation regression green, and the pin at the
+    overshoot instant.
+  - >-
+    The mandatory gate is green: `.\Makefile.ps1 test-all` exits `0` at the revision that carries the
+    change, with the passed, failed, skipped and deselected counts recorded, and with none of the four
+    failures this task owns present. No test is skipped, marked, xfailed, deselected, retried or
+    reordered; no `-n`/xdist, retry or ordering plugin is added; the coverage floor, `addopts` and the
+    `test-all` selection are unchanged. Evidence: the full run output and its exit code, plus a
+    pytest-configuration diff showing no change.
+  - >-
+    The gate is not narrowed to reach green: the only files changed are the compose harness, the
+    blank-diagnostics test or the projection that the reading names, and the delivery conversion or its
+    test that the reading names; the only new coverage is the 2400 s conversion pin. A green reached by
+    any other edit - a skipped class, a weakened exact set, a removed document link or a changed gate
+    command - is not satisfaction.
+  - >-
+    `uv run --no-sync python .ai/tools/roadmap.py check` reports `0 fail` and exits `0` with no warning
+    class or instance introduced by this task against the revision's own baseline, which is 24 warnings
+    at `8b4ed512`. A new warning class, or a count above the baseline, fails this criterion. Evidence:
+    the `roadmap.py check` output class by class.
+
+acceptance_evidence:
+  - "The pre-change full-run (or short-selection) reading at 8b4ed512, with the four failures named class by class and the MNT-02 claim failure confirmed absent or excluded."
+  - "The docker/docker-compose.test.yml diff adding the read-only ../.github and ../.kilo mounts on test-app."
+  - "The in-container and host roadmap.py check readings, showing zero docs-link FAILs in the container and 0 fail on the host."
+  - "The blank-diagnostics source reading (migration 000000000012, frontend BatchMemberStatus, generated client, OpenAPI schema) and the side repaired."
+  - "The 2400 s reading (truncation vs overshoot) and the one conversion or expectation repaired, with the overshoot pin."
+  - 'The full `.\Makefile.ps1 test-all` run at the fix revision: exit 0 with pass/fail/skip/deselect counts and none of the four owned failures present.'
+  - "The pytest-configuration diff showing the floor, addopts and selection unchanged."
+  - "`uv run --no-sync python .ai/tools/roadmap.py check` output at the fix revision."
+
+tests_to_run:
+  - '.\Makefile.ps1 test-all'
+  - '.\Makefile.ps1 test-select tests/test_planning_graph.py -q --no-cov'
+  - '.\Makefile.ps1 test-select tests/dashboard_packages/test_batch_blank_diagnostics.py -q --no-cov'
+  - '.\Makefile.ps1 test-select tests/dashboard_packages/test_batch_recovery.py -q --no-cov'
+  - 'uv run --no-sync python .ai/tools/roadmap.py check'
+
+out_of_scope:
+  - >-
+    Narrowing the gate: a reduced selection, a marker, a skip, an xfail, a retry plugin, an `-n`/xdist
+    adoption, a coverage-floor change or an ordering plugin. `test-all` is the acceptance and it stays
+    the same command with the same population.
+  - >-
+    The MNT-02 claim correction. The duplicated handle is planning state corrected in the same planning
+    pass; it is confirmed absent from the run, not edited by this task. The objective ledger, the
+    roadmap registry and the decision register stay untouched.
+  - >-
+    `docs-link` semantics and the two documents it grades: the check is not widened, the links are not
+    removed, and `development-process.md` and `testing.md` keep their targets. Only the missing mounts
+    are added.
+  - >-
+    The blank-diagnostics product semantics beyond the member's published key set: blank-cell counts,
+    truncation, path suppression and cell-value suppression are unchanged. The member contract is
+    settled, not redesigned.
+  - >-
+    The delivery grace and the sizing bounds: `MANAGED_DELIVERY_GRACE_SECONDS`, the B07 2400/2460/2520
+    set and the managed deadline semantics stay as they are. Only the admitted-second conversion is
+    made deterministic.
+  - >-
+    Task 434's two classes, tasks 432/433/435, PWF-01, task 396, research 383 and its findings, any
+    report in `.ai/tasks/validation/` or `.ai/tmp/`, and the decision register. Each keeps its own
+    owner.
+  - >-
+    The `neon-pixel` worktree, which is a live branch and out of bounds for this task in every
+    direction.
+
+documentation_impact:
+  affected:
+    - path: docs/06-backend/testing.md
+      action: >-
+        extend the canonical-gate paragraph to state that `test-app` also mounts `.github/` and `.kilo/`
+        read-only beside `.ai` and `.agents`, because the in-container roadmap check grades Markdown
+        links into both trees and `.dockerignore` excludes them; and state that the delivery timeout is
+        the admitted whole second, so a reader does not reintroduce truncation or overshoot
+  no_impact_reason: >-
+    The member fields already have one home in `docs/03-processing/processing-api.md` and
+    `docs/09-database/schema-processing.md`, and the delivery grace in `docs/06-backend/architecture.md`;
+    this task repairs conformance to those statements rather than changing them. No command or
+    operator-visible contract changes, so `.ai/context/commands.md` stays as it is.

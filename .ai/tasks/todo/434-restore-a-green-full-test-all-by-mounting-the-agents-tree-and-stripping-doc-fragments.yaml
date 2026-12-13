@@ -34,15 +34,21 @@ description: >-
   planning suites execute is absent from the container; and
   `test_agent_entry_documentation.py::test_agent_entry_document_paths_exist` fails because `_path_exists`
   joins the whole Markdown target - including the `#objective-lifecycle` fragment - onto the repository
-  root and then asks whether that string is a filename. This task is the mandatory gate's closure, so it
-  repairs the mechanism the failure has rather than narrowing the gate: add the read-only
+  root and then asks whether that string is a filename. This task removes those two harness defects, so it
+  repairs the mechanism each failure has rather than narrowing the gate: add the read-only
   `../.agents:/app/.agents` mount on `test-app` in `docker/docker-compose.test.yml`, beside the existing
   `../.ai` mount and for the same reason, and strip the fragment from a Markdown target before the
   filesystem existence check in `_path_exists`. No test is skipped, marked, xfailed, deselected,
   retried or reordered, no xdist adoption is made and the coverage floor and selection stay exactly as
-  they are. `.\Makefile.ps1 test-all` exiting 0 at the revision that carries the change, with its
-  passed, failed, skipped and deselected counts, is the acceptance; the two failure classes being
-  explicitly absent from the full run is the proof that the gate is green for the right reason.
+  they are. Measured at `8b4ed512`, the revision that carries the fix, its own residual is gone: the two
+  classes it owns pass together (56 passed in the gate container), and the full `.\Makefile.ps1 test-all`
+  run reports `5 failed, 5435 passed, 139 skipped, 1 deselected, 64 warnings` with zero
+  `/app/.agents/skills/...` can't-open-file lines and the agent-entry test recorded PASSED. That run
+  still exits 1 on failures this task does not own - the MNT-02 claim defect (corrected in the same
+  planning pass), the in-container `docs-link` check, the blank-diagnostics wire contract and the
+  batch-recovery 2400 s boundary - so this task's acceptance is its measured scope: the two classes green
+  and no new full-gate class introduced by it, with the full gate's own exit 0 carried by task 436. An
+  amendment below records the superseded exit-0 criterion and the measured reading.
   Task 434 cites the closed task 432 rather than reopening it: 432 reconciled the eight
   reconciler-loop failures to zero and recorded these 55 as an out-of-scope residual owned by the
   objective that owns the mandatory gate, so this record says why 432's result is not yet enough and
@@ -52,7 +58,8 @@ goals:
   - record the pre-change full-run reading: 55 failed, with the 54 `.agents` can't-open-file failures and the 1 fragment failure named
   - mount `../.agents:/app/.agents:ro` on the `test-app` service beside `../.ai`, so `/app/.agents/skills/...` resolves in the gate container
   - strip the `#fragment` before the path existence check in `tests/test_agent_entry_documentation.py::_path_exists`
-  - prove `.\Makefile.ps1 test-all` exits 0 with its counts and both classes explicitly gone, without narrowing the gate
+  - prove the two owned classes are green together and that the full `.\Makefile.ps1 test-all` run carries neither the `.agents` can't-open-file line nor a fragment failure
+  - show the full run introduces no new failure class against its pre-change reading, leaving the gate's own exit 0 to task 436
   - leave `uv run --no-sync python .ai/tools/roadmap.py check` at 0 fail with no new warning class or instance
 
 files:
@@ -127,11 +134,19 @@ acceptance_criteria:
     `addopts` and the `test-all` selection are unchanged. Evidence: the compose-file diff, the resolver
     diff and a pytest-configuration diff showing it unchanged.
   - >-
-    The mandatory gate is green: `.\Makefile.ps1 test-all` exits `0` at the revision that carries the
-    change, with the passed, failed, skipped and deselected counts recorded, and with no line from
-    either class remaining - no `.agents` can't-open-file line and no fragment-as-filename failure.
-    The eight reconciler-loop tests stay green and no other test's assertion is relaxed. Evidence: the
-    full run output and its exit code.
+    The two classes this task owns are green and its residual is gone: `tests/test_check_task_move.py`
+    and `tests/test_agent_entry_documentation.py` pass together (56 passed in the gate container at
+    `8b4ed512`), and a full `.\Makefile.ps1 test-all` run on the change's revision carries zero
+    `/app/.agents/skills/...` can't-open-file lines and zero fragment-as-filename failures. The full-run
+    counts are recorded - `5 failed, 5435 passed, 139 skipped, 1 deselected, 64 warnings` at `8b4ed512`
+    - and the two classes named here are absent from its failure list. Evidence: the two-class selection
+    output and the full-run failure list.
+  - >-
+    No new full-gate class is introduced by this task: compared class by class with its pre-change
+    reading, the full run carries no failure that did not already belong to the classes task 436 owns or
+    to the MNT-02 claim correction. The full gate's own exit 0 is not this task's acceptance and is not
+    claimed here; it is task 436's oracle. Evidence: the pre-change and post-change full-run failure
+    lists compared class by class.
   - >-
     `uv run --no-sync python .ai/tools/roadmap.py check` reports `0 fail` and exits `0` with no warning
     class or instance introduced by this task against the revision's own baseline, which is 24 warnings
@@ -147,11 +162,13 @@ acceptance_evidence:
   - "The `docker/docker-compose.test.yml` diff adding the read-only `../.agents:/app/.agents` mount on `test-app`."
   - "The `tests/test_agent_entry_documentation.py` diff stripping the fragment before the existence check, with the pure-fragment exclusion preserved."
   - "The resolver's fragment-contract test: an anchored target resolves, a missing path fails, a pure fragment is not a path."
-  - 'The full `.\Makefile.ps1 test-all` run at the change''s revision: exit 0 with the pass/fail/skip/deselect counts and neither class present.'
+  - "The two-class selection at `8b4ed512`: `tests/test_check_task_move.py` plus `tests/test_agent_entry_documentation.py` are 56 passed in the gate container."
+  - 'The full `.\Makefile.ps1 test-all` run at `8b4ed512`: `5 failed, 5435 passed, 139 skipped, 1 deselected, 64 warnings`, zero `.agents` can''t-open-file lines and `test_agent_entry_document_paths_exist` PASSED; the five failures are the classes task 434 does not own, and the pre-change and post-change lists compare class by class.'
   - "`uv run --no-sync python .ai/tools/roadmap.py check` output at the change's revision."
 
 tests_to_run:
   - '.\Makefile.ps1 test-all'
+  - '.\Makefile.ps1 test-select tests/test_check_task_move.py tests/test_agent_entry_documentation.py -q --no-cov'
   - '.\Makefile.ps1 test-select tests/test_agent_entry_documentation.py -q --no-cov'
   - 'uv run --no-sync python .ai/tools/roadmap.py check'
 
@@ -190,3 +207,40 @@ documentation_impact:
     command with the same floor and selection, and the two repairs are harness wiring. `.ai/context/commands.md`
     therefore stays as it is, and no new document is created for a mount that is best explained beside
     the gate paragraph it affects.
+
+amendments:
+  - actor: planner
+    date: 2026-12-14
+    field: "acceptance_criteria[3], goals, description, acceptance_evidence, tests_to_run"
+    superseded:
+      acceptance_criterion: >-
+        The mandatory gate is green: `.\Makefile.ps1 test-all` exits `0` at the revision that carries the
+        change, with the passed, failed, skipped and deselected counts recorded, and with no line from
+        either class remaining - no `.agents` can't-open-file line and no fragment-as-filename failure.
+        The eight reconciler-loop tests stay green and no other test's assertion is relaxed. Evidence: the
+        full run output and its exit code.
+      goal: >-
+        prove `.\Makefile.ps1 test-all` exits 0 with its counts and both classes explicitly gone, without
+        narrowing the gate
+      description_clause: >-
+        `.\Makefile.ps1 test-all` exiting 0 at the revision that carries the change, with its passed,
+        failed, skipped and deselected counts, is the acceptance; the two failure classes being explicitly
+        absent from the full run is the proof that the gate is green for the right reason.
+    rationale: >-
+      REPLAN from the measured full-gate run at `8b4ed512`, the revision that carries this task's fix, for
+      the same reason the task's own scope discipline gives: one oracle per task. The repair is green on
+      both classes it owns - `tests/test_check_task_move.py` plus
+      `tests/test_agent_entry_documentation.py` are 56 passed in the gate container, the full
+      `.\Makefile.ps1 test-all` run reports `5 failed, 5435 passed, 139 skipped, 1 deselected, 64
+      warnings`, zero `/app/.agents/skills/...` can't-open-file lines appear, and
+      `test_agent_entry_document_paths_exist` is PASSED - so this task's residual is gone. The gate still
+      exits 1 on five failures in four classes this task does not own: the MNT-02 claim handle duplicated
+      its criterion (corrected in this planning pass), the in-container `docs-link` check fails because
+      `test-app` mounts neither `.github/` nor `.kilo/` and that reddens two `test_planning_graph.py`
+      tests, the blank-diagnostics wire contract's expected set omits two migrated member fields, and the
+      batch-recovery 2400 s case rounds to 2401 in the full run. Those are task 436's acceptance. Holding
+      this task's closure on the full gate would make it acceptable only after three unrelated repairs and
+      a planning-state correction, which is the coupling the decomposition rules refuse; the measured
+      scope keeps this task's oracle atomic while the gate's exit 0 stays with 436. Nothing is skipped,
+      marked, deselected or retried, and `test-all` remains the same command with the same floor and
+      selection. The original criterion and goal stay recorded above.
