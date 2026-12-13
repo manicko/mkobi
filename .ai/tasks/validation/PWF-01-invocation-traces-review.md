@@ -388,3 +388,71 @@ I still performed none of the traced work and re-ran no traced session. This pas
 artifacts, the skill text, the record parsed as YAML, commit metadata, and a read-only query of every
 tool input of all six surviving A21 sessions. I did not modify, revert or commit the task record, and I
 did not touch `neon-pixel`.
+
+## Final pass at `e48187c5`
+
+Focused pass on `R1` and the criterion it is bound by. **The blocking item is resolved**: the artifacts
+state the measured provenance, the record states the same, and the withdrawn absolute now survives only
+as `superseded` text.
+
+| Fact | Value |
+| --- | --- |
+| Reviewed revision | `e48187c5` (HEAD): the index, A21 and A23, `+49/-28`; nothing else has changed since `405de803` |
+| Task record | uncommitted by design (`M` only): three attributed amendments (`source_findings`, `acceptance_criteria` + `corrections`, and one `acceptance_criteria` clause replacement), 9 criteria, `status: pending` |
+| Gate I re-ran | `uv run --no-sync python .ai/tools/roadmap.py check` -> `0 fail, 23 warn (exit 0)` |
+| Method | re-resolved the three new read call ids in the store; re-ran the per-session mention/read census over all six surviving A21 sessions; searched every artifact and the record for the withdrawn phrase; `git diff` scope |
+
+### Item confirmation
+
+| Item | Status | Evidence |
+| --- | --- | --- |
+| A21 capture §1, §3 and "What this capture proves" state the measured provenance | **CONFIRMED** | §1 now names the two reads with their tool calls - `call_7732bc889424481b86f022fa` at **12:54:06** (`limit: 80`) and `call_fe8dc4292ecc49d49443daa3` at **12:54:26** (`offset: 81`), both `completed`, both on `.ai/problems/06_a21_cadence_report_spec.md` in `ses_d91336dbfffeOnycMLDPrtR1ma` - and the researcher's read `call_f38d9beb5567445788f91c23` at **12:52:41** in `ses_d913287dfffenBVWL5XzaC6BH8`; all three resolve exactly as quoted. The census reads **3/12/1/2/0** mentions across the six sessions with **0/2/1/0/0** reads, matching the capture's "18 tool inputs ... 3 in the killed first tree, 12 in this traced pre-approval analyst, 1 in its researcher, 2 in the post-approval analyst, 0 in the planner" |
+| ... and scope the no-read claim to the sessions it holds for | **CONFIRMED** | "The **post-approval** analyst and the **planner** never read or grep it"; the planner records no mention at all. Every remaining "never read / did not read" occurrence in the artifacts is scoped this way (index line 292, A21 line 109) or refers to task `601` (A23 line 61) |
+| ... and keep the rest of the account intact | **CONFIRMED** | `06_` never committed and never planned from; the approval names `07_` exactly; "content-level non-influence is **not established**" with the read as the stated reason; "A21's acceptance criteria are **not breached** ... a provenance correction, not a failed scenario", repeated as a new bullet in "What this capture proves" |
+| Index states the same | **CONFIRMED** | the index paragraph carries the same reads, the same 18-input breakdown, the same scoped post-approval/planner statement, the same unverified label and the same not-breached conclusion |
+| Record `corrections[R1]` states the same | **CONFIRMED** | the `corrected` text names the two reads and their `limit`/`offset`, the researcher's read, the 18 inputs, the post-approval analyst's "twice / zero reads", the planner's silence, "never committed / never planned from", the approval naming `07_`, the unverified label "for that stated reason", and "A21's acceptance criteria are not breached ... no session is re-run" |
+| Criterion orders the scoped sentence, not the absolute | **CONFIRMED** | the live criterion reads "`A21` scopes its `06_` sentence to the post-approval analyst and the planner, states that the traced pre-approval run read the duplicate in full, and keeps content-level non-influence labelled unverified with that reason"; the deprecated clause ("restates its `06_` sentence as no tool input reads or greps the file") appears **only** in the third amendment's `superseded.acceptance_criteria_clause`, with its own rationale and evidence |
+| Withdrawn clauses survive only in `superseded` | **CONFIRMED** | "no tool input reads or greps" returns **zero hits** in the index and all seven captures; in the record it appears only inside `corrections[R1].superseded` (which also records the earlier "no recorded tool part ... names `06_`" wording) |
+| A23 fragment labelled normalised | **CONFIRMED** | "the no-impact session's own final answer records, normalised from its table row, `Selection accepted | 1 task: 602 (...)` (the row also says `601` was never read as work, edited, or evaluated)" - the label is now explicit and the substance still matches the session |
+| `F10` follow-through | **CONFIRMED** | the record's `F10` entry now records that the A23 clarification "is applied at `49568bd7`" and that "the earlier requirement in this row, and its statement that the `1` was still unexplained, are superseded" - the staleness I noted in the third pass is gone |
+
+### Scope and gates
+
+| Gate | Result | Evidence |
+| --- | --- | --- |
+| Final-pass commit limited to the captures and the index | **PASS** | `git diff --name-status 405de803..HEAD` = 3 files (index, A21, A23), all under `.ai/tasks/validation/` |
+| Whole capture set still scoped to validation plus the `390` amendment | **PASS** | `60ccc250..HEAD` = 10 files: 9 under `.ai/tasks/validation/` plus `M .ai/tasks/done/390-..._DONE.yaml` |
+| Record holds only its amendments | **PASS (by design)** | working tree is exactly `M .ai/tasks/todo/402-...yaml`, `+207/-1` where the single deletion is the `source_findings` line; each amendment is attributed (`actor: planner`, `date`, `field`) |
+| `check` stays `0 fail` | **PASS** | `0 fail, 23 warn (exit 0)` |
+| `402` still `pending`, `PWF-01` still `in-progress` | **PASS** | `.ai/tasks/todo/402-...yaml:4`; `.ai/roadmap.yaml` `PWF-01` `status: in-progress`; this review closes nothing |
+
+### Residual advisories
+
+Two advisories from the first review remain open. Neither is required by the rework and neither
+invalidates a claim; both are recorded so they are not silently lost.
+
+1. **A3 - A37's environment sentence.** The A37 header says pytest ran with `--noconftest` in every
+   transition; the recovery session contains one call without it
+   (`python -m pytest fixture_pwf01/test_gate.py -q`). The transition verdicts do not rest on that call.
+2. **A4 - A21's first-tree invariant.** "Both runs observed the same no-planning-change invariant" is
+   proved only for the traced tree; the killed first tree has no recorded digest pair, and the traced
+   run's own before-digest was taken after that tree had started, so the first tree's planning-state
+   behaviour cannot be isolated from the surviving artifacts. The A21 acceptance criterion is about the
+   traced run and is unaffected.
+
+### Final verdict (final pass)
+
+**`ACCEPTED WITH ADVISORIES`** - `R1` is resolved in the artifacts and in the record, the withdrawn
+absolute survives only as `superseded` text, the live criterion binds the scoped sentence, the A23
+fragment is labelled normalised, and nothing else moved. All seven scenario verdicts stand as recorded
+at `dbe521c1` (A19, A22, A24, A37 accepted; A20 and A23 accepted with advisories; A21 now accepted with
+the provenance correction in place), and the two remaining advisories are A3 and A4 above. This review
+does not close `402`: the task stays `pending` and `PWF-01` stays `in-progress`, and the decision to
+close belongs to the Tech Lead on this report.
+
+### Independence statement (final pass)
+
+I performed none of the traced work and re-ran no traced session. This pass resolved three tool-call ids
+and a per-session census against the local store read-only, searched the artifacts for the withdrawn
+phrase, parsed the task record as YAML, and re-ran the live `check`. I did not modify, revert or commit
+the task record, and I did not touch `neon-pixel`.
