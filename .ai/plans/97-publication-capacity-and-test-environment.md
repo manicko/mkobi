@@ -149,7 +149,7 @@ Nine tasks, and not fewer, because each lane is rejected or accepted on a differ
 
 ## Task graph
 
-Solid arrows are `depends_on`. No edge is dashed: every prerequisite of every task in this batch is itself a task. The gates are not tasks and are named in §5 instead of being drawn. Each node is labelled `id · owner · status`; the status is the task file's own `status` field mirrored so the graph reads without opening nine files, and this plan owns no task state. The four contrast classes are the kind of proof each task is accepted on: `implementation` (a diff and a green gate), `measurement` (a record, no shipped code), `defect` (a failing-then-passing test plus a corpus-scale run) and `decision` (a decision-register row that stands alone before any code commit).
+Solid arrows are `depends_on`. No edge is dashed: every prerequisite of every task in this batch is itself a task. The gates are not tasks and are named in §5 instead of being drawn, which is why only the `task` class is applied here and the `gate` class is declared for the gate boxes this graph does not draw. Each node is labelled `id · owner · status`; the status is the task file's own `status` field mirrored so the graph reads without opening nine files, and this plan owns no task state. The kind of proof a task is accepted on is stated here in prose and not encoded as a colour, because a colour that means "measurement" invites a reader to think the graph carries state: `381`–`385` and `388` are implementation, `390` is measurement, `389` is the defect, and `386` is the decision.
 
 ```mermaid
 flowchart LR
@@ -170,15 +170,10 @@ flowchart LR
     T390 --> T388
     T389 --> T390
 
-    classDef implementation fill:#cfe8ff,stroke:#1f4e79,color:#000
-    classDef measurement fill:#d8f0d8,stroke:#1f6b2a,color:#000
-    classDef defect fill:#ffe0b3,stroke:#8a4b00,color:#000
-    classDef decision fill:#e4d8f5,stroke:#4b2a8a,color:#000
+    classDef task fill:#cfe8ff,stroke:#2f6f9f,stroke-width:1px,color:#000000
+    classDef gate fill:#ffffff,stroke:#2f6f9f,stroke-width:1px,stroke-dasharray:4 3,color:#000000
 
-    class T381,T383,T384 implementation
-    class T382,T385,T390 measurement
-    class T389 defect
-    class T386,T388 decision
+    class T381,T382,T383,T384,T385,T386,T388,T389,T390 task
 ```
 
 Read in one sentence: `389` makes the APPEND path runnable, `390` turns both publication paths into one reference profile, and `388` decides the index block against that profile and against nothing else. The `386 → 388` edge is kept even though `386` is now delivered, because `388` measures the code `386` left behind (L1 kept, L2 removed, L3/L4 deferred) and the no-go it recorded.
