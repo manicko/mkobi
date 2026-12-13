@@ -2052,10 +2052,19 @@ def test_every_live_claim_is_a_reference_to_a_criterion_of_its_own_milestone(
     planning_acceptance: types.ModuleType,
     planning_state: types.ModuleType,
 ) -> None:
-    """All 75 registry claims are strings that resolve inside their own milestone."""
+    """Every registry claim is a string that resolves inside its own milestone.
+
+    The expected count is derived from the milestones' ``accepts_when`` entries
+    rather than pinned to the corpus snapshot, so admitting a milestone with
+    legitimate claims cannot turn a correct corpus red.
+    """
     corpus = planning_state.load_corpus(_REPO_ROOT)
     assert corpus.registry is not None
     assert corpus.objectives is not None
+    expected = sum(
+        len(milestone.accepts_when) for milestone in corpus.registry.milestones
+    )
+    assert expected > 0
     seen = 0
     for milestone in corpus.registry.milestones:
         objectives = [
@@ -2078,7 +2087,7 @@ def test_every_live_claim_is_a_reference_to_a_criterion_of_its_own_milestone(
                 f"{reference.label} · {reference.qualified} - {reference.handle}"
             )
             seen += 1
-    assert seen == 75
+    assert seen == expected, (seen, expected)
 
 
 def test_no_live_claim_duplicates_the_criterion_it_references(
@@ -2091,11 +2100,16 @@ def test_no_live_claim_duplicates_the_criterion_it_references(
     does not copy it. A handle that is a prefix, a suffix or a substring of the
     effective statement is a copy; so is one that shares a contiguous verbatim run
     of five or more words with it. Every live claim satisfies the rule with no
-    exemption.
+    exemption. The expected count is derived from the milestones'
+    ``accepts_when`` entries, not pinned to the corpus snapshot.
     """
     corpus = planning_state.load_corpus(_REPO_ROOT)
     assert corpus.registry is not None
     assert corpus.objectives is not None
+    expected = sum(
+        len(milestone.accepts_when) for milestone in corpus.registry.milestones
+    )
+    assert expected > 0
     checked = 0
     for milestone in corpus.registry.milestones:
         objectives = [
@@ -2120,7 +2134,7 @@ def test_no_live_claim_duplicates_the_criterion_it_references(
                 claim,
             )
             checked += 1
-    assert checked == 75
+    assert checked == expected, (checked, expected)
 
 
 def test_the_r08_pair_is_the_admitted_text_plus_the_recovered_insertion(
