@@ -349,6 +349,88 @@ async def test_dead_lease_publishes_no_stage(managed_case):
     assert stalled.stages == ()
 
 
+async def test_append_overlap_pass_renews_the_lease_per_bounded_document(
+    managed_case, monkeypatch
+):
+    """The overlap pass renews at every probe document, and every gap fits the lease.
+
+    The pass has no loop in ``publish_prepared``; its cadence is the repository's
+    bounded-document boundary. The spy records each renewal issued while
+    ``detect_append_overlap`` is on the stack, so the count is the document count
+    and the gaps are the real intervals the lease has to cover -- including the
+    interval from the renewal that brackets the pass to its first document.
+    """
+    from mkobi.db.repositories import aggregated_data_repo as repo_module
+    from mkobi.models.enums import OverlapLevel
+    from mkobi.models.ingestion_batch import BatchLoadRequest
+
+    maker, service, activated, config = managed_case
+    lease_seconds = config.managed_batch.execution_lease_seconds
+    monkeypatch.setattr(repo_module, "OVERLAP_ROWS_PER_STATEMENT", 6)
+
+    first = await publication.run(
+        managed_case,
+        await publication.admit(managed_case, [publication._dated_rows(3)]),
+    )
+    assert first.status == State.COMPLETED
+
+    original_renew = worker.renew_publication
+    original_detect = worker.detect_append_overlap
+    state: dict[str, Any] = {"in_pass": False, "last": None}
+    attempts: list[dict[str, Any]] = []
+    current: dict[str, Any] | None = None
+
+    async def renew(claim, db, settings):
+        await original_renew(claim, db, settings)
+        now = time.monotonic()
+        if state["in_pass"] and current is not None:
+            current["gaps"].append(now - current["start"])
+            current["start"] = now
+        state["last"] = now
+
+    async def detect(*args, **kwargs):
+        nonlocal current
+        current = {"gaps": [], "start": state["last"]}
+        state["in_pass"] = True
+        try:
+            return await original_detect(*args, **kwargs)
+        finally:
+            state["in_pass"] = False
+            attempts.append(current)
+            current = None
+
+    monkeypatch.setattr(worker, "renew_publication", renew)
+    monkeypatch.setattr(worker, "detect_append_overlap", detect)
+
+    incoming = await publication.admit(managed_case, [publication._dated_rows(3)])
+    warned = await publication.run(managed_case, incoming)
+    assert warned.status == State.AWAITING_CONFIRMATION
+    assert warned.overlap is not None
+    assert warned.overlap.level is OverlapLevel.KEY_OVERLAP
+    async with maker() as db:
+        queued = await service.load(
+            activated.dashboard_id,
+            incoming.id,
+            BatchLoadRequest(
+                generation=warned.generation,
+                warning_revision=warned.warning_revision,
+                report_digest=warned.overlap.digest,
+            ),
+            db,
+        )
+    completed = await publication.run(managed_case, queued)
+    assert completed.status == State.COMPLETED
+
+    # The warning attempt and the confirmed retry each run the pass exactly once;
+    # the first publication never entered it (no date overlap on an empty store).
+    assert len(attempts) == 2
+    assert [len(attempt["gaps"]) for attempt in attempts] == [3, 3]
+    for attempt in attempts:
+        assert all(0.0 <= gap < lease_seconds for gap in attempt["gaps"]), attempt[
+            "gaps"
+        ]
+
+
 async def test_awaiting_confirmation_projects_the_pause_stage(managed_case):
     """A paused batch publishes ``awaiting_confirmation`` with its own start."""
     first = await publication.run(

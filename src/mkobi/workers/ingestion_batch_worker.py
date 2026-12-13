@@ -4,7 +4,7 @@ import asyncio
 import logging
 import threading
 import time
-from collections.abc import Coroutine, Iterator, Set as AbstractSet
+from collections.abc import Awaitable, Callable, Coroutine, Iterator, Set as AbstractSet
 from concurrent.futures import TimeoutError as FutureTimeout
 from dataclasses import dataclass
 from datetime import date
@@ -270,6 +270,7 @@ async def detect_append_overlap(
     db: AsyncSession,
     *,
     chunk_rows: int,
+    on_chunk: Callable[[], Awaitable[None]] | None = None,
 ) -> AppendOverlap:
     """Classify APPEND overlap by aggregated keys, inside the transaction.
 
@@ -280,6 +281,10 @@ async def detect_append_overlap(
     are the six segment graphs (G05-G10) for this package -- whose stored key
     includes the segment dimension. The base graph and G11 are coarser and serve
     the date step; they are not probed by name.
+
+    ``on_chunk`` is awaited once per bounded probe document while the segment pass
+    runs; the publication passes its execution-lease renewal, so the pass cannot
+    outlive the lease. It changes no count and no level.
 
     The gate is the reader's: Level 1 (``none``) publishes silently; Level 2
     (``date_overlap``, no segment-graph key match) publishes with an
@@ -330,6 +335,7 @@ async def detect_append_overlap(
                     for record in chunk.records
                 ),
                 db,
+                on_chunk=on_chunk,
             )
         finally:
             stream.close()
@@ -461,6 +467,26 @@ async def publish_prepared(
             # must not commit separately; the stage event below reports them once,
             # after the single atomic commit.
             overlap_started = time.perf_counter()
+            # The overlap pass has no loop of its own in this function: it reads
+            # the whole prepared stream and probes each bounded document. Renew
+            # the same-session lease at every document boundary, exactly as the
+            # flush loop does, so the pass cannot run past the lease between the
+            # renewals that bracket it.
+            overlap_renewals = 0
+            overlap_renewed_at = time.monotonic()
+
+            async def renew_overlap_chunk() -> None:
+                nonlocal overlap_renewals, overlap_renewed_at
+                await renew_publication(claim, db, config)
+                renewed_at = time.monotonic()
+                overlap_renewals += 1
+                logger.debug(
+                    "append_overlap_lease_renewal ordinal=%d gap_ms=%.3f",
+                    overlap_renewals,
+                    (renewed_at - overlap_renewed_at) * 1000.0,
+                )
+                overlap_renewed_at = renewed_at
+
             overlap = await detect_append_overlap(
                 target,
                 binding,
@@ -470,6 +496,7 @@ async def publish_prepared(
                 chunk_rows=effective_chunk_rows(
                     admission.policy, config.managed_batch.chunk_rows
                 ),
+                on_chunk=renew_overlap_chunk,
             )
             overlap_ms = round((time.perf_counter() - overlap_started) * 1000.0, 3)
             await renew_publication(claim, db, config)

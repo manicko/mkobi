@@ -1708,6 +1708,105 @@ async def test_same_session_renewals_support_publication_longer_than_one_lease(
     assert completed.result.published_revision == 1
 
 
+async def test_append_overlap_pass_longer_than_the_lease_still_completes(
+    managed_case, monkeypatch
+):
+    """A pass whose total work exceeds the lease completes and merges once.
+
+    ``detect_append_overlap`` has no loop of its own in ``publish_prepared``: it
+    materialises the whole prepared stream and probes each bounded document.
+    Before the renewal hook nothing renewed the lease while it ran, so a pass
+    longer than the lease died at the post-overlap renewal with "Batch state
+    changed or its deadline elapsed", before the first flush -- the corpus-scale
+    abort this task fixes. The lease keeps its shipped duration; only this test's
+    clock is shortened, and the pass is slowed by a wrapper that preserves the
+    rendering it must match.
+    """
+    from mkobi.db.repositories import aggregated_data_repo as repo_module
+    from mkobi.models.enums import OverlapLevel
+    from mkobi.models.ingestion_batch import BatchLoadRequest
+    from mkobi.workers import ingestion_batch_worker as worker
+
+    maker, service, activated, config = managed_case
+    config.managed_batch = config.managed_batch.model_copy(
+        update={
+            "db_statement_timeout_seconds": 1,
+            "db_lock_timeout_seconds": 1,
+            "lease_safety_margin_seconds": 1,
+            "heartbeat_seconds": 1,
+            "execution_lease_seconds": 3,
+        }
+    )
+    # Three bounded probe documents of six records: each document fits inside the
+    # three-second lease, their sum does not.
+    monkeypatch.setattr(repo_module, "OVERLAP_ROWS_PER_STATEMENT", 6)
+    original_render = worker._canonicalize_dims
+
+    def slow_render(dims):
+        rendered = original_render(dims)
+        time.sleep(0.35)
+        return rendered
+
+    monkeypatch.setattr(worker, "_canonicalize_dims", slow_render)
+
+    first = await run(managed_case, await admit(managed_case, [_dated_rows(3)]))
+    assert first.status == State.COMPLETED, first.error
+    before, _, _ = await snapshot(managed_case)
+
+    incoming = await admit(managed_case, [_dated_rows(3)])
+    warned = await run(managed_case, incoming)
+    assert warned.status == State.AWAITING_CONFIRMATION, warned.error
+    assert warned.overlap is not None
+    assert warned.overlap.level is OverlapLevel.KEY_OVERLAP
+    assert (
+        warned.overlap.aggregate_rows.matching == warned.overlap.aggregate_rows.incoming
+    )
+
+    async with maker() as db:
+        queued = await service.load(
+            activated.dashboard_id,
+            incoming.id,
+            BatchLoadRequest(
+                generation=warned.generation,
+                warning_revision=warned.warning_revision,
+                report_digest=warned.overlap.digest,
+            ),
+            db,
+        )
+    completed = await run(managed_case, queued)
+    assert completed.status == State.COMPLETED, completed.error
+
+    after, state, _ = await snapshot(managed_case)
+    assert state.published_revision == 2
+    assert len(after) == len(before), "the append must not change the key count"
+
+    def doubled(value):
+        if isinstance(value, bool):
+            return value
+        if isinstance(value, int | float):
+            return value * 2
+        if isinstance(value, dict):
+            return {key: doubled(item) for key, item in value.items()}
+        return value
+
+    def rounded(value):
+        if isinstance(value, float):
+            return float(f"{value:.12g}")
+        if isinstance(value, dict):
+            return {key: rounded(item) for key, item in value.items()}
+        return value
+
+    stored = {
+        (row.graph_id, json.dumps(row.dims, sort_keys=True)): row.metrics
+        for row in after
+    }
+    for row in before:
+        key = (row.graph_id, json.dumps(row.dims, sort_keys=True))
+        assert json.dumps(rounded(stored[key]), sort_keys=True) == json.dumps(
+            rounded(doubled(row.metrics)), sort_keys=True
+        ), f"key {key} did not double exactly"
+
+
 async def test_heartbeat_and_target_freshness_never_select_retained_aggregate_rows(
     managed_case,
 ):

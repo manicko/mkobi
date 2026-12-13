@@ -44,7 +44,7 @@ addresses the JSON-null identity through the null arm.
 """
 
 import logging
-from collections.abc import Iterable, Iterator, Sequence
+from collections.abc import Awaitable, Callable, Iterable, Iterator, Sequence
 from dataclasses import dataclass
 from datetime import date
 from typing import Any
@@ -309,6 +309,7 @@ class AggregatedDataRepository(IAggregatedDataRepository):
         db: AsyncSession,
         *,
         shape: str = "chunked",
+        on_chunk: Callable[[], Awaitable[None]] | None = None,
     ) -> list[GraphKeyOverlap]:
         """Count how incoming segment-graph keys meet the stored aggregate rows.
 
@@ -329,18 +330,30 @@ class AggregatedDataRepository(IAggregatedDataRepository):
         (one join per bounded document, summed here) or the ``temporary_table``
         alternative (one ``ON COMMIT DROP`` relation, one join). The chunked shape
         measured faster on the fixture because it skips the scratch-table writes.
+
+        ``on_chunk`` is awaited once per bounded document, before that document's
+        statement. The publication passes its execution-lease renewal through it,
+        so a pass over the whole stream is renewed at every document boundary
+        instead of running unobserved to the end. It contributes nothing to the
+        answer: the counts are the same with or without it.
         """
         if shape not in OVERLAP_SHAPES:
             raise ValueError(f"Unknown overlap shape: {shape!r}")
         if shape == "temporary_table":
-            return await self._segment_overlap_temp_table(dashboard_id, records, db)
-        return await self._segment_overlap_chunked(dashboard_id, records, db)
+            return await self._segment_overlap_temp_table(
+                dashboard_id, records, db, on_chunk=on_chunk
+            )
+        return await self._segment_overlap_chunked(
+            dashboard_id, records, db, on_chunk=on_chunk
+        )
 
     async def _segment_overlap_temp_table(
         self,
         dashboard_id: UUID,
         records: Iterable[_IncomingRecord],
         db: AsyncSession,
+        *,
+        on_chunk: Callable[[], Awaitable[None]] | None = None,
     ) -> list[GraphKeyOverlap]:
         await db.execute(
             text(
@@ -352,6 +365,8 @@ class AggregatedDataRepository(IAggregatedDataRepository):
         await db.execute(text(f"TRUNCATE {_OVERLAP_TEMP_TABLE}"))
         incoming = _overlap_incoming_relation()
         for chunk in _overlap_chunks(records):
+            if on_chunk is not None:
+                await on_chunk()
             recordset = _overlap_recordset()
             await db.execute(
                 insert(incoming).from_select(
@@ -382,9 +397,13 @@ class AggregatedDataRepository(IAggregatedDataRepository):
         dashboard_id: UUID,
         records: Iterable[_IncomingRecord],
         db: AsyncSession,
+        *,
+        on_chunk: Callable[[], Awaitable[None]] | None = None,
     ) -> list[GraphKeyOverlap]:
         totals: dict[UUID, list[int]] = {}
         for chunk in _overlap_chunks(records):
+            if on_chunk is not None:
+                await on_chunk()
             rows = (
                 await db.execute(
                     _overlap_counts_statement(_overlap_recordset(), dashboard_id),

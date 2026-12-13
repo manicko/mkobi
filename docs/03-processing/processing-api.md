@@ -534,6 +534,17 @@ commit. The persistence and migration are owned by
 the budget that bounds its cost is measured in
 `tests/dashboard_packages/test_batch_stage_timing.py`.
 
+**The APPEND overlap pass renews the execution lease as it runs.** That pass reads the
+whole prepared stream and probes each bounded document (4,000 incoming segment rows per
+statement), which at the recorded corpus scale costs **0.24–0.29 ms per stored row** —
+164–194 s at 677,349 rows — so it outlasts the 120 s execution lease unless renewed: before
+this rule a corpus-scale append aborted at the post-overlap renewal and never reached its
+first write. The pass now renews the same lease once per bounded document, exactly as the
+flush loop and the preparation progress callback do, so its worst case is one document's
+work rather than the whole stream; a corpus-scale append measured 152 renewals per pass
+with a 1.1 s median and a 12.6 s maximum gap inside the 120 s lease, and completed with
+revision 2 and every additive total exactly doubled.
+
 ---
 
 ## Background Processing
