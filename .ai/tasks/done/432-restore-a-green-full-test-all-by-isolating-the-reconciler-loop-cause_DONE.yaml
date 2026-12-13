@@ -1,7 +1,7 @@
 id: '432'
 title: "Restore a green full test-all by isolating the measured cause of the reconciler-loop failures"
 type: implementation
-status: pending
+status: done
 priority: high
 risk: high
 roadmap_milestone: MNT-01
@@ -201,3 +201,108 @@ documentation_impact:
     No command, setting or operator-visible contract changes: `.\Makefile.ps1 test-all` is the same
     command with the same floor, and the fix is in test isolation. `.ai/context/commands.md` therefore
     stays as it is, and no new document is created for a fixture convention that lives with its tests.
+
+closure:
+  state: done
+  closed_by: implementor
+  closed_at: 2026-12-14
+  revision: >-
+    c2c6bb3ff7681a993161d9521ff0a3f4bbd28bdf, the isolation commit; the module reading, the control
+    pair, the full gate run and the roadmap baseline were all observed on that tree (the two commits
+    carrying the closure record and the re-pinned roadmap follow it and change no test or product code)
+  evidence:
+    - >-
+      Mechanism, named and measured at b9f1e75d (pre-change). A probe hook on
+      ``pytest_runtest_protocol`` printed ``PROBE432
+      tests/test_config.py::TestSettingsFromEnv::test_legacy_charts_key_still_parses: '0' ->
+      '53687091200'`` and a fixture-order hook printed ``SETUP432 monkeypatch, _auto_mock_redis,
+      _reset_config_cache, clean_env`` and ``FINAL432 clean_env, _reset_config_cache,
+      _auto_mock_redis, monkeypatch``. ``tests/test_config.py``'s ``TestSettingsBase.clean_env``
+      writes the guarded-tier ``UPLOAD__DATA_VOLUME_BUDGET_BYTES`` (53687091200) straight into
+      ``os.environ``; the test then deletes it through ``monkeypatch``, whose undo is replayed last,
+      after ``_reset_config_cache`` has already restored the canonical ``0``. The leaked value
+      therefore persists for the rest of the session: a probe test placed after that module read
+      ``'53687091200'`` in both ``os.environ`` and ``get_config().upload.data_volume_budget_bytes``
+      (``2 failed, 458 passed``).
+    - >-
+      The leak's effect on the class, stated as the layer it lives in: with a positive budget every
+      reconciler tick takes ``_sweep_stale_temp_files_off_loop``'s aggregate-budget branch, which
+      calls ``cleanup_stale_temp_files`` with ``budget_bytes``, ``staged``, ``entry_budget`` and
+      ``seconds_budget``. The class's doubles are declared ``def file_sweep(max_age_hours=None)``, so
+      the temp-file operation raises before recording, the tick never becomes fully successful, and
+      ``last_success_at`` never advances. That is exactly the failing set: the tests that need a
+      completed tick or a ``files`` recorder entry fail, while ``test_orphan_sweep_is_skipped_for_a_non_holder``
+      and ``test_cancellation_propagates_during_an_operation`` pass. The product signature is correct
+      (``src/mkobi/services/file_cleanup.py::cleanup_stale_temp_files`` accepts all four keywords), so
+      the defect is test isolation, not a product race.
+    - >-
+      The alternative families are excluded by reading, not by assumption. Leaked loop task or renewal
+      job: every test awaits its task through ``_stop`` and the loop cancels and joins its renewal job
+      in ``finally``, the module is 128/128 alone, and a leaked task cannot make a *narrower*
+      signature raise. Yield budget: the six failures are identical with and without coverage
+      (``--no-cov`` reproduces them in 4.3 s), they are not timeouts - the operation raises on every
+      tick - and they include tests whose four sweeps are all patched and instantaneous. Shared
+      namespace: correct, and this is the family the reading lands in - the shared object is the
+      process environment and its memoised ``Settings``, not Redis keys, the staging root or database
+      rows. Product race: refused by the signature check above; no worker function was changed.
+    - >-
+      Control, recorded verbatim. Pre-change, at b9f1e75d with ``tests/conftest.py`` restored from
+      HEAD: ``.\Makefile.ps1 test-select 'tests/test_config.py::TestSettingsFromEnv::test_legacy_charts_key_still_parses'
+      tests/test_data_worker.py::TestReconcilerLoop -q --no-cov --tb=line -x`` prints ``1 failed, 8
+      passed`` and stops at ``tests/test_data_worker.py:799`` with
+      ``assert await self._run_until(lambda: status.last_success_at is not None)`` ``assert False``;
+      without ``-x`` the class progress reads ``.......FFF.FF.F`` (failures 8, 9, 10, 12, 13 and 15)
+      and the sixteenth test then spins at 100 % CPU until the container is killed. Post-change, the
+      same command is ``17 passed in 4.30s`` (exit 0), and ``17 passed in 16.15s`` with
+      ``--cov=src/mkobi --cov-report=term --cov-fail-under=0``.
+    - >-
+      Fix at the measured layer: ``tests/conftest.py`` pins the six harness-owned settings variables
+      in ``_pin_harness_settings_environment`` at start-up and again from ``pytest_runtest_teardown``,
+      whose wrapper body runs after every fixture finalizer and is therefore the last writer of a
+      test; when a pin had to be rewritten the memoised settings singleton is cleared. No fixture can
+      do this, because ``monkeypatch`` finalizes after every fixture set up before it. The class's
+      sixteen tests, their names and their assertions are unchanged, and
+      ``src/mkobi/workers/data_worker.py`` is untouched: the diff is the pin helper, its use in
+      ``_apply_test_environment``, the hook, a ``TEST_RUN_LEGACY_UPLOAD_ROOT`` symbol so the redirect
+      and the pin name one path, and ``docs/06-backend/testing.md`` stating the rule.
+    - >-
+      Pin against silent return: ``tests/test_config.py::TestHarnessSettingsEnvironmentIsolation``.
+      Its ordered pair reproduces the ordering rather than the fixture - the first test writes the
+      guarded value into ``os.environ`` and deletes it through ``monkeypatch``, the second asserts the
+      canonical environment. On the previous ``tests/conftest.py`` (``git stash push --
+      tests/conftest.py``) the second test fails with ``AssertionError: assert '53687091200' == '0'``
+      at ``tests/test_config.py:1502``; at c2c6bb3f the class is ``4 passed``.
+    - >-
+      Module reading with coverage at c2c6bb3f: ``.\Makefile.ps1 test-select tests/test_data_worker.py
+      -q --cov=src/mkobi --cov-report=term-missing --cov-fail-under=0`` is ``128 passed in 26.66s``.
+    - >-
+      Full gate at c2c6bb3f: ``.\Makefile.ps1 test-all`` reports ``55 failed, 5382 passed, 139
+      skipped, 1 deselected, 64 warnings in 2106.16s (0:35:06)``, exit ``1``. ``tests/test_data_worker.py``
+      is 128/128 green and every one of the sixteen ``TestReconcilerLoop`` tests is recorded
+      ``PASSED`` by name in the run log, so the eight failures this task owns are reconciled to zero;
+      ``pyproject.toml`` keeps ``fail_under = 65``, and no marker, skip, retry, ``-n``/xdist or
+      ordering setting was added.
+    - >-
+      AC3 deviation, recorded rather than hidden: the gate does not exit 0. All 55 remaining failures
+      are outside this task and independent of it. Forty-six in ``tests/test_check_task_move.py``,
+      three in ``tests/test_planning_retention.py``, two in ``tests/test_planning_acceptance.py``, two
+      in ``tests/test_planning_graph.py`` and one in
+      ``tests/dashboard_packages/test_batch_blank_diagnostics.py`` fail with ``/app/.venv/bin/python:
+      can't open file '/app/.agents/skills/implement-multiple-tasks/scripts/...'``: the ``test-app``
+      service mounts ``../.ai`` but not ``../.agents``, and the image carries no ``.agents`` tree, so
+      the tool the tests invoke is absent. ``tests/test_agent_entry_documentation.py::
+      test_agent_entry_document_paths_exist`` fails for a second, unrelated reason: ``_path_exists``
+      resolves ``docs/00-overview/development-process.md#objective-lifecycle`` as a filename including
+      the fragment. Both predate this change: the 46 and the 1 appear in the pre-change selection at
+      b9f1e75d (``tests/test_agent_entry_documentation.py`` plus ``tests/test_check_task_move.py``,
+      ``47 failed``), and the ``.agents`` dependency entered with 426. The bounded repair is a
+      read-only ``../.agents:/app/.agents`` mount on ``test-app`` plus fragment stripping in
+      ``_path_exists``; both are gate wiring, not this task's scope, and neither is touched here.
+      Owner: the objective that owns the mandatory gate (maintainer / AMD-01 lane).
+    - >-
+      ``uv run --no-sync python .ai/tools/roadmap.py check`` reports ``0 fail, 24 warn (exit 0)``,
+      class by class the baseline at ``89b9f6d1``; no warning class or instance is introduced.
+    - >-
+      Planning suites on the host at c2c6bb3f: the ten planning, render and move modules are
+      ``464 passed`` in 180.95 s. ``uv run --no-sync ruff check`` and ``ruff format --check`` are
+      clean on ``tests/conftest.py`` and ``tests/test_config.py``.
