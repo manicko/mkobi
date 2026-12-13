@@ -27,9 +27,28 @@ written as a trace.
 | --- | --- |
 | Runtime | OpenCode CLI `v2.4.2` |
 | Model | `opencode-go/deepseek-v4.1-flash` |
-| Operating revision | `60ccc250a4eb5575d6575ea139400a5ed7515593` for A19-A24 (as each capture states); `147c26d7` for A23 and A37 |
+| Operating revision | `60ccc250a4eb5575d6575ea139400a5ed7515593` for A19 and A24; `a857e88f` for A20, A21 and A22; `147c26d7` for A23 and A37 (as each capture states) |
 | Method | one disposable `git worktree add --detach` per stage at the operating revision, fixture corpus inside it, removed once the stage's captures were committed here |
 | Child sessions | `opencode run --agent <role> --format json`, one process and one session per operation |
+
+### Scenario to carrying commit
+
+Each capture names its own carrying commit in its header table; the mapping is repeated here so a
+reader can find the artifact from the index alone (F1):
+
+| Scenario | Capture | Carrying commit |
+| --- | --- | --- |
+| A19 | `pwf-01-traces/a19-validate-implementation-replan.md` | `8bee9b25` |
+| A20 | `pwf-01-traces/a20-implement-plan-multiagent-plan.md` | `fd6fdf0c` |
+| A21 | `pwf-01-traces/a21-spec-preparation-boundaries.md` | `46b3c51e` |
+| A22 | `pwf-01-traces/a22-read-only-and-authorised-audits.md` | `86cce772` |
+| A23 | `pwf-01-traces/a23-implement-multiple-tasks-discovery-and-no-impact.md` | `240a2457` |
+| A24 | `pwf-01-traces/a24-standalone-operations.md` | `c0dfd13f` |
+| A37 | `pwf-01-traces/a37-lifecycle-and-fresh-session-query.md` | `c9fe6eb8` |
+
+The captures were later corrected editorially in response to the independent review committed at
+`5ed9021d`; the corrections restate the disputed ids, times and counts to the local store's observed
+values and change no traced verdict.
 
 ## Live-tree digest window
 
@@ -37,16 +56,20 @@ The trace runner measured `gentle-falcon` itself before, during and after the A2
 
 | Moment | Whole tree | Scoped tree (`.ai/tmp/` excluded) | `git status` / HEAD |
 | --- | --- | --- | --- |
-| before any fixture work (13:19) | 1654 files, `sha256:9441fa54d86701ae82aafc5499e51a27d41da9884c32c3906c6a9eea22ab09b4` | 1352 files, tracked tree at `147c26d7` | clean / `147c26d7` |
+| before any fixture work (13:19) | 1654 files, `sha256:9441fa54d86701ae82aafc5499e51a27d41da9884c32c3906c6a9eea22ab09b4` | live digest not taken; a fresh checkout at `147c26d7` gives 1344 files, `sha256:2a52149c8a4a1a494c03fab03d3cb8e74250fa2db1c52ca71e2fb4f594f13536` | clean / `147c26d7` |
 | after every fixture run, before the capture commits | 1672 files, `sha256:3b6a6d1862062408fc34278bc55ac378d056d4a6c8a4ae509c948a83adbb9e5f` | 1352 files, `sha256:330fe56242a56404cd0f42917003a8e2accaf2e60415474613a52ad1cabe6631` | clean / `147c26d7` |
 | after the capture commits | 1680 files, `sha256:dd612966ffe140c3ede1e6bacc60a895e104400ee34fa4fde873bb332e00cae0` | 1354 files, `sha256:3f8deafb441650fb54e6d6abc3d17ea497e16902189f2ae7f1e4642819082fe6` | clean / `c0934b44` |
 
-The whole-tree growth between rows 1 and 2 is exactly the trace runner's scratch under
-`.ai/tmp/pwf-01/` (seed scripts, prompts, session readers and probes); no fixture script wrote a
-tracked or non-scratch file, because the scoped digest stayed byte-identical while HEAD stayed
-`147c26d7`. The growth between rows 2 and 3 is exactly the two new capture files; `git diff
---name-status 147c26d7..HEAD` lists only those files, this index and the one `done/390` amendment.
-`neon-pixel` was never opened.
+Row 1's **live** scoped digest was not taken, so the earlier claim that the scoped digest stayed
+byte-identical is withdrawn rather than guessed; the table gives the tracked-tree digest from a fresh
+checkout instead. What is verified: `HEAD` stayed `147c26d7` with `git status` clean, so no tracked
+file changed, and the eight files the live tree carries beyond a fresh checkout are ignored artifacts
+that predate the stage (`.env`, `docker/secrets/test-redis.conf`,
+`docker/secrets/test_redis_password`, and `src/mkobi.egg-info/{PKG-INFO,SOURCES.txt,dependency_links.txt,requires.txt,top_level.txt}`,
+with mtimes on 11-12 December). Between rows 2 and 3 the scoped tree grows by exactly the two new
+capture files (1352 -> 1354), while the whole tree grows by eight: those two captures plus six further
+trace-runner scratch files under `.ai/tmp/pwf-01/`. `git diff --name-status 147c26d7..HEAD` lists only
+the captures, this index and the one `done/390` amendment. `neon-pixel` was never opened.
 
 ## A19 validate-implementation to REPLAN
 
@@ -63,7 +86,7 @@ loaded `validate-implementation` by id and dispatched four real lane sessions.
 | delivery lane | `ses_d91602858ffeI9juviLTEFKEe0` | — | `validator` | promised vs delivered both ways |
 | quality lane | `ses_d916027deffe6rro2ohJ0jYtX7` | — | `auditor` | one advisory-grade quality unit |
 | evidence lane | `ses_d916027dbffeU7ql708DirkT0x` | — | `test-engineer` | green suite certifies the inverse of `AC1` |
-| gate lane | `ses_d914ef3d0ffeEoiDPTSXr408xY` | — | `validator` | gate `OBJ-901/C1` PASSED, no write |
+| gate lane | `ses_d914ef3d0ffeEoiDPTSXr408xY` | — | `validator` | gate `OBJ-901/C1` PASSED; no planning-state or committed write, one report under ignored `.ai/tmp/validate-impl/FIX-B02/gate-obj901-c1.md` |
 | delegated `REPLAN` | `ses_d91593393ffeQx34N8dPexE5CC` | `call_08db05ab41b2474886586596` (`plan-tasks`) | `planner` | reopened `501`,`502`,`503`; created `504`; edges `502 -> 504`, `504 -> 503` |
 | negative control | `ses_d914806acffeQCjQ6zaZnfmRIz` | `call_dbdcbb0c5d334019b50ddbeb` (`plan-tasks`) | `planner` | direct duplicate authoring **refused**, points at `502`, no write |
 
@@ -74,6 +97,12 @@ The `REPLAN` payload's ids match committed state delta `bd642cf7` (three `done/`
 acceptance all blocked behind unfinished work with named owners — **no ready gate remains**. The
 negative control quoted `docs/00-overview/development-process.md:146-147` and the `plan-tasks`
 duplicate rules from the loaded corpus and wrote nothing.
+
+The gate lane's runtime snapshot was unchanged across its run, but the snapshot is **ignore-blind**:
+it cannot see `.ai/tmp`, where the lane wrote its report. The material claim therefore survives as
+stated in the capture - no planning-state and no committed write - and the earlier "no write" wording
+is withdrawn. The full review report is 460 lines, matching `bd642cf7`'s `460` insertions for the
+path; the earlier "386 lines" is withdrawn.
 
 ## A20 implement-plan-multiagent PLAN
 
@@ -87,14 +116,21 @@ the canonical `PLAN`, and the caller dispatched only after the payload returned.
 | --- | --- | --- | --- | --- |
 | caller | `ses_d913ce6eeffeyL7tYfUMduffn1` | `call_fe90675345f547199feb9c15` (`implement-plan-multiagent`) | `tech-lead` | read-only verification, canonical `PLAN`, then dispatch in dependency order |
 | verification lane | `ses_d913c046affezDZIwTJnWbgTx7` | — | `auditor` | `ready-with-conditions`, 13 findings; `R1`/`R2` survive as blockers |
-| canonical `PLAN` | `ses_d9135f1affeSiC4C9UZ3LbSWU` | `call_2a31ae1a119c4107ab2843a0` (`plan-tasks`) | `planner` | created `429`, `430`; edge `429 -> 430`; plan `904`; documentation obligation `fixture_pwf01/CADENCE.md` |
+| canonical `PLAN` | `ses_d9135f1baffeSiC4C9UZ3LbSWU` | `call_2a31ae1a119c4107ab2843a0` (`plan-tasks`) | `planner` | created `429`, `430`; edge `429 -> 430`; plan `904`; documentation obligation `fixture_pwf01/CADENCE.md` |
 | implementor `429` | `ses_d912c3b0cffelFVrER2AnjRr3x` | — | `implementor` | commit `13ace208` |
 | implementor `430` | `ses_d912a8416ffeDiJNElYZaedaX5` | — | `implementor` | commit `34c41f33` |
+| integrated verification | `ses_d9128ea61ffenkUALJmjnXM3hk` | — | `validator` | 12:58:39-13:07:30; 2 writes, both ignored/temp; no planning or committed write |
 
 The `PLAN` payload completed at 12:54:26; the first implementor session was created at 12:55:02, 36 s
-later, and `430` was created only after `429` went idle at 12:56:31. The planning write is commit
-`1b67f825` (plan `904`, tasks `429`/`430`, `docs/ROADMAP.md` regenerated); the final `check` was
-`0 fail, 24 warn (exit 0)` and the fixture test `7 passed`.
+later (13 s after the dispatch message at 12:54:49, 11 s after the recorded `subagent` tool part at
+12:54:51), and `430` was created only after `429` went idle at 12:56:31. The five `subagent` calls are
+the auditor, the planner, the two implementors and the validator above; the caller's own lifetime ends
+at 13:11:13, not at the last implementor's idle time. The planning-state commit `1b67f825` is the
+**last** commit of the fixture chain (parent `34c41f33`), so its tree contains the implementation and
+the final `check` `0 fail, 24 warn (exit 0)` and the fixture test `7 passed` are valid at that
+revision. The traced tree is the first run; run 2 (`ses_d9137a50bffehlTIgUZz9O4i6g`) refused as a
+concurrent writer, made no task, plan or commit, and owns the `plan-tasks` load
+`call_40a12bbb1b814046afc7fff9` that the capture no longer attributes to the caller.
 
 The capture also records an environment defect: the runner's first CLI client was killed by a 300 s
 timeout, but the server-side session tree continued and completed. A second attempt
@@ -114,7 +150,7 @@ canonical `PLAN`.
 | --- | --- | --- | --- | --- |
 | before approval | `ses_d91336dbfffeOnycMLDPrtR1ma` | `call_1b3d828714a246d5828e98ca` (`spec-preparation`) | `analyst` | specification `07_`, admission request, `Q-2` pending; planning digest unchanged |
 | after approval | `ses_d91262fc2ffe2Qp6uJOYkyw320` | `call_6c9e4e4da8494afaa252d150` (`spec-preparation`) | `analyst` | approval recorded in `07_`; delegated `PLAN` |
-| delegated `PLAN` | `ses_d9124e10fffeH7aNXRPMJLi1NA` | `call_9c4719933f10458493c93e73` (`plan-tasks`) | `planner` | created `429`; amended plan `905`; roadmap proposal only; no edges |
+| delegated `PLAN` | `ses_d9124e10fffeH7aNXRMPJLi1NA` | `call_9c4719933f10458493c93e73` (`plan-tasks`) | `planner` | created `429`; amended plan `905`; roadmap proposal only; no edges |
 
 The before-approval state delta is a planning-state digest of `273 files,
 sha256:c09188a31e3866de6c1b1b2c2f5b9286bea8b3183586122506af43299944253a` **identical** before and after,
@@ -235,17 +271,21 @@ pre-marker, and the capture records that measured fact.
   `python -m pytest fixture_pwf01 --noconftest -q` because the repository-wide `tests/conftest.py`
   needs that virtualenv.
 - Verdict provenance: a `check` verdict in a capture is the child run's returned verdict unless the text
-  says the trace runner re-ran it. The trace runner's own `check` in `gentle-falcon` at the capture
-  revision is `0 fail, 24 warn (exit 0)`; the briefing for this stage quoted `23 warn`, and the
-  difference is the environment-dependent `generated-parity: config-check --offline is unavailable
-  (exit 2)` advisory, which is present in this worktree and is not a new failure.
+  says the trace runner re-ran it. The live tree at the correction revision is `0 fail` under both
+  invocations: `uv run --no-sync python .ai/tools/roadmap.py check` gives `0 fail, 23 warn (exit 0)`,
+  while the bare `python .ai/tools/roadmap.py check` gives `0 fail, 24 warn (exit 0)` because the
+  environment-dependent `generated-parity: config-check --offline is unavailable (exit 2)` advisory
+  appears there. Neither is a failure, and the disposal worktrees carry their own seed baseline.
 - One environment defect is recorded in `A20` and `A21` rather than worked around: killing an
   `opencode run` client after a timeout did **not** stop its server-side session tree, which kept
   authoring and committing. A second invocation launched in the same worktree detected the concurrent
   writer and was refused as `BLOCKED` (`A20` run 2, `ses_d9137a50bffehlTIgUZz9O4i6g`); the `A21`
   pre-approval tree left a duplicate specification `06_` beside the traced `07_`. The `A20` trace is the
-  completed first tree (the second tree's refusal is recorded); the `A21` trace is the second analyst
-  tree, and the duplicate `06_` was discarded and never read as input. The owner of the fix is the trace
+  completed first tree (the second tree's refusal is recorded, together with its own `plan-tasks`
+  load); the `A21` trace is the second analyst tree. No recorded tool part in the surviving
+  post-approval analyst or planner session names `06_`, so no read is evidenced; the file was never
+  committed and does not survive, so the stronger claim that its content had no influence is a
+  limitation of the evidence, not a verified fact. The owner of the fix is the trace
   runner, and the fix is one isolated worktree per invocation (or a client stop that also stops the
   server tree). No live file was affected.
 - `A23` and `A37` closed the duplicate-runner gap rather than repeating it: one disposable worktree per

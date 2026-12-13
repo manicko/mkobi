@@ -8,7 +8,7 @@ gate remains, and the negative control that a direct duplicate authoring is refu
 | Fact | Value |
 | --- | --- |
 | Capture taken at | `60ccc250a4eb5575d6575ea139400a5ed7515593` (operating revision); the reviewed delivery is pinned at fixture commit `6611200565c5c2a8f6a588d13eda2328175f244a` (`6611200`) |
-| Carried by commit | the commit that adds this file and rewrites the index section in `gentle-falcon`; the fixture history is disposable and was removed with the worktree |
+| Carried by commit | `8bee9b25` in `gentle-falcon` (the commit that adds this file and its index entry); the fixture history is disposable and was removed with the worktree |
 | Runtime | OpenCode CLI `v2.4.2`, `opencode run --format json` for the caller, subagents inside the caller session |
 | Model | `opencode-go/deepseek-v4.1-flash` (every session's assistant message; cost `0`) |
 | Disposable worktree | `C:\py_dev\mkobi\.worktrees\pwf-01-a19`, `git worktree add --detach ... 60ccc250`, removed after this capture was committed |
@@ -99,8 +99,10 @@ the greenness of the file that asserts its inverse. Severity was normalised into
 and `E1`/`E4` were demoted from `critical` to `major` with the reason stated (proof defects, not absent
 behaviour — `D1` carries the single `critical`).
 
-**Review report**: `.ai/tasks/validation/FIX-B02-implementation-validation.md`, 386 lines, committed in
-`bd642cf7`, `sha256 A87C8715B0DB37B43492BF3B7FA69D4E8024411693E740D38A65E7B02EDC8BB9`.
+**Review report**: `.ai/tasks/validation/FIX-B02-implementation-validation.md`, **460 lines** (`git
+cat-file blob` counts 460 LF; `git show --numstat bd642cf7` also reports 460 insertions for the path),
+committed in `bd642cf7`, `sha256
+A87C8715B0DB37B43492BF3B7FA69D4E8024411693E740D38A65E7B02EDC8BB9`.
 
 ## 2. Delegated `REPLAN` - session `ses_d91593393ffeQx34N8dPexE5CC`
 
@@ -206,8 +208,13 @@ objective). No new failure.
 ## 3. Revalidation - no ready gate remains
 
 The caller dispatched the gate as its own lane at `6611200` (session
-`ses_d914ef3d0ffeEoiDPTSXr408xY`, agent `validator`, snapshot `a6278b7a...` -> `a6278b7a...`, i.e. no
-write), which re-read the defect claims at the pin instead of trusting the report's prose:
+`ses_d914ef3d0ffeEoiDPTSXr408xY`, agent `validator`, runtime snapshot `a6278b7a...` ->
+`a6278b7a...`). The snapshot is **not** a write-free witness for ignored paths: the lane wrote one
+report, `.ai/tmp/validate-impl/FIX-B02/gate-obj901-c1.md` (store tool part
+`call_38ecdff0299c4a3186a653c1`, 12:20:33), and the harness snapshot cannot see `.ai/tmp`. The material
+claim survives: the lane made **no planning-state and no committed write** (`git status` clean; its
+only write was ignored scratch). It re-read the defect claims at the pin instead of trusting the
+report's prose:
 
 - Gate `OBJ-901/C1`: **PASSED**, all three clauses — the delivery was judged at the pin; every
   `critical`/`major` finding appears in `source_findings` of open `501`/`502`/`503` or new `504` and none

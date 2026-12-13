@@ -19,7 +19,7 @@ acceptance lapses when its worktree is removed.
 | Fact | Value |
 | --- | --- |
 | Capture taken at | `147c26d7` (operating revision); fixture seeds `a74f86c4` (`PWF-FIX-37`) and `df2f53b0` (`PWF-FIX-38`) |
-| Carried by commit | the commit that adds this file and rewrites the A37 section of `.ai/tasks/validation/PWF-01-invocation-traces.md` in `gentle-falcon`; both fixture histories are disposable and were removed with their worktrees |
+| Carried by commit | `c9fe6eb8` in `gentle-falcon` (the commit that adds this file and rewrites the A37 section of the index); both fixture histories are disposable and were removed with their worktrees |
 | Runtime | OpenCode CLI `v2.4.2`, `opencode run --standalone --format json`; one private server and one session tree per invocation |
 | Model | `opencode-go/deepseek-v4.1-flash` (every session store row and assistant message; cost `0`) |
 | Child roles | `planner` (admission/plan), `implementor` (dispatch/close), `validator` (verification, achievement, interruption, acceptance, recovery), `tech-lead` (fresh-session query) |

@@ -7,7 +7,7 @@ scenario `A24`. It records seven real child sessions that loaded `plan-tasks` an
 | Fact | Value |
 | --- | --- |
 | Capture taken at | `60ccc250a4eb5575d6575ea139400a5ed7515593` (the operating revision named in the brief) |
-| Carried by commit | the commit that adds this file and its index entry in `gentle-falcon`; the fixture history below is disposable and was removed with the worktree |
+| Carried by commit | `c0dfd13f` in `gentle-falcon` (the commit that adds this file and its index entry); the fixture history below is disposable and was removed with the worktree |
 | Runtime | OpenCode CLI `v2.4.2`, `opencode run --format json` (one process per child session) |
 | Model | `opencode-go/deepseek-v4.1-flash` (recorded in every exported session's assistant message; cost `0`) |
 | Child role | agent `planner` (`--agent planner`), the role the procedure names as the planner |
@@ -68,7 +68,7 @@ be0a905c fixture(402/A24): RECONCILE FIX-C1 into the plan and 429
 | Loaded skill | `plan-tasks` (tool call `call_c44d732c17d340438fe63f44`) |
 | Role / agent | `planner` |
 | Operation | `PLAN` |
-| Wall clock | 489 s; 25 tool calls (`skill` 1, `read` 18, `glob` 7, `shell` 22 with retries, `grep` 8, `write` 4, `edit` 1) |
+| Wall clock | 489 s; 61 tool calls (`skill` 1, `read` 18, `glob` 7, `shell` 22 with retries, `grep` 8, `write` 4, `edit` 1) |
 | Runtime snapshot | `07bc3c53...` -> `f8b2b1f6...` (7 distinct states) |
 
 **Input** (the full invocation contract, carried verbatim in the prompt): `caller: tech-lead` (task 402,

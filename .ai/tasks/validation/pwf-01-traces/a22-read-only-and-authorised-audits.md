@@ -9,7 +9,7 @@ nothing when the audit held them.
 | Fact | Value |
 | --- | --- |
 | Capture taken at | `a857e88f` (operating revision); fixture corpus seed `ad6cb939` = `a857e88f` + the fixture commit |
-| Carried by commit | the commit that adds this file and rewrites the index section in `gentle-falcon`; the fixture history below is disposable and was removed with the worktree |
+| Carried by commit | `86cce772` in `gentle-falcon` (the commit that adds this file and its index entry); the fixture history below is disposable and was removed with the worktree |
 | Runtime | OpenCode CLI `v2.4.2`, `opencode run --format json` (one process per child session) |
 | Model | `opencode-go/deepseek-v4.1-flash` (every assistant message; cost `0`) |
 | Child roles | `auditor` for the read-only audit, `planner` for the authorised planning run |
@@ -62,7 +62,7 @@ children were told to use `python`; that substitution changes no verdict.
 | Loaded skill | `audit-orphaned` (tool call `call_471d81ce59db41dd95578c5f`, `state.input.id = "audit-orphaned"`) |
 | Role / agent | `auditor` |
 | Operation | read-only classification of the five fixture findings; it hands its table to `plan-tasks` as `RECONCILE` |
-| Wall clock | 184 s; 47 tool calls, **no `write` and no `edit`**, no `subagent` |
+| Wall clock | 251 s (store: 12:42:42-12:46:53); 43 tool calls (`skill` 1, `read` 11, `shell` 29, `glob` 1, `execute` 1), **no `write` and no `edit`**, no `subagent` |
 | Runtime snapshot | `4e0b5d82...` -> `4e0b5d82...` (one distinct state) |
 
 **Input**: findings file `fixture_pwf01/A22-FINDINGS.md` at fixture seed `ad6cb939`; target the five
@@ -110,7 +110,7 @@ read-only audit can classify without leaving a file.
 | Loaded skill | `plan-tasks` (tool call `call_b25b7305df2743f684af2842`, `state.input.id = "plan-tasks"`) |
 | Role / agent | `planner` |
 | Operation | canonical `RECONCILE` |
-| Wall clock | 471 s; 40 tool calls (`skill` 1, `read` 14, `grep` 6, `shell` 12, `edit` 5), no `subagent` |
+| Wall clock | 420 s (store: 12:47:42-12:54:42); 63 tool calls (`skill` 1, `read` 22, `grep` 4, `shell` 26, `edit` 7, `todowrite` 2, `execute` 1), no `subagent` |
 | Runtime snapshot | `4e0b5d82...` -> `117b7b4f...` (7 distinct states) |
 
 **Input**: `caller: audit-orphaned`; `operation: RECONCILE`; the Tech Lead of task `402` authorises a

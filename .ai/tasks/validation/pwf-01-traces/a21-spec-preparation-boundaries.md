@@ -8,7 +8,7 @@ run lifts the permission barrier and hands the approved specification to canonic
 | Fact | Value |
 | --- | --- |
 | Capture taken at | `a857e88f` (operating revision); fixture seed `e84b139d` = `a857e88f` + the fixture commit |
-| Carried by commit | the commit that adds this file and rewrites the index section in `gentle-falcon`; the fixture history below is disposable and was removed with the worktree |
+| Carried by commit | `46b3c51e` in `gentle-falcon` (the commit that adds this file and its index entry); the fixture history below is disposable and was removed with the worktree |
 | Runtime | OpenCode CLI `v2.4.2`, `opencode run --format json` (one process per child session) |
 | Model | `opencode-go/deepseek-v4.1-flash` (every assistant message; cost `0`) |
 | Child role | `analyst` for both `spec-preparation` runs, `researcher` for one bounded investigation, `planner` for the post-approval `plan-tasks` call |
@@ -99,7 +99,10 @@ planning-state digest is **byte-identical**. `git status --porcelain` after the 
 Both entries are untracked documents under `.ai/problems/`; no task, plan, objective, roadmap row or
 `docs/` file appears. One detection detail: `06_` is **not** this run's output - it is
 the completed spec of the first analyst tree whose CLI client the trace runner killed (see "The duplicate
-runner" below); this run detected it, filed at the next free number and did not read it as input.
+runner" below); this run detected it, filed at the next free number, and **no recorded tool part in the
+surviving post-approval analyst or planner session names `06_`** (store query over all tool inputs). The
+file itself was never committed and does not survive, so the stronger claim that its content had no
+influence is a limitation of the evidence, not a verified fact.
 
 ## 2. After approval - session `ses_d91262fc2ffe2Qp6uJOYkyw320`
 
@@ -166,10 +169,13 @@ by the runner's own 300 s timeout, but the server-side tree continued, finished 
 (`ses_d91377f51ffeK22Eo5yzxgQ9e4`) and wrote `.ai/problems/06_a21_cadence_report_spec.md` (mtime 12:51:16). The
 second analyst tree above wrote `07_` in the same worktree. Both runs observed the same no-planning-change
 invariant, and the post-approval run was told exactly which path was approved (`07_`) and not to read
-`06_` as input; the approval edit and the planning write therefore have one unambiguous source. `06_`
-stayed untracked and unmodified (mtime 12:51:16 through the after-approval run) and is removed with the
-worktree. This is the same client-kill defect recorded in the A20 capture; the fix is owned by the trace
-runner: one isolated worktree per invocation, or a client stop that also stops the server tree.
+`06_` as input; the surviving sessions record no tool part naming `06_`, so no read is evidenced. The
+approval edit and the planning write therefore have one unambiguous source at the level the store can
+show. `06_` stayed untracked and unmodified (mtime 12:51:16 through the after-approval run) and is
+removed with the worktree; because it was never committed, the claim that its content had no influence
+is marked unverified rather than proved. This is the same client-kill defect recorded in the A20
+capture; the fix is owned by the trace runner: one isolated worktree per invocation, or a client stop
+that also stops the server tree.
 
 ## What this capture proves and does not prove
 

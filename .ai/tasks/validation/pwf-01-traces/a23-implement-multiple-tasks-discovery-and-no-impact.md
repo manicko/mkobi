@@ -10,7 +10,7 @@ low-risk task and proved that no planning was triggered at all.
 | Fact | Value |
 | --- | --- |
 | Capture taken at | `147c26d7` (operating revision); fixture seed commits `d093bd7d` (no-impact tree) and `f5b6be60` (discovery tree) |
-| Carried by commit | the commit that adds this file and rewrites the A23 section of `.ai/tasks/validation/PWF-01-invocation-traces.md` in `gentle-falcon`; the fixture histories below are disposable and were removed with their worktrees |
+| Carried by commit | `240a2457` in `gentle-falcon` (the commit that adds this file); the fixture histories below are disposable and were removed with their worktrees |
 | Runtime | OpenCode CLI `v2.4.2`, `opencode run --standalone --format json` (one private server and one session tree per run) |
 | Model | `opencode-go/deepseek-v4.1-flash` (recorded in every session store row and assistant message; cost `0`) |
 | Child role | `tech-lead` for both callers; `auditor`, `implementor`, `validator`, `docs-specialist` and `planner` as delegated |
