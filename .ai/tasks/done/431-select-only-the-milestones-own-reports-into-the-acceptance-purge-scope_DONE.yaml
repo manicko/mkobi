@@ -1,7 +1,7 @@
 id: '431'
 title: "Select only the milestone's own reports into the acceptance purge scope"
 type: implementation
-status: pending
+status: done
 priority: high
 risk: medium
 roadmap_milestone: RTN-02
@@ -228,3 +228,62 @@ documentation_impact:
       action: >-
         Restate the module docstring's deleted-at-acceptance paragraph with the ownership rule for
         reports, so the code and the process clause cannot drift apart.
+
+closure:
+  state: done
+  closed_by: implementor
+  closed_at: 2026-12-13
+  revision: >-
+    a59c075981a19a6cec963c3b86a668c4263092d3, the commit that decides acceptance-report disposal by
+    ownership and carries the fixtures, the module docstring and the process clauses
+  evidence:
+    - >-
+      The ownership rule, implemented once: a validation, lane or audit report is disposable only when
+      the milestone claims it and no other owner does - its own path names the milestone as a whole
+      token, or its path names no milestone and exactly one milestone claims it through its plan, a
+      task's evidence source, a produced deliverable or the verification evidence a task closed on. A
+      report whose text merely names the milestone is retained, and a report another milestone is named
+      for or claims is never disposable. `_add_mentioned` reads no report text and `_mentions` is gone;
+      the construction and `cleanup_preflight` both call `_foreign_claims`, and `_names_milestone` with
+      `_path_named_milestones` is the one name reader. A foreign citation retains a path only while its
+      path names no milestone, and the name claim is scoped to the three report trees, so a done record
+      whose file name carries an id is not turned into a foreign artifact. `REFUSAL_CODES` is untouched.
+    - >-
+      Fixtures in `tests/test_planning_retention.py`: the two-milestone mutual-report fixture (each
+      report owned - one by a task `files` entry, one by its path - each scope excluding the other's
+      report while both exist, and M1 deleting its own), own-`closure.evidence`, another milestone's
+      `closure.evidence` retained, mention-only retained, a two-claimant report retained by both, a
+      report named for a milestone disposable only to it even when a foreign task cites it in
+      `closure.evidence`, and the forced-foreign backstop still returning `shared-evidence` and
+      `decision-reference` in the unchanged `refuse [...]` line. The baseline gives M1 an owned
+      validation, lane and audit report by path name and keeps `MENTION_ONLY` as its own retention
+      assertion. At `4752b043` the old `_add_mentioned` selects the mention-only and the foreign report
+      (a scratch copy selects `.ai/tasks/validation/joint-review.md`, `m1-report.md` and
+      `m2-verification.md`); the new selector on the same tree selects only `m1-report.md`.
+    - >-
+      Documentation states ownership: the module docstring's disposable-class paragraph, the Retention
+      and hygiene deleted-at-acceptance row and lane-and-gate row, and the Validation and rework
+      consolidated-report sentence now read ownership instead of mention; `roadmap.py check` adds no
+      failure.
+    - >-
+      `RTN-01` acceptance dry run (no `--apply`, no status write): `delete (3)` -
+      `.ai/plans/100-acceptance-retention-scope.md`, `.ai/tasks/done/427-...DONE.yaml` and its own
+      `.ai/tasks/validation/RTN-01-retention-scope.md` - with `keep (8)` and no `refuse [` line at all;
+      the foreign `PWF-01-independent-acceptance.md` is in neither list. Before the change it was
+      `delete (4)` with twelve refusal lines.
+    - >-
+      `PWF-01` acceptance dry run: `delete (275)` - the foreign
+      `.ai/tasks/validation/RTN-01-retention-scope.md` absent and the six own trace documents `a19`-`a24`
+      under `.ai/tasks/validation/pwf-01-traces/` recovered into the set - with the same four refusals
+      (three `open-objective`, one `open-task`) and `keep (9)`. Before the change it was `delete (270)`
+      including RTN-01's report.
+    - >-
+      Gates at the implementation commit: `uv run --no-sync pytest tests/test_planning_retention.py -q
+      --no-cov` is `46 passed`; the planning suites (write, state, retention, migrate, lifecycle, graph,
+      docs, acceptance) with the render and move-check suites are `464 passed`; `uv run --no-sync
+      python .ai/tools/roadmap.py check` is `0 fail, 22 warn (exit 0)`; `uv run --no-sync ruff check
+      .ai/tools/planning_retention.py tests/test_planning_retention.py` is `All checks passed`.
+    - >-
+      The `W1` deferral is satisfied: this task is its re-entry, recorded in the retained objective
+      `OBJ-018` (maintenance, active) rather than in records acceptance deletes. The `RTN-01` plan,
+      task `427` and `OBJ-016` scope are unchanged by this run.
