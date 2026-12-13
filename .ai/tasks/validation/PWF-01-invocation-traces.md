@@ -27,7 +27,7 @@ written as a trace.
 | --- | --- |
 | Runtime | OpenCode CLI `v2.4.2` |
 | Model | `opencode-go/deepseek-v4.1-flash` |
-| Operating revision | `60ccc250a4eb5575d6575ea139400a5ed7515593` |
+| Operating revision | `60ccc250a4eb5575d6575ea139400a5ed7515593` for A19-A24 (as each capture states); `147c26d7` for A23 and A37 |
 | Method | one disposable `git worktree add --detach` per stage at the operating revision, fixture corpus inside it, removed once the stage's captures were committed here |
 | Child sessions | `opencode run --agent <role> --format json`, one process and one session per operation |
 
@@ -131,7 +131,25 @@ the fixture baseline.
 
 ## A23 implement-multiple-tasks discovery and no-impact
 
-No capture yet. It is a later stage of task `402` and is not started in this revision.
+Capture: [`pwf-01-traces/a23-implement-multiple-tasks-discovery-and-no-impact.md`](pwf-01-traces/a23-implement-multiple-tasks-discovery-and-no-impact.md).
+
+Two Tech Lead child sessions loaded `implement-multiple-tasks` by id, each in its own disposable
+worktree (`147c26d7` plus a two-task fixture queue). One selected a fully decided, low-risk task and
+invoked no planning at all; the other selected a `type: research` material discovery and delegated a
+canonical `PLAN` that returned a durable, dependency-ordered handoff.
+
+| Run | Child session | Loaded skill call | Batch count | Selected | Planning | State delta |
+| --- | --- | --- | --- | --- | --- | --- |
+| no-impact | `ses_d91126f01ffep2320O9U651aKf` | `call_ce6d91fb60ad436a80e79608` | 2 | `602` | none: no planner, no plan file, no new id | `5f63966c` (5 files) |
+| material discovery | `ses_d910452a6ffeDyXYjW92gcGDtk` | `call_e52bda01860a43508ff9a45f` | 2 | `601` | `PLAN` by `ses_d90fb8198ffeh0ZriWCmZrVn52` (`call_242ab3196a3447f0a31ba879`) | `aa8393a8` (5 files) |
+
+The discovery handoff created task `603` and plan `102`, amended `601` (three attributed amendments)
+and `OBJ-923.continuation`, and added the edge `601 -> 603`, with a disposition for each of
+`A601-01`-`A601-08`; no implementation was dispatched. The no-impact run's delta is exactly the task
+move, the two fixture files, the renderer output and its pin: `.ai/plans/`, `.ai/objectives.yaml` and
+`.ai/roadmap.yaml` are unchanged, and `601` is still pending. The Tech Lead wrote nothing in either
+run; in the no-impact run its own `shell` permission was denied, so every command was delegated. Both
+proofs are independent: the committed diff and the harness tree snapshot.
 
 ## A24 standalone operations, retry and forced nesting
 
@@ -158,14 +176,39 @@ is a fresh sibling invocation owned by the Tech Lead.
 
 ## A37 lifecycle and fresh-session query
 
-No capture yet. It is a later stage of task `402` and is not started in this revision.
+Capture: [`pwf-01-traces/a37-lifecycle-and-fresh-session-query.md`](pwf-01-traces/a37-lifecycle-and-fresh-session-query.md).
+
+Two disposable worktrees at `147c26d7` carry the same fixture lifecycle. The uninterrupted one ran
+admission and planning, dispatch, implementation and closure, independent verification and objective
+achievement, a fresh-session query and a fixture milestone acceptance, each as a real child session:
+
+| Transition | Child session | State delta | Pinned evidence |
+| --- | --- | --- | --- |
+| admit + plan | `ses_d9109f52dffe1K6Bp3uAihf0pV` (`planner`) | `d6fc710a` | admission transaction `20261213T103341Z-adf98883`; task `701`; plan `902` |
+| dispatch | `ses_d91049d84ffe3ftwADQs6fe1Wa` (`implementor`) | `31d997d2` | `PWF-FIX-37` `in-progress`, plan and `review_by` recorded |
+| implement | same | `38b8e64b` | `2 passed`; `fixture_pwf01/gate.py` |
+| close | same | `935686e1` | closure `revision: 38b8e64b`; helper `verify` exit 0 |
+| verify + achieve | `ses_d90ff80a0ffeatdC7jnX6xU1cU` (`validator`) | `13e09eb8` | gate refused before, `permitted` after; transaction `20261213T104503Z-7d6b4e67` |
+| fresh query | `ses_d90fa3bc4ffe0CHjqny0u2DVpJ` (`tech-lead`) | none | six answers from durable state alone; snapshot unchanged |
+| fixture acceptance | `ses_d90f6136effeW3cSLUa7OSn482` (`validator`) | `f9960bfb` | `FW-A37-1`; archive row pinned to `13e09eb8`; `check` `0 fail, 24 warn` |
+
+The acceptance is the only one in the trace and is explicitly a **fixture** acceptance under
+`FW-A37-1`; no product milestone, objective or task is accepted. The interrupted worktree injected a
+real `os._exit(3)` at the `_commit` boundary of `objective achieve`: the journal
+`20261213T110749Z-29f02f56` was left `prepared`, the ledger held `achieved`, the journal was not
+deleted and `check` failed `roadmap-tree` with `1 fail`. A fresh validator session replayed the
+transaction once (`('20261213T110749Z-29f02f56',)`), re-rendered, reached `0 fail`, showed a second
+replay is `()`, and showed the recorded achievement is content-exactly idempotent (`no change`). The
+child corrected the driver's pre-replacement assumption: the killed window is post-replacement and
+pre-marker, and the capture records that measured fact.
 
 ## Open items carried by these captures
 
 - The disposable worktrees are removed; the fixture commits quoted above are not reachable from any
   live branch, which is intended — the captures, not the fixture, are the durable evidence.
-- `done/390`'s `.ai/tmp/pwf-01/traces/` pointer is not amended yet: the amendment lands once all seven
-  captures exist, not when a subset does.
+- `done/390`'s `.ai/tmp/pwf-01/traces/` pointer is superseded by the one attributed `amendments`
+  entry recorded in the commit that closes this trace set; no other field of that closed record
+  changed.
 - The captures prove composition. They do not accept `PWF-FIX-01`, do not dispatch the fixture work and
   do not judge the returned plans; one capture records ten findings against its own fixture set and one
   records a `critical` behavioural failure in the delivered fixture batch.
@@ -188,4 +231,15 @@ No capture yet. It is a later stage of task `402` and is not started in this rev
   tree, and the duplicate `06_` was discarded and never read as input. The owner of the fix is the trace
   runner, and the fix is one isolated worktree per invocation (or a client stop that also stops the
   server tree). No live file was affected.
-- `A23` and `A37` remain uncaptured in this revision; the `done/390` amendment still waits for all seven.
+- `A23` and `A37` closed the duplicate-runner gap rather than repeating it: one disposable worktree per
+  run (two for `A23`'s two runs, two for `A37`'s two lifecycles) and `opencode run --standalone`, so the
+  child's private server ends with its client. No second invocation entered a tree that was still
+  writing, and the two `A23` runs and the two `A37` lifecycles are mutually invisible by construction.
+- `A37` records one measured correction: the injected `os._exit(3)` at `planning_write._commit` leaves
+  the journal `prepared` **after** the replacement loop, so the target already holds the new bytes and
+  the staged copy is consumed. The owed work is the completion marker and the generated view, not a
+  missing content write; `recover_pending` completes it by replay and remains idempotent.
+- The `A37` fresh-session query also recorded two facts durable state cannot answer: `REQ-A37-1` and
+  `D-A37-1` live only in the fixture plan and task (both deleted at the fixture acceptance), and the
+  admission/achievement transaction journals live in ignored scratch. Those facts belong to this
+  capture, which is their durable home.
