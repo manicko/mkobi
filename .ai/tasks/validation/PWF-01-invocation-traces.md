@@ -179,3 +179,13 @@ No capture yet. It is a later stage of task `402` and is not started in this rev
   revision is `0 fail, 24 warn (exit 0)`; the briefing for this stage quoted `23 warn`, and the
   difference is the environment-dependent `generated-parity: config-check --offline is unavailable
   (exit 2)` advisory, which is present in this worktree and is not a new failure.
+- One environment defect is recorded in `A20` and `A21` rather than worked around: killing an
+  `opencode run` client after a timeout did **not** stop its server-side session tree, which kept
+  authoring and committing. A second invocation launched in the same worktree detected the concurrent
+  writer and was refused as `BLOCKED` (`A20` run 2, `ses_d9137a50bffehlTIgUZz9O4i6g`); the `A21`
+  pre-approval tree left a duplicate specification `06_` beside the traced `07_`. The `A20` trace is the
+  completed first tree (the second tree's refusal is recorded); the `A21` trace is the second analyst
+  tree, and the duplicate `06_` was discarded and never read as input. The owner of the fix is the trace
+  runner, and the fix is one isolated worktree per invocation (or a client stop that also stops the
+  server tree). No live file was affected.
+- `A23` and `A37` remain uncaptured in this revision; the `done/390` amendment still waits for all seven.
