@@ -2,7 +2,6 @@
 
 import hashlib
 import json
-import math
 from collections.abc import Mapping
 from datetime import date, datetime
 from enum import StrEnum
@@ -579,9 +578,10 @@ def enforce_pair_sum_parity(
 
     The single implementation of two arms of the ``__mkobi_coverage`` contract: a
     pair that was never jointly observed (a null *or zero* joint count) states no
-    sums, and a jointly observed pair states both of them. ``PairObservation``'s
-    validator and the dict-level store check both call this function, so the rule
-    cannot fork between the model and the write boundary.
+    sums, and a jointly observed pair states both of them.
+    ``PairObservation.sums_state_exactly_the_joint_observation`` delegates to it,
+    and it takes plain values, so the rule can be exercised without constructing
+    the model.
 
     Args:
         joint_observed: The pair's joint count, or ``None`` when unstated.
@@ -589,7 +589,7 @@ def enforce_pair_sum_parity(
         standard_sum: The standard-duration sum over the same facts.
 
     Raises:
-        ValueError: With the arm's sentence, unchanged from the model validator.
+        ValueError: With the arm's sentence.
     """
     sums = (raw_sum, standard_sum)
     if not joint_observed:
@@ -639,9 +639,10 @@ def enforce_population_invariants(
 
     The single implementation of two arms of the contract: no observed or joint
     count exceeds ``eligible_facts``, and no joint pair count exceeds either of
-    its marginal measure counts. ``AggregateCoverage``'s validator and the
-    dict-level store check both call this function over the same extracted
-    counts, so the two cannot drift apart.
+    its marginal measure counts.
+    ``AggregateCoverage.counts_within_their_population`` delegates to it over the
+    same extracted counts, and it takes plain mappings, so the rule can be
+    exercised without constructing the model.
 
     Args:
         eligible_facts: The row's stated population, or ``None`` when unstated.
@@ -649,7 +650,7 @@ def enforce_population_invariants(
         joints: Each pair's joint count, by pair key.
 
     Raises:
-        ValueError: With the arm's sentence, unchanged from the model validator.
+        ValueError: With the arm's sentence.
     """
     if eligible_facts is not None:
         for count in observed.values():
@@ -756,106 +757,8 @@ def _validate_measure_value(measure: str, value: Any, observed: int | None) -> N
         )
 
 
-_COVERAGE_FIELDS = frozenset({"eligible_facts", "measures", "pairs"})
-_OBSERVATION_FIELDS = frozenset({"observed"})
-_PAIR_FIELDS = frozenset({"joint_observed", "raw_sum", "standard_sum"})
-
-
-def _is_count(value: Any) -> bool:
-    """A count the coverage contract admits: ``None`` or a non-negative int."""
-    return value is None or (type(value) is int and value >= 0)
-
-
-def _is_sum(value: Any) -> bool:
-    """A pair sum the coverage contract admits: ``None``, an int, or a finite float."""
-    if value is None or type(value) is int:
-        return True
-    return type(value) is float and math.isfinite(value)
-
-
-def _is_shape_certain_coverage(stored: Any) -> bool:
-    """Whether a stored coverage document can be checked without Pydantic.
-
-    "Certain" is deliberately narrow: a mapping with exactly the contract's keys,
-    observation mappings with exactly ``observed``, pair mappings with a non-empty
-    subset of their three fields, counts that are non-negative ints (never a
-    ``bool``) and sums that are finite numbers. Anything else -- a missing or
-    extra key, a wrong type, a negative count, a bool, a non-finite sum, a nested
-    surprise -- is not certain and takes the model path, so its verdict and its
-    error stay Pydantic's by construction.
-    """
-    if not isinstance(stored, dict) or stored.keys() != _COVERAGE_FIELDS:
-        return False
-    if not _is_count(stored["eligible_facts"]):
-        return False
-    measures = stored["measures"]
-    if not isinstance(measures, dict):
-        return False
-    for name, observation in measures.items():
-        if not isinstance(name, str):
-            return False
-        if not isinstance(observation, dict):
-            return False
-        if observation.keys() != _OBSERVATION_FIELDS:
-            return False
-        if not _is_count(observation["observed"]):
-            return False
-    pairs = stored["pairs"]
-    if not isinstance(pairs, dict):
-        return False
-    for key, pair in pairs.items():
-        if not isinstance(key, str) or not isinstance(pair, dict):
-            return False
-        if not pair or not pair.keys() <= _PAIR_FIELDS:
-            return False
-        if "joint_observed" in pair and not _is_count(pair["joint_observed"]):
-            return False
-        for field in ("raw_sum", "standard_sum"):
-            if field in pair and not _is_sum(pair[field]):
-                return False
-    return True
-
-
-def _validate_certain_coverage(stored: dict[str, Any]) -> None:
-    """Run the coverage arms over a shape-certain document, constructing nothing.
-
-    Order is the model's: nested pair models are built before the coverage object,
-    so every pair's sums are checked first, then the population invariants.
-    """
-    pairs = stored["pairs"]
-    for pair in pairs.values():
-        enforce_pair_sum_parity(
-            pair.get("joint_observed"), pair.get("raw_sum"), pair.get("standard_sum")
-        )
-    enforce_population_invariants(
-        eligible_facts=stored["eligible_facts"],
-        observed={
-            name: observation["observed"]
-            for name, observation in stored["measures"].items()
-        },
-        joints={key: pair.get("joint_observed") for key, pair in pairs.items()},
-    )
-
-
 def validate_additive_metrics(metrics: Mapping[str, Any]) -> None:
-    """Refuse one row whose stored values disagree with its coverage counts.
-
-    One contract, two paths. A coverage document that is shape-certain is checked
-    by the same shared functions the models use, over the values read out of the
-    dict, with nothing constructed; every other shape -- a legacy row with no
-    coverage, an already-validated model instance, or a document the model would
-    have to coerce or refuse -- takes the unchanged ``coverage_of`` path, so its
-    verdict and its error are the model's.
-    """
-    stored = metrics.get(COVERAGE_KEY)
-    if isinstance(stored, dict) and _is_shape_certain_coverage(stored):
-        _validate_certain_coverage(stored)
-        observations = stored["measures"]
-        for measure in _measure_keys(metrics):
-            observation = observations.get(measure)
-            observed = None if observation is None else observation["observed"]
-            _validate_measure_value(measure, metrics.get(measure), observed)
-        return
+    """Refuse one row whose stored values disagree with its coverage counts."""
     coverage = coverage_of(dict(metrics))
     for measure in _measure_keys(metrics):
         _validate_measure_value(

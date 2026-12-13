@@ -1,19 +1,15 @@
-"""One additive coverage contract, two paths (PERF-02 `L2`).
+"""The additive coverage contract, enforced once and through the model.
 
-The store check (:func:`validate_additive_metrics`) and the coverage models
-enforce the same six arms. These tests pin that with two proofs:
-
-* a differential against the pre-`L2` body over every arm, both of its sides,
-  both boundaries, and every shape that must fall back to the model -- accepted
-  or refused exactly as the reference is, with the model's class and message
-  wherever the model is reached;
-* a spy that observes both paths invoking the shared rule functions, so a
-  future refactor cannot fork the rules silently.
+`validate_additive_metrics` validates through `AggregateCoverage.model_validate`,
+and the two invariants that every caller shares are the module-level functions
+`enforce_population_invariants` and `enforce_pair_sum_parity`, which the model
+validators delegate to. These tests pin the six arms, the boundaries that must
+stay accepted, the structural refusals the model owns, and direct invocation of
+the two shared functions over plain data.
 """
 
 from __future__ import annotations
 
-from collections.abc import Mapping
 from typing import Any
 
 import pytest
@@ -24,6 +20,8 @@ from mkobi.models.ingestion_batch import (
     COVERAGE_KEY,
     AggregateCoverage,
     PairObservation,
+    enforce_pair_sum_parity,
+    enforce_population_invariants,
     validate_additive_metrics,
 )
 
@@ -58,76 +56,7 @@ def _metrics(
     return document
 
 
-def _reference_validate(metrics: Mapping[str, Any]) -> None:
-    """The pre-`L2` body verbatim: `coverage_of` plus the measure-value loop."""
-    coverage = contract.coverage_of(dict(metrics))
-    for measure in contract._measure_keys(metrics):
-        contract._validate_measure_value(
-            measure, metrics.get(measure), contract._observed_of(coverage, measure)
-        )
-
-
-def _outcome(
-    validate, metrics: Mapping[str, Any]
-) -> tuple[str, type[BaseException] | None, str | None]:
-    try:
-        validate(metrics)
-    except Exception as error:  # noqa: BLE001 - the differential compares classes
-        return ("refused", type(error), str(error))
-    return ("accepted", None, None)
-
-
-ACCEPT = "accept"
-BARE = ("bare",)  # shape-certain, refused with the bare rule sentence
-MODEL = ("model",)  # not shape-certain: the reference is the oracle
-
-
-CASES: list[tuple[str, dict[str, Any], tuple[Any, ...]]] = [
-    ("accept: consistent", _metrics(_coverage()), ACCEPT),
-    (
-        "accept: legacy row without coverage",
-        _metrics(with_coverage=False),
-        ACCEPT,
-    ),
-    (
-        "accept: joint equals its marginal and the population",
-        _metrics(
-            _coverage(
-                eligible_facts=2,
-                measures={
-                    "RtgPerSum": {"observed": 2},
-                    "StandRtgPerSum": {"observed": 2},
-                },
-                pairs={
-                    PAIR: {"joint_observed": 2, "raw_sum": 2.0, "standard_sum": 2.0}
-                },
-            )
-        ),
-        ACCEPT,
-    ),
-    (
-        "accept: negated pair sums",
-        _metrics(
-            _coverage(
-                pairs={
-                    PAIR: {"joint_observed": 1, "raw_sum": -1.0, "standard_sum": -2.0}
-                }
-            )
-        ),
-        ACCEPT,
-    ),
-    (
-        "accept: pair key naming no declared measure",
-        _metrics(
-            _coverage(
-                eligible_facts=5,
-                pairs={
-                    "X__Y": {"joint_observed": 5, "raw_sum": 1.0, "standard_sum": 1.0}
-                },
-            )
-        ),
-        ACCEPT,
-    ),
+REFUSALS = [
     (
         "arm 1: value with zero observations",
         _metrics(
@@ -139,7 +68,8 @@ CASES: list[tuple[str, dict[str, Any], tuple[Any, ...]]] = [
                 pairs={},
             )
         ),
-        BARE,
+        ValueError,
+        "carries a value with zero observations",
     ),
     (
         "arm 2: observations without a value",
@@ -154,7 +84,8 @@ CASES: list[tuple[str, dict[str, Any], tuple[Any, ...]]] = [
             ),
             {"RtgPerSum": None, "StandRtgPerSum": 1.0},
         ),
-        BARE,
+        ValueError,
+        "carries observations but no value",
     ),
     (
         "arm 3: observed count over the population",
@@ -168,7 +99,8 @@ CASES: list[tuple[str, dict[str, Any], tuple[Any, ...]]] = [
                 pairs={},
             )
         ),
-        BARE,
+        ValidationError,
+        "Observed count exceeds eligible facts",
     ),
     (
         "arm 4a: joint count over its raw marginal",
@@ -184,7 +116,8 @@ CASES: list[tuple[str, dict[str, Any], tuple[Any, ...]]] = [
                 },
             )
         ),
-        BARE,
+        ValidationError,
+        "A joint pair count exceeds its measure observation count",
     ),
     (
         "arm 4b: joint count over its standard marginal",
@@ -200,12 +133,14 @@ CASES: list[tuple[str, dict[str, Any], tuple[Any, ...]]] = [
                 },
             )
         ),
-        BARE,
+        ValidationError,
+        "A joint pair count exceeds its measure observation count",
     ),
     (
         "arm 5: a pair sum without a joint observation",
         _metrics(_coverage(pairs={PAIR: {"raw_sum": 1.0}})),
-        BARE,
+        ValidationError,
+        "A pair without a joint observation has no pair sums",
     ),
     (
         "arm 5: a zero joint count with sums",
@@ -214,28 +149,111 @@ CASES: list[tuple[str, dict[str, Any], tuple[Any, ...]]] = [
                 pairs={PAIR: {"joint_observed": 0, "raw_sum": 1.0, "standard_sum": 1.0}}
             )
         ),
-        BARE,
+        ValidationError,
+        "A pair without a joint observation has no pair sums",
     ),
     (
         "arm 6: a jointly observed pair missing a sum",
+        _metrics(_coverage(pairs={PAIR: {"joint_observed": 1, "raw_sum": 1.0}})),
+        ValidationError,
+        "A jointly observed pair states both of its sums",
+    ),
+]
+
+
+@pytest.mark.parametrize(
+    ("label", "metrics", "error", "sentence"),
+    REFUSALS,
+    ids=[case[0] for case in REFUSALS],
+)
+def test_the_six_arms_refuse_with_the_model_class_and_sentence(
+    label: str, metrics: dict[str, Any], error: type[Exception], sentence: str
+) -> None:
+    """Every arm refuses through the model, with the class and sentence it owns."""
+    with pytest.raises(error, match=sentence) as raised:
+        validate_additive_metrics(metrics)
+    assert sentence in str(raised.value), label
+
+
+ACCEPTED = [
+    ("consistent coverage", _metrics(_coverage())),
+    ("legacy row without coverage", _metrics(with_coverage=False)),
+    (
+        "joint equals its marginal and the population",
         _metrics(
             _coverage(
-                pairs={PAIR: {"joint_observed": 1, "raw_sum": 1.0}},
+                eligible_facts=2,
+                measures={
+                    "RtgPerSum": {"observed": 2},
+                    "StandRtgPerSum": {"observed": 2},
+                },
+                pairs={
+                    PAIR: {"joint_observed": 2, "raw_sum": 2.0, "standard_sum": 2.0}
+                },
             )
         ),
-        BARE,
     ),
-    ("model: empty coverage object", _metrics({}), MODEL),
-    ("model: extra coverage key", _metrics(_coverage(extra=1)), MODEL),
     (
-        "model: measure value is not a mapping",
+        "negated pair sums",
+        _metrics(
+            _coverage(
+                pairs={
+                    PAIR: {"joint_observed": 1, "raw_sum": -1.0, "standard_sum": -2.0}
+                }
+            )
+        ),
+    ),
+    (
+        "pair key naming no declared measure",
+        _metrics(
+            _coverage(
+                eligible_facts=5,
+                pairs={
+                    "X__Y": {"joint_observed": 5, "raw_sum": 1.0, "standard_sum": 1.0}
+                },
+            )
+        ),
+    ),
+    (
+        "measure mapping stating only that the count is unstated",
+        _metrics(
+            _coverage(measures={"RtgPerSum": {}, "StandRtgPerSum": {"observed": 1}})
+        ),
+    ),
+    ("pair mapping stating nothing", _metrics(_coverage(pairs={PAIR: {}}))),
+]
+
+
+@pytest.mark.parametrize(
+    ("label", "metrics"), ACCEPTED, ids=[case[0] for case in ACCEPTED]
+)
+def test_boundaries_and_unstated_shapes_are_accepted(
+    label: str, metrics: dict[str, Any]
+) -> None:
+    """A boundary or an unstated field withholds a comparison; it never refuses."""
+    validate_additive_metrics(metrics)
+
+
+STRUCTURAL_REFUSALS = [
+    (
+        "empty coverage object",
+        _metrics({}),
+        "Field required",
+    ),
+    (
+        "extra coverage key",
+        _metrics(_coverage(extra=1)),
+        "Extra inputs are not permitted",
+    ),
+    (
+        "measure value is not a mapping",
         _metrics(
             _coverage(measures={"RtgPerSum": 1, "StandRtgPerSum": {"observed": 1}})
         ),
-        MODEL,
+        "Input should be a valid dictionary or instance of MeasureObservation",
     ),
     (
-        "model: negative observed count",
+        "negative observed count",
         _metrics(
             _coverage(
                 measures={
@@ -244,16 +262,10 @@ CASES: list[tuple[str, dict[str, Any], tuple[Any, ...]]] = [
                 }
             )
         ),
-        MODEL,
-    ),
-    ("model: boolean population", _metrics(_coverage(eligible_facts=True)), MODEL),
-    (
-        "model: float population",
-        _metrics(_coverage(eligible_facts=2.0)),
-        MODEL,
+        "Input should be greater than or equal to 0",
     ),
     (
-        "model: infinite sum",
+        "infinite sum",
         _metrics(
             _coverage(
                 pairs={
@@ -265,119 +277,38 @@ CASES: list[tuple[str, dict[str, Any], tuple[Any, ...]]] = [
                 }
             )
         ),
-        MODEL,
+        "Input should be a finite number",
     ),
     (
-        "model: not-a-number sum",
-        _metrics(
-            _coverage(
-                pairs={
-                    PAIR: {
-                        "joint_observed": 1,
-                        "raw_sum": 1.0,
-                        "standard_sum": float("nan"),
-                    }
-                }
-            )
-        ),
-        MODEL,
-    ),
-    ("model: coverage is a list", _metrics([{}]), MODEL),
-    ("model: measures is a list", _metrics(_coverage(measures=[])), MODEL),
-    (
-        "model: measure mapping without its field",
-        _metrics(
-            _coverage(measures={"RtgPerSum": {}, "StandRtgPerSum": {"observed": 1}})
-        ),
-        MODEL,
+        "coverage is a list",
+        _metrics([{}]),
+        "Input should be a valid dictionary or instance of AggregateCoverage",
     ),
     (
-        "model: pair mapping without any field",
-        _metrics(_coverage(pairs={PAIR: {}})),
-        MODEL,
-    ),
-    (
-        "model: string count",
-        _metrics(
-            _coverage(
-                measures={
-                    "RtgPerSum": {"observed": "1"},
-                    "StandRtgPerSum": {"observed": 1},
-                }
-            )
-        ),
-        MODEL,
-    ),
-    (
-        "two arms: population overrun and a pair with sums but no joint count",
-        _metrics(
-            _coverage(
-                eligible_facts=1,
-                measures={
-                    "RtgPerSum": {"observed": 2},
-                    "StandRtgPerSum": {"observed": 1},
-                },
-                pairs={PAIR: {"raw_sum": 1.0}},
-            )
-        ),
-        BARE,
-    ),
-    (
-        "two arms: two pairs, one without a joint count and one missing a sum",
-        _metrics(
-            _coverage(
-                pairs={
-                    PAIR: {"raw_sum": 1.0},
-                    "SalesRtgPerSum__StandSalesRtgPerSum": {
-                        "joint_observed": 1,
-                        "raw_sum": 1.0,
-                    },
-                }
-            )
-        ),
-        BARE,
+        "measures is a list",
+        _metrics(_coverage(measures=[])),
+        "Input should be a valid dictionary",
     ),
 ]
 
 
 @pytest.mark.parametrize(
-    ("label", "metrics", "expected"),
-    CASES,
-    ids=[case[0] for case in CASES],
+    ("label", "metrics", "sentence"),
+    STRUCTURAL_REFUSALS,
+    ids=[case[0] for case in STRUCTURAL_REFUSALS],
 )
-def test_differential_against_the_pre_l2_body(
-    label: str, metrics: dict[str, Any], expected: tuple[Any, ...]
+def test_structural_refusals_are_the_models(
+    label: str, metrics: dict[str, Any], sentence: str
 ) -> None:
-    """Verdicts match the pre-`L2` body; class and message differ only where stated."""
-    reference = _outcome(_reference_validate, metrics)
-    shipped = _outcome(validate_additive_metrics, metrics)
-
-    assert shipped[0] == reference[0], f"{label}: verdict changed"
-
-    if expected == ACCEPT:
-        assert shipped[0] == "accepted"
-
-    if expected == BARE:
-        # A shape-certain refusal: the fast path raises the rule sentence itself.
-        assert shipped[0] == "refused"
-        assert shipped[1] is ValueError, f"{label}: {shipped[1]}"
-        assert not issubclass(shipped[1], ValidationError)
-        if reference[1] is ValidationError:
-            # A model arm: Pydantic wrapped the same sentence in its own error.
-            assert shipped[2] in reference[2]
-        else:
-            # A measure-value arm: both paths raise the identical bare error.
-            assert shipped[1] is reference[1]
-            assert shipped[2] == reference[2]
-
-    if expected == MODEL:
-        # Not shape-certain: the model path runs, so class and message are identical.
-        assert shipped[1] is reference[1], f"{label}: {shipped[1]} != {reference[1]}"
-        assert shipped[2] == reference[2], f"{label}: message changed"
+    """Every structural defect is refused by the schema, with its own message."""
+    with pytest.raises(ValidationError, match=sentence):
+        validate_additive_metrics(metrics)
 
 
-def test_the_fast_path_constructs_no_model(monkeypatch: pytest.MonkeyPatch) -> None:
-    """A shape-certain document is checked without `AggregateCoverage.model_validate`."""
+def test_the_store_check_validates_through_the_model(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """`validate_additive_metrics` constructs `AggregateCoverage`; there is no other path."""
     calls: list[Any] = []
     original = AggregateCoverage.model_validate
 
@@ -387,141 +318,115 @@ def test_the_fast_path_constructs_no_model(monkeypatch: pytest.MonkeyPatch) -> N
 
     monkeypatch.setattr(AggregateCoverage, "model_validate", classmethod(spy))
     validate_additive_metrics(_metrics(_coverage()))
-    assert calls == []
-
-    # Sanity: the spy does see the fallback path, so the empty list above means
-    # "the fast path did not construct", not "the spy never fires".
-    validate_additive_metrics(
-        _metrics(
-            _coverage(measures={"RtgPerSum": {}, "StandRtgPerSum": {"observed": 1}})
-        )
-    )
     assert len(calls) == 1
 
 
-def test_both_paths_call_the_shared_population_rule(
+def test_the_model_validators_call_the_shared_rules(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """The model validator and the fast path both invoke the one population rule."""
-    calls: list[dict[str, Any]] = []
-    original = contract.enforce_population_invariants
+    """Both invariants are the module functions the validators delegate to."""
+    population_calls: list[dict[str, Any]] = []
+    parity_calls: list[tuple[Any, Any, Any]] = []
+    original_population = contract.enforce_population_invariants
+    original_parity = contract.enforce_pair_sum_parity
 
-    def spy(**kwargs: Any) -> None:
-        calls.append(kwargs)
-        original(**kwargs)
+    def population_spy(**kwargs: Any) -> None:
+        population_calls.append(kwargs)
+        original_population(**kwargs)
 
-    monkeypatch.setattr(contract, "enforce_population_invariants", spy)
+    def parity_spy(joint_observed, raw_sum, standard_sum):
+        parity_calls.append((joint_observed, raw_sum, standard_sum))
+        original_parity(joint_observed, raw_sum, standard_sum)
+
+    monkeypatch.setattr(contract, "enforce_population_invariants", population_spy)
+    monkeypatch.setattr(contract, "enforce_pair_sum_parity", parity_spy)
 
     AggregateCoverage.model_validate(_coverage())
-    assert len(calls) == 1, "the model path no longer calls the shared rule"
-
-    validate_additive_metrics(_metrics(_coverage()))
-    assert len(calls) == 2, "the fast path does not call the shared rule"
-
-    # A non-conforming shape falls back to the model, which still calls it.
-    validate_additive_metrics(
-        _metrics(
-            _coverage(measures={"RtgPerSum": {}, "StandRtgPerSum": {"observed": 1}})
-        )
-    )
-    assert len(calls) == 3, "the fallback path no longer calls the shared rule"
-
-
-def test_both_paths_call_the_shared_pair_sum_rule(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """The pair validator and the fast path both invoke the one sum-parity rule."""
-    calls: list[tuple[Any, Any, Any]] = []
-    original = contract.enforce_pair_sum_parity
-
-    def spy(joint_observed, raw_sum, standard_sum):
-        calls.append((joint_observed, raw_sum, standard_sum))
-        original(joint_observed, raw_sum, standard_sum)
-
-    monkeypatch.setattr(contract, "enforce_pair_sum_parity", spy)
+    assert len(population_calls) == 1
+    assert len(parity_calls) == 1
 
     PairObservation(joint_observed=1, raw_sum=1.0, standard_sum=1.0)
-    assert len(calls) == 1, "the model path no longer calls the shared rule"
-
-    validate_additive_metrics(_metrics(_coverage()))
-    assert len(calls) == 2, "the fast path does not call the shared rule"
+    assert len(parity_calls) == 2
 
 
-def test_a_refusal_in_the_fast_path_still_raises_the_model_sentence() -> None:
-    """The fast path refuses arm 5 with the model's own sentence, as a bare error."""
-    with pytest.raises(ValueError, match="no pair sums") as raised:
-        validate_additive_metrics(_metrics(_coverage(pairs={PAIR: {"raw_sum": 1.0}})))
-    assert not isinstance(raised.value, ValidationError)
-    assert str(raised.value) == "A pair without a joint observation has no pair sums"
-
-    with pytest.raises(ValidationError, match="no pair sums"):
-        PairObservation(joint_observed=None, raw_sum=1.0)
-
-
-def test_an_already_validated_coverage_takes_the_model_path() -> None:
-    """A model instance in the document is accepted without re-validation."""
-    coverage = AggregateCoverage.model_validate(_coverage())
-    validate_additive_metrics(_metrics(coverage))
-
-
-def test_two_arms_at_once_name_the_same_arm_on_both_paths() -> None:
-    """A population overrun beside a sums-without-joint pair refuses on the pair arm.
-
-    The model builds nested pair models before the coverage validator runs, so the
-    pair arm pre-empts the population arm there too; the fast path makes the same
-    choice. The verdicts agree and both sentences name the pair rule -- the
-    population arm is named by neither, which is the model's own order, not a
-    difference the fast path introduced.
-    """
-    metrics = _metrics(
-        _coverage(
+def test_the_population_rule_is_callable_over_plain_data() -> None:
+    """The shared population rule needs no model: plain counts are enough."""
+    with pytest.raises(ValueError, match="Observed count exceeds eligible facts"):
+        enforce_population_invariants(eligible_facts=1, observed={"a": 2}, joints={})
+    with pytest.raises(ValueError, match="Observed count exceeds eligible facts"):
+        enforce_population_invariants(
             eligible_facts=1,
-            measures={
-                "RtgPerSum": {"observed": 2},
-                "StandRtgPerSum": {"observed": 1},
+            observed={"a": 1},
+            joints={"a__b": 2},
+        )
+    with pytest.raises(
+        ValueError, match="A joint pair count exceeds its measure observation count"
+    ):
+        enforce_population_invariants(
+            eligible_facts=None,
+            observed={"a": 1, "b": 5},
+            joints={"a__b": 2},
+        )
+
+    # Boundaries and unstated counts are accepted.
+    enforce_population_invariants(
+        eligible_facts=2, observed={"a": 2, "b": 2}, joints={"a__b": 2}
+    )
+    enforce_population_invariants(
+        eligible_facts=None, observed={"a": None}, joints={"a__b": 3}
+    )
+    enforce_population_invariants(
+        eligible_facts=1,
+        observed={"a": 1},
+        joints={"unknown__key": 1},
+    )
+
+
+def test_the_pair_sum_rule_is_callable_over_plain_data() -> None:
+    """The shared pair-sum rule needs no model: plain values are enough."""
+    with pytest.raises(ValueError, match="no pair sums"):
+        enforce_pair_sum_parity(None, 1.0, None)
+    with pytest.raises(ValueError, match="no pair sums"):
+        enforce_pair_sum_parity(0, 1.0, 1.0)
+    with pytest.raises(ValueError, match="states both of its sums"):
+        enforce_pair_sum_parity(1, 1.0, None)
+
+    enforce_pair_sum_parity(1, 1.0, 2.0)
+    enforce_pair_sum_parity(None, None, None)
+    enforce_pair_sum_parity(0, None, None)
+
+
+def test_the_model_names_the_pair_arm_before_the_population_arm() -> None:
+    """Nested pairs validate first, so a pair defect pre-empts the population arm."""
+    document = _coverage(
+        eligible_facts=1,
+        measures={
+            "RtgPerSum": {"observed": 2},
+            "StandRtgPerSum": {"observed": 1},
+        },
+        pairs={PAIR: {"raw_sum": 1.0}},
+    )
+    with pytest.raises(ValidationError) as raised:
+        AggregateCoverage.model_validate(document)
+    message = str(raised.value)
+    assert "A pair without a joint observation has no pair sums" in message
+    assert "Observed count exceeds eligible facts" not in message
+
+
+def test_the_model_aggregates_every_bad_pair() -> None:
+    """Each malformed pair becomes its own entry in one validation error."""
+    document = _coverage(
+        pairs={
+            PAIR: {"raw_sum": 1.0},
+            "SalesRtgPerSum__StandSalesRtgPerSum": {
+                "joint_observed": 1,
+                "raw_sum": 1.0,
             },
-            pairs={PAIR: {"raw_sum": 1.0}},
-        )
+        }
     )
-    with pytest.raises(ValueError) as shipped:
-        validate_additive_metrics(metrics)
-    assert type(shipped.value) is ValueError
-    assert str(shipped.value) == "A pair without a joint observation has no pair sums"
-
-    with pytest.raises(ValidationError) as reference:
-        _reference_validate(metrics)
-    reference_text = str(reference.value)
-    assert "A pair without a joint observation has no pair sums" in reference_text
-    assert "Observed count exceeds eligible facts" not in reference_text
-
-
-def test_two_arm_case_verdict_matches_while_the_model_aggregates() -> None:
-    """Two bad pairs: the model lists both arms, the fast path names the first.
-
-    This is the one place the two paths' messages differ in *which* arms they
-    name, and it changes no verdict: both refuse. The fast path stops at the first
-    offending pair it meets, as it must without constructing a model; the model
-    collects one error per pair. Recorded here so the divergence cannot drift
-    silently.
-    """
-    metrics = _metrics(
-        _coverage(
-            pairs={
-                PAIR: {"raw_sum": 1.0},
-                "SalesRtgPerSum__StandSalesRtgPerSum": {
-                    "joint_observed": 1,
-                    "raw_sum": 1.0,
-                },
-            }
-        )
-    )
-    with pytest.raises(ValueError) as shipped:
-        validate_additive_metrics(metrics)
-    assert type(shipped.value) is ValueError
-    assert str(shipped.value) == "A pair without a joint observation has no pair sums"
-
-    with pytest.raises(ValidationError) as reference:
-        _reference_validate(metrics)
-    reference_text = str(reference.value)
-    assert "A pair without a joint observation has no pair sums" in reference_text
-    assert "A jointly observed pair states both of its sums" in reference_text
+    with pytest.raises(ValidationError) as raised:
+        AggregateCoverage.model_validate(document)
+    message = str(raised.value)
+    assert "2 validation errors" in message
+    assert "A pair without a joint observation has no pair sums" in message
+    assert "A jointly observed pair states both of its sums" in message

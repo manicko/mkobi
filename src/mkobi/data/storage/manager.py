@@ -883,6 +883,9 @@ class StorageManager:
                     dashboard_id, chunk, graphs_empty_at_start=graphs_empty_at_start
                 )
 
+            # ``_merge_additive_chunk`` may return the caller's own rows uncopied;
+            # they are read below to build the document and are never mutated.
+            #
             # One bounded document per chunk. Graph ids are UUID strings and
             # dims are canonicalised here, so the value PostgreSQL indexes is
             # the value stored; metrics pass through unchanged (nested JSON,
@@ -994,6 +997,12 @@ class StorageManager:
         under which the lookup is a proven no-op: it holds for a fresh graph (the
         probe was skipped) and equally for a chunk whose keys are all new (the
         probe ran and matched nothing).
+
+        **Non-mutation:** the returned rows may be the caller's own objects -- on
+        that empty-map path the chunk is returned uncopied -- so a consumer must
+        treat them as read-only. That is safe today because the single consumer,
+        :meth:`_write_set_based`, reads each row to build the document and never
+        mutates it.
         """
         for aggregate in chunk:
             validate_additive_metrics(aggregate["metrics"])

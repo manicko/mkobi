@@ -10,6 +10,7 @@ from uuid import uuid4
 
 import pytest
 from asyncpg.exceptions import CardinalityViolationError
+from pydantic import ValidationError
 from sqlalchemy import select, text
 from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -1015,7 +1016,7 @@ MALFORMED_METRICS: list[tuple[str, dict[str, object], type[Exception], str]] = [
                 pairs={},
             ),
         },
-        ValueError,
+        ValidationError,
         "Observed count exceeds eligible facts",
     ),
     (
@@ -1038,7 +1039,7 @@ MALFORMED_METRICS: list[tuple[str, dict[str, object], type[Exception], str]] = [
                 },
             ),
         },
-        ValueError,
+        ValidationError,
         "A joint pair count exceeds its measure observation count",
     ),
 ]
@@ -1062,10 +1063,10 @@ async def test_additive_validation_refuses_malformed_rows_before_the_guard(
     The guard removes the identity render, not the validation: it sits after the
     per-row ``validate_additive_metrics`` loop, so a malformed row is refused on
     the very path where no stored row was read -- the case where an early return
-    would otherwise accept it. The rule sentences are unchanged; since the
-    dict-level check (PERF-02 L2) the population arms are raised as the sentence
-    itself rather than inside a Pydantic wrapper, so the expected class is
-    ``ValueError`` throughout. The complete six-arm differential lives in
+    would otherwise accept it. The rule sentences are unchanged, and the
+    population arms reach the store through ``AggregateCoverage.model_validate``,
+    so they raise ``ValidationError`` (a ``ValueError``) whose message carries the
+    sentence. The complete six-arm coverage lives in
     ``tests/test_additive_coverage_contract.py``.
     """
     dashboard = await DashboardRepository().create(
