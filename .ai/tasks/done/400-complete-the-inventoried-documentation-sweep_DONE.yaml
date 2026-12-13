@@ -1,7 +1,7 @@
 id: '400'
 title: "Complete the inventoried documentation sweep and record its coverage"
 type: documentation
-status: pending
+status: done
 priority: high
 risk: medium
 roadmap_milestone: PWF-01
@@ -131,3 +131,48 @@ documentation_impact:
   no_impact_reason: >-
     Any further corrected document is named in the record's own findings table, so this declaration
     lists the two documents the task must change and the record names the rest.
+
+closure:
+  state: done
+  closed_by: docs-specialist
+  closed_at: 2026-12-13
+  revision: 280aa5bfa858699430a95e9b91f7481915c309e8
+  evidence:
+    - >-
+      The dated second-pass section in `docs/00-overview/doc-review-2026-12.md` at `280aa5bf`
+      carries the 13-row coverage table: `C1` authentication, `C2` dashboards, `C3` processing,
+      `C4` admin and `C5` health contracts, `C6` backend, `C7` frontend, `C8` security and `C9`
+      database standards, `C10` deployment, capacity and operations, `C11` operator guides and
+      runbooks, `C12` architecture decision records and `C13` decision register. Every row names
+      its owner, its source of truth, the lane that checks it and what the reading produced, so no
+      category the first pass's "Not covered" paragraph disclosed is left unverified. The section
+      is dated `2026-12-13`, the day it ran, and states that the task literal `2026-12-12` is the
+      stale part, not the review; the `2026-12-11` sections and their "Not covered" statement are
+      byte-identical to the previous revision.
+    - >-
+      28 findings raised (`F8` to `F35`), one disposition each: `F34` corrected in the change set
+      (the record's own Hosted scheduling row now names owner `maintainer`, the run id, trigger
+      time and produced report a proof needs, and the `2027-01-11` commitment); `F35` recorded as
+      `verified_no_change` at `622485cb` (the sixty-eight-document count is revision-scoped history
+      and the live figure is recorded, not edited into a past claim); `F8` to `F31` (24 findings)
+      routed as `bounded_deferred` with owner `tech-lead` and re-entry at the `2027-01-11` sweep,
+      each naming its document, line, contradicted claim, source and correction; `F32` and `F33`
+      recorded as `pending_decision` with owner `maintainer`, their decision request and what the
+      answer unblocks, visibly not dropped.
+    - >-
+      The `Sweep` table in `docs/00-overview/doc-maintenance-rules.md` gains exactly one appended
+      row (`2026-12-13`, `tech-lead`, the thirteen categories, 28 raised: 1 corrected, 1 verified,
+      2 pending a maintainer decision and 24 routed, the report link, next due `2027-01-11`); the
+      `2026-12-11` first row is unchanged.
+    - >-
+      The hosted monthly scheduler stays recorded as unproven and unclaimed with owner
+      `maintainer` and the `2027-01-11` commitment, and no sentence reports it as executed. The due
+      state is not moved by this task: `uv run --no-sync python .ai/tools/roadmap.py docs-audit
+      --due` prints `current` at exit 0, owner `tech-lead`, cadence 31 days, last review
+      `2026-12-11`, next due `2027-01-11`.
+    - >-
+      `uv run --no-sync python .ai/tools/roadmap.py check` at `280aa5bf`: `0 fail, 23 warn`
+      (exit 0), no growth in the warning count; `uv run --no-sync pytest tests/test_planning_docs.py
+      -q --no-cov`: 33 passed; `uv run --no-sync python .ai/tools/roadmap.py render` at that
+      revision: "Now block and milestone tree already current", a no-op because the change set
+      edits two documents and moves no task.
