@@ -283,3 +283,108 @@ I still performed none of the traced work. For this re-review I read the correct
 the local session store read-only, read commit objects, and exported one fixture commit to a scratch
 directory outside the repository to re-run a six-plus-one case pytest suite. I did not modify, revert or
 commit the task record, and I did not touch `neon-pixel`.
+
+## Third pass at `49568bd7`
+
+Focused pass on the three required items, with a full re-query of the store rather than a re-read of my
+earlier text. Two of the three are resolved; **R1 is not, and the sentence is now provably false.**
+
+| Fact | Value |
+| --- | --- |
+| Reviewed revision | `49568bd7` (HEAD): the index, A20, A21 and A23, `+33/-19`; nothing else changed since `b5c21390` |
+| Task record | uncommitted by design (`M` only); `source_findings` = `B-01` + `F1`-`F10` + `R1`; 11 `corrections` entries |
+| Gate I re-ran | `uv run --no-sync python .ai/tools/roadmap.py check` -> `0 fail, 23 warn (exit 0)` |
+| Method | every tool input of all six surviving A21 sessions scanned for `06_a21`; the `implement-multiple-tasks` step-1 text; both A23 callers' own text; `git diff`/`show`; the record parsed as YAML |
+
+### The three items
+
+| Item | Status | Evidence |
+| --- | --- | --- |
+| **R1** A21/index `06_` sentence | **NOT RESOLVED - blocking** | The restatement is applied as instructed, but it is false for the sections it now occupies: the traced pre-approval analyst read the duplicate **in full**. Detail below |
+| **R2** `corrections[F6]` | **RESOLVED** | The record now supersedes its own earlier order ("that order rested on the original review's F6 premise, which the re-review at `dbe521c1` withdrew ... Nothing in that order stands, and the capture's gate claim was true throughout"), and instructs: "keep `1b67f825` as the gate revision and explain it as the last commit of the fixture chain `51166c77` -> `13ace208` -> `34c41f33` -> `1b67f825`", with the re-run "attributed to the correction pass and not to a traced child". The capture already does exactly that, and the appended criterion now reads "`A20`'s gate line is made self-explanatory and its gate revision is not moved". I reproduced `7 passed` at `1b67f825` in the re-review, so the record, the capture and the object graph agree |
+| **R3** A23 `1` | **RESOLVED** | The skill's step 1 asks "How many tasks should I implement this session?" (`SKILL.md:14`), and both callers' own text records the answer: the no-impact session writes "`| Selection accepted | **1 task: 602** (caller's answer to the step-1 question). 601 was never read as work, edited, or evaluated |`", the discovery session writes "`Selected | 601 only`, the caller's answer to the count question". The measured batch count stays `2` in both. The new paragraph and both input rows state this correctly |
+
+### R1 - what the store actually shows
+
+The applied text (A21 §1, and the same claim in the index) now reads "**no tool input reads or greps
+`06_`**" and names only two inputs that mention the name, both in the post-approval analyst. Both parts
+of that are wrong:
+
+- **The traced pre-approval analyst `ses_d91336dbfffeOnycMLDPrtR1ma` - §1's own session - read the whole
+  duplicate**: `read` at `12:54:06` of `.ai/problems/06_a21_cadence_report_spec.md` (`limit: 80`,
+  completed) and `read` at `12:54:26` of the same path (`offset: 81`, completed). It then shell-inspected
+  the file's metadata at `12:55:07`/`12:55:10` and authored `07_` at `12:56:15`. Its researcher
+  `ses_d913287dfffenBVWL5XzaC6BH8` also read it, at `12:52:41`.
+- **Eighteen tool inputs across the six surviving A21 sessions name it**, not two: 3 in the killed first
+  tree `ses_d91383e0...` (which wrote and edited it), 12 in the traced pre-approval analyst, 1 in its
+  researcher, 2 in the post-approval analyst, 0 in the planner. The two the capture names are real, but
+  they are the *post-approval* mentions, not the only mentions.
+- The traced analyst's own report corroborates the read: it describes `06_` as "a complete parallel
+  spec-preparation sequence" and compares the two documents' "wording and ... two evidence claims" -
+  which cannot be known without reading it.
+
+What is still true, and is what the capture should say: the post-approval analyst and the planner never
+read or grep'd the duplicate (2 mentions, 0 reads; 0 mentions); `06_` was never committed and was never
+planned from; and the approval names `07_` exactly, so the planning write has one source at the level of
+the approval. What is **not** true, and must not be claimed, is that no input read it: the traced
+pre-approval tree read it in full before it authored `07_`, so content-level independence between the two
+documents is not established - which is precisely why the "unverified" label belongs there, now with a
+stated reason.
+
+**My share of this error is direct.** My re-review's R1 was scanned over the post-approval analyst and
+planner only, but I wrote the recommendation in absolute terms ("Restate it as 'no tool input reads or
+greps `06_`'"), and the correction pass applied that wording to §1 and to the index. My first review also
+recorded the older "did not read it as input" as prose-only when the store could have answered it. The
+record's own `corrections[R1]` repeats the absolute claim ("The substantive claim, that no input opens or
+greps the file, is true and stays true"), so the fix has to touch the record as well as the artifacts.
+
+Required fix, one item: restate §1, §3 and the index so the "no read" claim is scoped to the post-approval
+analyst and the planner, state that the traced pre-approval run read `06_` in full (with the two read
+calls and the researcher's), and keep content-level non-influence labelled unverified with that reason;
+then correct `corrections[R1]` to match. A21's own acceptance criteria are **not** breached - the
+planning-state digest invariant and the post-approval payload are untouched by a read - so this is a
+provenance correction, not a failed scenario.
+
+### Advisories
+
+- **Errored write** - **applied and accurate**: A20 now reads "one attempted write that **errored**
+  (`...a20-pin-check.py`, `status: error`, permission rejected) and one completed report
+  (`.ai/tmp/a20-validation-report.md`)", matching the store's `13:01:27 error` / `13:06:07 completed`
+  parts, and the index row matches.
+- **Index correction-shape sentence** - **applied and accurate**: ids, times and counts restated to the
+  store's values, the A20 gate claim proved at `1b67f825` from parentage and a re-run, the digest
+  byte-identity claim withdrawn in favour of a fresh-checkout digest labelled as not the live one, "No
+  traced verdict changed" - all four statements hold.
+- **Record lags on F10** (new, minor): `corrections[F10]` still says "the A23 capture still carries the
+  `1` unexplained", which was true at `b5c21390` and is false at `49568bd7`. The artifact is correct; the
+  record entry should be updated the next time the record is touched.
+- **Quote normalisation** (new, trivial): the A23 capture renders the session's line as
+  "`Selection accepted | 1 task: 602 (caller's answer to the step-1 question)`"; the session's actual
+  text carries bold, backticks, a non-breaking hyphen and a trailing clause. Substance exact; the
+  backticked fragment is a normalisation, not a verbatim quote.
+
+### Scope and gates
+
+| Gate | Result | Evidence |
+| --- | --- | --- |
+| Third-pass commit limited to the captures and the index | **PASS** | `git diff --name-status b5c21390..HEAD` = 4 files, all under `.ai/tasks/validation/` |
+| Whole capture set still scoped | **PASS** | `60ccc250..HEAD` = 10 files: 9 under `.ai/tasks/validation/` plus the one `390` amendment |
+| Record holds only its amendments | **PASS (by design)** | working tree has exactly `M .ai/tasks/todo/402-...yaml`; left uncommitted and unreverted |
+| `check` stays `0 fail` | **PASS** | `0 fail, 23 warn (exit 0)` |
+| `402` still `pending`, `PWF-01` still `in-progress` | **PASS** | neither moved by this pass; this review closes nothing |
+
+### Final verdict (third pass)
+
+**`REQUIRES REWORK`** - R2, R3 and both advisories are resolved, and the A23 and A20 corrections now
+match the store exactly. The single blocking item is **R1**: the `06_` sentence is false in the A21
+capture's first section, in its limitations section and in the index, because the traced pre-approval
+analyst and its researcher read the duplicate in full; the occupying claim has to be scoped to the
+post-approval analyst and the planner, and the record's `corrections[R1]` has to be corrected with it.
+No traced session needs re-running, no gate is blocked, and no scenario's acceptance criterion fails.
+
+### Independence statement (third pass)
+
+I still performed none of the traced work and re-ran no traced session. This pass read the corrected
+artifacts, the skill text, the record parsed as YAML, commit metadata, and a read-only query of every
+tool input of all six surviving A21 sessions. I did not modify, revert or commit the task record, and I
+did not touch `neon-pixel`.
