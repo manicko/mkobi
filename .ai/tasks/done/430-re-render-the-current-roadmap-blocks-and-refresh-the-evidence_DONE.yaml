@@ -253,9 +253,10 @@ closure:
   closed_by: implementor
   closed_at: 2026-12-13
   revision: >-
-    the commit that carries the refreshed artifact, subject `test(PWF-01): re-render the current
-    roadmap blocks and refresh the render evidence (430)`; its full hash is recorded here by the
-    move into `done/`, because a file cannot name the hash of the commit that contains it
+    73071debfc5820d5ee67b602cd1bf34d619adb46, the commit that carries the refreshed artifact
+    (subject `test(PWF-01): re-render the current roadmap blocks and refresh the render evidence
+    (430)`), whose `docs/ROADMAP.md` region digests
+    `627a43176d6e039bcb43e694306eec6d2ca0c24e79195db2996ad4d35504b3ef`
   evidence:
     - >-
       Authority: the maintainer authorised the network download and the local, host-only run of

@@ -43,13 +43,12 @@ and `LIVE_REGION_SHA256`, stale together.
   host-only run of `@mermaid-js/mermaid-cli` on `2026-12-13` (`executor:
   maintainer` in task `403`). That decision covers this re-run: no new
   permission is involved, and no container or Docker is used.
-- Task: `.ai/tasks/todo/430-re-render-the-current-roadmap-blocks-and-refresh-the-evidence.yaml`,
+- Task: `.ai/tasks/done/430-re-render-the-current-roadmap-blocks-and-refresh-the-evidence_DONE.yaml`,
   whose closure block names this artifact's commit.
-- Revision the evidence is observed at: the commit that carries this directory,
-  subject `test(PWF-01): re-render the current roadmap blocks and refresh the
-  render evidence (430)`. The move that closes `430` records its full hash in
-  this bullet and in the closure block, because a file cannot name the hash of
-  the commit that contains it. `docs/ROADMAP.md` there digests
+- Revision the evidence is observed at:
+  `73071debfc5820d5ee67b602cd1bf34d619adb46`, the commit that carries this
+  directory (subject `test(PWF-01): re-render the current roadmap blocks and
+  refresh the render evidence (430)`). `docs/ROADMAP.md` there digests
   `eeb715d2997c282bb368402eee506f401c82ab7fafa4784786def35411280e2d`, and
   its `roadmap-tree` region digests
   `627a43176d6e039bcb43e694306eec6d2ca0c24e79195db2996ad4d35504b3ef`, which is
