@@ -53,8 +53,9 @@ RESEARCH = ".ai/research/r1.md"
 DONE_383 = ".ai/tasks/done/383-implementation.yaml"
 TODO_500 = ".ai/tasks/todo/500-dependent.yaml"
 VALIDATION = ".ai/tasks/validation/m1-report.md"
-LANE = ".ai/tmp/validate-impl/batch-1.md"
-AUDIT = ".ai/audit/05-data-pipeline/findings.md"
+LANE = ".ai/tmp/validate-impl/m1-batch.md"
+AUDIT = ".ai/audit/05-data-pipeline/m1-findings.md"
+MENTION_ONLY = ".ai/tasks/validation/joint-review.md"
 SCRATCH = ".ai/tmp/m1-scratch/notes.md"
 EVIDENCE = "evidence/proof.txt"
 SHARED = "evidence/shared.txt"
@@ -408,6 +409,7 @@ def _repository(
     _write(root, VALIDATION, "Validation report for M1.\n")
     _write(root, LANE, "Lane report for M1.\n")
     _write(root, AUDIT, "Audit findings that justify M1.\n")
+    _write(root, MENTION_ONLY, "A joint review that names M1 in its text.\n")
     _write(root, SCRATCH, "Scratch note for M1.\n")
     _write(root, DECISION_PATH, _decision_document(decision_cites))
     return root
@@ -484,6 +486,9 @@ def test_a35_acceptance_removes_only_safe_artifacts_and_keeps_the_outcome(
         AUDIT,
         SCRATCH,
     }
+    # A report whose text names the milestone and which no record claims is not
+    # disposable: the mention is retained, not silently deleted.
+    assert MENTION_ONLY not in scope.paths
     pinned = planning_write.state_revision(root, sorted(expected))
     snapshot = {relative: (root / relative).read_bytes() for relative in expected}
     before = {relative: _digest(root / relative) for relative in expected}
@@ -513,6 +518,7 @@ def test_a35_acceptance_removes_only_safe_artifacts_and_keeps_the_outcome(
     assert (root / SHARED).read_text(encoding="utf-8") == "shared evidence\n"
     assert (root / EVIDENCE).read_text(encoding="utf-8") == "proof\n"
     assert (root / DECISION_PATH).is_file()
+    assert (root / MENTION_ONLY).is_file()
     # The objective result and its evidence revision are untouched.
     kept = planning_state.load_corpus(root).objective("OBJ-001")
     assert kept is not None and kept.state == "achieved"
@@ -960,6 +966,247 @@ def _apply_m1(planning_retention: types.ModuleType, root: Path) -> Any:
         accepted_at=date(2026, 12, 12),
         today=date(2026, 12, 12),
     )
+
+
+# ---------------------------------------------------------------------------
+# REP-1: reports enter the scope by ownership, never by mention (task 431)
+# ---------------------------------------------------------------------------
+
+M1_REPORT = ".ai/tasks/validation/acceptance-alpha.md"
+M2_REPORT = ".ai/tasks/validation/m2-verification.md"
+OWN_CLOSURE_REPORT = ".ai/tasks/validation/closed-on-alpha.md"
+FOREIGN_CLOSURE_REPORT = ".ai/tasks/validation/closed-on-beta.md"
+SHARED_REPORT = ".ai/tasks/validation/shared-review.md"
+NAMED_REPORT = ".ai/tasks/validation/m1-named-report.md"
+
+
+def _done_evidence_task(
+    root: Path,
+    identifier: str,
+    *,
+    milestone: str = "M1",
+    files: list[dict[str, Any]] | None = None,
+    closure_evidence: list[str] | None = None,
+) -> None:
+    """Write one done task of ``milestone`` that names its evidence sources."""
+    record = _task(
+        identifier,
+        status="done",
+        milestone=milestone,
+        closure={
+            "state": "done",
+            "closed_by": "validator",
+            "closed_at": date(2026, 12, 12),
+            "revision": "abc1234",
+            "evidence": closure_evidence or [],
+        },
+    )
+    if milestone == "M1":
+        record["objective"] = "OBJ-001"
+    if files is not None:
+        record["files"] = files
+    _write(
+        root,
+        f".ai/tasks/done/{identifier}-evidence.yaml",
+        yaml.safe_dump(record, sort_keys=False),
+    )
+
+
+def _milestone_scope(
+    planning_retention: types.ModuleType,
+    planning_state: types.ModuleType,
+    root: Path,
+    milestone_id: str,
+) -> Any:
+    """Return the purge scope of ``milestone_id`` over ``root``."""
+    corpus = planning_state.load_corpus(root)
+    milestone = next(
+        item for item in corpus.registry.milestones if item.id == milestone_id
+    )
+    return planning_retention.purge_scope(root, milestone, corpus=corpus)
+
+
+def test_the_mutual_reports_each_belong_to_their_own_milestone(
+    planning_retention: types.ModuleType,
+    planning_state: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """Two reports name each other, yet each scope deletes only its own report."""
+    root = _repository(tmp_path)
+    _write(
+        root,
+        M1_REPORT,
+        "The acceptance report for M1 reviews the evidence of M2.\n",
+    )
+    _write(
+        root,
+        M2_REPORT,
+        "The verification report for M2 cites M1 fourteen times.\n",
+    )
+    # M1's report is claimed by a task's produced deliverable; M2's by its path.
+    _done_evidence_task(root, "520", files=[{"path": M1_REPORT, "targets": []}])
+    assert (root / M1_REPORT).is_file()
+    assert (root / M2_REPORT).is_file()
+
+    m1 = _milestone_scope(planning_retention, planning_state, root, "M1")
+    assert M1_REPORT in m1.paths
+    assert M2_REPORT not in m1.paths
+    m2 = _milestone_scope(planning_retention, planning_state, root, "M2")
+    assert M2_REPORT in m2.paths
+    assert M1_REPORT not in m2.paths
+    assert planning_retention.cleanup_preflight(
+        root,
+        _milestone_record(root, planning_state),
+        m1,
+        corpus=planning_state.load_corpus(root),
+    ) == ()
+
+    report = _apply_m1(planning_retention, root)
+    assert report.applied and report.permitted
+    assert M1_REPORT in report.deleted
+    assert not (root / M1_REPORT).exists()
+    # The neighbouring report is a decision, not a deletion: it still exists.
+    assert (root / M2_REPORT).is_file()
+
+
+def test_a_report_cited_only_by_the_milestones_own_closure_evidence_is_deleted(
+    planning_retention: types.ModuleType,
+    planning_state: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """A report one of the milestone's own tasks closed on is the milestone's."""
+    root = _repository(tmp_path)
+    _write(root, OWN_CLOSURE_REPORT, "A delivery report with no milestone word.\n")
+    _done_evidence_task(
+        root,
+        "521",
+        closure_evidence=[f"AC1: proven by `{OWN_CLOSURE_REPORT}`"],
+    )
+    scope = _m1_scope(planning_retention, planning_state, root)
+    assert OWN_CLOSURE_REPORT in scope.paths
+    report = _apply_m1(planning_retention, root)
+    assert report.applied and report.permitted
+    assert OWN_CLOSURE_REPORT in report.deleted
+    assert not (root / OWN_CLOSURE_REPORT).exists()
+
+
+def test_a_report_cited_only_by_another_milestones_closure_evidence_is_retained(
+    planning_retention: types.ModuleType,
+    planning_state: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """A report only a foreign task closed on is another owner's evidence."""
+    root = _repository(tmp_path)
+    _write(root, FOREIGN_CLOSURE_REPORT, "A report M1 commissioned; it names M1.\n")
+    _done_evidence_task(
+        root,
+        "522",
+        milestone="M2",
+        closure_evidence=[f"AC1: proven by `{FOREIGN_CLOSURE_REPORT}`"],
+    )
+    scope = _m1_scope(planning_retention, planning_state, root)
+    assert FOREIGN_CLOSURE_REPORT not in scope.paths
+    assert (root / FOREIGN_CLOSURE_REPORT).is_file()
+
+
+def test_a_mention_only_report_is_retained(
+    planning_retention: types.ModuleType,
+    planning_state: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """A report whose text names the milestone and which no record claims survives."""
+    root = _repository(tmp_path)
+    scope = _m1_scope(planning_retention, planning_state, root)
+    assert MENTION_ONLY not in scope.paths
+    assert (root / MENTION_ONLY).is_file()
+    report = _apply_m1(planning_retention, root)
+    assert report.applied and report.permitted
+    assert MENTION_ONLY not in report.deleted
+    assert (root / MENTION_ONLY).is_file()
+
+
+def test_a_report_two_milestones_claim_is_retained_by_both(
+    planning_retention: types.ModuleType,
+    planning_state: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """A joint report two milestones claim and no path names is retained by each."""
+    root = _repository(tmp_path)
+    _write(root, SHARED_REPORT, "A joint review of two milestones.\n")
+    _done_evidence_task(
+        root,
+        "523",
+        closure_evidence=[f"AC1: proven by `{SHARED_REPORT}`"],
+    )
+    _done_evidence_task(
+        root,
+        "524",
+        milestone="M2",
+        closure_evidence=[f"AC1: proven by `{SHARED_REPORT}`"],
+    )
+    m1 = _milestone_scope(planning_retention, planning_state, root, "M1")
+    assert SHARED_REPORT not in m1.paths
+    m2 = _milestone_scope(planning_retention, planning_state, root, "M2")
+    assert SHARED_REPORT not in m2.paths
+    assert (root / SHARED_REPORT).is_file()
+
+
+def test_a_report_named_for_a_milestone_is_disposable_only_to_it(
+    planning_retention: types.ModuleType,
+    planning_state: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """A path that names the milestone wins over another milestone's citation."""
+    root = _repository(tmp_path)
+    _write(root, NAMED_REPORT, "A verification report with no milestone word.\n")
+    _done_evidence_task(
+        root,
+        "525",
+        milestone="M2",
+        closure_evidence=[f"cites `{NAMED_REPORT}`"],
+    )
+    m1 = _milestone_scope(planning_retention, planning_state, root, "M1")
+    assert NAMED_REPORT in m1.paths
+    m2 = _milestone_scope(planning_retention, planning_state, root, "M2")
+    assert NAMED_REPORT not in m2.paths
+
+    report = _apply_m1(planning_retention, root)
+    assert report.applied and report.permitted
+    assert NAMED_REPORT in report.deleted
+    assert not (root / NAMED_REPORT).exists()
+
+
+def test_the_preflight_still_refuses_a_forced_foreign_report(
+    planning_retention: types.ModuleType,
+    planning_state: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """The construction excludes the report, and the unchanged guard refuses it."""
+    root = _repository(tmp_path)
+    _write(root, M2_REPORT, "The verification report for M2.\n")
+    _write(root, DECISION_PATH, _decision_document(M2_REPORT))
+    milestone = _milestone_record(root, planning_state)
+    corpus = planning_state.load_corpus(root)
+    assert M2_REPORT not in planning_retention.purge_scope(
+        root, milestone, corpus=corpus
+    ).paths
+
+    forced = _scope(planning_retention, M2_REPORT)
+    refusals = planning_retention.cleanup_preflight(
+        root, milestone, forced, corpus=corpus
+    )
+    codes = _codes(refusals)
+    assert "shared-evidence" in codes
+    assert "decision-reference" in codes
+    shared = [item for item in refusals if item.code == "shared-evidence"]
+    assert shared[0].artifact == M2_REPORT
+    assert "M2" in shared[0].entity
+    assert shared[0].owner == "maintainer"
+    assert shared[0].line.startswith(f"refuse [shared-evidence] {M2_REPORT}:")
+    decision = [item for item in refusals if item.code == "decision-reference"]
+    assert decision[0].artifact == M2_REPORT
+    assert "D-1" in decision[0].entity
+    assert decision[0].owner == "maintainer"
 
 
 def test_a_second_milestones_plan_keeps_a_research_record_out_of_the_scope(
@@ -1635,13 +1882,13 @@ def test_a37_a_non_batch_purge_is_byte_for_byte_unchanged(
     corpus = planning_state.load_corpus(root)
     scope = planning_retention.purge_scope(root, milestone, corpus=corpus)
     assert scope.paths == (
-        ".ai/audit/05-data-pipeline/findings.md",
+        ".ai/audit/05-data-pipeline/m1-findings.md",
         ".ai/plans/97.md",
         ".ai/research/r1.md",
         ".ai/tasks/done/383-implementation.yaml",
         ".ai/tasks/validation/m1-report.md",
         ".ai/tmp/m1-scratch/notes.md",
-        ".ai/tmp/validate-impl/batch-1.md",
+        ".ai/tmp/validate-impl/m1-batch.md",
     )
     tasks = planning_retention._receipt_tasks(corpus, milestone)
     assert [(task.id, task.outcome, task.replaced_by) for task in tasks] == [

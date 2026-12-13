@@ -25,6 +25,15 @@ source or as a delivered file - under ``files`` or the legacy ``deliverables`` -
 or the milestone's plan cites it and no other owner claims it. A record another
 milestone's plan or task, a decision-register row or an ADR names belongs to
 that owner, and the plan's citation of it is provenance rather than disposal.
+A validation, lane or audit report is owned the same way, by name first: a
+report whose own path names the milestone - a file name or a directory segment
+carrying the id as a whole token, any case - is the milestone's, and one whose
+path names no milestone is owned only when exactly one milestone claims it as
+its plan's citation, a task's evidence source or produced deliverable, or the
+verification evidence a task closed on. A path that names another milestone is
+that milestone's artifact whatever a record says, and a report whose text merely
+names the milestone is not a claim: the mention is retained, and an artifact no
+live record claims is removed by the orphan rule, not by acceptance.
 :data:`RETAINED_CLASSES` is the set the
 process document never deletes: the objective ledger, the dependency receipts,
 the archive row, decision records and product documentation. An objective's
@@ -503,9 +512,9 @@ def purge_scope(
     _add_plan(root, milestone, artifacts)
     _add_research(root, milestone, loaded, artifacts)
     _add_done_records(loaded, milestone, artifacts)
-    _add_mentioned(root, VALIDATION_DIR, milestone.id, "validation-report", artifacts)
-    _add_mentioned(root, LANE_DIR, milestone.id, "lane-report", artifacts)
-    _add_mentioned(root, AUDIT_DIR, milestone.id, "audit-finding", artifacts)
+    _add_mentioned(root, VALIDATION_DIR, milestone, "validation-report", loaded, artifacts)
+    _add_mentioned(root, LANE_DIR, milestone, "lane-report", loaded, artifacts)
+    _add_mentioned(root, AUDIT_DIR, milestone, "audit-finding", loaded, artifacts)
     _add_scratch(root, milestone.id, artifacts)
     scope = PurgeScope(
         milestone=milestone.id,
@@ -689,23 +698,120 @@ def _add_done_records(
 def _add_mentioned(
     root: Path,
     directory: Path,
-    milestone_id: str,
+    milestone: planning_state.MilestoneRecord,
     kind: str,
+    corpus: planning_state.Corpus,
     artifacts: dict[str, str],
 ) -> None:
-    """Add every document under ``directory`` whose text names the milestone."""
+    """Add the report documents the milestone owns, not every one that names it.
+
+    A report under ``directory`` enters the deletion set only when the milestone
+    can claim it without taking it from someone else. A report whose own path
+    names the milestone - a file name or a directory segment carrying the id as a
+    whole token, any case - is the milestone's. A report whose path names no
+    milestone is owned only when exactly one milestone claims it through its
+    plan's citation, a task's evidence source, a produced deliverable or the
+    verification evidence a task closed on, and another owner never claims it. A
+    report whose text merely names the milestone is retained: a mention is not a
+    claim, and the orphan rule, not the acceptance pass, removes an artifact no
+    live record claims. The claim test is :func:`_foreign_claims`, the same one
+    the preflight applies as the backstop, so construction and guard cannot
+    disagree.
+    """
     base = root / directory
     if not base.is_dir():
         return
+    others = _foreign_tasks(corpus, milestone.id)
+    owners = _milestone_owners(corpus)
     for path in sorted(base.rglob("*")):
         if not path.is_file() or path.suffix.lower() not in {".md", ".txt", ".yaml"}:
             continue
-        try:
-            text = path.read_text(encoding="utf-8")
-        except OSError:
+        relative = path.relative_to(root).as_posix()
+        if not _report_claimed_by_own(root, relative, milestone, corpus):
             continue
-        if _mentions(text, milestone_id):
-            artifacts[path.relative_to(root).as_posix()] = kind
+        if _foreign_claims(root, relative, corpus, milestone.id, others, owners):
+            continue
+        artifacts[relative] = kind
+
+
+def _report_claimed_by_own(
+    root: Path,
+    path: str,
+    milestone: planning_state.MilestoneRecord,
+    corpus: planning_state.Corpus,
+) -> bool:
+    """Return whether the milestone owns a report by its path name or by a record.
+
+    A path that names another milestone is that milestone's artifact and no
+    citation transfers it, so own-name ownership requires the path to name this
+    milestone and no other. A path that names no milestone stands or falls on the
+    milestone's own records: a plan citation, a task's evidence source, a
+    produced deliverable or the verification evidence a task closed on.
+    """
+    named = _path_named_milestones(path, corpus)
+    if named:
+        return named == frozenset({milestone.id})
+    return _claimed_by_own_records(root, path, milestone, corpus)
+
+
+def _claimed_by_own_records(
+    root: Path,
+    path: str,
+    milestone: planning_state.MilestoneRecord,
+    corpus: planning_state.Corpus,
+) -> bool:
+    """Return whether one of the milestone's own records claims ``path``."""
+    members = _batch_members(corpus, milestone.id)
+    for task in corpus.tasks:
+        if task.roadmap_milestone != milestone.id and task.id not in members:
+            continue
+        if task.source_reference == path or _file_targets(task, path):
+            return True
+        if _closure_cites(task, path):
+            return True
+    if milestone.plan and (root / milestone.plan).is_file():
+        return path in (root / milestone.plan).read_text(encoding="utf-8")
+    return False
+
+
+def _closure_cites(task: planning_state.TaskRecord, path: str) -> bool:
+    """Return whether a task's closure evidence names ``path``."""
+    if task.closure is None:
+        return False
+    return any(path in str(entry) for entry in task.closure.evidence)
+
+
+def _names_milestone(path: str, milestone_id: str) -> bool:
+    """Return whether ``path`` carries ``milestone_id`` as a whole token, any case."""
+    return (
+        re.search(
+            rf"(?<![A-Za-z0-9]){re.escape(milestone_id)}(?![A-Za-z0-9])",
+            path,
+            re.IGNORECASE,
+        )
+        is not None
+    )
+
+
+def _path_named_milestones(
+    path: str,
+    corpus: planning_state.Corpus,
+) -> frozenset[str]:
+    """Return every registry milestone whose id ``path`` names as a whole token."""
+    registry = corpus.registry
+    if registry is None:
+        return frozenset()
+    return frozenset(
+        milestone.id
+        for milestone in registry.milestones
+        if _names_milestone(path, milestone.id)
+    )
+
+
+def _is_report_path(path: str) -> bool:
+    """Return whether ``path`` lives in one of the three scanned report trees."""
+    roots = (VALIDATION_DIR, LANE_DIR, AUDIT_DIR)
+    return path.startswith(tuple(f"{root.as_posix()}/" for root in roots))
 
 
 def _add_scratch(
@@ -729,14 +835,6 @@ def _add_scratch(
         for path in sorted(entry.rglob("*")):
             if path.is_file():
                 artifacts[path.relative_to(root).as_posix()] = "scratch"
-
-
-def _mentions(text: str, milestone_id: str) -> bool:
-    """Return whether ``text`` names the milestone as a whole token."""
-    return re.search(
-        rf"(?<![A-Za-z0-9]){re.escape(milestone_id)}(?![A-Za-z0-9])",
-        text,
-    ) is not None
 
 
 def _retained_inventory(
@@ -898,40 +996,75 @@ def _foreign_claims(
 ) -> tuple[_Claim, ...]:
     """Return every other owner that names ``path``, in citation order.
 
-    One reading answers the two questions this module asks of a citation: the
-    construction asks whether a research record may enter the deletion set, and
-    the preflight asks whether a path already in it must be refused. A record
-    both this reading and the accepted milestone's own records name is shared
-    evidence: the milestone's citation is provenance, never a disposal claim.
+    One reading answers the two questions this module asks of an artifact: the
+    construction asks whether a report or a research record may enter the
+    deletion set, and the preflight asks whether a path already in it must be
+    refused. A report's own path naming a milestone is the strongest claim: it
+    outranks any citation, so a path named for another milestone is that
+    milestone's artifact whatever a record says. A citation-based claim - another
+    milestone's plan, a task's evidence source, a produced deliverable or the
+    verification evidence a task closed on - retains a path only while its own
+    path names no milestone, because a citation never transfers a named
+    artifact. A record both this reading and the accepted milestone's own records
+    name is shared evidence: the milestone's citation is provenance, never a
+    disposal claim.
     """
     claims: list[_Claim] = []
     registry = corpus.registry
     milestones = registry.milestones if registry is not None else ()
+    # A path names an artifact only for the report trees: a validation, lane or
+    # audit report named for a milestone is that milestone's, while a done record
+    # or plan whose file name happens to carry an id is still the milestone's own
+    # record and no other milestone's name on it transfers anything.
+    named = (
+        _path_named_milestones(path, corpus) if _is_report_path(path) else frozenset()
+    )
     for other in milestones:
-        if other.id == accepted_milestone:
+        if other.id == accepted_milestone or other.id not in named:
             continue
-        plan = other.plan
-        if not plan or not (root / plan).is_file():
-            continue
-        if path in (root / plan).read_text(encoding="utf-8"):
-            claims.append(
-                _Claim(
-                    "shared-evidence",
-                    f"the plan of {other.id}",
-                    owners.get(other.id, other.owner),
-                    f"deleting it would break {plan}, which cites the same artifact",
-                )
+        claims.append(
+            _Claim(
+                "shared-evidence",
+                f"milestone {other.id}",
+                owners.get(other.id, other.owner),
+                f"the artifact's path names {other.id}, which owns it",
             )
-    for task in others:
-        if task.source_reference == path or _file_targets(task, path):
-            claims.append(
-                _Claim(
-                    "shared-evidence",
-                    f"task {task.id} of {task.roadmap_milestone}",
-                    owners.get(task.roadmap_milestone or "", "tech-lead"),
-                    "another milestone still names the artifact",
+        )
+    if not named:
+        for other in milestones:
+            if other.id == accepted_milestone:
+                continue
+            plan = other.plan
+            if not plan or not (root / plan).is_file():
+                continue
+            if path in (root / plan).read_text(encoding="utf-8"):
+                claims.append(
+                    _Claim(
+                        "shared-evidence",
+                        f"the plan of {other.id}",
+                        owners.get(other.id, other.owner),
+                        f"deleting it would break {plan}, which cites the same artifact",
+                    )
                 )
-            )
+        for task in others:
+            if task.source_reference == path or _file_targets(task, path):
+                claims.append(
+                    _Claim(
+                        "shared-evidence",
+                        f"task {task.id} of {task.roadmap_milestone}",
+                        owners.get(task.roadmap_milestone or "", "tech-lead"),
+                        "another milestone still names the artifact",
+                    )
+                )
+            elif _closure_cites(task, path):
+                claims.append(
+                    _Claim(
+                        "shared-evidence",
+                        f"task {task.id} of {task.roadmap_milestone}",
+                        owners.get(task.roadmap_milestone or "", "tech-lead"),
+                        "another milestone closed on the artifact",
+                    )
+                )
     claims.extend(_decision_claims(root, path))
     return tuple(claims)
 
