@@ -1,7 +1,7 @@
 id: '396'
 title: "Independently qualify the planning workflow against R01-R10 and A01-A38"
 type: verification
-status: pending
+status: done
 priority: high
 risk: medium
 roadmap_milestone: PWF-01
@@ -289,3 +289,47 @@ documentation_impact:
   no_impact_reason: >-
     No normative `docs/` change: a validation report is a working artifact deleted with the milestone and
     must never edit the documents it reviews. A drift it finds is routed to a task, not fixed here.
+
+closure:
+  state: done
+  closed_by: validator
+  closed_at: 2026-12-13
+  revision: b6823310
+  evidence:
+    - >-
+      Verdict: `.ai/tasks/validation/PWF-01-independent-acceptance.md` §"Final A38 determination at
+      1b73d8bb" → §"Verdict for PWF-01 overall" records `ACCEPTED WITH ADVISORIES`, added by `b6823310`
+      with the earlier sections preserved as history. The four advisories are stated rather than waived:
+      the red pre-existing `test-all` class, the two unrun hosted checks, the two `pending_decision` owner
+      decisions and the milestone's own acceptance gate, which this lane never accepts.
+    - >-
+      `R01`-`R10`: the report's §"`R01`-`R10` re-read at `d74ffac8`" carries one verdict per requirement,
+      all `PASS` - including `R08`'s recount and 41 passing render tests and the three owned
+      `milestone-continuation` warnings with `RTN-01`'s accepted-pre-acceptance determination - so no
+      requirement is satisfied only by prose and none is bundled.
+    - >-
+      `A01`-`A38`: the report's §"`A01`-`A38` re-read at `d74ffac8`" closes with "Scenario tally: 38
+      passed on local evidence, 0 failed, 0 blocked at scenario level", and names the four sub-items that
+      remain unrun rather than passed: `A29`'s `api-inventory -Check` lane, `A31`'s hosted scheduler, and
+      `A38`'s `test-all` and `config-check --contracts` lanes.
+    - >-
+      The seven rework findings are closed on evidence, re-checked at `d74ffac8` instead of carried
+      forward: `F-01` (`399`), `F-02` (`398`), `F-03` (`400`), `F-04` (`401`), `B-01` (`402`), `A26`
+      (`403`/`430`) and `D-01` (`404`). The two blocking findings of the `27a17f3f` pass are closed as
+      well: `N-1` (`429`) and `N-2` (`430`). `N-3` remains an owner act, not a defect in this lane.
+    - >-
+      The A38 determination: the eight `tests/test_data_worker.py::TestReconcilerLoop` failures are
+      attributed to a pre-existing baseline defect - `git diff --name-only 22e288e7..HEAD -- src
+      tests/test_data_worker.py` returns 0 files, both files are ancestors of the PWF baseline, and the
+      same class was observed at `997dfe96` before any rework - so A38's "no new failures" clause is
+      satisfied while the red lane is recorded as red and never as a green gate.
+    - >-
+      Local evidence at the qualified revision: the ten planning/render/move modules 457 passed (exit 0),
+      `roadmap.py check` `0 fail, 22 warn` (exit 0), `docs-audit --due` `current`, two no-op renders with
+      one byte-stable digest, `config-check --offline` clean 8/8, and both ruff sweeps `All checks
+      passed!`.
+    - >-
+      The carry: the two hosted lanes the verdict could not run are no longer unowned. `MNT-01` /
+      `OBJ-019` (plan 103, authored at `3aeda35b`) carries them through task `432` (`test-all`) and task
+      `433` (`config-check --contracts`), so the advisories are routed to a milestone the registry holds
+      rather than left as baseline state with no owner.
