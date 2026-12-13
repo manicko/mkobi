@@ -35,8 +35,28 @@ written as a trace.
 
 Capture: [`pwf-01-traces/a19-validate-implementation-replan.md`](pwf-01-traces/a19-validate-implementation-replan.md).
 
-Not yet captured in this revision; the capture lands with stage 2 and this section is rewritten with
-its session ids, findings table, `REPLAN` payload and negative control.
+A fixture batch `501` (with members `502`, `503`) was delivered and closed while one criterion was
+unmet: `retention_gate([])` returned `[]` instead of raising `REFUSAL_EMPTY`, and the delivered test
+pinned that inverse behaviour, so the suite was green. The review ran as a real child session that
+loaded `validate-implementation` by id and dispatched four real lane sessions.
+
+| Step | Child session | Loaded skill call | Agent | Result |
+| --- | --- | --- | --- | --- |
+| review | `ses_d9162630affepFr31ZabXJOY2y` | `call_ed31934b256a479baf005c24` (`validate-implementation`) | `tech-lead` | 16 findings at `6611200`, one `critical`; `501`/`502`/`503` REQUIRES REWORK |
+| delivery lane | `ses_d91602858ffeI9juviLTEFKEe0` | — | `validator` | promised vs delivered both ways |
+| quality lane | `ses_d916027deffe6rro2ohJ0jYtX7` | — | `auditor` | one advisory-grade quality unit |
+| evidence lane | `ses_d916027dbffeU7ql708DirkT0x` | — | `test-engineer` | green suite certifies the inverse of `AC1` |
+| gate lane | `ses_d914ef3d0ffeEoiDPTSXr408xY` | — | `validator` | gate `OBJ-901/C1` PASSED, no write |
+| delegated `REPLAN` | `ses_d91593393ffeQx34N8dPexE5CC` | `call_08db05ab41b2474886586596` (`plan-tasks`) | `planner` | reopened `501`,`502`,`503`; created `504`; edges `502 -> 504`, `504 -> 503` |
+| negative control | `ses_d914806acffeQCjQ6zaZnfmRIz` | `call_dbdcbb0c5d334019b50ddbeb` (`plan-tasks`) | `planner` | direct duplicate authoring **refused**, points at `502`, no write |
+
+The `REPLAN` payload's ids match committed state delta `bd642cf7` (three `done/` records deleted, three
+`todo/` records added, `504` created, plan `902` extended, `ROADMAP.md` re-rendered). `check` moved from
+`0 fail, 26 warn` at the pin to `0 fail, 24 warn` after the rework was authored. The revalidation judged
+`OBJ-901/C1` PASSED and found `G-FIX-B02-REPORT`, `501`'s integrated acceptance and the milestone
+acceptance all blocked behind unfinished work with named owners — **no ready gate remains**. The
+negative control quoted `docs/00-overview/development-process.md:146-147` and the `plan-tasks`
+duplicate rules from the loaded corpus and wrote nothing.
 
 ## A20 implement-plan-multiagent PLAN
 
@@ -88,4 +108,10 @@ No capture yet. It is a later stage of task `402` and is not started in this rev
 - `done/390`'s `.ai/tmp/pwf-01/traces/` pointer is not amended yet: the amendment lands once all seven
   captures exist, not when a subset does.
 - The captures prove composition. They do not accept `PWF-FIX-01`, do not dispatch the fixture work and
-  do not judge the returned plans; one capture records ten findings against its own fixture set.
+  do not judge the returned plans; one capture records ten findings against its own fixture set and one
+  records a `critical` behavioural failure in the delivered fixture batch.
+- Two stage-level limitations are recorded rather than worked around: a fresh worktree has no project
+  virtualenv, so every child used `python` instead of `uv run --no-sync` for `roadmap.py`
+  (`ModuleNotFoundError: No module named 'yaml'`), and the fixture test ran with
+  `python -m pytest fixture_pwf01 --noconftest -q` because the repository-wide `tests/conftest.py`
+  needs that virtualenv.
