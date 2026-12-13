@@ -209,6 +209,7 @@ the report and the next due date are.
 | Sweep | Owner | Scope covered | Findings | Report | Next due |
 | --- | --- | --- | --- | --- | --- |
 | 2026-12-11 | `tech-lead` | The product specification, the system overview, this document, the six track documents and the seven declared broken anchors; the five API contract sets were read for their cross-references only | 7 raised: 6 corrected in this change set, 1 routed with an owner | [doc-review-2026-12.md](doc-review-2026-12.md) | 2027-01-11 |
+| 2026-12-13 | `tech-lead` | The thirteen categories the 2026-12-11 pass disclosed as unverified: the five API contract sets, the backend, frontend, security and database standards, deployment and operations, the operator guides and runbooks, the architecture decision records and the decision register | 28 raised: 1 corrected in this change set, 1 verified with no change needed, 2 pending a maintainer decision and 24 routed with an owner and a date | [doc-review-2026-12.md](doc-review-2026-12.md) | 2027-01-11 |
 
 ## Links and anchors
 
