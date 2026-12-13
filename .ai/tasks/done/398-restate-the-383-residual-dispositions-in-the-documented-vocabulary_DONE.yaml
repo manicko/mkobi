@@ -1,7 +1,7 @@
 id: '398'
 title: "Restate the 383 residual dispositions in the documented vocabulary"
 type: implementation
-status: pending
+status: done
 priority: high
 risk: high
 roadmap_milestone: PWF-01
@@ -147,3 +147,36 @@ documentation_impact:
     No `docs/` document changes: the correction restates a task record's dispositions in the
     vocabulary whose normative home is `.agents/skills/plan-tasks/SKILL.md`. The process-document
     enumeration of that vocabulary is task 404 and is not duplicated here.
+
+closure:
+  state: done
+  closed_by: implementor
+  closed_at: 2026-12-13
+  revision: f1b9122c
+  evidence:
+    - >-
+      All 66 `residual_items` of `done/383` carry exactly one documented value, ids and count
+      unchanged: `verified_no_change` 40, `accepted_as_bound` 5, `rejected` 6, `pending_decision` 8,
+      `bounded_deferred` 4, `new task` 2, `mapped_to_objective` 1. Every row names one role in
+      `owner`; task ids, revisions and report names are in `detail`. Mapping table:
+      `.ai/tmp/pwf-01/impl-398-mapping.md`.
+    - >-
+      `roadmap.py milestone accept-check PWF-01` at `f1b9122c`: exit 1, `verdict: refused`; **no**
+      `undisposed-finding` whose reason is "not in the documented vocabulary". The 8 remaining
+      `undisposed-finding` rows are the `pending_decision` owner decisions `F06`, `F48`, `F50`, `F61`,
+      `F62`, `F63`, `F64`, `F65`, each naming its owner (`maintainer`, or `tech-lead` for `F62`). The
+      other blockers are 1 `mandatory-objective` (`OBJ-001` active) and 20 `unproven-criterion`
+      (`C1`-`C10` on both the registry row and `OBJ-001`). The `rejected` and `bounded_deferred` rows
+      are owner-attributed and block nothing.
+    - >-
+      `roadmap.py check` at `f1b9122c`: `0 fail, 23 warn (exit 0)`, unchanged from the pre-edit count.
+    - >-
+      `pytest tests/test_planning_acceptance.py tests/test_check_task_move.py -q --no-cov`: `100
+      passed` in 123.52 s.
+    - >-
+      `pytest tests/test_roadmap_render.py -q --no-cov`: `41 passed`, including the live-region pin
+      after the closing move re-rendered `docs/ROADMAP.md` and updated `LIVE_REGION_SHA256`.
+    - >-
+      `roadmap.py render` after the data edit is a no-op ("Now block and milestone tree already
+      current"); the closing move of `398` is re-rendered and the live-region pin is updated in this
+      closure commit.
