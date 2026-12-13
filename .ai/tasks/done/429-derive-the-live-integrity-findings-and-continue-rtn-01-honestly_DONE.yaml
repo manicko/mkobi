@@ -1,7 +1,7 @@
 id: '429'
 title: "Derive the live integrity findings and continue RTN-01 honestly"
 type: implementation
-status: pending
+status: done
 priority: high
 risk: medium
 roadmap_milestone: PWF-01
@@ -261,3 +261,77 @@ documentation_impact:
     `docs/ROADMAP.md` is re-rendered by `roadmap.py render`, never authored; the growth rule is also
     recorded in the test docstring that carries it; and the RTN-01 determination belongs in this record
     and in the plan's rework section rather than in a product document.
+
+closure:
+  state: done
+  closed_by: implementor
+  closed_at: 2026-12-13
+  revision: 40ef9514b52918ee3542f38118918422205d5032
+  evidence:
+    - >-
+      The derived expectation replaces both snapshot pins: `tests/test_planning_graph.py` no longer
+      states a finding count or a `WARN` total. `PRE_SPLIT_FINDINGS` names the seven `dependency` rows
+      and the two `milestone-continuation` rows for `IA-01` and `PA-ING-05` in one place, and
+      `_derived_findings` extends them with one rule per class - a milestone that is `in-progress` with
+      no open task predicts exactly one `milestone-continuation` finding, and an active objective with
+      no ready task and no stored continuation predicts exactly one `continuity` finding. The live
+      corpus derives ten findings (seven dependency, three milestone-continuation: `IA-01`,
+      `PA-ING-05`, `RTN-01`), and `test_live_graph_findings_are_derived_from_the_corpus` compares the
+      derived triples to what `integrity_findings` publishes as an equality, with the pre-split baseline
+      asserted present in the expectation.
+    - >-
+      The wiring control is stronger than the removed count: the graph finds are compared to the rows
+      `roadmap.run_checks` publishes under `planning_graph.GRAPH_CHECKS` one by one on `(check, detail)`,
+      so a dropped, duplicated or invented row fails; `run_checks` publishes no `FAIL`.
+    - >-
+      Growth is proven, not asserted: `test_a_lawful_corpus_growth_predicts_the_new_findings` builds a
+      fixture corpus with one extra `in-progress` milestone with no open task and one extra active
+      objective with no ready task and no continuation, and the same helper predicts exactly
+      `("milestone-continuation", "M2", "")` and `("continuity", "OBJ-001", "")` more, equal to what the
+      engine publishes, with no literal edited.
+    - >-
+      Nothing is suppressed: `test_the_derived_expectation_cannot_tolerate_a_missing_finding` drops one
+      predicted finding from the published list and the same equality trips, so tolerance cannot hide a
+      class that stops publishing.
+    - >-
+      `RTN-01`'s `milestone-continuation` warning is accepted pre-acceptance, and its owner is
+      `tech-lead` (the milestone owner). A milestone record stores no continuation and
+      `planning_graph._milestone_findings` emits the row for any `in-progress` milestone with no open
+      task, so no writer can clear it short of acceptance; `427` is delivered and independently verified
+      `ACCEPTED` (`.ai/tasks/validation/RTN-01-retention-scope.md`); the `Now` cell already renders
+      "Acceptance gate: no open task; 1 delivered task(s) await acceptance"; `IA-01` and `PA-ING-05`
+      carry the same warning with their owners; and `AMD-01` carried its pre-acceptance warnings until
+      its acceptance at `790529c1`. The event that retires it is the maintainer's acceptance of
+      `RTN-01`. No open task was invented and no record was reopened.
+    - >-
+      `OBJ-016`'s continuation is verified, not authored here: the planning run landed it in
+      `.ai/objectives.yaml` as `kind: acceptance_gate`, owner `maintainer`, and the strict loader reads it
+      back on the live corpus (`state active`, `continuation.kind acceptance_gate`,
+      `continuation.owner maintainer`). `roadmap.py check` therefore publishes no `continuity` finding
+      and the rendered `RTN-01` hierarchy carries the acceptance-gate node; the finding disappeared
+      because the record states the fact, not because the class was filtered.
+    - >-
+      The live-corpus authoring rule is stated in the `Checks` section of
+      `docs/00-overview/development-process.md` beside the re-render-and-re-pin rule it complements: a
+      test that observes the live corpus derives its expectation from that corpus, or names each finding
+      with its owner, and never pins a count, a total or a member list that a lawful admission
+      invalidates, because a live test reddened by legitimate new state is a defect of the test. It cites
+      `399`/`177cb192` and `40eaf034` and restates no class.
+    - >-
+      `uv run --no-sync pytest tests/test_planning_graph.py -q --no-cov`: 69 passed. The ten-module run
+      `tests/test_planning_{graph,state,lifecycle,acceptance,retention,write,docs,migrate}.py
+      tests/test_roadmap_render.py tests/test_check_task_move.py`: 457 passed, 0 failed (the 454 plus one
+      failure at `27a17f3f` is now fully green).
+    - >-
+      `uv run --no-sync python .ai/tools/roadmap.py check`: `0 fail, 22 warn (exit 0)`, `continuity`
+      absent and `milestone-continuation` still naming `IA-01`, `PA-ING-05` and `RTN-01`. `roadmap.py
+      milestone accept-check PWF-01` reports the same blocker classes as the re-qualification and no new
+      one: `mandatory-objective` 1 (`OBJ-001` still active), `unproven-criterion` 20 (PWF-01 and OBJ-001
+      `C1`-`C10`), `undisposed-finding` 8. `roadmap.py docs-audit --due`: current (exit 0).
+      `uv run --no-sync ruff check tests/test_planning_graph.py`: clean (the one `I001` in
+      `.ai/tools/load_profile.py` is pre-existing and untouched).
+    - >-
+      Render and pin are one commit: `roadmap.py render` reports the region already current, the region
+      digests to `3154df6330df9f160fec7a29e305be9ec063391466d7f9e8123232a17c793725` and
+      `LIVE_REGION_SHA256` holds that value; `pytest tests/test_roadmap_render.py -q --no-cov`: 41
+      passed.
