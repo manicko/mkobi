@@ -586,3 +586,246 @@ re-derived from fresh evidence rather than carried forward from this report.
 
 **The acceptance decision remains the maintainer's.** This report is evidence for that signature; it is not the
 signature, it does not write `accepted`, and it did not modify any task, plan, ledger, registry or source file.
+
+---
+
+## Re-qualification at 27a17f3f
+
+The first qualification returned `REQUIRES REWORK` at `997dfe96`/`81669f94` and the Tech Lead routed seven findings
+to the batch `398`–`404`. This section re-derives every verdict from fresh evidence at the revision that closes the
+batch. §1–§13 above are preserved unchanged as history; nothing here rewrites them.
+
+| Field | Value |
+| --- | --- |
+| Revision qualified | `27a17f3f8b3c8fc7f2a10857978135e570561249` — `chore(PWF-01): close 403 on the recorded render`. `git status --porcelain` was empty before and after every check |
+| Rework batch under re-qualification | `398` `f1b9122c`, `399` `177cb192`, `400` `280aa5bf`, `401` `a693e1c0`, `402` `2d6bcbb4` (captures reviewed to `e48187c5`), `403` `60ccc250`, `404` `393925b5` — every record is in `done/` with `state: done` |
+| Environment | Windows, PowerShell 7; Python 3.13.14; pytest 9.1.0; ruff 0.15.17; `uv run --no-sync`. **Host only: no Docker and no container was started**, per the dispatch constraint; `neon-pixel` was never opened |
+| Validator | The independent validator lane that wrote §1–§13. It implemented none of `383`–`404`, re-ran no traced session, fixed nothing, closed nothing, and wrote exactly this section |
+| Corpus at this revision | 167 task records (22 under `PWF-01`), 17 objectives, 12 registry milestones of which 11 are current (`AMD-01` is `accepted`) |
+
+### Rework findings re-qualified
+
+Each row was re-run, not carried forward. `CLOSED` means the carrier's defect no longer reproduces for the stated
+reason; it does not mean the milestone is acceptable.
+
+| Finding | Carrier | Expected now | Actual at `27a17f3f` | Evidence | Verdict |
+| --- | --- | --- | --- | --- | --- |
+| `F-01` stale live-state assertions | `399` | The two failing unit tests pass | Both pass: `test_planning_state.py::test_live_registry_and_ledger_load` and `test_planning_graph.py::test_dangling_prerequisite_blocks_and_names_the_reference`. The suite is **not** green, but for a different test — new finding `N-1` | Targeted re-run of the two tests: `2 passed`, exit `0`; full ten-module run: 455 collected, 454 passed, 1 failed | **CLOSED** (this finding's two tests) |
+| `F-02` 383's dispositions outside the vocabulary | `398` | All 66 rows in the documented vocabulary; no "outside the vocabulary" blocker; the 8 `pending_decision` rows are open owner decisions | All 66 rows parse into the eight-value vocabulary: `verified_no_change` 40, `pending_decision` 8, `rejected` 6, `accepted_as_bound` 5, `bounded_deferred` 4, `new task` 2, `mapped_to_objective` 1. The gate reports **no** vocabulary blocker; the 8 undisposed rows are exactly the 8 `pending_decision` rows, each carrying an owner and a decision request | Parsed `done/383-research-canonical-planning-model_DONE.yaml` directly; `accept-check` output (below); `DISPOSITION_CLASSES` at `planning_acceptance.py:250-259` | **CLOSED** |
+| `F-03` first documentation sweep coverage | `400` | Every category the first pass disclosed is covered with owner, source, check and evidence; findings disposed; the hosted scheduler stays unproven | A second pass dated `2026-12-13` carries 13 coverage rows (`C1`–`C13`) covering every category the first pass's "Not covered" paragraph named; 28 findings, one corrected in the change set, one `verified_no_change`, two `pending_decision` and 24 routed to `tech-lead` with a `2027-01-11` re-entry; the hosted scheduler is stated unproven with owner `maintainer` | `docs/00-overview/doc-review-2026-12.md` §Second pass, §Coverage, §Findings, §Sweep status; `docs-audit --due` scope line now names the categories | **CLOSED** (scheduler sub-item remains `BLOCKED`) |
+| `F-04` eight frontmatter exemptions | `401` | Zero `frontmatter` warnings and an empty `KNOWN_FRONTMATTER_GAPS` | `KNOWN_FRONTMATTER_GAPS: tuple[Baseline, ...] = ()`; `check` reports **0** `frontmatter` findings; the eight `related` entries now name document ids (`docs/07-frontend/architecture.md` `related:` = `fsd-structure`, `ui-pages`, `frontend-auth-flow`, `frontend-security`, `auth-api`) | `planning_docs.py:316`; `check` class census (below); spot-read of the corrected front matter | **CLOSED** |
+| `B-01` missing caller and lifecycle traces | `402` | Seven captures exist, the index maps each to its carrying commit, the independent review's final verdict is `ACCEPTED WITH ADVISORIES` with `A3`/`A4` non-blocking | Seven captures (7.4–21.6 KB) under `.ai/tasks/validation/pwf-01-traces/`; the index maps each scenario to a carrying commit, and each commit adds exactly its capture (`8bee9b25`, `fd6fdf0c`, `46b3c51e`, `86cce772`, `240a2457`, `c0dfd13f`, `c9fe6eb8`); each capture carries runtime, model, child session id, loaded skill call id, role, operation, input, output and state delta; the review's final pass at `e48187c5` returns `ACCEPTED WITH ADVISORIES` with `A3` (A37 environment sentence) and `A4` (A21 first-tree invariant) open and non-blocking | `PWF-01-invocation-traces.md` §Scenario to carrying commit; `git show --stat` per commit; `PWF-01-invocation-traces-review.md` §Final verdict (final pass) | **CLOSED** |
+| `A26` real Mermaid render | `403` | The render is recorded with its hashes and the second render is identical | `@mermaid-js/mermaid-cli` 12.2.0 on the host: both renders exit `0` with `Generating single mermaid chart` and no parse error; 24/24 hierarchy nodes and 158/158 dependency nodes with 23/23 and 255/255 edges; all six hashes recomputed independently and equal the recorded values; `*.second.svg` byte-identical to the first for both blocks | `pwf-01-mermaid-render/README.md`, `render-outputs.md`; recomputed SHA-256 (`8a7bdf95…`, `a805b588…`); see `N-2` for the revision staleness of the inputs | **CLOSED** (with `N-2`) |
+| `D-01` vocabulary not enumerated in the process document | `404` | The process document enumerates the eight dispositions and agrees with `DISPOSITION_CLASSES` | `development-process.md:188-195` tabulates `reopen <task id>`, `new task`, `mapped_to_objective`, `pending_decision`, `verified_no_change`, `accepted_as_bound`, `rejected`, `bounded_deferred`, each with its meaning and required fields, and states that a value outside the set is undisposed; the set matches `DISPOSITION_CLASSES` (`new-task` is a normalisation alias, `reopen` a handled prefix) | `docs/00-overview/development-process.md` §Closure; `planning_acceptance.py:250-259,571-583`; `.agents/skills/plan-tasks/SKILL.md:137-146` | **CLOSED** |
+
+**Rework tally: 7 of 7 findings closed as scoped, 0 regressed by their own carrier.** The milestone is nevertheless
+not acceptable, because the tree gained defects after the batch closed (below).
+
+### New findings at this revision
+
+**`N-1` · `BLOCKING` · the delivered suite is red again, on the same class `F-01` documented.**
+`tests/test_planning_graph.py::test_live_graph_findings_are_pinned` asserts the live graph publishes exactly nine
+findings. At `27a17f3f` it publishes **eleven**: `continuity OBJ-016` and `milestone-continuation RTN-01` were added
+by `1fb60f2d` (`plan(RTN-01): register the retention-scope milestone and task 427`, 2026-12-13 08:29), which
+registered the new objective and milestone and did not update the pin. The ten-module run is therefore **454 passed,
+1 failed** of 455, exit `1` — a mandatory check is red at the qualified revision. The production behaviour is
+correct: the class is `WARN` by the documented compatibility policy (`planning_graph.py:95-108`) and `check` reports
+`0 fail, 23 warn`. The test is the stale observer, exactly as in `F-01`; a live-corpus pin must be updated in the
+change that grows the corpus.
+The same commit also leaves a live-state defect: `OBJ-016` is active with **no continuation** and `RTN-01` is
+`in-progress` with no open task (`427` is `done`). That contradicts `R04`'s live obligation and plan 97 end
+condition 4 ("the live corpus has zero unresolved integrity failure"). Owner: `tech-lead` (the `RTN-01` plan) /
+`maintainer` for the objective's disposition. *Required:* update the pinned finding set at the revision that adds a
+new objective or milestone, and give `OBJ-016`/`RTN-01` a real continuation (a ready task, a planned stage with a
+trigger, a pending decision or an owned blocker), then re-run the suite.
+
+**`N-2` · `BLOCKING` · the render evidence no longer matches the blocks the queue produces.**
+The recorded inputs reproduce `docs/ROADMAP.md` at `eef502ab` exactly — I extracted the two fenced bodies from that
+blob and diffed them against the committed `.mmd` files: zero line differences, and the document there digests
+`3a98e003…`, the value the README cites. At `27a17f3f` both live blocks differ in four lines each: `396` is `ready`
+not `pending`, `402` and `403` are `done` not `ready`/`pending`, and the `done`/`task` class lists differ. The
+node/edge sets are unchanged (24/23 and 158/255), so the parse/render claim itself survives, but the README's own
+obligation — "the digests here are revision-scoped and must be refreshed, together with `LIVE_REGION_SHA256`, in the
+commit that closes 403" — was not met, and `403`'s closure evidence states that it was. Live input digests in the
+`-text` CRLF form the tool writes: hierarchy `29f0f9a6e5784145422e48f27b5a8e17c6a20fd833bb6bb793aed54adb0b3558`,
+dependency `072db3fc8fabfdc3d4ae52cb1a9ba6f2c30f0defc84109f7ccd843bef6f021bc`. Owner: the `403` author /
+`tech-lead`. *Required:* re-run `extract_blocks.py` and the two renders at the closing revision, refresh the six
+hashes in `README.md` and `render-outputs.md`, and keep the second render identical — or record the artifact as
+revision-scoped evidence for `eef502ab` and stop claiming it describes the final queue.
+
+**`N-3` · `ADVISORY` · two open decisions are answered in substance.**
+`done/383` still records `pending_decision` for `F06` ("supply or authorise a Mermaid parser/renderer and record a
+real render … carried by 403") and `F62` ("402's captures … settle it"). Both answers landed in the rework batch, so
+the gate's eight-row refusal includes two decisions no maintainer ruling is needed for. Owner: `tech-lead` /
+`maintainer`. *Required:* re-dispose `F06` and `F62` against the delivered evidence; the other six
+(`F48`, `F50`, `F61`, `F63`, `F64`, `F65`) remain genuinely open.
+
+### `R01`–`R10` re-read at `27a17f3f`
+
+Every row was re-derived. `PASS` means proven at this revision by the evidence named; `FAIL` means a mandatory
+obligation is contradicted by evidence at this revision.
+
+| Req | Obligation | Evidence at `27a17f3f` | Verdict |
+| --- | --- | --- | --- |
+| `R01` | Durable outcome tracking, per-criterion evidence, explicit unresolved criterion, append-only amendment | 17 objectives load; the lifecycle and amendment tests pass in the ten-module run (including `test_a06_all_tasks_done_but_a_criterion_unproven_is_refused`, `test_a_valid_amendment_appends_without_touching_the_original`); live `accept-check` still lists 20 `unproven-criterion` rows, i.e. the gate never treats task completion as evidence | **PASS** |
+| `R02` | One home per fact, typed versioned records, uniqueness across retained and retired ids, generated projection | `planning_state` strict loader tests pass; `migrate` dry run reports `membership writes 0` because every task already names its objective; `render` is a no-op | **PASS** |
+| `R03` | Authorised lifecycle writes, protected requirements, per-finding disposition, no `no-go` deletion | `383`'s 66 dispositions are all in the vocabulary and the gate no longer reports a vocabulary blocker; `check_task_move.py` (49 tests) and the five-of-six disposition test pass; `accept-check` refuses only on genuinely open classes | **PASS** (live conformance restored; 8 owner decisions legitimately open) |
+| `R04` | A resolvable continuation per active objective and per current milestone | The engine tests pass, but the live corpus now carries `[WARN] continuity: OBJ-016 is active with no continuation` and `[WARN] milestone-continuation: RTN-01 is in-progress with no open task`. The class is `WARN` by policy, so `check` stays `0 fail` — the obligation is still contradicted | **FAIL** (live conformance; engine correct; new finding `N-1`) |
+| `R05` | Dependency-aware dispatch: one readiness implementation, invalid edges rejected, retired prerequisites resolved by receipt | `test_planning_graph.py` passes, including `test_a15_order_is_priority_then_dependency_then_number`, `test_cycle_is_reported_with_its_path`, `test_cancelled_prerequisite_never_satisfies`, `test_retired_prerequisite_is_resolved_by_a_done_receipt`; `check` reports 7 pre-existing `dependency` warnings owned `maintainer` | **PASS** |
+| `R06` | Composable planning authority: one procedure, explicit delegation fallback, read-only callers stay read-only, no recursion, a real trace per caller | The seven durable captures exist and were independently reviewed `ACCEPTED WITH ADVISORIES` (A19–A24, trace half of A37), carrying a real child session id, the loaded `plan-tasks`/caller skill tool-call id and a measured state delta; the caller declarations remain in `.agents/skills/**` | **PASS** (trace-proven; not re-executed by this lane — see §Checks not run) |
+| `R07` | Continuous documentation: inventory, impact per task, deterministic drift checks, semantic review, cadence as `WARN` in the shared lane and a failure in its own gate | The second sweep now covers every disclosed category (13 rows, 28 findings disposed); `docs-audit --due` exit `0`, `current`, next due `2027-01-11`; the docs tests pass; `KNOWN_FRONTMATTER_GAPS`, `KNOWN_BROKEN_ANCHORS` and `KNOWN_INVENTORY_GAPS` are all empty | **PASS** |
+| `R08` | Living `ROADMAP.md`: global map, per-milestone hierarchy, separate dependency graphs, real next action, stale render fails | Independent recount: 22 `PWF-01` tasks → 24 hierarchy nodes (milestone + `OBJ-001` + 22 tasks); the global map has 28 nodes = 17 objectives + 11 current milestones; `render` is a no-op and two renders are byte-identical (`5A7F7B72…`); `tests/test_roadmap_render.py` 41 passed | **PASS** |
+| `R09` | Acceptance and retention: per-criterion evidence at a pinned revision, scope-amendment authority, preflight, archive append, interrupted-cleanup recovery, idempotent rerun | `accept-check` refuses with 29 blockers (never passes); `test_planning_acceptance.py` and `test_planning_retention.py` pass; the archive still carries no `PWF-01` receipt because nothing is accepted | **PASS** |
+| `R10` | Safe orchestration: one writer, staged validation, recoverable interruption, no partial acceptance, bounded authority | `planning_write` and `planning_lifecycle` interruption tests pass (`test_a17_an_interrupted_transition_replays_to_one_consistent_state`, `test_an_interrupted_multi_file_transaction_recovers_to_one_state`, `test_a_stale_per_file_digest_is_refused_and_the_first_write_survives`); the migration apply path returns `noop` when the plan has no writes | **PASS** |
+
+The ten acceptance claims `C1`–`C10` remain the positional mirror of `R01`–`R10`; one verdict per claim is recorded
+above and none is bundled. `OBJ-001`'s criteria carry the same verdicts.
+
+### `A01`–`A38` re-read at `27a17f3f`
+
+All 455 host-only tests in the ten delivered modules ran at this revision. 119 distinct proving tests are named in
+§2; 118 still exist under their names and all passed, and the one that is a prefix (`test_preflight_refuses_*`) still
+resolves to its seven tests. The single failure is the live pin (`N-1`), which is not the proving test of any
+`A`-row. Rows `A19`–`A24`, `A26` and the trace half of `A37` are now evidenced by the durable captures and the real
+render rather than by a blocked capability, and I verified the artifacts rather than re-executing the sessions.
+
+| ID | Evidence at `27a17f3f` | Verdict |
+| --- | --- | --- |
+| A01 | `test_planning_lifecycle.py::test_a01_admission_precedes_findings_and_attachment_keeps_identity` passed | PASS |
+| A02 | The three `test_planning_state` tests (two same-local-id findings, repeated finding refused, one task serving two objectives) plus `test_planning_migrate.py::test_two_reports_reusing_one_local_finding_id_do_not_collide` passed | PASS |
+| A03 | Duplicate-operation, repeated-transaction and duplicate-id tests passed; the migrate rerun is `files written 0` | PASS |
+| A04 | `test_a04_stranded_objective_is_named_beside_a_healthy_sibling` passed (fixture); the live instance is `OBJ-016`, recorded as `N-1` | PASS (fixture); live deviation in `R04` |
+| A05 | The four `test_a05_*` tests plus `test_overdue_continuation_is_actionable` passed | PASS |
+| A06 | The three `test_a06_*` tests passed, including self-acceptance refusal | PASS |
+| A07 | The four `test_a07_*` tests passed | PASS |
+| A08 | Unauthorised non-milestone, unclassified maintenance, null-milestone and global-map tests passed | PASS |
+| A09 | `go`/`no-go` readiness tests and `test_delivered_prerequisite_makes_the_dependent_ready` passed | PASS |
+| A10 | `test_go_with_changes_*` and `test_a_valid_amendment_appends_without_touching_the_original` passed | PASS |
+| A11 | `test_no_go_is_recorded_as_a_cancellation`, `test_no_go_recorded_as_done_is_refused`, `test_cancelled_prerequisite_never_satisfies` passed | PASS |
+| A12 | The three `owner_decision`/`no_change` disposition tests passed | PASS |
+| A13 | `test_five_of_six_dispositions_refuses_the_omitted_finding` and the undisposed-research blocker test passed; the live instance (`383`) is now in the vocabulary | PASS |
+| A14 | The six lifecycle-only, tamper, collision, wrong-directory, non-terminal and no-op tests passed | PASS |
+| A15 | Priority→dependency→number ordering, external gate, priority matrix and unknown-priority tests passed | PASS |
+| A16 | Eight edge-class tests passed, including `test_dangling_prerequisite_blocks_and_names_the_reference` (the `F-01` test) | PASS |
+| A17 | The interrupted transition, interrupted multi-file transaction and interrupted migration tests passed | PASS |
+| A18 | Second-writer, stale-digest, stale-revision, hand-edited-target and published-uncommitted tests passed | PASS |
+| A19 | `pwf-01-traces/a19-validate-implementation-replan.md` (carried by `8bee9b25`): real caller session `ses_d9162630…`, `plan-tasks` `REPLAN` `ses_d9159339…`, duplicate control refused; reviewed `ACCEPTED WITH ADVISORIES` | PASS (capture + independent review) |
+| A20 | `a20-implement-plan-multiagent-plan.md` (`fd6fdf0c`): caller loaded `implement-plan-multiagent`, planner ran canonical `PLAN`, dispatch after the payload; reviewed `ACCEPTED WITH ADVISORIES` | PASS (capture + independent review) |
+| A21 | `a21-spec-preparation-boundaries.md` (`46b3c51e`): pre-approval no planning-state write, post-approval payload; reviewed `ACCEPTED WITH ADVISORIES` after the `06_` provenance correction | PASS (capture + independent review) |
+| A22 | `a22-read-only-and-authorised-audits.md` (`86cce772`): read-only audit wrote nothing (no `write`/`edit`), authorised run disposed every material finding; reviewed `ACCEPTED` | PASS (capture + independent review) |
+| A23 | `a23-implement-multiple-tasks-discovery-and-no-impact.md` (`240a2457`): discovery ran a scoped replan, no-impact run loaded no `plan-tasks`; reviewed `ACCEPTED WITH ADVISORIES` | PASS (capture + independent review) |
+| A24 | `a24-standalone-operations.md` (`c0dfd13f`): `REVIEW` wrote nothing, identical retry returned `no change`, nested call refused as recursion with the fallback named; reviewed `ACCEPTED` | PASS (capture + independent review) |
+| A25 | Recount above: 22 tasks → 24 hierarchy nodes, 28 global-map nodes = 17 objectives + 11 current milestones; `PWF-01` shows `396` ready; 41 render tests passed | PASS |
+| A26 | Real render recorded at `eef502ab` (12.2.0, exit `0`, no parse error), 24/24 and 158/158 nodes, hashes recomputed and equal, second renders byte-identical. The inputs are not the live blocks — `N-2` | PASS (render proven; artifact staleness recorded) |
+| A27 | Stale/tampered region, restore, byte-identical second render, duplicated marker and live-region tests passed; live `render` no-op; `roadmap-check` exit `0` | PASS |
+| A28 | Malformed `documentation_impact`, mandatory drift blocker and declared baseline tests passed | PASS |
+| A29 | Broken link/anchor, missing frontmatter, duplicate id, malformed record and tampered-region injections passed; `config-check --offline` 8/8; the `api-inventory -Check` lane was not run (below) | PASS (fixtures); one lane not run |
+| A30 | `docs/00-overview/doc-review-2026-12.md` carries 7 first-pass and 28 second-pass findings with dispositions and owners | PASS |
+| A31 | Second pass covers all 13 disclosed categories with owner, source, check and evidence; findings disposed; overdue/absent gate tests pass; the hosted scheduler is stated unproven with owner `maintainer` | PASS (coverage); scheduler `BLOCKED` |
+| A32 | 17 migrate tests passed; live dry run: 167 scanned, 132 `done/`, classified 0, retrofits applied 0, membership writes 0, `files written 0` — a real no-op rerun | PASS |
+| A33 | 167 records reconcile; `DAI-01` present as `OBJ-008`; 9 unverified-legacy owned `maintainer`; `check` 0 fail; all three baselines empty and zero `frontmatter` findings, so no temporary exception survives | PASS |
+| A34 | The live gate refuses `PWF-01` with 29 blockers; the refusal-class, deferral, advisory and documentation-drift tests passed | PASS |
+| A35 | `test_a35_*` retention tests passed (safe set only, second apply appends nothing, cancelled prerequisite never satisfies) | PASS |
+| A36 | Shared-evidence refusal, changed-artifact replay refusal, interruption recovery and all seven `test_preflight_refuses_*` tests passed | PASS |
+| A37 | `a37-lifecycle-and-fresh-session-query.md` (`c9fe6eb8`): uninterrupted and interrupted lifecycles in two worktrees, real `interrupt_achieve.py` and `recover_pending()` runs, acceptance `ACCEPTED`, and a fresh-session query answered from durable state with no `write`/`edit`; reviewed `ACCEPTED` | PASS (capture + independent review) |
+| A38 | **Final sweep is not clean.** The ten-module suite is `454 passed, 1 failed` of 455 (exit `1`) on the live pin (`N-1`); the render evidence is stale against the queue (`N-2`); `check` is `0 fail, 23 warn`, `docs-audit --due` is `current`, the two renders are byte-identical and `config-check --offline` is 8/8, but `test-all` and `config-check --contracts` were **not run** this pass (host-only constraint) | **FAIL** |
+
+**Scenario tally: 37 passed, 1 failed, 0 blocked at scenario level.** Three scenarios carry an unrun or blocked
+sub-item that is recorded, not passed: `A29`'s `api-inventory -Check` lane, `A31`'s hosted scheduler, and `A38`'s two
+Docker-backed lanes.
+
+### Checks run at `27a17f3f`
+
+Every command below was executed by this validator in `C:\py_dev\mkobi\.worktrees\gentle-falcon`. Exit codes are the
+process exit codes as PowerShell reported them.
+
+| # | Command | Exit | Result |
+| --- | --- | --- | --- |
+| 1 | `uv run --no-sync pytest tests/test_planning_state.py tests/test_planning_graph.py tests/test_planning_lifecycle.py tests/test_planning_acceptance.py tests/test_planning_retention.py tests/test_planning_write.py tests/test_planning_docs.py tests/test_planning_migrate.py tests/test_roadmap_render.py tests/test_check_task_move.py -q --no-cov` | **1** | **454 passed, 1 failed** in 189.96 s (455 collected). The failure is `tests/test_planning_graph.py::test_live_graph_findings_are_pinned` — expects 9 findings, live publishes 11 (`N-1`). Reproduced deterministically when run alone (`1 failed in 3.03 s`) |
+| 2 | `uv run --no-sync pytest <the two F-01 tests> -q --no-cov` | 0 | `2 passed` — `F-01`'s carrier holds |
+| 3 | `uv run --no-sync pytest tests/test_roadmap_render.py -q --no-cov` | 0 | `41 passed in 15.28 s` |
+| 4 | `uv run --no-sync pytest tests/test_check_task_move.py -q --no-cov` | 0 | `49 passed in 64.03 s` |
+| 5 | `uv run --no-sync ruff check` over the nine planning modules and `roadmap.py` | 0 | `All checks passed!` |
+| 6 | `uv run --no-sync ruff check` over the ten delivered test modules | 0 | `All checks passed!` |
+| 7 | `uv run --no-sync python .ai/tools/roadmap.py check` | 0 | `0 fail, 23 warn`. Class census: `dependency` 7, `closure-state` 6, `milestone-continuation` 3, `schema-missing-field` 3, `done-status` 2, `continuity` 1 (`OBJ-016`), `task-status` 1. **`frontmatter` 0** |
+| 8 | `uv run --no-sync python .ai/tools/roadmap.py docs-audit --due` | 0 | `current`; owner `tech-lead`, cadence 31 days, last review `2026-12-11`, next due `2027-01-11`, overdue 0 day(s); the `scope` line names the product specification, the process documents, the decision register, the ADRs, the five API contract sets, the backend/frontend/security/database standards, deployment, the operator guides and the roadmap views; report `docs/00-overview/doc-review-2026-12.md` |
+| 9 | `uv run --no-sync python .ai/tools/roadmap.py render` (first) | 0 | `already current (structurally valid, render unverified)`; no write. `docs/ROADMAP.md` SHA-256 `5A7F7B7265A9D47EBD7C45DF556BA56C87AF97622A607371AB2446D7B9095D35` before and after |
+| 10 | `uv run --no-sync python .ai/tools/roadmap.py render` (second) | 0 | Same no-op; the digest is identical, so the two renders are byte-stable; `git status` clean |
+| 11 | `uv run --no-sync python .ai/tools/roadmap.py milestone accept-check PWF-01` | **1** | `verdict: refused`. **29 blockers**: 1 `mandatory-objective` (`OBJ-001` active), 8 `undisposed-finding` (all `pending_decision`: `F06`, `F48`, `F50`, `F61`, `F62`, `F63`, `F64`, `F65`), 20 `unproven-criterion` (`C1`–`C10` on the registry row and on `OBJ-001`). **No "outside the vocabulary" blocker remains.** The gate writes nothing |
+| 12 | `uv run --no-sync python .ai/tools/roadmap.py migrate` (no `--apply`, so a dry run) | 0 | `tasks scanned 167`, `done/ records 132`, `classified 0`, `unverified-legacy 9`, `research records retrofitted 0`, `membership writes 0`, **`files written 0`** → the apply path would return `noop`; the tree stayed clean |
+| 13 | `.\Makefile.ps1 roadmap-check` | 0 | `verdict: 0 fail, 23 warn (exit 0)` — the existing CI entry point runs the enhanced check |
+| 14 | `.\Makefile.ps1 config-check --offline` | 0 | `verdict: clean (exit 0)`; 8/8 lanes pass (`offline.catalog`, `offline.openapi-artifact`, `offline.constraints-projection`, `offline.generated-modules`, `offline.managed-batch-compose`, `offline.batch-dto-bounds`, `offline.ui-limits`, `offline.spa-route-segments`) |
+
+Additional independent checks that are not tests:
+
+- **`383` disposition census.** Parsed the record as YAML: 66 rows, every `disposition` in the eight-value
+  vocabulary (distribution above); the 8 `pending_decision` rows each carry an `owner` and a decision request.
+- **Vocabulary agreement.** `development-process.md:188-195`, `.agents/skills/plan-tasks/SKILL.md:137-146` and
+  `planning_acceptance.DISPOSITION_CLASSES` name the same eight dispositions; `classify_disposition` treats a
+  `reopen …` sentence as required and any other value as undisposed.
+- **Trace inventory.** Seven captures exist under `.ai/tasks/validation/pwf-01-traces/`; each carrying commit adds
+  exactly its capture (`git show --stat`); each capture header carries runtime, model, operating revision, carrying
+  commit, child session ids, the loaded skill tool-call id, role and operation.
+- **Render replay.** Recomputed the six SHA-256 values from the committed files (all equal to the README), diffed the
+  committed `.mmd` inputs against the fenced bodies of `docs/ROADMAP.md` at `eef502ab` (zero differences) and at
+  `HEAD` (four label/class lines each — `N-2`), and confirmed the `-text` CRLF attribute that fixes those digests.
+- **Node recount.** 22 `PWF-01` records, 17 objectives, 12 registry milestones of which 11 are current; the rendered
+  hierarchy has 24 nodes and the global map 28.
+- **Test-name continuity.** Extracted the 119 proving-test names from §2 and checked them against the collection of
+  the ten modules: 118 exist under the same name, and the remaining pattern resolves to its seven tests. No scenario
+  is passed by a test that has disappeared.
+
+### Checks not run
+
+| Check | Scenario | Owner | Missing input | Why not run here | Exact re-run steps |
+| --- | --- | --- | --- | --- | --- |
+| `.\Makefile.ps1 test-all` | A38 | `maintainer` | The `mkobi-test` compose stack (Docker). This dispatch forbids Docker and containers | Host-only constraint, not a finding about the tree | `.\Makefile.ps1 test-up`, then `.\Makefile.ps1 test-all` to its pytest summary; record exit code, passed/failed counts and any `--lf` set. Resolve the six `tests/test_data_worker.py::TestReconcilerLoop` observations from §5.1 before deciding whether they are flaky-under-load |
+| `.\Makefile.ps1 config-check --contracts` | A38, A29 | `maintainer` | The `mkobi-test` app image | Same host-only constraint | As §5.1 step 3: regenerate `.ai/context/openapi.json` inside the pinned app image, commit, then re-run `config-check --contracts` together with `--offline` |
+| `api-inventory -Check` | A29 (one category) | `maintainer` | `python-magic` in the host venv (the lane exits `1` at import, as the second documentation pass also recorded) | Not installed and not authorised in this lane | Install the declared dependency or run the lane in the app image; record the exit code and per-operation findings |
+| Hosted monthly documentation scheduler | A31 | `maintainer` | A configured hosted job | No scheduler exists in this repository; the local fallback is proven | Record the run id, trigger time and the produced report; a date refresh is not a sweep |
+| Re-execution of the `A19`–`A24` callers and the `A37` lifecycle | A19–A24, A37 | `tech-lead` | A runtime whose child sessions are durable, plus the fixture owner decision | Out of scope for this re-qualification: `402` delivered the traces and an independent review accepted them at `e48187c5`; I verified the artifacts, not the sessions | Re-run §3's callers from a subagent-capable session and compare against `pwf-01-traces/`; a mismatch is a finding against `402` |
+
+`.\Makefile.ps1 test-all` and `.\Makefile.ps1 config-check --contracts` are **`BLOCKED`** in this pass, with owner
+`maintainer`, and neither is counted as passed. §5.1 remains the most recent executed attempt (killed at exit 137 /
+`findings`), and its re-run steps stand.
+
+### Verdict at `27a17f3f`
+
+**`REQUIRES REWORK`.** The rework batch did what it was asked to do: all seven findings are closed on evidence, the
+disposition vocabulary is uniform across the code, the skill and the process document, the documentation sweep covers
+every category it disclosed, the frontmatter baseline is empty and the live gate is green, the seven invocation
+captures are durable and independently reviewed, and a real Mermaid render exists with byte-identical reruns. On
+those seven counts this revision is decisively better than `997dfe96`.
+
+It still cannot be accepted, for three reasons that are independent of the rework's quality:
+
+1. **A mandatory check is red at the qualified revision.** The ten-module suite is `454 passed, 1 failed` of 455
+   because a live-corpus pin was not updated when `1fb60f2d` registered `OBJ-016` and `RTN-01` (`N-1`). This is the
+   `F-01` class recurring after its carrier closed, and it is a test defect, not a production defect — but a
+   milestone whose acceptance evidence includes "no new failures" cannot be signed over a red suite.
+2. **The tree carries a live continuity defect.** `OBJ-016` is active with no continuation and `RTN-01` is
+   `in-progress` with no open task; `R04` is contradicted on live conformance even though its engine is sound. The
+   `WARN` level is the documented compatibility policy, so `check` does not redden — which is exactly why the
+   obligation has to be stated rather than inferred from a green gate.
+3. **The render evidence is revision-stale.** The recorded inputs reproduce the document at `eef502ab`, not the
+   blocks the queue produces at `27a17f3f`; the artifact's own refresh obligation was not met (`N-2`). The parse
+   claim survives because the node and edge sets are identical, but a maintainer should not sign on evidence whose
+   stated inputs no longer exist in the queue.
+
+The live acceptance gate's refusal is **the gate working**, not a rework failure: it refuses on the still-active
+mandatory objective, the 20 criteria with no pinned evidence, and eight genuinely open owner decisions. Two of those
+eight (`F06`, `F62`) are answered in substance by the rework and should be re-disposed (`N-3`).
+
+**What is proven locally at `27a17f3f`:** `R01`, `R02`, `R03`, `R05`–`R10`; scenarios `A01`–`A37`; the live `check`
+(`0 fail, 23 warn`), `docs-audit --due` (current), `render` twice (byte-identical), `migrate` (real no-op), the
+closure helper, `roadmap-check` and `config-check --offline`; the seven invocation captures and their independent
+review; and the real Mermaid render at `eef502ab`.
+
+**What is not proven:** `A38` (a red suite and a stale render artifact), `R04`'s live conformance, the two
+Docker-backed lanes (`BLOCKED`, owner `maintainer`), the `api-inventory -Check` lane (`NOT RUN`, owner `maintainer`)
+and the hosted scheduler (`BLOCKED`, owner `maintainer`).
+
+**The acceptance decision remains the maintainer's.** This section is evidence for that decision; it accepts nothing,
+closes nothing, and it changed no task, plan, ledger, registry, source or test file. The next action is a bounded
+rework — update the live pin, give `OBJ-016`/`RTN-01` a continuation, refresh the render hashes, re-dispose `F06`
+and `F62` — followed by one more re-qualification at the resulting revision.
