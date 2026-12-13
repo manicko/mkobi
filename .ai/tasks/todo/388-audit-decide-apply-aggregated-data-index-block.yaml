@@ -150,12 +150,24 @@ extra_context: |
 
   Phase B - measure, on the delivered code, against `390`'s reference profile and the recorded
   environment.
-    - What the GIN costs per insert: run the same publication workload with and without the
-      GIN on a disposable clone, keep the unique conflict target, and derive a per-row CPU
-      constant (difference in seconds divided by rows) and a per-flush figure. Corroborate
-      with `pg_stat_user_indexes.idx_tup_write` and index size/build time. Report client and
-      server time separately where possible; anything that cannot be separated is reported as
-      unattributed, never assigned by guess.
+    - What the GIN costs per insert - **clone-based research, kept and marked**. The maintainer
+      keeps this research in Phase B, on these exact terms: it runs the same publication
+      workload with and without the GIN on a **throwaway clone**, as an `INSERT ... SELECT`
+      replay with the GIN built at default `fastupdate`, plus **one 8,000-row upsert
+      demonstration** of the production statement shape; keep the unique conflict target, and
+      derive a per-row CPU constant (difference in seconds divided by rows) and a per-flush
+      figure. Corroborate with `pg_stat_user_indexes.idx_tup_write` and index size/build time.
+      Report client and server time separately where possible; anything that cannot be
+      separated is reported as unattributed, never assigned by guess. **Its consequence is part
+      of the method, not a footnote:** the ratios are valid for what that replay measured and
+      are not transferable per-row constants for the working process, because the replay is not
+      the flush-shaped upsert into a populated index inside one long transaction.
+    - **Provenance travels with every figure that research produces.** Each clone-derived
+      number is recorded with its provenance - throwaway clone, `INSERT ... SELECT`,
+      default `fastupdate`, one 8,000-row upsert demonstration, and the limits above - in the
+      same sentence or the same table row, and is **never** presented as a production
+      measurement: not in the Phase C ruling, not in the decision-register row, not in the
+      milestone record. A figure separated from that marking is a defect in the record.
     - What the GIN buys on the presence arm: rows examined, buffers and execution time with
       and without it, on a populated table, for both the key-present and key-absent answers.
       The key-absent arm scans the dashboard's slice by design; the question is the
@@ -226,6 +238,13 @@ extra_context: |
       with the residual's measured share of the publication phase and of T1 as `390` recorded
       them, and the named next decision. `388` does not produce a publication split and must
       not claim one; `386`'s split stands as recorded and is cited.
+    - **The outcome states the scale it was established at.** Whether the licence is spent or a
+      `no-go` is recorded, the ruling says explicitly whether the index block's effect was
+      established **at the recorded scale** - the live publication against the populated index
+      at corpus scale - or **only diagnostically**, on the throwaway clone. A diagnostic result
+      does not satisfy a criterion that names the recorded scale, and `PERF-02` is not closed
+      on an unconfirmed criterion: the record says which condition is unmet rather than
+      restating the diagnostic as if it were the measurement.
 
   Constraints that bind every phase.
     - No resource increase as a remedy (`PERF-R3`): the worker 0.5 CPU / 512 MiB envelope,
@@ -555,7 +574,9 @@ acceptance_criteria:
     dashboard, and the measured per-insert write cost - together with the residual's measured
     share of the publication phase and of T1 as `390` recorded them, and a named next decision
     (owner and reopening condition, or a named successor). This task does not produce a
-    publication split and does not claim one.
+    publication split and does not claim one. The withdrawal also states whether the index
+    block's effect was established at the recorded scale or only diagnostically on the clone,
+    and a diagnostic result does not satisfy a criterion that names the recorded scale.
   - >-
     Phase D criterion D1: only the `Phase C` licensed scope is implemented, one change at a
     time; each applied change carries its own before/after at the same scope, policy and

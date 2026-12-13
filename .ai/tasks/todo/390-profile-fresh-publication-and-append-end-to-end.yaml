@@ -291,7 +291,11 @@ acceptance_criteria:
     uninstrumented run of a fixed workload reports the floor, median and mean, the fraction of
     wall time lost to bursts, their duration and rate, and the correction factor a comparison
     taken in this environment must apply; the lost fraction is stated with its own denominator
-    and method so a later task can cite it without re-deriving it. This task does not re-argue
+    and method so a later task can cite it without re-deriving it. The **actual** figures of
+    both arms are reported as measured, and any duty-cycle-corrected value is an additional,
+    clearly derived figure reported **beside** them - never in place of them and never as the
+    value of record: the measured figure is the value of record, and a corrected one is labelled
+    derived and carries the correction it applied. This task does not re-argue
     why a minimum-of-three probe is inadmissible: `386` Phase E criterion E5 and
     `.ai/research/386-publication-window-protocol.md` §4a already establish it, and are cited.
     The new deliverable is the figure itself, plus the statement of how it corrects each
@@ -352,8 +356,10 @@ acceptance_evidence:
     P3: the duty-cycle log with the long uninstrumented run's floor, median, mean, burst
     duration, burst rate, the lost fraction of wall time as the profile's own headline figure
     with its denominator, the implied correction factor, and the per-comparison statement of how
-    it was applied; the inadmissibility of the probe minimum is cited to `386` Phase E criterion
-    E5 and `.ai/research/386-publication-window-protocol.md` §4a rather than re-argued.
+    it was applied; each arm's measured figures appear as measured, with any corrected value
+    shown beside them and labelled derived; the inadmissibility of the probe minimum is cited to
+    `386` Phase E criterion E5 and `.ai/research/386-publication-window-protocol.md` §4a rather
+    than re-argued.
   - >-
     P4: the staging-split capture or differential with its method, the per-row and total decode
     and construction figures, and the explicit verdict on the 14-28 % estimate and the 70 %

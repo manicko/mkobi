@@ -74,8 +74,8 @@ goals:
     reference profile and the index-block decision.
   - >-
     Make the append-overlap pass fit the execution lease by renewal discipline or by bounded
-    cost, without touching the lease, the deadline, the heartbeat interval, a budget or a
-    container resource.
+    cost, without changing the lease's duration, the deadline, the heartbeat interval, a budget
+    or a container resource.
   - >-
     Keep the single commit, the atomic-failure guarantee, the `graphs_empty_at_start` proof
     and the advisory-lock discipline exactly as they are.
@@ -101,7 +101,8 @@ extra_context: |
   Why it is not in `386`. `386`'s licensed scope (`386-publication-validation.md` §5.3)
   explicitly names this pass as "a genuine second read of the whole prepared stream on the
   append path, measured nowhere ... Named as a next measurement, not licensed". It also
-  forbids every lease, timeout and resource change. Fixing it under a performance commit would
+  forbids every increase to a lease, a timeout or a resource - not a renewal of the existing
+  lease, which this task is free to make. Fixing it under a performance commit would
   be exactly the smuggling that licence was written to prevent. `386`'s Phase E records the
   defect and names this task as its successor; it does not fix it.
 
@@ -239,7 +240,10 @@ changes:
   - >-
     Renew the execution lease from inside the append-overlap pass at a bounded cadence, or
     bound the pass so its worst case fits the lease by construction - whichever the measurement
-    supports, with the other recorded as rejected.
+    supports, with the other recorded as rejected. Renewing the **existing** lease inside its
+    current contract - calling `renew_publication` at a bounded cadence from inside the pass -
+    is a permitted remedy and is **not** a resource increase; what is forbidden is a longer
+    lease, not a correct renewal.
   - >-
     Preserve the single commit, the `graphs_empty_at_start` proof, the advisory-lock discipline
     and the pre-existing guarantee that a failure at any point leaves the previous revision
@@ -390,8 +394,11 @@ tests_to_run:
 
 out_of_scope:
   - >-
-    Any increase to the execution lease, the batch deadline, the heartbeat interval, a cap, a
-    budget or a container resource (`PERF-R3`).
+    Any increase to the execution lease's duration, the batch deadline, the heartbeat interval,
+    a cap, a budget or a container resource (`PERF-R3`). Renewing the **existing** execution
+    lease inside its current contract - calling `renew_publication` at a bounded cadence from
+    inside the append-overlap pass - is a permitted remedy and is **not** a resource increase;
+    this item forbids a longer lease, never a correct renewal.
   - >-
     Changing the additive merge, the conflict target, `dims` identity or any stored byte.
   - >-
