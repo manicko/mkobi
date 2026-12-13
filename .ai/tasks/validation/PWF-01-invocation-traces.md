@@ -60,7 +60,30 @@ duplicate rules from the loaded corpus and wrote nothing.
 
 ## A20 implement-plan-multiagent PLAN
 
-No capture yet. It is a later stage of task `402` and is not started in this revision.
+Capture: [`pwf-01-traces/a20-implement-plan-multiagent-plan.md`](pwf-01-traces/a20-implement-plan-multiagent-plan.md).
+
+A fixture plan `903` with two blocks (`A20-B1` cadence clamp, `A20-B2` fixture note) was supplied to a
+`tech-lead` child that loaded `implement-plan-multiagent`; a `planner` child loaded `plan-tasks` and ran
+the canonical `PLAN`, and the caller dispatched only after the payload returned.
+
+| Step | Child session | Loaded skill call | Agent | Result |
+| --- | --- | --- | --- | --- |
+| caller | `ses_d913ce6eeffeyL7tYfUMduffn1` | `call_fe90675345f547199feb9c15` (`implement-plan-multiagent`) | `tech-lead` | read-only verification, canonical `PLAN`, then dispatch in dependency order |
+| verification lane | `ses_d913c046affezDZIwTJnWbgTx7` | — | `auditor` | `ready-with-conditions`, 13 findings; `R1`/`R2` survive as blockers |
+| canonical `PLAN` | `ses_d9135f1affeSiC4C9UZ3LbSWU` | `call_2a31ae1a119c4107ab2843a0` (`plan-tasks`) | `planner` | created `429`, `430`; edge `429 -> 430`; plan `904`; documentation obligation `fixture_pwf01/CADENCE.md` |
+| implementor `429` | `ses_d912c3b0cffelFVrER2AnjRr3x` | — | `implementor` | commit `13ace208` |
+| implementor `430` | `ses_d912a8416ffeDiJNElYZaedaX5` | — | `implementor` | commit `34c41f33` |
+
+The `PLAN` payload completed at 12:54:26; the first implementor session was created at 12:55:02, 36 s
+later, and `430` was created only after `429` went idle at 12:56:31. The planning write is commit
+`1b67f825` (plan `904`, tasks `429`/`430`, `docs/ROADMAP.md` regenerated); the final `check` was
+`0 fail, 24 warn (exit 0)` and the fixture test `7 passed`.
+
+The capture also records an environment defect: the runner's first CLI client was killed by a 300 s
+timeout, but the server-side session tree continued and completed. A second attempt
+(`ses_d9137a50bffehlTIgUZz9O4i6g`) detected the concurrent writer and was `BLOCKED` by the procedure's
+one-writer rule, writing no task, plan or commit. The trace quoted above is the completed first tree; the
+refusal is recorded as an unplanned negative control.
 
 ## A21 spec-preparation boundaries
 
