@@ -737,8 +737,14 @@ The canonical gate is `.\Makefile.ps1 test`, and it runs the suite inside the
 `test-app` container. That service bind-mounts `src/`, `tests/` and `docker/` from
 the working tree — so the gate grades the files you just edited and a test-side change
 is graded without an image rebuild. The mounts are writes-through: any stray artefact a
-test leaves behind in `src/` or `tests/` can appear on the host. See
-[Docker Guide](../11-guides/docker.md#testing) for the stack.
+test leaves behind in `src/` or `tests/` can appear on the host. Beside those, the
+service mounts the committed `.ai` and `.agents` trees read-only, because the planning
+suites execute `.agents/skills/implement-multiple-tasks/scripts/check_task_move.py`
+through the container's interpreter and `.dockerignore` excludes both trees; the
+agent-entry documentation check also strips a Markdown target's `#fragment` before it
+resolves the path, so an anchored link such as
+`docs/00-overview/development-process.md#objective-lifecycle` resolves to the file the
+anchor names. See [Docker Guide](../11-guides/docker.md#testing) for the stack.
 
 Both full-suite entry points measure the same thing. `.\Makefile.ps1 test` and
 `.\Makefile.ps1 test-all` run the complete suite with
