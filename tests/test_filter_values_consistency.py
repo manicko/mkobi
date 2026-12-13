@@ -1389,13 +1389,12 @@ class TestReadinessProbePlans:
                 dashboard_id, [subject["field"]]
             )
         )
-        presence_plan = await _explain(
-            AggregatedDataRepository.dimension_presence_statement(
-                dashboard_id,
-                subject["field"],
-                legacy_fields=(subject["control_name"],),
-            )
+        presence_statement = AggregatedDataRepository.dimension_presence_statement(
+            dashboard_id,
+            subject["field"],
+            legacy_fields=(subject["control_name"],),
         )
+        presence_plan = await _explain(presence_statement)
         key_plan = await _explain(
             select(literal(1))
             .where(AggregatedData.dims.op("?")(literal(subject["field"], Text)))
@@ -1414,3 +1413,36 @@ class TestReadinessProbePlans:
 
         # The key predicate's own access path: the existing jsonb GIN index.
         assert "idx_aggregated_data_dims_gin" in key_plan, key_plan
+
+        # A plan name is not the assertion: execute the statement the readiness
+        # rule runs, at the planner's own settings (the plans above were taken
+        # with the sequential scan disabled, which is why they are shape evidence
+        # only), and check what it answers and what it reads. The populated-volume
+        # bound lives in ``tests/test_aggregated_dims_index_gate.py``; this
+        # fixture's two stored rows are enough to prove the statement executes and
+        # answers, so a name-only match can no longer satisfy the test.
+        await async_db_session.execute(text("SET LOCAL enable_seqscan = on"))
+        executed = await async_db_session.execute(
+            text(f"EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) {_plan(presence_statement)}")
+        )
+        raw_plan = executed.scalar_one()
+        executed_plan = json.loads(raw_plan) if isinstance(raw_plan, str) else raw_plan
+
+        def _filtered_rows(node: dict) -> float:
+            """The largest ``Rows Removed by Filter`` anywhere in a plan tree."""
+            total = (node.get("Rows Removed by Filter") or 0) * (
+                node.get("Actual Loops") or 1
+            )
+            for child in node.get("Plans") or []:
+                total = max(total, _filtered_rows(child))
+            return total
+
+        answer = await AggregatedDataRepository().dimension_presence(
+            dashboard_id,
+            subject["field"],
+            async_db_session,
+            legacy_fields=(subject["control_name"],),
+        )
+        assert answer == (True, True, False), answer
+        assert executed_plan[0]["Execution Time"] < 250.0, executed_plan[0]
+        assert _filtered_rows(executed_plan[0]["Plan"]) <= 10, executed_plan[0]["Plan"]
