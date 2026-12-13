@@ -122,7 +122,7 @@ migration is involved** — it is a key inside the existing column.
 | `eligible_facts` | `int \| null` | Source facts the row aggregates. `null` = "not stated". |
 | `measures[m].observed` | `int \| null` | Source facts that carried a numeric value for measure `m`. |
 | `pairs[raw+standard].joint_observed` | `int \| null` | Source facts that observed **both** measures of a duration-family pair. |
-| `pairs[raw+standard].raw_sum` / `standard_sum` | `float \| null` | The pair's jointly observed sums; present exactly when `joint_observed` is stated. |
+| `pairs[raw+standard].raw_sum` / `standard_sum` | `float \| null` | The pair's jointly observed sums; present exactly when `joint_observed` is stated and positive — a stated `0` carries no sums. |
 
 Rules that hold at the storage boundary:
 
@@ -143,6 +143,8 @@ Rules that hold at the storage boundary:
   reads as legacy: no count is invented and no value is reinterpreted. The
   managed query reports such charts with no `metric_coverage` object (see
   [Managed Dashboard Query API → Per-chart metric coverage](../02-dashboards/dashboards-managed-query-api.md#33-calculate-managed-dashboard-charts-and-contextual-options)).
+
+The boundary enforces six invariants in total, enumerated once in [Backend Architecture → One authoritative schema at the storage boundary (PERF-R6)](../06-backend/architecture.md#one-authoritative-schema-at-the-storage-boundary-perf-r6); the two invariant rules listed above are the ones that bear on the read path this section describes.
 
 The managed query repository reads these counts through an explicit JSONB path
 rather than through the measure allowlist, so a legacy row yields a SQL `NULL`

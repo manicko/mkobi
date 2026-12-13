@@ -214,6 +214,10 @@ remains. These statements stay here, attributed to `PERF-01`, because a page tha
 own history cannot show the next template author what changed, and a reviewer cannot tell
 whether the new statement was verified or merely edited.
 
+What may be changed in this pipeline, and on what grounds, is the storage-boundary
+rule: [One authoritative schema at the storage boundary](#one-authoritative-schema-at-the-storage-boundary-perf-r6)
+(`PERF-R6`).
+
 #### Loader Memory Ceiling and `.csv.gz` Expansion (`PRF-8`)
 
 The CSV loader is **measured, not optimised**: it is a known scaling ceiling,
@@ -278,6 +282,101 @@ file (`collect()`), so the "lazy" name is misleading; that naming is phase 05's
 
 - Pydantic v2 models for request/response validation
 - All constants and statuses defined as `StrEnum` (see `src/mkobi/models/enums.py`)
+
+## One authoritative schema at the storage boundary (PERF-R6)
+
+A business contract that is defined by a model has **one** authoritative definition and **one**
+validation path into storage. The managed additive aggregate is that instance, and this section
+states the contract, the two points that enforce it, the alternative that was rejected, and the
+line between the two kinds of change a performance review may admit. The ruling, its rejected
+alternative and its consequence are row
+[`PERF-R6`](../00-overview/decision-register.md#performance-and-single-pass-processing) of the
+decision register; what follows is the rule as it binds code.
+
+### The contract
+
+`__mkobi_coverage` is the instance. A managed aggregate's `metrics` is one JSONB document: the
+measure values, plus that single reserved key carrying `eligible_facts`, one `MeasureObservation`
+per measure with its `observed` count, and one `PairObservation` per raw/standard pair with its
+`joint_observed` count and its two sums. `AggregateCoverage` is the model of that key, and
+`coverage_of` reads it back from a stored document — returning `None` for a row written before the
+key existed, so a legacy row stays exactly readable and no count is invented for it.
+`validate_additive_metrics` is the store-boundary entry point that compares each stored value with
+the observation count accompanying it.
+
+Six invariants are enforced:
+
+| Invariant | What it refuses |
+| --- | --- |
+| A value with zero observations | a non-null measure whose `observed` count is `0` |
+| Observations without a value | a `null` measure whose `observed` count is positive |
+| No observed or joint count exceeds `eligible_facts` | any stated count above the row's own population |
+| A joint pair count may not exceed either marginal | a pair count above the `observed` count of one of its measures |
+| A pair with no joint observation carries no sums | either sum beside a `joint_observed` that is `null` or `0` |
+| A jointly observed pair carries both sums | a positive `joint_observed` with either sum missing |
+
+Two points enforce them: the producer, while it builds the row, and the storage boundary, while it
+writes that row.
+
+### Why twice, and why one definition
+
+The producer must not be trusted by the boundary, and `save_aggregates` has more than one caller, so
+the boundary validates independently of whoever built the document. Independent enforcement is not
+independent definition: both points reach the same model. The rules themselves live in two named
+pure functions over plain data — `enforce_population_invariants` and `enforce_pair_sum_parity` — and
+the model's validators call them, so the store's reach is `AggregateCoverage.model_validate`, a row
+is evaluated once at each point, and one error contract covers both. That is the only permitted
+shape of sharing, because the definition stays single; a second structural validator is not that
+shape, and the difference is precisely whether the model itself calls the extracted rule.
+
+### The rejected alternative, as a worked example
+
+A dict-level fast path was built and proved output-equivalent: over the corpus's **677,349 stored
+rows** and **28 adversarial documents** it produced no verdict, exception-class or message
+difference from the model. It was removed anyway. It inspected the document's shape and
+reimplemented the model's acceptance rules in order to skip the model, and mirroring fails silently
+in both directions — a widened model disables the fast path, a narrowed one leaves it more
+permissive than the model. The equivalence proof was real and the saving it measured was real; the
+rejection is on the principle. A later reader must not conclude that the change was wrong or that it
+went unmeasured.
+
+### The two things that are easy to confuse
+
+Removing **unreachable work** is not adding **a second validator**. A lookup into an empty map
+cannot match, so skipping it removes work that provably could not change the result: that needs a
+proof of unreachability, its proof is a property of the code rather than of a stopwatch, and no
+timing demonstrates it. A predicate that re-decides what the model would accept adds a second
+definition of the contract; it is prohibited whatever it saves, and no measurement licenses it. The
+approved instance of the first is the additive chunk guard in
+`StorageManager._merge_additive_chunk` — when the stored-row read returns nothing, the identity
+lookup cannot match, so the chunk is returned as it came in and no per-row key is rendered.
+
+### The non-mutation contract
+
+That guard returns the caller's rows uncopied when there is nothing to merge with. This is a
+contract of the method, not a remark about today's call site: a consumer must treat the returned
+rows as read-only and owns no copy of its own. The single consumer,
+`StorageManager._write_set_based`, builds the document from them and never mutates one. A consumer
+that mutated a returned row would be mutating the caller's objects.
+
+### Product-wide scope
+
+Every rule in this section is about the managed additive aggregate contract, and it applies to
+**every dashboard template, existing and future**. A new template inherits the contract and the
+boundary; it does not define its own. Theiss is the reference implementation and the benchmark, not
+the boundary of the rule, and a template that stores a model-defined contract is held to this shape
+from its first publication.
+
+### Where batch orientation goes next
+
+Validation and record construction are per row today: each row of a chunk is validated through the
+model, and each row becomes its own document object. The direction is one assertion per chunk over
+the frame, through the same shared functions the model calls — not a third definition of the rules —
+and without constructing an object per row. That direction is **not licensed** yet. Its estimated
+gain came from a microbenchmark bridge that overestimated a comparable change by 3–4×, so it
+requires a direct measurement of the decode-versus-construction split first, separating the cost of
+reading stored documents back from the cost of building the outgoing one. No figure is offered here;
+the condition is the measurement.
 
 ## Transaction Ownership
 
