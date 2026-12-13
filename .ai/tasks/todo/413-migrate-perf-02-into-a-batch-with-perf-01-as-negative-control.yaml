@@ -11,24 +11,94 @@ verification_owner: validator
 ownership: planning-state
 
 blocked_by: >-
-  Owner `maintainer`. The maintainer has not ruled how the `neon-pixel` worktree is reconciled with
-  this branch. PERF-01's twelve accepted tasks and PERF-02's monolithic task `386` exist only in
-  `C:\py_dev\mkobi\.worktrees\neon-pixel`, which diverged 30 commits each way from this branch and
-  independently reused task ids `381`-`386`, plan number `97` and track `r-06`. Task `386` on this
-  branch is `done/386-implement-shared-readiness-and-integrity_DONE.yaml`, an unrelated planning task,
-  and plan `97` here is the outcome-driven planning workflow. The migration cannot name a record it
-  cannot resolve, and inventing a parallel copy would create the second state this milestone exists to
-  remove.
+  Owner `maintainer`. The `PERF-01` and `PERF-02` records live only on the independent, still-developing
+  branch `worktree/mkobi-neon-pixel-926ae853` in `C:\py_dev\mkobi\.worktrees\neon-pixel`, which is
+  diverged from this branch and has independently reused task ids `381`-`386`, plan number `97` and
+  track `r-06`. That line may not be modified, merged, rebased, renumbered or cleaned now, and this
+  branch's task `386` is `done/386-implement-shared-readiness-and-integrity_DONE.yaml`, an unrelated
+  planning task, while plan `97` here is the outcome-driven planning workflow. The migration cannot
+  name a record that is not present on this branch, and inventing a parallel copy would create the
+  second state this milestone exists to remove. The blocker is therefore the integration of that line
+  into `feat/react`, not a missing decision: the maintainer has ruled (2026-12-13), and the ruling
+  records that both branches stay active and independent until the line is completed and integrated.
 
 unblocked: >-
-  Re-entry condition, in full: the maintainer records one ruling in the decision register that names
-  how the two branches are reconciled - either `neon-pixel` is rebased or merged onto this branch and
-  its `381`-`386` ids are renumbered to the next free ids with the mapping recorded, or PERF-01 and
-  PERF-02 are re-admitted here under fresh ids and fresh plan and track numbers - and the ruling names
-  the exact ids the twelve PERF-01 records and the PERF-02 parent and members carry in this branch at a
-  named revision. Migration resumes only when those records resolve in this branch's `.ai/tasks/` and
-  the id collision with `381`-`386`, plan `97` and track `r-06` is gone. Until then this task stays
-  blocked and is reported as blocked with owner `maintainer`, never as passed by omission.
+  Re-entry condition, in full: the `neon-pixel` line is completed and integrated into `feat/react` at a
+  named, recorded integrated revision, with Git history preserved, identifier collisions resolved
+  against this branch's ids, and planning-tree integrity verified - `feat/react` then contains the
+  `PERF-01` and `PERF-02` records at that revision, the collision with this branch's `381`-`386` ids,
+  plan `97` and track `r-06` is resolved and recorded, and a `roadmap.py check` of the integrated tree
+  reports no failure the integration introduced. Migration then resumes against that recorded revision
+  and names the exact ids the twelve `PERF-01` records and the `PERF-02` parent and its members carry
+  on this branch. Until then this task stays blocked and is reported as blocked with owner
+  `maintainer`, never as passed by omission. `EB-01` stays `in-progress` and every one of its
+  acceptance criteria - the live migration and its negative control included - stands unchanged: no
+  deferral, no cancellation and no scope reduction is authorised, and the wait is not abandonment. The
+  ruling itself is recorded in `docs/00-overview/decision-register.md` in a separate documentation pass,
+  as a new row (`EB-2`) beside `EB-1` rather than an edit of it; this task consumes the integrated
+  revision named there, not the ruling's wording.
+
+amendments:
+  - actor: planner
+    date: 2026-12-13
+    field: "blocked_by, unblocked"
+    superseded:
+      blocked_by: >-
+        Owner `maintainer`. The maintainer has not ruled how the `neon-pixel` worktree is reconciled
+        with this branch. PERF-01's twelve accepted tasks and PERF-02's monolithic task `386` exist only
+        in `C:\py_dev\mkobi\.worktrees\neon-pixel`, which diverged 30 commits each way from this branch
+        and independently reused task ids `381`-`386`, plan number `97` and track `r-06`. Task `386` on
+        this branch is `done/386-implement-shared-readiness-and-integrity_DONE.yaml`, an unrelated
+        planning task, and plan `97` here is the outcome-driven planning workflow. The migration cannot
+        name a record it cannot resolve, and inventing a parallel copy would create the second state
+        this milestone exists to remove.
+      unblocked: >-
+        Re-entry condition, in full: the maintainer records one ruling in the decision register that
+        names how the two branches are reconciled - either `neon-pixel` is rebased or merged onto this
+        branch and its `381`-`386` ids are renumbered to the next free ids with the mapping recorded, or
+        PERF-01 and PERF-02 are re-admitted here under fresh ids and fresh plan and track numbers - and
+        the ruling names the exact ids the twelve PERF-01 records and the PERF-02 parent and members
+        carry in this branch at a named revision. Migration resumes only when those records resolve in
+        this branch's `.ai/tasks/` and the id collision with `381`-`386`, plan `97` and track `r-06` is
+        gone. Until then this task stays blocked and is reported as blocked with owner `maintainer`,
+        never as passed by omission.
+    rationale: >-
+      REPLAN of a blocked, undispatched task on the maintainer's ruling of 2026-12-13. The ruling keeps
+      both branches active and independent, forbids modifying, merging, rebasing or renumbering
+      `neon-pixel` now, keeps `EB-01` `in-progress` with tasks `413` and `414` blocked until that line is
+      completed and integrated into `feat/react` at a recorded revision with Git history preserved,
+      identifier collisions resolved and planning-tree integrity verified, and resumes `413` against
+      that recorded revision with every original `EB-01` acceptance criterion standing. Only the blocker
+      text changed: `depends_on`, `objective`, `roadmap_milestone`, `executor`, `verification_owner`,
+      `status` and every acceptance criterion are untouched, task `414` is not edited, and no deferral,
+      cancellation or scope reduction is authorised. The superseded text is kept verbatim in
+      `superseded.blocked_by` and `superseded.unblocked` above, because it described the blocker as a
+      decision "the maintainer has not ruled" and offered a rebase-or-re-admit choice; the ruling
+      replaced that choice with integration into `feat/react`, so leaving the old wording in place would
+      misdescribe what removes the block.
+  - actor: planner
+    date: 2026-12-13
+    field: "description, acceptance_criteria"
+    superseded:
+      description: >-
+        Both PERF cycles live in another worktree and collide with this branch's ids, so the task does
+        not run until the maintainer's branch ruling resolves them; that blocker is stated above in
+        full and is not a placeholder.
+      acceptance_criteria: >-
+        The branch ruling exists and the ids it names resolve in this branch at a recorded revision;
+        the migration report quotes the ruling id and the mapping. Evidence: the decision-register row
+        and the resolved records.
+    rationale: >-
+      The maintainer's ruling of 2026-12-13, recorded as the register row `EB-2`, is made, so the two
+      remaining sentences that still described it as an unmade decision are brought in line with the
+      blocker text above; that earlier `blocked_by`/`unblocked` amendment stays as written. The
+      description now names the integration of the `neon-pixel` line into `feat/react` at a recorded
+      revision as what removes the block, and the first criterion keeps its substance exactly - the
+      ids resolve in this branch and the migration report quotes the ruling id `EB-2` and the mapping -
+      with the trigger gated on the recorded integrated revision. This is neither a reduction nor a
+      deferral: no criterion is added, removed or weakened, the later criteria are untouched,
+      `depends_on`, `objective`, `roadmap_milestone`, `status`, `executor` and `verification_owner`
+      stay as they were, and task `414` and the `EB-01` milestone row are not edited.
 
 depends_on:
   - "406"
@@ -52,9 +122,10 @@ description: >-
   one by one exactly as they are today. The migration is a data change, not a redesign: it rewrites no
   original requirement, cancels nothing, renumbers nothing by itself, and leaves a record a later reader
   can diff. It runs through the planning write protocol so an interruption recovers, and it is a no-op
-  when re-run. Both PERF cycles live in another worktree and collide with this branch's ids, so the
-  task does not run until the maintainer's branch ruling resolves them; that blocker is stated above in
-  full and is not a placeholder.
+  when re-run. Both PERF cycles live on another worktree's line and collide with this branch's ids, so
+  the task does not run until the `neon-pixel` line is integrated into `feat/react` at a recorded
+  revision and those ids resolve on this branch; that blocker is stated above in full and is not a
+  placeholder.
 
 goals:
   - convert PERF-02's monolithic task into one batch parent with real child units of work
@@ -105,9 +176,9 @@ files:
 
 acceptance_criteria:
   - >-
-    The branch ruling exists and the ids it names resolve in this branch at a recorded revision; the
-    migration report quotes the ruling id and the mapping. Evidence: the decision-register row and the
-    resolved records.
+    The branch ruling exists and the ids it names resolve in this branch at a recorded integrated
+    revision; the migration report quotes the ruling id (`EB-2`) and the mapping. Evidence: the
+    decision-register row and the resolved records.
   - >-
     PERF-02 is one batch parent with one child per actual unit of work; each child names the parent,
     shares its milestone, and its objectives are a subset of the parent's; the parent declares at least

@@ -109,6 +109,26 @@ The defect it repairs was found at the acceptance gate of the previous milestone
 reason this is a maintenance objective rather than a reopened `OBJ-015` are recorded in the plan, not
 here.
 
+## AMC-01
+
+`AMC-01` - Amendment authority completeness. The milestone owns one question about the amendment
+mechanism the planning workflow adopted: whether the change class an amendment belongs to is a recorded
+fact or a value each consumer supplies. The authority policy declares four classes and one matrix for
+them, and until the recorded class exists only the unchanged-scope class can be asked - so a change that
+removes an obligation can be approved as a clarification. The milestone makes the class recorded, makes
+the loader, the `amend` CLI and the acceptance gate read it, and proves the negative case. The facts are
+read where they are owned:
+
+- [`.ai/roadmap.yaml`](../../.ai/roadmap.yaml) - the `AMC-01` row: identity, status, claims, plan and review date.
+- [`.ai/plans/101-amendment-authority-classes.md`](../../.ai/plans/101-amendment-authority-classes.md)
+  - the finding, the home decision, the field and its vocabulary, the compatibility rule, the split
+  rationale, the task, the documentation obligations and the proof commands.
+- [`.ai/objectives.yaml`](../../.ai/objectives.yaml) - `OBJ-017` and its criteria.
+
+The gap it closes is a bounded one the maintainer accepted at the previous acceptance, not a defect an
+audit found: the ruling, the interim consequence and the one-task authorisation live in the decision
+register and are read there, not restated here.
+
 ## Navigation
 
 - [Roadmap entry point](../ROADMAP.md) — the generated view for every current milestone.

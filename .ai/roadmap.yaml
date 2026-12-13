@@ -252,3 +252,17 @@ milestones:
       - "C2 · OBJ-016/C2 - preflight backstop and own-artifact deletion"
       - "C3 · OBJ-016/C3 - the retention clause states ownership"
 
+  - id: AMC-01
+    track: pwf
+    title: Amendment authority completeness
+    status: planned
+    owner: tech-lead
+    plan: .ai/plans/101-amendment-authority-classes.md
+    review_by: 2027-01-15
+    accepts_when:
+      - "C1 · OBJ-017/C1 - approver follows the record"
+      - "C2 · OBJ-017/C2 - four-class authority matrix"
+      - "C3 · OBJ-017/C3 - removal cannot read as a clarification"
+      - "C4 · OBJ-017/C4 - live replacement still resolves"
+      - "C5 · OBJ-017/C5 - normative text and superseding row"
+

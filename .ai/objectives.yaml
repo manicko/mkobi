@@ -1427,3 +1427,85 @@ objectives:
       row that still reads "every research record they or the milestone cite"'
     findings: []
   amendments: []
+- id: OBJ-017
+  statement: 'The authority policy''s four change classes are all reachable from recorded data: an amendment
+    records which class it belongs to, the loader, the `amend` CLI and the acceptance gate read that recorded
+    value instead of supplying the unchanged-scope class themselves, and the approver requirement follows
+    the recorded class, so a change that removes an obligation cannot be approved as a clarification.
+
+    '
+  owner: tech-lead
+  milestone: AMC-01
+  kind: product
+  scope: 'The recorded change class in the amendment schema and the one matrix in `planning_authority`, together
+    with the three consumers that must stop supplying the class themselves - `planning_state` at load, the
+    `amend` CLI in `planning_lifecycle` and `planning_acceptance` at the gate - their regression fixtures,
+    the backward-compatibility rule for a record that carries no recorded class, and the documentation that
+    states the recorded class and the matrix. It does not absorb the two advisories the same acceptance bounded
+    (a proven evidence row that does not print its approval revision and date, and the warning baseline the
+    `check` lane carries), the accepted text of the register rows it rests on, the retention scope `RTN-01`
+    owns, the branch reconciliation `EB-01` waits for, or any reopening of an achieved objective.
+
+    '
+  state: active
+  criteria:
+  - id: C1
+    statement: 'An amendment records its change class in a named field of its own, with a closed vocabulary
+      equal to the classes the authority policy declares, and the loader, the `amend` CLI and the acceptance
+      gate read that recorded value instead of supplying the unchanged-scope class themselves; the field is
+      not the existing `field` key, which keeps meaning authority to reduce or defer mandatory scope, and
+      recording a class never turns a criterion replacement into a scope reduction. Evidence: the schema and
+      the three call sites, and the refusal that rejects a replacement stored as a scope reduction.
+
+      '
+    mandatory: true
+    requires_discovery: false
+  - id: C2
+    statement: 'All four change classes resolve through the one matrix in `planning_authority.py`: a clarification
+      and a strengthening are approvable by a validator or the maintainer, while a weakening, a change of product
+      intent, an expansion of mandatory scope and the removal of an obligation require the maintainer. Each
+      unauthorised approver is refused at load, at the CLI and at the gate, and no consumer holds a second copy
+      of the matrix. Evidence: the per-class and per-role matrix presentation, and the three refusal sites.
+
+      '
+    mandatory: true
+    requires_discovery: false
+  - id: C3
+    statement: 'The negative control holds: a change whose recorded class is an obligation removal cannot be
+      approved as a clarification, because the approver requirement follows the recorded class and not the
+      author''s label; a validator approval of that record is refused at load, at the CLI and at the gate,
+      while a maintainer approval of the same record clears. Evidence: the single fixture read at all three
+      sites, with both approvers.
+
+      '
+    mandatory: true
+    requires_discovery: false
+  - id: C4
+    statement: 'Backward compatibility is decided and stated: an amendment that carries no recorded class keeps
+      today''s meaning, resolved once in the loader as the unchanged-scope class, so the live approved replacement
+      of `OBJ-001/C8` still loads, renders and resolves to its effective text, while a value present but outside
+      the closed vocabulary is refused with an actionable code naming the field and the permitted values.
+      Evidence: the unchanged live record, its rendered effective text, and the refusal of an out-of-vocabulary
+      value.
+
+      '
+    mandatory: true
+    requires_discovery: false
+  - id: C5
+    statement: 'Criterion amendments in `docs/00-overview/development-process.md` names the recorded class, its
+      closed vocabulary and the one matrix, and the register gains an appended row that supersedes the accepted
+      `AM-2` row - never an edit of it - recording that every class is selectable and the negative control is
+      proven. Evidence: the amended clause, the new register row, and a `check` verdict with no new failure.
+
+      '
+    mandatory: true
+    requires_discovery: false
+  sources:
+  - source: docs/00-overview/decision-register.md
+    section: 'the `AM-2` row the maintainer records on 2026-12-13 at the acceptance of the requirement-amendment
+      milestone: the authority policy declares four change classes, only the unchanged-scope class is reachable
+      from recorded data, a validator can therefore approve a clarification that removes an obligation, and exactly
+      one follow-up task is authorised to make all four classes selectable and prove the negative case'
+    findings:
+    - AM-2
+  amendments: []

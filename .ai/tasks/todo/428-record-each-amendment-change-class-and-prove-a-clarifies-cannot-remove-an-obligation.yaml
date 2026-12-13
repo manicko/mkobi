@@ -1,0 +1,231 @@
+id: '428'
+title: "Record each amendment's change class and prove a clarifies cannot remove an obligation"
+type: implementation
+status: pending
+priority: high
+risk: medium
+roadmap_milestone: AMC-01
+objective: OBJ-017
+executor: implementor
+verification_owner: validator
+ownership: planning-state
+
+depends_on: []
+
+source_reference: docs/00-overview/decision-register.md
+source_section: >-
+  "Process and toolchain", row AM-2 - the bounded gap the maintainer accepted at the milestone's
+  acceptance, its consequence that no objective may rely on a product-intent, mandatory-scope-expansion
+  or obligation-removal authorisation until the follow-up lands, and its authorisation of exactly one
+  task that makes all four classes selectable from recorded data and proves the negative case that a
+  clarifies cannot remove an obligation. The independent qualification that row cites is archived with
+  the accepted milestone: its plan, its research record and its done records are purged, and only the
+  archive row at docs/roadmap/archive/2026.md still resolves them, at the pre-deletion revision
+  40eaf034. Their paths are deliberately not reproduced in this record, so naming them here cannot
+  make them a deletion candidate for any milestone's retention scope.
+source_findings: ["AM-2"]
+
+description: >-
+  The authority policy declares four change classes and one matrix for them, but nothing records which
+  class a change belongs to. The loader, the amend CLI and the acceptance gate each hand the policy the
+  unchanged-scope class themselves, so the product-intent, mandatory-scope-expansion and
+  obligation-removal rows of the matrix can never be asked, and only a weakening is reachable from
+  recorded data. A validator can therefore approve a change labelled clarifies that in substance
+  removes an obligation: the approver requirement follows the caller's supplied class, not what the
+  amendment actually does. This task closes that gap without adding a second authority policy and
+  without changing the admitted text of any criterion or any accepted register row. It records the
+  class on the amendment itself, in its own field with its own closed vocabulary, and makes the loader,
+  the CLI and the gate read that recorded value; the single matrix in planning_authority.py stays the
+  only place the role requirement is decided, so the three consumers cannot drift apart. Two boundaries
+  are explicit rather than implied. The new field is not the existing field key, which means authority
+  to reduce or defer mandatory scope and would give one key two meanings; and recording a class never
+  turns a criterion replacement into a scope reduction. Backward compatibility is decided here, not left
+  to the executor: an amendment that carries no recorded class keeps today's meaning - the
+  unchanged-scope class - because that is the only value the mechanism has ever supplied, so the live
+  approved replacement of OBJ-001/C8 still loads, renders and resolves unchanged, while a value that is
+  present but outside the closed vocabulary is refused with an actionable code naming the field and the
+  permitted values. The negative control is the point of the task: a change whose recorded class is an
+  obligation removal cannot be approved as a clarifies, by a validator or by anyone below the
+  maintainer, and the refusal is reproduced at load, at the CLI and at the gate. Finite scope: the
+  advisories the same acceptance bounded - the unprinted approval revision and date, and the warning
+  baseline - are not addressed here.
+
+goals:
+  - record the change class on every amendment in its own named field with a closed vocabulary
+  - make the loader, the amend CLI and the acceptance gate read the recorded class instead of supplying the unchanged-scope class themselves
+  - resolve all four classes through the one matrix in planning_authority, with the maintainer required for each class the ruling reserves to the maintainer
+  - prove the negative control that a recorded obligation removal cannot be approved as a clarifies, at load, at the CLI and at the gate
+  - keep the live approved OBJ-001/C8 replacement loading, rendering and resolving unchanged, and state the compatibility rule for a record that carries no recorded class
+  - state the recorded class and the one matrix in the process document, and record the superseding register row as the closing obligation
+
+changes:
+  - action: modify
+    description: >-
+      Extend the amendment record with the recorded change class: one field, its closed vocabulary taken
+      from the constants planning_authority already declares, and validation that refuses a value outside
+      that vocabulary with an actionable code naming the field and the permitted values. The field is new
+      and is not the existing field key, so a scope-reduction authorisation keeps its one meaning and a
+      criterion replacement carries its change class beside its classification.
+  - action: modify
+    description: >-
+      Ask the matrix for the recorded class (classification, change_class) at all three consumers - the
+      loader's record validation, the amend CLI's propose and approve paths, and the acceptance gate -
+      and delete the supplied unchanged-scope argument from each, so the approver requirement is read
+      from the record and never from the caller.
+  - action: add_test
+    description: >-
+      Prove each class and its refusal: the four-class matrix per role, the unauthorised approver refused
+      at load, at the CLI and at the gate for every class, the negative control of an obligation removal
+      recorded under a clarifies label, the compatibility case of the live approved replacement, and the
+      refusal of an unknown recorded value with its code.
+
+files:
+  - path: .ai/tools/planning_authority.py
+    targets:
+      - type: function
+        name: may_approve
+      - type: function
+        name: authority_policy
+      - type: variable
+        name: _AUTHORITY_POLICY
+    semantic_anchors:
+      preserve:
+        - "the four change-class constants and the ANY_CLASSIFICATION row, so the matrix keeps one home and no second copy is introduced"
+        - "the role-only decision: authority stays the instrument and approved_by stays the approver"
+  - path: .ai/tools/planning_state.py
+    targets:
+      - type: class
+        name: AmendmentRecord
+      - type: function
+        name: load_objectives
+    semantic_anchors:
+      preserve:
+        - "the admitted text, criterion ids and every existing amendment entry of the fourteen pre-existing objectives"
+        - "the derived effective text: recording a class changes no replacement text and turns no replacement into a scope reduction"
+  - path: .ai/tools/planning_lifecycle.py
+    targets:
+      - type: function
+        name: amend
+    semantic_anchors:
+      preserve:
+        - "the propose and approve separation, the writer lock and the idempotent repeat"
+  - path: .ai/tools/planning_acceptance.py
+    targets:
+      - type: function
+        name: authority_policy
+      - type: function
+        name: may_approve
+    semantic_anchors:
+      preserve:
+        - "the documented re-export seam, so the gate asks the same leaf the loader and the CLI ask"
+  - path: tests/test_planning_state.py
+    targets:
+      - type: section
+        name: "amendments"
+  - path: tests/test_planning_lifecycle.py
+    targets:
+      - type: section
+        name: "amend"
+  - path: tests/test_planning_acceptance.py
+    targets:
+      - type: section
+        name: "authority"
+  - path: docs/00-overview/development-process.md
+    targets:
+      - type: section
+        name: "Criterion amendments"
+  - path: docs/00-overview/decision-register.md
+    targets:
+      - type: section
+        name: "Process and toolchain"
+
+acceptance_criteria:
+  - >-
+    An amendment records its change class in a named field of its own, with a closed vocabulary equal to
+    the classes planning_authority declares, and the loader, the amend CLI and the acceptance gate read
+    that recorded value instead of supplying the unchanged-scope class themselves: no amendment is
+    validated, proposed, approved or accepted on a class the caller passed. The field is not the existing
+    field key, which keeps meaning authority to reduce or defer mandatory scope, and recording a class
+    never converts a criterion replacement into a scope reduction. Evidence: the schema and the three
+    call sites, the refusal that rejects a replacement stored as a scope reduction, and the diff showing
+    the supplied unchanged-scope argument is gone from every consumer.
+  - >-
+    All four change classes resolve through the one matrix in planning_authority.py: clarifies and
+    strengthens are approvable by a validator or the maintainer, while a weakening, a change of product
+    intent, an expansion of mandatory scope and the removal of an obligation require the maintainer.
+    Each unauthorised approver is refused at load, at the CLI and at the gate, and no consumer holds a
+    second copy of the matrix or a fallback of its own. Evidence: the per-class and per-role matrix
+    presentation, and the three refusal sites reproduced on one fixture each.
+  - >-
+    The negative control holds: a change whose recorded class is an obligation removal cannot be approved
+    as a clarifies, because the approval requirement follows the recorded class and not the author's
+    label. A validator approval of that record is refused at load, at the CLI and at the gate, and a
+    maintainer approval of the same record clears, so the refusal is about the approver and not about the
+    label. Evidence: the single fixture read at all three sites, with both approvers.
+  - >-
+    Backward compatibility is decided and stated in the record and in the code: an amendment that carries
+    no recorded class keeps today's meaning, resolved once in the loader as the unchanged-scope class,
+    because that is the only value the mechanism has ever supplied, so the live approved replacement of
+    OBJ-001/C8 (clarifies, authority EB-1, approved_by product-owner, 2026-12-12) still loads, still
+    renders and still resolves to its effective text. A value that is present but outside the closed
+    vocabulary is refused with an actionable code naming the field and the permitted values. Evidence:
+    the unchanged live record, its rendered effective text, and the refusal of an out-of-vocabulary value.
+  - >-
+    The documentation obligation is discharged with the code: Criterion amendments in
+    docs/00-overview/development-process.md names the recorded class, its closed vocabulary and the one
+    matrix, and the register gains a row that supersedes AM-2 - appended, never an edit of the accepted
+    row - recording that the four classes are now selectable and the negative control is proven. Evidence:
+    the amended clause, the new register row, and roadmap.py check reporting no new failure.
+  - >-
+    The full gate set stays clean at the revision that carries the change: the planning suites for the
+    loader, the lifecycle and the acceptance gate pass, and roadmap.py check reports no failure and no
+    warning this task introduced. Evidence: the test run and the check verdict before and after.
+
+acceptance_evidence:
+  - "The amendment schema with the recorded change-class field and its closed vocabulary, and the validation refusal for a value outside it."
+  - "The three consumers diffed to show the supplied unchanged-scope class is gone and the matrix is asked for the recorded class."
+  - "The per-class, per-role matrix presentation and the refusal reproduced at load, at the CLI and at the gate."
+  - "The obligation-removal-under-a-clarifies fixture, refused for a validator and cleared for the maintainer at all three sites."
+  - "The live OBJ-001/C8 replacement loading, rendering and resolving unchanged, with the compatibility decision and its reason stated."
+  - "The amended Criterion amendments clause and the superseding register row of AM-2."
+  - "The planning test suites and the roadmap.py check verdict at the change's revision."
+
+tests_to_run:
+  - "uv run --no-sync pytest tests/test_planning_state.py tests/test_planning_lifecycle.py tests/test_planning_acceptance.py -q --no-cov"
+  - "uv run --no-sync pytest tests/test_planning_state.py tests/test_planning_acceptance.py tests/test_planning_retention.py tests/test_roadmap_render.py -q --no-cov"
+  - "uv run --no-sync python .ai/tools/roadmap.py render"
+  - "uv run --no-sync python .ai/tools/roadmap.py check"
+
+out_of_scope:
+  - >-
+    The two advisories the same acceptance bounded: a PROVEN evidence row do not printing its approved
+    revision and date, and the warning baseline the check lane carries. Both stay as they are, with their
+    existing owners.
+  - >-
+    Rewriting the accepted AM-2 row or any other accepted register row. The closing obligation is a
+    superseding row; an edit of the accepted text is a different authority and is not taken here.
+  - >-
+    Reopening OBJ-015, re-accepting its milestone, or re-deriving the amendment history. The amendment
+    mechanism this task extends is delivered and accepted; only the recorded class is added.
+  - >-
+    The retention scope owned by RTN-01, the branch reconciliation EB-01 waits for, and any record in
+    the neon-pixel worktree. No path purged at the accepted milestone's retention is named, linked or
+    reintroduced by this task.
+  - >-
+    A second authority policy, a per-consumer matrix, or an ENV switch that widens the vocabulary. The
+    vocabulary is closed and the one matrix stays the only place a role requirement is decided.
+  - >-
+    Classifying or amending the live corpus beyond what the compatibility rule requires: no existing
+    amendment is rewritten to add a recorded class it never carried.
+
+documentation_impact:
+  affected:
+    - path: docs/00-overview/development-process.md
+      action: update
+    - path: docs/00-overview/decision-register.md
+      action: update only to append a superseding row, never to edit the accepted one
+  no_impact_reason: >-
+    Only the two documents above change. The criterion-amendment clause states the recorded class, its
+    closed vocabulary and the one matrix, so a later reader cannot re-derive the incomplete policy from
+    the normative text; the register row records that the code now matches the ruling. No other
+    document restates the authority matrix, and none is created to duplicate it.
