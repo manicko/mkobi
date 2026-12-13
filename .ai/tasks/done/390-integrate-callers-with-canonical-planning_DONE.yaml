@@ -269,3 +269,25 @@ closure:
     - "uv run --no-sync python .ai/tools/roadmap.py check: 0 fail, 205 warn (exit 0)"
     - "uv run --no-sync python .ai/tools/roadmap.py docs-audit --due: exit 1, 'no documentation review record exists' - expected, the record belongs to 394"
     - "uv run --no-sync python -c \"import tomllib,pathlib; [tomllib.loads(p.read_text(encoding='utf-8')) for p in pathlib.Path('.codex/agents').glob('*.toml')]\": every .codex agent definition parses; 390's planning handoff now sits in the same authoring contract in both runtime trees"
+
+amendments:
+  - date: '2026-12-13'
+    actor: trace-runner (task 402)
+    field: acceptance_evidence
+    rationale: >-
+      Criterion 4 and the acceptance-evidence line name `.ai/tmp/pwf-01/traces/`, which never existed in
+      a revision because `.ai/tmp` is ignored scratch. The seven durable captures for A19-A24 and the
+      trace half of A37 now live under `.ai/tasks/validation/pwf-01-traces/`, are indexed by
+      `.ai/tasks/validation/PWF-01-invocation-traces.md`, and are the evidence that supersedes the
+      absent pointer. This amendment changes only that evidence pointer; no other field of this closed
+      record changes.
+    supersedes: ".ai/tmp/pwf-01/traces/"
+    evidence:
+      - ".ai/tasks/validation/PWF-01-invocation-traces.md"
+      - ".ai/tasks/validation/pwf-01-traces/a19-validate-implementation-replan.md"
+      - ".ai/tasks/validation/pwf-01-traces/a20-implement-plan-multiagent-plan.md"
+      - ".ai/tasks/validation/pwf-01-traces/a21-spec-preparation-boundaries.md"
+      - ".ai/tasks/validation/pwf-01-traces/a22-read-only-and-authorised-audits.md"
+      - ".ai/tasks/validation/pwf-01-traces/a23-implement-multiple-tasks-discovery-and-no-impact.md"
+      - ".ai/tasks/validation/pwf-01-traces/a24-standalone-operations.md"
+      - ".ai/tasks/validation/pwf-01-traces/a37-lifecycle-and-fresh-session-query.md"
