@@ -13,7 +13,7 @@ tags:
 related:
   - frontend-security
   - processing-api
-  - pages
+  - ui-pages
   - frontend-architecture
 ---
 

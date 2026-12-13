@@ -9,7 +9,7 @@ tags:
   - email-validation
   - xss-prevention
 related:
-  - auth-flow
+  - frontend-auth-flow
   - upload-ui
   - auth-api
   - processing-api

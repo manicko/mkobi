@@ -11,7 +11,7 @@ tags:
   - session-expiration
 related:
   - frontend-security
-  - pages
+  - ui-pages
   - auth-api
   - frontend-architecture
 ---

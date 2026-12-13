@@ -11,8 +11,8 @@ tags:
   - tanstack-query
 related:
   - fsd-structure
-  - pages
-  - auth-flow
+  - ui-pages
+  - frontend-auth-flow
   - frontend-security
   - auth-api
 ---

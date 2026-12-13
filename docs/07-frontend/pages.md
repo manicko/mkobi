@@ -11,7 +11,7 @@ tags:
   - profile
 related:
   - frontend-architecture
-  - auth-flow
+  - frontend-auth-flow
   - upload-ui
   - frontend-security
   - auth-api

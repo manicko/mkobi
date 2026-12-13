@@ -10,8 +10,8 @@ tags:
   - enums
 related:
   - frontend-architecture
-  - pages
-  - auth-flow
+  - ui-pages
+  - frontend-auth-flow
   - upload-ui
   - api-capability-inventory
 ---

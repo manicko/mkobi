@@ -34,13 +34,12 @@ Classes and verdicts
       reuse, an objective-shape violation, a malformed receipts block).
 
 ``WARN`` (printed, exit stays ``0``)
-    * ``docs-link`` - a broken anchor on the declared
-      :data:`KNOWN_BROKEN_ANCHORS` baseline, and a frontmatter ``related``
-      entry on the declared :data:`KNOWN_FRONTMATTER_GAPS` baseline. Every row
-      names its promotion owner (task ``394``, the task that corrects the
-      text). A broken anchor outside the list is a ``FAIL`` immediately, and a
-      declared row that now resolves is a ``FAIL`` too: a stale exemption may
-      not outlive its defect.
+    * ``docs-link`` / ``frontmatter`` - the declared
+      :data:`KNOWN_BROKEN_ANCHORS` and :data:`KNOWN_FRONTMATTER_GAPS` baselines
+      are empty, so neither class tolerates a defect: a broken anchor or a
+      dangling ``related`` entry is a ``FAIL`` immediately. A declared row that
+      now resolves is a ``FAIL`` too: a stale exemption may not outlive its
+      defect.
     * ``docs-inventory`` - a document the inventory does not classify and an
       inventory entry whose source does not exist, each naming owner ``394``.
       The current gap set is the declared :data:`KNOWN_INVENTORY_GAPS`
@@ -68,13 +67,15 @@ The declared baselines
 ======================
 
 Three tuples carry the defects this module tolerates, each row with a promotion
-owner. The anchor and inventory baselines are now empty:
+owner. All three are now empty:
 
 * :data:`KNOWN_BROKEN_ANCHORS` - empty. Every anchor under ``docs/`` resolves,
   so any broken anchor is a ``FAIL`` immediately; task ``395`` promotes nothing
   here because the class is already strict for new defects.
-* :data:`KNOWN_FRONTMATTER_GAPS` - ``(path, related-entry, owner)`` for the
-  eight ``related`` entries that name neither an id nor a path.
+* :data:`KNOWN_FRONTMATTER_GAPS` - empty. Every ``related`` entry names a
+  document id or an existing path, so a new dangling entry is a ``FAIL``
+  immediately; task ``401`` promotes nothing here because the class is already
+  strict for new defects.
 * :data:`KNOWN_INVENTORY_GAPS` - empty. The inventory classifies every
   ``docs/**`` document, so an unclassified document is a ``FAIL`` immediately;
   task ``395`` promotes nothing here because the class is already strict.
@@ -309,17 +310,10 @@ class DocsAuditResult:
 #: the class is already strict for new defects.
 KNOWN_BROKEN_ANCHORS: tuple[Baseline, ...] = ()
 
-#: The eight ``related`` entries that name neither a document id nor a path.
-KNOWN_FRONTMATTER_GAPS: tuple[Baseline, ...] = (
-    Baseline("docs/07-frontend/architecture.md", "auth-flow", PROMOTION_OWNER),
-    Baseline("docs/07-frontend/architecture.md", "pages", PROMOTION_OWNER),
-    Baseline("docs/07-frontend/auth-flow.md", "pages", PROMOTION_OWNER),
-    Baseline("docs/07-frontend/frontend-security.md", "auth-flow", PROMOTION_OWNER),
-    Baseline("docs/07-frontend/fsd-structure.md", "auth-flow", PROMOTION_OWNER),
-    Baseline("docs/07-frontend/fsd-structure.md", "pages", PROMOTION_OWNER),
-    Baseline("docs/07-frontend/pages.md", "auth-flow", PROMOTION_OWNER),
-    Baseline("docs/07-frontend/upload-ui.md", "pages", PROMOTION_OWNER),
-)
+#: Empty: every ``related`` entry names a document id or an existing path. An
+#: empty baseline means a new dangling entry is a ``FAIL`` immediately, so task
+#: 401 promotes nothing here - the class is already strict for new defects.
+KNOWN_FRONTMATTER_GAPS: tuple[Baseline, ...] = ()
 
 #: Empty: the inventory classifies every ``docs/**`` document. An empty baseline
 #: means an unclassified document is a ``FAIL`` immediately, so task 395 promotes
@@ -626,9 +620,9 @@ def check_frontmatter(
 
     A missing block or field, a malformed block, a duplicate id and an
     unresolvable ``related`` entry are ``FAIL``. The two root entry points are
-    exempt (see :data:`FRONTMATTER_EXEMPTIONS`). The eight live dangling
-    ``related`` entries are the declared baseline and report as ``WARN`` with
-    owner ``394``; a row that starts resolving is a stale exemption and fails.
+    exempt (see :data:`FRONTMATTER_EXEMPTIONS`). The declared baseline is empty,
+    so a dangling ``related`` entry fails at once; a row that starts resolving
+    is a stale exemption and fails too.
     """
     rows = KNOWN_FRONTMATTER_GAPS if baseline is None else baseline
     documents = docs_documents(root)
