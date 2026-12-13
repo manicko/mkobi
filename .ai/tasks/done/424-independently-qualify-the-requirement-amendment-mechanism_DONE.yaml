@@ -1,7 +1,7 @@
 id: '424'
 title: "Independently qualify the requirement-amendment mechanism"
 type: verification
-status: pending
+status: done
 priority: high
 risk: high
 roadmap_milestone: AMD-01
@@ -20,6 +20,7 @@ depends_on:
   - "422"
   - "423"
   - "425"
+  - "426"
 
 verifies:
   - "415"
@@ -32,6 +33,7 @@ verifies:
   - "422"
   - "423"
   - "425"
+  - "426"
 
 source_reference: .ai/plans/99-requirement-amendments.md
 source_section: >-
@@ -167,3 +169,31 @@ amendments:
       written as a mapping and a two-objective criterion collision, with the acceptance gate run for
       AMD-01 so the absence of a dict repr is observable rather than asserted. The original
       requirements stay above.
+  - actor: planner
+    date: 2026-12-12
+    field: depends_on
+    rationale: >-
+      REPLAN from the validation report AMD-01-independent-acceptance.md, blocking findings F-01 and
+      F-02. Task 426 re-pins the live region, makes the closure render/pin rule checkable and settles
+      the amendment authority as instrument with approved_by as role. The requalification cannot run
+      against the unfixed tree, so 424 now depends on 426; the original dependency list stays above.
+  - actor: planner
+    date: 2026-12-12
+    field: verifies
+    rationale: >-
+      Same REPLAN: 424 requalifies 426's two corrections, so 426 is added to the verified set and the
+      rerun must cite its evidence. The original list stays above.
+
+closure:
+  state: done
+  closed_by: validator
+  closed_at: 2026-12-13
+  revision: 70ff5810cd9ed622739fc8bc81b6796b88daeb90
+  evidence:
+    - ".ai/tasks/validation/AMD-01-independent-acceptance.md section 10 (re-qualification at 86f06b1c) — final verdict ACCEPTED."
+    - "Eight-item tally 8 PASS / 0 FAIL / 0 BLOCKED; the seven items that passed at 1a43bffd were re-run, not carried forward."
+    - "Five-module run 353 passed (state 110, acceptance 51, lifecycle 38, retention 31, render 41) plus controls (check_task_move 49, docs 33); ruff clean."
+    - "roadmap.py check: 0 fail, 29 warn (exit 0); docs-audit current; two renders byte-identical."
+    - "F-01 CLOSED: region digest = pin digest = 005c5da5… at 86f06b1c; render_pin_findings(1a43bffd) returns RENDER-PIN-STALE, render_pin_findings(86f06b1c) returns []."
+    - "F-02 CLOSED: authority is the instrument and approved_by the role in loader, CLI and gate; one matrix in planning_authority.py; live C8 loads and renders Authority: EB-1 / Approved by: product-owner."
+    - "OBJ-015 C1-C8 all PASS, with F-03 and F-04 recorded as non-blocking advisories; the AMD-01 acceptance decision remains the maintainer's."
