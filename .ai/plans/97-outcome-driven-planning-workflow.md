@@ -383,3 +383,51 @@ flowchart LR
 ```
 
 The same legend applies: solid arrow = `depends_on`; the batch has no non-task prerequisite, because the renderer and its `npx` authorisation already exist under the maintainer's 2026-12-13 decision.
+
+## Outstanding mechanism obligations (MNT-03, 2026-12-14)
+
+The acceptance attempt at `6c308a0d` measured four mechanism defects, and they are recorded here as
+PWF-01's outstanding obligation rather than as an open PWF-01 task. An open task would make the milestone's
+acceptance wait on the repair of the mechanism that accepts it, so the work is authored under a separate
+maintenance milestone and this plan carries the handoff only. This section changes no status, no claim and
+no acceptance record.
+
+| Finding | Defect at `6c308a0d` | Home |
+| --- | --- | --- |
+| `PWF-ACC-01` | the only evidence writer cannot record `criterion_fingerprint`, so the gate's "append a revalidated row carrying the current fingerprint" is unexecutable | `MNT-03` task `437` |
+| `PWF-ACC-02` | `achieve` accepts only `active`, `amend` refuses `achieved`, and `reopen` accepts only `deferred`/`rejected`, so an achieved objective cannot return to `active` | `MNT-03` task `437` |
+| `PWF-ACC-03` | the purge selects `.ai/research/383-...` and `done/383-...` and then refuses the whole pass because live records cite them | `MNT-03` task `438` |
+| `PWF-ACC-04` | the owned `pwf-01-mermaid-render/` directory keeps 9 `*.mmd`, `*.svg`, `*.py` and `__pycache__` files because `_add_mentioned` admits only `.md`/`.txt`/`.yaml` | `MNT-03` task `438` |
+
+The obligation is discharged at the MNT-03 landing revision `R`, never at `d13f07d2`: the fingerprint and
+the reopen path do not exist before it. The order is exactly:
+
+```text
+# 1. reopen the achieved objective; this appends the prior result as history
+uv run --no-sync python .ai/tools/roadmap.py objective reopen OBJ-001 \
+  --actor maintainer --rationale "<the amendment and its authority>" --apply
+
+# 2. re-achieve with the nine unchanged rows carried from the retained prior result
+#    plus the C8 row carrying the effective fingerprint measured at R
+uv run --no-sync python .ai/tools/roadmap.py objective achieve OBJ-001 \
+  --decided-by maintainer --summary "<summary>" --rationale "<rationale>" \
+  --evidence "C1|tests/test_planning_state.py|R|<observation>" \
+  ... \
+  --evidence "C8|docs/ROADMAP.md|R|<observation>|8b1a9980d0f580c0" --apply
+
+# 3. the gate, then the acceptance pass
+uv run --no-sync python .ai/tools/roadmap.py milestone accept-check PWF-01
+uv run --no-sync python .ai/tools/roadmap.py milestone accept-apply PWF-01 \
+  --accepted-by maintainer --revision R --apply
+```
+
+The C8 fingerprint is `8b1a9980d0f580c0` at `d13f07d2`; the gate recomputes it from the effective text, so
+if the effective text changes before `R` the printed fingerprint is the one to supply. Step 2 supplies every
+mandatory criterion because `achieve_objective` never reads the task queue and never treats the retained
+prior result as a fresh proof; only the amended criterion needs the new fingerprint. After task `438` the
+purge retains `.ai/research/383-...` and `done/383-...` instead of refusing, and after task `437` the C8
+blockers are executable rather than contradictory. The re-achievement at `R` also clears the two
+live-corpus tests that are red at `d13f07d2` for the same row
+(`tests/test_planning_state.py::test_the_live_corpus_reports_no_stale_evidence` and
+`::test_live_corpus_finding_classes_are_the_declared_ones`); `MNT-03` is accepted after this gate, never
+before it. Until both tasks land, this milestone stays `in-progress` and `accept-check` keeps refusing.

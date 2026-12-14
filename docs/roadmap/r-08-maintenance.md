@@ -64,6 +64,32 @@ are read at their source:
 - [`.ai/objectives.yaml`](../../.ai/objectives.yaml) — `OBJ-020`, its scope, criteria and continuation.
 - [The generated roadmap](../ROADMAP.md) — the milestone hierarchy and the blocked task.
 
+## MNT-03
+
+The planning transitions and the acceptance purge honour the rules the repository already states. `MNT-03`
+carries the four mechanisms that were red at PWF-01's acceptance attempt `6c308a0d`: the evidence writer
+cannot bind a criterion fingerprint, an achieved objective cannot be reopened, the purge refuses an
+artifact a live consumer cites instead of retaining it, and an owned render directory is only half-purged.
+
+The rules are already normative and are linked, not restated: evidence binds to the effective criterion
+through `criterion_fingerprint` in [Validation and rework](../00-overview/development-process.md#validation-and-rework);
+an achieved objective is reopened and the affected criterion revalidated in
+[Objective lifecycle](../00-overview/development-process.md#objective-lifecycle) and
+[Criterion amendments](../00-overview/development-process.md#criterion-amendments); and a milestone
+artifact is deleted at acceptance, with the live-consumer exception and the owned-directory rule, in
+[Retention and hygiene](../00-overview/development-process.md#retention-and-hygiene).
+
+The authoritative records are read at their source:
+
+- [`.ai/roadmap.yaml`](../../.ai/roadmap.yaml) — the `MNT-03` row: identity, state, owner, review date and
+  acceptance conditions.
+- [`.ai/plans/105-planning-mechanism-repairs.md`](../../.ai/plans/105-planning-mechanism-repairs.md) — the
+  plan: the four measured findings, the home decision, the two tasks, their evidence and the execution
+  order.
+- [`.ai/objectives.yaml`](../../.ai/objectives.yaml) — `OBJ-021`, its scope and criteria.
+- [The generated roadmap](../ROADMAP.md) — the milestone hierarchy, the open tasks and their dependency
+  edges.
+
 ## Navigation
 
 

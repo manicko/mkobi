@@ -1854,3 +1854,66 @@ objectives:
       visible as blocked, never passed.
 
       '
+- id: OBJ-021
+  statement: 'The planning transitions and the acceptance purge honour the rules the repository already
+    states: a criterion''s evidence can be bound to its effective text by the only writer, an achieved
+    objective can be reopened, revalidated and re-achieved with its prior outcome retained, and an acceptance
+    purge retains any artifact a live consumer still cites while deleting an owned artifact directory
+    in full.'
+  owner: tech-lead
+  milestone: MNT-03
+  kind: maintenance
+  maintenance_justification: 'Each repair restores behaviour the repository already promises: Validation
+    and rework binds evidence to the criterion fingerprint, Objective lifecycle and Criterion amendments
+    state that an achieved objective is reopened before its criterion is revalidated, and Retention and
+    hygiene deletes a milestone''s own artifacts at acceptance. The mechanisms are red at 6c308a0d and
+    block no product behaviour, so the work is maintenance by construction - the same classification the
+    mandatory-gate, retention and acceptance-report repairs carry.'
+  scope: 'The two mechanism seams and nothing else: the evidence writer (EvidenceDraft, the objective
+    achieve CLI and planning_lifecycle._evidence_document) and the reopen transition (planning_lifecycle.reopen_objective
+    and the amendment record that keeps a prior result); and the acceptance purge scope in planning_retention.py
+    that selects research records, done records, reports and an owned render directory, together with
+    its regression fixtures and the retention clause. It does not absorb PWF-01, OBJ-001 or its re-acceptance,
+    task 428 or the recorded change class, MNT-01 or MNT-02, any product behaviour, the decision register,
+    the archive and receipt protocol, any validation report or any record in the neon-pixel worktree.'
+  state: active
+  criteria:
+  - id: C1
+    statement: 'The only evidence writer records the effective criterion''s content fingerprint and an
+      achieved objective returns to active with its prior result retained as attributed history, so an
+      amended criterion can be re-proved and re-achieved: a fingerprinted row proves the effective text,
+      a fingerprint-less row stays stale on an amended criterion, an achieved objective reopens and re-achieves
+      with the prior result readable in the amendment history, and an active objective still refuses a
+      reopen.'
+    mandatory: true
+    requires_discovery: false
+  - id: C2
+    statement: 'An acceptance purge retains an artifact a live consumer cites and deletes an owned directory
+      in full: the disposable scope excludes a record cited by an active or deferred objective, a non-terminal
+      task or the plan of a non-live milestone, every file under an owned render directory whose name
+      carries the milestone token is deleted whatever its suffix, the two-way mutual-report fixture is
+      unchanged, and a forced foreign artifact is still refused by the preflight.'
+    mandatory: true
+    requires_discovery: false
+  sources:
+  - source: .ai/plans/105-planning-mechanism-repairs.md
+    section: The four measured defects at 6c308a0d
+    findings:
+    - PWF-ACC-01
+    - PWF-ACC-02
+    - PWF-ACC-03
+    - PWF-ACC-04
+  - source: .ai/tools/planning_lifecycle.py
+    section: _evidence_document, achieve_objective and reopen_objective
+    findings:
+    - PWF-ACC-01
+    - PWF-ACC-02
+  - source: .ai/tools/planning_retention.py
+    section: purge_scope, _add_research, _add_done_records, _add_mentioned and the cleanup preflight
+    findings:
+    - PWF-ACC-03
+    - PWF-ACC-04
+  - source: docs/00-overview/development-process.md
+    section: Validation and rework; Objective lifecycle; Criterion amendments; Retention and hygiene
+    findings: []
+  amendments: []

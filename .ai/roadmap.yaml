@@ -307,3 +307,14 @@ milestones:
       - "C1 · OBJ-020/C1 - post-integration hosted CI evidence"
       - "C2 · OBJ-020/C2 - honest verdict, red returns rework"
 
+  - id: MNT-03
+    track: mnt
+    title: Planning mechanism repairs
+    status: planned
+    owner: tech-lead
+    plan: .ai/plans/105-planning-mechanism-repairs.md
+    review_by: 2027-01-15
+    accepts_when:
+      - "C1 · OBJ-021/C1 - writer and reopen alignment"
+      - "C2 · OBJ-021/C2 - retention selection completeness"
+
