@@ -18,6 +18,45 @@ related:
 - It is not a state store: it holds no task state and redefines no acceptance condition.
 - `.ai/roadmap.yaml` owns milestone state, `.ai/tasks/` owns task state, and the track files under `roadmap/` own the detail.
 
+## How to read this file
+
+The file is hand-written prose around two generated regions. The hand-written parts are this Purpose,
+the Tracks table, the Gates diagram and the Archive note; they are edited by hand and state no
+milestone status. The generated regions are the `Now` table and everything between the
+`roadmap-tree` markers — the milestone summary, the global milestone map, one hierarchy per
+milestone, the dependency graph, the legend and the integrity findings. `roadmap.py render` rewrites
+both regions from `.ai/roadmap.yaml`, `.ai/objectives.yaml` and `.ai/tasks/`, and `roadmap.py check`
+refuses a region that differs byte for byte from what `render` produces.
+
+The two regions answer different questions. `Now` is the short answer for a reader who wants the open
+work: one row per current milestone, its owner, its open-task count and its next action. The tree is
+the answer for a reader who wants the order, because it carries what a table cannot — the hierarchy
+(which tasks belong to which milestone, and which objective a milestone serves) and the dependency
+graph (which task releases which, which input is an external gate, and which prerequisite the queue
+cannot resolve). The integrity findings beneath the tree name every contradiction the renderer found,
+with the owner who resolves it.
+
+The legend the tree ends with fixes the palette: purple is a milestone, amber an objective, light blue
+an open task and green a decision, while red marks an owned blocker or an unresolved reference. Colour
+is an entity cue and the label carries the state, so a reader without colour loses nothing: a blocked
+entity is labelled `blocked`, a terminal one `done` or `accepted`, and a cancelled or superseded one
+`cancelled` or `superseded`. Only the label is normative.
+
+## Regenerating the generated regions
+
+Run these from the repository root, in this order:
+
+```powershell
+uv run --no-sync python .ai/tools/roadmap.py render
+uv run --no-sync python .ai/tools/roadmap.py check
+```
+
+`render` rewrites both regions; `check` byte-compares them with the registry, the objective ledger and
+the task queue, resolves every link under this file and `roadmap/`, and exits `1` on any failure.
+`.\Makefile.ps1 roadmap-render` and `.\Makefile.ps1 roadmap-check` are the same two commands, and the
+`Roadmap contract` step of the CI workflow runs the second one. Neither needs a service or a
+credential. The registry wins on any disagreement, and prose outside the markers never restates it.
+
 ## Now
 
 <!-- BEGIN:now -->
@@ -1077,6 +1116,7 @@ Colour is an entity cue; the label carries the state.
 | [Identity and access (IA)](roadmap/r-03-identity-access.md) | Database concurrency, authentication, authorization and the security baseline. |
 | [Theiss row reduction and append (TRR)](roadmap/r-04-theiss-row-reduction.md) | Theiss stored-grain reduction and additive APPEND for managed dashboards. |
 | [Dashboard interaction (DAI)](roadmap/r-05-dashboard-interaction-architecture.md) | Draft/applied interaction standard, render isolation and options-only computation for dashboards. |
+| [Outcome-driven planning (PWF)](roadmap/r-06-planning-workflow.md) | Objective-led planning, one typed record per fact, documentation drift gates, the generated roadmap and evidence-gated acceptance. |
 | [Dashboard performance (PERF)](roadmap/r-05-dashboard-performance.md) | One canonical transformation per member and derived completeness for every dashboard template. |
 | [Test environment and queue hygiene (MAINT)](roadmap/r-06-maintenance-quality.md) | Test harness and isolation defects, command documentation drift, and one census field's necessity. |
 
