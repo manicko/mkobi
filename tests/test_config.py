@@ -188,13 +188,23 @@ class TestSettingsBase:
     """Base class for settings tests."""
 
     @pytest.fixture(autouse=True)
-    def clean_env(self):
+    def clean_env(self, monkeypatch: pytest.MonkeyPatch):
         """Clean up environment variables after each test.
 
         ``MANAGED_BATCH__`` is included deliberately: the managed-batch limits
         are otherwise leaked into a later test from a developer shell or a
         capacity ``.env``, and a test that forgets to delete one of the
         seventeen names becomes machine-dependent.
+
+        The volume budget override goes through ``monkeypatch`` rather than a
+        raw ``os.environ`` write. A raw write here outlived the fixture in a
+        mixed session: the fixture's setup raised the budget to the guarded-tier
+        value while the harness pins it to ``0``, and the undo order left the
+        raised value in the environment for every later module - which turned
+        the reconciler's budgeted sweep call into a ``TypeError`` per tick
+        against the older stubs. ``monkeypatch`` is undone in the same ordered
+        teardown as every other key, so the harness value is what a later module
+        observes.
         """
         # Save current variables
         env_backup: dict[str, str] = {
@@ -221,12 +231,10 @@ class TestSettingsBase:
         # settings that must satisfy the deployed-tier rule, so a test that does
         # not explicitly pin the budget gets the 50 GiB default; a case that
         # exercises the disabled/zero path sets it explicitly.
-        os.environ.setdefault(
+        monkeypatch.setenv(
             "UPLOAD__DATA_VOLUME_BUDGET_BYTES",
             str(53_687_091_200),
         )
-        if os.environ["UPLOAD__DATA_VOLUME_BUDGET_BYTES"] == "0":
-            os.environ["UPLOAD__DATA_VOLUME_BUDGET_BYTES"] = str(53_687_091_200)
         yield
         # Clean up test variables
         for key in list(os.environ.keys()):

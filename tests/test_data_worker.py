@@ -50,6 +50,26 @@ from mkobi.workers.data_worker import (
 )
 
 
+def test_the_harness_volume_budget_is_still_zero_after_earlier_modules() -> None:
+    """The volume budget is a harness constant that no module may leave raised.
+
+    ``tests/test_config.py`` raises ``UPLOAD__DATA_VOLUME_BUDGET_BYTES`` to its
+    guarded-tier value for its own cases. A raw ``os.environ`` write there once
+    survived that module's teardown, so this module's reconciler took the
+    budgeted sweep path and the stubs below raised ``TypeError`` on every tick -
+    the six pressure-looking failures, a 135/s traceback storm and the OOM.
+    The fixture now restores through ``monkeypatch``; this assertion is the
+    post-condition and has teeth exactly in a mixed session, because a selected
+    run starts from the harness value.
+    """
+    import os
+
+    from mkobi.config import get_config
+
+    assert os.environ.get("UPLOAD__DATA_VOLUME_BUDGET_BYTES") == "0"
+    assert get_config().upload.data_volume_budget_bytes == 0
+
+
 class FakeAsyncRedis:
     """Minimal in-memory async Redis double for lease tests.
 
@@ -420,7 +440,14 @@ class TestReconcilerLoop:
             settlements.append(len(settlements))
             return 0
 
-        def file_sweep(max_age_hours=None):
+        def file_sweep(
+            max_age_hours=None,
+            *,
+            budget_bytes=None,
+            staged=None,
+            entry_budget=None,
+            seconds_budget=None,
+        ):
             return CleanupResult()
 
         with (
@@ -462,7 +489,14 @@ class TestReconcilerLoop:
             settlements.append(len(settlements))
             return 0
 
-        def file_sweep(max_age_hours=None):
+        def file_sweep(
+            max_age_hours=None,
+            *,
+            budget_bytes=None,
+            staged=None,
+            entry_budget=None,
+            seconds_budget=None,
+        ):
             files.append(len(files))
             return CleanupResult()
 
@@ -824,7 +858,14 @@ class TestReconcilerLoop:
         async def settlement_sweep(*, status=None, session=None, now=None):
             return 0
 
-        def file_sweep(max_age_hours=None):
+        def file_sweep(
+            max_age_hours=None,
+            *,
+            budget_bytes=None,
+            staged=None,
+            entry_budget=None,
+            seconds_budget=None,
+        ):
             return CleanupResult(deleted=2, failed=3)
 
         lease = ReconcilerLease(FakeAsyncRedis())
@@ -933,7 +974,14 @@ class TestReconcilerLoop:
             settlements.append(len(settlements))
             return 0
 
-        def file_sweep(max_age_hours=None):
+        def file_sweep(
+            max_age_hours=None,
+            *,
+            budget_bytes=None,
+            staged=None,
+            entry_budget=None,
+            seconds_budget=None,
+        ):
             files.append(len(files))
             return CleanupResult()
 
@@ -992,7 +1040,14 @@ class TestReconcilerLoop:
             calls.append("orphan")
             return 0
 
-        def file_sweep(max_age_hours=None):
+        def file_sweep(
+            max_age_hours=None,
+            *,
+            budget_bytes=None,
+            staged=None,
+            entry_budget=None,
+            seconds_budget=None,
+        ):
             calls.append("files")
             return CleanupResult()
 
@@ -1075,7 +1130,14 @@ class TestReconcilerLoop:
         async def orphan_sweep(timeout_minutes=None, session=None):
             return 0
 
-        def file_sweep(max_age_hours=None):
+        def file_sweep(
+            max_age_hours=None,
+            *,
+            budget_bytes=None,
+            staged=None,
+            entry_budget=None,
+            seconds_budget=None,
+        ):
             file_calls["n"] += 1
             if file_calls["n"] == 1:
                 return CleanupResult(deleted=3, failed=1)
@@ -1203,7 +1265,14 @@ class TestReconcilerLoop:
         async def settlement_sweep(*, status=None, session=None, now=None):
             return 0
 
-        def file_sweep(max_age_hours=None):
+        def file_sweep(
+            max_age_hours=None,
+            *,
+            budget_bytes=None,
+            staged=None,
+            entry_budget=None,
+            seconds_budget=None,
+        ):
             started.set()
             assert release.wait(timeout=10), "the test never released the sweep"
             return CleanupResult(deleted=4, failed=3)
@@ -1303,7 +1372,14 @@ class TestReconcilerLoop:
         async def settlement_sweep(*, status=None, session=None, now=None):
             return 0
 
-        def file_sweep(max_age_hours=None):
+        def file_sweep(
+            max_age_hours=None,
+            *,
+            budget_bytes=None,
+            staged=None,
+            entry_budget=None,
+            seconds_budget=None,
+        ):
             calls.append(len(calls))
             started.set()
             try:
