@@ -317,32 +317,32 @@ the test database itself (`setup_test_database`).
 
 #### Test Stack Memory
 
-`test-app` runs the single-process gate with **3 GiB** of memory (raised from 1 GiB
-on 2026-12-13; the 512 MiB reservation is unchanged). The value is measured, not
-chosen: the covered gate at revision `d9747548` peaked at **2,821,636,096 B
-(2.63 GiB)**, read from the run container's cgroup `memory.peak`
+`test-app` runs the single-process gate with **1536 MiB** of memory (the 512 MiB
+reservation is unchanged). The value follows the gate's measured peak, not the
+other way round: the covered gate on 2026-12-14 peaked at **976,441,344 B
+(931 MiB)**, read from the run container's cgroup `memory.peak`
 (`docker exec <container> cat /sys/fs/cgroup/memory.peak`, sampled every 30 s
-alongside `docker stats`), with 1,071 MiB free on the Windows host at the start.
-At the old 1 GiB ceiling the same gate was OOM-killed (exit 137,
-`OOMKilled=true`, `memory.peak` equal to the limit) at 3,247 passed / 6 failed;
-a disposable 2 GiB override reproduced that at the same point.
+alongside `memory.current`), for the run that finally completed -
+`5050 passed, 139 skipped, 1 deselected` in 32 min 23 s, exit 0, coverage
+**87.75 %** against the 65 % floor. 1536 MiB is that peak plus about 65 %.
+
+The 1 GiB value this replaced did not fail for want of working set. A test module
+raised `UPLOAD__DATA_VOLUME_BUDGET_BYTES` to its guarded-tier value with a raw
+`os.environ` write that outlived the module, so every later test's reconciler
+took the *budgeted* sweep call while `TestReconcilerLoop`'s stubs still accepted
+only the unbudgeted signature. The sweep raised `TypeError` on every tick: 85,513
+logged tracebacks in 10.5 minutes, 575 MB of anonymous growth, and the cgroup OOM
+at a limit the suite does not actually need. Both halves are fixed in the test
+layer (`tests/test_config.py` restores the env through `monkeypatch`;
+`tests/test_data_worker.py` accepts `budget_bytes`, `staged`, `entry_budget` and
+`seconds_budget`), and with the storm gone the same suite peaks at 931 MiB.
 
 **This is a test-harness limit approved by the maintainer. It is not a product
 envelope and it is not a `PERF-R3` precedent**: `PERF-R3` keeps its full force -
 no performance finding may be closed by spending more CPU, memory, timeouts, caps
-or budgets - and no production or development limit moves with this value.
-
-Two facts about the remaining bound, so the next reader does not mistake the
-ceiling for a fix. At 3 GiB the container never reached its own limit (peak
-2.63 GiB) and the process was still killed (exit 137, no summary, no coverage
-report) at `tests/test_data_worker.py::TestReconcilerLoop::
-test_shutdown_waits_for_the_offloaded_sweep_before_the_lease_is_released`, with
-Docker's VM at its own memory edge (the VM reports 3,916 MiB total). The
-container ceiling is therefore no longer the binding constraint; the host's
-Docker VM allocation is, and changing that is host-level tuning owned by task
-`382`. Separately, the six `TestReconcilerLoop` cases fail even at a ceiling the
-container does not reach, and pass alone (128) and with the modules before them
-(174): they are a separate defect, not a symptom of this ceiling.
+or budgets - and no production or development limit moves with this value. A
+ceiling raised to pay for a leak is the mistake this section records; the value
+here is derived from a gate that completes.
 
 #### The Test Stack Runs the Working Tree
 
