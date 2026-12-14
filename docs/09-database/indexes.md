@@ -91,14 +91,28 @@ CREATE INDEX idx_aggregated_data_dashboard_graph ON aggregated_data(dashboard_id
 CREATE INDEX idx_aggregated_data_dims_gin ON aggregated_data USING GIN (dims);
 ```
 
-**Purpose:** A GIN index declared on the `dims` column. It is currently **unused by the
-application**, and that is a recorded, accepted state — not a justification for the
-index. The backend emits **no** JSONB operator that a GIN index on a bare `dims`
-column can serve, so the read continues to be served by
-`idx_aggregated_data_dashboard_graph`. The index is retained by decision; a separate
-decision record (`D-14-B`, plan 14) owns that and records the choice to keep it.
+**Purpose:** A GIN index on the `dims` column, and **the readiness presence probe
+uses it**. `AggregatedDataRepository.dimension_presence_statement` emits
+`dims ? :key` (bind-typed as text, the jsonb key-existence operator the default
+`jsonb_ops` opclass indexes) for the field a request's vocabulary probe left
+silent. Whether the planner takes the GIN depends on the key's distribution
+across the store; the three answers were measured on the delivery store at the
+reachable shape (a standalone 100,000-row dashboard as a minority of a
+777,349-row table, planner defaults, `EXPLAIN (ANALYZE, BUFFERS)`, 2026-12-14):
 
-**What the filter predicates actually use.** `AggregatedDataRepository._graph_filter_conditions`
+| answer | measured path | rows examined | time |
+|---|---|---:|---:|
+| key present on this dashboard | Index Only Scan on `idx_aggregated_data_dashboard_id` (1 row) + 1-row Seq Scan | 2 | 0.017-0.031 ms |
+| key absent here, carried by 269,892 corpus rows | Seq Scan of the whole table (the GIN's candidate set is too large to win) | 777,350 | 3.6-4.2 s |
+| key absent from the store entirely | **Bitmap Index Scan on `idx_aggregated_data_dims_gin`** (0 index tuples) + Bitmap Heap Scan | 1 | 0.034 ms |
+
+The third answer exists only because the GIN's posting list is empty: without the
+index it becomes the same whole-table scan the second answer already pays. The
+index is therefore kept on a live measurement, not on a declaration — decision
+`PERF-R10` in the [decision register](../00-overview/decision-register.md), with
+the gate evidence in `tests/test_aggregated_dims_index_gate.py`.
+
+**What the *filter* predicates use.** `AggregatedDataRepository._graph_filter_conditions`
 builds one predicate per submitted filter key, over the `dims` column:
 
 | Submitted value | Compiled predicate | Reaches `idx_aggregated_data_dims_gin`? |
@@ -110,12 +124,14 @@ builds one predicate per submitted filter key, over the `dims` column:
 
 **Which operators are reachable, corrected.** Only the **extraction** operators —
 **`->>`**, **`->`**, **`#>`** and **`#>>`** — are unreachable on this index shape; none
-is a GIN-indexable operator for a bare column, and none is what the code emits. What
-makes them unreachable is that they **return `text` or `jsonb`**, not a key-containment
-result, so the default `jsonb_ops` opclass does not index them. That is the precise
-claim; it is **not** true that `@>` is unreachable, and **not** true that
-`jsonb_exists_any` is unreachable:
+is a GIN-indexable operator for a bare column. What makes them unreachable is that
+they **return `text` or `jsonb`**, not a key-containment result, so the default
+`jsonb_ops` opclass does not index them. That is the precise claim; it is **not**
+true that `@>` is unreachable, and **not** true that `jsonb_exists_any` is
+unreachable:
 
+- **`?` (key existence) reaches it**, and is what the readiness probe emits: the
+  third row of the table above is a Bitmap Index Scan on this index.
 - **`@>` (containment) does reach it.** A predicate such as `dims @> '{"year":"2024"}'`
   produces a **Bitmap Index Scan** on this index whenever the planner is not permitted
   to fall back to a sequential scan (`enable_seqscan = off`). A previous revision of
@@ -131,15 +147,18 @@ claim; it is **not** true that `@>` is unreachable, and **not** true that
   listed `jsonb_exists_any` among the unreachable operators; that was false and is
   corrected here.
 
-`pg_stat_user_indexes` reports `idx_scan = 0` for this index, which is consistent with
-the predicates above: **nothing the application emits today is GIN-indexable on this
-index.** The index is unreachable from the emitted predicate forms, not from `@>`,
-`@@` or `?|`.
+`pg_stat_user_indexes` reports `idx_scan = 0` for this index on a quiet store. That
+counter cannot separate "unused" from "unexercised": it was read in a window in
+which no readiness probe ran. The use above is measured with `EXPLAIN (ANALYZE,
+BUFFERS)` on a live presence statement, not inferred from the counter.
 
-**Note:** GIN is not the optimal index type for the queries this schema runs. The speed
-comparison that used to be quoted here does not reproduce. GIN index size tracks the
-number of distinct keys and distinct values per document rather than the row count, so
-no per-volume write-cost constant can be derived from it.
+**Note:** GIN is not the optimal index type for the range-shaped queries this schema
+runs, and its write cost travels with every upsert. It is kept because one live
+answer path needs it (`PERF-R10`); a change to that assessment needs a delivery-store
+measurement in which no live answer uses it. GIN index size tracks the number of
+distinct keys and distinct values per document rather than the row count (43.3 MiB
+here, `pg_relation_size`), so no per-volume write-cost constant can be derived from
+it.
 
 ---
 
@@ -265,6 +284,19 @@ text("((dims)::text)")
 ```
 
 A plain column reference (`AggregatedData.dims`) would fail with `InvalidColumnReferenceError` because no unique index matches that specification.
+
+**Measured size, width and bloat** (delivery store, 677,349 rows, 2026-12-14;
+decision `PERF-R11`): the relation is **317,923,328 B (303.2 MiB)** while the
+`dims::text` keys it copies total 139,556,265 B (133 MiB) at an average of
+206.0 B (`octet_length(dims::text)`: min 127, p50 202, p95 250, max 282).
+`pgstattuple` puts 178,935,320 B (56.3 %) in tuple data and 110,590,940 B
+(34.79 %) in free space; `pgstatindex` reports 0 empty and 0 deleted pages,
+leaf density 63.37 % and leaf fragmentation 47.64 %. The free space is inside
+leaf pages from page splits on a random-UUID key, **not** reclaimable dead
+entries: a fresh build would approach ~90 % density (~200 MiB, ~30 % smaller),
+at the cost of one `REINDEX CONCURRENTLY` whose gain new inserts erode. The
+rebuild is an operator recommendation, not an action the application or a
+migration takes; the index definition and the conflict target are unchanged.
 
 ### `idx_aggregated_data_dashboard_graph_audience`
 

@@ -87,11 +87,14 @@ CREATE TABLE aggregated_data (
 - `idx_aggregated_data_graph_id` — B-tree index on `graph_id`
 - `idx_aggregated_data_dashboard_id` — B-tree index on `dashboard_id`
 - `idx_aggregated_data_dashboard_graph` — Composite B-tree index on `(dashboard_id, graph_id)`
-- `idx_aggregated_data_dims_gin` — GIN index on `dims`. It would serve `@>` containment
-  queries, but **the application emits none**: the filter predicates use `->>`
-  extraction (`=` for a scalar, `IN (…)` for a list), which does not reach this index.
-  Declared and unused — see [Indexes](./indexes.md#4-idx_aggregated_data_dims_gin)
-- `uq_aggregated_data_dashboard_graph_dims` — Unique index on `(dashboard_id, graph_id, dims::text)` for UPSERT conflict detection. Row identity treats a JSON `null` dimension value and the empty string `""` as **distinct** (see [Dimension identity](#dimension-identity)).
+- `idx_aggregated_data_dims_gin` — GIN index on `dims`. The *filter* predicates use
+  `->>` extraction (`=` for a scalar, `IN (…)` for a list), which does not reach it;
+  the **readiness presence probe** emits `dims ? :key`, which does, and the planner
+  takes the index for a key absent from the store entirely (an empty bitmap, 1 tuple,
+  0.034 ms measured on the delivery store at the reachable shape). It is kept on that
+  live measurement, not on a declaration (`PERF-R10`) — see
+  [Indexes](./indexes.md#4-idx_aggregated_data_dims_gin)
+- `uq_aggregated_data_dashboard_graph_dims` — Unique index on `(dashboard_id, graph_id, dims::text)` for UPSERT conflict detection. Row identity treats a JSON `null` dimension value and the empty string `""` as **distinct** (see [Dimension identity](#dimension-identity)). Measured 317,923,328 B (303.2 MiB) over 677,349 rows at a 206.0 B average key, 63.37 % leaf density and 34.79 % free space (`PERF-R11`); a `REINDEX CONCURRENTLY` is an operator recommendation, not a change this schema makes.
 
 **JSONB normalization note:** The `dims` column uses recursive key sorting plus injective scalar canonicalisation before writes. Key sorting ensures that `{"a": 1, "b": 2}` and `{"b": 2, "a": 1}` produce identical JSONB representations; canonicalisation ensures that a missing value (JSON `null`) and the empty string `""`, and a non-finite number and the text `"nan"`, are distinct identities. Together they make the unique index on `dims::text` a reliable UPSERT conflict target *and* injective.
 
@@ -203,6 +206,11 @@ the DDL and downgrade are owned by
 
 Row identity on `aggregated_data` is the unique index `uq_aggregated_data_dashboard_graph_dims` over `(dashboard_id, graph_id, dims::text)`, so the canonical form of each dimension value must be **injective** — two logically distinct categories must never share one stored row.
 
+**Measured width** (delivery store, 677,349 rows, 2026-12-14; `PERF-R11`): the
+canonical `dims::text` identity averages **206.0 B** (min 127, p50 202, p95 250,
+max 282) and the unique index that stores it is **303.2 MiB** - 56 % tuple data,
+34.8 % free space from random-order page splits, and no dead entries.
+
 The numeric and null arms are **one** rule, `utils/dimension_identity.py::render_dimension_scalar`, applied by `data/storage/manager.py::_canonicalize_dim_scalar` at every write surface and by the read path's filter predicate — so a filter value renders exactly as the identity that was stored (DP-205). The service layer (`services/aggregation_service.py::_coerce_dim_value`) deliberately keeps native scalars: the rule is applied once, at the storage boundary, where the rendered value and the `((dims)::text)` conflict target are provably identical.
 
 | Input | Stored form |
@@ -295,6 +303,14 @@ Using `AggregatedData.dims` (a plain column reference) would generate `ON CONFLI
 **Affected methods:** `StorageManager.upsert_aggregate()` (single-row UPSERT) and `StorageManager._bulk_upsert()`, which delegates the set-based statement to `StorageManager._write_set_based()`.
 
 **Bind form:** the rows of one chunk are bound as a single typed JSON document — one `JSONB` bind plus one dashboard UUID bind — and expanded by `jsonb_to_recordset` into the insert-from-select, so a statement carries two parameters regardless of its row count; the conflict target and the canonical `dims` are unchanged. The conflict action still assigns `excluded.metrics` (a **replace**), which is what every generic and legacy caller keeps; the managed APPEND path pre-merges the incoming document additively before this unchanged UPSERT (see [APPEND additive merge](#append-additive-merge-managed-write-contract)). The single document replaced the array form because that form encoded every UUID and JSON value client-side per row, and that encoding dominated the write's client CPU.
+
+**Measured shape** (delivery store, 677,349 rows, 2026-12-14; `PERF-R11`): the
+arbiter is 317,923,328 B (303.2 MiB); the keys it copies total 139,556,265 B at a
+206.0 B average; `pgstattuple`/`pgstatindex` report 63.37 % leaf density, 34.79 %
+free space, and 0 empty or deleted pages. The free space is page-split density on
+a random-UUID key, not dead entries: `REINDEX CONCURRENTLY` would recover roughly
+30 % once and regress as inserts continue, so it is an operator recommendation,
+never a migration or an application change.
 
 #### APPEND additive merge (managed write contract)
 
