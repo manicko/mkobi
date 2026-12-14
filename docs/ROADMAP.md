@@ -34,6 +34,7 @@ related:
 | [PERF-02](roadmap/r-05-dashboard-performance.md#perf-02) | in-progress | tech-lead | 1 | 386 - Audit, research, decide and apply the publication phase's dominant term |
 | [PERF-02](roadmap/r-05-dashboard-performance.md#perf-02) | in-progress | tech-lead | 3 | 386 - Audit, research, decide and apply the publication phase's dominant term |
 | [MAINT-01](roadmap/r-06-maintenance-quality.md#maint-01) | in-progress | tech-lead | 4 | 381 - Raise the test-app container memory so the full gate runs in one process |
+| [MAINT-01](roadmap/r-06-maintenance-quality.md#maint-01) | in-progress | tech-lead | 4 | 383 - Diagnose and fix the mixed-session defect that hangs `test-fresh` |
 | [M03](roadmap/r-02-m03-release.md#m03) | blocked | maintainer | 2 | Maintainer publishes the PR workflow, runs the hosted pilot, and supplies the registry and rollback inputs |
 <!-- END:now -->
 

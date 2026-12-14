@@ -166,6 +166,25 @@ state lives in the task files and is joined to this milestone through `roadmap_m
 page carries no task status, no count of what remains and no evidence link. Acceptance is the
 maintainer's gate and is decided at a pinned revision, not by registration.
 
+### Acceptance
+
+Accepted by the maintainer on 2026-12-14 at **`83c89a17`**. Judged against that tree; later work
+does not reopen it.
+
+| Accepts-when bullet | Closed by, at `83c89a17` |
+| --- | --- |
+| Dominant term re-derived, with statement and index evidence at the recorded scale | The `386` split (§6.3) reconciled to `store_ms` with an explicit residual; `390`'s two-path profile; the live delivery-store presence measurement in `388` (`PERF-R10`, `PERF-R11`) |
+| Every applied change from that measurement, own before/after, rejected candidates named | `L1` shipped (span 8.85–10.91 s, output identity over 677,349 rows); `L2` built, measured at 5.05–5.75 s and rejected on the one-authoritative-schema principle; `L3`/`L4` unspent with cumulative reopening conditions |
+| No forbidden substitute | Nothing in the product moved; the only ceilings moved are the test stack (`PERF-R5`) and the host VM, both labelled and neither a product envelope |
+| T1 effect reported with the spread as the threshold, and what was not accelerated listed | `L1`'s phase delta is reported as lying inside the window's spread and is **not** claimed; the untouched shares and the untimed remainder are recorded in the licence record |
+| Bimodality explained or recorded as not reproduced | `386` §6.5: not reproduced as two discrete modes at corpus scale, with the flush distribution and the negative correlation attached |
+| Environment reused, or a re-pin with its cause | The D0 re-pin plus `390`'s duty-cycle measurement (26.8–33.0 % of wall time lost) |
+
+What the milestone produced: `L1` shipped; `L2` rejected after being proved; `L3`/`L4` left unspent;
+the corpus-scale `APPEND` found unstartable and restored (`389`); the test gate found broken by a
+leaked environment key and restored (`383`, `392`); and the reference profile plus the index ruling
+that any later capacity work must be measured against.
+
 ### Scope
 
 `PERF-02` owns the **publication phase** `PERF-01` measured: the finalization transaction that writes
