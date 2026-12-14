@@ -1998,3 +1998,61 @@ objectives:
     section: Validation and rework; Objective lifecycle; Criterion amendments; Retention and hygiene
     findings: []
   amendments: []
+- id: OBJ-022
+  statement: 'The receipts'' retired-id rule and the retention rule it depends on agree: a terminal
+    task record whose id a milestone receipt names with the same outcome is the record the receipt
+    describes, a non-terminal record or one with a disagreeing outcome is refused, and the process
+    document, the archive and the check state that one decision without weakening the no-reuse rule.'
+  owner: tech-lead
+  milestone: MNT-03
+  kind: maintenance
+  maintenance_justification: 'The repair restores behaviour the repository already states: Retention
+    and hygiene retains an artifact a live consumer still cites, Closure makes the closure state the
+    terminal state, and the archive receipts exist to keep a retired id resolvable. The mechanism is
+    red at 4fe87ce4, where PWF-01''s acceptance attempt retired task 383 in the receipts block while
+    the purge retained done/383 as a live consumer, so the check refused the milestone it had just
+    accepted. It blocks no product behaviour, so the work is maintenance by construction - the same
+    classification the writer, retention and report repairs carry.'
+  scope: 'The retired-id post-load pass and the retention statement it depends on: planning_state._collect_unique
+    and _check_unique_ids, the receipt reader they consume, and the module docstring; the Retention and
+    hygiene Deleted-at-acceptance, Objective exemption and Record schema rows of docs/00-overview/development-process.md;
+    the appended correction in docs/roadmap/archive/2026.md and the migration template that generated
+    the stale premise; and tests/test_planning_state.py. It does not absorb the receipt writer, the purge
+    selection, PWF-01''s acceptance, OBJ-001 or its re-acceptance, task 428, MNT-01 or MNT-02, any product
+    behaviour, the decision register, the ledger''s other objectives, any validation report or any record
+    in the neon-pixel worktree.'
+  state: active
+  criteria:
+  - id: C1
+    statement: 'The retired-id check admits exactly the record a receipt describes and refuses reuse:
+      planning_state._collect_unique and _check_unique_ids raise no retired-id-reuse finding for a
+      terminal task record whose id a receipt names with the same outcome (the closure state when present,
+      else the status), while a non-terminal record or a terminal record with a disagreeing outcome still
+      fails with a message naming the record''s outcome, the receipt''s outcome and both origins; roadmap.py
+      check stays green; the Deleted at acceptance, Objective exemption and Record schema rows of
+      docs/00-overview/development-process.md state the one decision; docs/roadmap/archive/2026.md carries
+      an appended correction naming the live-cited retention rule; and the three-case test proves the
+      retained-record pass, the non-terminal refusal and the disagreeing-outcome refusal.'
+    mandatory: true
+    requires_discovery: false
+  sources:
+  - source: .ai/plans/105-planning-mechanism-repairs.md
+    section: 'The four measured defects at 6c308a0d - PWF-ACC-03 (a live-cited artifact is retained),
+      and the extension measured at 4fe87ce4'
+    findings:
+    - PWF-RET-01
+    - PWF-ACC-03
+  - source: .ai/tools/planning_state.py
+    section: _collect_unique, _check_unique_ids and ReceiptLedger
+    findings:
+    - PWF-RET-01
+    - F-4
+  - source: docs/00-overview/development-process.md
+    section: 'Retention and hygiene: Deleted at acceptance, Objective exemption; Checks: Record schema'
+    findings:
+    - PWF-RET-02
+  - source: docs/roadmap/archive/2026.md
+    section: 'Retained evidence: research 383''s finding dispositions'
+    findings:
+    - F-3
+  amendments: []

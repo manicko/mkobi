@@ -260,3 +260,133 @@ regenerated view. Three facts are outside the planner's authority and are handed
    `C8|docs/ROADMAP.md|R|<observation>|8b1a9980d0f580c0`; then `roadmap.py milestone accept-check PWF-01`;
    then `milestone accept-apply PWF-01 --accepted-by maintainer --revision R --apply`. The revision `R` is
    the MNT-03 landing commit, never `d13f07d2`: the fingerprint and the reopen path do not exist before it.
+
+## Extension 2026-12-14: the retired-id contract (OBJ-022)
+
+The original run above authors two claims and two tasks. This extension adds one more mechanism to the
+same milestone and does not rewrite a line above it. The header's "one admission and two tasks" and
+"claims: two" remain the record of the 2026-12-13 run; the current set is two admissions, three tasks,
+and two written claims plus the third claim the maintainer must record.
+
+### The measured defect
+
+PWF-01's acceptance attempt at `4fe87ce4` ran the apply after the two tasks above landed. The purge
+retained `.ai/tasks/done/383-research-canonical-planning-model_DONE.yaml` as `[live-consumer]`, and the
+same pass wrote the PWF-01 receipts block that retires id `383` with outcome `done`. The next
+`milestone accept-check PWF-01` then failed `[FAIL] retired-id-reuse`: `planning_state._check_unique_ids`
+feeds every task record - a retained `done/` record included - into `_collect_unique`, which refuses any
+id in `receipts.retired_ids` without reading the record's outcome. The gate therefore refused the
+milestone the apply had just accepted, and the attempt was reverted. The dry run cannot expose this:
+it writes no receipts, so only the live apply or a fixture that builds the post-apply state reaches the
+seam (`F-4`). The archive also still carries the premise the retention disproved: `2026.md` says
+"Research 383 is deleted when `PWF-01` is accepted" (`F-3`).
+
+### The ruling and the rule
+
+The maintainer's ruling is the contract this extension implements:
+
+- a terminal task record whose id a receipt names with the **same** outcome is the record the receipt
+  describes, not a reuse, and the check admits it;
+- a **non-terminal** record reusing a retired id still fails;
+- a terminal record whose outcome **disagrees** with the receipt still fails, and the refusal names both
+  outcomes and both origins.
+
+The record's outcome is its `closure.state` when a closure block is present, because [Closure](../../docs/00-overview/development-process.md#closure)
+makes the closure block the state-bearing record; otherwise it is the normalised `status`. The rule is
+id plus outcome, not milestone, because the receipt already binds the id to its milestone and a legacy
+record may carry no `roadmap_milestone`.
+
+### The home decision
+
+`OBJ-021` cannot carry the third claim. Its `criteria` are append-only and the amendment schema has no
+additive-criterion kind, so a third criterion would rewrite an admitted field; its `scope` also excludes
+"the archive and receipt protocol", which is exactly the seam this rule reads. Extending it would need
+both an admitted-criteria rewrite and a scope amendment, which is the thing the maintainer's instruction
+forbids. A new milestone is not needed either: `MNT-03` is the live planning-mechanism repair milestone,
+its `mnt` track and track document exist, and a new row would duplicate its title, plan and acceptance
+for one task and would itself have to be recorded by the maintainer before a task could name it.
+
+The chosen home is therefore **a new maintenance objective, `OBJ-022`, under the existing `MNT-03`**.
+It is additive: it adds a criterion and a task without editing `OBJ-021` or any existing task. It needs
+one maintainer action - a third `accepts_when` claim on `MNT-03` - because a milestone row is the
+maintainer's to record; the planner writes no milestone row and no claim. Until that claim is recorded,
+`MNT-03`'s `accepts_when` names only `OBJ-021`'s two criteria, while `OBJ-022/C1` already blocks
+acceptance through `criterion_evidence_table`'s mandatory-criterion half. The claim does not block task
+`439`'s dispatch.
+
+### The task
+
+| Field | `439` |
+| --- | --- |
+| title | Admit the retained terminal record a receipt describes and refuse only a non-terminal or disagreeing reuse |
+| type / risk / priority | `implementation` / `medium` - a build-breaking check and the acceptance path, with a small semantic change / `high` - PWF-01 cannot accept until it lands |
+| objective / milestone | `OBJ-022` / `MNT-03` |
+| executor / verifier | `implementor` / `validator` |
+| depends_on | none; `437` and `438` are landed and their behaviour is the premise |
+| source | this plan, extension section; findings `PWF-RET-01`, `PWF-RET-02`, `F-3`, `F-4` |
+| files | `.ai/tools/planning_state.py`, `.ai/tools/planning_migrate.py`, `docs/00-overview/development-process.md`, `docs/roadmap/archive/2026.md`, `tests/test_planning_state.py` |
+
+The task is one unit, not a batch: the code rule, the three rows, the archive correction and the test
+share one oracle - the record a receipt describes survives while a reuse is refused - and a reviewer
+could not accept the code rule while rejecting the test that discriminates it.
+
+### Documentation obligations
+
+| Level | Path | Action |
+| --- | --- | --- |
+| Objective `OBJ-022` | `docs/00-overview/development-process.md` | One decision in three rows: `Deleted at acceptance` states that a live-cited `done/` record is retained and the receipts still name it, `Objective exemption` admits that retained record without claiming the exemption covers it, and `Record schema` states the same-outcome rule and the two refusals. |
+| Task `439` | `docs/roadmap/archive/2026.md` | Append a dated correction naming the live-cited retention rule; the original sentence and disposition table stay as written. |
+| Task `439` | `.ai/tools/planning_migrate.py` | The template that generated the archive sentence emits the corrected premise, so a re-run cannot reintroduce it. |
+
+The archive correction is appended, not substituted: the file's own Rule says an accepted row is never
+edited, only superseded, and an appended correction keeps the wrong premise inspectable. The three rows
+are one change, because they state one decision from three facets; a fourth row or a second policy
+statement would create a second thing to keep true.
+
+### Handoff
+
+1. **The maintainer's third claim.** Append to `MNT-03.accepts_when` in `.ai/roadmap.yaml`:
+   `- "C3 · OBJ-022/C1 - retained-record retirement contract"`. This is required before `MNT-03`'s
+   acceptance, not before `439`'s dispatch. The planner writes no milestone row and no status.
+2. **Dispatch.** `439` is `pending` with `depends_on: []`. The first dispatch transition and the
+   `review_by` re-set belong to whoever dispatches it.
+3. **PWF-01.** The re-acceptance remains the gate owner's transition after `439` lands; this extension
+   does not reopen `OBJ-001`, write a status or accept anything.
+4. **The generated-region pin.** `LIVE_REGION_SHA256` in `tests/test_roadmap_render.py` must be
+   re-pinned to `7655cc469431c487d843c7d9055e435b2967f62ff5b16529cfd5cd43580a82db`, replacing
+   `da616d8051a4b3256e6a89dacaed059e446e3207600675ced839cff14e9b901d`, in the same commit that
+   carries this extension and the regenerated `docs/ROADMAP.md`. Until then
+   `test_live_region_bytes_are_pinned_to_the_baseline` fails with exactly that pair; the planner
+   authors no test file and hands the re-pin over with its measured value.
+
+### Graph
+
+```mermaid
+flowchart LR
+    T439["439 · implementor · pending"]
+    M["MNT-03 third claim · maintainer"]
+    P["PWF-01 re-acceptance · maintainer/validator"]
+    G["MNT-03 acceptance gate"]
+    T439 -.-> P
+    T439 -.-> M
+    P -.-> G
+    M -.-> G
+```
+
+The dashed edges are prerequisites that are not tasks: the PWF-01 gate waits on `439` at the landing
+revision, and the MNT-03 claim is the maintainer's record before the milestone gate can read the third
+criterion. A solid arrow would claim a scheduling dependency the claim and the gate do not have.
+
+### Verification
+
+```text
+uv run --no-sync pytest tests/test_planning_state.py -q --no-cov
+uv run --no-sync pytest tests/test_planning_state.py tests/test_planning_retention.py tests/test_planning_migrate.py -q --no-cov
+uv run --no-sync python .ai/tools/roadmap.py render
+uv run --no-sync python .ai/tools/roadmap.py check
+```
+
+The three-case fixture is the integration reading: it writes the PWF-01 receipts block and the retained
+`done/` record directly, so it reaches the state the dry run cannot. The live `check` must stay at
+`0 fail`; the pre-existing `OBJ-001/C8` live-corpus warnings remain the PWF-01 re-acceptance's to clear,
+not this task's.

@@ -1,0 +1,219 @@
+id: '439'
+title: "Admit the retained terminal record a receipt describes and refuse only a non-terminal or disagreeing reuse"
+type: implementation
+status: pending
+priority: high
+risk: medium
+roadmap_milestone: MNT-03
+objective: OBJ-022
+executor: implementor
+verification_owner: validator
+ownership: planning-state
+
+depends_on: []
+
+source_reference: .ai/plans/105-planning-mechanism-repairs.md
+source_section: >-
+  "Extension 2026-12-14: the retired-id contract (OBJ-022)" - the defect measured by PWF-01's
+  acceptance attempt at 4fe87ce4, where the purge retired 383 in the receipts block while retaining
+  done/383 as a live consumer, so the check refused the milestone it had just accepted.
+source_findings: ["PWF-RET-01", "PWF-RET-02", "F-3", "F-4"]
+
+description: >-
+  PWF-01's acceptance attempt at 4fe87ce4 wrote the PWF-01 dependency receipts and retained
+  `.ai/tasks/done/383-research-canonical-planning-model_DONE.yaml` as a `[live-consumer]` artifact.
+  The receipts therefore retire id `383` with outcome `done`, while the retained record is terminal
+  with the same outcome. `planning_state._check_unique_ids` feeds every task record into
+  `_collect_unique`, which fails any id in `receipts.retired_ids` without reading the record's
+  outcome, so the apply produced `[FAIL] retired-id-reuse` and `milestone accept-check PWF-01`
+  refused the milestone the apply had just accepted. The attempt was reverted. The maintainer's
+  ruling is the contract: a terminal record whose id a receipt names with the same outcome is the
+  record the receipt describes, not a reuse; only a non-terminal record or a terminal record with a
+  disagreeing outcome is a reuse. The dry run cannot reveal this seam because it writes no receipts;
+  the test must build the post-apply state directly. The fix is one rule in three places - the
+  retired-id post-load pass, the three normative rows that state retention and retirement, and the
+  archive line whose premise the live retention disproved - plus the test that discriminates the
+  allowed record from the two refusals.
+
+goals:
+  - carry the receipt's recorded outcome beside the retired-id set so the pass can compare outcomes
+  - admit a terminal task record whose id a receipt names with the same outcome
+  - refuse a non-terminal record and a terminal record with a disagreeing outcome, naming both outcomes and both origins
+  - keep the duplicate-id pass, the terminal vocabulary, the receipt reader and the cancelled-never-satisfies rule unchanged
+  - state the one decision in the Deleted-at-acceptance, Objective-exemption and Record-schema rows
+  - correct the archive's stale deletion premise by appending a correction, not by rewriting the original line
+  - prove the retained-record pass and the two refusals with the three-case fixture the dry run cannot reach
+
+changes:
+  - action: modify
+    description: >-
+      Make the retired-id pass outcome-aware without widening it. `_check_unique_ids` reads the
+      receipt ledger as `id -> outcome` (a read-only mapping on `ReceiptLedger`, or the existing
+      `resolve`) instead of a bare id set, and passes each task record's terminal outcome into
+      `_collect_unique`. The record's outcome is its `closure.state` when a closure block is present,
+      else the normalised `status`; it is supplied only when `TaskRecord.is_terminal` is true. A
+      milestone, an objective or a criterion supplies no outcome and keeps the absolute refusal.
+      `_collect_unique` reports `CHECK_RETIRED_ID` only when the id is retired and either the record
+      is non-terminal or the two outcomes differ; when they agree it reports nothing. The message
+      names the record's origin and outcome together with the receipt's milestone and outcome, so a
+      reader can see which record and which receipt disagree. `CHECK_DUPLICATE_ID`, the terminal
+      vocabulary and `ReceiptLedger.retired_ids` are unchanged.
+  - action: modify
+    description: >-
+      Update the module docstring line that summarises `retired-id-reuse`, so it states the
+      same-outcome rule beside the code and cannot drift from the normative rows.
+  - action: modify
+    description: >-
+      Correct `planning_migrate._archive_retention`'s generated sentence to the retained premise, so
+      deleting the archive section and re-running the migration cannot reintroduce the false claim.
+      The historical archive rows and the disposition table are not regenerated or rewritten.
+  - action: modify
+    description: >-
+      Reconcile the three rows of `docs/00-overview/development-process.md` to one decision. The
+      `Deleted at acceptance` row states that a `done/` record a live consumer still cites is retained
+      while the pass proceeds and that the receipts still name its id because the receipt describes
+      that retained record; retention is not reuse. The `Objective exemption` row keeps the exemption
+      covering the objective record, its result and the receipts, and its "not a `done/` task file"
+      clause now admits a record retained under the live-consumer rule without claiming the objective
+      exemption covers it. The `Record schema` row states that an id the archive has retired fails when
+      a non-terminal record reuses it or a terminal record reuses it with a disagreeing outcome, while
+      a terminal record the receipt names with the same outcome is the described record. No fourth row
+      and no second policy statement are added.
+  - action: modify
+    description: >-
+      Append a dated correction to the `Retained evidence: research 383's finding dispositions`
+      section of `docs/roadmap/archive/2026.md`, naming the live-cited retention rule and the two
+      consumers that keep the research record (active `OBJ-009` and `OBJ-010`) and the `done/383`
+      record (MNT-02's plan, open task 435 and `OBJ-020`). The correction is appended rather than
+      rewriting the original sentence, because the archive's own Rule says an accepted row is never
+      edited, only superseded; an appended correction keeps the wrong premise inspectable instead of
+      hiding that it was wrong. The disposition table remains the durable evidence it was written to be.
+  - action: add_test
+    description: >-
+      Add three cases to the `Layer 3: uniqueness and the retired-id ledger` section of
+      `tests/test_planning_state.py`. First, a `done/383`-shaped record with a terminal closure of
+      `done` and a PWF-01 receipts block naming `383` with outcome `done` yields no
+      `CHECK_RETIRED_ID` finding. Second, a `pending` record whose id the receipt retires yields one
+      `FAIL` naming the record and the receipt outcomes. Third, a terminal record whose closure state
+      disagrees with the receipt outcome yields one `FAIL` naming both outcomes. The existing
+      `test_retired_id_reuse_is_refused` stays and proves the non-terminal reuse still fails.
+
+files:
+  - path: .ai/tools/planning_state.py
+    targets:
+      - type: function
+        name: _collect_unique
+      - type: function
+        name: _check_unique_ids
+      - type: class
+        name: ReceiptLedger
+      - type: property
+        name: retired_ids
+    semantic_anchors:
+      preserve:
+        - "CHECK_RETIRED_ID stays a FAIL and CHECK_DUPLICATE_ID is unchanged"
+        - "TERMINAL_TASK_STATUSES is not widened and ReceiptLedger.retired_ids still returns every retired id"
+        - "a cancelled receipt still retires the id and satisfies nothing"
+        - "the receipt block shape and satisfied_at stay unchanged"
+        - "milestones, objectives and criteria keep the absolute refusal"
+  - path: .ai/tools/planning_migrate.py
+    targets:
+      - type: function
+        name: _archive_retention
+    semantic_anchors:
+      preserve:
+        - "the heading guard that leaves an existing section in place"
+        - "the disposition rows, their order and their revision"
+  - path: docs/00-overview/development-process.md
+    targets:
+      - type: section
+        name: "Retention and hygiene"
+      - type: section
+        name: "Checks"
+  - path: docs/roadmap/archive/2026.md
+    targets:
+      - type: section
+        name: "Retained evidence: research 383's finding dispositions"
+  - path: tests/test_planning_state.py
+    targets:
+      - type: section
+        name: "Layer 3: uniqueness and the retired-id ledger"
+
+acceptance_criteria:
+  - >-
+    The code rule admits exactly the described record and refuses the two reuses. Evidence: the
+    three-case fixture in `tests/test_planning_state.py` shows a retained terminal `done/` record
+    whose receipt names the same outcome produces no `retired-id-reuse` finding, a non-terminal
+    record with a retired id produces exactly one `FAIL`, and a terminal record with a disagreeing
+    outcome produces exactly one `FAIL` whose detail names the record's outcome, the receipt's
+    outcome and both origins.
+  - >-
+    No weakening. Evidence: `test_retired_id_reuse_is_refused` still passes for a `pending` record,
+    the duplicate-id pass still names both paths, a `cancelled` receipt still satisfies nothing,
+    `TERMINAL_TASK_STATUSES` is unchanged, and only a terminal record with an equal outcome is
+    exempted.
+  - >-
+    The three documentation rows state one decision. Evidence: the `Deleted at acceptance`,
+    `Objective exemption` and `Record schema` rows of `docs/00-overview/development-process.md`
+    each carry their facet of the same-outcome rule, no row promises reuse is allowed, and no other
+    section restates a second policy; the docs links resolve under `roadmap.py check`.
+  - >-
+    The archive correction is honest and durable. Evidence: `docs/roadmap/archive/2026.md` carries a
+    dated appended correction naming the live-cited retention rule and the consumers that retain the
+    research record and the `done/383` record, the original sentence and disposition table are
+    unchanged, and `planning_migrate._archive_retention` emits the corrected premise so a re-run
+    cannot reintroduce the stale claim.
+  - >-
+    The three-case test is the seam the dry run cannot reach. Evidence: the fixture writes the
+    PWF-01 receipts block and the retained `done/` record directly, so the pass is exercised on the
+    post-apply state; the live `roadmap.py check` stays at `0 fail` and the acceptance gate's
+    `retired-id-reuse` refusal is gone for the described record.
+  - >-
+    Verification and documentation are discharged with the change. Evidence: `roadmap.py render`
+    reports the regions current, `roadmap.py check` reports no failure this task introduced, the
+    planning suites pass, and the documentation obligation is met by the same commit.
+
+acceptance_evidence:
+  - "The three-case fixture's findings: no `retired-id-reuse` for the retained same-outcome record, one FAIL for the non-terminal record, one FAIL for the disagreeing outcome, with both outcomes and both origins in each refusal."
+  - "The unchanged `test_retired_id_reuse_is_refused`, the duplicate-id tests and the cancelled-receipt test passing."
+  - "The diff of the three `Retention and hygiene` / `Checks` rows, and `roadmap.py check` resolving every link and anchor."
+  - "The appended archive correction, the unchanged original sentence and table, and the corrected migration template."
+  - "The `roadmap.py check` verdict at the landing revision and the planning-suite readings."
+  - "The documentation-impact diff in the same commit as the code and test."
+
+tests_to_run:
+  - "uv run --no-sync pytest tests/test_planning_state.py -q --no-cov"
+  - "uv run --no-sync pytest tests/test_planning_state.py tests/test_planning_retention.py tests/test_planning_migrate.py -q --no-cov"
+  - "uv run --no-sync python .ai/tools/roadmap.py render"
+  - "uv run --no-sync python .ai/tools/roadmap.py check"
+
+out_of_scope:
+  - >-
+    Changing the purge selection, the receipt writer or the archive append protocol. The retained
+    record and the receipt already exist; this task only makes the read rule agree with them.
+  - >-
+    Re-accepting PWF-01, reopening OBJ-001 or rewriting its criteria and evidence. The PWF-01 gate
+    remains the gate owner's transition after this task lands.
+  - >-
+    Moving, editing or deleting any citation that makes 383 live, and reclassifying `cancelled` as a
+    satisfying outcome.
+  - >-
+    Editing the archive's historical accepted rows or its disposition table, and regenerating the
+    archive from scratch.
+  - >-
+    Any other objective, task 428, MNT-01 or MNT-02, any product behaviour, the decision register,
+    any validation report and any record in the neon-pixel worktree. No Docker is required or used.
+
+documentation_impact:
+  affected:
+    - path: docs/00-overview/development-process.md
+      action: >-
+        update the `Deleted at acceptance`, `Objective exemption` and `Record schema` rows to state
+        the same-outcome retired-id rule as one decision
+    - path: docs/roadmap/archive/2026.md
+      action: >-
+        append a dated correction naming the live-cited retention rule and superseding the stale
+        deletion premise without editing the original sentence or the disposition table
+  no_impact_reason: >-
+    Only the rows that state the retention and retirement rule change. The receipt writer, the purge
+    selection, the acceptance procedure and the other process sections are unchanged.
