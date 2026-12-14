@@ -152,6 +152,24 @@ rows are the current record; no section of this plan is reorganised.
 | `434` (`GATE-01`, harness) | `docker/docker-compose.test.yml` mounts `../.agents:/app/.agents:ro` on `test-app` (commit `29a03877`); fragment normalisation is pinned in upstream's `_normalise_root_relative` (`f4a1a42c`) by `tests/test_agent_entry_documentation.py::TestPathResolverStripsDocumentFragments`, and `_path_exists` stays upstream/simple. The intermediate-rebase id `b47167bb` is pre-integration history and is not an ancestor of this branch's HEAD. | Commit `29a03877`; `TestPathResolverStripsDocumentFragments`; task `434` `record_correction`. |
 | `436` (`GATE-01`, remaining classes) | Final commit `2948d0d8` carries two classes: read-only `../.github:/app/.github:ro` and `../.kilo:/app/.kilo:ro` mounts on `test-app`, and `_delivery_timeout_seconds` in `src/mkobi/services/ingestion_batch_service.py` called by `_deliver` (rounding the residual to the persisted microsecond precision before the ceiling) with the pin `test_delivery_timeout_conversion_pins_the_admitted_whole_second` and the truncation regression kept green, plus the `docs/06-backend/testing.md` paragraph. The blank-diagnostics exact-key hunk is already present identically on `feat/react` and is not in our diff. The intermediate-rebase id `07cc25af` is pre-integration history and is not an ancestor of this branch's HEAD. | Commit `2948d0d8`; the two compose mounts; the conversion pin and truncation regression; task `436` `record_correction`. |
 
+
+**Objective text correction, 2026-12-14.** The maintainer instruction of 2026-12-14 actualises
+`OBJ-019` under the final integrated implementation without marking it achieved or changing its
+`active` state. The admitted `statement`, `maintenance_justification`, `scope` and
+`C1.resolution_action` keep their pre-integration wording unchanged, because the admission contract
+has no replacement path for those fields: the "eight" failure count and the statement that
+`git diff 22e288e7..HEAD -- src tests/test_data_worker.py` is empty were true at admission and are
+not true of the integrated tree, where upstream `4738869d` changes `tests/test_data_worker.py`.
+The corrected record is the approved `OBJ-019/C1` replacement (classification `clarifies`,
+change_class `inside-approved-scope`, authority the maintainer instruction of 2026-12-14, approved
+by `maintainer` on 2026-12-14): upstream `4738869d` restores the volume budget through `monkeypatch`
+in `TestSettingsBase.clean_env`, aligns the `TestReconcilerLoop` stubs with the budgeted sweep
+contract and adds the post-condition test; our commit `939d23ed` adds the ordered pair
+`TestHarnessSettingsEnvironmentIsolation` / `TestHarnessSettingsEnvironmentIsolationAfter` and the
+`docs/06-backend/testing.md` paragraph; the mechanism is test isolation rather than a product race,
+and the observed failing set is six pressure-looking tests rather than eight. No gate reading at the
+final tip is claimed here without measurement, and `OBJ-019` stays `active`, unachieved.
+
 ## Documentation obligations
 
 | Level | Path | Action |

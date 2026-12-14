@@ -632,7 +632,7 @@ flowchart TD
 flowchart TD
     g_acceptance_OBJ_019["acceptance · MNT-01 acceptance review: prove both gate readings exit 0 at a pinned revision and that the attribution names the mechanism, then record whether t…"]
     m_MNT_01["MNT-01 · Mandatory gate closure · planned"]
-    o_OBJ_019["OBJ-019 · active"]
+    o_OBJ_019["OBJ-019 · active · C1 (amended)"]
     t_432["432 · done · implementation"]
     t_433["433 · done · implementation"]
     t_434["434 · done · implementation"]
@@ -695,6 +695,14 @@ A criterion is listed only when an approved replacement moved its effective text
 - Approved by: maintainer on 2026-12-10
 - Admitted: The retained-grain specification, the decision register and every contract, operator, schema, index, data-flow, frontend and reference document state APPEND adds and RESET + LOAD replaces, with three overlap levels and no channel-completeness rule
 - Effective: The retained-grain specification, the decision register and every contract, operator, schema, index, data-flow, frontend and reference document state **one upload operation, APPEND** with three overlap levels: Level 2 — dates overlap, no matching key — publishes with an informational notice and no confirmation; Level 3 — at least one aggregated key matches at the segment-graph level — warns of possible double counting with exactly **Append anyway** or **Cancel**. The level is decided by keys, metric values are diagnostics only, and no correction or rewrite is classified or routed; `Reset data` is a separate operation. (Amended by maintainer ruling, 2026-12-10.)
+
+### OBJ-019/C1
+
+- Classification: clarifies
+- Authority: maintainer instruction, 2026-12-14
+- Approved by: maintainer on 2026-12-14
+- Admitted: `.\Makefile.ps1 test-all` exits `0` at the revision that carries the change, in the pinned `test-app` image, with the coverage floor unchanged and no test skipped, xfailed, deselected, marked, re-run or reordered to reach it, and the eight failing tests pass because the mechanism the failure actually has was fixed - proven by a control selection that fails before the change and passes after it, and by a closure that names the mechanism and the layer it lives in. Evidence: the two gate readings, the control's two readings, and the attribution with the measurement that distinguishes it from the alternatives.
+- Effective: `.\Makefile.ps1 test-all` exits `0` at the revision that carries the change, in the pinned `test-app` image, with the coverage floor unchanged and no test skipped, xfailed, deselected, marked, re-run or reordered to reach it; the reconciler-loop failures (reported as eight at admission, measured as six pressure-looking tests in the root-cause record `4738869d`) are caused by the leaked `UPLOAD__DATA_VOLUME_BUDGET_BYTES` environment override, and they pass because the mechanism the failure actually has was fixed as test isolation rather than a product race - `TestSettingsBase.clean_env` restores the volume budget through `monkeypatch` (upstream commit `4738869d`), the reconciler stubs accept the budgeted sweep contract, and the ordered pair `TestHarnessSettingsEnvironmentIsolation` / `TestHarnessSettingsEnvironmentIsolationAfter` pins the isolation contract (commit `939d23ed`) - with the required evidence still the two gate readings at a pinned revision (not claimed here without measurement), the control's two readings, and the attribution that distinguishes the alternatives.
 
 ## Dependency graph
 

@@ -732,18 +732,19 @@ objectives:
     date: 2026-12-14
     rationale: 'Transcription repair approved by the maintainer on 2026-12-14, resting on ruling TRR-R8:
       migration 395 transcribed the stale roadmap.yaml `accepts_when` wording instead of the amended criterion
-      carried by r-04 at the merge base and on feat/react; the admitted statement stays unchanged and the
-      effective text is the amended wording; no obligation is removed and no new product decision is made.'
+      carried by r-04 at the merge base and on feat/react; the admitted statement stays unchanged and
+      the effective text is the amended wording; no obligation is removed and no new product decision
+      is made.'
     kind: replacement
     state: approved
     criterion: C1
-    replacement: 'The retained-grain specification, the decision register and every contract, operator, schema,
-      index, data-flow, frontend and reference document state **one upload operation, APPEND** with three
-      overlap levels: Level 2 — dates overlap, no matching key — publishes with an informational notice and no
-      confirmation; Level 3 — at least one aggregated key matches at the segment-graph level — warns of
-      possible double counting with exactly **Append anyway** or **Cancel**. The level is decided by keys,
-      metric values are diagnostics only, and no correction or rewrite is classified or routed; `Reset data`
-      is a separate operation. (Amended by maintainer ruling, 2026-12-10.)'
+    replacement: 'The retained-grain specification, the decision register and every contract, operator,
+      schema, index, data-flow, frontend and reference document state **one upload operation, APPEND**
+      with three overlap levels: Level 2 — dates overlap, no matching key — publishes with an informational
+      notice and no confirmation; Level 3 — at least one aggregated key matches at the segment-graph level
+      — warns of possible double counting with exactly **Append anyway** or **Cancel**. The level is decided
+      by keys, metric values are diagnostics only, and no correction or rewrite is classified or routed;
+      `Reset data` is a separate operation. (Amended by maintainer ruling, 2026-12-10.)'
     classification: clarifies
     change_class: product-intent
     authority: TRR-R8
@@ -1359,24 +1360,22 @@ objectives:
     field: criteria
   continuation:
     kind: blocker
-    title: >-
-      EB-01 continuation (corrected 2026-12-14 under the maintainer instruction): task 413 is the only
-      open work serving this objective and it remains blocked on this branch's integration into
-      feat/react, so task 414 is not ready either.
+    title: 'EB-01 continuation (corrected 2026-12-14 under the maintainer instruction): task 413 is the
+      only open work serving this objective and it remains blocked on this branch''s integration into
+      feat/react, so task 414 is not ready either.'
     owner: maintainer
-    missing_input: >-
-      Integration of this branch into `feat/react` at a recorded revision through `finish`: the
-      D-17-1 gate requires `check` and the full test suite on the rebased tip before the target moves.
+    missing_input: 'Integration of this branch into `feat/react` at a recorded revision through `finish`:
+      the D-17-1 gate requires `check` and the full test suite on the rebased tip before the target moves.
       `feat/react` at `00d79b5c` carries the `PERF-01` (accepted), `PERF-02` (accepted) and `MAINT-01`
-      (in-progress) milestones and the upstream live tasks 383-396; this branch carries those live
-      tasks renumbered 443-453 (plan 97's header records the mapping) and resolves the identifier
-      collision with the PWF-01 receipts, while the PA-ING records 393/397-401 are renumbered 455-460.
-      `PERF-01`'s accepted upstream records carry no live task files on this tree (only the accepted
-      milestone and archive rows), so task 413's negative control records that absence rather than
-      claiming twelve live records. Tasks 413 and 414 stay blocked, never passed by omission; the
-      admitted scope clause naming the neon-pixel reconciliation as an open maintainer decision is
-      superseded by the 2026-12-14 correction recorded here, in plan 98 and in register row EB-3, and
-      the admitted text itself is preserved unchanged.
+      (in-progress) milestones and the upstream live tasks 383-396; this branch carries those live tasks
+      renumbered 443-453 (plan 97''s header records the mapping) and resolves the identifier collision
+      with the PWF-01 receipts, while the PA-ING records 393/397-401 are renumbered 455-460. `PERF-01`''s
+      accepted upstream records carry no live task files on this tree (only the accepted milestone and
+      archive rows), so task 413''s negative control records that absence rather than claiming twelve
+      live records. Tasks 413 and 414 stay blocked, never passed by omission; the admitted scope clause
+      naming the neon-pixel reconciliation as an open maintainer decision is superseded by the 2026-12-14
+      correction recorded here, in plan 98 and in register row EB-3, and the admitted text itself is preserved
+      unchanged.'
 - id: OBJ-015
   statement: 'An approved requirement change is representable, authorised, revalidated and never silently
     weakened: an objective criterion keeps its admitted text and stable id, an authorised replacement
@@ -1948,7 +1947,37 @@ objectives:
     section: Gates - a gate is never reported as passed by omission, and acceptance is refused while a
       mandatory condition is unproven
     findings: []
-  amendments: []
+  amendments:
+  - actor: planner
+    date: 2026-12-14
+    rationale: 'Maintainer instruction of 2026-12-14: actualise OBJ-019 under the final integrated implementation
+      without marking it achieved or changing its state. The admitted statement, maintenance_justification,
+      scope and C1 resolution_action remain verbatim; this replacement corrects the part of C1''s statement
+      that depended on the pre-integration narrative: the failure set is the six pressure-looking reconciler-loop
+      tests caused by the leaked UPLOAD__DATA_VOLUME_BUDGET_BYTES override, the mechanism is identified
+      as test isolation (upstream 4738869d plus our ordered-pair commit 939d23ed), and the final tip''s
+      gate reading is not claimed without measurement. Classification clarifies, change_class inside-approved-scope:
+      no obligation is removed or weakened. The immovable admitted fields are corrected in plan 103 and
+      task 432''s record_correction.'
+    kind: replacement
+    state: approved
+    criterion: C1
+    replacement: '`.\Makefile.ps1 test-all` exits `0` at the revision that carries the change, in the
+      pinned `test-app` image, with the coverage floor unchanged and no test skipped, xfailed, deselected,
+      marked, re-run or reordered to reach it; the reconciler-loop failures (reported as eight at admission,
+      measured as six pressure-looking tests in the root-cause record `4738869d`) are caused by the leaked
+      `UPLOAD__DATA_VOLUME_BUDGET_BYTES` environment override, and they pass because the mechanism the
+      failure actually has was fixed as test isolation rather than a product race - `TestSettingsBase.clean_env`
+      restores the volume budget through `monkeypatch` (upstream commit `4738869d`), the reconciler stubs
+      accept the budgeted sweep contract, and the ordered pair `TestHarnessSettingsEnvironmentIsolation`
+      / `TestHarnessSettingsEnvironmentIsolationAfter` pins the isolation contract (commit `939d23ed`)
+      - with the required evidence still the two gate readings at a pinned revision (not claimed here
+      without measurement), the control''s two readings, and the attribution that distinguishes the alternatives.'
+    classification: clarifies
+    change_class: inside-approved-scope
+    authority: maintainer instruction, 2026-12-14
+    approved_by: maintainer
+    approved_at: 2026-12-14
   continuation:
     kind: acceptance_gate
     title: 'MNT-01 acceptance review: prove both gate readings exit 0 at a pinned revision and that the

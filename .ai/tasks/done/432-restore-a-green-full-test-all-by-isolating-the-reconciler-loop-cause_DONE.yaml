@@ -346,4 +346,12 @@ record_correction:
     lines naming the conftest re-pin, ``pytest_runtest_teardown``,
     ``TEST_RUN_LEGACY_UPLOAD_ROOT`` and the pre-rebase revisions are superseded by this correction
     and retained verbatim as history; no acceptance criterion, goal or out_of_scope item changes,
-    and the task's closure remains ``done``.
+    and the task's closure remains ``done``. The objective correction is recorded in plan 103's
+    actualisation section: the admitted OBJ-019 statement, maintenance_justification, scope and
+    C1 resolution_action keep their pre-integration wording (eight failures; an empty
+    ``git diff 22e288e7..HEAD -- src tests/test_data_worker.py``, which is not empty on the
+    integrated tree because upstream 4738869d changes tests/test_data_worker.py), while the
+    approved OBJ-019/C1 replacement carries the measured facts - six pressure-looking
+    reconciler-loop tests caused by the leaked UPLOAD__DATA_VOLUME_BUDGET_BYTES override, the
+    mechanism is test isolation (4738869d plus 939d23ed), and the final tip's gate reading is
+    not claimed without measurement.
