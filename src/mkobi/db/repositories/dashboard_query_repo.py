@@ -1227,6 +1227,53 @@ class DashboardQueryRepository:
             for r in rows
         ]
 
+    async def group_missing_dimension_facts(
+        self,
+        graph_id: UUID,
+        dashboard_id: UUID,
+        scope: RowScope,
+        segment_key: str,
+        db: AsyncSession,
+    ) -> dict[tuple[str, str | None], int]:
+        """Source facts per display group that its segment dimension cannot place.
+
+        A group that renders at least one segment still renders the fact, because
+        the fact belongs to the group; only a group with no segment at all is
+        genuinely unable to place its facts, and those facts are reported here
+        instead of being read as a zero segment. The count is the same source
+        fact as every other coverage count.
+        """
+        if segment_key not in _PROFILE_SEGMENT_KEYS:
+            raise ValueError(f"Unsupported segment key: {segment_key}")
+        typed = self._filtered_relation(
+            graph_id,
+            dashboard_id,
+            scope,
+            extra_columns={
+                "segment": self._segment_value(segment_key),
+                "fact_count": self._row_fact_count(),
+            },
+        )
+        segmented = func.count().filter(typed.c.segment.is_not(None))
+        rows = await db.execute(
+            select(
+                typed.c.group_kind.label("group_kind"),
+                typed.c.group_value.label("group_value"),
+                func.sum(
+                    case(
+                        (typed.c.segment.is_(None), typed.c.fact_count),
+                        else_=literal(0),
+                    ),
+                ).label("missing_facts"),
+                segmented.label("rendered_segments"),
+            ).group_by(typed.c.group_kind, typed.c.group_value)
+        )
+        return {
+            (r.group_kind, r.group_value): int(r.missing_facts or 0)
+            for r in rows
+            if int(r.missing_facts or 0) > 0 and int(r.rendered_segments) == 0
+        }
+
     async def duration_family_totals(
         self,
         graph_id: UUID,

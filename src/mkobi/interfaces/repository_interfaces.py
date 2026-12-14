@@ -1004,6 +1004,15 @@ class IDashboardQueryRepository(Protocol):
         db: AsyncSession,
     ) -> int | None: ...
 
+    async def group_missing_dimension_facts(
+        self,
+        graph_id: UUID,
+        dashboard_id: UUID,
+        scope: "RowScope",
+        segment_key: str,
+        db: AsyncSession,
+    ) -> dict[tuple[str, str | None], int]: ...
+
     async def scope_census(
         self,
         graph_id: UUID,
