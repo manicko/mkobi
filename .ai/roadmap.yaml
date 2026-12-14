@@ -310,7 +310,7 @@ milestones:
   - id: MNT-03
     track: mnt
     title: Planning mechanism repairs
-    status: planned
+    status: accepted
     owner: tech-lead
     plan: .ai/plans/105-planning-mechanism-repairs.md
     review_by: 2027-01-15

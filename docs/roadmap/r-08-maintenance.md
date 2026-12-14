@@ -83,12 +83,9 @@ The authoritative records are read at their source:
 
 - [`.ai/roadmap.yaml`](../../.ai/roadmap.yaml) — the `MNT-03` row: identity, state, owner, review date and
   acceptance conditions.
-- [`.ai/plans/105-planning-mechanism-repairs.md`](../../.ai/plans/105-planning-mechanism-repairs.md) — the
-  plan: the four measured findings, the home decision, the two tasks, their evidence and the execution
-  order.
-- [`.ai/objectives.yaml`](../../.ai/objectives.yaml) — `OBJ-021`, its scope and criteria.
-- [The generated roadmap](../ROADMAP.md) — the milestone hierarchy, the open tasks and their dependency
-  edges.
+- [`.ai/objectives.yaml`](../../.ai/objectives.yaml) — `OBJ-021` and `OBJ-022`, their scope and criteria.
+
+`MNT-03` is accepted: its plan, its done records (`437`, `438`, `439`) and the audit `441` that disposed the eight mechanism findings are purged, and the archive row at `docs/roadmap/archive/2026.md` plus the dependency receipts keep every retired id and the pre-deletion revision `e54f5ecb` resolvable. Its outcome is recorded once in `OBJ-021` and in the `OBJ-022` repair measured at `4fe87ce4`, where the receipts' retired-id rule was made to agree with the live-cited retention rule.
 
 ## Navigation
 
