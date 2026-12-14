@@ -1634,7 +1634,7 @@ objectives:
     objective.
 
     '
-  state: active
+  state: achieved
   criteria:
   - id: C1
     statement: 'An amendment records its change class in a named field of its own, with a closed vocabulary
@@ -1699,6 +1699,43 @@ objectives:
     findings:
     - AM-2
   amendments: []
+  result:
+    summary: 'Every change class is selectable from recorded data: an amendment records its class in change_class,
+      the loader, the amend CLI and the acceptance gate read that recorded value through the one planning_authority
+      matrix and supply no class themselves, so a change that removes an obligation is refused to a validator
+      and cleared only for the maintainer.'
+    evidence:
+    - criterion: C1
+      path: tests/test_planning_state.py
+      revision: 781ab4ec
+      observed: the change_class field and its closed vocabulary; a scope amendment carrying it is refused
+    - criterion: C2
+      path: tests/test_planning_lifecycle.py
+      revision: 781ab4ec
+      observed: the four classes resolve through the one matrix at load, CLI and gate; no call site supplies
+        INSIDE_SCOPE
+    - criterion: C3
+      path: tests/test_planning_acceptance.py
+      revision: 781ab4ec
+      observed: a clarifies whose recorded class is obligation-removal is refused for a validator and
+        cleared for the maintainer at all three sites
+    - criterion: C4
+      path: .ai/objectives.yaml
+      revision: 781ab4ec
+      observed: the live OBJ-001/C8 replacement carries no class, resolves to inside-approved-scope, and
+        is unchanged
+    - criterion: C5
+      path: docs/00-overview/development-process.md
+      revision: 781ab4ec
+      observed: Criterion amendments names the recorded class and the one matrix; the AM-2 superseding
+        row records the F-03 closure
+  disposition:
+    decided_by: maintainer
+    decided_at: 2026-12-14
+    rationale: 'The maintainer decided the AMC-01 acceptance on 2026-12-14 at 781ab4ec: task 428 made
+      all four classes reachable from recorded data, the negative control is proven at load, at the CLI
+      and at the gate, and the pre-field OBJ-001/C8 replacement still resolves to the unchanged-scope
+      class. Hosted CI is not claimed.'
 - id: OBJ-018
   statement: 'An acceptance pass deletes a validation, lane or audit report only when the milestone can
     claim it: the report is named for the milestone, or its path names no milestone and exactly one milestone
@@ -1999,20 +2036,20 @@ objectives:
     findings: []
   amendments: []
 - id: OBJ-022
-  statement: 'The receipts'' retired-id rule and the retention rule it depends on agree: a terminal
-    task record whose id a milestone receipt names with the same outcome is the record the receipt
-    describes, a non-terminal record or one with a disagreeing outcome is refused, and the process
-    document, the archive and the check state that one decision without weakening the no-reuse rule.'
+  statement: 'The receipts'' retired-id rule and the retention rule it depends on agree: a terminal task
+    record whose id a milestone receipt names with the same outcome is the record the receipt describes,
+    a non-terminal record or one with a disagreeing outcome is refused, and the process document, the
+    archive and the check state that one decision without weakening the no-reuse rule.'
   owner: tech-lead
   milestone: MNT-03
   kind: maintenance
-  maintenance_justification: 'The repair restores behaviour the repository already states: Retention
-    and hygiene retains an artifact a live consumer still cites, Closure makes the closure state the
-    terminal state, and the archive receipts exist to keep a retired id resolvable. The mechanism is
-    red at 4fe87ce4, where PWF-01''s acceptance attempt retired task 383 in the receipts block while
-    the purge retained done/383 as a live consumer, so the check refused the milestone it had just
-    accepted. It blocks no product behaviour, so the work is maintenance by construction - the same
-    classification the writer, retention and report repairs carry.'
+  maintenance_justification: 'The repair restores behaviour the repository already states: Retention and
+    hygiene retains an artifact a live consumer still cites, Closure makes the closure state the terminal
+    state, and the archive receipts exist to keep a retired id resolvable. The mechanism is red at 4fe87ce4,
+    where PWF-01''s acceptance attempt retired task 383 in the receipts block while the purge retained
+    done/383 as a live consumer, so the check refused the milestone it had just accepted. It blocks no
+    product behaviour, so the work is maintenance by construction - the same classification the writer,
+    retention and report repairs carry.'
   scope: 'The retired-id post-load pass and the retention statement it depends on: planning_state._collect_unique
     and _check_unique_ids, the receipt reader they consume, and the module docstring; the Retention and
     hygiene Deleted-at-acceptance, Objective exemption and Record schema rows of docs/00-overview/development-process.md;
@@ -2025,20 +2062,20 @@ objectives:
   criteria:
   - id: C1
     statement: 'The retired-id check admits exactly the record a receipt describes and refuses reuse:
-      planning_state._collect_unique and _check_unique_ids raise no retired-id-reuse finding for a
-      terminal task record whose id a receipt names with the same outcome (the closure state when present,
-      else the status), while a non-terminal record or a terminal record with a disagreeing outcome still
-      fails with a message naming the record''s outcome, the receipt''s outcome and both origins; roadmap.py
-      check stays green; the Deleted at acceptance, Objective exemption and Record schema rows of
-      docs/00-overview/development-process.md state the one decision; docs/roadmap/archive/2026.md carries
-      an appended correction naming the live-cited retention rule; and the three-case test proves the
-      retained-record pass, the non-terminal refusal and the disagreeing-outcome refusal.'
+      planning_state._collect_unique and _check_unique_ids raise no retired-id-reuse finding for a terminal
+      task record whose id a receipt names with the same outcome (the closure state when present, else
+      the status), while a non-terminal record or a terminal record with a disagreeing outcome still fails
+      with a message naming the record''s outcome, the receipt''s outcome and both origins; roadmap.py
+      check stays green; the Deleted at acceptance, Objective exemption and Record schema rows of docs/00-overview/development-process.md
+      state the one decision; docs/roadmap/archive/2026.md carries an appended correction naming the live-cited
+      retention rule; and the three-case test proves the retained-record pass, the non-terminal refusal
+      and the disagreeing-outcome refusal.'
     mandatory: true
     requires_discovery: false
   sources:
   - source: .ai/plans/105-planning-mechanism-repairs.md
-    section: 'The four measured defects at 6c308a0d - PWF-ACC-03 (a live-cited artifact is retained),
-      and the extension measured at 4fe87ce4'
+    section: The four measured defects at 6c308a0d - PWF-ACC-03 (a live-cited artifact is retained), and
+      the extension measured at 4fe87ce4
     findings:
     - PWF-RET-01
     - PWF-ACC-03
