@@ -5240,8 +5240,26 @@ class TestConfigurationCatalogArtifacts:
 
         ``Settings()`` is never constructed by the generator, so variables that
         would change every resolved value leave the artifact byte-identical.
+        Both write-mode generations target a disposable copy of the maintained
+        documents, and the real repository documents are asserted unchanged.
         """
         generator = _load_catalog_generator()
+        docs_root = tmp_path / "docs"
+        for relative in (
+            "06-backend/configuration.md",
+            "99-reference/configuration-reference.md",
+        ):
+            target = docs_root / "docs" / relative
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(
+                (_REPO_ROOT / "docs" / relative).read_text(encoding="utf-8"),
+                encoding="utf-8",
+            )
+        reference_before = hashlib.sha256(_REFERENCE_DOC.read_bytes()).hexdigest()
+        configuration_before = hashlib.sha256(
+            _CONFIGURATION_DOC.read_bytes()
+        ).hexdigest()
+
         monkeypatch.setenv("SOURCE_DATE_EPOCH", "1780000000")
         first = tmp_path / "first.json"
         second = tmp_path / "second.json"
@@ -5249,19 +5267,41 @@ class TestConfigurationCatalogArtifacts:
         monkeypatch.setenv("APP__NAME", "another-name")
         monkeypatch.setenv("MANAGED_BATCH__MAX_MEMBERS", "500")
         monkeypatch.setenv("DATABASE__PASSWORD", "ambient-secret-one")
-        assert generator.main(["--catalog", str(first)]) == 0
+        assert (
+            generator.main([
+                "--catalog",
+                str(first),
+                "--docs-root",
+                str(docs_root),
+            ])
+            == 0
+        )
 
         monkeypatch.delenv("APP__NAME")
         monkeypatch.delenv("MANAGED_BATCH__MAX_MEMBERS")
         monkeypatch.delenv("DATABASE__PASSWORD")
         monkeypatch.setenv("JWT__SECRET_KEY", "x" * 40)
         monkeypatch.setenv("DATA__MAX_ROWS_TOTAL", "123")
-        assert generator.main(["--catalog", str(second)]) == 0
+        assert (
+            generator.main([
+                "--catalog",
+                str(second),
+                "--docs-root",
+                str(docs_root),
+            ])
+            == 0
+        )
 
         assert first.read_bytes() == second.read_bytes()
         ambient = first.read_text(encoding="utf-8")
         assert "ambient-secret-one" not in ambient
         assert "another-name" not in ambient
+        assert hashlib.sha256(_REFERENCE_DOC.read_bytes()).hexdigest() == (
+            reference_before
+        ), "write-mode generation must not touch the repository reference document"
+        assert hashlib.sha256(_CONFIGURATION_DOC.read_bytes()).hexdigest() == (
+            configuration_before
+        ), "write-mode generation must not touch the repository configuration document"
 
     def test_known_defaults_and_derived_formulas_are_recorded(self) -> None:
         """Defaults come from the field; derived values carry a formula only."""
