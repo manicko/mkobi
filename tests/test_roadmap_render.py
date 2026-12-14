@@ -1469,8 +1469,14 @@ def test_live_roadmap_renders_the_effective_criterion(
     assert effective.amended is True
     replacement = effective.replacements[-1]
     assert "## Amended criteria" in text
-    assert "### OBJ-001/C8" in text
-    assert 'o_OBJ_001["OBJ-001 \u00b7 active \u00b7 C8 (amended)"]' in text
+    assert f"### {objective.id}/{effective.criterion}" in text
+    # The node label carries the objective's own state, never a pinned literal:
+    # a lawful transition re-renders and this assertion follows it.
+    node = planning_render.node_id("objective", objective.id)
+    label = " \u00b7 ".join(
+        (objective.id, objective.state, f"{effective.criterion} (amended)")
+    )
+    assert f'{node}["{label}"]' in text
     collapsed_admitted = " ".join(effective.admitted.split())
     collapsed_effective = " ".join(effective.effective.split())
     assert f"- Admitted: {collapsed_admitted}" in text
