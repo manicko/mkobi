@@ -32,9 +32,12 @@ that, and none of them is sufficient alone:
    :data:`SCHEMA_VERSIONS` on the record's ``version``.
 3. A post-load pass (:func:`check_corpus`) checks uniqueness across milestone
    ids, task ids, objective ids, criterion ids inside one objective,
-   source-qualified finding ids inside one objective, and the retired ids the
-   archive receipts carry. A duplicate id is only findable here, because the
-   parser has already collapsed a duplicate key before any record exists.
+   source-qualified finding ids inside one objective, and the ids the archive
+   receipts retired. A task id is admitted only when the record is terminal and
+   its outcome equals the receipt's, because that record is the one the receipt
+   describes; every other record reuses the id. A duplicate id is only findable
+   here, because the parser has already collapsed a duplicate key before any
+   record exists.
 
 A record file holds exactly one YAML document; a multi-document stream is
 refused with the document count in the message. ``.ai/tasks/templates/
@@ -54,7 +57,9 @@ reserved for what the *new* schema owns:
 ``schema-multi-document``         FAIL    a record file that is not one document
 ``schema-unknown-version``        FAIL    a ``version`` this loader does not know
 ``schema-duplicate-id``           FAIL    an id repeated where it must be unique
-``retired-id-reuse``              FAIL    a live id the receipts already retired
+``retired-id-reuse``              FAIL    an id a receipt retired, reused by a
+                                          non-terminal record or one whose
+                                          outcome disagrees
 ``claim-shape``                   FAIL    a non-text milestone acceptance claim
 ``objective-shape``               FAIL    an objective off the canonical shape
 ``archive-receipts``              FAIL    a malformed or ambiguous receipts block
@@ -129,6 +134,7 @@ from collections.abc import Callable, Hashable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
+from types import MappingProxyType
 from typing import Annotated, Any, Literal
 
 import planning_authority
@@ -1987,6 +1993,11 @@ class ReceiptLedger:
         return frozenset(entry.id for entry in self.entries)
 
     @property
+    def by_id(self) -> Mapping[str, ReceiptEntry]:
+        """Return every receipt keyed by the id it retires, read-only."""
+        return MappingProxyType({entry.id: entry for entry in self.entries})
+
+    @property
     def satisfying_ids(self) -> frozenset[str]:
         """Return the ids whose recorded outcome satisfies a dependent."""
         return frozenset(entry.id for entry in self.entries if entry.satisfies)
@@ -2124,15 +2135,60 @@ def _yaml_blocks(
 # ---------------------------------------------------------------------------
 
 
-def _collect_unique(
-    pairs: Iterable[tuple[str, str]],
+def _task_outcome(task: TaskRecord) -> str | None:
+    """Return the outcome a receipt must record for this task, or ``None``.
+
+    The closure block is the state-bearing record once it exists (see
+    ``Closure`` in ``docs/00-overview/development-process.md``), so its ``state``
+    is the outcome; a record without one falls back to its ``status``. Only a
+    terminal record supplies an outcome at all, because a live record can never
+    be the record a receipt describes.
+    """
+    if not task.is_terminal:
+        return None
+    if task.closure is not None:
+        return task.closure.state
+    return task.status.strip().lower()
+
+
+def _retired_id_detail(
     label: str,
-    retired: frozenset[str],
+    identifier: str,
+    origin: str,
+    outcome: str | None,
+    entry: ReceiptEntry,
+) -> str:
+    """Return the refusal that names the record and the receipt it reuses."""
+    claimed = (
+        "carries no terminal outcome"
+        if outcome is None
+        else f"carries outcome {outcome!r}"
+    )
+    return (
+        f"{label} id {identifier!r} at {origin} is already retired by the "
+        f"{entry.milestone} receipt at {entry.satisfied_at}, which records "
+        f"outcome {entry.outcome!r}; the record {claimed} and cannot be the "
+        "record that receipt describes"
+    )
+
+
+def _collect_unique(
+    pairs: Iterable[tuple[str, str, str | None]],
+    label: str,
+    retired: Mapping[str, ReceiptEntry],
     findings: list[Finding],
 ) -> None:
-    """Report a repeated id, and a live id that reuses a retired one."""
+    """Report a repeated id, and an id a receipt retired that this record reuses.
+
+    ``pairs`` carries each record's origin and the outcome it claims, when its
+    kind has one. A task supplies its terminal outcome; a milestone, an
+    objective and a criterion supply ``None`` and keep the absolute refusal. An
+    id a receipt retired is admitted only when the record *is* the one that
+    receipt describes: it is terminal and its outcome equals the receipt's. A
+    non-terminal record, or a terminal one whose outcome differs, reuses the id.
+    """
     seen: dict[str, str] = {}
-    for identifier, origin in pairs:
+    for identifier, origin, outcome in pairs:
         if identifier in seen:
             findings.append(fail(
                 CHECK_DUPLICATE_ID,
@@ -2141,12 +2197,13 @@ def _collect_unique(
             ))
             continue
         seen[identifier] = origin
-        if identifier in retired:
-            findings.append(fail(
-                CHECK_RETIRED_ID,
-                f"{label} id {identifier!r} at {origin} is already retired by an "
-                "archive receipt and cannot be reused",
-            ))
+        entry = retired.get(identifier)
+        if entry is None or (outcome is not None and outcome == entry.outcome):
+            continue
+        findings.append(fail(
+            CHECK_RETIRED_ID,
+            _retired_id_detail(label, identifier, origin, outcome, entry),
+        ))
 
 
 def _check_unique_ids(
@@ -2156,12 +2213,12 @@ def _check_unique_ids(
     receipts: ReceiptLedger,
     findings: list[Finding],
 ) -> None:
-    """Refuse a duplicate id and a live id that reuses a retired one."""
-    retired = receipts.retired_ids
+    """Refuse a duplicate id and an id that reuses one a receipt retired."""
+    retired = receipts.by_id
     if registry is not None:
         _collect_unique(
             (
-                (milestone.id, REGISTRY_PATH.as_posix())
+                (milestone.id, REGISTRY_PATH.as_posix(), None)
                 for milestone in registry.milestones
             ),
             "milestone",
@@ -2169,7 +2226,7 @@ def _check_unique_ids(
             findings,
         )
     _collect_unique(
-        ((task.id, task.source_path) for task in tasks),
+        ((task.id, task.source_path, _task_outcome(task)) for task in tasks),
         "task",
         retired,
         findings,
@@ -2178,7 +2235,7 @@ def _check_unique_ids(
         return
     _collect_unique(
         (
-            (objective.id, OBJECTIVES_PATH.as_posix())
+            (objective.id, OBJECTIVES_PATH.as_posix(), None)
             for objective in ledger.objectives
         ),
         "objective",
@@ -2188,11 +2245,11 @@ def _check_unique_ids(
     for objective in ledger.objectives:
         _collect_unique(
             (
-                (criterion.id, f"{OBJECTIVES_PATH.as_posix()}#{objective.id}")
+                (criterion.id, f"{OBJECTIVES_PATH.as_posix()}#{objective.id}", None)
                 for criterion in objective.criteria
             ),
             f"criterion of {objective.id}",
-            frozenset(),
+            {},
             findings,
         )
 

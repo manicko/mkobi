@@ -733,6 +733,107 @@ def test_retired_id_reuse_is_refused(
     assert "retired" in retirements[0].detail
 
 
+def _retired_record_repository(
+    tmp_path: Path,
+    *,
+    status: str,
+    closure_state: str | None = None,
+    receipt_outcome: str = "done",
+) -> Path:
+    """Build the post-apply state: one retired id, its record and its receipt.
+
+    The acceptance dry run writes no receipts, so this fixture writes the state
+    an apply leaves behind directly: a ``done/`` record and the receipts block
+    that names its id with an outcome. Only a live apply, or a fixture like this
+    one, reaches the seam between the retirement and the record it describes.
+    """
+    root = _task_repository(tmp_path, [])
+    record = _task(
+        id="383",
+        title="A retained research record",
+        type="research",
+        status=status,
+        roadmap_milestone="PWF-01",
+        objective=["OBJ-001"],
+        research_verdict="go-with-changes",
+    )
+    if closure_state is not None:
+        record["closure"] = {
+            "state": closure_state,
+            "closed_by": "implementor",
+            "closed_at": date(2026, 12, 12),
+            "revision": "b3eff308",
+            "evidence": ["the retained record's own closure"],
+        }
+    _write(
+        root,
+        ".ai/tasks/done/383-a-retained-research-record_DONE.yaml",
+        _dump(record),
+    )
+    _receipts(root, f"""
+        ```yaml
+        milestone: PWF-01
+        satisfied_at: b3eff308
+        tasks:
+          - id: '383'
+            outcome: {receipt_outcome}
+            replaced_by: null
+        ```
+        """)
+    return root
+
+
+def test_retained_terminal_record_is_the_record_its_receipt_describes(
+    planning_state: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """A terminal record a receipt names with the same outcome is not a reuse."""
+    root = _retired_record_repository(
+        tmp_path,
+        status="done",
+        closure_state="done",
+    )
+    corpus = planning_state.load_corpus(root)
+    assert corpus.receipts.retired_ids == frozenset({"383"})
+    assert corpus.receipts.resolve("383").outcome == "done"
+    assert _details(corpus.findings, planning_state.CHECK_RETIRED_ID) == []
+    assert [f for f in corpus.findings if f.level == "FAIL"] == []
+
+
+def test_non_terminal_record_reusing_a_retired_id_is_refused(
+    planning_state: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """A pending record cannot be the record a receipt describes."""
+    root = _retired_record_repository(tmp_path, status="pending")
+    corpus = planning_state.load_corpus(root)
+    detail = _single_refusal(corpus.findings, planning_state.CHECK_RETIRED_ID)
+    assert "task id '383'" in detail
+    assert ".ai/tasks/done/383-a-retained-research-record_DONE.yaml" in detail
+    assert "carries no terminal outcome" in detail
+    assert "outcome 'done'" in detail
+    assert "PWF-01" in detail
+
+
+def test_terminal_record_with_a_disagreeing_outcome_is_refused(
+    planning_state: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """A closed record whose state differs from the receipt's is still a reuse."""
+    root = _retired_record_repository(
+        tmp_path,
+        status="done",
+        closure_state="cancelled",
+    )
+    corpus = planning_state.load_corpus(root)
+    detail = _single_refusal(corpus.findings, planning_state.CHECK_RETIRED_ID)
+    assert "task id '383'" in detail
+    assert ".ai/tasks/done/383-a-retained-research-record_DONE.yaml" in detail
+    assert "carries outcome 'cancelled'" in detail
+    assert "outcome 'done'" in detail
+    assert "PWF-01" in detail
+
+
 def test_cancelled_receipt_never_satisfies(
     planning_state: types.ModuleType,
     tmp_path: Path,
@@ -2249,9 +2350,11 @@ def test_the_live_ledger_keeps_its_two_legacy_amendments(
     """The pre-schema amendments load unchanged: two entries, four fields each.
 
     Deliberately growth-tolerant, like the ledger test above: an appended
-    replacement is lawful, so the count pinned here is the count of
-    *non-replacement* entries, which this schema must never gain, rewrite or
-    reinterpret (``AM-1``).
+    replacement is lawful, and so is a ``field: state`` reopen carrying
+    ``prior_result`` - the retained outcome of an objective that returned to
+    ``active`` - so the count pinned here is the count of *pre-schema* entries,
+    which this schema must never gain, rewrite or reinterpret: non-replacement
+    entries that carry no retained result (``AM-1``).
     """
     findings: list[Any] = []
     ledger = planning_state.load_objectives(_REPO_ROOT, findings)
@@ -2259,13 +2362,17 @@ def test_the_live_ledger_keeps_its_two_legacy_amendments(
     amendments = [
         amendment for objective in ledger.objectives for amendment in objective.amendments
     ]
-    legacy = [amendment for amendment in amendments if not amendment.is_replacement]
-    assert len(legacy) == 2
-    assert {(item.actor, item.field) for item in legacy} == {
+    pre_schema = [
+        amendment
+        for amendment in amendments
+        if not amendment.is_replacement and amendment.prior_result is None
+    ]
+    assert len(pre_schema) == 2
+    assert {(item.actor, item.field) for item in pre_schema} == {
         ("product-owner", "accepts_when"),
         ("planner", "criteria"),
     }
-    for amendment in legacy:
+    for amendment in pre_schema:
         assert amendment.kind is None
         assert set(amendment.model_dump(exclude_none=True)) == {
             "actor",
