@@ -18,7 +18,8 @@ verb                        from               to
 ``reject``                  ``active``         ``rejected``
 ``supersede``               ``active``         ``superseded``
 ``reopen``                  ``deferred`` /     ``active``
-                            ``rejected``
+                            ``rejected`` /
+                            ``achieved``
 ``amend``                   any                unchanged
 ==========================  =================  ==============
 
@@ -155,6 +156,10 @@ REFUSAL_CODES: Mapping[str, str] = {
         "reopen the achieved objective, revalidate the affected criterion, then "
         "approve the replacement"
     ),
+    "invalid-fingerprint": (
+        "the supplied fingerprint is not the effective criterion's; supply the "
+        "one its current text hashes to, or omit the part"
+    ),
     "invalid-amendment": (
         "the amendment breaks the replacement contract; correct the named field"
     ),
@@ -190,12 +195,19 @@ class SourceDraft:
 
 @dataclass(frozen=True)
 class EvidenceDraft:
-    """One per-criterion proof, pinned to the revision it was observed at."""
+    """One per-criterion proof, pinned to the revision it was observed at.
+
+    ``criterion_fingerprint`` is optional: when supplied it must equal the
+    effective criterion's content fingerprint, so the row proves the text it
+    names. Omitting it writes the legacy four-part row, which proves an unchanged
+    criterion and is stale once the text is amended.
+    """
 
     criterion: str
     path: str
     revision: str
     observed: str
+    criterion_fingerprint: str | None = None
 
 
 @dataclass(frozen=True)
@@ -704,12 +716,24 @@ def _evidence_document(
             "unknown-criterion",
             f"{record.id} declares no criterion {criterion!r}",
         )
-    return {
+    entry = {
         "criterion": criterion,
         "path": path,
         "revision": revision,
         "observed": observed,
     }
+    supplied = (draft.criterion_fingerprint or "").strip()
+    if supplied:
+        effective = record.effective_criterion(criterion).fingerprint
+        if supplied != effective:
+            raise TransitionRefusal(
+                "invalid-fingerprint",
+                f"the fingerprint {supplied!r} for {record.id}/{criterion} is not "
+                f"the effective criterion's {effective!r}; a supplied fingerprint "
+                "must be the one the effective text hashes to, or be omitted",
+            )
+        entry["criterion_fingerprint"] = supplied
+    return entry
 
 
 # ---------------------------------------------------------------------------
@@ -908,31 +932,40 @@ def reopen_objective(
     rationale: str | None,
     decided_at: date | str | None = None,
 ) -> Transition:
-    """Return a deferred or rejected objective to ``active``.
+    """Return a deferred, rejected or achieved objective to ``active``.
 
     The identity, the criteria and the amendment history survive. The
     disposition is lifted - the canonical shape refuses a disposition on an
     active objective - and the re-entry is recorded as an attributed amendment,
     so the earlier outcome is never rewritten and the reopening is never silent.
+
+    An achieved objective's prior result is retained on that amendment as
+    ``prior_result`` history instead of being dropped: the canonical shape
+    refuses a ``result`` on an active record, and the earlier outcome must stay
+    readable. Reopening an active objective is refused ``wrong-state`` and
+    writes nothing; a re-achievement is a separate, independent transition.
     """
     snapshot = _read_ledger(root)
     objectives = list(snapshot.ledger.objectives)
     index, record = _locate(snapshot.ledger, identifier)
-    if record.state == "active":
-        return _transition("reopen", record.id, snapshot, objectives)
-    if record.state not in ("deferred", "rejected"):
+    if record.state not in ("deferred", "rejected", "achieved"):
         raise TransitionRefusal(
             "wrong-state",
-            f"{record.id} is {record.state}; only a deferred or rejected "
-            "objective can be reopened",
+            f"{record.id} is {record.state}; only a deferred, rejected or "
+            "achieved objective can be reopened",
         )
     who = _require("missing-field", actor, "actor")
     why = _require("missing-field", rationale, "rationale")
     decided = _as_date(decided_at, "decided_at")
-    amendments = [
-        *[item.model_dump() for item in record.amendments],
-        {"actor": who, "date": decided, "rationale": why, "field": "state"},
-    ]
+    amendment: dict[str, Any] = {
+        "actor": who,
+        "date": decided,
+        "rationale": why,
+        "field": "state",
+    }
+    if record.result is not None:
+        amendment["prior_result"] = record.result.model_dump(exclude_none=True)
+    amendments = [*[item.model_dump() for item in record.amendments], amendment]
     candidate = _rebuild(
         record,
         state="active",

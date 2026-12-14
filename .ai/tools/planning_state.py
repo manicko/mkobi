@@ -846,6 +846,12 @@ class AmendmentRecord(_Record):
     in the leaf :mod:`planning_authority` is the one home, and this record asks
     it about ``approved_by`` alone, so a role written in ``authority``
     authorises nothing.
+
+    ``prior_result`` is the retained outcome of an objective that returns to
+    ``active`` from ``achieved``. The canonical shape refuses a ``result`` on an
+    active record, so the earlier summary and its evidence are kept here as
+    history on the ``field: state`` amendment instead of being lost. It belongs
+    only to that legacy-shaped state amendment and never to a replacement.
     """
 
     actor: str = Field(min_length=1)
@@ -860,6 +866,9 @@ class AmendmentRecord(_Record):
     authority: str | None = None
     approved_by: str | None = None
     approved_at: OptionalDate = None
+    #: The retained outcome of a reopened achieved objective, on a
+    #: legacy-shaped ``field: state`` amendment only.
+    prior_result: ResultRecord | None = None
 
     @model_validator(mode="after")
     def _check_kind(self) -> AmendmentRecord:
@@ -903,6 +912,14 @@ def _amendment_refusals(
     named = amendment.criterion is not None
     written = amendment.replacement is not None
     problems: list[str] = []
+    if amendment.prior_result is not None and (
+        amendment.is_replacement or amendment.field != "state"
+    ):
+        problems.append(
+            f"{subject}: 'prior_result' is retained history, so it belongs only "
+            "on a 'field: state' reopen - next: record it on the state amendment "
+            "that returns the objective to active, or drop it"
+        )
     if named and not written:
         problems.append(
             f"{subject}: 'criterion' is named without a 'replacement' text - "

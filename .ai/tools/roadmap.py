@@ -1780,7 +1780,10 @@ OBJECTIVE_VERB_HELP = (
     ("defer", "Defer an objective with a re-entry condition and a review date."),
     ("reject", "Reject an objective with an authorised decider and a reason."),
     ("supersede", "Supersede an objective with an existing successor."),
-    ("reopen", "Return a deferred or rejected objective to active."),
+    (
+        "reopen",
+        "Return a deferred, rejected or achieved objective to active.",
+    ),
     (
         "amend",
         "Append an amendment, or propose/approve a criterion replacement.",
@@ -1894,8 +1897,9 @@ def _add_objective_arguments(parser: argparse.ArgumentParser, verb: str) -> None
             "--evidence",
             action="append",
             default=[],
-            metavar="CRITERION|PATH|REVISION|OBSERVED",
-            help="One pinned proof per mandatory criterion (repeatable).",
+            metavar="CRITERION|PATH|REVISION|OBSERVED[|FINGERPRINT]",
+            help="One pinned proof per mandatory criterion (repeatable); the "
+            "optional fingerprint must be the effective criterion's.",
         )
     elif verb == "defer":
         parser.add_argument("--decided-by", dest="decided_by", required=True)
@@ -2061,21 +2065,30 @@ def _source_drafts(
 def _evidence_drafts(
     values: Sequence[str],
 ) -> tuple[planning_lifecycle.EvidenceDraft, ...]:
-    """Return the pinned evidence entries one achievement request names."""
+    """Return the pinned evidence entries one achievement request names.
+
+    The four-part form is unchanged. A fifth part, when non-empty, is the
+    effective criterion's content fingerprint; an empty fifth part is absent, and
+    a sixth part is refused so a caller cannot smuggle an extra field past the
+    writer.
+    """
     drafts: list[planning_lifecycle.EvidenceDraft] = []
     for raw in values:
         parts = [part.strip() for part in raw.split("|")]
-        if len(parts) != 4 or not all(parts):
+        if len(parts) not in (4, 5) or not all(parts[:4]):
             raise RoadmapError(
-                "--evidence expects CRITERION|PATH|REVISION|OBSERVED, got "
+                "--evidence expects "
+                "CRITERION|PATH|REVISION|OBSERVED[|FINGERPRINT], got "
                 f"{raw!r}"
             )
+        fingerprint = parts[4] if len(parts) == 5 else ""
         drafts.append(
             planning_lifecycle.EvidenceDraft(
                 criterion=parts[0],
                 path=parts[1],
                 revision=parts[2],
                 observed=parts[3],
+                criterion_fingerprint=fingerprint or None,
             )
         )
     return tuple(drafts)

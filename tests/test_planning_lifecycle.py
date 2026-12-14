@@ -203,6 +203,88 @@ def _objective(
     raise AssertionError(f"{identifier} is not in the ledger")
 
 
+def _amend_c1(
+    planning_lifecycle: types.ModuleType,
+    root: Path,
+    replacement: str,
+    *,
+    classification: str = "clarifies",
+) -> None:
+    """Propose and approve one C1 replacement through the writer."""
+    proposed = planning_lifecycle.amend_objective(
+        root,
+        "OBJ-001",
+        actor="planner",
+        rationale="The criterion text needs the narrower reading.",
+        criterion="C1",
+        replacement=replacement,
+        classification=classification,
+        authority="EB-1",
+        propose=True,
+        decided_at=DECIDED,
+    )
+    planning_lifecycle.apply_transition(root, proposed)
+    approved = planning_lifecycle.amend_objective(
+        root,
+        "OBJ-001",
+        actor="validator",
+        rationale="",
+        criterion="C1",
+        replacement=replacement,
+        classification=classification,
+        authority="EB-1",
+        approve=True,
+        decided_at=DECIDED,
+    )
+    planning_lifecycle.apply_transition(root, approved)
+
+
+def _evidence_with_fingerprint(
+    planning_lifecycle: types.ModuleType,
+    *,
+    c1: str | None = None,
+    c2: str | None = None,
+) -> tuple[object, ...]:
+    """Return one proof per criterion, each optionally carrying a fingerprint."""
+    return (
+        planning_lifecycle.EvidenceDraft(
+            criterion="C1",
+            path=OBJECTIVES_PATH,
+            revision="d13f07d2",
+            observed="the effective criterion is proven",
+            criterion_fingerprint=c1,
+        ),
+        planning_lifecycle.EvidenceDraft(
+            criterion="C2",
+            path=OBJECTIVES_PATH,
+            revision="d13f07d2",
+            observed="the unchanged criterion is proven",
+            criterion_fingerprint=c2,
+        ),
+    )
+
+
+def _criterion_row(
+    planning_state: types.ModuleType,
+    planning_acceptance: types.ModuleType,
+    root: Path,
+    criterion: str = "C1",
+) -> object:
+    """Return the gate's evidence table row for one criterion of OBJ-001."""
+    corpus = planning_state.load_corpus(root)
+    rows = planning_acceptance.criterion_evidence_table(
+        root,
+        corpus.registry.milestones[0],
+        corpus.objectives.objectives,
+    )
+    return next(
+        row
+        for row in rows
+        if row.kind == planning_acceptance.CRITERION_KIND
+        and row.subject == criterion
+    )
+
+
 def _delivered_task(root: Path, identifier: str) -> None:
     """Write one terminal task that serves OBJ-001."""
     directory = root / ".ai" / "tasks" / "done"
@@ -376,6 +458,237 @@ def test_a06_achievement_refuses_self_acceptance_and_an_implementor(
             decided_at=DECIDED,
         )
     assert caught.value.code == "unauthorised-decider"
+
+
+# ---------------------------------------------------------------------------
+# Achievement and reopen - the fingerprint and the achieved state (437)
+# ---------------------------------------------------------------------------
+
+
+def test_a_fingerprint_row_proves_the_amended_criterion(
+    planning_state: types.ModuleType,
+    planning_lifecycle: types.ModuleType,
+    planning_acceptance: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """The writer records the effective fingerprint and the gate accepts the row."""
+    root = _repository(tmp_path)
+    _admit(planning_lifecycle, root)
+    _amend_c1(planning_lifecycle, root, "First criterion, clarified.")
+    effective = _objective(planning_state, root).effective_criterion("C1")
+    assert effective.amended
+
+    transition = planning_lifecycle.achieve_objective(
+        root,
+        "OBJ-001",
+        decided_by="validator",
+        summary="The amended criterion is proven at the pinned revision.",
+        rationale="Reviewed the replacement and the fresh row.",
+        evidence=_evidence_with_fingerprint(
+            planning_lifecycle,
+            c1=effective.fingerprint,
+        ),
+        decided_at=DECIDED,
+    )
+    planning_lifecycle.apply_transition(root, transition)
+
+    record = _objective(planning_state, root)
+    row = next(item for item in record.result.evidence if item.criterion == "C1")
+    assert row.criterion_fingerprint == effective.fingerprint
+    assert _criterion_row(
+        planning_state, planning_acceptance, root
+    ).verdict == planning_acceptance.PROVEN
+
+
+def test_a_fingerprint_less_row_is_stale_on_an_amended_criterion(
+    planning_state: types.ModuleType,
+    planning_lifecycle: types.ModuleType,
+    planning_acceptance: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """A four-part row still writes, and stays stale once the text is amended."""
+    root = _repository(tmp_path)
+    _admit(planning_lifecycle, root)
+    _amend_c1(planning_lifecycle, root, "First criterion, clarified.")
+
+    transition = planning_lifecycle.achieve_objective(
+        root,
+        "OBJ-001",
+        decided_by="validator",
+        summary="The four-part row is recorded.",
+        rationale="The writer is unchanged for a caller that omits the part.",
+        evidence=_evidence_with_fingerprint(planning_lifecycle),
+        decided_at=DECIDED,
+    )
+    planning_lifecycle.apply_transition(root, transition)
+
+    recorded = _objective(planning_state, root)
+    row = next(item for item in recorded.result.evidence if item.criterion == "C1")
+    assert row.criterion_fingerprint is None
+    verdict = _criterion_row(planning_state, planning_acceptance, root)
+    assert verdict.verdict == planning_acceptance.BLOCKED
+    assert verdict.code == planning_acceptance.STALE_EVIDENCE
+    assert "no fingerprint" in verdict.detail
+
+
+def test_the_pre_amendment_fingerprint_is_refused_after_a_strengthening(
+    planning_state: types.ModuleType,
+    planning_lifecycle: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """A fingerprint binds one text, so the admitted value cannot prove the new one.
+
+    The gate reads a legacy row carrying the admitted fingerprint as stale; the
+    writer refuses to write one at all, so a revalidation cannot copy the old
+    value forward by mistake.
+    """
+    root = _repository(tmp_path)
+    _admit(planning_lifecycle, root)
+    admitted = _objective(planning_state, root).effective_criterion("C1").fingerprint
+    _amend_c1(
+        planning_lifecycle,
+        root,
+        "First criterion, strengthened.",
+        classification="strengthens",
+    )
+
+    with pytest.raises(planning_lifecycle.TransitionRefusal) as caught:
+        planning_lifecycle.achieve_objective(
+            root,
+            "OBJ-001",
+            decided_by="validator",
+            summary="The pre-amendment fingerprint is recorded.",
+            rationale="The row predates the strengthening.",
+            evidence=_evidence_with_fingerprint(planning_lifecycle, c1=admitted),
+            decided_at=DECIDED,
+        )
+    assert caught.value.code == "invalid-fingerprint"
+    assert admitted in caught.value.detail
+    assert _objective(planning_state, root).state == "active"
+
+
+def test_a_supplied_mismatch_is_refused_naming_the_criterion_and_both_values(
+    planning_state: types.ModuleType,
+    planning_lifecycle: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """A fingerprint that is not the effective text's is refused, not written."""
+    root = _repository(tmp_path)
+    _admit(planning_lifecycle, root)
+    _amend_c1(planning_lifecycle, root, "First criterion, clarified.")
+    effective = _objective(planning_state, root).effective_criterion("C1")
+
+    with pytest.raises(planning_lifecycle.TransitionRefusal) as caught:
+        planning_lifecycle.achieve_objective(
+            root,
+            "OBJ-001",
+            decided_by="validator",
+            summary="A mismatched fingerprint.",
+            rationale="The supplied value is stale at birth.",
+            evidence=_evidence_with_fingerprint(
+                planning_lifecycle,
+                c1="0" * planning_state.FINGERPRINT_LENGTH,
+            ),
+            decided_at=DECIDED,
+        )
+    assert caught.value.code == "invalid-fingerprint"
+    assert "C1" in caught.value.detail
+    assert "0" * planning_state.FINGERPRINT_LENGTH in caught.value.detail
+    assert effective.fingerprint in caught.value.detail
+    assert _objective(planning_state, root).state == "active"
+
+
+def test_an_achieved_objective_reopens_with_its_prior_result_and_re_achieves(
+    planning_state: types.ModuleType,
+    planning_lifecycle: types.ModuleType,
+    planning_acceptance: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """Reopen keeps the earlier outcome as history; the re-achieve proves again."""
+    root = _repository(tmp_path)
+    _admit(planning_lifecycle, root)
+    first = planning_lifecycle.achieve_objective(
+        root,
+        "OBJ-001",
+        decided_by="validator",
+        summary="Both criteria are proven before the amendment.",
+        rationale="The evidence is pinned at b3eff30.",
+        evidence=_evidence(planning_lifecycle),
+        decided_at=DECIDED,
+    )
+    planning_lifecycle.apply_transition(root, first)
+    achieved = _objective(planning_state, root)
+    before = {entry.criterion: entry for entry in achieved.result.evidence}
+
+    reopened = planning_lifecycle.reopen_objective(
+        root,
+        "OBJ-001",
+        actor="maintainer",
+        rationale="The criterion was amended, so the result is reopened.",
+        decided_at=date(2026, 12, 13),
+    )
+    planning_lifecycle.apply_transition(root, reopened)
+
+    record = _objective(planning_state, root)
+    assert record.state == "active"
+    assert record.result is None
+    assert record.disposition is None
+    assert record.id == achieved.id
+    assert record.statement == achieved.statement
+    assert record.criteria == achieved.criteria
+    amendment = record.amendments[-1]
+    assert amendment.field == "state"
+    assert amendment.actor == "maintainer"
+    assert amendment.prior_result is not None
+    assert amendment.prior_result.summary == "Both criteria are proven before the amendment."
+    retained = {entry.criterion: entry for entry in amendment.prior_result.evidence}
+    assert set(retained) == set(before)
+    assert all(retained[key] == before[key] for key in before)
+
+    second = planning_lifecycle.achieve_objective(
+        root,
+        "OBJ-001",
+        decided_by="validator",
+        summary="Both criteria are proven again at the pinned revision.",
+        rationale="Revalidated after the reopen.",
+        evidence=_evidence_with_fingerprint(
+            planning_lifecycle,
+            c1=_objective(planning_state, root)
+            .effective_criterion("C1")
+            .fingerprint,
+        ),
+        decided_at=date(2026, 12, 14),
+    )
+    planning_lifecycle.apply_transition(root, second)
+    record = _objective(planning_state, root)
+    assert record.state == "achieved"
+    assert record.result.summary == "Both criteria are proven again at the pinned revision."
+    assert _criterion_row(
+        planning_state, planning_acceptance, root
+    ).verdict == planning_acceptance.PROVEN
+
+
+def test_reopening_an_active_objective_is_refused_and_writes_nothing(
+    planning_state: types.ModuleType,
+    planning_lifecycle: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """Active is not a reopenable state: the refusal names it and the ledger is intact."""
+    root = _repository(tmp_path)
+    _admit(planning_lifecycle, root)
+    before = (root / OBJECTIVES_PATH).read_bytes()
+
+    with pytest.raises(planning_lifecycle.TransitionRefusal) as caught:
+        planning_lifecycle.reopen_objective(
+            root,
+            "OBJ-001",
+            actor="maintainer",
+            rationale="There is nothing to reopen.",
+            decided_at=date(2026, 12, 13),
+        )
+    assert caught.value.code == "wrong-state"
+    assert "active" in caught.value.detail
+    assert (root / OBJECTIVES_PATH).read_bytes() == before
 
 
 # ---------------------------------------------------------------------------
@@ -1287,6 +1600,26 @@ def test_every_declared_refusal_code_is_reachable(
                 decided_at=DECIDED,
             ),
         ),
+        (
+            "invalid-fingerprint",
+            lambda: planning_lifecycle.achieve_objective(
+                root,
+                "OBJ-001",
+                decided_by="validator",
+                summary="Built.",
+                rationale="proven",
+                evidence=(
+                    planning_lifecycle.EvidenceDraft(
+                        criterion="C1",
+                        path="tests/test_planning_lifecycle.py",
+                        revision="b3eff30",
+                        observed="passes",
+                        criterion_fingerprint="0" * 16,
+                    ),
+                ),
+                decided_at=DECIDED,
+            ),
+        ),
     )
     for expected, call in cases:
         with pytest.raises(planning_lifecycle.TransitionRefusal) as caught:
@@ -1389,6 +1722,90 @@ def test_the_cli_applies_and_rerunning_is_a_noop(
     repeated = capsys.readouterr().out
     assert second == 0
     assert "no change" in repeated
+
+
+def test_the_cli_writes_the_fingerprint_and_a_four_part_row_without_one(
+    planning_state: types.ModuleType,
+    planning_lifecycle: types.ModuleType,
+    roadmap: types.ModuleType,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """The fifth part is applied, refused when wrong, absent when omitted."""
+    root = _repository(tmp_path)
+    assert roadmap.main([*_admit_arguments(root), "--apply"]) == 0
+    capsys.readouterr()
+    _amend_c1(planning_lifecycle, root, "First criterion, clarified.")
+    effective = _objective(planning_state, root).effective_criterion("C1")
+    base = [
+        "objective",
+        "achieve",
+        "OBJ-001",
+        "--decided-by",
+        "validator",
+        "--summary",
+        "Both criteria are proven.",
+        "--rationale",
+        "proven at the pinned revision",
+        "--date",
+        "2026-12-12",
+        "--root",
+        str(root),
+    ]
+
+    stale = [
+        *base,
+        "--evidence",
+        f"C1|{OBJECTIVES_PATH}|d13f07d2|stale|{'0' * 16}",
+    ]
+    assert roadmap.main([*stale, "--apply"]) == 1
+    assert "invalid-fingerprint" in capsys.readouterr().out
+    assert _objective(planning_state, root).state == "active"
+
+    valid = [
+        *base,
+        "--evidence",
+        f"C1|{OBJECTIVES_PATH}|d13f07d2|fresh|{effective.fingerprint}",
+    ]
+    assert roadmap.main(valid) == 0
+    printed = capsys.readouterr().out
+    assert f"criterion_fingerprint: {effective.fingerprint}" in printed
+    assert _objective(planning_state, root).state == "active"
+
+    assert roadmap.main([*valid, "--apply"]) == 0
+    capsys.readouterr()
+    record = _objective(planning_state, root)
+    assert record.result.evidence[0].criterion_fingerprint == effective.fingerprint
+
+    legacy_root = _repository(tmp_path / "legacy")
+    assert roadmap.main([*_admit_arguments(legacy_root), "--apply"]) == 0
+    assert roadmap.main([
+        "objective",
+        "achieve",
+        "OBJ-001",
+        "--decided-by",
+        "validator",
+        "--summary",
+        "The four-part row is recorded.",
+        "--rationale",
+        "the fingerprint part is omitted",
+        "--date",
+        "2026-12-12",
+        "--evidence",
+        f"C1|{OBJECTIVES_PATH}|d13f07d2|unchanged",
+        "--apply",
+        "--root",
+        str(legacy_root),
+    ]) == 0
+    legacy = _objective(planning_state, legacy_root)
+    assert legacy.result.evidence[0].criterion_fingerprint is None
+
+    sixth = [
+        *base,
+        "--evidence",
+        f"C1|{OBJECTIVES_PATH}|d13f07d2|extra|{effective.fingerprint}|extra",
+    ]
+    assert roadmap.main(sixth) == 2
 
 
 def test_the_cli_refuses_with_the_code_and_exits_one(

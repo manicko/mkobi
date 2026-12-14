@@ -1398,6 +1398,107 @@ def test_a_revalidated_row_proves_beside_a_stale_one(
     assert result.permitted
 
 
+def test_the_writer_and_the_reopen_round_trip_clear_the_stale_gate(
+    planning_state: types.ModuleType,
+    planning_lifecycle: types.ModuleType,
+    planning_acceptance: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """The only writer's fresh row, recorded after a reopen, proves the amended text.
+
+    This is the end-to-end gate reading the task repairs: a four-part row written
+    before the amendment is stale, the achieved objective reopens with its prior
+    result retained, and the re-achievement's fingerprinted row is ``PROVEN``.
+    """
+    root = _repository(tmp_path)
+    replacement = "Claim C1, strengthened."
+    for actor, approve in (("planner", False), ("validator", True)):
+        transition = planning_lifecycle.amend_objective(
+            root,
+            "OBJ-001",
+            actor=actor,
+            rationale="The claim needs the stronger reading." if not approve else "",
+            criterion="C1",
+            replacement=replacement,
+            classification="strengthens",
+            authority="EB-1",
+            propose=not approve,
+            approve=approve,
+            decided_at=date(2026, 12, 12),
+        )
+        planning_lifecycle.apply_transition(root, transition)
+    effective = planning_state.load_objectives(root, []).objectives[0].effective_criterion(
+        "C1"
+    )
+
+    legacy = planning_lifecycle.EvidenceDraft(
+        criterion="C1",
+        path=EVIDENCE_PATH,
+        revision="abc1234",
+        observed="the proof ran before the amendment",
+    )
+    planning_lifecycle.apply_transition(
+        root,
+        planning_lifecycle.achieve_objective(
+            root,
+            "OBJ-001",
+            decided_by="validator",
+            summary="Proven before the amendment.",
+            rationale="The recorded row predates the change.",
+            evidence=(legacy,),
+            decided_at=date(2026, 12, 12),
+        ),
+    )
+    stale = _criterion_row(
+        planning_acceptance.milestone_accept_check(root, "M1"),
+        planning_acceptance,
+    )
+    assert stale.verdict == planning_acceptance.BLOCKED
+    assert stale.code == planning_acceptance.STALE_EVIDENCE
+
+    planning_lifecycle.apply_transition(
+        root,
+        planning_lifecycle.reopen_objective(
+            root,
+            "OBJ-001",
+            actor="maintainer",
+            rationale="The criterion was amended; revalidate it.",
+            decided_at=date(2026, 12, 13),
+        ),
+    )
+    reopened = planning_state.load_objectives(root, []).objectives[0]
+    assert reopened.state == "active"
+    assert reopened.result is None
+    assert reopened.amendments[-1].prior_result is not None
+    assert reopened.amendments[-1].prior_result.evidence[0].criterion == "C1"
+
+    fresh = planning_lifecycle.EvidenceDraft(
+        criterion="C1",
+        path=EVIDENCE_PATH,
+        revision="def5678",
+        observed="the revalidated proof ran",
+        criterion_fingerprint=effective.fingerprint,
+    )
+    planning_lifecycle.apply_transition(
+        root,
+        planning_lifecycle.achieve_objective(
+            root,
+            "OBJ-001",
+            decided_by="validator",
+            summary="Proven again against the effective text.",
+            rationale="The fresh row carries the effective fingerprint.",
+            evidence=(fresh,),
+            decided_at=date(2026, 12, 14),
+        ),
+    )
+    result = planning_acceptance.milestone_accept_check(root, "M1")
+    row = _criterion_row(result, planning_acceptance)
+    assert row.verdict == planning_acceptance.PROVEN
+    assert row.revision == "def5678"
+    assert not _blockers(result, planning_acceptance.STALE_EVIDENCE)
+    assert result.permitted
+
+
 # ---------------------------------------------------------------------------
 # Refusal eight: the effective criterion and the amendment authority (task 418)
 # ---------------------------------------------------------------------------
