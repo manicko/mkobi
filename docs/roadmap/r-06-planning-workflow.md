@@ -39,28 +39,28 @@ this milestone removes.
 
 ## PWF-01
 
-`PWF-01` — Outcome-driven planning workflow. Owner `tech-lead`. The authoritative record is the
-registry row, which names the plan pointer `.ai/plans/97-outcome-driven-planning-workflow.md`, the
-objective `OBJ-001`, the ten acceptance claims `C1`–`C10`, and `review_by`. Read them there:
+`PWF-01` — Outcome-driven planning workflow. Owner `tech-lead`. It is accepted: its plan, done
+records, validation and lane reports, and scratch were purged at the pinned pre-deletion revision
+`4fe87ce4`, and the archive row at [`docs/roadmap/archive/2026.md`](archive/2026.md) plus the
+dependency receipts keep every retired id and the pre-deletion revision resolvable. The durable facts
+are read where they are owned:
 
-- [`.ai/roadmap.yaml`](../../.ai/roadmap.yaml) — the `PWF-01` row: status, owner, claims, plan, review date.
-- [`.ai/plans/97-outcome-driven-planning-workflow.md`](../../.ai/plans/97-outcome-driven-planning-workflow.md)
-  — scope, decisions, compatibility policy, dispatch order, the ten claims with their proving tasks,
-  the requirement and scenario mappings, the split rationale and the task graph.
-- [`.ai/objectives.yaml`](../../.ai/objectives.yaml) — `OBJ-001` and its criteria.
+- [`.ai/roadmap.yaml`](../../.ai/roadmap.yaml) — the `PWF-01` row: status, owner, claims and review date.
+- [`.ai/objectives.yaml`](../../.ai/objectives.yaml) — `OBJ-001` and its criteria, including the approved C8 amendment.
 
-### How this milestone is accepted
+### How this milestone was accepted
 
-It is not accepted by delivery. Acceptance needs one independent report proving each claim at a pinned
-revision — produced by task 396 at `.ai/tasks/validation/PWF-01-independent-acceptance.md` — and the
-maintainer's signature. The transition, the archive row and the artifact purge are fixed by
+It was not accepted by delivery. Acceptance required one independent report proving each claim at a
+pinned revision (task 396) and the maintainer's signature. The transition, the archive row and the
+artifact purge are fixed by
 [the development process](../00-overview/development-process.md#milestone-lifecycle) and
 [retention rules](../00-overview/development-process.md#retention-and-hygiene); this page does not
 restate them.
 
 Two limits are matters of public record and are stated where they are owned, not here: no offline
-Mermaid renderer exists in this repository, and no hosted scheduler is verified. Both are recorded in
-the plan's risks and in the acceptance report.
+Mermaid renderer exists in this repository, and no hosted scheduler is verified. The hosted-CI
+obligation is carried by task `435` under `MNT-02` and named in the archive row; the rest was recorded
+in the acceptance report and the plan before they were purged.
 
 ### Generated views
 

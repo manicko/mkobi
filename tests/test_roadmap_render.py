@@ -894,7 +894,7 @@ def test_live_check_reports_no_tree_failure(
 #: in the ``Closure`` clause of ``docs/00-overview/development-process.md``; this
 #: constant carries the value, not the contract.
 LIVE_REGION_SHA256 = (
-    "42e779d1ce59982998bb1f1413e5aff9305654f38d17a6e4851dbc58a8b6eadb"
+    "b447544a69e108b024984f394751c1443a9d7613cb328f35b7c3420c83432d9d"
 )
 
 
@@ -1470,13 +1470,18 @@ def test_live_roadmap_renders_the_effective_criterion(
     replacement = effective.replacements[-1]
     assert "## Amended criteria" in text
     assert f"### {objective.id}/{effective.criterion}" in text
-    # The node label carries the objective's own state, never a pinned literal:
-    # a lawful transition re-renders and this assertion follows it.
+    # The node label carries the objective's own state, never a pinned literal: a
+    # lawful transition re-renders and this assertion follows it. The amended
+    # marker is drawn only while the objective's milestone is current, so an
+    # accepted milestone moves the objective to the global map without the marker;
+    # accept either lawful label here and leave the marker's rendering to the
+    # fixture tests that pin a current hierarchy.
     node = planning_render.node_id("objective", objective.id)
-    label = " \u00b7 ".join(
-        (objective.id, objective.state, f"{effective.criterion} (amended)")
+    state = f"{objective.id} \u00b7 {objective.state}"
+    assert (
+        f'{node}["{state} \u00b7 {effective.criterion} (amended)"]' in text
+        or f'{node}["{state}"]' in text
     )
-    assert f'{node}["{label}"]' in text
     collapsed_admitted = " ".join(effective.admitted.split())
     collapsed_effective = " ".join(effective.effective.split())
     assert f"- Admitted: {collapsed_admitted}" in text

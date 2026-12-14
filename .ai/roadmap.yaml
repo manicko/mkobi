@@ -189,7 +189,7 @@ milestones:
   - id: PWF-01
     track: pwf
     title: Outcome-driven planning workflow
-    status: in-progress
+    status: accepted
     owner: tech-lead
     plan: .ai/plans/97-outcome-driven-planning-workflow.md
     review_by: 2027-01-15
