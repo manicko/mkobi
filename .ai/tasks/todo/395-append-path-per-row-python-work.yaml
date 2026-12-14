@@ -1,0 +1,36 @@
+id: '395'
+
+title: "Backlog: the APPEND path's per-row Python work (probe and merge)"
+
+# Deliberately not milestone work: a measured follow-up queued for sizing, not part of any
+# registered milestone.
+roadmap_milestone:
+
+status: pending
+
+priority: medium
+
+depends_on: []
+
+source_reference: .ai/research/390-publication-reference-profile.md
+
+source_section: "P5 - the append path's per-row cost against the fresh path's"
+
+description: >-
+  Deliberately not milestone work. The append arm's `store_ms` excess over the fresh arm is
+  +247 s, and it is decomposed: the stored-row probe is 132.2 us/row (36.2 % of the excess),
+  the merge is 248.4 us/row (68.0 %), and the in-place update premium is ~3.5 us/row (0.95 %).
+
+acceptance_criteria:
+  - >-
+    The probe and merge shares are either reduced by a mechanism whose before/after is measured
+    against `390`'s reference profile on both arms, or recorded as accepted with those shares
+    and the reason.
+  - >-
+    The additive merge's arithmetic and the per-row value-and-count validation keep their
+    meaning; no test, contract or coverage is touched to move the share.
+
+out_of_scope:
+  - >-
+    Implementing anything: this entry records the measured decomposition and the decision it
+    needs.

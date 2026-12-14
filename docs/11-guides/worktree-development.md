@@ -65,7 +65,16 @@ related:
    rebased onto the target, while the target and the recorded evidence stay
    unchanged; a failure in the final `fullclean` happens after integration is
    proven, so retry `fullclean --yes --worktree-only` instead of repeating the
-   merge, and leave the worktree in place if it still fails. `/finish` wraps
+   merge, and leave the worktree in place if it still fails.
+
+   **The target must not move onto an unverified integrated result.** The check
+   set runs on the integrated result *before* the fast-forward; a red result
+   keeps the target where it was. Observed instance: the target was moved to the
+   integrated tip before its check set completed, and the check set then found 14
+   inherited failures and 5 roadmap prefix collisions. "No new regressions" and
+   "the gate passed" are different claims, and only the second licenses a move.
+
+   `/finish` wraps
    steps 4 and 5 and asks the user to confirm the destination and the removal
    before anything is deleted.
 5. Move the session to the target checkout and close terminals using the source

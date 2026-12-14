@@ -1,0 +1,37 @@
+id: '394'
+
+title: "Backlog: the APPEND confirmation pays the overlap pass twice"
+
+# Deliberately not milestone work: it is a measured follow-up queued for sizing, not part of
+# any registered milestone, and no milestone is claimed.
+roadmap_milestone:
+
+status: pending
+
+priority: medium
+
+depends_on: []
+
+source_reference: .ai/research/390-publication-reference-profile.md
+
+source_section: "Append arm - `overlap_ms` and the finalize-to-terminal wall"
+
+description: >-
+  Deliberately not milestone work. On the append arm the overlap pass runs once, the batch
+  stops for the level-3 confirmation, and the confirmed attempt runs the whole pass again:
+  ~192 s per pass, ~385 s of a 956 s append wall (~40 %). Under the advisory publication lock
+  the answer cannot change unless the published revision moves, and the pass's answer already
+  exists with a digest the confirmation binds to.
+
+acceptance_criteria:
+  - >-
+    Either the confirmation is shown to reuse the recorded pass (its answer and digest, with
+    the revision check that makes reuse sound), or the duplication is measured at the recorded
+    corpus scale and recorded as accepted with its share of the append wall.
+  - >-
+    The overlap answer, its three levels, its digest and the confirmation round trip keep their
+    meaning; no lock, lease or budget is widened.
+
+out_of_scope:
+  - >-
+    Implementing anything: this entry records the measured finding and the decision it needs.

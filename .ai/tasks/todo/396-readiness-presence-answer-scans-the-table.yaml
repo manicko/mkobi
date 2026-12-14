@@ -1,0 +1,36 @@
+id: '396'
+
+title: "Backlog: the readiness presence answer for a key carried elsewhere scans the whole table"
+
+# Deliberately not milestone work: the GIN ruling `PERF-R10` accepted this cost, and this entry
+# queues the follow-up decision rather than a milestone deliverable.
+roadmap_milestone:
+
+status: pending
+
+priority: low
+
+depends_on: []
+
+source_reference: docs/00-overview/decision-register.md
+
+source_section: "PERF-R10 - the GIN is kept because a live answer uses it, not because it was declared"
+
+description: >-
+  Deliberately not milestone work. When the readiness probe asks about a key carried elsewhere,
+  the answer costs a whole-table scan - 777,350 tuples, 3.6-4.2 s - and the GIN does not help
+  that branch. `PERF-R10` accepted the cost because the branch is reachable only when a
+  vocabulary is unpublished.
+
+acceptance_criteria:
+  - >-
+    Either the cost is accepted as documented, with the branch's reachability stated, or a
+    per-dashboard presence index or sidecar is planned with its measured target and its cost to
+    the write path.
+  - >-
+    The probe's four verdicts (`ready`, `no_data`, `dimension_absent`, `generation_mixed`) keep
+    their meaning, and `PERF-R10`'s ruling is cited rather than reversed silently.
+
+out_of_scope:
+  - >-
+    Implementing anything: this entry records the measured cost and the decision it needs.

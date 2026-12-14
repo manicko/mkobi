@@ -1,0 +1,180 @@
+id: '393'
+
+title: "Clear the inherited red gate: fix the five pre-existing causes without weakening a contract"
+
+# Deliberately not milestone work: this is merge-integrity repair across four unrelated
+# domains (a presentation oracle, a migration pin, two tooling checks, the roadmap id
+# namespace), so no single milestone owns it and none is claimed.
+roadmap_milestone:
+
+executor: DeepSeek
+
+type: implementation
+
+status: pending
+
+priority: high
+
+depends_on: []
+
+source_reference: d23658ca
+
+source_section: "Integrated `feat/react` tree (d23658ca): 14 failing tests and 5 roadmap prefix collisions, all pre-existing on 4738869d with byte-identical inputs"
+
+source_findings: ["test_theiss_v2_value_oracle", "test_pinned_migration_head", "test_agent_entry_documentation", "test_managed_import_env", "roadmap-prefix-collisions"]
+
+description: >-
+  The integrated tree is red on 14 tests and on `roadmap-check`, and every failure predates
+  the integration: running the same inputs on `4738869d` reproduces all of them. This task
+  clears the gate by fixing the **causes**, grouped into four, and it may not weaken a
+  contract, an assertion or a check to get green - no test skipped, deselected or deleted, no
+  ceiling or timeout raised.
+
+  Each group's acceptance names its class - *real product defect*, *outdated test*,
+  *infrastructure/tooling*, or *governance/id* - and why; where the class is *real product
+  defect*, the criterion states what product behaviour changes and which contract must keep
+  its meaning.
+
+  Deliberately not milestone work: this is merge-integrity repair across four unrelated domains,
+  so no registered milestone owns it and none is claimed in the field above.
+
+goals:
+  - >-
+    Clear all 14 failing tests by cause, four groups, with each group's class recorded and
+    argued.
+  - >-
+    Record one paragraph of evidence for the oracle group's classification, with no new
+    measurement.
+  - >-
+    Resolve the five roadmap prefix collisions by renumbering one side of each pair and
+    mapping every reference, until `roadmap-check` is green.
+  - >-
+    Leave one full check set green on the result: `test-all`, `check`, `roadmap-render`,
+    `roadmap-check`.
+
+extra_context: |
+  Group A - the Theiss V2 value oracle, 9 failures. Task 372 made
+  `CoverageMetadata.coverage` required; the oracle's `publish` still omits it. **Decide the
+  class from the existing evidence, in one paragraph, with no new measurement:** either the
+  product legitimately requires coverage on that read (the oracle is the outdated side and is
+  updated to supply it, with the assertion unchanged), or the change left a producer unable to
+  satisfy its own contract (that is a real product defect and the producer is fixed). State
+  which, cite the code the decision rests on, and never silence the requirement.
+
+  Group B - `test_pinned_migration_head`, 1 failure. Migration `013` landed; the pin still says
+  `012`. Class: outdated test. The pin is updated to the shipped head; the assertion itself is
+  unchanged.
+
+  Group C - tooling checks, 4 failures. `test_agent_entry_documentation` fails because the
+  extractor does not strip the `#anchor` from the rule-19 links, and the three
+  `test_managed_import_env` failures come from that verifier. Class: infrastructure/tooling -
+  the check still requires every link and every key to resolve; only the parser and the
+  expectation are corrected.
+
+  Group D - roadmap prefix collisions, 5 pairs: prefixes **368, 369, 370, 371, 372** are each
+  claimed by two `done/` files. Class: governance/id. Renumber **one** side of each pair and
+  record the mapping. The rule: renumber the recently merged line when the target branch's ids
+  predate it and are referenced by that branch's own direction documents. Update every
+  reference touched - plan 97, `r-05`, the research records that cite those ids. Do not reuse a
+  retired id. `roadmap-check` green is the criterion.
+
+  Provenance. The failures are pre-existing, not integration regressions: the same inputs on
+  `4738869d` reproduce all 14 and all 5 collisions. That is the fact this task works from; it
+  is not re-established here.
+
+files:
+  - path: tests/dashboard_packages/theiss_v2_value_oracle.py
+    targets:
+      - type: module
+        name: "the Theiss V2 value oracle's `publish` helper and its coverage expectation"
+  - path: .ai/tools/
+    targets:
+      - type: module
+        name: "the agent-entry documentation extractor (anchor stripping) and the managed-import env verifier"
+  - path: tests/
+    targets:
+      - type: module
+        name: "the migration-head pin assertion"
+  - path: .ai/tasks/done/
+    targets:
+      - type: module
+        name: "the ten colliding `done/` files - one side of each pair is renumbered"
+  - path: .ai/plans/97-publication-capacity-and-test-environment.md
+    targets:
+      - type: document
+        name: "references to any renumbered id"
+  - path: docs/roadmap/r-05-dashboard-performance.md
+    targets:
+      - type: document
+        name: "references to any renumbered id"
+  - path: .ai/research/
+    targets:
+      - type: module
+        name: "research records that cite any renumbered id"
+
+changes:
+  - >-
+    Group A: classify the oracle failures in one paragraph, then apply the side the evidence
+    names - update the oracle to supply coverage with its requirement intact, or fix the
+    producer that cannot satisfy its own contract - and record which and why.
+  - >-
+    Group B: update the migration-head pin to the shipped `013`.
+  - >-
+    Group C: strip the `#anchor` in the documentation extractor and correct the managed-import
+    env verifier's expectation, keeping every link and key required.
+  - >-
+    Group D: renumber one side of each of the five colliding pairs by the stated rule, record
+    the mapping, and update every reference, including plan 97, `r-05` and the research records.
+  - >-
+    Run the full set on the result and record it: `test-all`, `check`, `roadmap-render`,
+    `roadmap-check`.
+
+acceptance_criteria:
+  - >-
+    Group A - the 9 Theiss V2 oracle tests pass, and the group's class is recorded in one
+    paragraph with no new measurement: either *outdated test* (the product requires coverage;
+    the oracle now supplies it and its requirement is untouched) or *real product defect* (the
+    producer is fixed; the paragraph names what behaviour changes and which contract keeps its
+    meaning). No assertion is relaxed and no requirement is weakened to reach green.
+  - >-
+    Group B - `test_pinned_migration_head` passes with the pin set to the shipped head `013`;
+    the assertion's scope is unchanged. Class: *outdated test*.
+  - >-
+    Group C - `test_agent_entry_documentation` and the three `test_managed_import_env` checks
+    pass by correcting the extractor's anchor handling and the verifier's expectation, while
+    every link and every key they require is still required. Class: *infrastructure/tooling*.
+  - >-
+    Group D - each of the five collisions (368, 369, 370, 371, 372) is resolved by renumbering
+    one side, the mapping is recorded, every reference touched is updated, no retired id is
+    reused, and `roadmap-check` is green. Class: *governance/id*.
+  - >-
+    The gate is green on the result in one full check set: `test-all` and `check` pass,
+    `roadmap-render` produces no diff beyond what is committed, and `roadmap-check` reports no
+    FAIL. No test was skipped, deselected or deleted, and no assertion, contract, ceiling or
+    timeout was relaxed to obtain it.
+
+acceptance_evidence:
+  - "Group A: the one-paragraph classification with the code it cites, the oracle/producer diff, and the 9 passing tests."
+  - "Group B: the pin diff and the passing test."
+  - "Group C: the extractor and verifier diffs, and the 4 passing tests with their required links and keys unchanged."
+  - "Group D: the collision mapping table, the renumbered files, the updated references, and the green `roadmap-check` output."
+  - "Full set: the `test-all`, `check`, `roadmap-render` and `roadmap-check` output on the delivered revision."
+
+tests_to_run:
+  - '.\Makefile.ps1 test-select tests -k "theiss_v2_value_oracle or pinned_migration_head or agent_entry_documentation or managed_import_env"'
+  - '.\Makefile.ps1 test-all'
+  - '.\Makefile.ps1 check'
+  - '.\Makefile.ps1 roadmap-render'
+  - '.\Makefile.ps1 roadmap-check'
+
+out_of_scope:
+  - >-
+    Any new research, audit or measurement. The failures and their provenance are recorded;
+    this task fixes causes.
+  - >-
+    Any change that weakens a check to obtain green: no skip, deselect, delete, `xfail`, marker,
+    relaxed assertion, raised ceiling or extended timeout.
+  - >-
+    Product work beyond the Group A producer, if the evidence names it; no unrelated refactor.
+  - >-
+    Editing `.ai/roadmap.yaml` milestone state, and any milestone status change.
