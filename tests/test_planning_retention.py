@@ -179,13 +179,20 @@ def _docs_tree(root: Path) -> None:
     _write(root, ARCHIVE_PATH, _archive_document())
 
 
-def _milestone(identifier: str, *, title: str, owner: str, plan: str) -> dict[str, Any]:
+def _milestone(
+    identifier: str,
+    *,
+    title: str,
+    owner: str,
+    plan: str,
+    status: str = "in-progress",
+) -> dict[str, Any]:
     """Return one registry milestone row carrying a reference claim."""
     return {
         "id": identifier,
         "track": "pwf",
         "title": title,
-        "status": "in-progress",
+        "status": status,
         "owner": owner,
         "plan": plan,
         "review_by": date(2027, 6, 1),
@@ -226,6 +233,32 @@ def _achieved_objective(*, state: str = "achieved", evidence: str = EVIDENCE) ->
             "rationale": "proven at the pinned revision",
         }
     return record
+
+
+def _active_citing_objective(
+    path: str,
+    *,
+    identifier: str = "OBJ-002",
+    milestone: str = "M2",
+) -> dict[str, Any]:
+    """Return an active objective on another milestone that cites ``path``."""
+    return {
+        "id": identifier,
+        "statement": "Beta",
+        "owner": "tech-lead",
+        "milestone": milestone,
+        "kind": "product",
+        "scope": "Beta scope",
+        "state": "active",
+        "criteria": [
+            {
+                "id": "C1",
+                "statement": f"Claim C1 against `{path}`",
+                "mandatory": True,
+            },
+        ],
+        "sources": [],
+    }
 
 
 def _amended_objective(
@@ -314,9 +347,11 @@ def _repository(
     tmp_path: Path,
     *,
     objective: dict[str, Any] | None = None,
+    objectives: list[dict[str, Any]] | None = None,
     task_383_status: str = "done",
     m1_plan_body: str | None = None,
     m2_plan_body: str | None = None,
+    m2_status: str = "in-progress",
     m2_task_files: list[dict[str, str]] | None = None,
     decision_cites: str = EVIDENCE,
     open_m1_task: dict[str, Any] | None = None,
@@ -343,6 +378,7 @@ def _repository(
                         title="Milestone two",
                         owner="maintainer",
                         plan=PLAN_2,
+                        status=m2_status,
                     ),
                 ],
             },
@@ -353,7 +389,11 @@ def _repository(
         root,
         OBJECTIVES_PATH,
         yaml.safe_dump(
-            {"version": 1, "objectives": [objective or _achieved_objective()]},
+            {
+                "version": 1,
+                "objectives": objectives
+                or [objective or _achieved_objective()],
+            },
             sort_keys=False,
         ),
     )
@@ -628,11 +668,12 @@ def test_a35_a_cancelled_prerequisite_never_satisfies_its_dependent(
 # ---------------------------------------------------------------------------
 
 
-def test_a36_shared_evidence_refuses_the_whole_set(
+def test_a36_a_live_plan_citation_retains_the_artifact_and_the_purge_proceeds(
     planning_retention: types.ModuleType,
+    planning_state: types.ModuleType,
     tmp_path: Path,
 ) -> None:
-    """A plan cited by another milestone's plan is refused, and nothing moves."""
+    """Another live milestone's plan retains the cited artifact; the rest is purged."""
     root = _repository(
         tmp_path,
         m2_plan_body=(
@@ -640,7 +681,18 @@ def test_a36_shared_evidence_refuses_the_whole_set(
             "`evidence/shared.txt`.\n"
         ),
     )
-    before = {path: _digest(path) for path in (root / PLAN_1, root / ARCHIVE_PATH)}
+    milestone = _milestone_record(root, planning_state)
+    corpus = planning_state.load_corpus(root)
+    scope = planning_retention.purge_scope(root, milestone, corpus=corpus)
+
+    assert PLAN_1 not in scope.paths
+    assert RESEARCH in scope.paths
+    kept = {artifact.path: artifact.kind for artifact in scope.retained}
+    assert kept[PLAN_1] == planning_retention.LIVE_CONSUMER_RETAINED_CLASS
+    assert planning_retention.cleanup_preflight(
+        root, milestone, scope, corpus=corpus
+    ) == ()
+
     report = planning_retention.accept_apply(
         root,
         "M1",
@@ -650,16 +702,206 @@ def test_a36_shared_evidence_refuses_the_whole_set(
         accepted_at=date(2026, 12, 12),
         today=date(2026, 12, 12),
     )
-    assert not report.applied
-    shared = [item for item in report.refusals if item.code == "shared-evidence"]
+    assert report.applied
+    assert any(artifact.path == PLAN_1 for artifact in report.kept)
+    assert (root / PLAN_1).is_file()
+    assert (root / SHARED).is_file()
+    assert not (root / RESEARCH).exists()
+    assert "| `M1` |" in (root / ARCHIVE_PATH).read_text(encoding="utf-8")
+
+
+def test_a36_the_preflight_still_refuses_a_forced_shared_plan(
+    planning_retention: types.ModuleType,
+    planning_state: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """A hand-built scope that ignores the live citation is refused as before."""
+    root = _repository(
+        tmp_path,
+        m2_plan_body="# 98 - milestone two\n\nDepends on `.ai/plans/97.md`.\n",
+    )
+    milestone = _milestone_record(root, planning_state)
+    corpus = planning_state.load_corpus(root)
+    forced = planning_retention.PurgeScope(
+        milestone="M1",
+        artifacts=(planning_retention.DisposableArtifact(PLAN_1, "plan"),),
+    )
+
+    refusals = planning_retention.cleanup_preflight(
+        root, milestone, forced, corpus=corpus
+    )
+    shared = [item for item in refusals if item.code == "shared-evidence"]
     assert shared
     assert shared[0].artifact == PLAN_1
     assert "M2" in shared[0].entity
     assert shared[0].owner == "maintainer"
-    assert (root / PLAN_1).is_file()
+
+
+def test_a_live_objective_retains_its_citation_and_the_purge_proceeds(
+    planning_retention: types.ModuleType,
+    planning_state: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """An active objective on another milestone keeps its citation, not the pass."""
+    root = _repository(
+        tmp_path,
+        objectives=[_achieved_objective(), _active_citing_objective(RESEARCH)],
+    )
+    milestone = _milestone_record(root, planning_state)
+    corpus = planning_state.load_corpus(root)
+    scope = planning_retention.purge_scope(root, milestone, corpus=corpus)
+
+    assert RESEARCH not in scope.paths
+    assert DONE_383 in scope.paths
+    kept = {artifact.path: artifact.kind for artifact in scope.retained}
+    assert kept[RESEARCH] == planning_retention.LIVE_CONSUMER_RETAINED_CLASS
+    assert planning_retention.cleanup_preflight(
+        root, milestone, scope, corpus=corpus
+    ) == ()
+
+    report = planning_retention.accept_apply(
+        root,
+        "M1",
+        accepted_by="maintainer",
+        revision="pinned-abc",
+        apply=True,
+        accepted_at=date(2026, 12, 12),
+        today=date(2026, 12, 12),
+    )
+    assert report.applied
     assert (root / RESEARCH).is_file()
-    assert {path: _digest(path) for path in before} == before
-    assert "| `M1` |" not in (root / ARCHIVE_PATH).read_text(encoding="utf-8")
+    assert not (root / DONE_383).exists()
+
+
+def test_an_open_foreign_task_retains_the_record_and_the_purge_proceeds(
+    planning_retention: types.ModuleType,
+    planning_state: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """A non-terminal foreign task names the record, so it stays while the pass runs."""
+    root = _repository(
+        tmp_path,
+        m2_task_files=[{"path": RESEARCH, "targets": []}],
+    )
+    milestone = _milestone_record(root, planning_state)
+    corpus = planning_state.load_corpus(root)
+    scope = planning_retention.purge_scope(root, milestone, corpus=corpus)
+
+    assert RESEARCH not in scope.paths
+    assert planning_retention.cleanup_preflight(
+        root, milestone, scope, corpus=corpus
+    ) == ()
+
+    report = planning_retention.accept_apply(
+        root,
+        "M1",
+        accepted_by="maintainer",
+        revision="pinned-abc",
+        apply=True,
+        accepted_at=date(2026, 12, 12),
+        today=date(2026, 12, 12),
+    )
+    assert report.applied
+    assert (root / RESEARCH).is_file()
+
+
+def test_a_terminal_task_and_an_achieved_objective_retain_nothing(
+    planning_retention: types.ModuleType,
+    planning_state: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """A done task and an achieved objective are no live consumer of their evidence."""
+    root = _repository(tmp_path)
+    milestone = _milestone_record(root, planning_state)
+    corpus = planning_state.load_corpus(root)
+    scope = planning_retention.purge_scope(root, milestone, corpus=corpus)
+
+    assert RESEARCH in scope.paths
+    assert DONE_383 in scope.paths
+    assert planning_retention.cleanup_preflight(
+        root, milestone, scope, corpus=corpus
+    ) == ()
+
+    report = planning_retention.accept_apply(
+        root,
+        "M1",
+        accepted_by="maintainer",
+        revision="pinned-abc",
+        apply=True,
+        accepted_at=date(2026, 12, 12),
+        today=date(2026, 12, 12),
+    )
+    assert report.applied
+    assert not (root / RESEARCH).exists()
+    assert not (root / DONE_383).exists()
+
+
+def test_an_accepted_milestones_plan_retains_nothing(
+    planning_retention: types.ModuleType,
+    planning_state: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """A plan outside the retention window is no live consumer of what it cites."""
+    root = _repository(
+        tmp_path,
+        m2_plan_body="# 98 - milestone two\n\nDepends on `.ai/plans/97.md`.\n",
+        m2_status="accepted",
+    )
+    milestone = _milestone_record(root, planning_state)
+    scope = planning_retention.purge_scope(
+        root, milestone, corpus=planning_state.load_corpus(root)
+    )
+
+    assert PLAN_1 in scope.paths
+    assert not any(
+        artifact.path == PLAN_1 for artifact in scope.retained
+    )
+
+
+def test_an_owned_render_directory_is_deleted_in_full(
+    planning_retention: types.ModuleType,
+    planning_state: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """Every suffix under a directory named for the milestone leaves together."""
+    root = _repository(tmp_path)
+    owned = ".ai/tasks/validation/m1-mermaid-render"
+    contents = (
+        "hierarchy.mmd",
+        "hierarchy.svg",
+        "extract_blocks.py",
+        "verify_svg.py",
+        "README.md",
+        "__pycache__/extract_blocks.cpython-313.pyc",
+    )
+    for name in contents:
+        _write(root, f"{owned}/{name}", "content\n")
+    foreign = ".ai/tasks/validation/m2-mermaid-render/other.mmd"
+    _write(root, foreign, "content\n")
+    milestone = _milestone_record(root, planning_state)
+    corpus = planning_state.load_corpus(root)
+    scope = planning_retention.purge_scope(root, milestone, corpus=corpus)
+
+    for name in contents:
+        assert f"{owned}/{name}" in scope.paths
+    assert foreign not in scope.paths
+    assert planning_retention.cleanup_preflight(
+        root, milestone, scope, corpus=corpus
+    ) == ()
+
+    report = planning_retention.accept_apply(
+        root,
+        "M1",
+        accepted_by="maintainer",
+        revision="pinned-abc",
+        apply=True,
+        accepted_at=date(2026, 12, 12),
+        today=date(2026, 12, 12),
+    )
+    assert report.applied
+    for name in contents:
+        assert not (root / f"{owned}/{name}").exists()
+    assert (root / foreign).is_file()
 
 
 def test_a36_an_interruption_between_archive_and_deletion_recovers(

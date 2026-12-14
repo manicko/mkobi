@@ -43,6 +43,19 @@ never a milestone artifact. :func:`purge_scope` asserts the second set is absent
 from the first by construction, before any file is touched, and asserts the
 ledger that carries an amendment is listed as retained.
 
+Citation is not disposal
+------------------------
+A citation puts an artifact in the deletion set only while no live record still
+reads it. An artifact cited by an active or deferred objective, by a task that is
+not terminal, or by the plan of a milestone still inside the retention window is
+retained: it is filtered out of the automatic scope and the purge proceeds
+without it, while :func:`cleanup_preflight` keeps every refusal as the backstop
+for a hand-built set. The citations are never moved to make an artifact
+disposable. An owned directory is one artifact: a file below a directory segment
+that carries the milestone's token as a whole token is disposable whatever its
+suffix, so a render directory leaves with its sources, its renders, its scripts
+and its cache rather than in part.
+
 A batch is one deletion unit
 ----------------------------
 An execution batch's parent, every member whose ``batch_parent`` names it and the
@@ -181,6 +194,11 @@ OBJECTIVE_RETAINED_CLASS = "objective-record"
 AMENDMENT_RETAINED_CLASS = "objective-amendment"
 RETAINED_OUTCOME_CLASSES = (OBJECTIVE_RETAINED_CLASS, AMENDMENT_RETAINED_CLASS)
 
+#: An artifact the automatic scope retains because a live record still cites it.
+#: This is not a durable-outcome exemption: the artifact stays only while its
+#: consumer lives, and the preflight still refuses it in a hand-built set.
+LIVE_CONSUMER_RETAINED_CLASS = "live-consumer"
+
 #: Classes acceptance never deletes, asserted absent from every purge scope.
 RETAINED_CLASSES = (
     *RETAINED_OUTCOME_CLASSES,
@@ -189,6 +207,7 @@ RETAINED_CLASSES = (
     "archive-row",
     "decision-record",
     "product-documentation",
+    LIVE_CONSUMER_RETAINED_CLASS,
 )
 
 #: Where the deletion plan is recorded while it is owed.
@@ -232,6 +251,9 @@ _PATH_REFERENCE = re.compile(
 )
 _TABLE_ID = re.compile(r"^\|\s*`([^`]+)`\s*\|")
 _OPEN_STATES = frozenset({"active", "deferred"})
+#: Milestone states still inside the retention window: a plan here can still cite
+#: an artifact the accepted milestone has stopped needing.
+_LIVE_MILESTONE_STATES = frozenset({"planned", "in-progress", "blocked"})
 _SATISFYING = planning_state.SATISFYING_OUTCOMES
 
 
@@ -506,6 +528,10 @@ def purge_scope(
     ``batch_parent`` names it, and the reports they cite enter the scope
     together, so a member can never outlive its parent. Membership is read from
     the records, never from a stored list.
+
+    A path a live record still cites is filtered out once, after every artifact
+    class is collected, and listed as kept. The preflight is unchanged: it still
+    refuses such a path in a hand-built set.
     """
     loaded = corpus or planning_state.load_corpus(root)
     artifacts: dict[str, str] = {}
@@ -516,18 +542,68 @@ def purge_scope(
     _add_mentioned(root, LANE_DIR, milestone, "lane-report", loaded, artifacts)
     _add_mentioned(root, AUDIT_DIR, milestone, "audit-finding", loaded, artifacts)
     _add_scratch(root, milestone.id, artifacts)
+    live = {
+        path for path in artifacts if _live_citation(root, path, loaded, milestone)
+    }
+    retained = list(_retained_inventory(root, milestone, loaded))
+    retained.extend(
+        RetainedArtifact(path=path, kind=LIVE_CONSUMER_RETAINED_CLASS)
+        for path in sorted(live)
+    )
     scope = PurgeScope(
         milestone=milestone.id,
         artifacts=tuple(
             DisposableArtifact(path=path, kind=kind)
             for path, kind in sorted(artifacts.items())
+            if path not in live
         ),
-        retained=_retained_inventory(root, milestone, loaded),
+        retained=tuple(sorted(retained, key=lambda item: (item.path, item.kind))),
     )
     _assert_retained_absent(scope)
     _assert_classified(scope)
     _assert_amendments_retained(scope, loaded, milestone.id)
     return scope
+
+
+def _live_citation(
+    root: Path,
+    path: str,
+    corpus: planning_state.Corpus,
+    milestone: planning_state.MilestoneRecord,
+) -> tuple[str, ...]:
+    """Return every live record that still cites ``path``, or nothing.
+
+    A citation is not a disposal. Three readers keep an artifact alive: an
+    objective that is active or deferred and names the path through a source, a
+    section or a criterion; a task that is not terminal and names it through
+    ``source_reference``, ``files`` or ``deliverables``; and the plan of another
+    milestone that is still inside the retention window. The milestone being
+    accepted is never a consumer of its own plan citation, and its own objectives
+    must already be achieved for the gate to permit the pass. The reading reuses
+    :func:`_objective_cites` and :func:`_file_targets`, the predicates the
+    preflight already applies, so construction and backstop cannot disagree.
+    """
+    consumers: list[str] = []
+    if corpus.objectives is not None:
+        for objective in corpus.objectives.objectives:
+            if objective.state in _OPEN_STATES and _objective_cites(objective, path):
+                consumers.append(f"{objective.id} ({objective.state})")
+    for task in corpus.tasks:
+        if task.is_terminal:
+            continue
+        if task.source_reference == path or _file_targets(task, path):
+            consumers.append(f"task {task.id}")
+    registry = corpus.registry
+    if registry is not None:
+        for other in registry.milestones:
+            if other.id == milestone.id or other.status not in _LIVE_MILESTONE_STATES:
+                continue
+            plan = other.plan
+            if not plan or not (root / plan).is_file():
+                continue
+            if path in (root / plan).read_text(encoding="utf-8"):
+                consumers.append(f"the plan of {other.id}")
+    return tuple(consumers)
 
 
 def _assert_classified(scope: PurgeScope) -> None:
@@ -538,11 +614,11 @@ def _assert_classified(scope: PurgeScope) -> None:
                 "retained-in-scope",
                 f"{artifact.path} claims undisposable class {artifact.kind!r}",
             )
-    for artifact in scope.retained:
-        if artifact.kind not in RETAINED_CLASSES:
+    for fact in scope.retained:
+        if fact.kind not in RETAINED_CLASSES:
             raise planning_write.WriteConflict(
                 "retained-in-scope",
-                f"{artifact.path} claims undeclared retained class {artifact.kind!r}",
+                f"{fact.path} claims undeclared retained class {fact.kind!r}",
             )
 
 
@@ -717,6 +793,12 @@ def _add_mentioned(
     live record claims. The claim test is :func:`_foreign_claims`, the same one
     the preflight applies as the backstop, so construction and guard cannot
     disagree.
+
+    A file below a directory segment that names the milestone is admitted
+    whatever its suffix, because an owned directory is one artifact: its sources,
+    renders, scripts and cache leave together instead of leaving a residue. The
+    ownership test still requires that no other milestone's token names the path,
+    so another owner's directory is never taken.
     """
     base = root / directory
     if not base.is_dir():
@@ -724,14 +806,27 @@ def _add_mentioned(
     others = _foreign_tasks(corpus, milestone.id)
     owners = _milestone_owners(corpus)
     for path in sorted(base.rglob("*")):
-        if not path.is_file() or path.suffix.lower() not in {".md", ".txt", ".yaml"}:
+        if not path.is_file():
             continue
         relative = path.relative_to(root).as_posix()
+        if (
+            not _under_owned_directory(relative, milestone.id)
+            and path.suffix.lower() not in {".md", ".txt", ".yaml"}
+        ):
+            continue
         if not _report_claimed_by_own(root, relative, milestone, corpus):
             continue
         if _foreign_claims(root, relative, corpus, milestone.id, others, owners):
             continue
         artifacts[relative] = kind
+
+
+def _under_owned_directory(relative: str, milestone_id: str) -> bool:
+    """Return whether a directory segment of ``relative`` names the milestone."""
+    return any(
+        _names_milestone(segment, milestone_id)
+        for segment in relative.split("/")[:-1]
+    )
 
 
 def _report_claimed_by_own(
