@@ -1,7 +1,7 @@
 id: '440'
 title: "Audit AMC-01's source findings and dispose AM-2 against the delivered change class"
 type: audit
-status: pending
+status: done
 priority: high
 risk: low
 roadmap_milestone: AMC-01
@@ -96,7 +96,7 @@ documentation_impact:
     policy statement. A report that restated the matrix would become a `purge_scope` candidate and would
     lose the disposition, so this record is the home.
 
-research_verdict:
+research_verdict: go
 
 residual_items:
   - id: "AM-2"
@@ -118,3 +118,38 @@ residual_items:
       (`test_the_live_r08_replacement_keeps_the_unchanged_scope_class`,
       `test_the_live_r08_replacement_resolves_at_the_gate`). The `AM-2-v2` register row records the
       closure. No work remains for `AM-2`; task 428 is `done` and this audit was observed at `781ab4ec`.
+
+closure:
+  state: done
+  closed_by: auditor
+  closed_at: 2026-12-14
+  revision: 3d5bea14
+  evidence:
+    - >-
+      The disposed `AM-2` finding. `residual_items[AM-2]` records `verified_no_change` with owner
+      `tech-lead` and names the delivered capability: task 428 at `3d5bea14` makes all four change
+      classes selectable from recorded data and refuses the negative control at all three sites.
+    - >-
+      The negative control, read at load, at the CLI and at the gate.
+      `test_a_clarifies_that_removes_an_obligation_is_refused_at_load`,
+      `test_the_cli_refuses_a_clarifies_that_removes_an_obligation` and
+      `test_a_clarifies_that_removes_an_obligation_is_refused_at_the_gate` refuse a replacement whose
+      `classification: clarifies` and `change_class: obligation-removal` carries
+      `approved_by: validator`, and the same record clears for the maintainer at all three sites.
+    - >-
+      The four-class per-role matrix, read at the same three sites.
+      `test_each_recorded_change_class_resolves_through_the_one_matrix`,
+      `test_each_recorded_change_class_is_decided_by_the_cli` and
+      `test_each_recorded_change_class_resolves_at_the_gate` resolve every recorded class through the
+      one `planning_authority` matrix and refuse every approver the class reserves to the maintainer.
+    - >-
+      The live `OBJ-001/C8` compatibility. `test_the_live_r08_replacement_keeps_the_unchanged_scope_class`
+      and `test_the_live_r08_replacement_resolves_at_the_gate` read the live replacement as
+      `change_class is None` -> `inside-approved-scope`, still loading, rendering and resolving to its
+      effective text.
+    - >-
+      The closure record. The appended `AM-2-v2` row in `docs/00-overview/decision-register.md`
+      supersedes `AM-2` and records that the four classes are selectable and the negative control is
+      proven at `3d5bea14`; the accepted `AM-2` row is untouched. No source finding remains undisposed
+      and no new implementation task was authored; the audit was observed at `781ab4ec` and changed no
+      production code or document.
