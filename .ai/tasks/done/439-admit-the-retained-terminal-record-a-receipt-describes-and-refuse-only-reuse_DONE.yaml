@@ -1,7 +1,7 @@
 id: '439'
 title: "Admit the retained terminal record a receipt describes and refuse only a non-terminal or disagreeing reuse"
 type: implementation
-status: pending
+status: done
 priority: high
 risk: medium
 roadmap_milestone: MNT-03
@@ -217,3 +217,93 @@ documentation_impact:
   no_impact_reason: >-
     Only the rows that state the retention and retirement rule change. The receipt writer, the purge
     selection, the acceptance procedure and the other process sections are unchanged.
+
+closure:
+  state: done
+  closed_by: implementor
+  closed_at: 2026-12-14
+  revision: 85aaf2505ef01c0a7d2a20f0a9f258be7f1f750e
+  evidence:
+    - >-
+      One rule, read by outcome. `ReceiptLedger.by_id` returns every receipt as a read-only
+      `id -> ReceiptEntry` mapping beside the unchanged `retired_ids`; `_check_unique_ids` passes each
+      task's terminal outcome - `_task_outcome`, the `closure.state` when a closure block is present and
+      the normalised `status` otherwise, supplied only when `TaskRecord.is_terminal` holds - and `None`
+      for a milestone, an objective or a criterion; `_collect_unique` reports `CHECK_RETIRED_ID` only
+      when the id is retired and the record is non-terminal or its outcome differs from the receipt's.
+      `_retired_id_detail` names the record's origin and outcome together with the receipt's milestone,
+      `satisfied_at` and outcome. `CHECK_DUPLICATE_ID`, `TERMINAL_TASK_STATUSES`, the receipt reader, the
+      receipt block shape, `satisfied_at` and the cancelled-never-satisfies rule are unchanged, and the
+      module docstring states the same-outcome admission beside the code so the two cannot drift.
+    - >-
+      The three-case fixture the dry run cannot reach. `_retired_record_repository` writes the retained
+      `done/` record and the PWF-01 receipts block directly, because the dry run writes no receipts.
+      `test_retained_terminal_record_is_the_record_its_receipt_describes` asserts no
+      `retired-id-reuse` finding and no `FAIL` at all for a `done` record whose receipt records `done`;
+      `test_non_terminal_record_reusing_a_retired_id_is_refused` asserts exactly one `FAIL` for a
+      `pending` record, naming the path, "carries no terminal outcome", the receipt's outcome `'done'`
+      and its milestone; `test_terminal_record_with_a_disagreeing_outcome_is_refused` asserts exactly
+      one `FAIL` for a `done` record closed `cancelled`, naming both outcomes and both origins. The
+      unchanged `test_retired_id_reuse_is_refused`, the duplicate-id tests and
+      `test_cancelled_receipt_never_satisfies` still pass, so nothing was weakened.
+    - >-
+      One decision in three rows. `docs/00-overview/development-process.md` states it in the
+      `Deleted at acceptance` row (a live-cited `done/` record keeps its file and the receipts block
+      still names its id, because a receipt describes the record it names - retirement keeps the id
+      resolvable and never authorises reuse, which is refused unless the record is terminal with the
+      receipt's own outcome), the `Objective exemption` row (a `done/` record retained by the
+      live-consumer rule is admitted by that rule and the exemption is never claimed for it) and the
+      `Record schema` row (a retired id reuses nothing when a non-terminal record or a disagreeing
+      terminal record claims it, while a terminal record whose outcome equals the receipt's is the
+      described record). No fourth row and no second policy statement were added.
+    - >-
+      The archive correction is appended, not substituted. `docs/roadmap/archive/2026.md` carries a
+      dated `Correction 2026-12-14` after the disposition table naming the live-cited retention rule and
+      the consumers that keep `research/383-planning-workflow-model.md` (active `OBJ-009` `F49`,
+      active `OBJ-010` `F50`) and `done/383` (OBJ-020's `F61` source, MNT-02's plan, open task 435), with
+      the link to `#retention-and-hygiene` resolving under `check`. The original sentence and the
+      disposition table are untouched, and `planning_migrate._archive_retention` now emits the retained
+      premise, so deleting the section and re-running the migration cannot reintroduce the false claim.
+      The heading guard, the disposition rows and their order are unchanged.
+    - >-
+      A stale live row was repaired, not admitted. `test_the_live_ledger_keeps_its_two_legacy_amendments`
+      was already red at `4fe87ce4` (verified by a stashed run at that revision): 437's lawful
+      `field: state` reopen carrying `prior_result` is a third non-replacement amendment, so the pinned
+      "non-replacement" count no longer described the prefix it was pinning. The expectation now derives
+      the two pre-schema entries as the non-replacement entries carrying no retained result; no finding
+      is filtered and no production behaviour was changed for the test.
+    - >-
+      The registry row states a claim the gate can resolve. The third `accepts_when`
+      entry of MNT-03 was recorded as `C3 · OBJ-022/C1 - retained-record retirement
+      contract`, and `planning_acceptance.resolve_claim_reference` refuses it: the
+      label must equal the criterion it names, so `milestone accept-check MNT-03`
+      printed a `claim-reference` blocker and
+      `test_every_live_claim_is_a_reference_to_a_criterion_of_its_own_milestone` and
+      `test_no_live_claim_duplicates_the_criterion_it_references` failed on it. The
+      row now reads `C1 · OBJ-022/C1 - retained-record retirement contract`, the form
+      every other claim takes, so the third claim resolves to OBJ-022/C1's effective
+      text, the `claim-reference` blocker is gone and both live claim tests pass. No
+      other registry row was touched.
+    - >-
+      Readings at this revision. `pytest tests/test_planning_state.py -q --no-cov` -> 113 passed.
+      `pytest tests/test_planning_state.py tests/test_planning_lifecycle.py tests/test_planning_retention.py
+      -q --no-cov` -> 210 passed. `pytest tests/test_planning_migrate.py tests/test_roadmap_render.py
+      -q --no-cov` -> 58 passed. `roadmap.py check` at the fix revision -> `0 fail, 24 warn (exit 0)`,
+      the same 24 baseline rows as the state commit and no `retired-id-reuse` row; at this closing
+      revision it is `0 fail, 25 warn (exit 0)`, the one added row being OBJ-022's `continuity`
+      warning because no ready task serves it once this task closes and the milestone gate is its next
+      stage. `roadmap.py docs-audit --due` -> `current (exit 0)`; `roadmap.py render` before the move
+      -> "Now block and milestone tree already current", and the move re-renders and re-pins
+      `LIVE_REGION_SHA256` to `42e779d1ce59982998bb1f1413e5aff9305654f38d17a6e4851dbc58a8b6eadb` in this
+      commit (`test_roadmap_render.py` -> 41 passed); `ruff check` on the changed files passes and
+      `mypy` reports the same pre-existing errors as `HEAD` and none new. `milestone accept-check
+      MNT-03` now refuses only on the expected grounds - both bound objectives active, no pinned
+      evidence per mandatory criterion, undisposed findings - and no longer on `claim-reference`,
+      which is the milestone's gate and not this task's.
+    - >-
+      The live seam, proved on the real corpus. A scratch copy of `.ai` plus the archive with one added
+      PWF-01 receipts block (`id: '383'`, `outcome: done`) loads with zero `retired-id-reuse` findings
+      and zero `FAIL`s, and `done/383`'s own outcome reads `done` - the gate that refused the milestone
+      it had just accepted now admits the record that receipt describes. PWF-01's re-acceptance remains
+      the gate owner's transition; this task reopened no objective and wrote no status.
+
