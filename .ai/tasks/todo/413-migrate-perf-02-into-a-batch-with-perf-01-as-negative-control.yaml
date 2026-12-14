@@ -11,32 +11,36 @@ verification_owner: validator
 ownership: planning-state
 
 blocked_by: >-
-  Owner `maintainer`. The `PERF-01` and `PERF-02` records live only on the independent, still-developing
-  branch `worktree/mkobi-neon-pixel-926ae853` in `C:\py_dev\mkobi\.worktrees\neon-pixel`, which is
-  diverged from this branch and has independently reused task ids `381`-`386`, plan number `97` and
-  track `r-06`. That line may not be modified, merged, rebased, renumbered or cleaned now, and this
-  branch's task `386` is `done/386-implement-shared-readiness-and-integrity_DONE.yaml`, an unrelated
-  planning task, while plan `97` here is the outcome-driven planning workflow. The migration cannot
-  name a record that is not present on this branch, and inventing a parallel copy would create the
-  second state this milestone exists to remove. The blocker is therefore the integration of that line
-  into `feat/react`, not a missing decision: the maintainer has ruled (2026-12-13), and the ruling
-  records that both branches stay active and independent until the line is completed and integrated.
+  Owner `maintainer`. The blocker is the integration of this branch into `feat/react` at a recorded
+  revision, not a missing ruling and not a missing `PERF` record: `feat/react` at `00d79b5c` carries the
+  `PERF-01` (accepted), `PERF-02` (accepted) and `MAINT-01` (in-progress) rows and the upstream live todo
+  tasks `383`-`396`, and this branch carries those live tasks renumbered `443`-`453` (the mapping is
+  recorded in plan 97's header) with the PWF-01 receipt collision resolved. The migration still cannot
+  run against an un-integrated tree: its record must be read on the recorded integrated revision, and
+  `finish` (the D-17-1 gate: `check` and the full test suite on the rebased tip before `feat/react`
+  moves) must land this branch there. `PERF-01`'s accepted upstream records include no live task files
+  on this tree - only the accepted milestone row and archive row exist - so the original twelve-record
+  negative control cannot be dispatched here; that fact is recorded in this task and the migration plan
+  rather than filled in. Until the integration lands this task and task `414` stay blocked and are
+  reported as blocked with owner `maintainer`, never as passed by omission.
 
 unblocked: >-
-  Re-entry condition, in full: the `neon-pixel` line is completed and integrated into `feat/react` at a
-  named, recorded integrated revision, with Git history preserved, identifier collisions resolved
-  against this branch's ids, and planning-tree integrity verified - `feat/react` then contains the
-  `PERF-01` and `PERF-02` records at that revision, the collision with this branch's `381`-`386` ids,
-  plan `97` and track `r-06` is resolved and recorded, and a `roadmap.py check` of the integrated tree
-  reports no failure the integration introduced. Migration then resumes against that recorded revision
-  and names the exact ids the twelve `PERF-01` records and the `PERF-02` parent and its members carry
-  on this branch. Until then this task stays blocked and is reported as blocked with owner
-  `maintainer`, never as passed by omission. `EB-01` stays `in-progress` and every one of its
-  acceptance criteria - the live migration and its negative control included - stands unchanged: no
-  deferral, no cancellation and no scope reduction is authorised, and the wait is not abandonment. The
-  ruling itself is recorded in `docs/00-overview/decision-register.md` in a separate documentation pass,
-  as a new row (`EB-2`) beside `EB-1` rather than an edit of it; this task consumes the integrated
-  revision named there, not the ruling's wording.
+  Re-entry condition, in full: this branch is integrated into `feat/react` at a named, recorded revision
+  through `finish`, whose D-17-1 gate requires `check` and the full test suite to pass on the rebased
+  tip before the target fast-forwards. The integrated tree then carries the `PERF-02` and `MAINT-01`
+  records and the renumbered live tasks `443`-`453` (with plan 97's mapping and the PA-ING
+  `393`/`397`-`401` -> `455`-`460` mapping), and a `roadmap.py check` of that tree reports no failure
+  the integration introduced. Migration then resumes against that recorded revision and names the
+  exact ids the `PERF-02` parent and its members carry on this branch, and it records the absence of
+  live `PERF-01` task files on this tree (only the accepted milestone and archive rows exist) instead
+  of assuming twelve records to assert; the negative-control criterion is satisfied against the
+  records actually present and the recorded absence. Until then this task stays blocked and is
+  reported as blocked with owner `maintainer`, never as passed by omission. `EB-01` stays `in-progress`
+  and every one of its acceptance criteria - the live migration and its negative control included -
+  stands unchanged: no deferral, no cancellation and no scope reduction is authorised, and the wait is
+  not abandonment. The historical branch ruling is register row `EB-2`; the current integration state,
+  the renumbering mapping and the `PERF-01` record absence are recorded in register row `EB-3` and in
+  plan 98. This task consumes the integrated revision and that mapping, not the ruling's wording.
 
 amendments:
   - actor: planner
@@ -100,6 +104,92 @@ amendments:
       `depends_on`, `objective`, `roadmap_milestone`, `status`, `executor` and `verification_owner`
       stay as they were, and task `414` and the `EB-01` milestone row are not edited.
 
+  - actor: planner
+    date: 2026-12-14
+    field: "blocked_by, unblocked, description, acceptance_criteria, changes, files"
+    superseded:
+      blocked_by: 'Owner `maintainer`. The `PERF-01` and `PERF-02` records live only on the independent,
+        still-developing branch `worktree/mkobi-neon-pixel-926ae853` in `C:\py_dev\mkobi\.worktrees\neon-pixel`,
+        which is diverged from this branch and has independently reused task ids `381`-`386`, plan
+        number `97` and track `r-06`. That line may not be modified, merged, rebased, renumbered
+        or cleaned now, and this branch''s task `386` is `done/386-implement-shared-readiness-and-integrity_DONE.yaml`,
+        an unrelated planning task, while plan `97` here is the outcome-driven planning workflow.
+        The migration cannot name a record that is not present on this branch, and inventing a parallel
+        copy would create the second state this milestone exists to remove. The blocker is therefore
+        the integration of that line into `feat/react`, not a missing decision: the maintainer has
+        ruled (2026-12-13), and the ruling records that both branches stay active and independent
+        until the line is completed and integrated.'
+      unblocked: 'Re-entry condition, in full: the `neon-pixel` line is completed and integrated
+        into `feat/react` at a named, recorded integrated revision, with Git history preserved,
+        identifier collisions resolved against this branch''s ids, and planning-tree integrity verified
+        - `feat/react` then contains the `PERF-01` and `PERF-02` records at that revision, the collision
+        with this branch''s `381`-`386` ids, plan `97` and track `r-06` is resolved and recorded,
+        and a `roadmap.py check` of the integrated tree reports no failure the integration introduced.
+        Migration then resumes against that recorded revision and names the exact ids the twelve
+        `PERF-01` records and the `PERF-02` parent and its members carry on this branch. Until then
+        this task stays blocked and is reported as blocked with owner `maintainer`, never as passed
+        by omission. `EB-01` stays `in-progress` and every one of its acceptance criteria - the
+        live migration and its negative control included - stands unchanged: no deferral, no cancellation
+        and no scope reduction is authorised, and the wait is not abandonment. The ruling itself
+        is recorded in `docs/00-overview/decision-register.md` in a separate documentation pass,
+        as a new row (`EB-2`) beside `EB-1` rather than an edit of it; this task consumes the integrated
+        revision named there, not the ruling''s wording.'
+      description: 'Prove the mechanism on real work that already exists rather than on a fixture.
+        PERF-02 is a decision cycle that was planned as one monolithic task; it becomes one batch
+        parent whose children are the actual units of work, with the objectives it declares, the
+        integrated acceptance criteria it promises and the context every subagent needs. PERF-01
+        is the negative control: its twelve accepted tasks are not a batch, gain no `batch_parent`,
+        and must remain independent - ready, dispatchable and closable one by one exactly as they
+        are today. The migration is a data change, not a redesign: it rewrites no original requirement,
+        cancels nothing, renumbers nothing by itself, and leaves a record a later reader can diff.
+        It runs through the planning write protocol so an interruption recovers, and it is a no-op
+        when re-run. Both PERF cycles live on another worktree''s line and collide with this branch''s
+        ids, so the task does not run until the `neon-pixel` line is integrated into `feat/react`
+        at a recorded revision and those ids resolve on this branch; that blocker is stated above
+        in full and is not a placeholder.'
+      acceptance_criteria:
+      - 'The branch ruling exists and the ids it names resolve in this branch at a recorded integrated
+        revision; the migration report quotes the ruling id (`EB-2`) and the mapping. Evidence:
+        the decision-register row and the resolved records.'
+      - 'PERF-02 is one batch parent with one child per actual unit of work; each child names the
+        parent, shares its milestone, and its objectives are a subset of the parent''s; the parent
+        declares at least two objectives and the children cover all of them. Evidence: the migrated
+        records and the check verdict.'
+      - 'Every original PERF-02 requirement, criterion and source finding survives verbatim; the
+        diff adds fields and records and rewrites no protected text, which the closure helper''s
+        protected digest proves. Evidence: the scoped diff and the protected-digest result.'
+      - 'PERF-01''s twelve records carry no `batch_parent`, and their readiness, ordering and next
+        actions are identical to the pre-migration state. Evidence: the twelve-record assertion
+        and the before/after next actions.'
+      - 'The rendered hierarchy shows the PERF batch as `Milestone -> Objective -> Batch parent
+        -> Task` and PERF-01 as independent tasks. Evidence: the rendered excerpt.'
+      - 'Re-running the migration is a no-op and an interruption recovers: the second run writes
+        nothing and reports no change, and an interrupted run replays to the same state. Evidence:
+        the idempotence and interruption cases on a disposable worktree.'
+      - 'Nothing is cancelled and nothing is renumbered by the migration itself. Evidence: the cancelled-set
+        and id-set diff, both empty.'
+      changes:
+      - action: migrate
+        description: 'Split the PERF-02 record into a parent carrying `type: batch`, its declared
+          objectives and the shared context, and one child per actual unit of work, each naming
+          the same-milestone parent and the parent objective it serves.'
+      - action: assert
+        description: 'Leave PERF-01 untouched and record the assertion: twelve records, no `batch_parent`,
+          unchanged readiness, unchanged next actions.'
+    rationale: >-
+      Maintainer instruction of 2026-12-14: correct the stale blocker premise that the PERF line lives
+      only on the un-integrated neon-pixel branch and that integration or renumbering is forbidden.
+      feat/react at 00d79b5c now carries PERF-01 (accepted), PERF-02 (accepted) and MAINT-01
+      (in-progress), and this branch carries the renumbered live tasks 443-453 with the mapping in
+      plan 97's header; the PWF-01 collision is resolved, and the PA-ING collision records 393 and
+      397-401 are renumbered 455-460 (task 455 renumbering_map). The remaining precondition is this
+      branch's integration into feat/react at a recorded revision through finish under the D-17-1 gate
+      (check + full test), not a missing ruling; PERF-01's accepted upstream records have no live task
+      files on this tree (only the accepted milestone and archive rows), so the negative control records
+      that absence. The task stays pending and blocked - not ready and not executed - and no original
+      acceptance criterion is weakened or removed. The historical ruling EB-2 stays as written; the
+      current state is register row EB-3.
+
 depends_on:
   - "406"
   - "407"
@@ -117,15 +207,18 @@ description: >-
   Prove the mechanism on real work that already exists rather than on a fixture. PERF-02 is a decision
   cycle that was planned as one monolithic task; it becomes one batch parent whose children are the
   actual units of work, with the objectives it declares, the integrated acceptance criteria it promises
-  and the context every subagent needs. PERF-01 is the negative control: its twelve accepted tasks are
-  not a batch, gain no `batch_parent`, and must remain independent - ready, dispatchable and closable
-  one by one exactly as they are today. The migration is a data change, not a redesign: it rewrites no
-  original requirement, cancels nothing, renumbers nothing by itself, and leaves a record a later reader
-  can diff. It runs through the planning write protocol so an interruption recovers, and it is a no-op
-  when re-run. Both PERF cycles live on another worktree's line and collide with this branch's ids, so
-  the task does not run until the `neon-pixel` line is integrated into `feat/react` at a recorded
-  revision and those ids resolve on this branch; that blocker is stated above in full and is not a
-  placeholder.
+  and the context every subagent needs. PERF-01 is the negative control: its accepted records must not
+  become a batch, gain no `batch_parent`, and must remain independent - ready, dispatchable and closable
+  one by one exactly as they are today; on this tree `PERF-01`'s accepted upstream records include no
+  live task files (only the accepted milestone and archive rows exist), so the assertion records that
+  actual state rather than assuming twelve task records. The migration is a data change, not a
+  redesign: it rewrites no original requirement, cancels nothing, renumbers nothing by itself, and
+  leaves a record a later reader can diff. It runs through the planning write protocol so an
+  interruption recovers, and it is a no-op when re-run. The `PERF` records are now present on
+  `feat/react` at `00d79b5c` and this branch carries the renumbered live tasks `443`-`453` (plan 97's
+  header records the mapping); the task still does not run until this branch is integrated into
+  `feat/react` at a recorded revision through `finish` under the D-17-1 gate; that blocker is stated
+  above in full and is not a placeholder.
 
 goals:
   - convert PERF-02's monolithic task into one batch parent with real child units of work
@@ -143,8 +236,10 @@ changes:
       the parent objective it serves.
   - action: assert
     description: >-
-      Leave PERF-01 untouched and record the assertion: twelve records, no `batch_parent`, unchanged
-      readiness, unchanged next actions.
+      Leave the PERF-01 records present at the integrated revision untouched and record the assertion:
+      no `batch_parent`, unchanged readiness and unchanged next actions; record that this tree carries
+      no live `PERF-01` task files (only the accepted milestone and archive rows) instead of assuming
+      twelve records.
 
 files:
   - path: .ai/tasks/todo/<PERF-02 parent record>
@@ -166,7 +261,7 @@ files:
         name: "objective"
       - type: field
         name: "depends_on"
-  - path: .ai/tasks/todo/<PERF-01 twelve records>
+  - path: .ai/tasks/todo/<PERF-01 records present at the integrated revision>
     targets:
       - type: field
         name: "batch_parent"
@@ -177,8 +272,10 @@ files:
 acceptance_criteria:
   - >-
     The branch ruling exists and the ids it names resolve in this branch at a recorded integrated
-    revision; the migration report quotes the ruling id (`EB-2`) and the mapping. Evidence: the
-    decision-register row and the resolved records.
+    revision; the migration report quotes the ruling id (`EB-2`), the current integration-state row
+    (`EB-3`) and the mapping. On this tree `PERF-01`'s accepted records have no live task files, so the
+    report records that absence explicitly. Evidence: the decision-register rows, the resolved records
+    and the recorded absence.
   - >-
     PERF-02 is one batch parent with one child per actual unit of work; each child names the parent,
     shares its milestone, and its objectives are a subset of the parent's; the parent declares at least
@@ -189,9 +286,11 @@ acceptance_criteria:
     fields and records and rewrites no protected text, which the closure helper's protected digest
     proves. Evidence: the scoped diff and the protected-digest result.
   - >-
-    PERF-01's twelve records carry no `batch_parent`, and their readiness, ordering and next actions are
-    identical to the pre-migration state. Evidence: the twelve-record assertion and the before/after
-    next actions.
+    PERF-01's records present at the integrated revision carry no `batch_parent` and their readiness,
+    ordering and next actions are identical to the pre-migration state; on this tree those records are
+    the accepted milestone row and archive row only (no live `PERF-01` task files exist), and the report
+    states that recorded absence instead of claiming twelve records were asserted. Evidence: the
+    record-set assertion over the records actually present and the before/after next actions.
   - >-
     The rendered hierarchy shows the PERF batch as `Milestone -> Objective -> Batch parent -> Task` and
     PERF-01 as independent tasks. Evidence: the rendered excerpt.

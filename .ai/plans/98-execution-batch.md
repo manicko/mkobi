@@ -80,8 +80,25 @@ Not covered, and reserved:
   purge - belong to an independent Validator's verdict and the maintainer's signature.
 - **Dispatch** - `planned -> in-progress` - belongs to the Tech Lead or implementor when the first work
   is dispatched. This planning writes `planned` and stops.
-- **The branch reconciliation** PERF-01 and PERF-02 need. Task 413 is blocked on a maintainer ruling and
-  is authored with its blocker and re-entry condition rather than a workaround.
+- **The integration state** of the PERF line. `feat/react` at `00d79b5c` carries `PERF-01` (accepted),
+  `PERF-02` (accepted) and `MAINT-01` (in-progress) with the upstream live todo tasks `383`-`396`; this
+  branch carries those live tasks renumbered `443`-`453` (mapping in plan 97's header) and the PA-ING
+  records renumbered `455`-`460`. Task 413 stays blocked on this branch's integration into `feat/react`
+  at a recorded revision through `finish` (the D-17-1 gate: `check` + full test), not on a missing
+  ruling; `PERF-01`'s accepted upstream records carry no live task files on this tree, so 413's negative
+  control records that absence. The 2026-12-14 correction is register row `EB-3`; `EB-2` remains the
+  historical ruling. Task 413 is authored with its blocker and re-entry condition rather than a
+  workaround.
+
+**Integration state correction, 2026-12-14 (register row `EB-3`).** `feat/react` at `00d79b5c` carries
+`PERF-01` (accepted), `PERF-02` (accepted) and `MAINT-01` (in-progress) and the upstream live tasks
+`383`-`396`; this branch carries those tasks renumbered `443`-`453` (plan 97's header records the mapping)
+with the PWF-01 collision resolved. `PERF-01`'s accepted upstream records include no live task files on
+this tree (only the accepted milestone row and archive row), so task 413's negative control records that
+absence instead of assuming twelve records. Tasks 413 and 414 remain blocked, not ready, until this branch
+is integrated into `feat/react` at a recorded revision through `finish` under the D-17-1 gate (`check` and
+the full test suite on the rebased tip). `EB-2` stays the historical ruling; `OBJ-014`'s admitted scope and
+criteria are unchanged and the corrected state lives in its mutable `continuation` and in this plan.
 
 ## Scope
 
@@ -98,8 +115,10 @@ In scope: the planning model, its tooling, its documentation and the live demons
 - `docs/00-overview/development-process.md`, `docs/00-overview/doc-maintenance-rules.md`,
   `docs/00-overview/decision-register.md` (cited, not rewritten), `docs/roadmap/r-07-execution-batch.md`
   and the generated `docs/ROADMAP.md`.
-- The migration of PERF-02's monolithic task and the negative-control assertion over PERF-01's twelve
-  accepted tasks, once the branch ruling lands.
+- The migration of PERF-02's monolithic task and the negative-control assertion over the PERF-01
+  records present at the integrated revision, once this branch is integrated into `feat/react` at a
+  recorded revision through `finish`; `PERF-01`'s accepted upstream records carry no live task files on
+  this tree (only the accepted milestone and archive rows), and the assertion records that absence.
 
 ## Non-goals
 
@@ -107,8 +126,11 @@ In scope: the planning model, its tooling, its documentation and the live demons
   member list. Each is refused by the ruling.
 - Product runtime behaviour, a database, a scheduler service or a requirements-management platform. The
   durable context lives in the parent task record and the existing state files.
-- Deciding whether the `neon-pixel` worktree's `381`-`386`, plan `97` and track `r-06` are renumbered or
-  re-admitted. Task 413 carries that blocker with its owner.
+- Re-deciding the branch integration. `EB-2` stays the historical ruling that the living line was not
+  to be merged or renumbered while it was in development; `EB-3` records that `feat/react` at
+  `00d79b5c` carries the PERF milestones and this branch carries the renumbered live tasks `443`-`453`,
+  with integration through `finish` at a recorded revision under the D-17-1 gate. Task 413 stays blocked
+  on that integration, not on a new decision.
 - Expanding `ruff`/`mypy` over `.ai/tools` as a global gate. Each implementation task runs one scoped
   `ruff check` over the modules it touches.
 - A real Mermaid render. No offline renderer exists; the structural validator is the deliverable and a
@@ -164,14 +186,17 @@ is stated once and bounded.
   absence or emit a continuity defect for a standalone task. It is absent because the record is not a
   member.
 - **`type: batch` is accepted before it is used.** No live record uses it until task 413 runs, and 413
-  stays blocked until the branch ruling lands. A schema change that makes existing `type` values reach a
-  new branch of logic is refused by 406's regression criterion.
+  stays blocked until this branch is integrated into `feat/react` at a recorded revision through
+  `finish` (the D-17-1 gate: `check` and the full test suite). A schema change that makes existing
+  `type` values reach a new branch of logic is refused by 406's regression criterion.
 - **New refusal classes are attributable.** Each refusal names the owning task, the offending record and
   the next action. A class that fires on a legacy record is the defect this policy exists to catch, so it
   is fixed in the same commit rather than suppressed.
 - **The migration is additive.** Task 413 adds fields to PERF-02 and records and adds nothing to
-  PERF-01's twelve records; the negative control is proved by unchanged records, readiness and next
-  actions. Nothing is cancelled and nothing is renumbered by the migration itself.
+  PERF-01's records; on this tree `PERF-01`'s accepted upstream records include no live task files
+  (only the accepted milestone and archive rows), so the negative control is proved by unchanged
+  records, readiness and next actions over the records actually present, with that absence recorded.
+  Nothing is cancelled and nothing is renumbered by the migration itself.
 - **The track document is owned by another lane.** The `eb` track maps to
   `docs/roadmap/r-07-execution-batch.md`, which the documentation lane creates in parallel. Until that
   file and its `EB-01` heading exist, `roadmap.py check` reports one `track` failure for `EB-01`. That
@@ -198,7 +223,7 @@ at once; the edges alone would leave that serialization open, and this table fix
 | 5 | 409 | Downstream release and retention act after the acceptance decision exists. |
 | 6 | 411 | The process contract can be written once the implemented behaviour is observable in 406 to 410. |
 | 7 | 412 | The skills cite the process contract, so they follow it rather than inventing a parallel wording. |
-| 8 | 413 | The live migration needs the schema, the graph, the gate, the retention rule and the renderer, and it is blocked until the maintainer rules on the branch. |
+| 8 | 413 | The live migration needs the schema, the graph, the gate, the retention rule and the renderer, and it stays blocked until this branch is integrated into `feat/react` at a recorded revision through `finish` under the D-17-1 gate. |
 | 9 | 414 | Independent qualification is executable only when every other task is delivered or honestly blocked. |
 
 ## Verification strategy
@@ -222,7 +247,8 @@ at once; the edges alone would leave that serialization open, and this table fix
 - **The corpus is the regression control.** Each implementation task compares the full-corpus verdict
   before and after and reports the counts.
 - **A blocked capability is named, never passed.** The track document owned by the parallel lane, the
-  real Mermaid render and the branch-bound migration are reported with owner and re-entry condition.
+  real Mermaid render and the integration-bound migration (blocked on this branch's `finish` into
+  `feat/react`) are reported with owner and re-entry condition.
 - **Acceptance is independent.** Task 414 implemented none of the mechanism and accepts nothing; its
   report is evidence for the maintainer's signature.
 
@@ -273,7 +299,7 @@ What was applied, and what the loader refused:
 | Membership is derived, so two consumers can disagree about it | A child might be dispatchable in one view and internal in another | One implementation answers both readiness questions (407); the renderer consumes that build rather than re-deriving membership (410). |
 | The closure helper is shared with every existing task move | A regression there blocks all task closure | 408 extends it behind fixtures and proves the unprotected corpus's closure findings unchanged before and after. |
 | Parent and child share one file per batch | Two lanes writing the same parent collide | Membership lives only in child records; the parent's `batch_context` update list is append-only and written through the existing transaction protocol. |
-| The live migration is blocked on a maintainer ruling | The mechanism is not demonstrated on a real cycle until the ruling lands | 413 states the blocker, its owner and the exact re-entry condition; 414 reports the scenario `BLOCKED` rather than passed, and the rest of the claims are proved on fixtures. |
+| The live migration is blocked on this branch's integration into `feat/react` | The mechanism is not demonstrated on a real cycle until the D-17-1 integration lands | 413 states the integration blocker, its owner and the exact re-entry condition; 414 reports the scenario `BLOCKED` rather than passed, and the rest of the claims are proved on fixtures. The `PERF` records are present on `feat/react` at `00d79b5c`; the live tasks are renumbered 443-453 on this branch, and `PERF-01`'s accepted upstream records carry no live task files on this tree. |
 | A real multiagent demonstration depends on the runtime honouring the shared context | A run can look successful while a lane never received the context | 414 captures what each lane actually received and the state delta it returned; a prompt claiming a run is not a trace. |
 | No offline Mermaid renderer | The visual result of a batch hierarchy cannot be confirmed here | The structural validator plus a real-render path a maintainer can run; the verdict reads "structurally valid, render unverified" and never "rendered". |
 | The `eb` track document is owned by the documentation lane | `check` reports one `track` failure until it lands | Declared in the compatibility policy, attributed to that lane, and never worked around by retargeting the track. |
@@ -311,8 +337,9 @@ Ten tasks, one boundary per reason from [decomposition rules](../../.agents/skil
    the procedure each caller follows. They are read by different readers and drift differently, and 412
    must cite 411 rather than paraphrase it.
 9. **413 separate from every implementation task (risk containment).** A live conversion of real records is
-   irreversible in effect and is blocked on a decision nobody in this lane may make. Isolating it keeps
-   the mechanism shipping while the branch question is open, and keeps the rollback boundary one commit.
+   irreversible in effect and is blocked on the integration of this branch into `feat/react` through
+   `finish` under the D-17-1 gate, which this lane may not perform. Isolating it keeps the mechanism
+   shipping while the integration is pending, and keeps the rollback boundary one commit.
 10. **414 separate from everything and last (independent reviewability).** Only a lane that built none of
     the mechanism can supply the milestone verdict, and it must execute the semantic half rather than
     restate the tests. The [verification threshold](../../.agents/skills/plan-tasks/references/decomposition-rules.md#verification-threshold)
@@ -348,7 +375,7 @@ flowchart LR
     T411 --> T414
     T412 --> T414
     T413 --> T414
-    G1["maintainer branch ruling for PERF-01/PERF-02 - absent"] -.-> T413
+    G1["integration of this branch into feat/react via finish (D-17-1) - pending"] -.-> T413
     G2["docs/roadmap/r-07-execution-batch.md - documentation lane"] -.-> T411
     G3["real Mermaid render - no offline renderer"] -.-> T410
     classDef task fill:#cfe8ff,stroke:#2f6f9f,stroke-width:1px,color:#000000

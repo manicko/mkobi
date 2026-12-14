@@ -1359,15 +1359,24 @@ objectives:
     field: criteria
   continuation:
     kind: blocker
-    title: 'EB-01 continuation: task 413 is the only open work serving this objective and it is blocked,
-      so task 414 is not ready either; the maintainer''s ruling is the missing input'
+    title: >-
+      EB-01 continuation (corrected 2026-12-14 under the maintainer instruction): task 413 is the only
+      open work serving this objective and it remains blocked on this branch's integration into
+      feat/react, so task 414 is not ready either.
     owner: maintainer
-    missing_input: One decision-register ruling that names how the `neon-pixel` worktree is reconciled
-      with this branch - rebase or merge with its `381`-`386` ids renumbered, or re-admit PERF-01 and
-      PERF-02 here under fresh ids, plan and track numbers - and names the exact ids the twelve PERF-01
-      records and the PERF-02 parent and members carry on this branch at a named revision. Task 413 records
-      the same condition in its `unblocked` field, and migration resumes only when those records resolve
-      in this branch's `.ai/tasks/`.
+    missing_input: >-
+      Integration of this branch into `feat/react` at a recorded revision through `finish`: the
+      D-17-1 gate requires `check` and the full test suite on the rebased tip before the target moves.
+      `feat/react` at `00d79b5c` carries the `PERF-01` (accepted), `PERF-02` (accepted) and `MAINT-01`
+      (in-progress) milestones and the upstream live tasks 383-396; this branch carries those live
+      tasks renumbered 443-453 (plan 97's header records the mapping) and resolves the identifier
+      collision with the PWF-01 receipts, while the PA-ING records 393/397-401 are renumbered 455-460.
+      `PERF-01`'s accepted upstream records carry no live task files on this tree (only the accepted
+      milestone and archive rows), so task 413's negative control records that absence rather than
+      claiming twelve live records. Tasks 413 and 414 stay blocked, never passed by omission; the
+      admitted scope clause naming the neon-pixel reconciliation as an open maintainer decision is
+      superseded by the 2026-12-14 correction recorded here, in plan 98 and in register row EB-3, and
+      the admitted text itself is preserved unchanged.
 - id: OBJ-015
   statement: 'An approved requirement change is representable, authorised, revalidated and never silently
     weakened: an objective criterion keeps its admitted text and stable id, an authorised replacement

@@ -49,9 +49,15 @@ description: >-
   work, one newly discovered item routed through `plan-tasks` REPLAN, and an integrated acceptance
   recorded by a lane that did not execute the batch. Every claim is reported separately with its fixture
   or run, its command, its revision, its expected and actual result, its evidence and its verdict;
-  nothing unrun is reported as passed. Because task 413 is blocked on a maintainer ruling, the migration
-  scenario is reported `BLOCKED` with owner `maintainer` and the exact re-entry condition unless the
-  ruling lands first - blocked is a verdict, not a pass.
+  nothing unrun is reported as passed. The `PERF` records are present on `feat/react` at `00d79b5c`,
+  and this branch carries the renumbered live tasks `443`-`453` with the mapping in plan 97's header and
+  the PA-ING `393`/`397`-`401` -> `455`-`460` remap; task 413 stays blocked on this branch's integration
+  into `feat/react` at a recorded revision through `finish` (the D-17-1 gate: `check` and the full test
+  suite on the rebased tip). Because task 413 is blocked on that integration, the migration scenario is
+  reported `BLOCKED` with owner `maintainer` and the exact re-entry condition unless the integration
+  lands first - blocked is a verdict, not a pass. `PERF-01`'s accepted upstream records include no live
+  task files on this tree (only the accepted milestone and archive rows), so the negative-control
+  scenario records that absence rather than assuming twelve records exist.
 
 goals:
   - demonstrate a real multiagent batch execution and capture the traces
@@ -113,9 +119,10 @@ pass_criteria:
     Each guard was demonstrated failing before its correction and passing after, at the recorded
     revisions.
   - >-
-    The migration scenario is reported honestly: passed when the maintainer's ruling has landed and the
-    real records were converted, otherwise `BLOCKED` with owner `maintainer` and the exact re-entry
-    condition.
+    The migration scenario is reported honestly: passed when this branch is integrated into
+    `feat/react` at a recorded revision through `finish` (the D-17-1 gate) and the real records present
+    were converted with the `PERF-01` record absence recorded, otherwise `BLOCKED` with owner
+    `maintainer` and the exact re-entry condition.
   - >-
     The final live revision has zero check failure apart from a failure attributable to a parallel lane
     that is named, and two renders are byte-identical.
@@ -179,13 +186,74 @@ out_of_scope:
     Accepting the milestone, writing `accepted`, or appending the archive row. The report is evidence
     for the maintainer's decision.
   - >-
-    Deciding the branch question. Task 413's blocker is reported, not resolved, by this lane.
+    Performing or deciding this branch's integration into `feat/react`. Task 413's integration blocker
+    is reported, not resolved, by this lane.
   - >-
     Injecting corruption into live state or converting a real product milestone to make a scenario run.
   - >-
     Claiming a real Mermaid render. The structural verdict is reported as "structurally valid, render
     unverified", and a real render that cannot be produced is recorded `BLOCKED` with owner and the
     exact re-run steps.
+
+amendments:
+  - actor: planner
+    date: 2026-12-14
+    field: "description, pass_criteria, out_of_scope"
+    superseded:
+      description: 'The mandatory independent qualification. This lane implemented none of the batch
+        mechanism and accepts nothing: it runs the deterministic checks and the semantic demonstrations
+        at pinned revisions and records one verdict per claim, so the maintainer can accept or reject
+        on evidence alone. The deterministic half covers structural validation on deliberately invalid
+        fixture graphs, membership and coverage refusals, scheduling-edge refusals, cycle detection,
+        the closure gate''s refusal paths, the readiness/release ordering, retention and the byte-stability
+        of two renders. The semantic half is a real end-to-end cycle: one batch parent with two
+        or more objectives, dispatched through its parent, executed by at least two subagent lanes
+        that each receive the shared context, one lane interrupted and resumed by a fresh agent
+        from durable state, one conflict between findings reconciled before dependent work, one
+        newly discovered item routed through `plan-tasks` REPLAN, and an integrated acceptance recorded
+        by a lane that did not execute the batch. Every claim is reported separately with its fixture
+        or run, its command, its revision, its expected and actual result, its evidence and its
+        verdict; nothing unrun is reported as passed. Because task 413 is blocked on a maintainer
+        ruling, the migration scenario is reported `BLOCKED` with owner `maintainer` and the exact
+        re-entry condition unless the ruling lands first - blocked is a verdict, not a pass.'
+      pass_criteria:
+      - Each of the ten claims carries a verdict of passed, failed or blocked with owner and re-entry
+        condition, and no claim is unlisted or passed by omission.
+      - The semantic half contains a real multiagent execution with child-session traces, the context
+        each lane received, and the state delta it returned; a link, a prompt or a mocked orchestration
+        is not accepted as proof.
+      - The interrupted lane is resumed by a fresh agent that reconstructs the promise, the rulings,
+        the constraints and the remaining obligations from durable state alone.
+      - Each guard was demonstrated failing before its correction and passing after, at the recorded
+        revisions.
+      - 'The migration scenario is reported honestly: passed when the maintainer''s ruling has landed
+        and the real records were converted, otherwise `BLOCKED` with owner `maintainer` and the
+        exact re-entry condition.'
+      - The final live revision has zero check failure apart from a failure attributable to a parallel
+        lane that is named, and two renders are byte-identical.
+      - The report states one verdict of ACCEPTED, ACCEPTED WITH ADVISORIES, REQUIRES REWORK or
+        BLOCKED, routes every blocking finding through `plan-tasks` with an id, and states that
+        the acceptance decision remains the maintainer's.
+      out_of_scope:
+      - Fixing anything it finds. A blocking finding returns an owning task through `plan-tasks`
+        with the reproduced failure and its revision; this lane edits no unit it reviews.
+      - Accepting the milestone, writing `accepted`, or appending the archive row. The report is
+        evidence for the maintainer's decision.
+      - Deciding the branch question. Task 413's blocker is reported, not resolved, by this lane.
+      - Injecting corruption into live state or converting a real product milestone to make a scenario
+        run.
+      - Claiming a real Mermaid render. The structural verdict is reported as "structurally valid,
+        render unverified", and a real render that cannot be produced is recorded `BLOCKED` with
+        owner and the exact re-run steps.
+    rationale: >-
+      Maintainer instruction of 2026-12-14: correct the stale premise that task 413 is blocked on an
+      unmade maintainer ruling. feat/react at 00d79b5c carries PERF-01 (accepted), PERF-02 (accepted)
+      and MAINT-01 (in-progress), and this branch carries the renumbered live tasks 443-453 with the
+      mapping in plan 97's header; 413 stays blocked on this branch's integration into feat/react at a
+      recorded revision through finish (D-17-1 gate: check + full test), not on a decision. PERF-01's
+      accepted upstream records have no live task files on this tree, so the migration scenario records
+      that absence instead of assuming twelve records. Status stays pending - the lane is not ready and
+      executes nothing here - and no criterion is weakened or removed.
 
 documentation_impact:
   affected:
