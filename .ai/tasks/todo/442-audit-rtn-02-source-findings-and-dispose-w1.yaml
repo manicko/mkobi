@@ -1,0 +1,138 @@
+id: '442'
+title: "Audit RTN-02's source finding and dispose W1 against the delivered report-ownership rule"
+type: audit
+status: pending
+priority: high
+risk: low
+roadmap_milestone: RTN-02
+objective: OBJ-018
+executor: auditor
+verification_owner: validator
+ownership: planning-retention
+
+depends_on:
+  - "431"
+
+source_reference: .ai/plans/102-acceptance-report-ownership.md
+source_section: >-
+  "The finding `W1`, observed at `4752b043`" and "The deferral this work re-enters" - the finding
+  `OBJ-018` records in its immutable source `.ai/tools/planning_retention.py` (the mention-based
+  selection in `purge_scope` and `_add_mentioned` that task 427 deferred and `OBJ-016`'s scope
+  carried), whose re-entry task 431 is.
+source_findings:
+  - W1
+
+description: >-
+  The `RTN-02` acceptance gate refuses with `[undisposed-finding]` for `W1`, because `OBJ-018`
+  records the finding in its immutable `sources[*].findings` and only a `research` or `audit`
+  record's `residual_items` can dispose it (`planning_acceptance.undisposed_findings`, read over
+  `planning_graph.TaskGraph.milestone_tasks`). Task 431 delivered the ownership rule and is closed as
+  `implementation`, so no record of that type can carry the disposition, and this audit is the one
+  record that reads the delivered work against `W1` and disposes it. It is deliberately an audit and
+  not another implementation task: the work already landed and was independently verified, and the
+  gate needs a disposition with evidence, not a tenth copy of the proof. The audit reads the
+  ownership rule and its fixtures, the retention clauses the task amended and the module docstring,
+  then records `W1` as `verified_no_change` with the task, commit and tests that prove it. It writes
+  no production code and no document; the durable disposition lives on this record's `residual_items`
+  until the milestone's `done/` records are deleted at acceptance. Scope: `RTN-02` and `OBJ-018`
+  only. The recurrence this record repeats is a planning obligation stated once as row `DISP-1` of
+  the decision register; this audit points at it and does not restate it.
+
+goals:
+  - dispose every `OBJ-018` source finding (`W1`) with the documented vocabulary and its required fields
+  - read the ownership rule the task 431 commit installed, including the preflight that stays the backstop
+  - read all seven report-ownership fixtures by name and confirm each proves the half it claims
+  - read the two amended retention clauses and the module docstring paragraph, and confirm none still reads as mention
+  - close with a `go` verdict whose evidence is the delivered task, commit, fixtures and documents
+
+acceptance_criteria:
+  - >-
+    Every finding `OBJ-018`'s `sources[*].findings` records has exactly one `residual_items` entry with
+    a disposition from the documented vocabulary, its owner and the evidence that proves it. Evidence:
+    this record's `residual_items`, read by `planning_acceptance.undisposed_findings`, leaves `W1`
+    undisposed nowhere, and `roadmap.py milestone accept-check RTN-02` prints no
+    `[undisposed-finding]` line for it.
+  - >-
+    `W1` is recorded `verified_no_change` only because the delivered rule, its fixtures and the
+    amended documents prove the mention-based selection is gone: a report another milestone is named
+    for or claims is absent from `purge_scope` in both directions, a mention-only report is retained,
+    and each milestone's own report is still disposable. Evidence: the seven named fixtures in
+    `tests/test_planning_retention.py` and task 431's closure at `a59c0759`.
+  - >-
+    The documents agree with the code: the `Deleted at acceptance` row of Retention and hygiene, the
+    consolidated-report sentence of Validation and rework and the module docstring's disposable-class
+    paragraph state ownership rather than mention, so a later reader cannot re-derive the conflation.
+    Evidence: the three documents at the observed revision and `roadmap.py check` with no new failure.
+  - >-
+    The close records `research_verdict: go`, the pinned revision and evidence naming the task, commit,
+    fixtures and documents, and the milestone's remaining gate blockers (the active mandatory objective
+    and the unproven criteria) are named as the maintainer/validator gates rather than absorbed.
+
+acceptance_evidence:
+  - "`task 431` closed at `a59c0759` (`fix(RTN-02): decide acceptance-report disposal by ownership (431)`)."
+  - "The seven report-ownership fixtures in `tests/test_planning_retention.py` named in the `W1` detail."
+  - "The `Deleted at acceptance` row of `docs/00-overview/development-process.md` and the consolidated-report sentence of Validation and rework."
+  - "The `The disposable and retained classes` paragraph of the `.ai/tools/planning_retention.py` module docstring."
+  - "`uv run --no-sync python .ai/tools/roadmap.py check` -> no new failure."
+
+tests_to_run:
+  - "uv run --no-sync pytest tests/test_planning_retention.py -q --no-cov"
+  - "uv run --no-sync python .ai/tools/roadmap.py check"
+
+out_of_scope:
+  - >-
+    Editing `OBJ-018`'s `sources`, statement, owner, scope or criteria: they are immutable, and a finding
+    is attached through `sources` and disposed through this record, never rewritten. Recording the
+    objective's pinned criterion evidence is the maintainer/validator's acceptance step, not this audit's.
+  - >-
+    Editing task 431 or its closure, the `RTN-02` plan, the `RTN-01` plan, either milestone's
+    validation reports, or the decision register: the proof is read, and the recurrence obligation is
+    already recorded once in the register row `DISP-1` by the planning run that authored this record.
+  - >-
+    Reopening task 431 or authoring a second implementation task for the same finding. The audit
+    disposes; it does not redo the work.
+  - >-
+    The eight `MNT-03` mechanism findings and `AM-2`, already disposed by audits 441 and 440; `MNT-01`,
+    `MNT-02`, task 435, any product behaviour, and any record in the `neon-pixel` worktree. No Docker
+    and no `test-all` lane is used.
+  - >-
+    Accepting `RTN-02`, achieving `OBJ-018`, writing the archive row or issuing the receipts: those are
+    the validator/maintainer gates after this audit closes.
+
+documentation_impact:
+  no_impact_reason: >-
+    The disposition is durable on this record's `residual_items` and the proof is the delivered rule,
+    its fixtures and the three documents task 431 already amended; the audit changes no normative
+    document and creates no second policy statement. The recurrence this record exemplifies is stated
+    once in the decision register as `DISP-1`, and a report that restated either the ownership rule or
+    that obligation would become a `purge_scope` candidate and lose the disposition.
+
+research_verdict: go
+
+residual_items:
+  - id: "W1"
+    disposition: "verified_no_change"
+    owner: "tech-lead"
+    detail: >-
+      Task 431 at commit `a59c0759` replaced the mention-based selection `W1` named with an ownership
+      rule, and its fixtures prove both halves. The rule: `purge_scope` admits a validation, lane or
+      audit report only when the milestone claims it and no other owner does, through
+      `_report_claimed_by_own`; `_add_mentioned` reads no report text, `_names_milestone` and
+      `_path_named_milestones` are the one name reader, and `cleanup_preflight` calls the same
+      `_foreign_claims` for the foreign half, with `REFUSAL_CODES` unchanged as the backstop. The
+      fixtures in `tests/test_planning_retention.py`:
+      `test_the_mutual_reports_each_belong_to_their_own_milestone` (two reports naming each other, each
+      scope excluding the other's and deleting its own),
+      `test_a_report_cited_only_by_the_milestones_own_closure_evidence_is_deleted`,
+      `test_a_report_cited_only_by_another_milestones_closure_evidence_is_retained`,
+      `test_a_mention_only_report_is_retained`,
+      `test_a_report_two_milestones_claim_is_retained_by_both`,
+      `test_a_report_named_for_a_milestone_is_disposable_only_to_it`, and
+      `test_the_preflight_still_refuses_a_forced_foreign_report` (the forced-foreign set still returns
+      `shared-evidence` and `decision-reference` in the unchanged `refuse [...]` line). At `4752b043`
+      six of the seven fail; the two-claimant fixture passes there for the wrong reason, as task 431's
+      amendment states. The documents state the same rule: the `Deleted at acceptance` row of
+      Retention and hygiene and the consolidated-report sentence of Validation and rework in
+      `docs/00-overview/development-process.md`, and the `The disposable and retained classes`
+      paragraph of the `.ai/tools/planning_retention.py` module docstring. No work remains for `W1`;
+      observed at `4a56df41` on the delivered commit `a59c0759`.
