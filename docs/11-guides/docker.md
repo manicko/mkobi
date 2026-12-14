@@ -414,9 +414,15 @@ module through the Dockerfile `test` stage against those services:
   Git-bundled `openssl.exe` (absolute path — `openssl` is not on `PATH`). The
   material lives under the git-ignored `docker/secrets/` tree.
 - **Cleanup and evidence.** `down -v` for the acceptance project runs after every
-  run, green or failed; `clean` and `fullclean` also remove that project. Keep the
-  printed preflight, the `docker compose config` render and the `docker inspect`
-  output as the run's evidence; nothing is written into the repository.
+  run, green or failed, through the env-independent teardown (both
+  `--profile production` and `--profile acceptance`, derived non-secret staging
+  coordinates and fixed dummy credentials; never `docker/secrets/acceptance.env`).
+  `clean` and `fullclean` also remove that project with the acceptance ownership
+  protection; `clean` keeps every volume including the external staging volume,
+  while `fullclean` passes `-v` and removes the staging volume under its
+  `com.mkobi.acceptance.worktree` label guard. Keep the printed preflight, the
+  `docker compose config` render and the `docker inspect` output as the run's
+  evidence; nothing is written into the repository.
 - **What it cannot carry.** A module that patches configuration in process
   (`tests/test_container_legacy_upload_residence.py` patches `get_config`) or
   mocks a filesystem probe (`tests/test_staging_capacity.py` replaces
@@ -485,16 +491,25 @@ runs through the lane above; there is no second entry point:
   root is already `uid=100,gid=101,mode=0700`). Clean up: `compose down -v` →
   `docker volume rm`, with the volume's `com.mkobi.acceptance.worktree` label
   asserted before removal. The order is not cosmetic: `down -v` does not remove
-  an external volume, `Assert-ProjectOwnership` covers containers only, and the
+  an external volume, `Assert-ProjectOwnership` covers containers only (measured
+  on Compose v5.6.1: networks and volumes carry no
+  `com.docker.compose.project.working_dir` label, so ownership attributes
+  collisions only via containers, not universally from resources), and the
   loopback variant's mount survives `compose down` (its `docker volume rm` then
-  fails "volume is in use"). `docker volume prune` is never used.
+  fails "volume is in use"). `docker volume prune` is never used. When the
+  derived staging volume exists but its label is absent/different or inspection
+  fails, the volume is preserved and the acceptance project reports failure
+  naming the volume and label.
 - **Isolation and persistence.** Only the acceptance project's containers,
   networks and volumes and the one labelled external volume are created and
   removed, on success and after a failed run; sibling worktrees, the main
-  checkout and unrelated Docker volumes are never addressed. `tmpfs` contents
-  are lost when the last consumer exits and neither `tmpfs` nor the loopback
-  mount was measured across a Docker Desktop restart, so the procedure assumes
-  no persistence of the bounded staging area.
+  checkout and unrelated Docker volumes are never addressed. `clean` and
+  `fullclean` carry the same acceptance ownership pre-flight as the lane, and a
+  foreign-labelled staging volume is never removed (it is preserved and reported
+  as an acceptance failure on `fullclean`). `tmpfs` contents are lost when the
+  last consumer exits and neither `tmpfs` nor the loopback mount was measured
+  across a Docker Desktop restart, so the procedure assumes no persistence of
+  the bounded staging area.
 - **Resource prerequisite.** The preflight prints the bound and refuses before
   building when the VM cannot hold the lane's start floor plus at least 32 MiB
   of bound, naming the owner and the missing memory. The bound is memory the
@@ -646,11 +661,18 @@ docker compose -p mkobi --env-file .env \
   -f docker/docker-compose.yml -f docker/docker-compose.override.yml config
 ```
 
-`.\Makefile.ps1 clean` and `fullclean` cover the equivalent cleanup across both
-projects; `fullclean` prompts before removing volumes and is scoped to `mkobi` and
-`mkobi-test` only. Neither target runs a daemon-global prune, so images, volumes
-and build cache belonging to other Compose projects on the same daemon are left
-untouched.
+`.\Makefile.ps1 clean` and `fullclean` cover the equivalent cleanup across the
+checkout's development, test and acceptance projects (`mkobi`, `mkobi-test` and
+`mkobi-acceptance` in the primary checkout, with derived names elsewhere).
+`clean` removes containers and networks and keeps every volume (including the
+external acceptance staging volume); `fullclean` prompts before removing project
+volumes and additionally removes the labelled acceptance staging volume under
+its `com.mkobi.acceptance.worktree` guard. Neither target runs a daemon-global
+prune, so images, volumes and build cache belonging to other Compose projects on
+the same daemon are left untouched. Cleanup is env-independent: it renders with
+the tracked `.env.example` (dev/test) and derived non-secret placeholders plus
+dummy credentials (acceptance), so a missing or corrupt `.env` /
+`docker/secrets/acceptance.env` never blocks teardown and is never modified.
 
 ## Development Workflow
 
@@ -1277,7 +1299,10 @@ status cannot be read (for example the Docker daemon is unreachable), that is
 reported instead. For example, an out-of-envelope value such as
 `MANAGED_BATCH__MAX_MEMBERS=700` (above the 657 declaration ceiling) crashes
 `app` and `rq-worker` at startup while `Settings()` is constructed. Teardown targets (`down`, `clean`, `fullclean`) are
-deliberately not gated, so a stack can still be removed while `.env` is broken.
+deliberately not gated and render env-independently (`.env.example` for dev/test,
+fixed non-secret placeholders for acceptance), so a stack can still be removed
+while `.env` or `docker/secrets/acceptance.env` is missing, partial or corrupt;
+cleanup never reads those files and leaves them unchanged.
 
 ## Security
 

@@ -232,7 +232,15 @@ $DevCompose = @('-p', $DevProject, '--env-file', $EnvFile)
 foreach ($composeFile in $DevComposeFiles) { $DevCompose += @('-f', $composeFile) }
 $TestCompose = @('-p', $TestProject)
 foreach ($composeFile in $TestComposeFiles) { $TestCompose += @('-f', $composeFile) }
-$DevCleanupCompose = $DevCompose.Clone()
+# Teardown must render the tracked model even when .env or .env.example is
+# broken or absent, and must never rewrite either file. Both cleanup arrays are
+# independent copies that name the tracked template explicitly, so an ambient
+# (or corrupt) `.env` is ignored in every checkout, not only isolated ones.
+$DevExampleEnvFile = Join-Path $CheckoutRoot '.env.example'
+$DevCleanupCompose = @('-p', $DevProject, '--env-file', $DevExampleEnvFile)
+foreach ($composeFile in $DevComposeFiles) { $DevCleanupCompose += @('-f', $composeFile) }
+$TestCleanupCompose = @('-p', $TestProject, '--env-file', $DevExampleEnvFile)
+foreach ($composeFile in $TestComposeFiles) { $TestCleanupCompose += @('-f', $composeFile) }
 
 # Production acceptance lane (task 367). The acceptance stack is the
 # authoritative base production file plus ONE isolation override, run under this
@@ -340,10 +348,10 @@ if ($Stack.Isolated) {
     # additional env files from expanding an isolated stack into production.
     $env:COMPOSE_PROFILES = ''
     $env:COMPOSE_ENV_FILES = ''
-    # Teardown needs a resolvable model even after a failed init or broken .env.
-    # All resource names come from the explicit project and tracked Compose files.
-    $DevCleanupCompose[3] = Join-Path $CheckoutRoot '.env.example'
-    $TestCompose = @('--env-file', (Join-Path $CheckoutRoot '.env.example')) + $TestCompose
+    # Test service commands need a resolvable model even after a failed init or
+    # broken .env. All resource names come from the explicit project and tracked
+    # Compose files; the cleanup arrays already name the template themselves.
+    $TestCompose = @('--env-file', $DevExampleEnvFile) + $TestCompose
     $env:APP_HOST_PORT = [string]$Stack.Ports['App']
     $env:DEV_DB_HOST_PORT = [string]$Stack.Ports['DevDb']
     $env:FRONTEND_HOST_PORT = [string]$Stack.Ports['Frontend']
@@ -380,6 +388,24 @@ $RequiredProductionEnv = @(
     'JWT__SECRET_KEY',
     'ADMIN_USERNAME',
     'ADMIN_PASSWORD'
+)
+# The exact union of `${VAR:?}` names interpolated by
+# docker/docker-compose.yml and docker/docker-compose.acceptance.yml. The
+# acceptance teardown renders that model without the generated, git-ignored
+# docker/secrets/acceptance.env, so it supplies deterministic non-secret
+# placeholders for these names. A host-contract test pins this list against the
+# tracked compose files so it cannot drift.
+$AcceptanceCleanupPlaceholderKeys = @(
+    'DATABASE__PASSWORD',
+    'MKOBI_APP_PASSWORD',
+    'JWT__SECRET_KEY',
+    'ADMIN_USERNAME',
+    'ADMIN_PASSWORD',
+    'ACCEPTANCE_IMAGE_TAG',
+    'MKOBI_ACCEPTANCE_STAGING_BOUND_BYTES',
+    'MKOBI_ACCEPTANCE_STAGING_RESERVE_BYTES',
+    'MKOBI_ACCEPTANCE_STAGING_MECHANISM',
+    'MKOBI_ACCEPTANCE_STAGING_VOLUME'
 )
 if ($Stack.Isolated) {
     # Compose prefers the shell over --env-file. An inherited credential from
@@ -654,13 +680,19 @@ function Show-Help {
     Write-Host "  config         Print resolved dev config"
     Write-Host "  config-test    Print resolved test config"
     Write-Host "  doctor         Print Docker/Compose/PS versions and service lists"
-    Write-Host "  clean          Remove dev + test containers and networks, keep volumes"
-    Write-Host "  fullclean      Same, plus remove this checkout's volumes (prompts first)"
+    Write-Host "  clean          Remove dev + test + acceptance containers and networks, keep volumes"
+    Write-Host "                 (including the external acceptance staging volume)"
+    Write-Host "  fullclean      Same, plus remove this checkout's volumes and the label-guarded"
+    Write-Host "                 external acceptance staging volume (prompts first)"
     Write-Host "                 --worktree-only requires a linked Git worktree"
     Write-Host "                 A linked worktree is cleaned only when integrated (evidence or"
     Write-Host "                 ancestry of feat/react); --allow-unmerged overrides for abandonment"
     Write-Host "                 --yes / -y / -Force  non-interactive (for manager hooks)"
     Write-Host "                 --check stops after the guard (no Docker teardown)"
+    Write-Host "                 Cleanup is env-independent: .env.example and fixed non-secret placeholders"
+    Write-Host "                 render the model; broken .env/acceptance.env files are ignored and unchanged."
+    Write-Host "                 Ownership is checked for the dev, test and acceptance projects before mutation."
+    Write-Host "                 Exit: 0 all projects succeeded, 1 any project failed (named), 2 unknown argument."
     Write-Host "  help           Print this target list"
 }
 
@@ -1073,6 +1105,11 @@ function Assert-ProjectOwnership {
     # A project is ours only when every existing container for it was created
     # from this canonical checkout. No containers means nothing to collide with;
     # isolated project names are already unique to this checkout.
+    # Measured limitation (Compose v5.6.1): networks and volumes carry no
+    # `com.docker.compose.project.working_dir` label, so a collision is
+    # attributed through containers only. Resource-only collisions are therefore
+    # not detected universally; the acceptance staging volume adds its own
+    # `com.mkobi.acceptance.worktree` label check before removal.
     param([string] $Project)
     try {
         $ids = @(& docker ps -aq --filter "label=com.docker.compose.project=$Project" 2>$null |
@@ -1380,7 +1417,9 @@ function Invoke-Up {
 }
 
 function Invoke-Down {
-    docker compose @DevCleanupCompose down --remove-orphans
+    $result = Invoke-CleanupCompose -Compose $DevCleanupCompose -Arguments @('down', '--remove-orphans')
+    $result.Output | ForEach-Object { Write-Host $_ }
+    $global:LASTEXITCODE = $result.ExitCode
 }
 
 function Invoke-Restart {
@@ -3899,12 +3938,179 @@ function Invoke-Doctor {
     docker compose @TestCompose config --services
 }
 
+function Invoke-CleanupCompose {
+    # Run one teardown compose child with a clean Compose environment: inherited
+    # profiles and extra env files are cleared so an ambient shell cannot expand
+    # the model, and the supplied environment (deterministic placeholders for
+    # acceptance) is restored in `finally`. Returns the exit code and output
+    # without echoing credentials.
+    param(
+        [string[]] $Compose,
+        [string[]] $Arguments,
+        $Environment = @{}
+    )
+    $keys = @('COMPOSE_PROFILES', 'COMPOSE_ENV_FILES')
+    foreach ($key in $Environment.Keys) {
+        if ($keys -notcontains $key) { $keys += $key }
+    }
+    $saved = @{}
+    foreach ($key in $keys) {
+        $saved[$key] = [System.Environment]::GetEnvironmentVariable($key, 'Process')
+    }
+    $output = @()
+    $exitCode = 1
+    try {
+        [System.Environment]::SetEnvironmentVariable('COMPOSE_PROFILES', '', 'Process')
+        [System.Environment]::SetEnvironmentVariable('COMPOSE_ENV_FILES', '', 'Process')
+        foreach ($key in $Environment.Keys) {
+            [System.Environment]::SetEnvironmentVariable($key, [string]$Environment[$key], 'Process')
+        }
+        $output = @(& docker compose @Compose @Arguments 2>&1)
+        $exitCode = $LASTEXITCODE
+    }
+    catch {
+        $output = @($_.Exception.Message)
+        $exitCode = 1
+    }
+    finally {
+        foreach ($key in $keys) {
+            [System.Environment]::SetEnvironmentVariable($key, $saved[$key], 'Process')
+        }
+    }
+    return [ordered]@{ ExitCode = $exitCode; Output = @($output) }
+}
+
+function Get-ComposeProjectResourceState {
+    # Read-only, label-based resource probe for one Compose project. Returns
+    # 'found', 'absent' or 'probe-failed'. A non-zero Docker exit or error is
+    # never treated as 'absent'.
+    param([string] $Project)
+    try {
+        $containers = @(& docker ps -aq --filter "label=com.docker.compose.project=$Project" 2>$null | Where-Object { $_ })
+        if ($LASTEXITCODE -ne 0) { return 'probe-failed' }
+        $networks = @(& docker network ls -q --filter "label=com.docker.compose.project=$Project" 2>$null | Where-Object { $_ })
+        if ($LASTEXITCODE -ne 0) { return 'probe-failed' }
+        $volumes = @(& docker volume ls -q --filter "label=com.docker.compose.project=$Project" 2>$null | Where-Object { $_ })
+        if ($LASTEXITCODE -ne 0) { return 'probe-failed' }
+    }
+    catch {
+        return 'probe-failed'
+    }
+    if ($containers.Count -gt 0 -or $networks.Count -gt 0 -or $volumes.Count -gt 0) { return 'found' }
+    return 'absent'
+}
+
+function Get-AcceptanceStagingVolumeState {
+    # The external staging volume ignores the Compose project prefix, so it is
+    # located by its exact derived name. Returns 'present', 'absent' or
+    # 'probe-failed'; a failed list is never read as 'absent'.
+    param([string] $Name)
+    try {
+        $present = @(& docker volume ls -q --filter "name=$Name" 2>$null | Where-Object { $_ -eq $Name })
+        if ($LASTEXITCODE -ne 0) { return 'probe-failed' }
+    }
+    catch {
+        return 'probe-failed'
+    }
+    if ($present.Count -gt 0) { return 'present' }
+    return 'absent'
+}
+
+function Invoke-ProjectCleanup {
+    # Teardown one checkout-owned project. `clean` passes no `-v` and never
+    # removes the external staging volume; `fullclean` passes `-v` and removes
+    # the staging volume through the label-guarded helper when present. A project
+    # with no resources is skipped and reported, never failed.
+    param(
+        [string] $Name,
+        [string] $Project,
+        [string[]] $Compose = @(),
+        [string[]] $DownArguments = @('--remove-orphans'),
+        [string] $RequiredEnvFile = '',
+        [switch] $Acceptance,
+        [switch] $RemoveExternalStaging
+    )
+    $result = [ordered]@{ Name = $Name; Result = 'nothing to remove'; Failed = $false }
+    $state = Get-ComposeProjectResourceState -Project $Project
+    if ($state -eq 'probe-failed') {
+        Write-Host "  $Name`: resource probe failed; nothing was removed for it." -ForegroundColor Red
+        $result.Result = 'failed (probe failed)'
+        $result.Failed = $true
+        return $result
+    }
+    $stagingName = $null
+    $stagingState = 'absent'
+    if ($Acceptance) {
+        $stagingName = Get-AcceptanceStagingVolumeName
+        $stagingState = Get-AcceptanceStagingVolumeState -Name $stagingName
+        if ($stagingState -eq 'probe-failed') {
+            Write-Host "  $Name`: staging volume probe failed; nothing was removed for it." -ForegroundColor Red
+            $result.Result = 'failed (staging volume probe failed)'
+            $result.Failed = $true
+            return $result
+        }
+    }
+    $didWork = $false
+    if ($state -eq 'found') {
+        if ($RequiredEnvFile -and -not (Test-Path -LiteralPath $RequiredEnvFile)) {
+            Write-Host "  $Name`: teardown requires the tracked environment template '$RequiredEnvFile', which is missing." -ForegroundColor Red
+            $result.Result = 'failed (missing .env.example)'
+            $result.Failed = $true
+            return $result
+        }
+        if ($Acceptance) {
+            $exitCode = Invoke-AcceptanceComposeTeardown -DownArguments $DownArguments
+        }
+        else {
+            $composeResult = Invoke-CleanupCompose -Compose $Compose -Arguments (@('down') + @($DownArguments))
+            $composeResult.Output | ForEach-Object { Write-Host "  $_" }
+            $exitCode = $composeResult.ExitCode
+        }
+        if ($exitCode -ne 0) {
+            Write-Host "  $Name`: teardown failed (exit $exitCode)." -ForegroundColor Red
+            $result.Result = "failed (exit $exitCode)"
+            $result.Failed = $true
+            return $result
+        }
+        $didWork = $true
+    }
+    if ($Acceptance -and $RemoveExternalStaging -and $stagingState -eq 'present') {
+        if (-not (Remove-AcceptanceStagingVolume -Name $stagingName)) {
+            $result.Result = 'failed (staging volume preserved)'
+            $result.Failed = $true
+            return $result
+        }
+        $didWork = $true
+    }
+    if ($didWork) { $result.Result = 'removed' }
+    return $result
+}
+
+function Write-CleanupResults {
+    # Print one named result line per project and set the aggregate exit code:
+    # 0 when every project succeeded, 1 naming the failed project(s) otherwise.
+    param([object[]] $Results)
+    $failed = @()
+    foreach ($entry in $Results) {
+        $colour = if ($entry.Failed) { 'Red' } else { 'Green' }
+        Write-Host "$($entry.Name): $($entry.Result)" -ForegroundColor $colour
+        if ($entry.Failed) { $failed += $entry.Name }
+    }
+    if ($failed.Count -gt 0) {
+        Write-Host "cleanup failed: $($failed -join ', ')" -ForegroundColor Red
+        $global:LASTEXITCODE = 1
+        return $false
+    }
+    $global:LASTEXITCODE = 0
+    return $true
+}
+
 function Invoke-Clean {
-    Invoke-Down
-    if ($LASTEXITCODE -ne 0) { return }
-    docker compose @TestCompose down --remove-orphans
-    if ($LASTEXITCODE -ne 0) { return }
-    docker compose @AcceptanceCompose down --remove-orphans
+    $results = @()
+    $results += Invoke-ProjectCleanup -Name 'dev' -Project $DevProject -Compose $DevCleanupCompose -DownArguments @('--remove-orphans') -RequiredEnvFile $DevExampleEnvFile
+    $results += Invoke-ProjectCleanup -Name 'test' -Project $TestProject -Compose $TestCleanupCompose -DownArguments @('--remove-orphans') -RequiredEnvFile $DevExampleEnvFile
+    $results += Invoke-ProjectCleanup -Name 'acceptance' -Project $AcceptanceProject -DownArguments @('--remove-orphans') -Acceptance
+    $null = Write-CleanupResults -Results $results
 }
 
 # ---------------------------------------------------------------------------
@@ -4082,13 +4288,13 @@ function Invoke-FullClean {
             return
         }
     }
-    docker compose @DevCleanupCompose down -v --remove-orphans
-    if ($LASTEXITCODE -ne 0) { return }
-    docker compose @TestCompose down -v --remove-orphans
-    if ($LASTEXITCODE -ne 0) { return }
-    docker compose @AcceptanceCompose down -v --remove-orphans
-    if ($LASTEXITCODE -ne 0) { return }
-    Write-Host "Containers, networks and volumes for '$DevProject', '$TestProject' and '$AcceptanceProject' removed." -ForegroundColor Green
+    $results = @()
+    $results += Invoke-ProjectCleanup -Name 'dev' -Project $DevProject -Compose $DevCleanupCompose -DownArguments @('-v', '--remove-orphans') -RequiredEnvFile $DevExampleEnvFile
+    $results += Invoke-ProjectCleanup -Name 'test' -Project $TestProject -Compose $TestCleanupCompose -DownArguments @('-v', '--remove-orphans') -RequiredEnvFile $DevExampleEnvFile
+    $results += Invoke-ProjectCleanup -Name 'acceptance' -Project $AcceptanceProject -DownArguments @('-v', '--remove-orphans') -Acceptance -RemoveExternalStaging
+    if (Write-CleanupResults -Results $results) {
+        Write-Host "Containers, networks and volumes for '$DevProject', '$TestProject' and '$AcceptanceProject' removed." -ForegroundColor Green
+    }
 }
 
 function Invoke-WorktreeFinish {
@@ -4911,8 +5117,56 @@ function Invoke-AcceptanceDown {
     # Remove only this acceptance project's containers, networks and volumes.
     Write-Host ""
     Write-Host "Tearing down project '$AcceptanceProject' (its containers, networks and volumes only) ..." -ForegroundColor Cyan
-    docker compose @AcceptanceCompose down -v --remove-orphans 2>&1 | ForEach-Object { Write-Host $_ }
-    return $LASTEXITCODE
+    return Invoke-AcceptanceComposeTeardown -DownArguments @('-v', '--remove-orphans')
+}
+
+function Get-AcceptanceCleanupPlaceholders {
+    # Deterministic, non-secret values for every `${VAR:?}` name the acceptance
+    # compose files interpolate. The staging coordinates are derived and the
+    # credentials are fixed dummies, so teardown never reads, writes, creates or
+    # validates docker/secrets/acceptance.env.
+    $placeholders = [ordered]@{}
+    foreach ($key in $AcceptanceCleanupPlaceholderKeys) {
+        switch ($key) {
+            'DATABASE__PASSWORD' { $placeholders[$key] = 'cleanup-placeholder-database-password' }
+            'MKOBI_APP_PASSWORD' { $placeholders[$key] = 'cleanup-placeholder-app-password' }
+            'JWT__SECRET_KEY' { $placeholders[$key] = 'cleanup-placeholder-jwt-secret' }
+            'ADMIN_USERNAME' { $placeholders[$key] = 'cleanup-placeholder-admin' }
+            'ADMIN_PASSWORD' { $placeholders[$key] = 'cleanup-placeholder-admin-password' }
+            'ACCEPTANCE_IMAGE_TAG' { $placeholders[$key] = $AcceptanceTag }
+            'MKOBI_ACCEPTANCE_STAGING_BOUND_BYTES' { $placeholders[$key] = [string]$AcceptanceStagingBoundBytes }
+            'MKOBI_ACCEPTANCE_STAGING_RESERVE_BYTES' { $placeholders[$key] = [string]$AcceptanceStagingReserveBytes }
+            'MKOBI_ACCEPTANCE_STAGING_MECHANISM' { $placeholders[$key] = $AcceptanceStagingMechanism }
+            'MKOBI_ACCEPTANCE_STAGING_VOLUME' { $placeholders[$key] = Get-AcceptanceStagingVolumeName }
+        }
+    }
+    return $placeholders
+}
+
+function Invoke-AcceptanceComposeTeardown {
+    # Env-independent acceptance teardown: the explicit project and compose
+    # files define every resource name, and the derived staging coordinates plus
+    # fixed dummy credentials satisfy every `${VAR:?}` interpolation without the
+    # generated acceptance.env. Both profiles are passed because `--profile
+    # production` alone omits the acceptance-runner service. The temporary env
+    # file lives outside docker/secrets/ so an ambient `.env` cannot inject
+    # anything, and it is deleted in `finally`.
+    param([string[]] $DownArguments = @())
+    $placeholders = Get-AcceptanceCleanupPlaceholders
+    $tempEnvFile = Join-Path ([System.IO.Path]::GetTempPath()) ("mkobi-acceptance-cleanup-{0}.env" -f [guid]::NewGuid().ToString('N'))
+    $lines = foreach ($key in $AcceptanceCleanupPlaceholderKeys) { "$key=$($placeholders[$key])" }
+    try {
+        [System.IO.File]::WriteAllLines($tempEnvFile, [string[]]@($lines))
+        $compose = @('-p', $AcceptanceProject, '--env-file', $tempEnvFile)
+        foreach ($composeFile in $AcceptanceComposeFiles) { $compose += @('-f', $composeFile) }
+        $compose += @('--profile', 'production', '--profile', 'acceptance')
+        $result = Invoke-CleanupCompose -Compose $compose -Arguments (@('down') + @($DownArguments)) -Environment $placeholders
+        $result.Output | ForEach-Object { Write-Host $_ }
+        return $result.ExitCode
+    }
+    finally {
+        Remove-Item -LiteralPath $tempEnvFile -Force -ErrorAction SilentlyContinue
+    }
 }
 
 function Get-AcceptanceStagingVolumeName {
@@ -4944,9 +5198,16 @@ function Assert-AcceptanceStagingVolumeOwnership {
     # `com.mkobi.acceptance.worktree` label before removing it. `docker volume
     # prune` is never used: an unlabelled or foreign volume is left alone.
     param([string] $Name)
-    $raw = (& docker volume inspect $Name --format '{{json .Labels}}' 2>$null | Select-Object -First 1)
-    if ($LASTEXITCODE -ne 0 -or -not $raw) {
-        Write-Host "  the staging volume '$Name' could not be inspected; it is not removed." -ForegroundColor Red
+    try {
+        $raw = (& docker volume inspect $Name --format '{{json .Labels}}' 2>$null | Select-Object -First 1)
+        $inspectExit = $LASTEXITCODE
+    }
+    catch {
+        $raw = $null
+        $inspectExit = 1
+    }
+    if ($inspectExit -ne 0 -or -not $raw) {
+        Write-Host "  refusing to remove '$Name': label $AcceptanceStagingVolumeLabel could not be verified; it is not removed." -ForegroundColor Red
         return $false
     }
     $labels = $null
@@ -4966,28 +5227,41 @@ function Initialize-AcceptanceStagingVolume {
     # with uid 100 / gid 101 and mode 0700 -- the `app` user both services run
     # as -- so the non-root services can write the bucket and nothing else can.
     # A leftover from a crashed run is removed and recreated only after its
-    # acceptance label proves it is this checkout's.
+    # acceptance label proves it is this checkout's. Returns an ordered result
+    # `{ Ok; Created }`: `Created` becomes true immediately after `volume create`
+    # succeeds, so a later options/label failure still triggers the guarded
+    # cleanup in the caller's `finally`. A foreign-labelled volume returns
+    # `Ok = false; Created = false` and is never removed.
     param([string] $Name)
     $boundMiB = [int]($AcceptanceStagingBoundBytes / 1MB)
     $reserveMiB = [int]($AcceptanceStagingReserveBytes / 1MB)
     Write-Host ""
     Write-Host "Provisioning the bounded staging volume '$Name' ($AcceptanceStagingMechanism, ${boundMiB} MiB, positive reserve ${reserveMiB} MiB) ..." -ForegroundColor Cyan
-    $existing = @(& docker volume ls --filter "name=$Name" --format '{{.Name}}' 2>$null | Where-Object { $_ -eq $Name })
-    if ($LASTEXITCODE -ne 0) {
+    try {
+        $existing = @(& docker volume ls --filter "name=$Name" --format '{{.Name}}' 2>$null | Where-Object { $_ -eq $Name })
+        $listExit = $LASTEXITCODE
+    }
+    catch {
+        $existing = @()
+        $listExit = 1
+    }
+    if ($listExit -ne 0) {
         Write-Host "  the Docker volume list could not be read." -ForegroundColor Red
-        return $false
+        return [ordered]@{ Ok = $false; Created = $false }
     }
     if ($existing.Count -gt 0) {
         Write-Host "  a volume with this name already exists; it is this checkout's only if its label says so."
-        if (-not (Assert-AcceptanceStagingVolumeOwnership -Name $Name)) { return $false }
+        if (-not (Assert-AcceptanceStagingVolumeOwnership -Name $Name)) {
+            return [ordered]@{ Ok = $false; Created = $false }
+        }
         docker volume rm $Name 2>&1 | ForEach-Object { Write-Host "    $_" }
         if ($LASTEXITCODE -ne 0) {
             Write-Host "  the leftover volume is in use; tearing down this checkout's own acceptance project once and retrying ..."
-            docker compose @AcceptanceCompose down -v --remove-orphans 2>&1 | ForEach-Object { Write-Host "    $_" }
+            $null = Invoke-AcceptanceComposeTeardown -DownArguments @('-v', '--remove-orphans')
             docker volume rm $Name 2>&1 | ForEach-Object { Write-Host "    $_" }
             if ($LASTEXITCODE -ne 0) {
                 Write-Host "  the leftover staging volume could not be removed; refusing to start." -ForegroundColor Red
-                return $false
+                return [ordered]@{ Ok = $false; Created = $false }
             }
         }
     }
@@ -4998,17 +5272,20 @@ function Initialize-AcceptanceStagingVolume {
         $Name 2>&1 | ForEach-Object { Write-Host "  $_" }
     if ($LASTEXITCODE -ne 0) {
         Write-Host "  the bounded staging volume could not be created." -ForegroundColor Red
-        return $false
+        return [ordered]@{ Ok = $false; Created = $false }
     }
+    $created = $true
     $options = (& docker volume inspect $Name --format '{{json .Options}}' 2>$null | Select-Object -First 1)
     if ($LASTEXITCODE -ne 0 -or -not ($options -match '"type":"tmpfs"')) {
         Write-Host "  the created volume does not report the declared tmpfs mechanism: $options" -ForegroundColor Red
-        return $false
+        return [ordered]@{ Ok = $false; Created = $created }
     }
-    if (-not (Assert-AcceptanceStagingVolumeOwnership -Name $Name)) { return $false }
+    if (-not (Assert-AcceptanceStagingVolumeOwnership -Name $Name)) {
+        return [ordered]@{ Ok = $false; Created = $created }
+    }
     Write-Host "  provisioned: $options" -ForegroundColor Green
     Write-Host "  label:       $AcceptanceStagingVolumeLabel=$AcceptanceProject" -ForegroundColor Green
-    return $true
+    return [ordered]@{ Ok = $true; Created = $created }
 }
 
 function Remove-AcceptanceStagingVolume {
@@ -5016,11 +5293,23 @@ function Remove-AcceptanceStagingVolume {
     # `compose down` (the caller runs it first), then `docker volume rm`. The
     # loopback variant adds `umount` and `losetup -d` before the removal because
     # its mount survives `compose down`; this run never creates either. Ownership
-    # is asserted from the volume's label before removal.
+    # is asserted from the volume's label before removal. A failed list is a
+    # failure, never "not present".
     param([string] $Name)
     Write-Host ""
     Write-Host "Removing the bounded staging volume '$Name' ..." -ForegroundColor Cyan
-    $present = @(& docker volume ls --filter "name=$Name" --format '{{.Name}}' 2>$null | Where-Object { $_ -eq $Name })
+    try {
+        $present = @(& docker volume ls --filter "name=$Name" --format '{{.Name}}' 2>$null | Where-Object { $_ -eq $Name })
+        $listExit = $LASTEXITCODE
+    }
+    catch {
+        $present = @()
+        $listExit = 1
+    }
+    if ($listExit -ne 0) {
+        Write-Host "  the Docker volume list could not be read; '$Name' is not removed." -ForegroundColor Red
+        return $false
+    }
     if ($present.Count -eq 0) {
         Write-Host "  not present; nothing to remove." -ForegroundColor Green
         return $true
@@ -5317,12 +5606,16 @@ function Invoke-TestAcceptance {
         if ($stageMode -eq 'constrained') {
             # Only the constrained configuration mounts the bounded tmpfs; the live
             # run uses the host-backed app_data bucket and provisions nothing.
-            if (-not (Initialize-AcceptanceStagingVolume -Name $stagingName)) {
+            $stagingResult = Initialize-AcceptanceStagingVolume -Name $stagingName
+            # `Created` is true as soon as `docker volume create` succeeds, so a
+            # later options/label refusal still triggers the label-guarded removal
+            # in `finally`. A foreign-labelled volume reports Created = false.
+            if ($stagingResult.Created) { $provisioned = $true }
+            if (-not $stagingResult.Ok) {
                 Write-Host ""
                 Write-Host "BLOCKED: the bounded staging volume could not be provisioned. Nothing was started." -ForegroundColor Red
                 return
             }
-            $provisioned = $true
         }
         $started = $true
         if (-not (Invoke-AcceptanceUp)) { return }
@@ -5454,7 +5747,7 @@ $TestOwnershipTargets = @(
 # in the same ownership guard as the development and test projects: a project
 # created from another checkout's directory is refused before Compose touches it.
 $AcceptanceOwnershipTargets = @(
-    'test-acceptance'
+    'test-acceptance', 'clean', 'fullclean'
 )
 $OwnedProjects = @()
 if ($DevOwnershipTargets -contains $TargetKey) {
