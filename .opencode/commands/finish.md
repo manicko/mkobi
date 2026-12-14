@@ -21,19 +21,48 @@ Record `git rev-parse HEAD` and `git rev-parse <target>` before integrating.
 Run exactly:
   pwsh -NoProfile -NonInteractive -File ./Makefile.ps1 worktree-finish <target>
 
-On a non-zero exit, name the stage before anything else:
-- `git merge-base --is-ancestor HEAD <target>` succeeds: integration holds and
-  only the final `fullclean` failed. Retry
-  `pwsh -NoProfile -NonInteractive -File ./Makefile.ps1 fullclean --yes --worktree-only`
-  once. If it still exits non-zero, stop before removal and report the exit code.
-- Ancestry fails: the integration or the `check` gate failed. Report the named
-  gate and stop; do not continue.
-- Tree left mid-rebase or mid-merge: report and stop; the operator decides.
-- Hook-approval refusal: surface it; never pass `--no-hooks`.
+The command prints a named stage line for every start and outcome
+(`worktree-finish stage=<stage> result=<result> exit=<code>`). The stages are:
 
-On success the source branch was rebased onto the target and the target
-fast-forwarded (no merge commit or squash, so the source branch's individual
-commits are preserved; the rebase is skipped when the source tip is already an
+  rebase -> check -> test -> push (fast-forward target) -> evidence -> fullclean
+
+On the not-ancestor path it rebases without hooks (`git-wt step rebase -- <target>`),
+runs `check` and then the full Python `test` suite on the rebased tip, and only
+then fast-forwards the target (`git-wt step push -- <target>`). The gate takes
+~30+ minutes; a cut-off run is not a pass. If the source tip is already an
+ancestor of the target, nothing is being integrated and the post-integration
+gate is skipped; the command records evidence and runs `fullclean` as usual.
+
+Map the exit code to the failed stage before doing anything else:
+- `1` precondition refusal (usage, linked worktree, attached branch, same
+  branch, missing target, dirty tree, or an ancestry check that returned
+  neither true nor false): fix nothing by force; report and stop.
+- `10` rebase failed or left a conflict: the source is left in the rebase or
+  conflict for the operator; the target is unchanged; no gate, evidence or
+  fullclean ran. Report and stop.
+- `11` `check` failed on the rebased tip: the source is left rebased, the
+  target is unchanged, and no evidence or fullclean ran; stacks may remain.
+  Report the named gate and stop.
+- `12` full Python `test` failed on the rebased tip: same side effects as `11`.
+  Report and stop.
+- `13` push refused or failed (target moved ahead, HEAD changed during the gate,
+  or push error): the target is untouched; no evidence or fullclean ran. Report
+  and stop.
+- `14` evidence recording failed after the push: the target moved and no
+  fullclean ran; rerunning `worktree-finish` recovers through the
+  already-ancestor path. Report and stop.
+- `15` fullclean failed after integration and evidence: retry
+  `pwsh -NoProfile -NonInteractive -File ./Makefile.ps1 fullclean --yes --worktree-only`
+  once, then stop and report if it still exits non-zero. The retry-once rule
+  applies only to exit `15`.
+- Hook-approval refusal applies only to a manual `git-wt merge`; `worktree-finish`
+  does not invoke hooks (`git-wt step rebase`/`step push` run no hooks). Never
+  pass `--no-hooks` to a manual merge.
+
+On success the source branch was rebased onto the target, `check` and the full
+Python `test` suite passed on the rebased tip, and the target fast-forwarded (no
+merge commit or squash, so the source branch's individual commits are
+preserved; the rebase and gate are skipped when the source tip is already an
 ancestor) and the worktree was kept. Report the source tip, the
 target's before/after tips, the evidence ref
 `refs/mkobi/integrated/<sanitized-branch>` and the JSON record under

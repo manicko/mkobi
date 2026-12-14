@@ -734,8 +734,10 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $modules = @(
+            'tests/test_makefile_cleanup_isolation.py',
             'tests/test_makefile_dev_env_guard.py',
             'tests/test_makefile_test_shadow.py',
+            'tests/test_makefile_worktree_finish_gate.py',
             'tests/test_makefile_worktree_isolation.py',
             'tests/test_makefile_worktree_provisioning.py'
           )
@@ -768,8 +770,10 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $modules = @(
+            'tests/test_makefile_cleanup_isolation.py',
             'tests/test_makefile_dev_env_guard.py',
             'tests/test_makefile_test_shadow.py',
+            'tests/test_makefile_worktree_finish_gate.py',
             'tests/test_makefile_worktree_isolation.py',
             'tests/test_makefile_worktree_provisioning.py'
           )
@@ -803,8 +807,10 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $modules = @(
+            'tests/test_makefile_cleanup_isolation.py',
             'tests/test_makefile_dev_env_guard.py',
             'tests/test_makefile_test_shadow.py',
+            'tests/test_makefile_worktree_finish_gate.py',
             'tests/test_makefile_worktree_isolation.py',
             'tests/test_makefile_worktree_provisioning.py'
           )

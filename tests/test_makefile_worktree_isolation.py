@@ -11,9 +11,11 @@ These tests drive the shipping ``Makefile.ps1`` as a black box with
 Git repositories under ``tmp_path``. The identity, provisioning and removal-guard
 paths need only Git and the local filesystem: ``fullclean --check`` stops after
 the pre-teardown guard, so the allow/refuse cases run with no Docker daemon,
-network or credentials. (The ``worktree-finish`` integration-evidence case also
-invokes the scoped teardown step; against a scratch repository it finds no stack
-and changes nothing.) Secret non-disclosure is asserted by reading the generated
+network or credentials. The ``worktree-finish`` integration-evidence case runs
+its scoped ``fullclean`` child against a recording fake ``docker`` on PATH whose
+ownership and resource probes return empty, so it proves the already-ancestor
+path, the explicit skip statement, and the empty ownership pre-flight without a
+real Docker daemon. Secret non-disclosure is asserted by reading the generated
 ``.env`` and requiring its credential values to be absent from the command
 output.
 """
@@ -77,14 +79,16 @@ def _clean_env() -> dict[str, str]:
     }
 
 
-def _run_in(path: Path, *args: str) -> subprocess.CompletedProcess[str]:
+def _run_in(
+    path: Path, *args: str, env: dict[str, str] | None = None
+) -> subprocess.CompletedProcess[str]:
     return subprocess.run(  # noqa: S603 - fixed argv built by this module
         ["pwsh", "-NoLogo", "-NoProfile", "-NonInteractive", "-File", *args],
         capture_output=True,
         text=True,
         timeout=180,
         cwd=path,
-        env=_clean_env(),
+        env=env if env is not None else _clean_env(),
     )
 
 
@@ -467,15 +471,47 @@ def _linked(repo: Path, branch: str, directory: Path) -> Path:
     return directory
 
 
+def _fake_docker_environment(tmp_path: Path, log_path: Path) -> dict[str, str]:
+    """Return an environment with a recording fake docker ahead of PATH.
+
+    The fake answers every query with empty output and exit 0, so ownership
+    sees no containers and every resource probe reports absent. Nothing in the
+    case can reach a real Docker daemon.
+    """
+    bin_dir = tmp_path / "fake-docker-bin"
+    bin_dir.mkdir(exist_ok=True)
+    script = bin_dir / "docker.cmd"
+    script.write_text(
+        f'@echo off\r\necho %*>>"{log_path}"\r\nexit /b 0\r\n',
+        encoding="ascii",
+    )
+    env = _clean_env()
+    env["PATH"] = str(bin_dir) + os.pathsep + env.get("PATH", "")
+    return env
+
+
 def test_worktree_finish_records_integration_evidence(tmp_path: Path) -> None:
     repo = tmp_path / "main-repo"
     _init_repo(repo)
     linked = _linked(repo, "feature", tmp_path / "finish-wt")
     tip = _git(linked, "rev-parse", "HEAD").stdout.strip()
+    docker_log = tmp_path / "docker.log"
+    env = _fake_docker_environment(tmp_path, docker_log)
 
-    # The source tip is already an ancestor of the target, so no Worktrunk merge
-    # runs; the finish path still records the evidence it verified.
-    _run_in(linked, str(linked / "Makefile.ps1"), "worktree-finish", "main")
+    # The source tip is already an ancestor of the target, so no Worktrunk
+    # rebase or push runs and the post-integration gate is skipped; the finish
+    # path still records the evidence it verified and cleans up.
+    result = _run_in(
+        linked, str(linked / "Makefile.ps1"), "worktree-finish", "main", env=env
+    )
+    output = result.stdout + result.stderr
+    assert result.returncode == 0, output
+    assert "already an ancestor" in output, output
+    assert "nothing is being integrated" in output, output
+    assert "gate is skipped" in output, output
+    assert "dev: nothing to remove" in output, output
+    assert "test: nothing to remove" in output, output
+    assert "acceptance: nothing to remove" in output, output
 
     recorded = _git(repo, "rev-parse", "refs/mkobi/integrated/feature").stdout.strip()
     assert recorded == tip
@@ -487,6 +523,14 @@ def test_worktree_finish_records_integration_evidence(tmp_path: Path) -> None:
     assert record["target"] == "main"
     assert record["target_before"] == tip
     assert record["target_after"] == tip
+
+    assert docker_log.is_file(), "the fake docker ownership pre-flight never ran"
+    logged = docker_log.read_text(encoding="utf-8")
+    assert "ps -aq --filter label=com.docker.compose.project=" in logged
+    assert "network ls -q --filter label=com.docker.compose.project=" in logged
+    assert not [
+        line for line in logged.splitlines() if line.strip().startswith("compose ")
+    ], logged
 
 
 def test_fullclean_refuses_dirty_linked_worktree(tmp_path: Path) -> None:

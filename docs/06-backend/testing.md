@@ -125,8 +125,10 @@ tests/
 ├── test_health.py                       # Health endpoint
 ├── test_layout_service.py               # LayoutService unit tests
 ├── test_layouts.py                      # Layout API tests
+├── test_makefile_cleanup_isolation.py   # Makefile env-independent cleanup (host contract)
 ├── test_makefile_dev_env_guard.py       # Makefile dev-env guard (host contract)
 ├── test_makefile_test_shadow.py         # Makefile test-shadow plan (host contract)
+├── test_makefile_worktree_finish_gate.py # Makefile worktree-finish gate (host contract)
 ├── test_makefile_worktree_isolation.py  # Makefile worktree isolation (host contract)
 ├── test_makefile_worktree_provisioning.py # Makefile worktree provisioning (host contract)
 ├── test_managed_import_env.py           # Managed-import Compose wiring
@@ -772,23 +774,35 @@ drift; it covers the build itself, so no separate `npm --prefix frontend run bui
 step is needed. Run separate platform or release checks when the candidate requires
 them. Theiss task 059 retains its own candidate-specific evidence.
 
+`check` deliberately excludes the full Python suite: `\Makefile.ps1 test` and
+`test-all` are the covered complete-suite entry points, and the two are separate
+gates. The `worktree-finish` post-integration gate runs both `check` and the full
+Python `test` on the rebased tip before the target fast-forwards (`D-17-1`); that
+gate takes ~30+ minutes and a cut-off run is not a pass. An already-ancestor source
+does not move the target and skips the gate.
+
 ### Windows host-contract lane
 
-Four Makefile contract modules are host-native: `tests/test_makefile_dev_env_guard.py`,
-`tests/test_makefile_test_shadow.py`, `tests/test_makefile_worktree_isolation.py` and
+Six Makefile contract modules are host-native: `tests/test_makefile_cleanup_isolation.py`,
+`tests/test_makefile_dev_env_guard.py`, `tests/test_makefile_test_shadow.py`,
+`tests/test_makefile_worktree_finish_gate.py`,
+`tests/test_makefile_worktree_isolation.py` and
 `tests/test_makefile_worktree_provisioning.py`. They need pwsh 7 and a real git
-checkout; the shadow module writes a Windows `.cmd` uv recorder, and the `test-app`
-image has neither pwsh nor `.git`, so inside the container they report skips and exit
-zero. The CI job `ci-host-contracts` runs on `windows-latest` with job-level
-`shell: pwsh` and the locked uv environment. It computes the expected count with
-`--collect-only`, then requires `passed == collected > 0` and refuses any skip; the
-baseline split is 14 / 24 / 31 / 15, 84 in total.
+checkout; the shadow module writes a Windows `.cmd` uv recorder, the cleanup and
+finish-gate modules put recording fake `docker`/`git-wt`/`pwsh` `.cmd` wrappers ahead
+of the real tools, and the `test-app` image has neither pwsh nor `.git`, so inside the
+container they report skips and exit zero. The CI job `ci-host-contracts` runs on
+`windows-latest` with job-level `shell: pwsh` and the locked uv environment. It
+computes the expected count with `--collect-only`, then requires
+`passed == collected > 0` and refuses any skip; the baseline split is
+14 (cleanup) / 16 (dev-env guard) / 24 (shadow) / 12 (finish gate) /
+32 (worktree isolation) / 15 (provisioning), 113 in total.
 
 The job is required, but marking it required is a repository ruleset or
 branch-protection setting outside the workflow file: a workflow-only change can make
 the job exist and fail honestly, not block merges. The container suite remains the
-backend product gate; this job is the host contract gate. Run the same four modules
-locally with `uv run --no-sync pytest -q --no-cov <four modules>` when a change touches
+backend product gate; this job is the host contract gate. Run the same six modules
+locally with `uv run --no-sync pytest -q --no-cov <six modules>` when a change touches
 `Makefile.ps1`, the worktree helpers or the shadow plan.
 
 **Frontend concurrency is bounded to fit memory-constrained hosts.**

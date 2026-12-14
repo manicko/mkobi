@@ -18,8 +18,8 @@ related:
 | Worktree creation, registration, list refresh and removal | Native OpenCode. Project configuration selects `.worktrees` and disables the `worktrunk` strategy plugin. |
 | Session location and terminal state | OpenCode. Move the session at a turn boundary and close terminals using the source directory before removal. |
 | Branch attachment and local environment | Native OpenCode. Desktop runs `git worktree add --detach <dir> <ref>`, so the checkout starts detached. The project startup command (`commands.start`) then runs `Makefile.ps1 worktree-init` in that worktree; it attaches a branch only when the checkout is detached, then provisions local `.env` and locked dependencies. |
-| Review, commit, pre-merge checks and integration | Git and Worktrunk CLI. `worktree-finish` runs the single `pre-merge` hook (`Makefile.ps1 check`) and then `git-wt merge --no-commit --no-squash --no-remove -- <target>`: it rebases the source branch onto the target, fast-forwards the target, creates no merge commit or squash (the source branch's individual commits are preserved), and keeps the worktree. There are no `pre-start` or `pre-remove` hooks. Use an explicit target and keep the worktree. |
-| Runtime cleanup | Operator, explicitly before removal; native Desktop removal runs no Makefile cleanup and no repository guard. `fullclean --yes --worktree-only` checks ownership and integration, then removes the associated containers, networks and volumes; `worktree-purge` deletes the branch after removal. |
+| Review, commit, pre-merge checks and integration | Git and Worktrunk CLI. `worktree-finish` runs the explicit stages `rebase` (`git-wt step rebase -- <target>`, no hooks, target unchanged) → `check` → full Python `test` on the rebased tip → `push` (`git-wt step push -- <target>`, fast-forward) → `evidence` → `fullclean`. It creates no merge commit or squash (the source branch's individual commits are preserved) and keeps the worktree. There are no `pre-start` or `pre-remove` hooks. A manual `git-wt merge --no-commit --no-squash --no-remove -- <target>` still runs the single `pre-merge` hook (`Makefile.ps1 check`). Use an explicit target and keep the worktree. |
+| Runtime cleanup | Operator, explicitly before removal; native Desktop removal runs no Makefile cleanup and no repository guard. Cleanup is env-independent: `clean` removes containers and networks for the dev, test and acceptance projects and keeps every volume (including the external acceptance staging volume); `fullclean --yes --worktree-only` checks ownership and integration, passes `-v`, and removes project volumes plus the label-guarded external acceptance staging volume; `worktree-purge` deletes the branch after removal. |
 
 ## OpenCode setup and routine workflow
 
@@ -49,30 +49,56 @@ related:
    integration branch, or supply another explicit local target. The equivalent
    shell command is `Makefile.ps1 worktree-finish feat/react`. The command
    requires a linked worktree, an attached source branch, a clean tree, and an
-   existing local target that differs from the source. Worktrunk runs the single
-   `pre-merge` hook (`Makefile.ps1 check`) and then
-   `git-wt merge --no-commit --no-squash --no-remove -- <target>`: `--no-commit`
-   skips the auto-commit and `--no-squash` preserves the individual commits,
-   while the rebase moves the source onto the target and the merge fast-forwards
-   it without a merge commit; `--no-remove` keeps the worktree. A hook-approval
-   refusal is surfaced to the operator and must never be bypassed with
-   `--no-hooks`. `worktree-finish` resolves Worktrunk from `git-wt` on PATH or
-   `$env:WORKTRUNK_BIN`; both `wt` and `git-wt` v0.83.0 are currently on PATH.
-   An isolated check migrates its test database before
-   checking schema drift. After verifying integration, `worktree-finish` records
-   the evidence and runs `fullclean --yes --worktree-only` for this worktree's
-   Docker stacks. A failed pre-merge check leaves the source branch already
-   rebased onto the target, while the target and the recorded evidence stay
-   unchanged; a failure in the final `fullclean` happens after integration is
-   proven, so retry `fullclean --yes --worktree-only` instead of repeating the
-   merge, and leave the worktree in place if it still fails.
+   existing local target that differs from the source. It resolves Worktrunk
+   from `$env:WORKTRUNK_BIN` or `git-wt` on PATH; both `wt` and `git-wt` v0.83.0
+   are currently on PATH. The stages are explicit and each prints a named
+   `worktree-finish stage=<stage> result=<result> exit=<code>` line:
 
-   **The target must not move onto an unverified integrated result.** The check
-   set runs on the integrated result *before* the fast-forward; a red result
-   keeps the target where it was. Observed instance: the target was moved to the
-   integrated tip before its check set completed, and the check set then found 14
-   inherited failures and 5 roadmap prefix collisions. "No new regressions" and
-   "the gate passed" are different claims, and only the second licenses a move.
+   - `rebase`: `git-wt step rebase -- <target>` rebases the source onto the
+     target with no hooks and leaves the target unmoved. A conflict leaves the
+     rebase open for the operator.
+   - `check`: `Makefile.ps1 check` runs on the rebased tip as a child process
+     from the source worktree (top-level preflight applies). An isolated check
+     provisions its test Redis secrets and migrates its test database before
+     checking schema drift.
+   - `test`: the full Python suite (`Makefile.ps1 test`) runs on the rebased
+     tip. Together `check` + `test` take ~30+ minutes; a cut-off run is not a
+     pass.
+   - `push`: re-verifies HEAD is still the rebased tip (the gate must not
+     commit), then `git-wt step push -- <target>` fast-forwards the target
+     without hooks and verifies the target tip equals the rebased tip.
+   - `evidence`: records `refs/mkobi/integrated/<key>` and the JSON record for
+     the verified tips.
+   - `fullclean`: `fullclean --yes --worktree-only` cleans this worktree's
+     Docker stacks.
+
+   Exit codes map to the stage: `0` success, `1` precondition refusal, `10`
+   rebase failed/conflict (source left in rebase; target unchanged; no gate,
+   evidence or fullclean), `11` `check` failed on the rebased tip (source left
+   rebased; target unchanged; no evidence/fullclean; stacks may remain), `12`
+   `test` failed on the rebased tip (same), `13` push refused/failed (target
+   moved, HEAD changed, or push error; target untouched), `14` evidence failed
+   after the push (rerun recovers through the already-ancestor path), `15`
+   `fullclean` failed after integration and evidence (retry
+   `fullclean --yes --worktree-only` once, then stop). The retry-once rule
+   applies only to exit `15`.
+
+   When the source tip is already an ancestor of the target, nothing is being
+   integrated: the command prints that explicit statement, skips the rebase,
+   `check`, `test` and `push`, and proceeds to evidence + `fullclean` with the
+   unchanged target. A hook-approval refusal belongs to a manual `git-wt merge`
+   (which runs the `pre-merge` hook) and must never be bypassed with
+   `--no-hooks`; `worktree-finish` uses `step rebase`/`step push` and invokes no
+   hooks.
+
+   **The target must not move onto an unverified integrated result.** The gate
+   is `check` **and** the full Python `test` suite, and both run on the rebased
+   tip *before* the target fast-forwards; a red result keeps the target where
+   it was. Observed instance: the target was moved to the integrated tip before
+   its check set completed, and the check set then found 14 inherited failures
+   and 5 roadmap prefix collisions. "No new regressions" and "the gate passed"
+   are different claims, and only the second licenses a move. `D-17-1` in the
+   decision register records this ruling.
 
    `/finish` wraps
    steps 4 and 5 and asks the user to confirm the destination and the removal
@@ -101,9 +127,9 @@ fixture files only with a reviewed allowlist.
 
 The operator drives the lifecycle; provisioning itself is automatic. Desktop
 create (detached) triggers the project startup command (`worktree-init`) -> work
--> `worktree-finish` (single `pre-merge` `check`, integrates with `--no-remove`,
-records evidence, cleans stacks) or `fullclean --yes --worktree-only` -> remove
-via Desktop -> `worktree-purge <source-branch>`.
+-> `worktree-finish` (`rebase` -> `check` + full `test` on the rebased tip ->
+fast-forward target -> evidence -> `fullclean`) or `fullclean --yes
+--worktree-only` -> remove via Desktop -> `worktree-purge <source-branch>`.
 
 See the [OpenCode plugin controls](https://opencode.ai/docs/plugins/#control),
 [worktree and session tools](https://opencode.ai/docs/tools/) and
@@ -243,26 +269,67 @@ containers for the project. Every container must carry
 `com.docker.compose.project.working_dir` equal to this checkout root or its
 `docker/` compose directory (Compose records the first compose file's directory
 by default). A mismatch refuses the operation and prints both paths. This protects the live `mkobi`
-stack when a disposable clone runs the main-path regression.
+stack when a disposable clone runs the main-path regression. Measured limitation
+(Compose v5.6.1): networks and volumes carry no `working_dir` label, so ownership
+attributes a collision through containers only; resource-only collisions are not
+detected universally. The acceptance staging volume adds its own
+`com.mkobi.acceptance.worktree=<project>` label check before removal.
 
 `test-acceptance` carries the same ownership pre-flight for the acceptance
-project before it creates anything, and `clean` / `fullclean` tear that project
-down alongside the development and test projects. The acceptance lane also tears
+project before it creates anything, and `clean` / `fullclean` now carry the same
+acceptance ownership protection: all three checkout-owned projects (`dev`,
+`test` and `acceptance`) are checked before any mutation, and Docker being
+unavailable refuses instead of reporting success. The acceptance lane also tears
 its own project down (containers, networks and volumes) when the run finishes,
 after a green run and after a failed one alike, and it never touches the
 development stack, the test stack, a sibling worktree or the live production
 checkout.
 
+Cleanup across the three projects is env-independent:
+
+- Rendering uses explicit tracked inputs: dev and test cleanup name the tracked
+  `.env.example` in every checkout, and acceptance teardown supplies derived
+  non-secret staging coordinates plus fixed dummy credentials for the exact
+  `${VAR:?}` names in the two acceptance compose files through a temporary env
+  file outside `docker/secrets/` (deleted in `finally`) and a cleared Compose
+  environment. No cleanup path reads, creates, validates or modifies
+  `docker/secrets/acceptance.env`. A corrupt or partial `.env` / `acceptance.env`
+  cannot block cleanup and is left unchanged. `down` uses the same
+  env-independent dev cleanup model.
+- Model selection uses the explicit project and compose files. Acceptance
+  teardown passes both `--profile production` and `--profile acceptance`
+  (production alone excludes `acceptance-runner`).
+- A read-only, label-based resource probe runs per project (`ps -a`, `network
+  ls`, `volume ls` by `com.docker.compose.project`, plus the acceptance staging
+  volume by exact derived name). A non-zero Docker exit or error is
+  `probe-failed`, never "absent". A project with no resources is skipped and
+  reported `nothing to remove`; a failed probe fails that project.
+- Volume policy: `clean` never passes `-v` and never removes the external
+  acceptance staging volume; `fullclean` passes `-v --remove-orphans` for each
+  present project and additionally removes the staging volume through the
+  label-guarded helper when it exists. If the derived staging volume exists but
+  its label is absent/different or inspection fails, it is preserved and the
+  acceptance project is reported failed (non-zero) with a refusal naming the
+  volume and label. A foreign volume is never removed.
+- The aggregate attempts `dev`, `test` and `acceptance` independently (no early
+  return), prints one named result line per project (`dev: removed`,
+  `test: failed (exit 1)`, `acceptance: nothing to remove`), and exits `0` only
+  when all three succeeded, `1` naming the failed project(s) otherwise.
+- If `.env.example` is missing while a dev (or test) teardown is actually
+  needed, that project fails (non-zero) rather than reporting success.
+
 Before deleting a worktree, call `fullclean --yes --worktree-only` once and
 require exit `0` (the guard passed with `--check`, or the teardown succeeded).
 Exit `1` means it refused (uncommitted changes, unmerged worktree, primary
-checkout, or `--worktree-only` outside a linked worktree); exit `2` is misuse
-(`--check` without `--worktree-only`, or an unknown argument). The guard runs
-before any Docker query, so a refusal appears without touching Docker, and it
-rejects the primary checkout before that query. It checks both project owners
-before taking either stack down and removes their containers, networks and
-volumes. Isolated cleanup reads `.env.example` so it also works after a failed
-initialization or an invalid `.env`.
+checkout, `--worktree-only` outside a linked worktree, failed ownership, or a
+failed project); exit `2` is misuse (`--check` without `--worktree-only`, or an
+unknown argument). The guard runs before any Docker query, so a refusal appears
+without touching Docker, and it rejects the primary checkout before that query.
+It checks all three project owners before taking any stack down. `clean` removes
+containers and networks and keeps every volume (including the external staging
+volume); `fullclean` removes project volumes as well and removes the external
+acceptance staging volume under its label guard. `--check` behavior and its
+output are unchanged.
 
 The same command also refuses a clean but unmerged or dirty linked worktree
 before any Docker query. It proceeds only when the source tip is an ancestor of
@@ -288,8 +355,11 @@ records the proof outside the worktree.
 Pre-removal, choose one path:
 
 - `Makefile.ps1 worktree-finish <target>` rebases the committed work onto the
-  target and fast-forwards it, verifies integration, records evidence and then
-  runs the scoped `fullclean`.
+  target, runs `check` and the full Python `test` suite on the rebased tip,
+  fast-forwards the target only on a green result, records evidence and then
+  runs the scoped `fullclean`. Stage exit codes are `10`–`15` as documented in
+  step 4; the already-ancestor path skips the gate and exits `0` after evidence
+  and `fullclean`.
 - `Makefile.ps1 fullclean --yes --worktree-only` refuses a dirty or unmerged
   worktree. It proceeds only with recorded evidence, ancestry of `feat/react`,
   or the explicit `--allow-unmerged` override.
@@ -362,9 +432,11 @@ mounted into a container beyond the environment file Compose already reads.
 - **OpenCode Desktop**: owns `.worktrees` placement and worktree creation and
   removal; it never deletes the branch. The Makefile does not read Desktop
   configuration; run it with the absolute path of the worktree's `Makefile.ps1`.
-- **Worktrunk**: runs the single `pre-merge` `check` hook before CLI merge. The
-  OpenCode project startup command (`worktree-init`) provides provisioning, and
-  the explicit `worktree-finish` or `fullclean --yes --worktree-only` steps own
+- **Worktrunk**: the single `pre-merge` `check` hook remains for a manual
+  `git-wt merge`; the `worktree-finish` post-rebase gate (`check` + full `test`)
+  does not invoke hooks (`step rebase`/`step push` run none). The OpenCode
+  project startup command (`worktree-init`) provides provisioning, and the
+  explicit `worktree-finish` or `fullclean --yes --worktree-only` steps own
   cleanup; there are no `pre-start` or `pre-remove` hooks.
 - **Both**: use `stack-info --json` as the identity/readiness record. Do not set
   `COMPOSE_PROJECT_NAME`, `COMPOSE_FILE`, `-p`, ports or `IMAGE_TAG` in a hook.
@@ -393,6 +465,7 @@ mounted into a container beyond the environment file Compose already reads.
 - The full lifecycle (finish → session move → removal → purge) has been exercised
   end to end by the task 286 acceptance run (record:
   `.ai/tasks/done/286-run-worktree-lifecycle-acceptance_DONE.yaml`). With Docker
-  unavailable the command stops inside the pre-merge check (its compose ownership
-  pre-flight) before integration, so a "Docker stopped" attempt cannot reach the
-  cleanup stage.
+  unavailable the command now stops at the post-rebase `check` stage (exit `11`,
+  the compose ownership pre-flight inside `check`), so the source branch is left
+  already rebased while the target stays unchanged; a "Docker stopped" attempt
+  cannot reach the push, evidence or cleanup stages.

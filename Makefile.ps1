@@ -572,7 +572,13 @@ function Show-Help {
     Write-Host "  worktree-init  Attach a branch if needed and provision a linked worktree"
     Write-Host "                 --env-only    only .env (no installs, no port check)"
     Write-Host "                 --skip-deps   skip dependency installs; --skip-ports skip ports"
-    Write-Host "  worktree-finish <target>  Merge committed changes and clean this worktree's stacks"
+    Write-Host "  worktree-finish <target>  Rebase, gate (check + full test), fast-forward, record evidence, clean stacks"
+    Write-Host "                 Stages: rebase -> check -> test -> push (fast-forward) -> evidence -> fullclean."
+    Write-Host "                 The gate runs on the rebased tip before the target moves (~30+ min; a cut-off"
+    Write-Host "                 run is not a pass). An already-ancestor source integrates nothing, skips the gate,"
+    Write-Host "                 records evidence and cleans."
+    Write-Host "                 Exit: 0 success, 1 precondition, 10 rebase, 11 check, 12 test, 13 push,"
+    Write-Host "                 14 evidence, 15 fullclean (retry fullclean --yes --worktree-only once, then stop)."
     Write-Host "  worktree-purge <branch>   Delete an integrated temporary branch after worktree removal"
     Write-Host "  stack-info     Print checkout identity, projects, ports, env and deps"
     Write-Host "                 --json        machine-readable readiness record for hooks"
@@ -2465,6 +2471,13 @@ function Invoke-MigrationStatus {
 # prints "refusing to migrate", which is a lock verdict, not a drift verdict.
 function Invoke-MigrationCheck {
     param([switch] $PrepareWorktree)
+    # The test compose bind-mounts ./secrets/test_redis_password and
+    # ./secrets/test-redis.conf. On a fresh worktree those files do not exist
+    # yet: Docker would materialise a directory at the bind source and the
+    # following `test` target would refuse it. Provision the test secrets before
+    # any test-compose call so both the aggregate check and the manual pre-merge
+    # hook path work on a fresh checkout.
+    Initialize-RedisSecrets -Target 'test'
     if ($PrepareWorktree) {
         docker compose @TestCompose run --rm test-migrate
         if ($LASTEXITCODE -ne 0) { return }
@@ -4297,50 +4310,186 @@ function Invoke-FullClean {
     }
 }
 
+function Write-WorktreeFinishStageResult {
+    # One named stage line per start/outcome, with an explicit exit code. Sets
+    # the aggregate LASTEXITCODE so every caller and test sees the contract:
+    # 0 success, 1 precondition, 10 rebase, 11 check, 12 test, 13 push,
+    # 14 evidence, 15 fullclean.
+    param([string] $Stage, [string] $Result, [int] $ExitCode, [string] $Message = '')
+    $line = "worktree-finish stage=$Stage result=$Result exit=$ExitCode"
+    if ($ExitCode -eq 0) { Write-Host $line -ForegroundColor Green } else { Write-Host $line -ForegroundColor Red }
+    if ($Message) { [Console]::Error.WriteLine($Message) }
+    $global:LASTEXITCODE = $ExitCode
+}
+
 function Invoke-WorktreeFinish {
+    # Explicit sequencing so the target never moves onto an unverified integrated
+    # result: rebase (no hooks, target unchanged) -> `check` -> full `test` on
+    # the rebased tip -> fast-forward target -> evidence -> fullclean. An
+    # already-ancestor source integrates nothing, skips the gate, and records
+    # evidence for the unchanged target.
     param([string[]] $Argv)
-    if ($Argv.Count -ne 1 -or $Argv[0] -like '-*') { throw 'Usage: Makefile.ps1 worktree-finish <local-target-branch>' }
-    if (-not $Stack.LinkedWorktree) { throw 'worktree-finish requires a linked Git worktree.' }
+    if ($Argv.Count -ne 1 -or $Argv[0] -like '-*') {
+        Write-WorktreeFinishStageResult -Stage 'precondition' -Result 'failed' -ExitCode 1 -Message 'Usage: Makefile.ps1 worktree-finish <local-target-branch>'
+        return
+    }
+    if (-not $Stack.LinkedWorktree) {
+        Write-WorktreeFinishStageResult -Stage 'precondition' -Result 'failed' -ExitCode 1 -Message 'worktree-finish requires a linked Git worktree.'
+        return
+    }
 
-    $targetRef = "refs/heads/$($Argv[0])"
+    $target = $Argv[0]
+    $targetRef = "refs/heads/$target"
     $branch = & git -C $CheckoutRoot branch --show-current
-    if ($LASTEXITCODE -ne 0 -or -not $branch) { throw 'Attach a source branch before finishing the worktree.' }
-    if ("refs/heads/$branch" -ceq $targetRef) { throw 'The source and target branches must differ.' }
+    if ($LASTEXITCODE -ne 0 -or -not $branch) {
+        Write-WorktreeFinishStageResult -Stage 'precondition' -Result 'failed' -ExitCode 1 -Message 'Attach a source branch before finishing the worktree.'
+        return
+    }
+    if ("refs/heads/$branch" -ceq $targetRef) {
+        Write-WorktreeFinishStageResult -Stage 'precondition' -Result 'failed' -ExitCode 1 -Message 'The source and target branches must differ.'
+        return
+    }
     & git -C $CheckoutRoot show-ref --verify --quiet $targetRef
-    if ($LASTEXITCODE -ne 0) { throw 'The target must be an existing local branch.' }
+    if ($LASTEXITCODE -ne 0) {
+        Write-WorktreeFinishStageResult -Stage 'precondition' -Result 'failed' -ExitCode 1 -Message 'The target must be an existing local branch.'
+        return
+    }
     $changes = & git -C $CheckoutRoot status --porcelain --untracked-files=normal
-    if ($LASTEXITCODE -ne 0 -or $changes) { throw 'Commit the intended worktree changes before finishing.' }
+    if ($LASTEXITCODE -ne 0 -or $changes) {
+        Write-WorktreeFinishStageResult -Stage 'precondition' -Result 'failed' -ExitCode 1 -Message 'Commit the intended worktree changes before finishing.'
+        return
+    }
 
-    $targetBefore = & git -C $CheckoutRoot rev-parse $targetRef
-    if ($LASTEXITCODE -ne 0 -or -not $targetBefore) { throw 'Could not read the target branch tip.' }
-    $targetBefore = ([string]$targetBefore).Trim()
+    $targetBeforeRaw = & git -C $CheckoutRoot rev-parse $targetRef
+    if ($LASTEXITCODE -ne 0 -or -not $targetBeforeRaw) {
+        Write-WorktreeFinishStageResult -Stage 'precondition' -Result 'failed' -ExitCode 1 -Message 'Could not read the target branch tip.'
+        return
+    }
+    $targetBefore = ([string]$targetBeforeRaw).Trim()
 
     & git -C $CheckoutRoot merge-base --is-ancestor HEAD $targetRef
-    if ($LASTEXITCODE -eq 1) {
-        $worktrunk = if ($env:WORKTRUNK_BIN) { $env:WORKTRUNK_BIN } else { 'git-wt' }
-        # --no-commit skips Worktrunk's default commit and squash; --no-squash
-        # makes that guarantee explicit rather than implicit in --no-commit.
-        # The rebase and fast-forward still run.
-        & $worktrunk -C $CheckoutRoot merge --no-commit --no-squash --no-remove -- $Argv[0]
-        if ($LASTEXITCODE -ne 0) { return }
-        & git -C $CheckoutRoot merge-base --is-ancestor HEAD $targetRef
+    $ancestorExit = $LASTEXITCODE
+    if ($ancestorExit -gt 1) {
+        Write-WorktreeFinishStageResult -Stage 'ancestry' -Result 'failed' -ExitCode 1 -Message "Could not verify whether HEAD is an ancestor of '$target' (exit $ancestorExit)."
+        return
     }
-    if ($LASTEXITCODE -ne 0) { throw 'Could not verify integration into the target branch.' }
 
-    # Record the integrated tip before teardown, so a later purge can prove that
-    # the exact commit was integrated and the removal guard can pass.
-    $sourceTip = & git -C $CheckoutRoot rev-parse HEAD
-    $targetAfter = & git -C $CheckoutRoot rev-parse $targetRef
-    if ($LASTEXITCODE -ne 0 -or -not $sourceTip -or -not $targetAfter) {
-        throw 'Could not read the integrated tips to record evidence.'
+    $worktrunk = if ($env:WORKTRUNK_BIN) { $env:WORKTRUNK_BIN } else { 'git-wt' }
+    $rebasedTip = $null
+    if ($ancestorExit -eq 0) {
+        $alreadyRaw = & git -C $CheckoutRoot rev-parse HEAD
+        if ($LASTEXITCODE -ne 0 -or -not $alreadyRaw) {
+            Write-WorktreeFinishStageResult -Stage 'ancestry' -Result 'failed' -ExitCode 1 -Message 'Could not resolve this worktree''s HEAD.'
+            return
+        }
+        $rebasedTip = ([string]$alreadyRaw).Trim()
+        Write-Host "worktree-finish stage=integrate result=already-integrated exit=0" -ForegroundColor Yellow
+        Write-Host "The source tip is already an ancestor of '$target': nothing is being integrated and the post-integration check+test gate is skipped." -ForegroundColor Yellow
     }
-    Write-WorktreeIntegrationEvidence -Root $CheckoutRoot -Branch $branch -Target $Argv[0] `
-        -SourceTip ([string]$sourceTip).Trim() -TargetBefore $targetBefore -TargetAfter ([string]$targetAfter).Trim()
+    else {
+        Write-Host "worktree-finish stage=rebase start target=$target" -ForegroundColor Cyan
+        & $worktrunk -C $CheckoutRoot step rebase -- $target
+        $rebaseExit = $LASTEXITCODE
+        if ($rebaseExit -ne 0) {
+            Write-WorktreeFinishStageResult -Stage 'rebase' -Result 'failed' -ExitCode 10 -Message "The rebase onto '$target' failed or left a conflict (exit $rebaseExit). The rebase/conflict is left for the operator; the target was not moved and no gate, evidence or cleanup ran."
+            return
+        }
+        $rebasedRaw = & git -C $CheckoutRoot rev-parse HEAD
+        if ($LASTEXITCODE -ne 0 -or -not $rebasedRaw) {
+            Write-WorktreeFinishStageResult -Stage 'rebase' -Result 'failed' -ExitCode 10 -Message 'The rebase completed but the rebased tip could not be read.'
+            return
+        }
+        $rebasedTip = ([string]$rebasedRaw).Trim()
+        Write-WorktreeFinishStageResult -Stage 'rebase' -Result 'passed' -ExitCode 0
 
+        Write-Host "worktree-finish stage=check start: running 'check' on the rebased tip (estimated 30+ minutes; a cut-off run is not a pass) ..." -ForegroundColor Cyan
+        & pwsh -NoProfile -NonInteractive -File $PSCommandPath check
+        $checkExit = $LASTEXITCODE
+        if ($checkExit -ne 0) {
+            Write-WorktreeFinishStageResult -Stage 'check' -Result 'failed' -ExitCode 11 -Message "The post-integration 'check' failed on the rebased tip (exit $checkExit). The source is left rebased, the target '$target' was not moved, and no evidence or cleanup ran."
+            return
+        }
+        Write-WorktreeFinishStageResult -Stage 'check' -Result 'passed' -ExitCode 0
+
+        Write-Host "worktree-finish stage=test start: running the full Python test suite on the rebased tip (estimated 30+ minutes; a cut-off run is not a pass) ..." -ForegroundColor Cyan
+        & pwsh -NoProfile -NonInteractive -File $PSCommandPath test
+        $testExit = $LASTEXITCODE
+        if ($testExit -ne 0) {
+            Write-WorktreeFinishStageResult -Stage 'test' -Result 'failed' -ExitCode 12 -Message "The post-integration full Python test suite failed on the rebased tip (exit $testExit). The source is left rebased, the target '$target' was not moved, and no evidence or cleanup ran."
+            return
+        }
+        Write-WorktreeFinishStageResult -Stage 'test' -Result 'passed' -ExitCode 0
+
+        $headNowRaw = & git -C $CheckoutRoot rev-parse HEAD
+        if ($LASTEXITCODE -ne 0 -or -not $headNowRaw) {
+            Write-WorktreeFinishStageResult -Stage 'push' -Result 'failed' -ExitCode 13 -Message 'Could not re-read HEAD before the push.'
+            return
+        }
+        $headNow = ([string]$headNowRaw).Trim()
+        if ($headNow -ne $rebasedTip) {
+            Write-WorktreeFinishStageResult -Stage 'push' -Result 'failed' -ExitCode 13 -Message "HEAD changed from the verified rebased tip '$rebasedTip' to '$headNow' during the gate; refusing the push and leaving the target untouched."
+            return
+        }
+
+        $beforePushRaw = & git -C $CheckoutRoot rev-parse $targetRef
+        if ($LASTEXITCODE -ne 0 -or -not $beforePushRaw) {
+            Write-WorktreeFinishStageResult -Stage 'push' -Result 'failed' -ExitCode 13 -Message "Could not read the target branch tip '$target' immediately before the push."
+            return
+        }
+        $targetBefore = ([string]$beforePushRaw).Trim()
+
+        Write-Host "worktree-finish stage=push start target=$target" -ForegroundColor Cyan
+        & $worktrunk -C $CheckoutRoot step push -- $target
+        $pushExit = $LASTEXITCODE
+        if ($pushExit -ne 0) {
+            Write-WorktreeFinishStageResult -Stage 'push' -Result 'failed' -ExitCode 13 -Message "The fast-forward of '$target' was refused or failed (exit $pushExit). The target was left untouched and no evidence or cleanup ran."
+            return
+        }
+        $targetAfterRaw = & git -C $CheckoutRoot rev-parse $targetRef
+        if ($LASTEXITCODE -ne 0 -or -not $targetAfterRaw) {
+            Write-WorktreeFinishStageResult -Stage 'push' -Result 'failed' -ExitCode 13 -Message "Could not read the target branch tip '$target' after the push."
+            return
+        }
+        $targetAfter = ([string]$targetAfterRaw).Trim()
+        if ($targetAfter -ne $rebasedTip) {
+            Write-WorktreeFinishStageResult -Stage 'push' -Result 'failed' -ExitCode 13 -Message "The target tip '$targetAfter' does not equal the verified rebased tip '$rebasedTip'; refusing to record evidence or clean up."
+            return
+        }
+        Write-WorktreeFinishStageResult -Stage 'push' -Result 'integrated' -ExitCode 0
+    }
+
+    $targetAfterRaw = & git -C $CheckoutRoot rev-parse $targetRef
+    if ($LASTEXITCODE -ne 0 -or -not $targetAfterRaw) {
+        Write-WorktreeFinishStageResult -Stage 'evidence' -Result 'failed' -ExitCode 14 -Message "Could not read the target branch tip '$target' to record evidence."
+        return
+    }
+    $targetAfter = ([string]$targetAfterRaw).Trim()
+
+    Write-Host "worktree-finish stage=evidence start" -ForegroundColor Cyan
+    try {
+        Write-WorktreeIntegrationEvidence -Root $CheckoutRoot -Branch $branch -Target $target -SourceTip $rebasedTip -TargetBefore $targetBefore -TargetAfter $targetAfter
+    }
+    catch {
+        Write-WorktreeFinishStageResult -Stage 'evidence' -Result 'failed' -ExitCode 14 -Message "Recording integration evidence failed after the target moved: $($_.Exception.Message)"
+        return
+    }
+    Write-WorktreeFinishStageResult -Stage 'evidence' -Result 'recorded' -ExitCode 0
+
+    Write-Host "worktree-finish stage=fullclean start" -ForegroundColor Cyan
     & pwsh -NoProfile -NonInteractive -File $PSCommandPath fullclean --yes --worktree-only
-    if ($LASTEXITCODE -eq 0) {
-        Write-Host "Integrated branch '$branch' into '$($Argv[0])' and cleaned its stacks. The worktree is ready for OpenCode removal."
+    $cleanExit = $LASTEXITCODE
+    if ($cleanExit -ne 0) {
+        Write-WorktreeFinishStageResult -Stage 'fullclean' -Result 'failed' -ExitCode 15 -Message "Integration and evidence are complete, but 'fullclean --yes --worktree-only' failed (exit $cleanExit). Retry 'pwsh -NoProfile -NonInteractive -File ./Makefile.ps1 fullclean --yes --worktree-only' once, then stop if it still fails."
+        return
     }
+    Write-WorktreeFinishStageResult -Stage 'fullclean' -Result 'passed' -ExitCode 0
+    if ($ancestorExit -eq 0) {
+        Write-Host "The source branch '$branch' was already an ancestor of '$target'; evidence was recorded and the worktree's stacks were cleaned. The worktree is ready for OpenCode removal." -ForegroundColor Green
+    }
+    else {
+        Write-Host "Integrated branch '$branch' into '$target' and cleaned its stacks. The worktree is ready for OpenCode removal." -ForegroundColor Green
+    }
+    $global:LASTEXITCODE = 0
 }
 
 function Get-WorktreeContainedSourceTree {
