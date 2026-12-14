@@ -1,7 +1,7 @@
 id: '442'
 title: "Audit RTN-02's source finding and dispose W1 against the delivered report-ownership rule"
 type: audit
-status: pending
+status: done
 priority: high
 risk: low
 roadmap_milestone: RTN-02
@@ -136,3 +136,14 @@ residual_items:
       `docs/00-overview/development-process.md`, and the `The disposable and retained classes`
       paragraph of the `.ai/tools/planning_retention.py` module docstring. No work remains for `W1`;
       observed at `4a56df41` on the delivered commit `a59c0759`.
+
+closure:
+  state: done
+  closed_by: auditor
+  closed_at: 2026-12-14
+  revision: 4a56df41
+  evidence:
+    - "`W1` is recorded `verified_no_change` on this record's `residual_items`, citing task 431 at `a59c0759` as the delivered ownership rule and observing it at `4a56df41`"
+    - "the seven report-ownership fixtures in `tests/test_planning_retention.py`: `test_the_mutual_reports_each_belong_to_their_own_milestone`, `test_a_report_cited_only_by_the_milestones_own_closure_evidence_is_deleted`, `test_a_report_cited_only_by_another_milestones_closure_evidence_is_retained`, `test_a_mention_only_report_is_retained`, `test_a_report_two_milestones_claim_is_retained_by_both`, `test_a_report_named_for_a_milestone_is_disposable_only_to_it`, and `test_the_preflight_still_refuses_a_forced_foreign_report`"
+    - "the `Deleted at acceptance` row of Retention and hygiene and the consolidated-report sentence of Validation and rework in `docs/00-overview/development-process.md`, and `The disposable and retained classes` paragraph of the `.ai/tools/planning_retention.py` module docstring, state ownership rather than mention"
+    - "observed at `4a56df41`; `uv run --no-sync python .ai/tools/roadmap.py check` reports 0 fail"
