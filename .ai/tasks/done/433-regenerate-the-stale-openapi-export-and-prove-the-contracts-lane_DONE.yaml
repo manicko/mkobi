@@ -156,9 +156,11 @@ closure:
   closed_by: implementor
   closed_at: 2026-12-13
   revision: >-
-    03a3f325484520acd01c5ee27f30465bb088be53, the artifact commit that re-exports
-    `.ai/context/openapi.json` and the TypeScript module it feeds; both gate readings below were
-    observed on that tree
+    03a3f325484520acd01c5ee27f30465bb088be53, the pre-integration artifact commit that re-exports
+    `.ai/context/openapi.json` and the TypeScript module it feeds; it is pre-integration history
+    and is not an ancestor of this branch's HEAD, so it does not resolve here as a reachable
+    commit. The reachable upstream artifact commits are `f4a1a42c` and `30f5eda6`; both gate
+    readings below were observed on the pre-integration tree
   evidence:
     - >-
       Drift proven before the repair: `docker compose -p mkobi-test -f docker/docker-compose.test.yml
@@ -203,7 +205,7 @@ closure:
       Integrated-revision actualisation (2026-12-14, recorded in `record_correction` below): at the
       integrated revision `.ai/context/openapi.json` and
       `frontend/src/shared/api/generated/api.ts` are byte-identical to the upstream artifact at
-      `f4a1a42c` (task 455) - `git diff f4a1a42c HEAD -- .ai/context/openapi.json
+      `f4a1a42c` (task 455), also `30f5eda6` - `git diff f4a1a42c HEAD -- .ai/context/openapi.json
       frontend/src/shared/api/generated/api.ts` is empty - so 433 is satisfied by the identical
       upstream export and our own re-export commit produces no new diff; no new export is claimed.
 
@@ -212,7 +214,9 @@ record_correction:
   attributed: 'Planner; maintainer instruction of 2026-12-14 for the integrated feat/react revision'
   note: >-
     The artifact commit `03a3f325` and the before/after export transcript in the closure evidence
-    above describe the pre-integration line. On integration the re-export commit became empty:
+    above describe the pre-integration line: `03a3f325` is pre-integration history and is not an
+    ancestor of this branch's HEAD, so it does not resolve here as a reachable commit. On
+    integration the re-export commit became empty:
     upstream (`f4a1a42c`, task 455; also `30f5eda6`) already carries the identical
     `.ai/context/openapi.json` and `frontend/src/shared/api/generated/api.ts`, and
     `git diff f4a1a42c HEAD -- .ai/context/openapi.json frontend/src/shared/api/generated/api.ts`

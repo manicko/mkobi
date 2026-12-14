@@ -308,7 +308,7 @@ closure:
       passed", and `ruff format --check` reports the three changed modules already formatted.
     - >-
       Integrated-revision actualisation (2026-12-14, recorded in `record_correction` below): the
-      final commit `07cc25af` carries two classes - the read-only `../.github:/app/.github:ro` and
+      final commit `2948d0d8` carries two classes - the read-only `../.github:/app/.github:ro` and
       `../.kilo:/app/.kilo:ro` mounts on `test-app` in `docker/docker-compose.test.yml`, and the
       `_delivery_timeout_seconds` conversion in `src/mkobi/services/ingestion_batch_service.py`
       (called by `_deliver`; it rounds the float residual to the persisted microsecond precision
@@ -317,7 +317,8 @@ closure:
       regression `test_delivery_keeps_the_admitted_duration_across_the_float_round_trip` kept green
       - plus the `docs/06-backend/testing.md` paragraph. The blank-diagnostics exact-key hunk
       (`preparing_started_at`, `prepared_at`) is already present identically on `feat/react`
-      (upstream test version retained) and is not in our diff.
+      (upstream test version retained) and is not in our diff. The earlier intermediate-rebase id
+      `07cc25af` is pre-integration history and is not an ancestor of this branch's HEAD.
 
 record_correction:
   date: '2026-12-14'
@@ -326,12 +327,13 @@ record_correction:
     The description, goals, acceptance criteria and closure evidence above were authored for the
     pre-integration commit `763f7e67` and assign the blank-diagnostics wire-contract class to this
     task. On integration that exact-key hunk is already present identically on `feat/react` and is
-    not in our diff; the final commit `07cc25af` carries only two classes: the read-only
+    not in our diff; the final commit `2948d0d8` carries only two classes: the read-only
     `../.github:/app/.github:ro` and `../.kilo:/app/.kilo:ro` mounts on `test-app` in
     `docker/docker-compose.test.yml`, and the `_delivery_timeout_seconds` conversion in
     `src/mkobi/services/ingestion_batch_service.py` called by `_deliver` (rounding the residual to
     the persisted microsecond precision before the ceiling), with the pin
     `test_delivery_timeout_conversion_pins_the_admitted_whole_second` and the kept truncation
     regression `test_delivery_keeps_the_admitted_duration_across_the_float_round_trip`, plus the
-    `docs/06-backend/testing.md` paragraph. The original record stays verbatim as history; its
+    `docs/06-backend/testing.md` paragraph. The intermediate-rebase id `07cc25af` is
+    pre-integration history and is not an ancestor of this branch's HEAD. The original record stays verbatim as history; its
     goals and criteria are unchanged and its closure remains `done`.

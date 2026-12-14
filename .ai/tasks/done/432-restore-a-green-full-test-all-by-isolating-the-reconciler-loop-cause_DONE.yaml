@@ -313,11 +313,12 @@ closure:
       ``tests/test_data_worker.py::TestReconcilerLoop`` stubs with the budgeted sweep contract and
       adds the post-condition test
       ``test_the_harness_volume_budget_is_still_zero_after_earlier_modules``; our integrated commit
-      ``9d1e5af9`` (the ``8cd4eb21`` lineage) adds the ordered pair
+      ``939d23ed`` adds the ordered pair
       ``tests/test_config.py::TestHarnessSettingsEnvironmentIsolation`` and the following observer
       class ``TestHarnessSettingsEnvironmentIsolationAfter``, plus the fixture-owned-restoration
-      paragraph in ``docs/06-backend/testing.md``. No ``tests/conftest.py`` re-pin and no
-      ``pytest_runtest_teardown`` hook is kept.
+      paragraph in ``docs/06-backend/testing.md``. The intermediate-rebase ids ``9d1e5af9`` and
+      ``8cd4eb21`` are pre-integration history and are not ancestors of this branch's HEAD. No
+      ``tests/conftest.py`` re-pin and no ``pytest_runtest_teardown`` hook is kept.
 
 record_correction:
   date: '2026-12-14'
@@ -335,11 +336,13 @@ record_correction:
     stubs accept the budgeted sweep contract (``budget_bytes``, ``staged``, ``entry_budget``,
     ``seconds_budget``) with their assertions unchanged, and the post-condition test
     ``test_the_harness_volume_budget_is_still_zero_after_earlier_modules`` asserts a later module
-    reads 0 in ``os.environ`` and in the resolved settings; (3) our integrated commit ``9d1e5af9``
-    (the ``8cd4eb21``-lineage content) adds the ordered-pair regression
+    reads 0 in ``os.environ`` and in the resolved settings; (3) our integrated commit ``939d23ed``
+    adds the ordered-pair regression
     ``tests/test_config.py::TestHarnessSettingsEnvironmentIsolation`` together with the following
     observer class ``TestHarnessSettingsEnvironmentIsolationAfter`` and the fixture-owned-
-    restoration paragraph in ``docs/06-backend/testing.md``. The earlier description and closure
+    restoration paragraph in ``docs/06-backend/testing.md``. The intermediate-rebase ids
+    ``9d1e5af9`` and ``8cd4eb21`` are pre-integration history and are not ancestors of this
+    branch's HEAD; ``939d23ed`` is the reachable integrated commit. The earlier description and closure
     lines naming the conftest re-pin, ``pytest_runtest_teardown``,
     ``TEST_RUN_LEGACY_UPLOAD_ROOT`` and the pre-rebase revisions are superseded by this correction
     and retained verbatim as history; no acceptance criterion, goal or out_of_scope item changes,
