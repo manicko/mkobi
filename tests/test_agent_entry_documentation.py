@@ -169,6 +169,14 @@ def _normalise_root_relative(token: str) -> str | None:
     if not candidate or candidate.startswith(_URL_PREFIXES):
         return None
 
+    # A markdown link target may carry a ``#fragment`` that names a heading, not
+    # a filesystem location; drop it so the link resolves to its file. A pure
+    # ``#fragment`` never reaches here - it matches ``_URL_PREFIXES`` above - so
+    # the extractor still skips it entirely.
+    candidate = candidate.split("#", 1)[0]
+    if not candidate:
+        return None
+
     # Absolute Windows path (``C:/...``). Reduce it by stripping a recognised
     # checkout-root prefix; without one it is an unrelated host location.
     if re.match(r"^[A-Za-z]:/", candidate):

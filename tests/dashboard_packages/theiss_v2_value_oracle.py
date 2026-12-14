@@ -1014,7 +1014,12 @@ def publish(expectations: ChartExpectations, *, reference_date: date) -> dict[st
             for expectation in expectations.charts.values()
         ],
         "options": [],
+        # A wire-shape filler only. The counters are zero/absent because this
+        # synthetic payload performs no coverage calculation, so the honest
+        # discriminator is ``uncomputed`` - never ``observed_only`` over zeroed
+        # counters, which task 372 forbids reading as "zero dates observed".
         "coverage": {
+            "coverage": "uncomputed",
             "observed_start": None,
             "observed_end": None,
             "observed_date_count": 0,
