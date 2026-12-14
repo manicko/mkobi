@@ -823,11 +823,33 @@ class AggregatedDataRepository(IAggregatedDataRepository):
 
         The key tests use the JSONB ``?`` operator (bind-typed as text), so the
         planner can reach the existing ``idx_aggregated_data_dims_gin`` jsonb_ops
-        index for the predicate, while every arm is bounded by a dashboard-keyed
-        index on ``aggregated_data``. Each answer stops at the first matching
-        row, so the probe is never driven by the dashboard's stored row count
-        when the key is present; the negative branch scans the dashboard's slice,
-        which the design records as the accepted cost of the readiness rule.
+        index for the predicate. Which of the three answers uses it depends on
+        the key's distribution across the whole store, and each path below was
+        measured on the delivery store at the reachable shape - a standalone
+        dashboard holding 100,000 rows as a minority of a 777,349-row table, the
+        677,349-row managed corpus being the rest - at the planner's defaults
+        (``EXPLAIN (ANALYZE, BUFFERS)``, 2026-12-14, decision `PERF-R10`):
+
+        * ``has_rows`` and a key present on this dashboard are bounded by the
+          ``dashboard_id`` prefix: an index-only scan on
+          ``idx_aggregated_data_dashboard_id`` returns one row, and the key test
+          is decided on it - 2 tuples examined, 0.017-0.031 ms. Where the
+          dashboard is the whole table the planner instead answers the present
+          ``EXISTS`` with an early-stopping scan that examines the same 2 tuples,
+          so this answer never scales with the stored slice.
+        * a key absent from this dashboard but carried by rows elsewhere in the
+          store is a **scan of the whole table** - 777,350 tuples, 3.6-4.2 s at
+          777,349 rows - because the GIN's candidate set there is every row that
+          carries the key elsewhere, and the planner prices the scan below it.
+        * a key absent from the store entirely is the GIN's **empty bitmap**: a
+          Bitmap Index Scan with 0 index tuples decides ``key_present`` without
+          touching the table - 1 tuple, 0.034 ms. Without that index this answer
+          becomes the same whole-table scan as the case above, which is why the
+          index is kept (`PERF-R10`).
+
+        ``legacy_key_present`` is ``false()`` when ``legacy_fields`` is empty and
+        costs no scan; with legacy keys it is tested the same way as the
+        canonical key and shares its two shapes.
 
         Args:
             dashboard_id: Dashboard identifier.
@@ -868,6 +890,13 @@ class AggregatedDataRepository(IAggregatedDataRepository):
 
         Kept separate so the real-PostgreSQL plan check explains the statement
         the readiness predicate actually runs.
+
+        The access path is measured, not assumed, and it differs per answer:
+        :meth:`dimension_presence` records the three paths observed on the
+        delivery store at the reachable shape (dashboard prefix for a present
+        key, a whole-table scan for a key that is absent here but common
+        elsewhere, the GIN's empty bitmap for a key absent from the store), and
+        decision `PERF-R10` rests on that measurement.
         """
         model = aggregated_data_model.AggregatedData
         scoped = model.dashboard_id == dashboard_id
