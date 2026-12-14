@@ -1,7 +1,7 @@
 id: '437'
 title: "Record the criterion fingerprint in the only evidence writer and make an achieved objective reopenable and re-achievable"
 type: implementation
-status: pending
+status: done
 priority: high
 risk: high
 roadmap_milestone: MNT-03
@@ -221,3 +221,53 @@ documentation_impact:
     to those statements; it adds no rule and changes no published contract. The optional prior_result is
     an implementation key inside an appended amendment, documented by the loader's own field docstring
     and pinned by the fixture, not a new objective-lifecycle rule.
+
+closure:
+  state: done
+  closed_by: implementor
+  closed_at: 2026-12-14
+  revision: e390908c222f7868a4780ed7605b4bef2bf04574
+  evidence:
+    - >-
+      The writer records the effective fingerprint. `planning_lifecycle.EvidenceDraft` carries an optional
+      `criterion_fingerprint`; `_evidence_document` emits it only when supplied and refuses any other value
+      with the stable `invalid-fingerprint`, naming `OBJ-NNN/Cn`, the supplied value and the effective one.
+      `roadmap.py _evidence_drafts` accepts `CRITERION|PATH|REVISION|OBSERVED[|FINGERPRINT]`: a five-part
+      row records the fingerprint, a four-part row records none, an empty fifth part is absent and a sixth
+      part is a usage refusal. The new code is reachable in
+      `test_every_declared_refusal_code_is_reachable` and `REFUSAL_CODES`.
+    - >-
+      An achieved objective reopens and re-achieves. `reopen_objective` accepts `achieved` beside
+      `deferred` and `rejected`, appends the prior result to the attributed `field: state` amendment as
+      `prior_result`, sets `active` and clears the disposition the loader refuses on an active record;
+      identity, criteria and the earlier amendment history are untouched. Reopening an `active` objective
+      is refused `wrong-state` and writes nothing (the ledger bytes are compared), and `_amend_replacement`
+      still refuses `achieved` with `achieved-objective-stale` until it is reopened.
+    - >-
+      The round trip is proven on one fixture: `test_an_achieved_objective_reopens_with_its_prior_result_and_re_achieves`
+      asserts the retained summary and every prior evidence row, then a re-achieve with the fresh
+      fingerprinted row and a `PROVEN` criterion row. `test_a_fingerprint_row_proves_the_amended_criterion`
+      asserts the written row carries the effective fingerprint and the gate's table reports `PROVEN`;
+      `test_a_fingerprint_less_row_is_stale_on_an_amended_criterion` reports `stale-evidence` with
+      "no fingerprint"; `test_the_pre_amendment_fingerprint_is_refused_after_a_strengthening` shows the
+      writer will not copy the old value forward; `test_reopening_an_active_objective_is_refused_and_writes_nothing`
+      pins the active refusal. `test_the_writer_and_the_reopen_round_trip_clear_the_stale_gate` proves the
+      before/after gate table end to end (`stale-evidence` -> reopen -> fingerprinted re-achieve ->
+      `PROVEN`, `permitted`).
+    - >-
+      The CLI protocol is intact: `test_the_cli_writes_the_fingerprint_and_a_four_part_row_without_one`
+      asserts a five-part dry run prints the `criterion_fingerprint` diff and writes nothing, the applied
+      row carries it, the four-part row carries none, a wrong value is refused `invalid-fingerprint`
+      (exit 1) and a sixth part is a usage error (exit 2).
+    - >-
+      Readings at this revision. `pytest tests/test_planning_lifecycle.py tests/test_planning_acceptance.py
+      tests/test_planning_state.py -q --no-cov` -> 205 passed, 2 failed; the two failures are the named
+      pre-existing live-corpus rows this task makes executable and does not clear:
+      `tests/test_planning_state.py::test_the_live_corpus_reports_no_stale_evidence` and
+      `::test_live_corpus_finding_classes_are_the_declared_ones`, both on the fingerprint-less
+      `OBJ-001/C8` row and cleared only by the PWF-01 re-acceptance. The same state suite with
+      `-k "not live_corpus"` is 105 passed. `roadmap.py render` reports the regions already current and
+      `roadmap.py check` reports `0 fail, 24 warn (exit 0)`, the baseline count. `ruff check` passes and
+      `mypy` reports the same 14 pre-existing errors as `HEAD` and none new. No document was edited: the
+      reopen rule is already stated in `Objective lifecycle` and `Criterion amendments`, and the evidence
+      binding in `Validation and rework`, so the diff adds no second copy.

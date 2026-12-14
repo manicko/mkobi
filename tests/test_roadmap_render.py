@@ -894,7 +894,7 @@ def test_live_check_reports_no_tree_failure(
 #: in the ``Closure`` clause of ``docs/00-overview/development-process.md``; this
 #: constant carries the value, not the contract.
 LIVE_REGION_SHA256 = (
-    "8b33e924a92c9dc758f752c3afd370399a310f2485d1fb0e0aa32407f81cc37d"
+    "c1c451a18d7a8dc2b807e4cb0c5221c35af74baf4bc357cce90724d4158c72cd"
 )
 
 
