@@ -1,7 +1,7 @@
 id: '428'
 title: "Record each amendment's change class and prove a clarifies cannot remove an obligation"
 type: implementation
-status: pending
+status: done
 priority: high
 risk: medium
 roadmap_milestone: AMC-01
@@ -229,3 +229,65 @@ documentation_impact:
     closed vocabulary and the one matrix, so a later reader cannot re-derive the incomplete policy from
     the normative text; the register row records that the code now matches the ruling. No other
     document restates the authority matrix, and none is created to duplicate it.
+
+closure:
+  state: done
+  closed_by: implementor
+  closed_at: 2026-12-14
+  revision: 3d5bea149c69b1332eafe4d3765baa8e74ebef05
+  evidence:
+    - >-
+      One field, one vocabulary, one matrix, read where it is recorded. `AmendmentRecord` gains
+      `change_class: str | None` beside `classification`, and `change_class` is not `field`: the loader
+      refuses a scope amendment that carries it (`... change_class belong only to a replacement`), so a
+      replacement keeps its own kind and recording a class never turns it into a scope reduction. The
+      closed vocabulary is `planning_authority.CHANGE_CLASSES`, the four constants the leaf already
+      declared, and a value outside it is refused with a finding naming `change_class` and all four
+      permitted values. The supplied unchanged-scope argument is gone from all three consumers: the
+      loader's `_amendment_refusals` asks `may_approve(classification, amendment.resolved_change_class,
+      approved_by)`, the CLI's `_approval_refusal(change, entry.resolved_change_class, approver)` follows
+      the proposal the approval names, and the gate asks `may_approve(classification,
+      amendment.resolved_change_class, approved_by)`. `resolved_change_class` is the single resolution
+      point, on the amendment, so no consumer keeps a default of its own.
+    - >-
+      The four-case matrix, read at all three sites with both approvers. At load
+      (`test_each_recorded_change_class_resolves_through_the_one_matrix`), at the CLI
+      (`test_each_recorded_change_class_is_decided_by_the_cli`) and at the gate
+      (`test_each_recorded_change_class_resolves_at_the_gate`): `inside-approved-scope` clears for a
+      validator and for the maintainer; `product-intent`, `mandatory-scope-expansion` and
+      `obligation-removal` are refused to a validator and clear for the maintainer, each refusal naming
+      the approver and the permitted roles. The gate refusal is `unauthorised-amendment` with
+      `OBJ-001/C1` qualified in the reason; the CLI refusal is `unauthorised-approver`; the load refusal
+      is the objective-shape finding. No consumer holds a second copy of the matrix.
+    - >-
+      The negative control, as one fixture read at three sites. A replacement with `classification:
+      clarifies`, `change_class: obligation-removal` and `authority: maintainer` is refused to
+      `approved_by: validator` at load (`test_a_clarifies_that_removes_an_obligation_is_refused_at_load`),
+      at the CLI (`test_the_cli_refuses_a_clarifies_that_removes_an_obligation`) and at the gate
+      (`test_a_clarifies_that_removes_an_obligation_is_refused_at_the_gate`), and the same record clears
+      for the maintainer at all three, so the refusal is about the approver and follows the recorded class
+      rather than the label. A role written in `authority` still authorises nothing. A class the caller
+      supplies at approval that disagrees with the record is refused as `mismatched-change-class`
+      (`test_the_cli_refuses_a_class_that_disagrees_with_the_record`), so no approval is decided on a
+      class the act invented.
+    - >-
+      Compatibility decided and proven. An amendment without `change_class` keeps the unchanged-scope
+      class, resolved once on the record, because that is the only value the mechanism has ever supplied;
+      `test_the_live_r08_replacement_keeps_the_unchanged_scope_class` reads the live `OBJ-001/C8`
+      replacement as `change_class is None`, `resolved_change_class == 'inside-approved-scope'` and
+      effective text equal to its recorded replacement, and `test_the_live_r08_replacement_resolves_at_the_gate`
+      asserts the gate records no authority refusal for the live objective. No existing amendment was
+      rewritten to add a class it never carried.
+    - >-
+      Documentation discharged with the code. `Criterion amendments` in `docs/00-overview/development-process.md`
+      now names the `change_class` field, its four-value closed vocabulary, the rule that it is not
+      `field`, the compatibility default and the one `(classification, change_class)` matrix asked by the
+      loader, the CLI and the gate with the recorded value. The decision register gains the appended
+      `AM-2-v2` row that supersedes `AM-2`, recording that the four classes are selectable and the
+      negative control is proven at `3d5bea14`; the accepted `AM-2` row is untouched.
+    - >-
+      Gates at the change's revision. `pytest tests/test_planning_state.py tests/test_planning_acceptance.py
+      tests/test_planning_lifecycle.py -q --no-cov` -> 245 passed; adding the retention and render suites
+      -> 281 passed. `roadmap.py check` -> `0 fail, 24 warn (exit 0)`, the baseline count unchanged.
+      `roadmap.py docs-audit --due` -> `current (exit 0)`. `ruff check` on every changed Python path ->
+      all checks passed. No Docker lane and no `test-all` was run, per the task's hard constraint.
