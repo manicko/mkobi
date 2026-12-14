@@ -1232,6 +1232,7 @@ def test_batch_type_parses_without_a_finding(
         "research",
         "documentation",
         "audit",
+        "bugfix",
         "batch",
     }
 

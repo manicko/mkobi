@@ -373,7 +373,7 @@ flowchart TD
     t_339["339 · ready · implementation"]
     t_364["364 · done · research"]
     t_366["366 · done · implementation"]
-    t_448["448 · ready · implementation"]
+    t_448["448 · ready · bugfix"]
     d_OBJ_009 -.-> o_OBJ_009
     d_OBJ_010 -.-> o_OBJ_010
     g_blocker_338 -.-> t_338
@@ -845,7 +845,7 @@ flowchart LR
     t_443["443 · ready · implementation"]
     t_446["446 · blocked · implementation"]
     t_447["447 · blocked · implementation"]
-    t_448["448 · ready · implementation"]
+    t_448["448 · ready · bugfix"]
     t_449["449 · blocked · research"]
     t_450["450 · pending · implementation"]
     t_456["456 · done · implementation"]

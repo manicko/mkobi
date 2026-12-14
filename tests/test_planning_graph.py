@@ -637,17 +637,21 @@ def test_priority_matrix_orders_by_weight(
             ("todo", _task("003", priority="medium")),
             ("todo", _task("002", priority="normal")),
             ("todo", _task("009", priority=None)),
+            ("todo", _task("001", priority="low")),
         ],
     )
     graph = _graph(planning_state, planning_graph, root)
     order = [record.id for record in planning_graph.ready_tasks(graph)]
     # The absent value takes the named default, the weight of ``normal``, and is
-    # then ordered after the declared ``normal`` task by number.
-    assert order == ["006", "005", "004", "003", "002", "009"]
+    # then ordered after the declared ``normal`` task by number. ``low`` is the
+    # closed table's lowest live weight (added for upstream task 453).
+    assert order == ["006", "005", "004", "003", "002", "009", "001"]
     assert (
         planning_graph.priority_weight(None)
         == planning_graph.PRIORITY_WEIGHTS[planning_graph.DEFAULT_PRIORITY]
     )
+    assert planning_graph.priority_weight("low") == 0
+    assert _details(planning_graph, graph, "priority") == []
 
 
 def test_unknown_priority_defaults_and_is_reported(

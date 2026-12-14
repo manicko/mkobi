@@ -2,7 +2,6 @@ id: '452'
 
 title: "Backlog: the APPEND path's per-row Python work (probe and merge)"
 
-type: implementation
 
 # Deliberately not milestone work: a measured follow-up queued for sizing, not part of any
 # registered milestone.

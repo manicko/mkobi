@@ -159,8 +159,8 @@ AWAITING_ACCEPTANCE = "awaiting_acceptance"
 AWAITING_DECISION = "awaiting_decision"
 
 #: The closed priority table. It is exhaustive over the live vocabulary
-#: (``high``/``medium``/``normal`` and an absent field) plus the two documented
-#: aliases, so no live value silently becomes "default" and the order stays
+#: (``critical``/``major``/``high``/``medium``/``normal``/``low`` and an absent
+#: field), so no live value silently becomes "default" and the order stays
 #: deterministic in intent. An absent or unknown value takes the named default.
 PRIORITY_WEIGHTS: Mapping[str, int] = {
     "critical": 5,
@@ -168,6 +168,7 @@ PRIORITY_WEIGHTS: Mapping[str, int] = {
     "high": 3,
     "medium": 2,
     "normal": 1,
+    "low": 0,
 }
 DEFAULT_PRIORITY = "normal"
 
@@ -223,7 +224,7 @@ MILESTONE_ACTION = (
     "record the blocker, the decision or the acceptance action that continues it"
 )
 PRIORITY_ACTION = (
-    "map the value onto critical|major|high|medium|normal or remove it"
+    "map the value onto critical|major|high|medium|normal|low or remove it"
 )
 #: Why a scheduling edge between a parent and its own member is refused, in
 #: either direction, and the action that repairs it.

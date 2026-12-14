@@ -118,9 +118,9 @@ reference, a child set and an objective union cannot be judged from one record.
 A record without ``batch_parent`` is not a member and produces no finding.
 
 ``type`` stays ``str | None`` even though :data:`TASK_TYPES` names its closed
-vocabulary: two live records declare no ``type`` (each is already one
+vocabulary: live records that declare no ``type`` each keep exactly one
 ``schema-missing-field`` warning, so a second finding would double-report the
-same absence) and a declared value outside the vocabulary is one ``task-type``
+same absence, and a declared value outside the vocabulary is one ``task-type``
 warning, never a refused record. No existing value is renamed or migrated.
 """
 
@@ -251,16 +251,17 @@ TASK_STATUSES = frozenset({
     *TERMINAL_TASK_STATUSES,
 })
 #: Required by the contract and tolerated as absent while the window is open.
-#: The live corpus carries two files without ``type`` and one without
+#: The live corpus carries five files without ``type`` and one without
 #: ``priority``; 395 dispositions each record by name rather than the loader
 #: inventing a value.
 TASK_WINDOW_REQUIRED_FIELDS = ("type", "priority")
 
-#: The closed task-type vocabulary: the six values the live queue already uses
-#: plus the batch parent. ``TaskRecord.type`` stays ``str | None`` so that a
-#: value outside this set is one ``task-type`` warning rather than a refused
-#: record, and so that the two records declaring no type keep loading. The set
-#: is additive: no existing value is renamed, normalised or migrated.
+#: The closed task-type vocabulary: the seven values the live queue already
+#: uses (including upstream's ``bugfix`` on task 448) plus the batch parent.
+#: ``TaskRecord.type`` stays ``str | None`` so that a value outside this set is
+#: one ``task-type`` warning rather than a refused record, and so that records
+#: declaring no type keep loading. The set is additive: no existing value is
+#: renamed, normalised or migrated.
 TASK_TYPES = frozenset({
     "implementation",
     "verification",
@@ -268,6 +269,7 @@ TASK_TYPES = frozenset({
     "research",
     "documentation",
     "audit",
+    "bugfix",
     "batch",
 })
 #: The one type a batch parent declares and a member must not declare.

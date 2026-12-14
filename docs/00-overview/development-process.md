@@ -123,7 +123,7 @@ The template is the schema: [task_template.yaml](../../.ai/tasks/templates/task_
 | Field | Why it matters |
 | --- | --- |
 | `id` | Stable and never reused; the anchor for findings, reports and archive references |
-| `type` | The declared kind of work: `implementation`, `verification`, `operational`, `research`, `documentation`, `audit` or `batch`. A `batch` value makes the record a batch parent (see [Execution batches](#execution-batches)); an absent or unrecognised value is a warning during the compatibility window rather than a refused record |
+| `type` | The declared kind of work: `implementation`, `verification`, `operational`, `research`, `documentation`, `audit`, `bugfix` or `batch`. A `batch` value makes the record a batch parent (see [Execution batches](#execution-batches)); an absent or unrecognised value is a warning during the compatibility window rather than a refused record |
 | `status` | The only task state. Open: `pending`, `in-progress`, `blocked`. Terminal: `done`, `accepted`, `superseded`, `archived`, `cancelled`. One live file still spells `in_progress` with an underscore, which the loader reports as a spelling warning in favour of the hyphenated form |
 | `roadmap_milestone` | The only join to the registry; without it the task contributes to no milestone |
 | `objective` | The `OBJ-NNN` objective or objectives the task serves, as a string or a list normalised to a tuple; membership is derived from it, so the ledger keeps no task list |

@@ -2,7 +2,6 @@ id: '453'
 
 title: "Backlog: the readiness presence answer for a key carried elsewhere scans the whole table"
 
-type: implementation
 
 # Deliberately not milestone work: the GIN ruling `PERF-R10` accepted this cost, and this entry
 # queues the follow-up decision rather than a milestone deliverable.
@@ -10,7 +9,7 @@ roadmap_milestone:
 
 status: pending
 
-priority: normal
+priority: low
 
 depends_on: []
 
