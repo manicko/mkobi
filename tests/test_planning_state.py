@@ -2360,6 +2360,11 @@ def test_live_corpus_finding_classes_are_the_declared_ones(
 def test_live_registry_and_ledger_load(planning_state: types.ModuleType) -> None:
     """The registry parses a YAML date and the ledger validates as one record.
 
+    ``review_by`` is optional on ``MilestoneRecord``: upstream's accepted
+    ``PERF-01`` carries no review date, so every date that is present is a
+    parsed ``date`` and at least one milestone still carries one, which proves
+    YAML date parsing without requiring an optional field.
+
     The ledger half is deliberately growth-tolerant. This test used to pin the
     live ledger to exactly ``["OBJ-001"]``; the cutover of task ``395``
     (``fc01ec46``) admitted ``OBJ-002`` .. ``OBJ-013`` beside the seeded
@@ -2374,7 +2379,11 @@ def test_live_registry_and_ledger_load(planning_state: types.ModuleType) -> None
         "registry",
     )
     assert registry.milestones
-    assert all(isinstance(row.review_by, date) for row in registry.milestones)
+    present_dates = [
+        row.review_by for row in registry.milestones if row.review_by is not None
+    ]
+    assert present_dates
+    assert all(isinstance(review_by, date) for review_by in present_dates)
     claims = [claim for row in registry.milestones for claim in row.accepts_when]
     assert claims
     assert all(isinstance(claim, str) for claim in claims)

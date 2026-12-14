@@ -1347,9 +1347,12 @@ def test_live_now_rows_name_a_real_action(
         if open_count:
             assert cell.strip() != "-", milestone.identifier
 
-    # PA-ING-06's only open task is blocked behind external input.
-    assert "282" in cells["PA-ING-06"]
-    assert "blocked -" in cells["PA-ING-06"]
+    # PA-ING-06's delivered task 282 leaves the milestone at its acceptance gate.
+    continuation = planning_graph.milestone_continuation(graph, "PA-ING-06")
+    assert cells["PA-ING-06"]
+    assert continuation.text in cells["PA-ING-06"] or (
+        cells["PA-ING-06"] == continuation.text
+    )
     # TRR-02 must not advertise 216, whose prerequisites do not exist.
     assert not cells["TRR-02"].startswith("216 -")
     continuation = planning_graph.milestone_continuation(graph, "TRR-02")

@@ -51,6 +51,12 @@ ALPHA_PATH = "docs/00-overview/alpha.md"
 TRACK_PATH = "docs/roadmap/r-pwf.md"
 EVIDENCE_PATH = "evidence/proof.txt"
 
+#: Bounded exemption for the integrated upstream milestones whose acceptance
+#: claims are still prose: the deferred retrofit task 454 migrates them into the
+#: objective model. Membership is checked against the live ledger as well, so a
+#: listed milestone that gains an objective fails instead of staying exempt.
+_LEGACY_UNMIGRATED_MILESTONES = frozenset({"PERF-01", "PERF-02", "MAINT-01"})
+
 
 def _load(name: str, path: Path) -> types.ModuleType:
     """Load one tracked module, registering it before ``exec_module``."""
@@ -2050,24 +2056,25 @@ def test_the_live_evidence_tables_carry_the_one_amended_criterion(
     planning_acceptance: types.ModuleType,
     planning_state: types.ModuleType,
 ) -> None:
-    """The live ledger's one approved replacement is R08, and only its rows carry a sub-line.
+    """The live ledger's two approved replacements are R08 and OBJ-006/C1.
 
     The claim migration of task 419 gave every milestone claim a reference, so the
-    tables resolve the referenced criterion and print its text; R08's reconstruction
-    is the only replacement in force, so ``PWF-01`` alone shows the amended pair and
+    tables resolve the referenced criterion and print its text; ``OBJ-001``/C8 is
+    R08's reconstruction and ``OBJ-006``/C1 is the amendment the planning repair
+    recorded, so ``PWF-01`` alone shows the amended pair among these milestones and
     the six published cells are unchanged. The documentation checker is replaced by
     a silent double: this test measures the evidence table, and the documentation
     lane has its own tests.
     """
     corpus = planning_state.load_corpus(_REPO_ROOT)
     assert corpus.objectives is not None
-    replacements = [
+    replacements = {
         (objective.id, amendment.criterion)
         for objective in corpus.objectives.objectives
         for amendment in objective.amendments
         if amendment.is_replacement
-    ]
-    assert replacements == [("OBJ-001", "C8")]
+    }
+    assert replacements == {("OBJ-001", "C8"), ("OBJ-006", "C1")}
     for milestone in ("PWF-01", "EB-01", "AMD-01"):
         result = planning_acceptance.milestone_accept_check(
             _REPO_ROOT, milestone, docs_checker=_QuietDocs
@@ -2261,12 +2268,26 @@ def test_every_live_claim_is_a_reference_to_a_criterion_of_its_own_milestone(
     The expected count is derived from the milestones' ``accepts_when`` entries
     rather than pinned to the corpus snapshot, so admitting a milestone with
     legitimate claims cannot turn a correct corpus red.
+
+    The bounded exemption is the integrated upstream milestones in
+    :data:`_LEGACY_UNMIGRATED_MILESTONES` whose claims are still prose pending
+    the deferred retrofit task 454: each must have no objectives in the ledger
+    and only string claims, and contributes no expected count. Any other
+    milestone keeps the strict reference rule.
     """
     corpus = planning_state.load_corpus(_REPO_ROOT)
     assert corpus.registry is not None
     assert corpus.objectives is not None
+    all_claims = [
+        claim
+        for milestone in corpus.registry.milestones
+        for claim in milestone.accepts_when
+    ]
+    assert all(isinstance(claim, str) for claim in all_claims)
     expected = sum(
-        len(milestone.accepts_when) for milestone in corpus.registry.milestones
+        len(milestone.accepts_when)
+        for milestone in corpus.registry.milestones
+        if milestone.id not in _LEGACY_UNMIGRATED_MILESTONES
     )
     assert expected > 0
     seen = 0
@@ -2276,6 +2297,12 @@ def test_every_live_claim_is_a_reference_to_a_criterion_of_its_own_milestone(
             for objective in corpus.objectives.objectives
             if objective.milestone == milestone.id
         ]
+        if milestone.id in _LEGACY_UNMIGRATED_MILESTONES:
+            assert objectives == [], milestone.id
+            assert all(
+                isinstance(claim, str) for claim in milestone.accepts_when
+            ), milestone.id
+            continue
         criteria = planning_acceptance._criterion_ids(objectives)
         assert milestone.accepts_when, milestone.id
         for position, claim in enumerate(milestone.accepts_when, start=1):
@@ -2303,15 +2330,29 @@ def test_no_live_claim_duplicates_the_criterion_it_references(
     The rule is the one ``AMD-01`` states: a claim references the criterion and
     does not copy it. A handle that is a prefix, a suffix or a substring of the
     effective statement is a copy; so is one that shares a contiguous verbatim run
-    of five or more words with it. Every live claim satisfies the rule with no
-    exemption. The expected count is derived from the milestones'
-    ``accepts_when`` entries, not pinned to the corpus snapshot.
+    of five or more words with it. Every migrated live claim satisfies the rule.
+
+    The bounded exemption is the integrated upstream milestones in
+    :data:`_LEGACY_UNMIGRATED_MILESTONES` whose claims are still prose pending
+    the deferred retrofit task 454: each must have no objectives in the ledger
+    and only string claims, and contributes no expected count. Any other
+    milestone keeps the strict duplication rule. The expected count is derived
+    from the milestones' ``accepts_when`` entries, not pinned to the corpus
+    snapshot.
     """
     corpus = planning_state.load_corpus(_REPO_ROOT)
     assert corpus.registry is not None
     assert corpus.objectives is not None
+    all_claims = [
+        claim
+        for milestone in corpus.registry.milestones
+        for claim in milestone.accepts_when
+    ]
+    assert all(isinstance(claim, str) for claim in all_claims)
     expected = sum(
-        len(milestone.accepts_when) for milestone in corpus.registry.milestones
+        len(milestone.accepts_when)
+        for milestone in corpus.registry.milestones
+        if milestone.id not in _LEGACY_UNMIGRATED_MILESTONES
     )
     assert expected > 0
     checked = 0
@@ -2321,6 +2362,12 @@ def test_no_live_claim_duplicates_the_criterion_it_references(
             for objective in corpus.objectives.objectives
             if objective.milestone == milestone.id
         ]
+        if milestone.id in _LEGACY_UNMIGRATED_MILESTONES:
+            assert objectives == [], milestone.id
+            assert all(
+                isinstance(claim, str) for claim in milestone.accepts_when
+            ), milestone.id
+            continue
         criteria = planning_acceptance._criterion_ids(objectives)
         for position, claim in enumerate(milestone.accepts_when, start=1):
             reference = planning_acceptance.resolve_claim_reference(

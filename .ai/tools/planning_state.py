@@ -1623,6 +1623,14 @@ LEGACY_TASK_FIELDS = frozenset({
     "regenerate",
     "evidence_correction",
     "refusal_payload_correction",
+    # Integrated upstream (feat/react) record fields, preserved verbatim.
+    "acceptance_note_superseded",
+    "completion_note",
+    "completion_note_required",
+    "criterion_supersession",
+    "perf_01_handover",
+    "provenance_note",
+    "renumbering_map",
 })
 
 #: Every task field the loader accepts: the typed set plus the legacy set.
