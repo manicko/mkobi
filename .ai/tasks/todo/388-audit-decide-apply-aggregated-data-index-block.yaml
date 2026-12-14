@@ -10,9 +10,9 @@ priority: high
 # 386's Phase D landed the Python-side change it kept (L1), rejected (L2) and deferred (L3/L4);
 # 389 restores the corpus-scale APPEND this task must be able to measure; 390 produces the
 # reference profile this task's numbers may be compared against; 383 restores the session
-# isolation and captured the exit status; and 381 raises the test-app ceiling that killed the
+# isolation and captured the exit status; and 392 raises the test-app ceiling that killed the
 # gate (exit 137, OOMKilled, memory.peak exactly 1 GiB), so the gate this task's Phase B-D
-# depend on can actually finish. 381 was once expected to be a no-op; the measurement removed
+# depend on can actually finish. 392 was once expected to be a no-op; the measurement removed
 # that possibility, so the edge is real. Phase A is delivered (`b1c892e6`) and is not re-opened
 # by any of these edges. Task id 387 is retired and is never reused; 382 and 391 are withdrawn
 # and their ids are never reused either.
@@ -21,7 +21,7 @@ depends_on:
   - "389"
   - "390"
   - "383"
-  - "381"
+  - "392"
 
 source_reference: df0d98c9
 source_section: "PERF-02 residual index block - the clone-diagnostic index maintenance share is 79.4 % of the clone insert, the GIN alone 54.6 % of it (W-3: a diagnostic replay, not a transferable per-row constant), the unique ((dims)::text) btree 1.68 GB live; three lanes disagreed on whether the GIN is load-bearing"
@@ -103,7 +103,7 @@ extra_context: |
   load-bearing for the readiness presence path, or dead weight?
 
   Phases B-D wait for the test gate to be restored. The restoration is **`383`** - which
-  reproduces and fixes the hang and the six `TestReconcilerLoop` failures together - and `381`
+  reproduces and fixes the hang and the six `TestReconcilerLoop` failures together - and `392`
   if it survives `383`'s evidence; `388`'s Phase B, C and D run only once that gate completes
   and reports every verdict at a pinned revision. **Phase A is delivered** - commit `b1c892e6` plus the conditions recorded with it -
   and none of these dependencies re-opens it: the gate, its sensitivity demonstration, its

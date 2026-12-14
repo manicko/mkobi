@@ -154,7 +154,7 @@ out_of_scope:
     Creating or editing `docs/roadmap/r-06-maintenance-quality.md`, the roadmap registry,
     or any `docs/` milestone page - maintainer-owned registration.
   - >-
-    The test container memory and environment strategy (381/382), the isolation defect
+    The test container memory strategy (392), the isolation defect
     (383), and the read/publication findings (385-386).
   - >-
     Changing `Makefile.ps1` targets or their behaviour; this task documents the shipped

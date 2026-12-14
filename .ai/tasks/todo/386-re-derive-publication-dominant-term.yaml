@@ -944,7 +944,7 @@ out_of_scope:
     L3 and L4 themselves: this task records their deferral and their reopening conditions; it
     does not implement, prototype or price them as delivered.
   - >-
-    The test gate, test environment and test isolation owned by MAINT-01 (tasks 381-385), and
+    The test gate, test environment and test isolation owned by MAINT-01 (tasks 383-385 and 392), and
     the command reference (task 384).
   - >-
     Re-opening the completeness derivation or the `_ScopeCensus` ruling (task 385), and

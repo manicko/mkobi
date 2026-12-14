@@ -166,7 +166,7 @@ milestones:
       - The T1 effect is reported absolutely and in percent with the run-to-run spread as the significance threshold, and whatever is not accelerated is listed with its measured share of the budget
       - The publication bimodality recorded at fixture scale is either explained at corpus scale or recorded as not reproduced there, with the observation attached
       - The PERF-01 measurement environment is reused verbatim, or a re-pin records why it moved and keeps every before/after inside one environment
-      - Task `388` resumes only after the test gate is restored - `383` landed, with `381` applied or withdrawn as a no-op - and no index-block ruling is measured against a gate that cannot complete
+      - Task `388` resumes only after the test gate is restored - `383` landed, with `392` applied or withdrawn as a no-op - and no index-block ruling is measured against a gate that cannot complete
 
   - id: MAINT-01
     track: maint

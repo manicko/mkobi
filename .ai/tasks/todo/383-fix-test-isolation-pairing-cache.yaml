@@ -81,8 +81,8 @@ extra_context: |
   What this task no longer owns, and why. The gate's **completion** - reproducing the hang and
   the six failures together and then reaching a complete `test-all`/`test-fresh` run that exits 0
   with those six cases passing, and recording it with `--durations`, total wall and slowest
-  tests - is delivered by **`381`'s criterion 3**, because the cause is the memory ceiling in
-  `381`'s own file (`docker/docker-compose.test.yml`). This task's half is the isolation defect
+  tests - is delivered by **`392`'s criterion 3**, because the cause is the memory ceiling in
+  `392`'s own file (`docker/docker-compose.test.yml`). This task's half is the isolation defect
   and the exit-status capture; the completion branch was moved out of its acceptance so a
   deliverable owned by another task's file cannot deadlock it.
 
@@ -226,7 +226,7 @@ tests_to_run:
 
 out_of_scope:
   - >-
-    The test container's memory ceiling and the one-process gate (task 381), and the
+    The test container's memory ceiling and the one-process gate (task 392), and the
     environment strategy and lane decision (task 382). The full `test` / `test-all` gate
     is not a required proof here because it is the artifact those tasks are fixing.
   - >-

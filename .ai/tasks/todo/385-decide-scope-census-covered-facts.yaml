@@ -193,7 +193,7 @@ out_of_scope:
     the `store_covered` witness; any SQL rewrite must leave the three-state coverage
     contract identical and is optional.
   - >-
-    The test-isolation defect (383), the environment work (381/382), the command reference
+    The test-isolation defect (383), the environment work (392), the command reference
     (384) and the publication path (386).
   - >-
     Adding a new operator-facing coverage metric or API surface: if a consumer does not
