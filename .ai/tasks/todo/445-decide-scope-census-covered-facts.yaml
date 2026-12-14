@@ -1,4 +1,4 @@
-id: '385'
+id: '445'
 title: "Decide whether _ScopeCensus.covered_facts is architecturally needed"
 roadmap_milestone: MAINT-01
 executor: Codex
@@ -193,8 +193,8 @@ out_of_scope:
     the `store_covered` witness; any SQL rewrite must leave the three-state coverage
     contract identical and is optional.
   - >-
-    The test-isolation defect (383), the environment work (392), the command reference
-    (384) and the publication path (386).
+    The test-isolation defect (443), the environment work (450), the command reference
+    (444) and the publication path (446).
   - >-
     Adding a new operator-facing coverage metric or API surface: if a consumer does not
     exist today, inventing one to justify the field is not in scope.

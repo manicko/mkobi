@@ -1,4 +1,4 @@
-id: '389'
+id: '448'
 
 title: "Make a corpus-scale APPEND startable: the append-overlap pass must not outlive the execution lease"
 
@@ -6,16 +6,16 @@ roadmap_milestone: TRR-01
 
 executor: DeepSeek
 
-type: bugfix
+type: implementation
 
 status: pending
 
 priority: critical
 
-# Independent of 386. The defect is pre-existing and reproduced on the pre-386 revision
+# Independent of 446. The defect is pre-existing and reproduced on the pre-446 revision
 # (`42016391`) and on the post-L1 revision (`3f81f492`) alike, so it does not wait for
-# PERF-02's licence and must not be folded into it. Task `390` depends on this task; task
-# `388` depends on both.
+# PERF-02's licence and must not be folded into it. Task `449` depends on this task; task
+# `447` depends on both.
 depends_on: []
 
 source_reference: 66f8b250
@@ -51,8 +51,8 @@ description: >-
   the fix must not trade away.
 
   **The maintainer's ruling makes this the priority.** Restoring APPEND execution at corpus
-  scale comes before the end-to-end reference profile (`390`) and the index-block decision
-  (`388`), and nothing is dispatched on the publication path ahead of it. The acceptance is
+  scale comes before the end-to-end reference profile (`449`) and the index-block decision
+  (`447`), and nothing is dispatched on the publication path ahead of it. The acceptance is
   stated exactly and is not negotiable in this task: a second publication of the recorded
   corpus onto an already-published dashboard reaches terminal completion with **one revision
   increment, one commit, 677,349 stored rows, and totals exactly doubled per key**. A fix
@@ -64,7 +64,7 @@ description: >-
   part of the acceptance path, not an obstacle to work around.
 
   This task makes a corpus-scale second publication **possible**, and proves it here. It does
-  not hand `390` a starting state: `390`'s append arm publishes onto the dashboard its own fresh
+  not hand `449` a starting state: `449`'s append arm publishes onto the dashboard its own fresh
   arm produced (its criterion P2), and the two states this run records - after the first
   publication and after the APPEND - are evidence about this run, labelled by event.
 
@@ -90,7 +90,7 @@ goals:
     with the renewal sequence, so the TRR-01 bound is evidence rather than assertion.
 
 extra_context: |
-  Where this came from. `386`'s Phase D ran oracle (c) - a second publication onto an
+  Where this came from. `446`'s Phase D ran oracle (c) - a second publication onto an
   already-published dashboard, to prove the additive merge still behaves - and the full-corpus
   form could not start on either revision. The oracle was then executed on a declared slice
   (110,000 source rows -> 80,688 stored, 8 graphs, 12 flushes) where it passed exactly: 0 of
@@ -98,19 +98,19 @@ extra_context: |
   `publication_committed` per batch. That slice also produced the first direct measurement of
   the append path's per-row cost, and it is why `overlap_ms` exists as a number at all.
 
-  Why it is not in `386`. `386`'s licensed scope (`386-publication-validation.md` §5.3)
+  Why it is not in `446`. `446`'s licensed scope (`386-publication-validation.md` §5.3)
   explicitly names this pass as "a genuine second read of the whole prepared stream on the
   append path, measured nowhere ... Named as a next measurement, not licensed". It also
   forbids every increase to a lease, a timeout or a resource - not a renewal of the existing
   lease, which this task is free to make. Fixing it under a performance commit would
-  be exactly the smuggling that licence was written to prevent. `386`'s Phase E records the
+  be exactly the smuggling that licence was written to prevent. `446`'s Phase E records the
   defect and names this task as its successor; it does not fix it.
 
   Priority and ordering, fixed by the maintainer's ruling. The order from here is: restore
   APPEND execution at corpus scale (this task), then a fresh full-corpus end-to-end profile of
-  both a fresh publication and an APPEND (task `390`, which `depends_on: ['389']` because the
+  both a fresh publication and an APPEND (task `449`, which `depends_on: ['448']` because the
   APPEND arm is only possible once this lands), and only then the index-block decision (task
-  `388`, which `depends_on: ['386', '389', '390']`). No further publication-path optimisation
+  `447`, which `depends_on: ['446', '448', '449']`). No further publication-path optimisation
   is proposed or dispatched before that profile exists, so nothing may ride with this fix.
 
   The acceptance, in the maintainer's words: "a second publication of the recorded corpus onto
@@ -119,7 +119,7 @@ extra_context: |
   commit are the atomicity contract; 677,349 is the unique-key count and not a doubled row
   count; "totals exactly doubled per key" is checked on the stored identity with the corpus's
   float tails masked by the stated twelve-significant-digit rule and nothing else masked (the
-  same rule `386`'s oracle (c) used at slice scope).
+  same rule `446`'s oracle (c) used at slice scope).
 
   What is *not* the fix, and must not be proposed:
   - raising the 120 s lease, the 3600 s deadline, the heartbeat interval or any budget
@@ -160,7 +160,7 @@ extra_context: |
     probe. Its answer is a product surface: do not narrow it.
 
   Recorded corpus, policy and envelope for the corpus-scale acceptance run (inherited from
-  `df0d98c9` and `386`; re-read the actual cgroup values at run time rather than trusting this
+  `df0d98c9` and `446`; re-read the actual cgroup values at run time rather than trusting this
   list):
   - corpus: 11 `.csv.gz` members / 34,220,706 compressed bytes; 1,044,533 source rows /
     886,198 eligible / 158,335 excluded / 677,349 stored aggregate rows / 683,911 member-pass
@@ -183,7 +183,7 @@ extra_context: |
   Evidence homes. The failing-then-passing test and the corpus-scale run record belong in the
   delivery's own record; per-run captures (lease renewal sequence, `overlap_ms`, `store_ms`,
   peak RSS, table state before and after, the per-key doubling comparison) live under
-  `.ai/tmp/389/`. Scratch is never the only copy of a durable fact, and `.ai/roadmap.yaml` is
+  `.ai/tmp/448/`. Scratch is never the only copy of a durable fact, and `.ai/roadmap.yaml` is
   never edited by this task.
 
 files:
@@ -257,9 +257,9 @@ changes:
     members published again onto that dashboard with no reset, polled to terminal, and compared
     per key against the first publication under the twelve-significant-digit float rule.
   - >-
-    State the maintainer's priority in the delivery: this fix lands alone, ahead of `390` and
-    `388`, and carries no publication-path optimisation, no L3/L4 work, no index, no schema and
-    no resource value from `386`.
+    State the maintainer's priority in the delivery: this fix lands alone, ahead of `449` and
+    `447`, and carries no publication-path optimisation, no L3/L4 work, no index, no schema and
+    no resource value from `446`.
   - >-
     Record **both** states of the acceptance run, and say which is which: the dashboard's state
     after the **first** publication (677,349 stored rows, `published_revision` 1) and its state
@@ -304,7 +304,7 @@ acceptance_criteria:
     Overlap detection's answer is unchanged, and the comparison is declared at slice scope
     because the corpus scale has no pre-fix answer to compare against: the pre-fix pass aborts
     at corpus scale (recorded in the description), so "the same results as today" is asserted on
-    the declared slice the `386` oracle already used - the first 10,000 data rows of each of the
+    the declared slice the `446` oracle already used - the first 10,000 data rows of each of the
     same eleven members, 110,000 source rows producing 80,688 stored aggregate rows across 8
     graphs and 12 flush writes - where the levels, the report contents, the digest and the
     confirmation round trip must return the same results before and after the fix. The
@@ -326,7 +326,7 @@ acceptance_criteria:
   - >-
     The delivery keeps the priority it was given: the fix is its own delivery, it carries no
     publication-path optimisation, no index, schema, partition or resource change and none of
-    `386`'s licensed scope, and the acceptance run records both of its states - after the first
+    `446`'s licensed scope, and the acceptance run records both of its states - after the first
     publication (677,349 rows, revision 1) and after the APPEND (revision 2, totals doubled) -
     labelled by event, with no claim that a successor reuses either as a starting state.
   - >-
@@ -380,8 +380,8 @@ acceptance_evidence:
     quotient, with the projection of 176-189 s from 0.26-0.28 ms per stored row and the observed
     failure at 193 s beside it.
 
-# The corpus-scale acceptance run is the manual measurement protocol (task 386 precedent), not a
-# test: its home is the delivery record plus `.ai/tmp/389/`. The commands below are the code
+# The corpus-scale acceptance run is the manual measurement protocol (task 446 precedent), not a
+# test: its home is the delivery record plus `.ai/tmp/448/`. The commands below are the code
 # gate, all documented in `.ai/context/commands.md`.
 tests_to_run:
   - '.\Makefile.ps1 test-select tests/dashboard_packages/test_batch_publication.py tests/dashboard_packages/test_batch_stage_timing.py'
@@ -410,14 +410,14 @@ out_of_scope:
   - >-
     Any index, schema, migration or partitioning change.
   - >-
-    `386`'s licensed Python-side changes; this task must not carry any of them.
+    `446`'s licensed Python-side changes; this task must not carry any of them.
   - >-
     Splitting the publication into multiple transactions or moving work outside the
     single-commit boundary.
   - >-
-    Any publication-path optimisation, the deferred L3/L4 work, the index block (task `388`) or
-    the end-to-end reference profile (task `390`): this task restores startability and lands
-    ahead of them, and `390` measures the fix rather than this task measuring the profile.
+    Any publication-path optimisation, the deferred L3/L4 work, the index block (task `447`) or
+    the end-to-end reference profile (task `449`): this task restores startability and lands
+    ahead of them, and `449` measures the fix rather than this task measuring the profile.
   - >-
-    Editing `.ai/roadmap.yaml`, the `TRR-01` milestone status, or tasks `386`, `388` and `390`.
+    Editing `.ai/roadmap.yaml`, the `TRR-01` milestone status, or tasks `446`, `447` and `449`.
     Milestone state is owned by the roadmap and the verdict lane.

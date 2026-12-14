@@ -1,6 +1,8 @@
-id: '395'
+id: '452'
 
 title: "Backlog: the APPEND path's per-row Python work (probe and merge)"
+
+type: implementation
 
 # Deliberately not milestone work: a measured follow-up queued for sizing, not part of any
 # registered milestone.
@@ -24,7 +26,7 @@ description: >-
 acceptance_criteria:
   - >-
     The probe and merge shares are either reduced by a mechanism whose before/after is measured
-    against `390`'s reference profile on both arms, or recorded as accepted with those shares
+    against `449`'s reference profile on both arms, or recorded as accepted with those shares
     and the reason.
   - >-
     The additive merge's arithmetic and the per-row value-and-count validation keep their

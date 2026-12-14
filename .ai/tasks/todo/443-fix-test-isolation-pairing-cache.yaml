@@ -1,4 +1,4 @@
-id: '383'
+id: '443'
 title: "Diagnose and fix the mixed-session defect that hangs `test-fresh`"
 roadmap_milestone: MAINT-01
 executor: DeepSeek
@@ -71,7 +71,7 @@ extra_context: |
   Two runs - 63 min 23 s and 66 min 53 s - both reach **3,247 passed / 6 failed / 10 skipped**
   and both end mid-test at
   `tests/test_data_worker.py::TestReconcilerLoop::test_shutdown_waits_for_the_offloaded_sweep_before_the_lease_is_released`,
-  with no summary line and no `MemoryError`/`OOM`/timeout text (`.ai/tmp/388/PHASE-A.md` §6.1,
+  with no summary line and no `MemoryError`/`OOM`/timeout text (`.ai/tmp/447/PHASE-A.md` §6.1,
   commit `ee0b35da`). The six failures are all `TestReconcilerLoop`, and that file passes alone
   (128 passed) and immediately after the module (133 passed). That is why this task - not a
   separate profiling task - owns the gate's restoration: the hang and the mixed-session failures
@@ -81,8 +81,8 @@ extra_context: |
   What this task no longer owns, and why. The gate's **completion** - reproducing the hang and
   the six failures together and then reaching a complete `test-all`/`test-fresh` run that exits 0
   with those six cases passing, and recording it with `--durations`, total wall and slowest
-  tests - is delivered by **`392`'s criterion 3**, because the cause is the memory ceiling in
-  `392`'s own file (`docker/docker-compose.test.yml`). This task's half is the isolation defect
+  tests - is delivered by **`450`'s criterion 3**, because the cause is the memory ceiling in
+  `450`'s own file (`docker/docker-compose.test.yml`). This task's half is the isolation defect
   and the exit-status capture; the completion branch was moved out of its acceptance so a
   deliverable owned by another task's file cannot deadlock it.
 
@@ -226,7 +226,7 @@ tests_to_run:
 
 out_of_scope:
   - >-
-    The test container's memory ceiling and the one-process gate (task 392), and the
+    The test container's memory ceiling and the one-process gate (task 450), and the
     environment strategy and lane decision (task 382). The full `test` / `test-all` gate
     is not a required proof here because it is the artifact those tasks are fixing.
   - >-
@@ -236,8 +236,8 @@ out_of_scope:
     Rewriting or reordering the two tests, weakening their counters, or skipping them in
     mixed sessions.
   - >-
-    The command-reference correction (task 384), the `_ScopeCensus.covered_facts` ruling
-    (task 385) and the publication path (386).
+    The command-reference correction (task 444), the `_ScopeCensus.covered_facts` ruling
+    (task 445) and the publication path (446).
   - >-
     General test-suite performance or fixture-scan cost; only the isolation defect and its
     reproduction are in scope.

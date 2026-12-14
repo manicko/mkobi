@@ -1,4 +1,4 @@
-id: '384'
+id: '444'
 title: "Verify the command-reference defect and correct it in both the SSOT and the mirror"
 roadmap_milestone: MAINT-01
 executor: DeepSeek
@@ -154,8 +154,8 @@ out_of_scope:
     Creating or editing `docs/roadmap/r-06-maintenance-quality.md`, the roadmap registry,
     or any `docs/` milestone page - maintainer-owned registration.
   - >-
-    The test container memory strategy (392), the isolation defect
-    (383), and the read/publication findings (385-386).
+    The test container memory strategy (450), the isolation defect
+    (443), and the read/publication findings (445-446).
   - >-
     Changing `Makefile.ps1` targets or their behaviour; this task documents the shipped
     targets, it does not alter them.

@@ -727,7 +727,28 @@ objectives:
     findings:
     - O1
     - O2
-  amendments: []
+  amendments:
+  - actor: planner
+    date: 2026-12-14
+    rationale: 'Transcription repair approved by the maintainer on 2026-12-14, resting on ruling TRR-R8:
+      migration 395 transcribed the stale roadmap.yaml `accepts_when` wording instead of the amended criterion
+      carried by r-04 at the merge base and on feat/react; the admitted statement stays unchanged and the
+      effective text is the amended wording; no obligation is removed and no new product decision is made.'
+    kind: replacement
+    state: approved
+    criterion: C1
+    replacement: 'The retained-grain specification, the decision register and every contract, operator, schema,
+      index, data-flow, frontend and reference document state **one upload operation, APPEND** with three
+      overlap levels: Level 2 — dates overlap, no matching key — publishes with an informational notice and no
+      confirmation; Level 3 — at least one aggregated key matches at the segment-graph level — warns of
+      possible double counting with exactly **Append anyway** or **Cancel**. The level is decided by keys,
+      metric values are diagnostics only, and no correction or rewrite is classified or routed; `Reset data`
+      is a separate operation. (Amended by maintainer ruling, 2026-12-10.)'
+    classification: clarifies
+    change_class: product-intent
+    authority: TRR-R8
+    approved_by: maintainer
+    approved_at: 2026-12-10
 - id: OBJ-007
   statement: 'Theiss dashboard follow-ups
 

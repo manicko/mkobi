@@ -67,10 +67,10 @@ credential. The registry wins on any disagreement, and prose outside the markers
 | [PA-ING-05](roadmap/r-01-pa-ingestion.md#pa-ing-05) | in-progress | implementor | 0 | Acceptance gate: no open task; 17 delivered task(s) await acceptance |
 | [PA-ING-06](roadmap/r-01-pa-ingestion.md#pa-ing-06) | in-progress | implementor | 0 | Acceptance gate: no open task; 21 delivered task(s) await acceptance |
 | [IA-01](roadmap/r-03-identity-access.md#ia-01) | in-progress | tech-lead | 0 | Acceptance gate: no open task; 4 delivered task(s) await acceptance |
-| [TRR-01](roadmap/r-04-theiss-row-reduction.md#trr-01) | in-progress | tech-lead | 3 | 389 - Make a corpus-scale APPEND startable: the append-overlap pass must not outlive the execution lease |
+| [TRR-01](roadmap/r-04-theiss-row-reduction.md#trr-01) | in-progress | tech-lead | 3 | 448 - Make a corpus-scale APPEND startable: the append-overlap pass must not outlive the execution lease |
 | [TRR-02](roadmap/r-04-theiss-row-reduction.md#trr-02) | in-progress | tech-lead | 11 | 309 - Verify Theiss aggregate optimization parity and performance |
 | [DAI-01](roadmap/r-05-dashboard-interaction-architecture.md#dai-01) | in-progress | tech-lead | 1 | 382 - Verify integrated interaction and performance |
-| [MAINT-01](roadmap/r-06-maintenance-quality.md#maint-01) | in-progress | tech-lead | 4 | 383 - Diagnose and fix the mixed-session defect that hangs `test-fresh` |
+| [MAINT-01](roadmap/r-06-maintenance-quality.md#maint-01) | in-progress | tech-lead | 4 | 443 - Diagnose and fix the mixed-session defect that hangs `test-fresh` |
 | [EB-01](roadmap/r-07-execution-batch.md#eb-01) | in-progress | tech-lead | 2 | 414 blocked - prerequisite 413 is blocked: external blocker: Owner `maintainer`. The `PERF-01` and `PERF-02` records live only on the independent, still-developing branch `worktree/mkobi-neon-pixel-926ae853` in `C:\py_dev\mkobi\.worktrees\neon-pixel`, which is diverged from this branch and has independently reused task ids `381`-`386`, plan number `97` and track `r-06`. That line may not be modified, merged, rebased, renumbered or cleaned now, and this branch's task `386` is `done/386-implement-shared-readiness-and-integrity_DONE.yaml`, an unrelated planning task, while plan `97` here is the outcome-driven planning workflow. The migration cannot name a record that is not present on this branch, and inventing a parallel copy would create the second state this milestone exists to remove. The blocker is therefore the integration of that line into `feat/react`, not a missing decision: the maintainer has ruled (2026-12-13), and the ruling records that both branches stay active and independent until the line is completed and integrated. |
 | [M03](roadmap/r-02-m03-release.md#m03) | blocked | maintainer | 2 | Maintainer publishes the PR workflow, runs the hosted pilot, and supplies the registry and rollback inputs |
 | [MNT-01](roadmap/r-08-maintenance.md#mnt-01) | planned | tech-lead | 0 | No open task names this milestone; owner must plan work or record the decision |
@@ -88,10 +88,10 @@ credential. The registry wins on any disagreement, and prose outside the markers
 | [PA-ING-06](roadmap/r-01-pa-ingestion.md#pa-ing-06) | in-progress | implementor | active 1 | 0 / 0 / 0 | Acceptance gate: no open task; 21 delivered task(s) await acceptance |
 | [IA-01](roadmap/r-03-identity-access.md#ia-01) | in-progress | tech-lead | active 1 | 0 / 0 / 0 | Acceptance gate: no open task; 4 delivered task(s) await acceptance |
 | [M03](roadmap/r-02-m03-release.md#m03) | blocked | maintainer | active 1 | 2 / 0 / 2 | Maintainer publishes the PR workflow, runs the hosted pilot, and supplies the registry and rollback inputs |
-| [TRR-01](roadmap/r-04-theiss-row-reduction.md#trr-01) | in-progress | tech-lead | active 3, rejected 1 | 3 / 2 / 1 | 389 - Make a corpus-scale APPEND startable: the append-overlap pass must not outlive the execution lease |
+| [TRR-01](roadmap/r-04-theiss-row-reduction.md#trr-01) | in-progress | tech-lead | active 3, rejected 1 | 3 / 2 / 1 | 448 - Make a corpus-scale APPEND startable: the append-overlap pass must not outlive the execution lease |
 | [TRR-02](roadmap/r-04-theiss-row-reduction.md#trr-02) | in-progress | tech-lead | active 3 | 11 / 7 / 4 | 309 - Verify Theiss aggregate optimization parity and performance |
 | [DAI-01](roadmap/r-05-dashboard-interaction-architecture.md#dai-01) | in-progress | tech-lead | active 1 | 1 / 1 / 0 | 382 - Verify integrated interaction and performance |
-| [MAINT-01](roadmap/r-06-maintenance-quality.md#maint-01) | in-progress | tech-lead | none | 4 / 3 / 0 | 383 - Diagnose and fix the mixed-session defect that hangs `test-fresh` |
+| [MAINT-01](roadmap/r-06-maintenance-quality.md#maint-01) | in-progress | tech-lead | none | 4 / 3 / 0 | 443 - Diagnose and fix the mixed-session defect that hangs `test-fresh` |
 | [EB-01](roadmap/r-07-execution-batch.md#eb-01) | in-progress | tech-lead | active 1 | 2 / 0 / 2 | 414 blocked - prerequisite 413 is blocked: external blocker: Owner `maintainer`. The `PERF-01` and `PERF-02` records live only on the independent, still-developing branch `worktree/mkobi-neon-pixel-926ae853` in `C:\py_dev\mkobi\.worktrees\neon-pixel`, which is diverged from this branch and has independently reused task ids `381`-`386`, plan number `97` and track `r-06`. That line may not be modified, merged, rebased, renumbered or cleaned now, and this branch's task `386` is `done/386-implement-shared-readiness-and-integrity_DONE.yaml`, an unrelated planning task, while plan `97` here is the outcome-driven planning workflow. The migration cannot name a record that is not present on this branch, and inventing a parallel copy would create the second state this milestone exists to remove. The blocker is therefore the integration of that line into `feat/react`, not a missing decision: the maintainer has ruled (2026-12-13), and the ruling records that both branches stay active and independent until the line is completed and integrated. |
 | [MNT-01](roadmap/r-08-maintenance.md#mnt-01) | planned | tech-lead | active 1 | 0 / 0 / 0 | No open task names this milestone; owner must plan work or record the decision |
 | [MNT-02](roadmap/r-08-maintenance.md#mnt-02) | planned | maintainer | active 1 | 1 / 0 / 1 | 435 blocked - The maintainer's push of the integrated `feat/react` branch. Nothing is pushed now, so no hosted CI run exists at an integrated revision; readiness clears only when that run exists, not when a workflow file is re-read. |
@@ -346,7 +346,7 @@ flowchart TD
     d_OBJ_010["decision · Base-key confirmation: implicit only, so the ledger holds the question until an owner rules"]
     g_blocker_338["blocked · prerequisite 321 is a research task whose research_verdict is not recorded, so its dependent is not released"]
     m_TRR_01["TRR-01 · Theiss row reduction and additive APPEND · in-progress"]
-    o_OBJ_006["OBJ-006 · active"]
+    o_OBJ_006["OBJ-006 · active · C1 (amended)"]
     o_OBJ_009["OBJ-009 · active"]
     o_OBJ_010["OBJ-010 · active"]
     o_OBJ_013["OBJ-013 · rejected"]
@@ -373,7 +373,7 @@ flowchart TD
     t_339["339 · ready · implementation"]
     t_364["364 · done · research"]
     t_366["366 · done · implementation"]
-    t_389["389 · ready · bugfix"]
+    t_448["448 · ready · implementation"]
     d_OBJ_009 -.-> o_OBJ_009
     d_OBJ_010 -.-> o_OBJ_010
     g_blocker_338 -.-> t_338
@@ -381,7 +381,7 @@ flowchart TD
     m_TRR_01 --> o_OBJ_009
     m_TRR_01 --> o_OBJ_010
     m_TRR_01 --> o_OBJ_013
-    m_TRR_01 --> t_389
+    m_TRR_01 --> t_448
     o_OBJ_006 --> t_319
     o_OBJ_006 --> t_320
     o_OBJ_006 --> t_321
@@ -416,7 +416,7 @@ flowchart TD
     class t_319,t_320,t_321,t_322,t_323,t_324,t_325,t_326,t_327,t_328,t_329,t_330,t_331,t_332,t_333,t_334,t_335,t_336,t_337,t_364,t_366 done
     class m_TRR_01 milestone
     class o_OBJ_006,o_OBJ_009,o_OBJ_010,o_OBJ_013 objective
-    class t_338,t_339,t_389 task
+    class t_338,t_339,t_448 task
 ```
 
 ### TRR-02 · Theiss dashboard follow-ups
@@ -567,18 +567,18 @@ flowchart TD
 ```mermaid
 flowchart TD
     m_MAINT_01["MAINT-01 · Test environment and queue hygiene · in-progress"]
-    t_383["383 · ready · implementation"]
-    t_384["384 · ready · implementation"]
-    t_385["385 · ready · research"]
-    t_392["392 · pending · implementation"]
-    m_MAINT_01 --> t_383
-    m_MAINT_01 --> t_384
-    m_MAINT_01 --> t_385
-    m_MAINT_01 --> t_392
+    t_443["443 · ready · implementation"]
+    t_444["444 · ready · implementation"]
+    t_445["445 · ready · research"]
+    t_450["450 · pending · implementation"]
+    m_MAINT_01 --> t_443
+    m_MAINT_01 --> t_444
+    m_MAINT_01 --> t_445
+    m_MAINT_01 --> t_450
     classDef milestone fill:#e0e7ff,stroke:#6366f1,color:#000000
     classDef task fill:#cfe8ff,stroke:#2f6f9f,color:#000000
     class m_MAINT_01 milestone
-    class t_383,t_384,t_385,t_392 task
+    class t_443,t_444,t_445,t_450 task
 ```
 
 ### EB-01 · Execution batches for coordinated decision cycles
@@ -687,6 +687,14 @@ A criterion is listed only when an approved replacement moved its effective text
 - Approved by: product-owner on 2026-12-12
 - Admitted: `docs/ROADMAP.md` renders a global map of every current milestone and, per current milestone, one top-down `Milestone → Objective → Task` hierarchy that includes retained done and cancelled tasks with task type, id and state labels, plus separate dependency graphs with prerequisite-to-dependent arrows and dashed external gates, and a second render is byte-identical with hand prose preserved.
 - Effective: `docs/ROADMAP.md` renders a global map of every current milestone and, per current milestone, one top-down `Milestone → Objective → Task` hierarchy that includes retained done and cancelled tasks with task type, id and state labels, plus separate dependency graphs with prerequisite-to-dependent arrows and dashed external gates, and a second render is byte-identical with hand prose preserved; hierarchy amended to include an optional batch parent by the Product Owner ruling of 2026-12-12.
+
+### OBJ-006/C1
+
+- Classification: clarifies
+- Authority: TRR-R8
+- Approved by: maintainer on 2026-12-10
+- Admitted: The retained-grain specification, the decision register and every contract, operator, schema, index, data-flow, frontend and reference document state APPEND adds and RESET + LOAD replaces, with three overlap levels and no channel-completeness rule
+- Effective: The retained-grain specification, the decision register and every contract, operator, schema, index, data-flow, frontend and reference document state **one upload operation, APPEND** with three overlap levels: Level 2 — dates overlap, no matching key — publishes with an informational notice and no confirmation; Level 3 — at least one aggregated key matches at the segment-graph level — warns of possible double counting with exactly **Append anyway** or **Cancel**. The level is decided by keys, metric values are diagnostics only, and no correction or rewrite is classified or routed; `Reset data` is a separate operation. (Amended by maintainer ruling, 2026-12-10.)
 
 ## Dependency graph
 
@@ -821,12 +829,6 @@ flowchart LR
     t_380["380 · done · documentation"]
     t_381["381 · done · documentation"]
     t_382["382 · ready · verification"]
-    t_383["383 · ready · implementation"]
-    t_386["386 · blocked · implementation"]
-    t_388["388 · blocked · implementation"]
-    t_389["389 · ready · bugfix"]
-    t_390["390 · blocked · research"]
-    t_392["392 · pending · implementation"]
     t_397["397 · done · implementation"]
     t_398["398 · done · research"]
     t_399["399 · done · implementation"]
@@ -844,6 +846,12 @@ flowchart LR
     t_434["434 · done · implementation"]
     t_435["435 · blocked · verification"]
     t_436["436 · done · implementation"]
+    t_443["443 · ready · implementation"]
+    t_446["446 · blocked · implementation"]
+    t_447["447 · blocked · implementation"]
+    t_448["448 · ready · implementation"]
+    t_449["449 · blocked · research"]
+    t_450["450 · pending · implementation"]
     g_external_282_0 -.-> t_282
     g_external_399_0 -.-> t_399
     g_external_413_0 -.-> t_413
@@ -1027,13 +1035,6 @@ flowchart LR
     t_380 --> t_381
     t_380 --> t_382
     t_381 --> t_382
-    t_383 --> t_388
-    t_383 --> t_392
-    t_386 --> t_388
-    t_389 --> t_388
-    t_389 --> t_390
-    t_390 --> t_388
-    t_392 --> t_388
     t_397 --> t_282
     t_397 --> t_401
     t_398 --> t_399
@@ -1068,12 +1069,19 @@ flowchart LR
     t_412 --> t_414
     t_413 --> t_414
     t_434 --> t_436
+    t_443 --> t_447
+    t_443 --> t_450
+    t_446 --> t_447
+    t_448 --> t_447
+    t_448 --> t_449
+    t_449 --> t_447
+    t_450 --> t_447
     classDef blocker fill:#fdecea,stroke:#c0392b,color:#7b241c
     classDef done fill:#e8f5e9,stroke:#2e7d32,color:#1b5e20
     classDef task fill:#cfe8ff,stroke:#2f6f9f,color:#000000
     class g_external_282_0,g_external_399_0,g_external_413_0,g_external_435_0,g_milestone_M03,g_unresolved_028_0,g_unresolved_106_0,g_unresolved_154_0,g_unresolved_187_0,g_unresolved_210_1,g_unresolved_216_0,g_unresolved_216_1 blocker
     class t_028,t_106,t_154,t_187,t_208,t_209,t_248,t_251,t_259,t_260,t_262,t_263,t_264,t_265,t_267,t_268,t_269,t_270,t_271,t_273,t_274,t_275,t_276,t_277,t_278,t_279,t_280,t_281,t_282,t_283,t_284,t_289,t_290,t_293,t_294,t_295,t_296,t_301,t_302,t_306,t_307,t_308,t_310,t_311,t_312,t_313,t_318,t_319,t_320,t_321,t_322,t_323,t_324,t_325,t_326,t_327,t_328,t_329,t_330,t_331,t_332,t_333,t_334,t_335,t_336,t_337,t_340,t_341,t_342,t_343,t_344,t_345,t_346,t_347,t_348,t_349,t_350,t_351,t_352,t_353,t_354,t_355,t_356,t_357,t_363,t_364,t_366,t_367,t_368,t_369,t_370,t_371,t_372,t_373,t_374,t_375,t_376,t_377,t_378,t_379,t_380,t_381,t_397,t_398,t_399,t_401,t_405,t_406,t_407,t_408,t_409,t_410,t_411,t_412,t_434,t_436 done
-    class t_210,t_216,t_252,t_309,t_314,t_315,t_316,t_338,t_358,t_359,t_360,t_361,t_362,t_365,t_382,t_383,t_386,t_388,t_389,t_390,t_392,t_413,t_414,t_435 task
+    class t_210,t_216,t_252,t_309,t_314,t_315,t_316,t_338,t_358,t_359,t_360,t_361,t_362,t_365,t_382,t_413,t_414,t_435,t_443,t_446,t_447,t_448,t_449,t_450 task
 ```
 
 ## Legend

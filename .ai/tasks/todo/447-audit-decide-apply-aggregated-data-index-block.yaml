@@ -1,4 +1,4 @@
-id: '388'
+id: '447'
 title: "Audit the aggregated_data index block, decide it, and apply only what the decision licenses"
 roadmap_milestone: PERF-02
 executor: DeepSeek
@@ -6,22 +6,22 @@ type: implementation
 status: pending
 priority: high
 
-# Ordered after 386 on purpose, and now after 389, 390 and the test-gate restoration as well.
-# 386's Phase D landed the Python-side change it kept (L1), rejected (L2) and deferred (L3/L4);
-# 389 restores the corpus-scale APPEND this task must be able to measure; 390 produces the
-# reference profile this task's numbers may be compared against; 383 restores the session
-# isolation and captured the exit status; and 392 raises the test-app ceiling that killed the
+# Ordered after 446 on purpose, and now after 448, 449 and the test-gate restoration as well.
+# 446's Phase D landed the Python-side change it kept (L1), rejected (L2) and deferred (L3/L4);
+# 448 restores the corpus-scale APPEND this task must be able to measure; 449 produces the
+# reference profile this task's numbers may be compared against; 443 restores the session
+# isolation and captured the exit status; and 450 raises the test-app ceiling that killed the
 # gate (exit 137, OOMKilled, memory.peak exactly 1 GiB), so the gate this task's Phase B-D
-# depend on can actually finish. 392 was once expected to be a no-op; the measurement removed
+# depend on can actually finish. 450 was once expected to be a no-op; the measurement removed
 # that possibility, so the edge is real. Phase A is delivered (`b1c892e6`) and is not re-opened
 # by any of these edges. Task id 387 is retired and is never reused; 382 and 391 are withdrawn
 # and their ids are never reused either.
 depends_on:
-  - "386"
-  - "389"
-  - "390"
-  - "383"
-  - "392"
+  - "446"
+  - "448"
+  - "449"
+  - "443"
+  - "450"
 
 source_reference: df0d98c9
 source_section: "PERF-02 residual index block - the clone-diagnostic index maintenance share is 79.4 % of the clone insert, the GIN alone 54.6 % of it (W-3: a diagnostic replay, not a transferable per-row constant), the unique ((dims)::text) btree 1.68 GB live; three lanes disagreed on whether the GIN is load-bearing"
@@ -73,22 +73,22 @@ goals:
     Correct the stale GIN and UPSERT documentation with the measurement, in the same delivery.
 
 extra_context: |
-  Why the index block, and why now. `386` re-derived the publication split and licensed
+  Why the index block, and why now. `446` re-derived the publication split and licensed
   Python-side changes, of which only `L1` shipped; its Phase C licensed **no** index change.
-  `386` delivers first, so the numbers below are measured against the delivered code (`L1`
-  present, `L2` absent), not the pre-386 tree.
+  `446` delivers first, so the numbers below are measured against the delivered code (`L1`
+  present, `L2` absent), not the pre-446 tree.
 
-  Correction, recorded by the maintainer's ruling on `386`'s outcome, and it moves this task
-  later rather than earlier. `386`'s Phase E landed `L1` only; the dict-level `L2` form was
+  Correction, recorded by the maintainer's ruling on `446`'s outcome, and it moves this task
+  later rather than earlier. `446`'s Phase E landed `L1` only; the dict-level `L2` form was
   rejected and removed, and `L3` and `L4` are deferred with named reopening conditions. The
   measurement window was closed unrun - the host loses ~22.8 % of wall time to minute-scale
-  bursts, so it cannot resolve a 2.6-3.2 % effect - and `386` records a measured `no-go` for
+  bursts, so it cannot resolve a 2.6-3.2 % effect - and `446` records a measured `no-go` for
   its unspent licence. What follows for this task: the index block is measured against
-  task `390`'s reference profile where the claim is **comparative** - a before/after or a
+  task `449`'s reference profile where the claim is **comparative** - a before/after or a
   figure compared across time - and a claim that is not comparative (a path observed, a
   count taken) needs no such comparison and must not invent one. Every comparative claim names
   the path it was measured on. The ordering is fixed: restore APPEND execution at corpus scale
-  (`389`), then the end-to-end profile of both paths (`390`), and only then this decision. No
+  (`448`), then the end-to-end profile of both paths (`449`), and only then this decision. No
   further publication-path optimisation is proposed or dispatched before
   that profile exists, and the index block is not an exception to it.
   The residual is the index block: on the recorded PERF-01 corpus publication is 311.558 s
@@ -102,9 +102,9 @@ extra_context: |
   independently ranked the index block first and disagreed on one question: is the GIN
   load-bearing for the readiness presence path, or dead weight?
 
-  Phases B-D wait for the test gate to be restored. The restoration is **`383`** - which
-  reproduces and fixes the hang and the six `TestReconcilerLoop` failures together - and `392`
-  if it survives `383`'s evidence; `388`'s Phase B, C and D run only once that gate completes
+  Phases B-D wait for the test gate to be restored. The restoration is **`443`** - which
+  reproduces and fixes the hang and the six `TestReconcilerLoop` failures together - and `450`
+  if it survives `443`'s evidence; `447`'s Phase B, C and D run only once that gate completes
   and reports every verdict at a pinned revision. **Phase A is delivered** - commit `b1c892e6` plus the conditions recorded with it -
   and none of these dependencies re-opens it: the gate, its sensitivity demonstration, its
   adjudicator and its baseline stand as delivered.
@@ -153,7 +153,7 @@ extra_context: |
       distribution on which the GIN is the only access path), so the criterion is satisfiable
       in both outcomes. The clone lives in a throwaway database, never the shared test
       database; the procedure, the observed paths and their `EXPLAIN` output are recorded
-      under `.ai/tmp/388/`.
+      under `.ai/tmp/447/`.
     - an **adjudicator who is not the executor that measures**: Phase A is accepted by a
       validator session that did not author the gate, and the Phase C ruling is written by a
       documentation owner dispatched by the tech lead. This is a condition of the phase, not
@@ -196,7 +196,7 @@ extra_context: |
       negative branch is the GIN's bitmap at the deployed shape and an empty GIN bitmap on the
       real corpus. The corrected text states what the measurement supports and is committed in
       Phase C, as the first commit after the standalone register commit, **not deferred to
-      Phase D** and not left in scratch: `.ai/tmp/388/PHASE-A.md` §7 must not remain the only
+      Phase D** and not left in scratch: `.ai/tmp/447/PHASE-A.md` §7 must not remain the only
       copy of the fact.
     - If the gate shows the presence arm is answered by the `dashboard_id` prefix and the GIN
       is dead weight, that is a ruling supported by a measurement - not an inference from
@@ -225,7 +225,7 @@ extra_context: |
       scope, no date/advertiser/category filters, warm, at least three reads; server
       `duration_ms` and payload bytes compared against the `df0d98c9` baseline. The baseline is
       recoverable at `git show df0d98c9:.ai/tasks/validation/perf-01-verification.md` §3, and the
-      harness is recreated under `.ai/tmp/388/` from that artefact. A regression is a revert,
+      harness is recreated under `.ai/tmp/447/` from that artefact. A regression is a revert,
       not a re-baseline.
     - The invariants hold: 677,349 stored rows on this corpus, one revision increment, one
       atomic commit after the stage timers, unchanged idempotency/revision/confirmation,
@@ -234,9 +234,9 @@ extra_context: |
     - A measured `no-go` is a valid terminal outcome under `PERF-R4`: apply nothing, record
       the withdrawal on **this task's own** reproducible evidence - the presence-arm cost and
       access path, and the measured arbiter width and bloat figures - together
-      with the residual's measured share of the publication phase and of T1 as `390` recorded
-      them, and the named next decision. `388` does not produce a publication split and must
-      not claim one; `386`'s split stands as recorded and is cited.
+      with the residual's measured share of the publication phase and of T1 as `449` recorded
+      them, and the named next decision. `447` does not produce a publication split and must
+      not claim one; `446`'s split stands as recorded and is cited.
     - **The outcome states the scale it was established at.** Whether the licence is spent or a
       `no-go` is recorded, the ruling says explicitly whether the index block's effect was
       established **at the recorded scale** - the live publication against the populated index
@@ -255,9 +255,9 @@ extra_context: |
     - Completeness, exactness, atomicity, idempotency and the APPEND additive semantics keep
       their meaning exactly; a candidate that wins only by relaxing one is rejected, not
       implemented.
-    - The corpus is insert-only. The APPEND path was unmeasured when `386` ran and is measured
-      by task `390`; any conflict-target change must exercise a second, overlapping publication
-      before acceptance, and cite `390`'s append figures rather than re-measuring them.
+    - The corpus is insert-only. The APPEND path was unmeasured when `446` ran and is measured
+      by task `449`; any conflict-target change must exercise a second, overlapping publication
+      before acceptance, and cite `449`'s append figures rather than re-measuring them.
     - `docs/09-database/indexes.md` (section `4. idx_aggregated_data_dims_gin`) and
       `docs/09-database/schema-processing.md` (the `Indexes` list and the
       `UPSERT Expression Index` section) currently claim the application emits nothing
@@ -266,7 +266,7 @@ extra_context: |
     - Per-phase acceptance: each phase's criteria are proved before the next starts. The task
       completes only when Phase D lands or Phase C records the `no-go`.
 
-  Recorded baseline and environment (inherited from `df0d98c9` and `386`; re-read the actual
+  Recorded baseline and environment (inherited from `df0d98c9` and `446`; re-read the actual
   cgroup values at run time rather than trusting this list):
     - T1 (11-archive managed import, n=3, one process): median 450.317 s, range
       433.483-472.185 s, spread 8.6 %;
@@ -302,17 +302,17 @@ extra_context: |
 
   Evidence homes. Phase A/B gate evidence, clone captures, `EXPLAIN (ANALYZE, BUFFERS)`
   output, `pgstattuple` output, the sensitivity demonstration and the GIN-absent measurement -
-  with what each established - live under `.ai/tmp/388/`. The durable decision rows live in
+  with what each established - live under `.ai/tmp/447/`. The durable decision rows live in
   `docs/00-overview/decision-register.md`.
   The corrected index and UPSERT documentation lives in `docs/09-database/indexes.md` and
   `docs/09-database/schema-processing.md`, with the licensed operator record in
   `docs/09-database/migration-index-policy.md`. Scratch is never the only copy of a durable
   fact. `.ai/roadmap.yaml` is never edited by this task.
 
-  Write boundary. This task file is authored under `.ai/tasks/todo/`; it does not edit `386`,
+  Write boundary. This task file is authored under `.ai/tasks/todo/`; it does not edit `446`,
   the plan, `.ai/roadmap.yaml`, the milestone status, or any source, test or document. The
   implementor's write scope is exactly the `files` list below, plus the scratch under
-  `.ai/tmp/388/`.
+  `.ai/tmp/447/`.
 
 files:
   - path: src/mkobi/db/repositories/aggregated_data_repo.py
@@ -409,7 +409,7 @@ changes:
     resulting `FilterReadiness` (the presence path is exercised, not the vocabulary arm). Then
     demonstrate **sensitivity to the access path**: run the same statement against a throwaway
     database clone with `idx_aggregated_data_dims_gin` dropped, record the observed paths and
-    the `EXPLAIN` output under `.ai/tmp/388/`, and keep the gate green on the delivered schema.
+    the `EXPLAIN` output under `.ai/tmp/447/`, and keep the gate green on the delivered schema.
     The GIN-absent run is recorded as **evidence about the index** whichever way it comes out:
     if the path changes, that demonstrates the gate's sensitivity; if it does not, the record
     says so and the sensitivity proof moves to a synthetic case where the path must change.
@@ -424,7 +424,7 @@ changes:
     stays a shape helper and is not weakened.
   - >-
     Phase A - baseline capture. On the unmodified tree, run the new gate and the readiness
-    suite, record the exact baseline output and `git rev-parse HEAD` under `.ai/tmp/388/`.
+    suite, record the exact baseline output and `git rev-parse HEAD` under `.ai/tmp/447/`.
     No source or schema change is made in Phase A.
   - >-
     Phase B - observe the presence arm's access path on the delivery store. Run the exact
@@ -474,7 +474,7 @@ changes:
   - >-
     Phase D - close or record the `no-go`. If Phase C records a `no-go`, apply nothing and
     record the withdrawal on this task's own reproducible evidence (the presence-arm cost and
-    access path, and the measured arbiter width and bloat figures), with the residual's shares as `390`
+    access path, and the measured arbiter width and bloat figures), with the residual's shares as `449`
     recorded them and the named next decision. The task is complete only when Phase D lands or
     Phase C records that `no-go`.
 
@@ -504,14 +504,14 @@ acceptance_criteria:
     Phase A criterion A4 - sensitivity, not a predetermined failure: the gate detects a change
     in the access path on a case where the path provably changes. The same statement is run
     against a throwaway database clone with `idx_aggregated_data_dims_gin` dropped, and the
-    observed paths with and without it are recorded under `.ai/tmp/388/`; the gate is green on
+    observed paths with and without it are recorded under `.ai/tmp/447/`; the gate is green on
     the delivered schema. If dropping the GIN changes nothing on that fixture, that is recorded
     as **evidence about the index** (not as a failed gate), and the sensitivity proof is made on
     a synthetic case where the path must change. Either outcome satisfies this criterion; an
     unsatisfiable-in-one-branch demand does not.
   - >-
     Phase A criterion A5: the baseline gate and readiness suite are recorded on the
-    unmodified tree (output plus `git rev-parse HEAD`) under `.ai/tmp/388/`, and the existing
+    unmodified tree (output plus `git rev-parse HEAD`) under `.ai/tmp/447/`, and the existing
     `TestReadinessProbePlans::test_both_probe_arms_reach_their_indexes` is extended with the
     executed presence-arm assertion so a plan-name match alone cannot satisfy it; no source or
     schema change is made in Phase A.
@@ -567,7 +567,7 @@ acceptance_criteria:
     Phase C criterion C5: a `no-go` is accepted only on this task's own reproducible evidence -
     the presence-arm cost and access path on a populated standalone
     dashboard, and the measured arbiter width and bloat figures - together with the residual's measured
-    share of the publication phase and of T1 as `390` recorded them, and a named next decision
+    share of the publication phase and of T1 as `449` recorded them, and a named next decision
     (owner and reopening condition, or a named successor). This task does not produce a
     publication split and does not claim one. The withdrawal also states whether the index
     block's effect was established at the recorded scale or only diagnostically on the clone,
@@ -619,7 +619,7 @@ acceptance_criteria:
     Phase D criterion D8: if Phase C records a `no-go`, nothing is applied and the withdrawal
     records this task's own reproducible evidence (the presence-arm cost and access path, and
     the measured arbiter width and bloat figures), the residual's measured share of the publication phase
-    and of T1 as `390` recorded them, and the named next decision.
+    and of T1 as `449` recorded them, and the named next decision.
   - >-
     Completion criterion G1: the task is complete only when Phase D lands or Phase C records
     the `no-go` - not before. A `no-go` without this task's own reproducible evidence is a
@@ -629,7 +629,7 @@ acceptance_evidence:
   - "Phase A criterion A1: the gate module's populated standalone fixture (config without `package_binding`; at least 100,000 stored rows, re-measured at 677,349), the executed `dimension_presence` call, the captured statement showing the presence path ran, and the validator session that accepted the gate named beside the executor."
   - "Phase A criterion A2: the `EXPLAIN (ANALYZE, BUFFERS)` output for the key-present and key-absent answers with rows examined, buffers and execution time, the asserted access path at default `enable_seqscan`, and the bounded present-arm assertion."
   - "Phase A criterion A3: the T2-style vocabulary-silent filtered read, the captured presence statement and the asserted `FilterReadiness` verdict."
-  - "Phase A criterion A4: the throwaway-clone run with `idx_aggregated_data_dims_gin` dropped, the observed paths recorded under `.ai/tmp/388/`, the sensitivity proof on whichever case showed the change (the clone, or the synthetic case when the clone showed none), the statement of which outcome occurred and what it says about the index, and the green run on the delivered schema."
+  - "Phase A criterion A4: the throwaway-clone run with `idx_aggregated_data_dims_gin` dropped, the observed paths recorded under `.ai/tmp/447/`, the sensitivity proof on whichever case showed the change (the clone, or the synthetic case when the clone showed none), the statement of which outcome occurred and what it says about the index, and the green run on the delivered schema."
   - "Phase A criterion A5: the recorded baseline output plus `git rev-parse HEAD`, and the extended `test_both_probe_arms_reach_their_indexes` with the executed presence-arm assertion."
   - "Phase B criterion B1: the presence-arm `EXPLAIN (ANALYZE, BUFFERS)` capture on the delivery store for the reachable shape, both answers, the access path and rows/buffers/time, and the statement that the index is used (and dropping it not considered) or the path actually taken."
   - "Phase B criterion B2: the `count(*)`, `octet_length(dims::text)` distribution and `pgstattuple` output where available, with live/total/bloat separated."
@@ -637,7 +637,7 @@ acceptance_evidence:
   - "Phase C criterion C2: the ruling's cited populated-table presence-arm measurement, not `idx_scan = 0`, with each cited figure attributed to its arm and no figure transferred between the 100,000-row dashboard inside the clone, the 677,349-row standalone dashboard on the clone, and the delivery store."
   - "Phase C criterion C3: the row's explicit 'cannot separate' statement and the empty licensed scope when it applies, including the explicit refusal of a clone-based 'dead weight' ruling and the named delivery-store shape for any ruling that rests there."
   - "Phase C criterion C4: the git history showing the standalone register commit before the first code commit, and the recorded exact licensed scope or `no-go`."
-  - "Phase C criterion C5 (if a `no-go`): this task's own reproducible evidence (the presence-arm cost and access path, and the measured arbiter width and bloat figures), the residual's shares as `390` recorded them, and the named next decision."
+  - "Phase C criterion C5 (if a `no-go`): this task's own reproducible evidence (the presence-arm cost and access path, and the measured arbiter width and bloat figures), the residual's shares as `449` recorded them, and the named next decision."
   - "Phase D criterion D1: one before/after block per applied change with median, range, spread and the accept/revert decision."
   - "Phase D criterion D2: the policy-following revision with the out-of-band build evidence, `tests/test_migration_index_policy.py` green and the `check` migration-drift lane output."
   - "Phase D criterion D3: the named coverage/refusal cases and `TestAggregateRowCaps` green, plus the reconstructed T2 `duration_ms` and payload bytes against the `df0d98c9` benchmark - the `warm 6` row (2,249.732 ms, 876,911 B) as the comparator, with the `all 9 reads` row (2,335.750 ms) named as the alternative not adopted - read from `git show df0d98c9:.ai/tasks/validation/perf-01-verification.md` §3."
@@ -645,7 +645,7 @@ acceptance_evidence:
   - "Phase D criterion D5: the invariant run (row count, revision, atomic commit, idempotency/confirmation, APPEND merge, `validate_additive_metrics`) and the peak RSS capture per run."
   - "Phase D criterion D6: the `indexes.md` and `schema-processing.md` diffs replacing the stale 'nothing GIN-indexable' claim with the measured `dims ? key` behaviour."
   - "Phase D criterion D7: the diff review showing no envelope, deadline, budget or cap change and no completeness/exactness/atomicity/idempotency/APPEND relaxation."
-  - "Phase D criterion D8 (if a `no-go`): the withdrawal record with this task's own reproducible evidence, the residual's shares as `390` recorded them, and the named next decision."
+  - "Phase D criterion D8 (if a `no-go`): the withdrawal record with this task's own reproducible evidence, the residual's shares as `449` recorded them, and the named next decision."
   - "Completion criterion G1: the delivery record showing Phase D landed or Phase C recorded the `no-go`, with the evidence named per criterion."
 
 tests_to_run:
@@ -672,7 +672,7 @@ out_of_scope:
     completeness, exactness, atomicity, idempotency or the APPEND additive semantics
     (`PERF-R3`).
   - >-
-    The preparation phase's remaining cost and the Python-side changes `386` owns: `L1` is
+    The preparation phase's remaining cost and the Python-side changes `446` owns: `L1` is
     shipped and is not re-opened here, `L2` was rejected and removed, and `L3` and `L4` are
     deferred. This task owns only the `aggregated_data` index block.
   - >-
@@ -693,8 +693,8 @@ out_of_scope:
     permitted DDL conventions are frozen; this task adds a new per-index operator-record
     section only.
   - >-
-    Editing task `386`, the batch plan `.ai/plans/97-publication-capacity-and-test-environment.md`,
+    Editing task `446`, the batch plan `.ai/plans/97-publication-capacity-and-test-environment.md`,
     `.ai/roadmap.yaml` or the `PERF-02` milestone status. Milestone state is owned by the
     roadmap and the verdict lane, not by this task.
   - >-
-    Reusing task id `387`, which is retired, or id `388`, which this task owns.
+    Reusing task id `387`, which is retired, or id `447`, which this task owns.

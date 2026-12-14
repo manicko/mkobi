@@ -1,4 +1,4 @@
-id: '390'
+id: '449'
 
 title: "Profile a fresh publication and an APPEND end to end at corpus scale, and price the staging split"
 
@@ -13,19 +13,19 @@ status: pending
 priority: high
 
 # The APPEND arm is only possible once a dashboard that already holds the corpus can be
-# re-loaded, which is what task 389 restores. Task 388 is measured against this profile and
-# declares 390 as a prerequisite, so this task sits between the two by construction.
+# re-loaded, which is what task 448 restores. Task 447 is measured against this profile and
+# declares 449 as a prerequisite, so this task sits between the two by construction.
 depends_on:
-  - "389"
+  - "448"
 
 source_reference: 76d4d62c
 
-source_section: "386 Phase D window closure and §5.4 no-go (c) - the untimed publication remainder, the decode-versus-construction split and both publication paths at corpus scale are the named successor measurements"
+source_section: "446 Phase D window closure and §5.4 no-go (c) - the untimed publication remainder, the decode-versus-construction split and both publication paths at corpus scale are the named successor measurements"
 
 source_findings: ["W-4", "D-4", "A-4", "untimed-publication-remainder", "duty-cycle", "append-per-row-cost"]
 
 description: >-
-  `386` measured one path - a fresh publication - and closed its licence as a measured
+  `446` measured one path - a fresh publication - and closed its licence as a measured
   `no-go`, because a host that loses ~23 % of wall time to minute-scale bursts cannot resolve
   the 2.6-3.2 % that its smallest change was worth. Three of its largest unknowns were never
   measured at all, and every candidate it refused was refused on a number that came from a
@@ -35,7 +35,7 @@ description: >-
   This task measures them. It produces one reference profile of both publication paths on the
   recorded eleven-member corpus, under the accepted policy and container envelope: a **fresh**
   publication, and an **APPEND** of the same corpus onto a dashboard that already holds it -
-  the production re-load shape, reachable only after task `389`. It measures the environment
+  the production re-load shape, reachable only after task `448`. It measures the environment
   it runs in as a **duty cycle** rather than as a probe minimum, because that is the figure a
   comparison must be corrected by. It measures the staging split directly, because that single
   number is the falsifier for any future record-construction change. And it measures the
@@ -44,7 +44,7 @@ description: >-
 
   This is measurement, not optimisation. No change to the publication path ships, no resource
   moves, no candidate is licensed by this task, and every number it produces is reported with
-  what it would admit and what it would refuse. Task `388`'s index-block decision may be
+  what it would admit and what it would refuse. Task `447`'s index-block decision may be
   measured only against this profile and must name which of the two paths it was measured on;
   no further publication-path optimisation is proposed or dispatched before the profile
   exists.
@@ -52,7 +52,7 @@ description: >-
 goals:
   - >-
     Produce a fresh-publication reference profile at corpus scale under the accepted policy and
-    envelope, carrying its whole-run figures and citing `386`'s recorded internal split rather
+    envelope, carrying its whole-run figures and citing `446`'s recorded internal split rather
     than re-deriving it.
   - >-
     Produce the matching APPEND reference profile by publishing the same corpus onto the
@@ -75,8 +75,8 @@ goals:
 
 extra_context: |
   Why this task exists, in the maintainer's ruling. The order from here is: restore APPEND
-  execution at corpus scale (`389`), then profile a fresh publication and an APPEND end to end
-  at corpus scale (this task), and only then decide the index block (`388`). The licence `386`
+  execution at corpus scale (`448`), then profile a fresh publication and an APPEND end to end
+  at corpus scale (this task), and only then decide the index block (`447`). The licence `446`
   held is unspendable on this host; the profile is the measurement that would let a later
   decision be taken at all. The recorded reopening condition is
   `.ai/research/386-publication-validation.md:333`: capacity reopens when one of the named
@@ -86,7 +86,7 @@ extra_context: |
   cycle this task measures is a *correction* applied to its comparisons, not an admission
   threshold, and it does not replace the spread condition.
 
-  What `386` recorded as unknown, and what this task must not leave unknown:
+  What `446` recorded as unknown, and what this task must not leave unknown:
   - `.ai/research/386-publication-validation.md` §5.3 names the untimed remainder as "plausibly
     a first-order publication cost that this split attributes to nothing" and "the named next
     measurement of a successor";
@@ -96,7 +96,7 @@ extra_context: |
     additive probe was skipped on all eight graphs, and `merge_additive_metrics` never ran, so
     the append path, `_existing_metrics_by_key`'s `dims::text` join and the second full staging
     read in `detect_append_overlap` were unmeasured by that corpus. They are measured by **this
-    task**, and every later reader cites `390`'s record for them rather than re-measuring them;
+    task**, and every later reader cites `449`'s record for them rather than re-measuring them;
   - A-4 recommends the `publication_ms - store_ms - options_ms - overlap_ms` figure as "the only
     first-order publication cost the current split cannot see";
   - `.ai/research/386-publication-window-protocol.md` §4a states what a successor window needs:
@@ -107,10 +107,10 @@ extra_context: |
     `store_ms` is roughly double the fresh path's (1.96-2.14x at 80,688 rows) and that "nothing
     in this set separates" the probe, the in-place update and the merge.
 
-  Recorded corpus, policy and envelope (inherited from `df0d98c9` and `386`; re-read the actual
+  Recorded corpus, policy and envelope (inherited from `df0d98c9` and `446`; re-read the actual
   cgroup values at run time rather than trusting this list):
   - corpus: 11 `.csv.gz` members / 34,220,706 compressed bytes, per-file sha256 recorded by
-    `386`; 1,044,533 source rows / 886,198 eligible / 158,335 excluded / 677,349 stored
+    `446`; 1,044,533 source rows / 886,198 eligible / 158,335 excluded / 677,349 stored
     aggregate rows / 683,911 member-pass rows; `expanded_bytes` 451,412,832;
     `intermediate_bytes` ~67.1 MB against the 128 MiB budget; 8 graphs; 89 flushes of 1,216-8,000
     rows at the recorded policy;
@@ -121,7 +121,7 @@ extra_context: |
   - container envelope: worker 0.5 CPU / 536,870,912 B (swap total 1,073,741,824 B), app and db
     1 CPU / 1 GiB each, Redis 0.5 CPU / 256 MiB; PostgreSQL 19.0 with `shared_buffers` 128 MB,
     `work_mem` 4 MB, `effective_cache_size` 4 GB, `jit` off, `max_connections` 100;
-  - the frozen instrument `386` established (`386-publication-optimisation.md` §9) is the
+  - the frozen instrument `446` established (`386-publication-optimisation.md` §9) is the
     comparison unit: the shipped `managed_batch_stage` events, the shipped per-flush INFO log,
     one RSS sampler, PostgreSQL statement logging off. Keep it identical on both paths, and say
     so, or re-pin it with the reason and keep every comparison inside one instrument.
@@ -132,7 +132,7 @@ extra_context: |
      that same dashboard, which already holds 677,349 rows at revision 1. Each path reports
      `store_ms`, the `finalize -> terminal` wall, `preparation` (`preparation_completed
      .duration_ms`), `options_ms`, `overlap_ms` and peak worker RSS. The internal split of
-     `store_ms` is **not** re-derived here: `386` recorded it
+     `store_ms` is **not** re-derived here: `446` recorded it
      (`.ai/research/386-publication-architecture.md` §6.3,
      `.ai/research/386-publication-validation.md` §5.4(a)) and that record stands. The two
      profiles are separate records and their denominators are never mixed.
@@ -140,7 +140,7 @@ extra_context: |
      the worker container at its declared `NanoCpus` / `Memory`, reporting floor, median, mean
      and the fraction of wall time lost to bursts, the burst duration and their rate, and the
      implied correction factor a comparison taken in this environment must apply. Why a
-     minimum-of-three probe cannot answer this question is **not** re-argued here: `386` Phase E
+     minimum-of-three probe cannot answer this question is **not** re-argued here: `446` Phase E
      criterion E5 and `.ai/research/386-publication-window-protocol.md` §4a establish it, and
      the record cites them.
   3. **The staging split.** The `iter_prepared_graph_chunks` span separated into Polars decode
@@ -163,21 +163,21 @@ extra_context: |
      the phase and a profile that omits it is incomplete.
 
   Measurement rules. Temporary instrumentation is permitted and is reverted before delivery -
-  `386`'s Phase A route-3 timers are the precedent - and the delivery proves the tree clean
+  `446`'s Phase A route-3 timers are the precedent - and the delivery proves the tree clean
   over `src` and `tests`. Per-run captures (stage events, per-flush timings, RSS samples, the
   duty-cycle log, the staging-split captures, the reset/table-state proofs, the per-key
-  comparison) live under `.ai/tmp/390/`. A run taken while another load executes is not
+  comparison) live under `.ai/tmp/449/`. A run taken while another load executes is not
   admissible: report it as not run rather than as a slow run. Numbers whose denominators differ
   are never compared; a comparison that crosses a re-pin is reported as not comparable.
 
   What this profile licenses and what it does not. It admits or refuses later work; it licenses
-  nothing itself. It is the reference `388` must measure the index block against, on both
-  paths, and a `388` claim that does not name its path is out of contract. It does not re-open
-  `386`'s recorded split (that record stands as recorded) and it does not price `L3` or `L4` as
+  nothing itself. It is the reference `447` must measure the index block against, on both
+  paths, and a `447` claim that does not name its path is out of contract. It does not re-open
+  `446`'s recorded split (that record stands as recorded) and it does not price `L3` or `L4` as
   delivered - it measures the falsifier `L3` was deferred on.
 
   Evidence homes. The durable record is `.ai/research/390-publication-reference-profile.md`.
-  Scratch is `.ai/tmp/390/`. `.ai/roadmap.yaml` is never edited by this task, and neither is
+  Scratch is `.ai/tmp/449/`. `.ai/roadmap.yaml` is never edited by this task, and neither is
   any milestone status.
 
 files:
@@ -186,7 +186,7 @@ files:
       - type: document
         name: "the reference profile - fresh and APPEND arms, the duty-cycle figure as a headline result, the staging decode/construction split, the append per-row cost decomposition, and the untimed publication remainder span, each with what it admits or refuses"
 
-  - path: .ai/tmp/390/
+  - path: .ai/tmp/449/
     targets:
       - type: file
         name: "harness, per-run captures, per-flush timings, RSS samples, the duty-cycle log, the staging-split captures, reset/table-state proofs and scratch copies - none of it shipped"
@@ -223,13 +223,13 @@ changes:
     Measure the duty cycle first, so every later comparison has a correction factor: one long
     uninstrumented run of a fixed workload in the worker container, reporting floor, median,
     mean, the fraction of wall time lost, the burst duration and rate, and the implied
-    correction. Cite `386` Phase E criterion E5 and
+    correction. Cite `446` Phase E criterion E5 and
     `.ai/research/386-publication-window-protocol.md` §4a for why a minimum-of-three probe is
     inadmissible; do not re-derive that argument.
   - >-
     Run the fresh-publication arm at corpus scale with the frozen instrument, capturing
     `store_ms`, the `finalize -> terminal` wall, `preparation`, `options_ms`, `overlap_ms` and
-    peak RSS, plus the per-flush distribution; cite `386`'s recorded split rather than
+    peak RSS, plus the per-flush distribution; cite `446`'s recorded split rather than
     re-measuring its components.
   - >-
     Run the APPEND arm on the same dashboard with the same eleven members and the same
@@ -252,7 +252,7 @@ changes:
   - >-
     Write the record: one table per arm with its denominators named, the duty-cycle correction
     applied wherever two runs are compared, each measurement's admission/refusal consequence,
-    the corrections this profile makes to `386`'s inherited figures, and the statement that the
+    the corrections this profile makes to `446`'s inherited figures, and the statement that the
     profile licenses nothing itself.
 
 acceptance_criteria:
@@ -262,7 +262,7 @@ acceptance_criteria:
     onto the dashboard that already holds 677,349 rows are each measured on the recorded corpus
     under the accepted policy and container envelope. Each arm reports its whole-run figures -
     `store_ms`, the `finalize -> terminal` wall, `preparation`, `options_ms`, `overlap_ms` and
-    peak worker RSS - and `390` does not re-open or re-derive `386`'s internal split of
+    peak worker RSS - and `449` does not re-open or re-derive `446`'s internal split of
     `store_ms`: it cites `.ai/research/386-publication-architecture.md` §6.3 and
     `.ai/research/386-publication-validation.md` §5.4(a) for that split, which stands as
     recorded. The new measurements this task owns are exactly four, in the order the criteria
@@ -272,16 +272,16 @@ acceptance_criteria:
     each denominator is named, and no figure from one arm is compared with the other without
     stating which denominator it is on.
   - >-
-    P2 - the APPEND arm starts from the dashboard `390`'s own fresh arm produced, and no
+    P2 - the APPEND arm starts from the dashboard `449`'s own fresh arm produced, and no
     substitute state counts. The fresh arm publishes the eleven members onto a fresh disposable
     dashboard; that dashboard - 677,349 stored rows at revision 1, exactly the state the fresh
     arm's record captured - is the dashboard the APPEND arm then publishes the same eleven
     members onto. The append arm is therefore self-contained: it consumes no state recorded by
     another task, and its numerical expectation is the doubling of **the fresh arm's own per-key
     values** in that same run set, never a comparison against a stored third-party state. It
-    must traverse the path `389` established, whose shape is cited rather than restated -
+    must traverse the path `448` established, whose shape is cited rather than restated -
     `AWAITING_CONFIRMATION` with `level: key_overlap`, the confirmation echo, then terminal
-    `completed` with one revision increment and one commit (`389` criterion 1). A profile taken
+    `completed` with one revision increment and one commit (`448` criterion 1). A profile taken
     on a slice, a partial corpus, a dashboard built by
     another route, or a first publication onto an empty dashboard does not satisfy this
     criterion, and the arm is reported as not run if the corpus-scale APPEND cannot start or
@@ -296,7 +296,7 @@ acceptance_criteria:
     clearly derived figure reported **beside** them - never in place of them and never as the
     value of record: the measured figure is the value of record, and a corrected one is labelled
     derived and carries the correction it applied. This task does not re-argue
-    why a minimum-of-three probe is inadmissible: `386` Phase E criterion E5 and
+    why a minimum-of-three probe is inadmissible: `446` Phase E criterion E5 and
     `.ai/research/386-publication-window-protocol.md` §4a already establish it, and are cited.
     The new deliverable is the figure itself, plus the statement of how it corrects each
     comparison in the record or why no correction was applied.
@@ -329,10 +329,10 @@ acceptance_criteria:
   - >-
     P8 - the record says what each number licenses. For every measurement the record states
     which future change it would admit and which it would refuse, names the corrections it makes
-    to the figures inherited from `386` (the 1.686 host-to-container bridge, the `execute_ms`
+    to the figures inherited from `446` (the 1.686 host-to-container bridge, the `execute_ms`
     client-encode label, the append path's unattributed 1.96-2.14x), and states that the profile
-    itself licenses no code change. It also declares the reference `388` must measure against
-    and that `388` must name which path each of its claims was measured on.
+    itself licenses no code change. It also declares the reference `447` must measure against
+    and that `447` must name which path each of its claims was measured on.
 
 acceptance_evidence:
   - >-
@@ -348,7 +348,7 @@ acceptance_evidence:
     P2: the fresh arm's own recorded end state quoted (dashboard id, 677,349 stored rows,
     revision 1) as the append arm's start, the `AWAITING_CONFIRMATION` / `key_overlap` stop and
     the confirmation echo, the terminal `completed` with one revision increment and one commit
-    cited to `389` criterion 1, and the per-key doubling compared against **the fresh arm's own
+    cited to `448` criterion 1, and the per-key doubling compared against **the fresh arm's own
     values** in the same run set; the record names the substitute states (slice, partial corpus,
     other-route dashboard, a dashboard whose revision is not the fresh arm's) that do not
     satisfy this criterion.
@@ -358,7 +358,7 @@ acceptance_evidence:
     with its denominator, the implied correction factor, and the per-comparison statement of how
     it was applied; each arm's measured figures appear as measured, with any corrected value
     shown beside them and labelled derived; the inadmissibility of the probe minimum is cited to
-    `386` Phase E criterion E5 and `.ai/research/386-publication-window-protocol.md` §4a rather
+    `446` Phase E criterion E5 and `.ai/research/386-publication-window-protocol.md` §4a rather
     than re-argued.
   - >-
     P4: the staging-split capture or differential with its method, the per-row and total decode
@@ -376,8 +376,8 @@ acceptance_evidence:
     `git status --porcelain -- src tests`, and the delivery's changed-path list showing only the
     record, the scratch and this task file.
   - >-
-    P8: the admission/refusal consequence table, the corrections to `386`'s inherited figures,
-    the no-licence statement, and the declared reference relationship to task `388` including
+    P8: the admission/refusal consequence table, the corrections to `446`'s inherited figures,
+    the no-licence statement, and the declared reference relationship to task `447` including
     the two-path naming requirement.
 
 # This task ships no code: its evidence is the profile plus the tree-clean proof, and the
@@ -395,7 +395,7 @@ out_of_scope:
   - >-
     Any code change to the publication path: no optimisation, no refactor and no new stage-event
     field. Temporary instrumentation is reverted before delivery (P7), and a profile that leaves
-    a change behind is the smuggling `386`'s licence forbade.
+    a change behind is the smuggling `446`'s licence forbade.
   - >-
     Any resource change of any kind - the worker 0.5 CPU / 512 MiB envelope, the job deadline,
     the execution lease, the aggregate/intermediate/compressed budgets, any timeout, cap or read
@@ -404,21 +404,21 @@ out_of_scope:
   - >-
     The index block and everything it owns - any GIN, secondary-btree, conflict-target,
     migration, schema or partition change, the `pgstattuple` / `avg(octet_length(dims::text))`
-    pair, and the presence-arm gate. That is task `388`, and it measures itself against this
+    pair, and the presence-arm gate. That is task `447`, and it measures itself against this
     profile rather than inside it.
   - >-
-    The APPEND defect itself. Task `389` restores startability and lands first; this task
+    The APPEND defect itself. Task `448` restores startability and lands first; this task
     measures the restored path and never repairs it.
   - >-
-    Implementing `L3` or `L4` from `386`, or re-pricing them as delivered. This task measures the
+    Implementing `L3` or `L4` from `446`, or re-pricing them as delivered. This task measures the
     falsifier `L3` was deferred on and states what it admits; it licenses and implements nothing.
   - >-
-    Re-opening `386`'s recorded split. That record stands as recorded; this task adds
+    Re-opening `446`'s recorded split. That record stands as recorded; this task adds
     measurements it never took and reports the corrections it makes to inherited figures.
   - >-
     Documentation changes beyond the one conditional correction allowed for
     `docs/03-processing/processing-api.md#managed-batch-stage-and-timing`. A contradiction the
     record finds elsewhere is reported for the planner, not edited.
   - >-
-    Editing `.ai/roadmap.yaml`, the `PERF-02` milestone status, or tasks `386`, `388` and `389`.
+    Editing `.ai/roadmap.yaml`, the `PERF-02` milestone status, or tasks `446`, `447` and `448`.
     Milestone state is owned by the roadmap and the verdict lane.

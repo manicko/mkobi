@@ -1,15 +1,15 @@
-id: '392'
+id: '450'
 title: "Raise the test-app container memory so the full gate runs in one process"
 roadmap_milestone: MAINT-01
 executor: DeepSeek
 type: implementation
 status: pending
 priority: high
-# Ordered after `383` on purpose: `383` captures the hanging run's container exit status and OOM
+# Ordered after `443` on purpose: `443` captures the hanging run's container exit status and OOM
 # flag, which is what rules memory in or out. Raising the ceiling before that fact exists would
 # spend a harness resource on an unconfirmed cause - exactly what `PERF-R9` forbids.
 depends_on:
-  - '383'
+  - '443'
 
 source_reference: df0d98c9
 source_section: "PERF-01 independent verification, R7 P3 - the full coverage gate did not complete as one process at 960a629c"
@@ -43,20 +43,20 @@ extra_context: |
   fix: one process, no cut-off, no OOM, the whole gate finishing and reporting every verdict.
 
   The declared 3 GiB value is not a result: it was measured while an error storm was inflating
-  the working set, so its derivation is void once `383` lands and its number is re-measured there.
+  the working set, so its derivation is void once `443` lands and its number is re-measured there.
 
   Why this raise is licensed. `PERF-R5` licenses it: a **test-stack** ceiling raised so a gate
   can **finish** is not a `PERF-R3` precedent - it buys completion of a gate that could not run,
   not a shorter duration of one that did. It is not a product envelope, no production limit
-  moves, and it must never be cited as one. The exit-status capture in task `383` is what
+  moves, and it must never be cited as one. The exit-status capture in task `443` is what
   justifies the value: exit 137, `OOMKilled=true`, `memory.peak` 1,073,741,824 B.
   The **duration** of `test-fresh` is not a memory question at all: the measured runs hang at
-  3,247 passed / 6 failed / 10 skipped after 63 and 66 minutes, which task `383` owns and fixes.
-  Memory is one hypothesis about that hang, and `383`'s exit-status capture is what tests it. Memory may explain a failure under pressure; it is not established as the cause
-  of the elapsed time, and this task claims nothing about the duration. Task `383` captures the hanging run's
+  3,247 passed / 6 failed / 10 skipped after 63 and 66 minutes, which task `443` owns and fixes.
+  Memory is one hypothesis about that hang, and `443`'s exit-status capture is what tests it. Memory may explain a failure under pressure; it is not established as the cause
+  of the elapsed time, and this task claims nothing about the duration. Task `443` captures the hanging run's
   container exit status and OOM flag, and this task's `depends_on` carries it: the value to raise
   the ceiling to, and whether raising it is the right lever, are read from that evidence rather
-  than assumed here. If `383`'s exit-status capture shows no memory pressure, this task is
+  than assumed here. If `443`'s exit-status capture shows no memory pressure, this task is
   **withdrawn rather than implemented** - memory is a hypothesis the measurement has not
   supported, and a fix for an unconfirmed cause is the thing `PERF-R9` exists to prevent. Nothing in
   this task's acceptance criteria changes: it still
@@ -219,7 +219,7 @@ out_of_scope:
     The stale `.ai/context/openapi.json` (closed by task 380) and any other gate that was
     red at the same revision.
   - >-
-    `.ai/context/commands.md` and `.kilo/rules/commands.md` - task 384 owns the command
+    `.ai/context/commands.md` and `.kilo/rules/commands.md` - task 444 owns the command
     reference.
   - >-
     Host-level tuning (Docker Desktop memory allocation, Windows page file) beyond

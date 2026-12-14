@@ -1,4 +1,4 @@
-id: '386'
+id: '446'
 title: "Audit, research, decide and apply the publication phase's dominant term"
 roadmap_milestone: PERF-02
 executor: DeepSeek
@@ -26,7 +26,7 @@ description: >-
   change at a time. **Nothing is edited before Phase C produces its decision.** Index work was
   in scope only if Phase A priced it and Phase C licensed it, and every index candidate would
   have had to pass the accepted read-path gates and show no read regression. Phase C licensed
-  none of it; the index block is task `388`'s, and Phase E records that.
+  none of it; the index block is task `447`'s, and Phase E records that.
 
   No number in this task is an acceptance target for the audit or the research: the
   acceptance is that the split exists and reconciles to the recorded `store_ms`, that the
@@ -45,12 +45,12 @@ description: >-
   withdrawn, and the unspent licence is recorded as exhausted rather than as a milestone
   closure: the host cannot resolve an effect below about 3 %, and the record carries the
   split, the residual and the next decision that `PERF-R4` requires of a scope closed without
-  a demonstrated effect. `PERF-02` is not closed by this - it continues through tasks `389`,
-  `390` and `388`, and it is accepted only when its own bullet 1 index evidence exists at the
+  a demonstrated effect. `PERF-02` is not closed by this - it continues through tasks `448`,
+  `449` and `447`, and it is accepted only when its own bullet 1 index evidence exists at the
   recorded scale. Phases A-D remain the history that produced that outcome; Phase E is the
   outcome. The priority from here is fixed by the same ruling: restore APPEND execution at
-  corpus scale (task `389`), then profile a fresh publication and an APPEND end to end at
-  corpus scale (task `390`), and only then decide the index block (task `388`). No further
+  corpus scale (task `448`), then profile a fresh publication and an APPEND end to end at
+  corpus scale (task `449`), and only then decide the index block (task `447`). No further
   publication-path optimisation is proposed or dispatched before that profile exists.
 
 goals:
@@ -112,14 +112,14 @@ extra_context: |
   protocol: one request carrying all eleven charts, audience `W 30-50`, empty brand scope,
   no date/advertiser/category filters, warm, at least three reads, server `duration_ms` and
   payload bytes compared with the baseline in commit `df0d98c9`; the harness is recreated
-  under `.ai/tmp/386/`; the T2 baseline is recoverable at
+  under `.ai/tmp/446/`; the T2 baseline is recoverable at
   `git show df0d98c9:.ai/tasks/validation/perf-01-verification.md` §3, and the harness is
   recreated from that artefact. An index revision also
   follows `docs/09-database/migration-index-policy.md` - including the out-of-band build on
   a populated table - and keeps `tests/test_migration_index_policy.py` green. That policy
   page is frozen in this task: if a licensed index candidate needs the out-of-band operator
   section the policy mandates (§5/§8/§10 conventions), the planner authors a separate task
-  after the Phase C decision, and that amendment is outside `386`'s write scope.
+  after the Phase C decision, and that amendment is outside `446`'s write scope.
 
   The measured internal split of `publication_committed.store_ms` at corpus scale belongs
   to Phase A, under the environment PERF-01 recorded (same policy, same container
@@ -159,14 +159,14 @@ extra_context: |
   `src/mkobi/data/storage/manager.py`, `src/mkobi/models/ingestion_batch.py` and
   `src/mkobi/db/models/aggregated_data.py` - is **read-only in Phases A and B**:
   per-flush timing, captured statements, scratch copies and clone experiments live in
-  `.ai/tmp/386/`, and no instrumentation is committed under `src/`. This task was the writer
+  `.ai/tmp/446/`, and no instrumentation is committed under `src/`. This task was the writer
   of that path in Phase D, after Phase C licensed the scope; every code target in its `files`
   list is that Phase D delivery, already made. Its remaining work is governance only - the
   Phase E record and this task file - and it edits no worker, manager or model file from here.
-  Task `389` later shares `ingestion_batch_worker.py` and lands alone before `390` and
-  `388`, so the tasks are serialised by dependency rather than by a claim of exclusive
+  Task `448` later shares `ingestion_batch_worker.py` and lands alone before `449` and
+  `447`, so the tasks are serialised by dependency rather than by a claim of exclusive
   ownership. If a measurement needs a temporary branch of the code, it is a scratch
-  copy under `.ai/tmp/386/`, never a commit on the publication files.
+  copy under `.ai/tmp/446/`, never a commit on the publication files.
 
   The recorded baseline (PERF-01 verification at 960a629c, cited by commit df0d98c9; no
   PERF-01 file needs to survive for these facts):
@@ -257,7 +257,7 @@ extra_context: |
   meaningful. Dropping indexes on a clone is not an acceptance environment and nothing is
   shipped.
 
-  Instrumentation rules: per-flush timestamps and any harness live in `.ai/tmp/386/`; do
+  Instrumentation rules: per-flush timestamps and any harness live in `.ai/tmp/446/`; do
   not ship instrumentation into `src/` in Phases A or B. Record per-flush durations so the
   bimodality question can be answered (three modes? none? one slow flush class?) at corpus
   scale. If the modes do not reproduce, record that observation with the per-flush
@@ -318,7 +318,7 @@ files:
     targets:
       - type: document
         name: "Phase D: licensed-scope plan, per-change before/after, rejected candidates, residual list"
-  - path: .ai/tmp/386/
+  - path: .ai/tmp/446/
     targets:
       - type: file
         name: "harness, per-flush captures, EXPLAIN output, index statistics, clone experiments, scratch copies and the append-only Phase A/B tree-check log"
@@ -543,7 +543,7 @@ acceptance_criteria:
     Phase C, run `git diff --quiet -- src tests alembic`; if `$LASTEXITCODE -ne 0`, stop.
     Run `git status --porcelain -- src tests alembic`; if non-empty, stop. On each success,
     append a UTC timestamp and `git rev-parse HEAD` to the monotonic append-only record
-    `.ai/tmp/386/phase-a-b-tree-checks.log`; a later re-checkpoint may be appended, never
+    `.ai/tmp/446/phase-a-b-tree-checks.log`; a later re-checkpoint may be appended, never
     overwritten. The log is evidence that the Phase A and Phase B checkpoints happened; it is
     **not** the delivery range's anchor - D7 pins the literal baseline commit
     `6e29a20293eb2e8a1e417794fef6e059735700a7`, so a permitted later re-checkpoint cannot move
@@ -637,7 +637,7 @@ acceptance_criteria:
     `df0d98c9`. The baseline is **not** lost: it is recoverable at
     `git show df0d98c9:.ai/tasks/validation/perf-01-verification.md` §3, which carries two
     rows - "all 9 reads" at 2,335.750 ms and "warm 6" at 2,249.732 ms / 876,911 B - and the
-    harness is recreated under `.ai/tmp/386/` from that artefact. **No comparator rows are
+    harness is recreated under `.ai/tmp/446/` from that artefact. **No comparator rows are
     added here**: no read-path change shipped in this task, so D6 is satisfied by absence, and
     the frozen-artefact check lives in D7. The index revision follows
     `docs/09-database/migration-index-policy.md`,
@@ -657,15 +657,15 @@ acceptance_criteria:
     `.ai/research/386-publication-architecture.md`,
     `.ai/research/386-publication-research/`,
     `.ai/research/386-publication-validation.md`,
-    `.ai/research/386-publication-optimisation.md`, `.ai/tmp/386/` and
-    `.ai/tasks/todo/386-re-derive-publication-dominant-term.yaml`; any other path fails.
+    `.ai/research/386-publication-optimisation.md`, `.ai/tmp/446/` and
+    `.ai/tasks/todo/446-re-derive-publication-dominant-term.yaml`; any other path fails.
     Every `git diff`/`git status`/`git log` check in this task asserts - an explicit
     `$LASTEXITCODE` check after `git diff --quiet`, an empty status, or a validated log; no
     `if ($diff)` that ignores the exit code. The commit-class check is scoped to the decision
     lineage and to nothing else: it validates `git log
     6e29a20293eb2e8a1e417794fef6e059735700a7..<decision commit>` - the baseline is that
     concrete commit, pinned here and in the command, not the last line of
-    `.ai/tmp/386/phase-a-b-tree-checks.log`, because A6 permits a later re-checkpoint and a
+    `.ai/tmp/446/phase-a-b-tree-checks.log`, because A6 permits a later re-checkpoint and a
     permitted append must not move the range past the delivery. The log is evidence that the
     two Phase A/B checkpoints happened; it is not the range's anchor. The decision commit is
     the newest ancestor of `HEAD` whose subject is `decision(PERF-02):`, and it must be newer
@@ -675,7 +675,7 @@ acceptance_criteria:
     decision commit is a Phase C artefacts commit `research(PERF-02):` or a Phase D code
     commit `perf(PERF-02):`; and the final decision commit is a governance commit that touches
     no `src`, `tests` or `alembic` path. Commits after the decision commit - the task-tree
-    update that authored tasks `388`-`390` and amended this task, the decision-register rows
+    update that authored tasks `447`-`449` and amended this task, the decision-register rows
     and the architecture-section amendment - are governance: they sit outside the range, D7
     does not judge them, and the range is fixed here in advance of the commits it excludes.
     Any other commit inside the range fails.
@@ -738,7 +738,7 @@ acceptance_criteria:
     odd), each batch advancing `published_revision` by exactly one and emitting exactly one
     `publication_committed`, and the atomicity proof holding on the aborted full-corpus
     attempts (677,349 rows, revision 1, no partial write, no second stage event). The
-    full-corpus form is blocked by task `389`, so the oracle is accepted at its declared slice
+    full-corpus form is blocked by task `448`, so the oracle is accepted at its declared slice
     scope and is never extrapolated to corpus scale;
     (d) the non-mutation contract is documented in the method and at its consumer - a
     "Non-mutation" paragraph in `_merge_additive_chunk` stating that the returned rows may be
@@ -806,16 +806,16 @@ acceptance_criteria:
     which is why the remaining licence could not be spent - recorded with the duty-cycle
     figure (22.8 % of wall time lost to ~2 s bursts at minute scale) and the 18.7-26.6 % spread
     on identical code;
-    (iii) capacity continues inside `PERF-02` through task `389` (restore APPEND execution at
-    corpus scale), task `390` (the reference profile of both publication paths, the duty
-    cycle, the staging split and the untimed remainder) and task `388` (the index block
+    (iii) capacity continues inside `PERF-02` through task `448` (restore APPEND execution at
+    corpus scale), task `449` (the reference profile of both publication paths, the duty
+    cycle, the staging split and the untimed remainder) and task `447` (the index block
     measured against that profile on both paths); `PERF-02` is accepted only when its own
-    bullet 1 index evidence exists at the recorded scale, which is task `388`'s, so the
+    bullet 1 index evidence exists at the recorded scale, which is task `447`'s, so the
     milestone cannot be accepted before it and no row of this task closes it;
     (iv) the reopening condition for any further Python-side change, and it is **cumulative**:
     such a change requires E4's specific condition - the decode-versus-construction split inside
     staging measured directly, the 70 %-decode falsifier applied, and RSS headroom established
-    by measurement - **as well as** a profile from task `390` showing a term worth more than the
+    by measurement - **as well as** a profile from task `449` showing a term worth more than the
     environment can resolve. E6(iv) opens nothing by itself: it is a statement of what must both
     hold, not a generic licence, and it can neither relicense `L3` nor relax `E4`'s conditions,
     its falsifier or the RSS bound. Until both hold, no further Python-side change is proposed
@@ -858,7 +858,7 @@ acceptance_evidence:
   - "Phase A criterion A3: the assumptions table and the invalidation condition for each."
   - "Phase A criterion A4: the split table with per-component seconds, shares of `store_ms` and the reconciliation arithmetic including the remainder, over at least three runs with median, range and the spread that Phase D uses as its threshold; the captured upsert statement, EXPLAIN output, `pg_stat_user_indexes`/size captures, the diagnostic index-dropped comparison, and the per-flush distribution with the bimodality statement."
   - "Phase A criterion A5: the environment manifest (images, cgroups, PostgreSQL settings, corpus, policy), the fresh-dashboard run protocol, and peak RSS per run against the 512 MiB ceiling."
-  - "Phase A criterion A6: the `git diff --quiet -- src tests alembic` exit 0 and the empty `git status --porcelain -- src tests alembic` output at the end of Phases A and B, and the append-only `.ai/tmp/386/phase-a-b-tree-checks.log` whose first two entries are the Phase A and Phase B checkpoints (`HEAD` plus UTC timestamp each) - later re-checkpoints are permitted, are appended rather than overwritten, and cannot move D7's range because it is pinned to the literal baseline commit; the green `test_batch_publication.py` run on an unmodified tree, and the manifest's corpus checksum, policy and cgroup readings declared as the manual measurement protocol."
+  - "Phase A criterion A6: the `git diff --quiet -- src tests alembic` exit 0 and the empty `git status --porcelain -- src tests alembic` output at the end of Phases A and B, and the append-only `.ai/tmp/446/phase-a-b-tree-checks.log` whose first two entries are the Phase A and Phase B checkpoints (`HEAD` plus UTC timestamp each) - later re-checkpoints are permitted, are appended rather than overwritten, and cannot move D7's range because it is pinned to the literal baseline commit; the green `test_batch_publication.py` run on an unmodified tree, and the manifest's corpus checksum, policy and cgroup readings declared as the manual measurement protocol."
   - "Phase A criterion A7: the ranked candidate table with mechanism, arithmetic, adoption cost, blast radius, verification and falsifier per entry."
   - "Phase B criterion B1: the three named lane reports, the recorded verbatim brief checksum, one session identity per lane, and the statement that each ran without a view of the others."
   - "Phase B criterion B2: each lane's mechanism, arithmetic, cost, blast radius, verification, falsifier and do-not-take list."
@@ -880,12 +880,12 @@ acceptance_evidence:
   - "Phase E criterion E3: the diff removing the fast path, the shape predicate and the divergent messages; the quoted one-authoritative-schema principle at its home; the retained `enforce_population_invariants` and `enforce_pair_sum_parity` and their model-validator call sites; and `tests/test_additive_coverage_contract.py::test_the_store_check_validates_through_the_model`, `::test_the_model_validators_call_the_shared_rules` and `::test_the_six_arms_refuse_with_the_model_class_and_sentence` green, with the 2.6-3.2 % differential and its 1.49x ratio recorded beside the rejection."
   - "Phase E criterion E4: the deferral record with L3's bridge arithmetic, its direct-measurement reopening condition and its 70 %-decode falsifier, and L4's dependency on L3 plus the RSS readings against 512 MiB; and the statement that neither was implemented, prototyped or licensed onward."
   - "Phase E criterion E5: `.ai/research/386-publication-window-protocol.md` §4a and §6 and `.ai/research/386-publication-optimisation.md` §§17-22, carrying the verbatim gate reading, the two-direction defect, the 22.8 % duty-cycle loss with its distribution, the 18.7-26.6 % spread across identical code, the not-run statement and the successor-window requirement."
-  - "Phase E criterion E6: the four-part outcome record - the licence's exhaustion with each change's disposition, the environment's ~3 % resolution limit with the 22.8 % duty-cycle figure and the 18.7-26.6 % spread, the continuation inside `PERF-02` through tasks 389/390/388 with the bullet-1 index evidence as the acceptance condition, and the reopening condition; plus the `PERF-R4` reporting evidence (E1's shares, the residual's T1 bound arithmetic, the untimed remainder named as unmeasured) quoted as a reporting requirement and explicitly not as a milestone closure."
+  - "Phase E criterion E6: the four-part outcome record - the licence's exhaustion with each change's disposition, the environment's ~3 % resolution limit with the 22.8 % duty-cycle figure and the 18.7-26.6 % spread, the continuation inside `PERF-02` through tasks 448/449/447 with the bullet-1 index evidence as the acceptance condition, and the reopening condition; plus the `PERF-R4` reporting evidence (E1's shares, the residual's T1 bound arithmetic, the untimed remainder named as unmeasured) quoted as a reporting requirement and explicitly not as a milestone closure."
   - "Phase E criterion E7: the three dispositive-conflict statements as written in the delivery record, with D1's revert rule, L1's paired deltas and the window spread quoted beside the acceptance basis, and the standing judging rule for later changes on this path."
   - "Completion criterion G2: the Phase E delivery record itself, read against each of its own criteria, with any missing input named rather than counted as passed."
 
 # Phases A and B are measurement phases: their proof is the harness and captures under
-# `.ai/tmp/386/` plus the reproducibility gates, not a test suite (task 377 precedent). The
+# `.ai/tmp/446/` plus the reproducibility gates, not a test suite (task 377 precedent). The
 # eleven-archive corpus import is the manual measurement protocol, not a test. The clean-tree
 # check is a recorded Phase A/B checkpoint in criterion A6 (two append-only entries), not a
 # delivery assertion. The first delivery line proves the gate files and policy page are
@@ -896,14 +896,14 @@ acceptance_evidence:
 # Commit-class scope. The check judges `git log
 # 6e29a20293eb2e8a1e417794fef6e059735700a7..<decision commit>` and nothing beyond it. The
 # baseline is that pinned commit, not the last line of
-# `.ai/tmp/386/phase-a-b-tree-checks.log` - the log is evidence that the two Phase A/B
+# `.ai/tmp/446/phase-a-b-tree-checks.log` - the log is evidence that the two Phase A/B
 # checkpoints happened, and A6 permits a later re-checkpoint that must not move the range.
 # The decision commit is the newest `decision(PERF-02):` ancestor of HEAD and must be newer than
 # the Phase C register commit; everything after it is governance (the task-tree update that
-# authored 388-390, the register rows, the architecture-section amendment) and is not judged by
+# authored 447-449, the register rows, the architecture-section amendment) and is not judged by
 # D7. The range is stated here before those commits exist.
 tests_to_run:
-  - 'git diff --quiet df0d98c9 -- tests/test_aggregate_row_caps.py tests/test_migration_index_policy.py tests/dashboard_packages/test_dashboard_query_coverage.py docs/09-database/migration-index-policy.md; if ($LASTEXITCODE -ne 0) { throw "gate artefacts changed since df0d98c9" }; git diff --quiet -- src tests alembic; if ($LASTEXITCODE -ne 0) { throw "src/tests/alembic tree is dirty at delivery" }; $status = git status --porcelain -- src tests alembic; if ($status) { throw "uncommitted src/tests/alembic paths: $status" }; $all = git status --porcelain; $exempt = "^(.. )?(\.ai/research/386-publication-(architecture|validation|optimisation)\.md|\.ai/research/386-publication-research/|\.ai/tmp/386/|\.ai/tasks/todo/386-re-derive-publication-dominant-term\.yaml)"; $outside = $all | Where-Object { $_ -notmatch $exempt }; if ($outside) { throw "tree dirty outside the listed task artefacts: $outside" }'
+  - 'git diff --quiet df0d98c9 -- tests/test_aggregate_row_caps.py tests/test_migration_index_policy.py tests/dashboard_packages/test_dashboard_query_coverage.py docs/09-database/migration-index-policy.md; if ($LASTEXITCODE -ne 0) { throw "gate artefacts changed since df0d98c9" }; git diff --quiet -- src tests alembic; if ($LASTEXITCODE -ne 0) { throw "src/tests/alembic tree is dirty at delivery" }; $status = git status --porcelain -- src tests alembic; if ($status) { throw "uncommitted src/tests/alembic paths: $status" }; $all = git status --porcelain; $exempt = "^(.. )?(\.ai/research/386-publication-(architecture|validation|optimisation)\.md|\.ai/research/386-publication-research/|\.ai/tmp/446/|\.ai/tasks/todo/446-re-derive-publication-dominant-term\.yaml)"; $outside = $all | Where-Object { $_ -notmatch $exempt }; if ($outside) { throw "tree dirty outside the listed task artefacts: $outside" }'
   - '$baseline = "6e29a20293eb2e8a1e417794fef6e059735700a7"; git cat-file -e "$baseline^{commit}"; if ($LASTEXITCODE -ne 0) { throw "the pinned Phase A/B baseline commit is missing" }; $decisionLine = git log --format="%H %s" HEAD | Where-Object { $_ -match "^[0-9a-f]{40} decision\(PERF-02\):" } | Select-Object -First 1; if ($LASTEXITCODE -ne 0) { throw "git log failed" }; if (-not $decisionLine) { throw "no decision(PERF-02): commit found on HEAD" }; $decision = $decisionLine.Split(" ")[0]; $commits = git log --format=%s --reverse "$baseline..$decision"; if ($LASTEXITCODE -ne 0) { throw "git log failed" }; if (-not $commits) { throw "no commits in the decision lineage" }; if ($commits.Count -lt 2) { throw "the decision range ends at the Phase C register commit - a decision(PERF-02): commit recording the Phase E adjudication must exist and be newer than it" }; $first = $commits | Select-Object -First 1; if ($first -notmatch "^decision\(PERF-02\):") { throw "first commit after the baseline is not the Phase C register commit" }; $firstSha = (git rev-list --reverse "$baseline..$decision" | Select-Object -First 1); if ($LASTEXITCODE -ne 0) { throw "git rev-list failed" }; $files = git show --name-only --format= $firstSha; if ($LASTEXITCODE -ne 0) { throw "git show failed" }; if ($files -ne "docs/00-overview/decision-register.md") { throw "the Phase C register commit is not alone: $files" }; $last = $commits | Select-Object -Last 1; if ($last -notmatch "^decision\(PERF-02\):") { throw "the decision range does not end at a decision(PERF-02): governance commit" }; $touched = git show --name-only --format= $decision; if ($LASTEXITCODE -ne 0) { throw "git show failed" }; $code = $touched | Where-Object { $_ -match "^(src|tests|alembic)/" }; if ($code) { throw "the decision commit is not governance-only: $code" }; $middle = $commits | Select-Object -Skip 1 | Select-Object -SkipLast 1; $bad = $middle | Where-Object { $_ -notmatch "^(research|perf)\(PERF-02\):" }; if ($bad) { throw "commit outside the allowed Phase C/D classes inside the decision range: $bad" }'
   - '.\Makefile.ps1 test-select tests/test_additive_coverage_contract.py tests/test_storage_manager.py'
   - '.\Makefile.ps1 test-select tests/dashboard_packages/test_batch_publication.py tests/dashboard_packages/test_batch_stage_timing.py tests/dashboard_packages/test_batch_preparation.py tests/dashboard_packages/test_batch_null_aggregates.py'
@@ -918,13 +918,13 @@ out_of_scope:
     The APPEND defect: a dashboard that already holds the recorded corpus (677,349 stored
     rows) cannot be re-loaded, because `detect_append_overlap`'s second full staging pass
     (0.25-0.28 ms per stored row, 171-189 s projected at corpus scale) outlives the 120 s
-    execution lease. That is task `389`. It is independent of this licence, must not ride on
+    execution lease. That is task `448`. It is independent of this licence, must not ride on
     a `perf(PERF-02):` commit, and is the first priority of the ruling this task records.
   - >-
     The aggregated-data index block - any GIN, secondary-btree, conflict-target, migration,
     schema or partition change, the `pgstattuple` / `avg(octet_length(dims::text))` pair, and
-    the presence-arm gate that must exist before any GIN decision. That is task `388`, and it
-    may be measured only against task `390`'s reference profile, on both publication paths.
+    the presence-arm gate that must exist before any GIN decision. That is task `447`, and it
+    may be measured only against task `449`'s reference profile, on both publication paths.
     No index work was licensed by Phase C and none is absorbed here.
   - >-
     The end-to-end reference profile - a fresh publication and an APPEND on the recorded
@@ -932,7 +932,7 @@ out_of_scope:
     `options_ms`, `overlap_ms`, peak worker RSS and the per-phase components; the environment
     measured as a duty cycle; the decode-versus-construction split inside staging; the append
     path's per-row cost; and the untimed publication remainder measured as a span. That is
-    task `390`. This task records the closure and names those measurements; it does not take
+    task `449`. This task records the closure and names those measurements; it does not take
     them.
   - >-
     Any resource change of any kind - the worker 0.5 CPU / 512 MiB envelope, the job
@@ -944,10 +944,10 @@ out_of_scope:
     L3 and L4 themselves: this task records their deferral and their reopening conditions; it
     does not implement, prototype or price them as delivered.
   - >-
-    The test gate, test environment and test isolation owned by MAINT-01 (tasks 383-385 and 392), and
-    the command reference (task 384).
+    The test gate, test environment and test isolation owned by MAINT-01 (tasks 443-445 and 450), and
+    the command reference (task 444).
   - >-
-    Re-opening the completeness derivation or the `_ScopeCensus` ruling (task 385), and
+    Re-opening the completeness derivation or the `_ScopeCensus` ruling (task 445), and
     re-opening the read-path **contract**: both are inputs, not variables. The T2
     re-measurement is a regression check against the accepted `df0d98c9` baseline, not a
     redesign. The 69.2 % share itself is not disputed: this task explains and acts on it.
@@ -960,7 +960,7 @@ out_of_scope:
     one of them.
   - >-
     Amending `docs/09-database/migration-index-policy.md`. The page is frozen and
-    byte-identical to `df0d98c9`; if task `388` needs the out-of-band operator section the
+    byte-identical to `df0d98c9`; if task `447` needs the out-of-band operator section the
     policy mandates, the planner authors it there, not here.
   - >-
     Editing `.ai/roadmap.yaml` or the `PERF-02` milestone status. Milestone state is owned by

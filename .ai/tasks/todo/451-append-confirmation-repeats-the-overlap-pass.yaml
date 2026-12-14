@@ -1,6 +1,8 @@
-id: '394'
+id: '451'
 
 title: "Backlog: the APPEND confirmation pays the overlap pass twice"
+
+type: implementation
 
 # Deliberately not milestone work: it is a measured follow-up queued for sizing, not part of
 # any registered milestone, and no milestone is claimed.

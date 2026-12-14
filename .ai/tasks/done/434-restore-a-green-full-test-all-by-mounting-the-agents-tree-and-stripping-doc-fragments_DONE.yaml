@@ -286,3 +286,26 @@ closure:
       formatted", and the gate's own lint scope (`ruff check src tests alembic/env.py alembic/versions`)
       passes; the only formatting drift ruff reports on the tree is the pre-existing preview-style
       drift in the `tests/test_planning_*.py` and planning-move modules, untouched by this task.
+    - >-
+      Integrated-revision actualisation (2026-12-14, recorded in `record_correction` below): the
+      final implementation, delivered by commit `b47167bb` on the rebased line, mounts
+      `../.agents:/app/.agents:ro` on `test-app` in `docker/docker-compose.test.yml` and pins
+      fragment normalisation in upstream's `_normalise_root_relative` (upstream `f4a1a42c`) with
+      `tests/test_agent_entry_documentation.py::TestPathResolverStripsDocumentFragments`
+      (anchored target resolves, missing anchored path fails, pure fragment is not a path);
+      `_path_exists` stays upstream/simple and no fragment strip is duplicated in it.
+
+record_correction:
+  date: '2026-12-14'
+  attributed: 'Planner; maintainer instruction of 2026-12-14 for the integrated feat/react revision'
+  note: >-
+    The description, goal and acceptance criteria above say the fragment is stripped in
+    `_path_exists` (one clause already allowed `_normalise_root_relative` where the reading favours
+    it) and the closure evidence cites the pre-integration revision `8b4ed512`. At the integrated
+    revision the final implementation is: `docker/docker-compose.test.yml` adds the read-only
+    `../.agents:/app/.agents:ro` mount on `test-app`, and the Markdown `#fragment` strip lives in
+    upstream's `_normalise_root_relative` (`f4a1a42c`), pinned by
+    `tests/test_agent_entry_documentation.py::TestPathResolverStripsDocumentFragments` in commit
+    `b47167bb`; `_path_exists` remains upstream/simple. The original text and evidence stay as
+    history; the superseded mechanism clause is replaced by this correction and the record's
+    closure remains `done`.

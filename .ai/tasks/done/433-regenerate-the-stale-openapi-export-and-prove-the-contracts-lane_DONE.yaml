@@ -199,3 +199,23 @@ closure:
       schema-missing-field rows; one task-status row). No new warning class or instance is introduced.
     - >-
       `uv run --no-sync python -m pytest tests/test_planning_docs.py -q --no-cov` is `33 passed`.
+    - >-
+      Integrated-revision actualisation (2026-12-14, recorded in `record_correction` below): at the
+      integrated revision `.ai/context/openapi.json` and
+      `frontend/src/shared/api/generated/api.ts` are byte-identical to the upstream artifact at
+      `f4a1a42c` (task 393) - `git diff f4a1a42c HEAD -- .ai/context/openapi.json
+      frontend/src/shared/api/generated/api.ts` is empty - so 433 is satisfied by the identical
+      upstream export and our own re-export commit produces no new diff; no new export is claimed.
+
+record_correction:
+  date: '2026-12-14'
+  attributed: 'Planner; maintainer instruction of 2026-12-14 for the integrated feat/react revision'
+  note: >-
+    The artifact commit `03a3f325` and the before/after export transcript in the closure evidence
+    above describe the pre-integration line. On integration the re-export commit became empty:
+    upstream (`f4a1a42c`, task 393; also `30f5eda6`) already carries the identical
+    `.ai/context/openapi.json` and `frontend/src/shared/api/generated/api.ts`, and
+    `git diff f4a1a42c HEAD -- .ai/context/openapi.json frontend/src/shared/api/generated/api.ts`
+    is empty at this revision. The task is therefore satisfied by the identical upstream artifact
+    at the integrated revision, not by a new export from this line; the original record is retained
+    verbatim as history and its acceptance criteria and out_of_scope are unchanged.

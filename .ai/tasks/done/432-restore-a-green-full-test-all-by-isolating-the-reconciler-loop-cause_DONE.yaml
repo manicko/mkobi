@@ -306,3 +306,41 @@ closure:
       Planning suites on the host at c2c6bb3f: the ten planning, render and move modules are
       ``464 passed`` in 180.95 s. ``uv run --no-sync ruff check`` and ``ruff format --check`` are
       clean on ``tests/conftest.py`` and ``tests/test_config.py``.
+    - >-
+      Integrated-revision actualisation (2026-12-14, recorded in ``record_correction`` below): the
+      root fix is upstream commit ``4738869d``, which raises ``UPLOAD__DATA_VOLUME_BUDGET_BYTES``
+      through ``monkeypatch`` in ``tests/test_config.py::TestSettingsBase.clean_env``, aligns the
+      ``tests/test_data_worker.py::TestReconcilerLoop`` stubs with the budgeted sweep contract and
+      adds the post-condition test
+      ``test_the_harness_volume_budget_is_still_zero_after_earlier_modules``; our integrated commit
+      ``9d1e5af9`` (the ``8cd4eb21`` lineage) adds the ordered pair
+      ``tests/test_config.py::TestHarnessSettingsEnvironmentIsolation`` and the following observer
+      class ``TestHarnessSettingsEnvironmentIsolationAfter``, plus the fixture-owned-restoration
+      paragraph in ``docs/06-backend/testing.md``. No ``tests/conftest.py`` re-pin and no
+      ``pytest_runtest_teardown`` hook is kept.
+
+record_correction:
+  date: '2026-12-14'
+  attributed: 'Planner; maintainer instruction of 2026-12-14 for the integrated feat/react revision'
+  note: >-
+    The mechanism recorded in the description and in the closure evidence above was the
+    pre-integration implementation: a ``tests/conftest.py`` re-pin
+    (``_pin_harness_settings_environment`` plus a ``pytest_runtest_teardown`` wrapper) and the
+    pre-rebase revisions ``b9f1e75d``/``c2c6bb3f``. On integration the root fix landed upstream as
+    commit ``4738869d`` and the conftest re-pin is not kept. The final implementation at the
+    integrated revision is: (1) ``tests/test_config.py``'s ``TestSettingsBase.clean_env`` raises
+    ``UPLOAD__DATA_VOLUME_BUDGET_BYTES`` through ``monkeypatch`` instead of writing raw
+    ``os.environ``, so the override is undone in the fixture's own ordered teardown and a later
+    module observes the harness value; (2) ``tests/test_data_worker.py``'s ``TestReconcilerLoop``
+    stubs accept the budgeted sweep contract (``budget_bytes``, ``staged``, ``entry_budget``,
+    ``seconds_budget``) with their assertions unchanged, and the post-condition test
+    ``test_the_harness_volume_budget_is_still_zero_after_earlier_modules`` asserts a later module
+    reads 0 in ``os.environ`` and in the resolved settings; (3) our integrated commit ``9d1e5af9``
+    (the ``8cd4eb21``-lineage content) adds the ordered-pair regression
+    ``tests/test_config.py::TestHarnessSettingsEnvironmentIsolation`` together with the following
+    observer class ``TestHarnessSettingsEnvironmentIsolationAfter`` and the fixture-owned-
+    restoration paragraph in ``docs/06-backend/testing.md``. The earlier description and closure
+    lines naming the conftest re-pin, ``pytest_runtest_teardown``,
+    ``TEST_RUN_LEGACY_UPLOAD_ROOT`` and the pre-rebase revisions are superseded by this correction
+    and retained verbatim as history; no acceptance criterion, goal or out_of_scope item changes,
+    and the task's closure remains ``done``.

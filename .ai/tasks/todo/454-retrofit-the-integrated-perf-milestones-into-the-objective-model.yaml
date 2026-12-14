@@ -1,0 +1,221 @@
+id: '454'
+
+title: "Retrofit the integrated PERF-01, PERF-02 and MAINT-01 milestones into the objective model"
+
+# Deliberately not milestone work: no registered milestone owns this retrofit, no new milestone is
+# created, and the record states its routine-maintenance classification and justification here as
+# the plan-tasks contract requires for a maintenance task that serves no milestone objective.
+# Classification: maintenance of the planning corpus. Justification: the integrated upstream
+# milestones predate the objective model and cannot pass this repository's acceptance gate without
+# derived objectives, reference-only claims and honest closure fields on their delivered tasks.
+roadmap_milestone:
+
+executor: implementor
+verification_owner: validator
+ownership: planning-corpus
+type: implementation
+status: pending
+priority: high
+risk: high
+
+depends_on: []
+
+source_reference: .ai/roadmap.yaml
+source_section: >-
+  Milestones `PERF-01` (accepted), `PERF-02` (accepted) and `MAINT-01` (in-progress): their
+  `accepts_when` items are plain text claims rather than objective criterion references, the three
+  milestones have no derived objectives in `.ai/objectives.yaml`, and their task records at the
+  integrated revision carry neither an `objective` reference nor - where they are delivered - a
+  closure block.
+source_findings: []
+
+description: >-
+  Deliberately not milestone work: this is the deferred model retrofit of the three upstream
+  milestones that arrived with the integrated `feat/react` branch - `PERF-01` (accepted), `PERF-02`
+  (accepted) and `MAINT-01` (in-progress). They predate the objective ledger and the reference-only
+  claim rule, so `.ai/objectives.yaml` holds no objective for any of them, their `.ai/roadmap.yaml`
+  rows still carry plain-text `accepts_when` paragraphs rather than criterion references, and their
+  delivered task records carry no `objective` field and no closure block. Bring them into the model
+  honestly and only from evidence that exists at the integrated revision: derive one objective (with
+  its criteria, scope, owner, kind and sources) per milestone in `.ai/objectives.yaml`; convert the
+  milestones' `accepts_when` items into claims that reference those criteria without copying or
+  weakening the admitted wording; give every task record whose `roadmap_milestone` names one of the
+  three milestones its `objective:` reference, and give each delivered record the closure block its
+  evidence actually supports, pinned to the revision it was observed at. This is the work that must
+  complete before any attempt to pass this repository's acceptance gate for `MAINT-01`; it accepts
+  nothing itself, marks no objective achieved, changes no milestone state, and touches no product
+  code. It is not a renumbering: the id-collision repair is already recorded in this branch, and its
+  old-to-new mapping and the track/plan numbering convention are pointed at in `extra_context`.
+
+goals:
+  - derive an objective for each of PERF-01, PERF-02 and MAINT-01 in .ai/objectives.yaml from the milestone's own claims and evidence
+  - convert each milestone's accepts_when items to criterion-reference claims, preserving every admitted item without copying the criterion text
+  - attach the objective reference to every task record whose roadmap_milestone names one of the three milestones
+  - add an honest closure block to each delivered record, pinned to the integrated revision or bounded where evidence is absent
+  - leave accepted archive rows, receipts, historical reports and milestone statuses untouched
+  - prove roadmap.py check reports no failure and the planning test suites stay green
+
+extra_context: |
+  What exists at the integrated revision. `PERF-01` and `PERF-02` are `accepted` in
+  `.ai/roadmap.yaml`; `MAINT-01` is `in-progress`. None of the three has a row in
+  `.ai/objectives.yaml`. The task records that name those milestones at the integrated revision are
+  the open records (after the id-collision repair of 2026-12-14 they are `443`-`450`, covering
+  `MAINT-01` and `PERF-02`, plus `448` on `TRR-01`) and any delivered record present in
+  `.ai/tasks/done/`; read the records at the revision the task executes on rather than trusting this
+  list. The `PERF-01` archive row in `docs/roadmap/archive/2026.md` and the PWF-01 archive receipts
+  are accepted history and are never edited.
+
+  Identifier and numbering convention (pointed at, not restated in full).
+  `.ai/plans/97-publication-capacity-and-test-environment.md` records the old-to-new task mapping
+  `383`->`443`, `384`->`444`, `385`->`445`, `386`->`446`, `388`->`447`, `389`->`448`, `390`->`449`,
+  `392`->`450`, `394`->`451`, `395`->`452`, `396`->`453`. Plan, task and track numbers are labels,
+  not global unique keys: uniqueness is by file path and track/milestone key, so our
+  `r-06-planning-workflow.md`, `r-07-execution-batch.md` and `r-08-maintenance.md` coexist with the
+  upstream `r-05-dashboard-performance.md` and `r-06-maintenance-quality.md`, and plans `96` and `97`
+  duplicate by number across the two lines. Do not renumber anything in this task.
+
+  The model constraints to satisfy: an objective needs an owner, milestone, kind and scope; a
+  maintenance-kind objective needs `maintenance_justification`; every criterion that declares
+  `requires_discovery` needs `resolution_action`; an `active` objective needs a `continuation`
+  (otherwise `roadmap.py check` warns `continuity`); an `achieved` objective needs a `result` and
+  must not be written here; `statement`, `scope`, `criteria` and `sources` are append-only and any
+  later change is an attributed `amendment`. A claim must be one text string that references the
+  objective criterion (for example the `C1 <separator> OBJ-0NN/C1 - <short handle>` shape the live
+  registry already uses) rather than repeating its statement, and the live anti-duplication test
+  rejects a handle that duplicates a criterion statement or another claim. A closure block is
+  `state`, `closed_by`, `closed_at`, `revision` and `evidence`; its revision is a real commit the
+  evidence was actually observed on, never a guess.
+
+  Honesty rule. Where the integrated revision does not carry the evidence for a delivered record - a
+  revision that can no longer be resolved, a test output that is not recoverable - record the
+  explicit bound or unknown on that record rather than inventing a revision or a result. Evidence
+  already recorded on a record at the integrated revision is cited, not re-measured.
+
+  Precedence. This task is the prerequisite for any attempt to pass this repository's acceptance
+  gate for `MAINT-01`: until it lands, `MAINT-01` stays `in-progress` and no acceptance is claimed.
+  It neither accepts `MAINT-01` nor writes any milestone state.
+
+files:
+  - path: .ai/objectives.yaml
+    targets:
+      - type: document
+        name: "derived objectives for PERF-01, PERF-02 and MAINT-01, with criteria, sources and continuations"
+  - path: .ai/roadmap.yaml
+    targets:
+      - type: configuration_key
+        name: "milestones.PERF-01.accepts_when"
+      - type: configuration_key
+        name: "milestones.PERF-02.accepts_when"
+      - type: configuration_key
+        name: "milestones.MAINT-01.accepts_when"
+  - path: .ai/tasks/done/
+    targets:
+      - type: document
+        name: "objective references and closure blocks on the delivered records of the three milestones present at the integrated revision"
+  - path: .ai/tasks/todo/
+    targets:
+      - type: document
+        name: "objective references on the open records whose roadmap_milestone names PERF-01, PERF-02 or MAINT-01"
+
+changes:
+  - >-
+    Read the integrated revision's `.ai/roadmap.yaml`, `.ai/objectives.yaml` and task queues; list
+    every claim and every task record belonging to `PERF-01`, `PERF-02` and `MAINT-01`, and record
+    what exists before the edit. Allocate the next free `OBJ-NNN` ids from the ledger sequence.
+  - >-
+    For each of the three milestones derive one objective in `.ai/objectives.yaml`: statement and
+    scope traceable to the milestone's own claims, owner and kind, one criterion per material claim
+    (or a documented mapping where a claim splits or merges), sources naming the milestone row and
+    the plan/report that carries the evidence, `maintenance_justification` where kind is
+    `maintenance`, and an honest `continuation` that leaves every objective `active` - never
+    `achieved`.
+  - >-
+    Convert each milestone's `accepts_when` items in `.ai/roadmap.yaml` to one text claim per
+    existing item that references its objective criterion (`C1 ... OBJ-0NN/C1 ...`), each claim one
+    YAML text string. Preserve the wording's meaning and order; remove no item, add no new
+    obligation, and do not change a milestone's status.
+  - >-
+    Add `objective:` to every task record whose `roadmap_milestone` names one of the three
+    milestones. For each delivered record, add a closure block only with evidence that exists at the
+    integrated revision (pinned to the revision that proves it); where the evidence is absent,
+    record the explicit bound or unknown rather than inventing a result. Preserve every existing
+    description, criterion and source; where a record's stale mechanism text contradicts the
+    integrated implementation, use the record's amendment/correction convention instead of rewriting
+    it.
+  - >-
+    Do not touch `docs/roadmap/archive/2026.md`, the accepted receipts, the decision-register
+    history, historical research or validation reports, or any product/documentation file. Verify
+    and hand over: `roadmap.py check` reports 0 fail, `roadmap.py render` regenerates the two views
+    and the generated-region pin is updated in the same commit, and the planning suites pass.
+
+acceptance_criteria:
+  - >-
+    Each of `PERF-01`, `PERF-02` and `MAINT-01` has its own derived objective in `.ai/objectives.yaml`
+    with statement, scope, owner, kind, criteria, sources and a continuation, every objective stays
+    `active`, and no existing objective or milestone state is changed. Evidence: the ledger diff and
+    `roadmap.py check`.
+  - >-
+    Each milestone's `accepts_when` items are text claims that reference a criterion of its derived
+    objective, one claim per existing item, in the live reference shape; no claim copies its
+    criterion statement or duplicates another claim, and no claim's admitted meaning is weakened or
+    removed. Evidence: the registry diff, the anti-duplication test and `roadmap.py check`.
+  - >-
+    Every task record whose `roadmap_milestone` names one of the three milestones at the integrated
+    revision carries its `objective:` reference, and every delivered record carries a closure block
+    whose revision is a real commit where the cited evidence was observed, or an explicit recorded
+    bound where the evidence does not exist; no evidence is invented and no existing criterion,
+    description or source is rewritten. Evidence: the record diff and the listed evidence paths.
+  - >-
+    Accepted history is untouched: `docs/roadmap/archive/2026.md`, the archive receipts, the
+    decision register, historical research and validation reports are byte-identical to the
+    pre-change tree, and no milestone is accepted or marked achieved. Evidence: the scoped diff.
+  - >-
+    The planning tree is valid: `uv run --no-sync python .ai/tools/roadmap.py check` reports `0 fail`,
+    `roadmap.py render` produces the regenerated `docs/ROADMAP.md` regions with the generated-region
+    pin updated in the same commit, and the planning test suites pass. Evidence: the check/render
+    output and the test run.
+  - >-
+    The work is the prerequisite for `MAINT-01` acceptance and claims none of it: `MAINT-01` stays
+    `in-progress`, `MNT-01` stays `planned`, and this task returns the state for the maintainer's
+    later gate rather than accepting anything. Evidence: the registry diff.
+
+acceptance_evidence:
+  - "The before-state list of claims and task records for PERF-01, PERF-02 and MAINT-01, with their ids."
+  - "The derived objectives in .ai/objectives.yaml, with the claim-to-criterion mapping."
+  - "The registry diff converting the three accepts_when lists to criterion-reference claims, and the anti-duplication test result."
+  - "The task-record diff adding objective references and closure blocks, with each closure revision and evidence path named, or its recorded bound."
+  - "The scoped diff proving archive rows, receipts, decision register and historical reports are untouched."
+  - "The `roadmap.py check` output (0 fail), the `roadmap.py render` output with the updated pin, and the planning test results."
+
+tests_to_run:
+  - 'uv run --no-sync python .ai/tools/roadmap.py check'
+  - 'uv run --no-sync python .ai/tools/roadmap.py render'
+  - 'uv run --no-sync pytest tests/test_planning_state.py tests/test_planning_acceptance.py tests/test_planning_lifecycle.py tests/test_planning_docs.py tests/test_planning_graph.py tests/test_check_task_move.py -q --no-cov'
+
+out_of_scope:
+  - >-
+    Any product or runtime code, product tests, frontend or infrastructure change: this task edits
+    the planning corpus only.
+  - >-
+    Accepting `MAINT-01`, `PERF-01`, `PERF-02` or any milestone, marking any objective `achieved`,
+    writing milestone state, or changing `OBJ-019`'s state.
+  - >-
+    Editing accepted archive rows in `docs/roadmap/archive/2026.md`, the archive receipts, the
+    decision-register history, historical research reports or validation reports.
+  - >-
+    Creating a new milestone or track, renumbering any task or plan, or re-opening the 2026-12-14
+    id-collision repair (`443`-`453`).
+  - >-
+    Retrofitting milestones other than `PERF-01`, `PERF-02` and `MAINT-01` (for example `DAI-01`,
+    `TRR-01`, `TRR-02`, `PA-ING-05`, `PA-ING-06`), or editing EB-01 tasks `413`/`414`, MNT-02 `435`,
+    or the MNT-01/MNT-02 records.
+  - >-
+    Inventing evidence, re-measuring a delivered task's result, or rewriting admitted criterion text
+    instead of appending an attributed amendment/correction.
+
+documentation_impact:
+  no_impact_reason: >-
+    The work edits only the planning corpus (`.ai/objectives.yaml`, `.ai/roadmap.yaml`, task
+    records) and the generated roadmap view is regenerated by `roadmap.py render`. No normative
+    `docs/` statement changes: the objective ledger shape, the reference-only claim rule and the
+    closure contract are already documented in `docs/00-overview/development-process.md`.
