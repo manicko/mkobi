@@ -119,14 +119,13 @@ the loader, the `amend` CLI and the acceptance gate read it, and proves the nega
 read where they are owned:
 
 - [`.ai/roadmap.yaml`](../../.ai/roadmap.yaml) - the `AMC-01` row: identity, status, claims, plan and review date.
-- [`.ai/plans/101-amendment-authority-classes.md`](../../.ai/plans/101-amendment-authority-classes.md)
-  - the finding, the home decision, the field and its vocabulary, the compatibility rule, the split
-  rationale, the task, the documentation obligations and the proof commands.
 - [`.ai/objectives.yaml`](../../.ai/objectives.yaml) - `OBJ-017` and its criteria.
 
 The gap it closes is a bounded one the maintainer accepted at the previous acceptance, not a defect an
 audit found: the ruling, the interim consequence and the one-task authorisation live in the decision
 register and are read there, not restated here.
+
+`AMC-01` is accepted: its plan, its done records (`428`, `440`) and the audit it carried are purged, and the archive row at `docs/roadmap/archive/2026.md` plus the dependency receipts keep every retired id and the pre-deletion revision `6679183e` resolvable. Its outcome is recorded once in `OBJ-017`, and the ruling it rests on is superseded by the appended `AM-2-v2` row.
 
 ## RTN-02
 
