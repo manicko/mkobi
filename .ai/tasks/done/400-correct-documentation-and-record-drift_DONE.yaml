@@ -1,4 +1,4 @@
-id: '371'
+id: '400'
 title: Correct documentation and record drift findings from audit 282
 roadmap_milestone:
 executor: DeepSeek V4.1 Flash
@@ -274,8 +274,8 @@ out_of_scope:
     unrelated test comments that merely mention RFC 7807 without asserting the current
     contract.
   - >-
-    The production acceptance lane (367), the spool observable (368), the
-    constrained-volume research and procedure (369/370), and any change to task 282
+    The production acceptance lane (367), the spool observable (397), the
+    constrained-volume research and procedure (398/399), and any change to task 282
     beyond the single citation-only correction to its `files` note (this task is not
     282's dependency).
   - >-

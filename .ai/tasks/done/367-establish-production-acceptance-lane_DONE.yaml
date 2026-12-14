@@ -18,7 +18,7 @@ priority: high
 # `services.nginx.networks.edge.ipv4_address`); `Makefile.ps1` has no subnet
 # allocator and no allocation window with a free slot, so the lane derives both
 # from the existing stack seed. See `amendments` below.
-# Task 370 (the constrained-volume procedure) depends on this lane to execute.
+# Task 399 (the constrained-volume procedure) depends on this lane to execute.
 depends_on: []
 
 source_reference: .ai/tmp/audit-282.md
@@ -43,7 +43,7 @@ description: >-
   constrained-volume refusal, and lifecycle reconciliation all remain task 282's
   single acceptance. F8 has two halves and this task owns one: the production-stack
   half (a way to start and test the base production path) is this task; the
-  constrained-shared-volume half is task 369 (mechanism research) and task 370
+  constrained-shared-volume half is task 398 (mechanism research) and task 399
   (procedure). The lane's "review the 282 modules" duty is recorded as a required
   completion note, not an acceptance criterion: the residence module patches
   `get_config` in-process and `tests/test_staging_capacity.py` replaces
@@ -61,7 +61,7 @@ goals:
 files:
   - path: Makefile.ps1
     note: >-
-      Shared file with task 370 only, which is `depends_on` this task, so the edits
+      Shared file with task 399 only, which is `depends_on` this task, so the edits
       are serialized. Reuses the existing identity, ownership, port and secret seams;
       adds one acceptance entry point.
     targets:
@@ -104,8 +104,8 @@ files:
       base file's existing `EDGE_SUBNET`/`NGINX_EDGE_IP` parameterisation, so the
       base `FORWARDED_ALLOW_IPS` value continues to follow the same setting and must
       not be overridden to a different literal. The base `docker/docker-compose.yml`
-      is referenced read-only and is not edited here (task 371 owns the one comment
-      edit in it). Task 370 extends this override and is `depends_on` this task, so
+      is referenced read-only and is not edited here (task 400 owns the one comment
+      edit in it). Task 399 extends this override and is `depends_on` this task, so
       the edits are serialized. Redis authentication material is delivered by volume
       bind mounts, not by a compose `secrets:` key: the override must remap ALL of
       those entries to acceptance-scoped files — `services.app.volumes`,
@@ -147,8 +147,8 @@ files:
         name: "Ownership and cleanup"
   - path: docs/11-guides/docker.md
     note: >-
-      Shared file with task 370 only, which is `depends_on` this task, so the edits
-      are serialized: this task writes the lane sections, task 370 adds the
+      Shared file with task 399 only, which is `depends_on` this task, so the edits
+      are serialized: this task writes the lane sections, task 399 adds the
       constrained-volume procedure subsection.
     targets:
       - type: section
@@ -470,7 +470,7 @@ acceptance_evidence:
 # Required, not an acceptance criterion: the analytical verdict on the 282
 # modules is recorded here so it cannot be used as a second, independent ground for
 # the lane's acceptance. Its evidence is attached.
-# 2026-12-12 rework (validation batch 367-372, finding 4): this key held the
+# 2026-12-12 rework (validation batch 367-401, finding 4): this key held the
 # instruction to author the note, never the note itself. It is renamed so the
 # delivered verdict can own the `completion_note` name the acceptance evidence and
 # the 282 report cite; the text below is unchanged.
@@ -500,14 +500,14 @@ out_of_scope:
     acceptance.
   - >-
     The genuinely size-constrained shared staging volume (F8/R4) — its mechanism is
-    the research gate 369 and its procedure is task 370. This lane provides the
+    the research gate 398 and its procedure is task 399. This lane provides the
     execution entry point only.
   - >-
-    Publishing spool slot occupancy (F4/A-OBS-3) — task 368 owns the observable.
+    Publishing spool slot occupancy (F4/A-OBS-3) — task 397 owns the observable.
   - >-
     The documentation and record drifts F5a (the stale "507" comment), F5b (RFC 7807),
     F2 (`docker/.env.production.example` capacity keys), F6/R7 (unresolvable commit
-    citations) and F7a (task 318's "4 passed" note) — task 371.
+    citations) and F7a (task 318's "4 passed" note) — task 400.
   - >-
     Any change to production backup/restore semantics, the live `$ProductionCompose`
     path, OpenCode/Worktrunk responsibilities, or new worktree-management /
@@ -524,7 +524,7 @@ amendments:
   - date: '2026-12-11'
     attributed: >-
       Tech Lead decision on 2026-12-11, acting on the read-only dispatch audit
-      `.ai/tmp/audit-batch-367-371.md` findings 2 and 3 — finding 2 (§4.2, HIGH,
+      `.ai/tmp/audit-batch-367-400.md` findings 2 and 3 — finding 2 (§4.2, HIGH,
       "extend the existing resource allocation has no allocation to extend") and
       finding 3 (§4.3, MEDIUM, "TLS has no local generation mechanism"). The clauses
       touched are the header comment above `depends_on`, `goals[1]`, `files[1].note`,
@@ -664,16 +664,16 @@ amendments:
       by this amendment, and `tests_to_run`, `completion_note` and `out_of_scope` are
       unchanged.
 
-# 2026-12-12 rework (validation batch 367-372, findings 4 and 7). Two top-level
+# 2026-12-12 rework (validation batch 367-401, findings 4 and 7). Two top-level
 # keys are appended below. No criterion, evidence entry, scope line, `tests_to_run`
 # entry or amendment text is edited, and no requirement is added, removed or
 # weakened: the completion note is the record the acceptance already required, and
-# the supersession note corrects a criterion that task 372 made untrue.
+# the supersession note corrects a criterion that task 401 made untrue.
 completion_note:
   date: '2026-12-12'
   attributed: >-
     Authored on 2026-12-12 by the batch rework pass acting on the validator's
-    findings 4 and 7 (`.ai/tmp/validate-batch-367-372.md` section 1), from the
+    findings 4 and 7 (`.ai/tmp/validate-batch-367-401.md` section 1), from the
     module-by-module verdict delivered at acceptance and reflected in
     `docs/06-backend/testing.md` ("What the lane can and cannot carry"). The
     requirement text it discharges is retained verbatim under
@@ -687,14 +687,14 @@ completion_note:
     guard's arithmetic against a bound it does not have, and says nothing about
     the filesystem the lane mounts. The lane supplies the reach both modules lack:
     a request through the real nginx ingress and TLS path, and a real bounded
-    volume verified from both services. The real refusal evidence is task 370's
-    (`tests/test_constrained_volume_acceptance.py`) and task 372's
+    volume verified from both services. The real refusal evidence is task 399's
+    (`tests/test_constrained_volume_acceptance.py`) and task 401's
     (`tests/test_live_joint_upload_acceptance.py`). This note is not scored as an
     acceptance criterion.
 criterion_supersession:
   date: '2026-12-12'
   attributed: >-
-    Superseded by task 372 (`9a9fd14f`, 2026-12-12), which registered the live
+    Superseded by task 401 (`9a9fd14f`, 2026-12-12), which registered the live
     joint upload scenarios in this lane; recorded by the batch rework pass on the
     2026-12-12 validation's finding 7.
   criterion: 'acceptance_criteria[6] (criterion 7)'

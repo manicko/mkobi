@@ -160,6 +160,25 @@ acceptance_evidence:
   - "Group D: the collision mapping table, the renumbered files, the updated references, and the green `roadmap-check` output."
   - "Full set: the `test-all`, `check`, `roadmap-render` and `roadmap-check` output on the delivered revision."
 
+# The single recorded source of the Group D id remap. The PA-ING-06 /
+# staging-volume line re-used ids 368-372 outside the plan-97-batch-368-381
+# assignment (TRR-02 THF-06 + DAI-01), which the plan declares "no id reused";
+# that line is renumbered here. The DAI/TRR batch keeps 368-372.
+renumbering_map:
+  '368': '397'
+  '369': '398'
+  '370': '399'
+  '371': '400'
+  '372': '401'
+  slugs:
+    368-publish-spool-occupancy-on-capacity-record: 397-publish-spool-occupancy-on-capacity-record
+    369-research-constrained-shared-staging-volume: 398-research-constrained-shared-staging-volume
+    370-implement-constrained-volume-acceptance-procedure: 399-implement-constrained-volume-acceptance-procedure
+    371-correct-documentation-and-record-drift: 400-correct-documentation-and-record-drift
+    372-implement-live-joint-upload-acceptance-scenarios: 401-implement-live-joint-upload-acceptance-scenarios
+  research_record:
+    369-constrained-shared-staging-volume.md: 398-constrained-shared-staging-volume.md
+
 tests_to_run:
   - '.\Makefile.ps1 test-select tests -k "theiss_v2_value_oracle or pinned_migration_head or agent_entry_documentation or managed_import_env"'
   - '.\Makefile.ps1 test-all'

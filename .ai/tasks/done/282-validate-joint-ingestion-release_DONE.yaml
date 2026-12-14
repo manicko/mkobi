@@ -7,7 +7,7 @@ type: verification
 status: blocked
 validate_gate: pending
 priority: high
-depends_on: ['271', '278', '279', '280', '281', '318', '367', '368', '370', '372']
+depends_on: ['271', '278', '279', '280', '281', '318', '367', '397', '399', '401']
 blocked_by: >-
   Nothing external blocks this task's own behavioural gate. The two remaining outstanding
   inputs — plan 11's reserve derivation (how the 4 GiB default becomes the production
@@ -22,8 +22,8 @@ blocked_by: >-
   demonstrated behavioural criteria only, and passing it accepts neither PA-ING-06 nor the
   production reserve value. The live inputs this task itself needs are all prerequisites
   in depends_on: the production acceptance lane (367), the spool-occupancy measurement
-  (368), the constrained-volume procedure (370) and the live joint-scenario instrument
-  (372). This entry names no plan file that was deleted at acceptance (G282-05); plan 10
+  (397), the constrained-volume procedure (399) and the live joint-scenario instrument
+  (401). This entry names no plan file that was deleted at acceptance (G282-05); plan 10
   OPS-017 has shipped and is not a blocker.
 source_reference: .ai/plans/postaudit/ingestion-artifacts/06-file-artifacts-remediation-plan.md
 source_section: Step 4 — coordinated rollout and acceptance criteria (block B18, .ai/plans/86-ingestion-artifacts-execution-plan.md)
@@ -89,10 +89,10 @@ tests_to_run:
     Do not add or use an unregistered pytest marker.
   # 2026-12-11 amendment: the live modules are the ACCEPTANCE INSTRUMENTS; the two
   # component modules named above are RETAINED as complementary regression coverage.
-  # Task 370 delivered the live constrained-volume module and task 372 the live joint
+  # Task 399 delivered the live constrained-volume module and task 401 the live joint
   # scenario module.
-  - ".\\Makefile.ps1 test-acceptance tests/test_constrained_volume_acceptance.py   # live constrained-volume instrument (task 370)"
-  - ".\\Makefile.ps1 test-acceptance tests/test_live_joint_upload_acceptance.py   # live joint-scenario instrument (task 372)"
+  - ".\\Makefile.ps1 test-acceptance tests/test_constrained_volume_acceptance.py   # live constrained-volume instrument (task 399)"
+  - ".\\Makefile.ps1 test-acceptance tests/test_live_joint_upload_acceptance.py   # live joint-scenario instrument (task 401)"
   # Retained, not replaced: these component modules still run and still must pass.
   - ".\\Makefile.ps1 test-select tests/test_container_legacy_upload_residence.py tests/test_staging_capacity.py"
 ownership: >-
@@ -122,16 +122,16 @@ amendments:
       Tech Lead on 2026-12-11, acting on the signed read-only audit at
       .ai/tmp/audit-282.md (verdict BLOCKED), which authorises three prerequisite
       tasks: task 367 (the production acceptance lane: F1, F1c, F8, A-OBS-1), task
-      368 (spool occupancy on the existing capacity record: F4, A-OBS-3) and task 370
+      397 (spool occupancy on the existing capacity record: F4, A-OBS-3) and task 399
       (the constrained-volume acceptance procedure: F1b, R4, gated by research task
-      369).
+      398).
     dependency_correction: >-
-      depends_on gained '367', '368' and '370' after the six existing entries, in
+      depends_on gained '367', '397' and '399' after the six existing entries, in
       order: the lane task, the spool task, the constrained-volume task. Without
       these edges the gate could be dispatched while its own required lane, spool
       measurement and constrained-volume procedure do not exist, which is exactly the
-      blocked state the audit recorded (F1, F4, F1b). The research gate 369 is not
-      listed here because task 370 already depends on it, so its no-go cancels 370 and
+      blocked state the audit recorded (F1, F4, F1b). The research gate 398 is not
+      listed here because task 399 already depends on it, so its no-go cancels 399 and
       this edge propagates the cancellation instead of leaving an orphan.
     blocked_by_rewrite: >-
       blocked_by was rewritten to discharge finding A-OBS-2 (the entry did not name
@@ -140,31 +140,31 @@ amendments:
       reserve value — the measurement behind the derivation was deleted at 28ad617c and
       the value was never derived in-tree, and both are owned outside this worktree
       (audit F3). The concurrent over-capacity overlap measurement can be produced
-      in-gate once the lane (367) and the spool-occupancy record (368) land; whether the
+      in-gate once the lane (367) and the spool-occupancy record (397) land; whether the
       gate must record it is a maintainer decision because pass_criteria are protected,
       so it is not bound as a required step. Now owned by prerequisites: the production
-      acceptance lane (367), the spool-occupancy measurement (368) and the
-      constrained-volume procedure (370). The entry names no plan file that was deleted
+      acceptance lane (367), the spool-occupancy measurement (397) and the
+      constrained-volume procedure (399). The entry names no plan file that was deleted
       at acceptance (G282-05).
     tests_to_run_note: >-
       tests_to_run will name the `test-acceptance` entry point that task 367 lands; the
       future command is recorded as an inline comment inside tests_to_run and the
       original wording is retained unchanged, nothing deleted.
     no_go_disposition: >-
-      A task 369 `no-go` returns this task's constrained-volume criterion to the
+      A task 398 `no-go` returns this task's constrained-volume criterion to the
       maintainer as an unresolved external with F1b re-opened, never an indefinite
-      block: task 370 is withdrawn and this dependency is reported, not left silently
+      block: task 399 is withdrawn and this dependency is reported, not left silently
       blocked.
     unchanged: >-
       status stays 'blocked' and was not written. goals, pass_criteria,
       verification_steps, ownership, failure_action, verification_owner and executor
       are untouched by this amendment, as is the 2026-12-09 amendment above. The `files`
       field is untouched in this pass; the single citation-only correction to its note
-      (`0ef5b0da` is not an ancestor; the file lands at `626d5e3a`) is task 371's.
+      (`0ef5b0da` is not an ancestor; the file lands at `626d5e3a`) is task 400's.
   - date: '2026-12-11'
     attributed: >-
       Maintainer approval, 2026-12-11, on the disposition of the outstanding external
-      inputs X-3 and X-8 after tasks 367, 368, 370 and 372 made the live instruments
+      inputs X-3 and X-8 after tasks 367, 397, 399 and 401 made the live instruments
       available. The clauses touched are `depends_on`, `blocked_by` and `tests_to_run`;
       no pass criterion, goal, verification step, ownership statement, failure action or
       file entry is weakened or removed.
@@ -179,11 +179,11 @@ amendments:
       `X-3` and `X-8`). Owner: plan 11's producer for the derivation, the maintainer for
       the X-8 value. They are not waived, not discharged and not silently closed.
     dependency_correction: >-
-      depends_on gains '372' after the existing entries, in order. Without the edge this
+      depends_on gains '401' after the existing entries, in order. Without the edge this
       gate would name live joint-scenario modules in tests_to_run that no task delivers,
       which is the same class of defect G282-01 recorded for the residence module. The
-      new instrument (372) depends on the lane (367), the observable (368) and the
-      bounded volume (370), so its cancellation propagates here instead of leaving an
+      new instrument (401) depends on the lane (367), the observable (397) and the
+      bounded volume (399), so its cancellation propagates here instead of leaving an
       orphan.
     blocked_by_rewrite: >-
       blocked_by is rewritten because its premise is now wrong. PREVIOUS ENTRY, QUOTED:
@@ -200,8 +200,8 @@ amendments:
       rows X-3/X-8 with the amendment blockquote recorded beside them.
     tests_to_run_note: >-
       tests_to_run gains the two live modules as the acceptance instruments —
-      `tests/test_constrained_volume_acceptance.py` (task 370) and
-      `tests/test_live_joint_upload_acceptance.py` (task 372) — and RETAINS
+      `tests/test_constrained_volume_acceptance.py` (task 399) and
+      `tests/test_live_joint_upload_acceptance.py` (task 401) — and RETAINS
       `tests/test_container_legacy_upload_residence.py` and
       `tests/test_staging_capacity.py` as complementary regression coverage. The
       original lane wording is retained verbatim above the new entries; nothing is

@@ -426,7 +426,7 @@ module through the Dockerfile `test` stage against those services:
   `tests/test_live_joint_upload_acceptance.py` in its two registered scenarios,
   `joint-ingestion` and `joint-ingestion-constrained` (see
   [Joint upload acceptance](#joint-upload-acceptance-live-and-constrained)), and
-  the constrained-volume procedure is task 370, which extends this override by
+  the constrained-volume procedure is task 399, which extends this override by
   mounting its bounded filesystem at `UPLOAD__TEMP_DIR`. What stays task 282's is
   the joint release gate: the lane runs the scenarios, the gate assembles their
   evidence and owns the verdict.
@@ -530,7 +530,7 @@ scenario name (and the module's explicit node ids), never by a hidden flag:
 # live: default app_data staging, base 4 GiB reserve
 .\Makefile.ps1 test-acceptance --scenario joint-ingestion
 
-# constrained: the task 370 bounded tmpfs
+# constrained: the task 399 bounded tmpfs
 .\Makefile.ps1 test-acceptance --scenario joint-ingestion-constrained
 
 # a module-path run of the joint module defaults to live

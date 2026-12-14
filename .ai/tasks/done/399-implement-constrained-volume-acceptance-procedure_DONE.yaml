@@ -1,4 +1,4 @@
-id: '370'
+id: '399'
 title: Implement the constrained-volume acceptance procedure
 roadmap_milestone: PA-ING-06
 executor: DeepSeek V4.1 Flash
@@ -10,16 +10,16 @@ priority: high
 
 # Blocked on the lane that executes the procedure (367): it supplies the
 # `test-acceptance` entry point and the acceptance override this task extends. The
-# research gate (369) resolved on 2026-12-11 with `go-with-changes`; its named
-# adjustments are folded into this task by the 2026-12-11 amendment below, so 369 is
+# research gate (398) resolved on 2026-12-11 with `go-with-changes`; its named
+# adjustments are folded into this task by the 2026-12-11 amendment below, so 398 is
 # satisfied and is not a dispatch blocker. The remaining edge is real, not
 # serialization-only.
-depends_on: ['369', '367']
+depends_on: ['398', '367']
 blocked_by: >-
   Task 367 — the `test-acceptance` entry point and the acceptance override this
   procedure extends, which do not exist until that task lands; this is the only
-  remaining missing input. Task 369 resolved on 2026-12-11 with verdict
-  `go-with-changes` (`.ai/research/369-constrained-shared-staging-volume.md` §8), and
+  remaining missing input. Task 398 resolved on 2026-12-11 with verdict
+  `go-with-changes` (`.ai/research/398-constrained-shared-staging-volume.md` §8), and
   its seven named adjustments A1-A7 are folded into this task by the 2026-12-11
   amendment below, so it no longer blocks dispatch and its `no-go` cancellation no
   longer applies.
@@ -39,7 +39,7 @@ description: >-
   can never exercise a genuine filesystem refusal (audit F1b). This task implements
   the reusable procedure that makes a real refusal observable on a shared staging
   volume, executed through the production acceptance lane (task 367) using the
-  mechanism the research gate (task 369) selects. It preserves the shared-storage
+  mechanism the research gate (task 398) selects. It preserves the shared-storage
   semantics between `app` and `rq-worker`, applies an actual filesystem capacity
   constraint rather than an application-configuration stand-in, and must not fill the
   host filesystem or touch the main checkout, sibling worktrees or unrelated Docker
@@ -103,7 +103,7 @@ files:
 
 changes:
   - >-
-    Implement the mechanism selected by task 369 as a bounded filesystem shared by
+    Implement the mechanism selected by task 398 as a bounded filesystem shared by
     `app` and `rq-worker` at the staging path, wired through the existing compose
     parameterisation and the task 367 acceptance override. Reuse the existing
     infrastructure (worktree-derived identity, credential provisioning, ownership and
@@ -278,11 +278,11 @@ out_of_scope:
     The production acceptance lane itself (F1/F1c/F8/A-OBS-1) — task 367; this task
     consumes its entry point and override.
   - >-
-    The mechanism research and its verdict (F8/R4) — task 369, resolved on 2026-12-11
+    The mechanism research and its verdict (F8/R4) — task 398, resolved on 2026-12-11
     with `go-with-changes`; only the research and its verdict stay out of scope, while
     their application to this procedure is folded in by the 2026-12-11 amendment.
   - >-
-    The spool-occupancy observable (F4/A-OBS-3) — task 368.
+    The spool-occupancy observable (F4/A-OBS-3) — task 397.
   - >-
     Task 282's joint scenarios (upload below/above rollover on both routes, lifecycle
     reconciliation) and its criterion 5 wording — those remain task 282's single
@@ -291,7 +291,7 @@ out_of_scope:
     The maintainer's `X-8` operations reserve value (audit F3), which is an external
     decision, and the B07 full-import envelope, which cannot fit this host.
   - >-
-    The documentation and record drifts F2/F5a/F5b/F6/F7a — task 371.
+    The documentation and record drifts F2/F5a/F5b/F6/F7a — task 400.
 
 # ─────────────────────────────────────────────────────────────────────────────
 # 2026-12-11 amendment. The research gate this task was blocked on resolved with
@@ -302,14 +302,14 @@ out_of_scope:
 amendments:
   - date: '2026-12-11'
     attributed: >-
-      Tech Lead, on task 369's verdict `go-with-changes`
-      (`.ai/research/369-constrained-shared-staging-volume.md` §0 and §8 A1-A7),
+      Tech Lead, on task 398's verdict `go-with-changes`
+      (`.ai/research/398-constrained-shared-staging-volume.md` §0 and §8 A1-A7),
       acting under the research-gate protocol: the adjustments named by the gate owner
       are written into the dependent task before dispatch. The clauses touched are the
       header comment above `depends_on`, `blocked_by`, `changes[1]`, `changes[2]`,
       `acceptance_criteria[0]` (criterion 1), `acceptance_criteria[1]` (criterion 2),
       `acceptance_criteria[2]` (criterion 3), `acceptance_criteria[3]` (criterion 4),
-      `acceptance_evidence[0]`, `[1]`, `[2]`, `[3]`, and `out_of_scope`'s task-369
+      `acceptance_evidence[0]`, `[1]`, `[2]`, `[3]`, and `out_of_scope`'s task-398
       entry. The original criterion 2 is unachievable as written: without A5's
       non-preflighting writer and A4's positive reserve below the bound — the two the
       report calls load-bearing with A1 — an app-mediated upload is refused by the
@@ -395,21 +395,21 @@ amendments:
       The report's §9 items that bind this task are carried as this task's own
       acceptance, not as inherited premises. (a) Whether the real `app` and `rq-worker`
       accept the mount under `read_only: true` and a non-root user was not exercised by
-      task 369 (§9 item 4); mounting the real services is this task's acceptance through
+      task 398 (§9 item 4); mounting the real services is this task's acceptance through
       the task 367 lane. (b) Behaviour across a Docker Desktop restart is unmeasured
       (§9 item 3), so the procedure must not assume the bounded staging area persists —
       neither the loopback mount nor the `tmpfs` contents — and cleanup must not rely on
       it.
     blocked_by_rewrite: >-
-      `blocked_by` is rewritten because its first half is spent. Task 369 resolved on
+      `blocked_by` is rewritten because its first half is spent. Task 398 resolved on
       2026-12-11 with verdict `go-with-changes`, and its adjustments are folded here, so
       the only remaining missing input is task 367's `test-acceptance` entry point and
       acceptance override. The `no-go` cancellation sentence and the `no-go` clause in
       `out_of_scope` are replaced because they no longer refer to anything live: no
       `no-go` was returned.
     unchanged: >-
-      `status` stays 'blocked' and was not written. `depends_on` stays `['369', '367']`
-      — 369 is satisfied, not removed, so the edge records where the mechanism came
+      `status` stays 'blocked' and was not written. `depends_on` stays `['398', '367']`
+      — 398 is satisfied, not removed, so the edge records where the mechanism came
       from. `files`, `extra_context` (the maintainer's verbatim direction), `goals`,
       `description`, `title`, `type`, `executor`, `verification_owner`,
       `roadmap_milestone`, `priority`, `validate_gate`, `source_reference`,

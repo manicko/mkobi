@@ -1,10 +1,10 @@
-# Research — a real size-constrained shared staging volume (task 369)
+# Research — a real size-constrained shared staging volume (task 398)
 
 | Field | Value |
 | --- | --- |
-| Task | `369-research-constrained-shared-staging-volume` (`type: research`, gate for `370`) |
+| Task | `398-research-constrained-shared-staging-volume` (`type: research`, gate for `399`) |
 | Roadmap milestone | PA-ING-06 |
-| Source findings | audit-282 §8 **F8**, §10 **R4** (plan 90 R4 requirements, verbatim in task 370) |
+| Source findings | audit-282 §8 **F8**, §10 **R4** (plan 90 R4 requirements, verbatim in task 399) |
 | Host | Windows 11, Docker Desktop server **29.9.2**, Compose **v5.6.1**, VM kernel `6.6.87.2-microsoft-standard-WSL2`, 8 CPU, `MemTotal = 4 106 452 992` B (3.83 GiB), storage driver `overlayfs` |
 | Worktree | `C:\py_dev\mkobi\.worktrees\cosmic-eagle`, branch `worktree/mkobi-cosmic-eagle-97a59c66`, HEAD `a5094139` |
 | Executor | DeepSeek V4.1 Flash (implementation subagent) |
@@ -17,7 +17,7 @@
 
 **`go-with-changes`.**
 
-The mechanism is sound and demonstrated: a genuinely size-bounded filesystem can be created on this Docker Desktop host and mounted into two containers, and both containers observe one shared filesystem that refuses writes with a real `ENOSPC` once the declared bound is reached. Two variants were executed and measured — a loopback ext4 image (disk-backed) and a size-capped `tmpfs` named volume (RAM-backed) — and both satisfy the shared-visibility and real-enforcement requirements. Task 370 proceeds with the seven named adjustments in §8, the load-bearing ones being the mount point (the bucket `UPLOAD__TEMP_DIR`, not the data volume root), the bound-versus-reserve relationship, and the identity of the writer that produces the filesystem refusal (a positive reserve necessarily refuses before the filesystem can).
+The mechanism is sound and demonstrated: a genuinely size-bounded filesystem can be created on this Docker Desktop host and mounted into two containers, and both containers observe one shared filesystem that refuses writes with a real `ENOSPC` once the declared bound is reached. Two variants were executed and measured — a loopback ext4 image (disk-backed) and a size-capped `tmpfs` named volume (RAM-backed) — and both satisfy the shared-visibility and real-enforcement requirements. Task 399 proceeds with the seven named adjustments in §8, the load-bearing ones being the mount point (the bucket `UPLOAD__TEMP_DIR`, not the data volume root), the bound-versus-reserve relationship, and the identity of the writer that produces the filesystem refusal (a positive reserve necessarily refuses before the filesystem can).
 
 A `no-go` was **not** warranted: no constraint was violated, the host was not filled, and nothing outside the throwaway project was touched.
 
@@ -66,7 +66,7 @@ Six axes as the task names them. Every cell carries its source: **M** = measured
 
 | # | Mechanism | Shared visibility to both services | Real capacity enforcement | Privilege / setup cost | Blast radius if it fails | Cleanup | Reproducibility |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| **C1** | **Loopback ext4 image** on a dedicated backing volume, formatted, and mounted **in the Docker VM mount namespace** over a named volume's `_data` | **Yes — M.** Both containers report `/dev/loop2`, total `241 081 344` B, and read each other's files | **Yes — M.** `dd … conv=fsync` refused at `236 867 584` B written: `No space left on device`, `df` 100 % used, 0 available | **High — M.** Requires a `--privileged --pid=host` helper container and `nsenter -t 1 -m` into the VM namespace; a `bind-propagation=rshared` shortcut is **not** available (`/tmp` is a private 391 MiB tmpfs: *"path /tmp/mkobi-369 is mounted on /tmp but it is not a shared mount"*) | **The VM disk first, then the host.** A mis-sized image is a fixed-size file on `/dev/sdd` (830.6 GiB free); growth beyond the VM disk's allocation would grow the host virtual disk (`C:` has 54.64 GiB free). The image size *is* the bound, so the worst case is the declared number | **Four ordered steps — M.** `compose down` → `umount` → `losetup -d` → `docker volume rm`. The mount **survives `compose down`** (measured) and `docker volume rm` then fails *"volume is in use"* (measured) | **Yes — M.** Deterministic and scriptable; the image is an ordinary file, so staging data **persists** across container stop/start and daemon volume unmount |
+| **C1** | **Loopback ext4 image** on a dedicated backing volume, formatted, and mounted **in the Docker VM mount namespace** over a named volume's `_data` | **Yes — M.** Both containers report `/dev/loop2`, total `241 081 344` B, and read each other's files | **Yes — M.** `dd … conv=fsync` refused at `236 867 584` B written: `No space left on device`, `df` 100 % used, 0 available | **High — M.** Requires a `--privileged --pid=host` helper container and `nsenter -t 1 -m` into the VM namespace; a `bind-propagation=rshared` shortcut is **not** available (`/tmp` is a private 391 MiB tmpfs: *"path /tmp/mkobi-398 is mounted on /tmp but it is not a shared mount"*) | **The VM disk first, then the host.** A mis-sized image is a fixed-size file on `/dev/sdd` (830.6 GiB free); growth beyond the VM disk's allocation would grow the host virtual disk (`C:` has 54.64 GiB free). The image size *is* the bound, so the worst case is the declared number | **Four ordered steps — M.** `compose down` → `umount` → `losetup -d` → `docker volume rm`. The mount **survives `compose down`** (measured) and `docker volume rm` then fails *"volume is in use"* (measured) | **Yes — M.** Deterministic and scriptable; the image is an ordinary file, so staging data **persists** across container stop/start and daemon volume unmount |
 | **C2** | **Size-capped `tmpfs` named volume** (`local` driver, `type=tmpfs`, `o=size=…`) | **Yes — M.** Both containers report one `tmpfs` of `268 435 456` B; a file written in `writer-a` was read by `writer-b` | **Yes — M.** Refused at exactly `268 431 360` B: `No space left on device`, 100 % used, 0 available | **None — M.** `docker volume create --driver local --opt type=tmpfs --opt device=tmpfs --opt o=size=…`; no privileged container, no loop device, no VM-namespace entry. Compose-native (`driver_opts`) | **The VM's RAM.** Contents are page-cache pages: a mis-sized volume can take up to `size=` out of 3.83 GiB and starve `db`/`app`/`rq-worker`. The bound is exact, so a 256 MiB volume can only ever cost 256 MiB | **One step — M.** `docker compose down` then `docker volume rm` (the daemon unmounts when the last consumer exits) | **Partly — M.** Reproducible and trivial, but **contents are lost when the last consumer exits** (measured: a file written in one run was absent in the next; the volume definition survived). Also loses staging state on a full stack restart |
 | **C3** | Named volume on the **default `local` driver**, with `o=size=…` | Yes (D) | **No — M.** A plain volume exposes the whole VM data disk (`/dev/sdd 1006.9 G`, 830.6 G free) and accepted a 100 MiB write with no bound. A bare `size=` is not a knob: `docker volume create --opt o=size=67108864` fails *"missing required option: device"* — the local driver only passes `mount(8)` options | None | Whole VM disk | One step | Yes | 
 | **C4** | Per-container **`--storage-opt size=`** (container writable layer quota) | **No** — a writable-layer quota is per container by definition, so it cannot bound a shared path | **No — M.** Accepted without error on `overlayfs` and **silently ignored**: a container started with `--storage-opt size=10485760` wrote 32 MiB successfully | None | None (no effect) | n/a | n/a — a trap: looks like a bound, is not one on this driver. Also cannot be expressed for a shared volume |
@@ -81,21 +81,21 @@ Six axes as the task names them. Every cell carries its source: **M** = measured
 
 ## 4. Demonstration A — loopback ext4 image shared by two containers
 
-Harness: a throwaway compose file under `.ai/tmp/369` (project `mkobi-research-369`) with two services, `writer-a` and `writer-b`, both mounting one external volume at `/staging`. The volume's `_data` directory is the mountpoint of a 256 MiB ext4 filesystem.
+Harness: a throwaway compose file under `.ai/tmp/398` (project `mkobi-research-398`) with two services, `writer-a` and `writer-b`, both mounting one external volume at `/staging`. The volume's `_data` directory is the mountpoint of a 256 MiB ext4 filesystem.
 
 ```
-# 1. volumes (both labelled com.mkobi.research=369)
-docker volume create --label com.mkobi.research=369 mkobi-369-backing     # holds the image
-docker volume create --label com.mkobi.research=369 mkobi-369-staging     # becomes the mountpoint
+# 1. volumes (both labelled com.mkobi.research=398)
+docker volume create --label com.mkobi.research=398 mkobi-398-backing     # holds the image
+docker volume create --label com.mkobi.research=398 mkobi-398-staging     # becomes the mountpoint
 
 # 2. one privileged helper, then it exits (nothing long-lived, --network none)
 docker run --rm --privileged --pid=host --network none \
-  -v mkobi-369-backing:/backing --entrypoint sh postgres:19-bookworm -c '
+  -v mkobi-398-backing:/backing --entrypoint sh postgres:19-bookworm -c '
     truncate -s 268435456 /backing/staging.img
     LOOP=$(losetup -f --show /backing/staging.img)
     mkfs.ext4 -q -F -L mkobi369 $LOOP
-    nsenter -t 1 -m -- mkdir -p /var/lib/docker/volumes/mkobi-369-staging/_data
-    nsenter -t 1 -m -- mount $LOOP /var/lib/docker/volumes/mkobi-369-staging/_data'
+    nsenter -t 1 -m -- mkdir -p /var/lib/docker/volumes/mkobi-398-staging/_data
+    nsenter -t 1 -m -- mount $LOOP /var/lib/docker/volumes/mkobi-398-staging/_data'
 ```
 
 Setup transcript (verbatim):
@@ -109,15 +109,15 @@ loop=/dev/loop2
 mkfs.ext4 rc=0
 == mount into the Docker VM (PID 1) mount namespace ==
 mount rc=0
-/dev/loop2 /var/lib/docker/volumes/mkobi-369-staging/_data ext4   229.9M
+/dev/loop2 /var/lib/docker/volumes/mkobi-398-staging/_data ext4   229.9M
 ```
 
 Both containers, created by one compose file:
 
 ```
-$ docker compose -p mkobi-research-369 -f .ai/tmp/369/compose.yml up -d
- Container mkobi-research-369-writer-a-1 Started
- Container mkobi-research-369-writer-b-1 Started
+$ docker compose -p mkobi-research-398 -f .ai/tmp/398/compose.yml up -d
+ Container mkobi-research-398-writer-a-1 Started
+ Container mkobi-research-398-writer-b-1 Started
 
 --- writer-a
 39d22f9116aa
@@ -176,7 +176,7 @@ Notes that a later reader must not lose:
 
 ```
 == DEMONSTRATION A host-side view (Docker VM mount table) ==
-/dev/loop2 /var/lib/docker/volumes/mkobi-369-staging/_data ext4   229.9M
+/dev/loop2 /var/lib/docker/volumes/mkobi-398-staging/_data ext4   229.9M
 -rw-r--r-- 1 root root 268435456 Dec 11 15:48 staging.img
 attached loop devices:
 /dev/loop1: … docker-desktop.iso …     # Docker Desktop's own, untouched
@@ -190,7 +190,7 @@ attached loop devices:
 
 ```
 $ docker volume create --driver local --opt type=tmpfs --opt device=tmpfs \
-    --opt o=size=268435456,mode=0777 mkobi-369-tmpfs
+    --opt o=size=268435456,mode=0777 mkobi-398-tmpfs
 options: {"device":"tmpfs","o":"size=268435456,mode=0777","type":"tmpfs"}
 
 --- writer-a
@@ -280,13 +280,13 @@ The five live stacks belonging to the main checkout and to `gentle-planet` (`mko
 | Containers | 14 (5 `mkobi-*`, 5 `mkobi-gentle-planet-*`, `buildx_buildkit_default`, `qdrant`, …) | **the same 14**, same health states |
 | Loop devices | `loop0`, `loop1` (Docker Desktop ISO cache) | **`loop0`, `loop1` only** — `loop2` detached |
 | Networks matching `research` | — | **none** |
-| Mounts containing `369` in the VM | — | **0** |
+| Mounts containing `398` in the VM | — | **0** |
 
-Created and removed by this task, all verified gone: volumes `mkobi-369-backing`, `mkobi-369-staging`, `mkobi-369-tmpfs`, `mkobi-369-probe2`, `mkobi-369-plain`, `mkobi-369-accounting`, `mkobi-369-nosize` (attempted, never created), `mkobi-369-nested-staging`, `mkobi-research-369-n_app_data`; compose projects `mkobi-research-369`, `mkobi-research-369-b`, `mkobi-research-369-n` with their networks and containers; loop device `/dev/loop2`; the VM directory `/tmp/mkobi-369` and the `/tmp/mkobi-369/staging` mount attempt.
+Created and removed by this task, all verified gone: volumes `mkobi-398-backing`, `mkobi-398-staging`, `mkobi-398-tmpfs`, `mkobi-398-probe2`, `mkobi-398-plain`, `mkobi-398-accounting`, `mkobi-398-nosize` (attempted, never created), `mkobi-398-nested-staging`, `mkobi-research-398-n_app_data`; compose projects `mkobi-research-398`, `mkobi-research-398-b`, `mkobi-research-398-n` with their networks and containers; loop device `/dev/loop2`; the VM directory `/tmp/mkobi-398` and the `/tmp/mkobi-398/staging` mount attempt.
 
 ---
 
-## 7. Integration path for task 370 (stated, not implemented)
+## 7. Integration path for task 399 (stated, not implemented)
 
 ### 7.1 The exact mount
 
@@ -312,7 +312,7 @@ Why exactly this path, and not the volume root:
 - `UPLOAD__TEMP_DIR` is `/app/data/tmp_uploads` for both services (`docker-compose.yml:19`, `:228`, `:495`), and `staging_capacity.available_bytes()` measures whatever filesystem holds it. Bound the bucket and the reserve guard measures the bound; bound `/app/data` instead and every artefact under `batches/`, `users/` and the log family would compete for the same small filesystem.
 - Nested mounts work and are ordered parent-then-child by Docker: measured `/app/data` → `/dev/sdd 1006.9G`, `/app/data/tmp_uploads` → `tmpfs 256.0M`, in **both** services, with a file written by `app` visible to `rq-worker`.
 - `external: true` is a **safety guard, not a style choice**: if the provisioning step did not run, compose refuses to start rather than silently mounting an empty unbounded directory —
-  `up without provisioning (exit=1): external volume "mkobi-369-nested-staging" not found`.
+  `up without provisioning (exit=1): external volume "mkobi-398-nested-staging" not found`.
 - The bucket must be writable by the production uid: measured `id; touch /app/data/tmp_uploads/…` as uid `100:101` → `nonroot-writable`, and `rq-worker` sees the same inode owner. Provisioning must therefore `chown 100:101` and `chmod 0700` the filesystem root (for C2 the equivalent is `uid=100,gid=101,mode=0700` in the driver options, which the base file already uses for the spool at `:380`).
 
 ### 7.2 Mechanism choice, by declared bound
@@ -322,7 +322,7 @@ Why exactly this path, and not the volume root:
 | ≤ ~512 MiB, staging need not survive a full stop | **C2** — `local` volume, `type=tmpfs, device=tmpfs, o=size=<bound>,uid=100,gid=101,mode=0700` | one `docker volume create` | `compose down` then `docker volume rm` |
 | > ~512 MiB, or the staging area must survive a restart | **C1** — loopback ext4 image | `truncate` → `losetup` → `mkfs.ext4` → `nsenter -t 1 -m -- mount` over the volume's `_data`, then `chown 100:101`, `chmod 0700` | `compose down` → `umount` → `losetup -d` → `docker volume rm` |
 
-The recommended default for 370 is **C2 at 256 MiB** (the bound used in the demonstrations): no privilege, no loop device, no VM-namespace entry, exactly bounded, and far below the RAM the six-service stack needs. Choose **C1** only if the recorded bound must exceed the RAM the VM can spare or the scenario must survive a full stop of both services.
+The recommended default for 399 is **C2 at 256 MiB** (the bound used in the demonstrations): no privilege, no loop device, no VM-namespace entry, exactly bounded, and far below the RAM the six-service stack needs. Choose **C1** only if the recorded bound must exceed the RAM the VM can spare or the scenario must survive a full stop of both services.
 
 ### 7.3 Worktree-derived identity
 
@@ -337,7 +337,7 @@ The acceptance override is rendered by the lane with its own `-p`/`COMPOSE_PROJE
 
 ### 7.4 How it composes with the existing ownership and cleanup guards
 
-| Guard | What it covers today | What 370 must add |
+| Guard | What it covers today | What 399 must add |
 | --- | --- | --- |
 | `Assert-ProjectOwnership` (`:957-1011`) / `Assert-StackOwnership` (`:1013-1019`) | Containers only, via `com.docker.compose.project` + `com.docker.compose.project.working_dir` compared to this checkout | Nothing — the bounded volume carries no compose project label. The lane must label it (`com.mkobi.acceptance.worktree=<project>`) and assert that label before removing it. Never `docker volume prune`. |
 | `Invoke-FullClean` (`:3934-3966`) | `down -v` for `$DevProject` and `$TestProject` | **An external volume is not removed by `down -v`.** The bounded volume's removal is the acceptance scenario's own cleanup step, in the order in §7.2. Measured hazard: the C1 mount **survives `compose down`**, and `docker volume rm` then fails `volume is in use` — so the order is not cosmetic. |
@@ -355,7 +355,7 @@ Lowering the reserve in the acceptance environment is **not** the forbidden tech
 
 ---
 
-## 8. Named adjustments for task 370
+## 8. Named adjustments for task 399
 
 The verdict is `go-with-changes`; these are the changes, each traceable to a measurement above.
 
@@ -378,7 +378,7 @@ Marked rather than asserted:
 1. **Whether the Docker Desktop virtual disk is preallocated** (which is why 500 MiB of VM-internal writes cost the host 0.4 MiB). The `.vhdx` path is outside this session's read permission. What *is* settled: no measurable host free-space was consumed, and the C1 image size bounds the filesystem exactly.
 2. **Whether the VM data filesystem supports project quotas (`prjquota`)** — not inspected; this is the only route by which C5 could bound a per-directory tree, and it would be a machine-wide formatting decision, not a lane decision.
 3. **Behaviour across a Docker Desktop restart.** Not exercised (it would stop five live stacks owned by other worktrees). By construction the C1 mount lives in the VM mount namespace and would not survive a VM restart, while the image file would — re-mounting is repeatable without reformatting. C2 contents would be lost. Neither claim was measured.
-4. **Whether `app`/`rq-worker` — rather than two stand-in containers — accept the mount** with their real `read_only: true`, non-root user and read-only rootfs. Task 369's demonstration stops at the filesystem property by design; mounting the real services is task 370's acceptance through the task 367 lane.
+4. **Whether `app`/`rq-worker` — rather than two stand-in containers — accept the mount** with their real `read_only: true`, non-root user and read-only rootfs. Task 398's demonstration stops at the filesystem property by design; mounting the real services is task 399's acceptance through the task 367 lane.
 5. **`--storage-opt size=` behaviour on a non-overlayfs driver.** Only `overlayfs` was measured (silently ignored). Irrelevant to this design, recorded because it is a plausible-looking dead end.
 6. **FUSE (C7)** — not attempted.
 
@@ -389,14 +389,14 @@ Marked rather than asserted:
 | Finding | Status after this gate |
 | --- | --- |
 | **F8** — "no documented mechanism creates a genuinely size-constrained *shared* staging volume; the Docker `local` driver has no size option and a tmpfs cannot be shared between app and rq-worker" | **Mechanism exists and is demonstrated.** The `local` driver does have no size option for a disk-backed volume (measured: a plain volume exposes 1006.9 GiB, and a bare `size=` is rejected) — that half of F8 stands. The tmpfs half is correct only for the per-container `tmpfs:` key; a `tmpfs` **volume** is shared (measured). |
-| **R4** — "document the constrained-volume procedure … and the reserve value it assumes" | **Addressed for 370** by §7 and the seven adjustments; the procedure and its reserve coupling are now specified with measurements rather than suggested. |
-| **F1b** — mocked `shutil.disk_usage` cannot exercise a real refusal | Unchanged in scope (370 resolves it), but this gate supplies the mechanism that makes a real refusal reachable: a genuine `ENOSPC` at the staging path, reproduced twice. |
+| **R4** — "document the constrained-volume procedure … and the reserve value it assumes" | **Addressed for 399** by §7 and the seven adjustments; the procedure and its reserve coupling are now specified with measurements rather than suggested. |
+| **F1b** — mocked `shutil.disk_usage` cannot exercise a real refusal | Unchanged in scope (399 resolves it), but this gate supplies the mechanism that makes a real refusal reachable: a genuine `ENOSPC` at the staging path, reproduced twice. |
 
 ---
 
 ## 11. Reproduction harness
 
-The harness is throwaway and is **not** committed. It consisted of three files under `.ai/tmp/369` (deleted after this report was written; the content is reproduced below so the run is repeatable):
+The harness is throwaway and is **not** committed. It consisted of three files under `.ai/tmp/398` (deleted after this report was written; the content is reproduced below so the run is repeatable):
 
 `compose.yml` — two writers, one external bounded volume (C1 and the C2 variant differ only in the volume's name):
 
@@ -413,36 +413,36 @@ services:
 volumes:
   staging:
     external: true
-    name: mkobi-369-staging
+    name: mkobi-398-staging
 ```
 
-`compose-tmpfs.yml` — identical, `name: mkobi-369-tmpfs`.
+`compose-tmpfs.yml` — identical, `name: mkobi-398-tmpfs`.
 
 `compose-nested.yml` — the integration shape of §7.1: `app_data:/app/data` plus `staging_bounded:/app/data/tmp_uploads` in two services, with the `external: true` guard and the `${MKOBI_ACCEPTANCE_STAGING_VOLUME:?…}` requirement.
 
 Exact command sequence for C1 (C2 is the `docker volume create --driver local --opt type=tmpfs …` line plus the same compose run):
 
 ```
-docker volume create --label com.mkobi.research=369 mkobi-369-backing
-docker volume create --label com.mkobi.research=369 mkobi-369-staging
-docker run --rm --privileged --pid=host --network none -v mkobi-369-backing:/backing \
+docker volume create --label com.mkobi.research=398 mkobi-398-backing
+docker volume create --label com.mkobi.research=398 mkobi-398-staging
+docker run --rm --privileged --pid=host --network none -v mkobi-398-backing:/backing \
   --entrypoint sh postgres:19-bookworm -c '
     truncate -s 268435456 /backing/staging.img
     LOOP=$(losetup -f --show /backing/staging.img)
     mkfs.ext4 -q -F -L mkobi369 $LOOP
-    nsenter -t 1 -m -- mkdir -p /var/lib/docker/volumes/mkobi-369-staging/_data
-    nsenter -t 1 -m -- mount $LOOP /var/lib/docker/volumes/mkobi-369-staging/_data'
-docker compose -p mkobi-research-369 -f .ai/tmp/369/compose.yml up -d
+    nsenter -t 1 -m -- mkdir -p /var/lib/docker/volumes/mkobi-398-staging/_data
+    nsenter -t 1 -m -- mount $LOOP /var/lib/docker/volumes/mkobi-398-staging/_data'
+docker compose -p mkobi-research-398 -f .ai/tmp/398/compose.yml up -d
 # … mount checks, cross-container read, fill to ENOSPC …
-docker compose -p mkobi-research-369 -f .ai/tmp/369/compose.yml down --remove-orphans
+docker compose -p mkobi-research-398 -f .ai/tmp/398/compose.yml down --remove-orphans
 docker run --rm --privileged --pid=host --network none --entrypoint sh postgres:19-bookworm -c '
-  nsenter -t 1 -m -- umount /var/lib/docker/volumes/mkobi-369-staging/_data
+  nsenter -t 1 -m -- umount /var/lib/docker/volumes/mkobi-398-staging/_data
   losetup -d /dev/loop2'
-docker volume rm mkobi-369-staging mkobi-369-backing
+docker volume rm mkobi-398-staging mkobi-398-backing
 ```
 
 No image was pulled or built; `postgres:19-bookworm` and `alpine:latest` were already cached. No tracked file was modified by the demonstration.
 
 ---
 
-**Verdict: `go-with-changes`** — a genuinely size-bounded shared filesystem is reproducible on this host (two mechanisms, both executed, both refusing with a real `ENOSPC` shared by two containers), and task 370 proceeds with the seven named adjustments above, of which A1 (the bucket mount point), A4 (bound above a positive reserve) and A5 (the non-preflighting writer) are load-bearing.
+**Verdict: `go-with-changes`** — a genuinely size-bounded shared filesystem is reproducible on this host (two mechanisms, both executed, both refusing with a real `ENOSPC` shared by two containers), and task 399 proceeds with the seven named adjustments above, of which A1 (the bucket mount point), A4 (bound above a positive reserve) and A5 (the non-preflighting writer) are load-bearing.
