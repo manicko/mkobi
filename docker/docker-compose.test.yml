@@ -222,6 +222,13 @@ services:
       # through the container's interpreter. .dockerignore excludes .agents, so
       # the tree is not in the image: mount it read-only, the same way .ai is.
       - ../.agents:/app/.agents:ro
+      # The in-container roadmap check also grades Markdown links into these two
+      # trees: development-process.md targets ../../.github/workflows/ci.yml and
+      # testing.md targets ../../.kilo/rules/commands.md. .dockerignore excludes
+      # both, so mount them read-only beside .ai and .agents rather than copying
+      # them into the image or weakening the docs-link check.
+      - ../.github:/app/.github:ro
+      - ../.kilo:/app/.kilo:ro
       # .ai/tools/config_check.py reads frontend/src/app/routes.tsx for the
       # offline.spa-route-segments guard, and tests/test_config.py copies the
       # route source into its fixture. The test image carries no frontend/ tree

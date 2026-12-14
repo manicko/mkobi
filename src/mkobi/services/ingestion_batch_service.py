@@ -137,6 +137,23 @@ def admitted_execution_policy(
         ) from exc
 
 
+def _delivery_timeout_seconds(deadline: float, now_monotonic: float) -> int:
+    """Whole-second RQ timeout for an admitted managed execution.
+
+    ``effective_deadline`` returns ``now_monotonic + budget``. Converting that
+    instant back with a bare ``ceil`` sits on the wrong side of the float round
+    trip: the subtraction is accurate only to within one unit in the last place,
+    so when the admitted budget is a whole number and the sum rounds up ``ceil``
+    adds a second (an admitted ``2400`` s was delivered as ``2401`` s). Rounding
+    the residual to the persisted microsecond precision first recovers the
+    intended budget, so an admitted whole second stays exact while a fractional
+    remaining lifetime still rounds up. The result is therefore never shorter
+    than the admitted duration or the remaining persisted lifetime, and never a
+    whole second longer; the floor of one second is unchanged.
+    """
+    return max(1, math.ceil(round(deadline - now_monotonic, 6)))
+
+
 async def install_timeouts(db: AsyncSession, config: Settings) -> None:
     """Bound every managed transaction, including waits before dashboard coordination."""
     for name, value in (
@@ -1025,12 +1042,11 @@ class IngestionBatchService(IIngestionBatchService):
             deadline = effective_deadline(
                 batch.expires_at, now, now_mono, policy.execution_duration_seconds
             )
-            # The helper returns ``now_mono + budget``, and float addition
-            # followed by subtraction is not exactly the budget, so truncation
-            # would shorten an admitted second (2400 s became 2399 s). Round up
-            # instead: the sub-second overshoot stays inside the worker grace
-            # that ``managed_delivery_timeout`` already adds.
-            timeout_seconds = max(1, math.ceil(deadline - now_mono))
+            # The helper returns ``now_mono + budget``; the deterministic
+            # conversion recovers the admitted whole second despite the float
+            # round trip, so 2400 s is delivered as 2400 s and never 2401 s, while
+            # a fractional remaining lifetime still rounds up.
+            timeout_seconds = _delivery_timeout_seconds(deadline, now_mono)
             await db.commit()
             await ensure_batch_delivery(
                 batch_id,

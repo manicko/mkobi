@@ -921,6 +921,32 @@ async def test_delivery_keeps_the_admitted_duration_across_the_float_round_trip(
     assert calls[-1][1] == 2400
 
 
+def test_delivery_timeout_conversion_pins_the_admitted_whole_second():
+    """The conversion yields the admitted whole second at any monotonic instant.
+
+    ``effective_deadline`` returns ``now + budget``. At an instant where that sum
+    rounds up, a bare ``ceil`` overshoots an admitted 2400 s to 2401 s; where it
+    rounds down, a bare truncation undershoots to 2399 s. The conversion is exact
+    at both, and a fractional remaining lifetime still rounds up, so the timeout
+    is never shorter than the admitted duration or the remaining persisted
+    lifetime and never a whole second longer. This pins the conversion contract
+    rather than the ``[2400]`` symptom, and it does not restate the truncation
+    regression.
+    """
+    from mkobi.services.ingestion_batch_service import _delivery_timeout_seconds
+
+    overshoot = 2306.8578294211125
+    # The float round trip really does push the admitted 2400 s above its value.
+    assert (overshoot + 2400.0) - overshoot > 2400.0
+    assert _delivery_timeout_seconds(overshoot + 2400.0, overshoot) == 2400
+
+    # A fractional remaining lifetime is the binding deadline and rounds up, so
+    # the timeout never runs shorter than the lifetime it must cover.
+    instant = 512.25
+    assert _delivery_timeout_seconds(instant + 1234.5, instant) == 1235
+    assert _delivery_timeout_seconds(instant + 0.2, instant) == 1
+
+
 async def test_initial_and_recovery_delivery_have_the_same_admitted_timeout(
     managed_case, monkeypatch
 ):
