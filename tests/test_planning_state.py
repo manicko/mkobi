@@ -1797,6 +1797,126 @@ def test_the_loader_follows_the_one_authority_policy(
     assert "the policy refused this role" in str(caught.value)
 
 
+#: The four change classes, read at each site with both approving roles. ``True``
+#: means the role may approve that class.
+CHANGE_CLASS_MATRIX = (
+    ("inside-approved-scope", "validator", True),
+    ("inside-approved-scope", "maintainer", True),
+    ("product-intent", "validator", False),
+    ("product-intent", "maintainer", True),
+    ("mandatory-scope-expansion", "validator", False),
+    ("mandatory-scope-expansion", "maintainer", True),
+    ("obligation-removal", "validator", False),
+    ("obligation-removal", "maintainer", True),
+)
+
+
+def test_a_replacement_records_the_change_class_it_belongs_to(
+    planning_state: types.ModuleType,
+    planning_authority_module: types.ModuleType,
+) -> None:
+    """The class is its own field, and an entry without one keeps the compatibility default."""
+    recorded = planning_state.AmendmentRecord.model_validate(
+        _replacement(
+            change_class=planning_authority_module.OBLIGATION_REMOVAL,
+            approved_by="maintainer",
+        )
+    )
+    assert recorded.change_class == "obligation-removal"
+    assert recorded.resolved_change_class == "obligation-removal"
+    assert recorded.field is None
+    assert recorded.kind == "replacement"
+
+    legacy = planning_state.AmendmentRecord.model_validate(_replacement())
+    assert legacy.change_class is None
+    assert legacy.resolved_change_class == planning_authority_module.INSIDE_SCOPE
+    assert "change_class" not in legacy.model_dump(exclude_none=True)
+
+
+def test_a_change_class_outside_the_vocabulary_is_refused(
+    planning_state: types.ModuleType,
+    planning_authority_module: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """A value the policy does not name is refused, never mapped to a class."""
+    detail = _amendment_failure(
+        planning_state,
+        tmp_path,
+        [_replacement(change_class="obligation-removed")],
+    )
+    assert "'change_class'" in detail
+    for value in sorted(planning_authority_module.CHANGE_CLASSES):
+        assert f"'{value}'" in detail
+    assert "next:" in detail
+
+
+@pytest.mark.parametrize(("change_class", "approver", "clears"), CHANGE_CLASS_MATRIX)
+def test_each_recorded_change_class_resolves_through_the_one_matrix(
+    planning_state: types.ModuleType,
+    change_class: str,
+    approver: str,
+    clears: bool,
+    tmp_path: Path,
+) -> None:
+    """Every class is read from the record and decided by the one leaf matrix."""
+    amendment = _replacement(change_class=change_class, approved_by=approver)
+    if clears:
+        record = _objective_with(planning_state, [amendment])
+        assert record.amendments[0].resolved_change_class == change_class
+        return
+    detail = _amendment_failure(planning_state, tmp_path, [amendment])
+    assert change_class in detail
+    assert f"'{approver}'" in detail
+    assert "maintainer" in detail
+    assert "next:" in detail
+
+
+def test_a_clarifies_that_removes_an_obligation_is_refused_at_load(
+    planning_state: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """Negative control: the recorded class, not the label, decides the approver.
+
+    ``authority: maintainer`` is a citation and authorises nothing, so the same
+    record is refused for the validator and clear for the maintainer.
+    """
+    refused = _replacement(
+        classification="clarifies",
+        change_class="obligation-removal",
+        authority="maintainer",
+        approved_by="validator",
+    )
+    detail = _amendment_failure(planning_state, tmp_path, [refused])
+    assert "obligation-removal" in detail
+    assert "'validator'" in detail
+    assert "maintainer" in detail
+    assert "next:" in detail
+
+    cleared = _objective_with(
+        planning_state,
+        [{**refused, "approved_by": "maintainer"}],
+    )
+    amendment = cleared.amendments[0]
+    assert amendment.classification == "clarifies"
+    assert amendment.resolved_change_class == "obligation-removal"
+    assert amendment.approved_by == "maintainer"
+
+
+def test_a_scope_amendment_carrying_a_change_class_is_refused(
+    planning_state: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """The class belongs to a replacement: recording one never turns scope into it."""
+    detail = _amendment_failure(
+        planning_state,
+        tmp_path,
+        [_amendment(change_class="obligation-removal")],
+    )
+    assert "change_class" in detail
+    assert "only to a replacement" in detail
+    assert "next:" in detail
+
+
 def test_replacement_stored_as_a_scope_reduction_is_refused(
     planning_state: types.ModuleType,
     tmp_path: Path,
@@ -2186,6 +2306,28 @@ def test_live_corpus_loads_without_a_failure(planning_state: types.ModuleType) -
     assert corpus.registry is not None
     assert corpus.objectives is not None
     assert corpus.tasks
+
+
+def test_the_live_r08_replacement_keeps_the_unchanged_scope_class(
+    planning_state: types.ModuleType,
+    planning_authority_module: types.ModuleType,
+) -> None:
+    """The approved replacement written before the field keeps today's meaning.
+
+    ``OBJ-001/C8`` carries no ``change_class``, so it resolves to the
+    unchanged-scope class and its effective text is the recorded replacement -
+    the compatibility rule is what keeps an accepted milestone's evidence valid.
+    """
+    corpus = planning_state.load_corpus(_REPO_ROOT)
+    objective = corpus.objective("OBJ-001")
+    assert objective is not None
+    text = objective.effective_criterion("C8")
+    amendment = text.replacements[-1]
+    assert amendment.change_class is None
+    assert amendment.resolved_change_class == planning_authority_module.INSIDE_SCOPE
+    assert amendment.classification == "clarifies"
+    assert amendment.approved_by == "product-owner"
+    assert text.effective == amendment.replacement
 
 
 def test_live_task_count_matches_the_tree(planning_state: types.ModuleType) -> None:

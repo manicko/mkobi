@@ -1470,7 +1470,10 @@ def amendment_authority_refusals(objective: Any) -> tuple[str, ...]:
     row such as ``EB-1``, an ADR or an explicit owner authorisation - and
     ``approved_by`` names the role that approved it, exactly as ``AM-1`` separates
     the facts. Only the role is put to the matrix: the instrument never stands in
-    for it, so a role written in ``authority`` authorises nothing. A record that
+    for it, so a role written in ``authority`` authorises nothing. The change class
+    is the one the amendment records, resolved once by the loader for a record
+    written before the field; this gate supplies no class of its own, so it cannot
+    agree with a caller where it would disagree with the record. A record that
     names no authority at all is refused before the role is asked, because an
     approval nobody recorded never approved a criterion.
     """
@@ -1489,7 +1492,9 @@ def amendment_authority_refusals(objective: Any) -> tuple[str, ...]:
                 )
                 continue
             refusal = planning_authority.may_approve(
-                classification, INSIDE_SCOPE, _text(amendment.approved_by)
+                classification,
+                amendment.resolved_change_class,
+                _text(amendment.approved_by),
             )
             if refusal is not None:
                 refusals.append(f"{qualified}: {refusal}")

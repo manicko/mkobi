@@ -1959,6 +1959,14 @@ def _add_objective_arguments(parser: argparse.ArgumentParser, verb: str) -> None
             help="'clarifies', 'strengthens' or 'weakens'.",
         )
         parser.add_argument(
+            "--change-class",
+            dest="change_class",
+            default=None,
+            help="The class the amendment records: 'inside-approved-scope', "
+            "'product-intent', 'mandatory-scope-expansion' or "
+            "'obligation-removal'. It is not the --field authorisation.",
+        )
+        parser.add_argument(
             "--authority",
             default=None,
             help="The instrument that authorises the change, such as a decision "
@@ -2175,6 +2183,7 @@ def _plan_objective(
             replacement=options.replacement,
             criterion=options.criterion,
             classification=options.classification,
+            change_class=options.change_class,
             authority=options.authority,
             approved_by=options.approved_by,
             propose=options.propose,

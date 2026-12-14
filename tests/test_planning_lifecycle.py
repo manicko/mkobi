@@ -961,6 +961,7 @@ def _replacement_request(
     criterion: str = "C1",
     replacement: str = "First criterion, clarified.",
     classification: str = "clarifies",
+    change_class: str | None = None,
     authority: str = "EB-1",
     rationale: str = "C1 overstates the requirement.",
     approved_by: str | None = None,
@@ -975,6 +976,7 @@ def _replacement_request(
         criterion=criterion,
         replacement=replacement,
         classification=classification,
+        change_class=change_class,
         authority=authority,
         approved_by=approved_by,
         propose=not approve,
@@ -1366,6 +1368,207 @@ def test_the_approval_asks_the_one_authority_policy(
         value for value in vars(planning_lifecycle).values()
         if isinstance(value, dict) and "clarifies" in value
     ), "the lifecycle module must not restate the authority matrix"
+
+
+#: The four change classes, read at each site with both approving roles. ``True``
+#: means the role may approve that class.
+CHANGE_CLASS_MATRIX = (
+    ("inside-approved-scope", "validator", True),
+    ("inside-approved-scope", "maintainer", True),
+    ("product-intent", "validator", False),
+    ("product-intent", "maintainer", True),
+    ("mandatory-scope-expansion", "validator", False),
+    ("mandatory-scope-expansion", "maintainer", True),
+    ("obligation-removal", "validator", False),
+    ("obligation-removal", "maintainer", True),
+)
+
+
+def test_a_proposal_records_the_change_class_and_the_approval_follows_it(
+    planning_state: types.ModuleType,
+    planning_lifecycle: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """The class is written with the proposal and read back when it is approved."""
+    root = _repository(tmp_path)
+    _admit(planning_lifecycle, root)
+    _applied(
+        planning_lifecycle,
+        root,
+        _replacement_request(planning_lifecycle, root, change_class="product-intent"),
+    )
+    proposal = _objective(planning_state, root).amendments[-1]
+    assert proposal.state == "proposed"
+    assert proposal.change_class == "product-intent"
+    assert proposal.resolved_change_class == "product-intent"
+
+    with pytest.raises(planning_lifecycle.TransitionRefusal) as caught:
+        _replacement_request(
+            planning_lifecycle,
+            root,
+            actor="validator",
+            change_class="product-intent",
+            approve=True,
+        )
+    assert caught.value.code == "unauthorised-approver"
+    assert "maintainer" in caught.value.detail
+
+    _applied(
+        planning_lifecycle,
+        root,
+        _replacement_request(
+            planning_lifecycle,
+            root,
+            actor="maintainer",
+            change_class="product-intent",
+            approve=True,
+        ),
+    )
+    approved = _objective(planning_state, root).amendments[-1]
+    assert approved.state == "approved"
+    assert approved.approved_by == "maintainer"
+
+
+@pytest.mark.parametrize(("change_class", "approver", "clears"), CHANGE_CLASS_MATRIX)
+def test_each_recorded_change_class_is_decided_by_the_cli(
+    planning_state: types.ModuleType,
+    roadmap: types.ModuleType,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    change_class: str,
+    approver: str,
+    clears: bool,
+) -> None:
+    """Every class is carried by the CLI and decided by the recorded value."""
+    root = _repository(tmp_path / change_class / approver)
+    assert roadmap.main([*_admit_arguments(root), "--apply"]) == 0
+    capsys.readouterr()
+    assert roadmap.main([
+        *_replacement_arguments(root, change_class=change_class),
+        "--apply",
+    ]) == 0
+    capsys.readouterr()
+
+    code = roadmap.main([
+        *_replacement_arguments(
+            root,
+            approve=True,
+            actor=approver,
+            change_class=change_class,
+        ),
+        "--apply",
+    ])
+    output = capsys.readouterr().out
+    amendment = _objective(planning_state, root).amendments[-1]
+    if clears:
+        assert code == 0
+        assert amendment.state == "approved"
+        assert amendment.approved_by == approver
+        return
+    assert code == 1
+    assert "refused [unauthorised-approver]" in output
+    assert change_class in output
+    assert "maintainer" in output
+    assert amendment.state == "proposed"
+
+
+def test_the_cli_refuses_a_clarifies_that_removes_an_obligation(
+    planning_state: types.ModuleType,
+    roadmap: types.ModuleType,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Negative control at the CLI: the recorded class, not the label, decides."""
+    root = _repository(tmp_path)
+    assert roadmap.main([*_admit_arguments(root), "--apply"]) == 0
+    capsys.readouterr()
+    assert roadmap.main([
+        *_replacement_arguments(root, change_class="obligation-removal"),
+        "--apply",
+    ]) == 0
+    capsys.readouterr()
+
+    refused = roadmap.main([
+        *_replacement_arguments(
+            root,
+            approve=True,
+            actor="validator",
+            change_class="obligation-removal",
+        ),
+        "--apply",
+    ])
+    output = capsys.readouterr().out
+    assert refused == 1
+    assert "refused [unauthorised-approver]" in output
+    assert "obligation-removal" in output
+    assert _objective(planning_state, root).amendments[-1].state == "proposed"
+
+    accepted = roadmap.main([
+        *_replacement_arguments(
+            root,
+            approve=True,
+            actor="maintainer",
+            change_class="obligation-removal",
+        ),
+        "--apply",
+    ])
+    assert accepted == 0
+    assert _objective(planning_state, root).amendments[-1].approved_by == "maintainer"
+
+
+def test_the_cli_refuses_a_class_that_disagrees_with_the_record(
+    planning_state: types.ModuleType,
+    roadmap: types.ModuleType,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """An approval never takes the class from the act: a disagreement is refused."""
+    root = _repository(tmp_path)
+    assert roadmap.main([*_admit_arguments(root), "--apply"]) == 0
+    capsys.readouterr()
+    assert roadmap.main([
+        *_replacement_arguments(root, change_class="obligation-removal"),
+        "--apply",
+    ]) == 0
+    capsys.readouterr()
+
+    code = roadmap.main([
+        *_replacement_arguments(
+            root,
+            approve=True,
+            actor="maintainer",
+            change_class="inside-approved-scope",
+        ),
+        "--apply",
+    ])
+    output = capsys.readouterr().out
+    assert code == 1
+    assert "refused [mismatched-change-class]" in output
+    assert "obligation-removal" in output
+    assert _objective(planning_state, root).amendments[-1].state == "proposed"
+
+
+def test_the_cli_refuses_a_change_class_outside_the_vocabulary(
+    planning_state: types.ModuleType,
+    roadmap: types.ModuleType,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A value the policy does not name is refused with its field and values."""
+    root = _repository(tmp_path)
+    assert roadmap.main([*_admit_arguments(root), "--apply"]) == 0
+    capsys.readouterr()
+
+    code = roadmap.main([
+        *_replacement_arguments(root, change_class="obligation-removed"),
+        "--apply",
+    ])
+    output = capsys.readouterr().out
+    assert code == 1
+    assert "refused [invalid-amendment]" in output
+    assert "change_class" in output
+    assert "obligation-removal" in output
+    assert _objective(planning_state, root).amendments == ()
 
 
 def test_both_decisions_in_one_request_are_refused(
@@ -1851,8 +2054,12 @@ def _replacement_arguments(
     *,
     approve: bool = False,
     actor: str = "planner",
+    change_class: str | None = None,
 ) -> list[str]:
     """Return the CLI arguments that propose or approve the C1 replacement."""
+    class_arguments = (
+        ["--change-class", change_class] if change_class is not None else []
+    )
     return [
         "objective",
         "amend",
@@ -1864,6 +2071,7 @@ def _replacement_arguments(
         "First criterion, clarified.",
         "--classification",
         "clarifies",
+        *class_arguments,
         "--authority",
         "EB-1",
         "--actor",

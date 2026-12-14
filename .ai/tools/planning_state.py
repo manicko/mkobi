@@ -829,6 +829,12 @@ AmendmentKind = Literal["scope", "replacement", "waiver"]
 AmendmentState = Literal["proposed", "approved"]
 AmendmentClassification = Literal["clarifies", "strengthens", "weakens"]
 
+#: The change class an amendment written before the field existed keeps: the
+#: unchanged-scope class, because that is the only value the mechanism has ever
+#: supplied. The default is bounded to those records; a value that is present and
+#: outside :data:`planning_authority.CHANGE_CLASSES` is refused instead.
+LEGACY_CHANGE_CLASS = planning_authority.INSIDE_SCOPE
+
 #: How many hex characters of the ``sha256`` digest a fingerprint keeps.
 FINGERPRINT_LENGTH = 16
 
@@ -858,6 +864,14 @@ class AmendmentRecord(_Record):
     active record, so the earlier summary and its evidence are kept here as
     history on the ``field: state`` amendment instead of being lost. It belongs
     only to that legacy-shaped state amendment and never to a replacement.
+
+    ``change_class`` is the class the amendment records, in the closed
+    vocabulary :data:`planning_authority.CHANGE_CLASSES` declares, and it is not
+    the ``field`` key: ``field`` authorises reducing or deferring mandatory scope,
+    and recording a class never turns a replacement into a scope reduction. The
+    class decides which reviewer obligation the matrix reserves; an entry written
+    before the field keeps the unchanged-scope class, resolved once by
+    :attr:`resolved_change_class`.
     """
 
     actor: str = Field(min_length=1)
@@ -869,6 +883,7 @@ class AmendmentRecord(_Record):
     criterion: str | None = Field(default=None, pattern=_CRITERION_ID)
     replacement: str | None = None
     classification: AmendmentClassification | None = None
+    change_class: str | None = None
     authority: str | None = None
     approved_by: str | None = None
     approved_at: OptionalDate = None
@@ -889,6 +904,18 @@ class AmendmentRecord(_Record):
         """Return whether this entry replaces a criterion's statement."""
         return self.kind == "replacement"
 
+    @property
+    def resolved_change_class(self) -> str:
+        """Return the recorded change class, or the class a pre-field record keeps.
+
+        An entry written before the field existed carries no class; it keeps
+        :data:`LEGACY_CHANGE_CLASS`, the unchanged-scope class, because that is
+        the only value the mechanism has ever supplied. The resolution lives here
+        once, so the loader, the ``amend`` CLI and the acceptance gate cannot
+        each invent a default of their own.
+        """
+        return self.change_class or LEGACY_CHANGE_CLASS
+
 
 def _amendment_refusals(
     amendment: AmendmentRecord,
@@ -905,8 +932,9 @@ def _amendment_refusals(
     implementation. The rest are decidable from the entry alone, so the record
     refuses them at construction. Every refusal names the criterion it is about
     and the next action, in the same shape as the loader's other findings. The
-    one role question - may this ``approved_by`` approve this classification - is
-    not answered here: it asks the leaf :func:`planning_authority.may_approve`, so
+    one role question - may this ``approved_by`` approve this classification in
+    this change class - is not answered here: it asks the leaf
+    :func:`planning_authority.may_approve` with the class the entry records, so
     the matrix has one home and an approved proposal is judged on the role alone.
     """
     where = f"objective {objective_id!r}, " if objective_id else ""
@@ -918,6 +946,18 @@ def _amendment_refusals(
     named = amendment.criterion is not None
     written = amendment.replacement is not None
     problems: list[str] = []
+    unknown_class = (
+        amendment.change_class is not None
+        and amendment.change_class not in planning_authority.CHANGE_CLASSES
+    )
+    if unknown_class:
+        permitted = ", ".join(
+            repr(value) for value in sorted(planning_authority.CHANGE_CLASSES)
+        )
+        problems.append(
+            f"{subject}: 'change_class' is {amendment.change_class!r}, which the "
+            f"authority policy does not name - next: record one of {permitted}"
+        )
     if amendment.prior_result is not None and (
         amendment.is_replacement or amendment.field != "state"
     ):
@@ -977,10 +1017,10 @@ def _amendment_refusals(
                     f"{subject}: an approved replacement requires 'approved_by' "
                     "and 'approved_at' - next: record who approved it and when"
                 )
-            elif amendment.classification:
+            elif amendment.classification and not unknown_class:
                 refusal = planning_authority.may_approve(
                     amendment.classification,
-                    planning_authority.INSIDE_SCOPE,
+                    amendment.resolved_change_class,
                     amendment.approved_by,
                 )
                 if refusal is not None:
@@ -1018,6 +1058,7 @@ def _amendment_refusals(
             ("criterion", amendment.criterion),
             ("replacement", amendment.replacement),
             ("classification", amendment.classification),
+            ("change_class", amendment.change_class),
             ("authority", amendment.authority),
             ("approved_by", amendment.approved_by),
             ("approved_at", amendment.approved_at),

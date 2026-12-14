@@ -27,14 +27,21 @@ from __future__ import annotations
 from collections.abc import Mapping
 from types import MappingProxyType
 
-#: What may approve an amendment, by classification and change class (``AM-1``).
-#: The change class the mechanism can decide from recorded data is
-#: :data:`INSIDE_SCOPE`; the remaining classes name the reviewer obligation the
-#: ruling reserves to the maintainer.
+#: The four change classes ``AM-1`` names: what an amendment does to the approved
+#: scope, as distinct from :data:`CLARIFIES`, :data:`STRENGTHENS` and
+#: :data:`WEAKENS`, which say how strong the change is. An amendment records the
+#: class it belongs to and the matrix below decides who may approve it.
 INSIDE_SCOPE = "inside-approved-scope"
 PRODUCT_INTENT = "product-intent"
 MANDATORY_SCOPE = "mandatory-scope-expansion"
 OBLIGATION_REMOVAL = "obligation-removal"
+#: The closed vocabulary of change classes. A record that carries none was
+#: written before the field existed and keeps :data:`INSIDE_SCOPE`; a value
+#: outside this set is refused rather than mapped, because an unclassified change
+#: is exactly the one nobody has decided who may make.
+CHANGE_CLASSES: frozenset[str] = frozenset(
+    {INSIDE_SCOPE, PRODUCT_INTENT, MANDATORY_SCOPE, OBLIGATION_REMOVAL}
+)
 #: The row that applies to a change class the classification does not narrow.
 ANY_CLASSIFICATION = "*"
 CLARIFIES = "clarifies"
@@ -91,11 +98,12 @@ def may_approve(classification: str, change_class: str, role: str) -> str | None
     """Return why ``role`` may not approve the change, or ``None`` when it may.
 
     ``role`` is the approving role - the replacement's ``approved_by``, never the
-    instrument its ``authority`` cites. The exact ``(classification,
-    change_class)`` row wins; otherwise the ``any`` classification row applies. A
-    change class the policy does not name is refused rather than assumed
-    approvable, because an unclassified change is exactly the one nobody has
-    decided who may make.
+    instrument its ``authority`` cites - and ``change_class`` is the class the
+    amendment records, never one the caller supplies. The exact
+    ``(classification, change_class)`` row wins; otherwise the ``any``
+    classification row applies. A change class outside :data:`CHANGE_CLASSES` is
+    refused rather than assumed approvable, because an unclassified change is
+    exactly the one nobody has decided who may make.
     """
     named = _normalised(classification)
     change = _normalised(change_class)

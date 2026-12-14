@@ -145,6 +145,10 @@ REFUSAL_CODES: Mapping[str, str] = {
         "the proposal is already approved; a second approval of the same text "
         "changes nothing"
     ),
+    "mismatched-change-class": (
+        "an approval follows the change class the proposal records, never one the "
+        "caller supplies"
+    ),
     "self-approval": (
         "the proposer cannot approve its own proposal; an approval is a second, "
         "independent act"
@@ -997,6 +1001,7 @@ def amend_objective(
     replacement: str | None = None,
     criterion: str | None = None,
     classification: str | None = None,
+    change_class: str | None = None,
     authority: str | None = None,
     approved_by: str | None = None,
     propose: bool = False,
@@ -1018,6 +1023,13 @@ def amend_objective(
     by two authorities (``AM-1``), so one call performs one of them. Neither
     rewrites the admitted text: the replacement is appended beside it and moves
     the effective text only once approved.
+
+    ``change_class`` is the class the proposal records, in the closed vocabulary
+    the authority policy declares; omitting it records no class, which the loader
+    resolves as the unchanged-scope class. An approval never takes a class from
+    this argument: it asks the matrix with the class the proposal records, so a
+    caller cannot lower the bar by supplying one, and a supplied class that
+    disagrees with the record is refused.
     """
     snapshot = _read_ledger(root)
     objectives = list(snapshot.ledger.objectives)
@@ -1043,6 +1055,7 @@ def amend_objective(
             criterion=criterion,
             replacement=replacement,
             classification=classification,
+            change_class=change_class,
             authority=authority,
             approved_by=approved_by,
             propose=propose,
@@ -1103,6 +1116,7 @@ def _amend_replacement(
     criterion: str | None,
     replacement: str | None,
     classification: str | None,
+    change_class: str | None,
     authority: str | None,
     approved_by: str | None,
     propose: bool,
@@ -1112,9 +1126,13 @@ def _amend_replacement(
 
     Both acts name the criterion, its complete new text, the classification and
     the authority instrument, because an approval identifies the proposal by
-    those facts - there is no amendment id to cite. A repeated proposal matches
-    an existing entry and a repeated approval rebuilds the identical record, so
-    either one is a no-op rather than a second appended entry.
+    those facts - there is no amendment id to cite. A proposal also records the
+    ``change_class`` it belongs to when one is supplied, and an approval is
+    decided on the class the proposal records: a class the act passes must agree
+    with the record or the approval is refused, so the matrix is never asked a
+    class the caller invented. A repeated proposal matches an existing entry and a
+    repeated approval rebuilds the identical record, so either one is a no-op
+    rather than a second appended entry.
     """
     named = _require("missing-field", criterion, "criterion")
     declared = frozenset(item.id for item in record.criteria)
@@ -1154,6 +1172,8 @@ def _amend_replacement(
             "classification": change,
             "authority": instrument,
         }
+        if change_class is not None:
+            proposal["change_class"] = change_class
         if proposal in recorded:
             return _transition("amend", record.id, snapshot, objectives)
         candidate = _recandidate(record, [*recorded, proposal])
@@ -1172,6 +1192,15 @@ def _amend_replacement(
             "classification and authority to approve - next: propose it first, "
             "then approve it",
         )
+    recorded_class = entry.resolved_change_class
+    if change_class is not None and change_class != recorded_class:
+        raise TransitionRefusal(
+            "mismatched-change-class",
+            f"{record.id} records the replacement of {named!r} as "
+            f"{recorded_class!r}; an approval follows the recorded change class "
+            "and never one the caller supplies - next: approve that class, or "
+            "propose the change again with the class it really is",
+        )
     if entry.state == "approved":
         if entry.approved_by == approver and entry.approved_at == decided_at:
             return _transition("amend", record.id, snapshot, objectives)
@@ -1182,7 +1211,7 @@ def _amend_replacement(
             "the same text changes nothing - next: propose a new replacement if "
             "the text changes",
         )
-    refusal = _approval_refusal(change, approver)
+    refusal = _approval_refusal(change, recorded_class, approver)
     if refusal is not None:
         raise TransitionRefusal("unauthorised-approver", f"{record.id}: {refusal}")
     if entry.actor == approver:
@@ -1259,19 +1288,24 @@ def _recandidate(
         ) from exc
 
 
-def _approval_refusal(classification: str, approver: str) -> str | None:
+def _approval_refusal(
+    classification: str,
+    change_class: str,
+    approver: str,
+) -> str | None:
     """Return the authority policy's refusal, or ``None`` when the approval stands.
 
     The matrix lives once in the leaf :mod:`planning_authority`, which
     :mod:`planning_acceptance` re-exports; that module imports this one, so the
     import is deferred to the call and no second role matrix is defined here. This
     is the only place this module asks who may approve, and it asks the same
-    function the loader and the acceptance gate ask, so the write path and the
-    gate cannot disagree about an authority.
+    function the loader and the acceptance gate ask, with the change class the
+    proposal records, so the write path and the gate cannot disagree about an
+    authority.
     """
-    from planning_acceptance import INSIDE_SCOPE, may_approve
+    from planning_acceptance import may_approve
 
-    return may_approve(classification, INSIDE_SCOPE, approver)
+    return may_approve(classification, change_class, approver)
 
 
 def _attach_finding(

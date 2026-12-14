@@ -1824,6 +1824,109 @@ def test_a_role_recorded_as_the_instrument_clears_nothing_at_the_gate(
     assert not result.permitted
 
 
+#: The four change classes, read at each site with both approving roles. ``True``
+#: means the role may approve that class.
+CHANGE_CLASS_MATRIX = (
+    ("inside-approved-scope", "validator", True),
+    ("inside-approved-scope", "maintainer", True),
+    ("product-intent", "validator", False),
+    ("product-intent", "maintainer", True),
+    ("mandatory-scope-expansion", "validator", False),
+    ("mandatory-scope-expansion", "maintainer", True),
+    ("obligation-removal", "validator", False),
+    ("obligation-removal", "maintainer", True),
+)
+
+
+@pytest.mark.parametrize(("change_class", "approver", "clears"), CHANGE_CLASS_MATRIX)
+def test_each_recorded_change_class_resolves_at_the_gate(
+    planning_acceptance: types.ModuleType,
+    planning_state: types.ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    change_class: str,
+    approver: str,
+    clears: bool,
+) -> None:
+    """The gate asks the one matrix for the class the record carries."""
+    text = "Claim C1, clarified."
+    amendment = _replacement(
+        replacement=text,
+        classification="clarifies",
+        change_class=change_class,
+        approved_by=approver,
+    )
+    if clears:
+        root = _repository(
+            tmp_path,
+            objective=_achieved_objective(
+                fingerprint=planning_state.criterion_fingerprint(text),
+                amendments=[amendment],
+            ),
+        )
+        result = planning_acceptance.milestone_accept_check(root, "M1")
+        assert not _blockers(result, planning_acceptance.UNAUTHORISED_AMENDMENT)
+        assert result.permitted
+        return
+
+    root = _repository(tmp_path, objective=_achieved_objective())
+    patched, _ = _tampered_corpus(planning_state, root, amendment=amendment)
+    monkeypatch.setattr(
+        planning_acceptance.planning_state, "load_corpus", lambda _root: patched
+    )
+    result = planning_acceptance.milestone_accept_check(root, "M1")
+    blockers = _blockers(result, planning_acceptance.UNAUTHORISED_AMENDMENT)
+    assert len(blockers) == 1
+    assert "OBJ-001/C1" in blockers[0].reason
+    assert change_class in blockers[0].reason
+    assert f"'{approver}'" in blockers[0].reason
+    assert "maintainer" in blockers[0].reason
+    assert not result.permitted
+
+
+def test_a_clarifies_that_removes_an_obligation_is_refused_at_the_gate(
+    planning_acceptance: types.ModuleType,
+    planning_state: types.ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """Negative control at the gate: the same record is refused or cleared by the role."""
+    amendment = _replacement(
+        replacement="Claim C1, clarified.",
+        classification="clarifies",
+        change_class="obligation-removal",
+        authority="maintainer",
+        approved_by="validator",
+    )
+    root = _repository(tmp_path, objective=_achieved_objective())
+    patched, _ = _tampered_corpus(planning_state, root, amendment=amendment)
+    monkeypatch.setattr(
+        planning_acceptance.planning_state, "load_corpus", lambda _root: patched
+    )
+
+    result = planning_acceptance.milestone_accept_check(root, "M1")
+
+    blockers = _blockers(result, planning_acceptance.UNAUTHORISED_AMENDMENT)
+    assert len(blockers) == 1
+    assert "obligation-removal" in blockers[0].reason
+    assert "'validator'" in blockers[0].reason
+    assert "maintainer" in blockers[0].reason
+    assert not result.permitted
+
+    cleared, _ = _tampered_corpus(
+        planning_state,
+        root,
+        amendment={**amendment, "approved_by": "maintainer"},
+    )
+    monkeypatch.setattr(
+        planning_acceptance.planning_state, "load_corpus", lambda _root: cleared
+    )
+    assert not _blockers(
+        planning_acceptance.milestone_accept_check(root, "M1"),
+        planning_acceptance.UNAUTHORISED_AMENDMENT,
+    )
+
+
 def test_a_generic_scope_authorisation_clears_nothing(
     planning_acceptance: types.ModuleType,
     tmp_path: Path,
@@ -2268,6 +2371,26 @@ def test_the_r08_pair_is_the_admitted_text_plus_the_recovered_insertion(
             assert not effective.amended, criterion.id
             assert effective.effective == criterion.statement
     assert len(objective.criteria) == 10
+
+
+def test_the_live_r08_replacement_resolves_at_the_gate(
+    planning_acceptance: types.ModuleType,
+    planning_state: types.ModuleType,
+) -> None:
+    """The live replacement carries no class, resolves to unchanged scope and clears.
+
+    ``OBJ-001/C8`` was approved before the field existed, so the compatibility
+    rule keeps it loading, rendering and resolving: the gate records no authority
+    refusal and the effective text is the recorded replacement.
+    """
+    corpus = planning_state.load_corpus(_REPO_ROOT)
+    objective = corpus.objective("OBJ-001")
+    assert objective is not None
+    assert planning_acceptance.amendment_authority_refusals(objective) == ()
+    amendment = objective.effective_criterion("C8").replacements[-1]
+    assert amendment.change_class is None
+    assert amendment.resolved_change_class == planning_acceptance.INSIDE_SCOPE
+    assert objective.effective_criterion("C8").effective == amendment.replacement
 
 
 def _normalised(text: str) -> str:
