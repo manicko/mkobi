@@ -1137,6 +1137,86 @@ def test_check_and_render_agree_on_the_same_fixture(
     assert lines[region.start : region.stop] == rendered
 
 
+def _now_document(*rows: str) -> str:
+    """Return a minimal roadmap document carrying the given Now table rows."""
+    table = "\n".join((
+        "| Milestone | Status | Owner | Open tasks | Next action |",
+        "| --- | --- | --- | --- | --- |",
+        *rows,
+    ))
+    return f"# Roadmap\n\n<!-- BEGIN:now -->\n{table}\n<!-- END:now -->\n"
+
+
+def test_history_named_only_in_now_prose_does_not_fail(
+    roadmap: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """A historical id quoted in another row's prose is not a Now row."""
+    _write(
+        tmp_path,
+        ROADMAP_DOC,
+        _now_document(
+            "| [EB-01](roadmap/r-07-execution-batch.md#eb-01) | blocked | "
+            "tech-lead | 1 | external blocker: the `PERF-01` and `PERF-02` "
+            "records live on another branch |",
+        ),
+    )
+    milestones = [
+        types.SimpleNamespace(
+            identifier="EB-01",
+            status="blocked",
+            blocked_by="external input",
+        ),
+        types.SimpleNamespace(
+            identifier="PERF-01", status="accepted", blocked_by=""
+        ),
+        types.SimpleNamespace(
+            identifier="PERF-02", status="archived", blocked_by=""
+        ),
+    ]
+    findings: list[Any] = []
+    roadmap._check_milestone_consistency(tmp_path, milestones, findings)
+    assert [finding.check for finding in findings] == []
+
+
+def test_historical_now_row_fails_exactly_once(
+    roadmap: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """A Now table row whose first cell names a historical milestone fails."""
+    _write(
+        tmp_path,
+        ROADMAP_DOC,
+        _now_document(
+            "| [EB-01](roadmap/r-07-execution-batch.md#eb-01) | blocked | "
+            "tech-lead | 1 | wait for input |",
+            "| [PERF-01](roadmap/r-06-maintenance-quality.md#perf-01) | accepted | "
+            "tech-lead | 0 | - |",
+        ),
+    )
+    milestones = [
+        types.SimpleNamespace(
+            identifier="EB-01",
+            status="blocked",
+            blocked_by="input",
+        ),
+        types.SimpleNamespace(
+            identifier="PERF-01", status="accepted", blocked_by=""
+        ),
+    ]
+    findings: list[Any] = []
+    roadmap._check_milestone_consistency(tmp_path, milestones, findings)
+    assert [
+        (finding.level, finding.check, finding.detail) for finding in findings
+    ] == [
+        (
+            "FAIL",
+            "now-block-history",
+            "PERF-01 is accepted and must not appear in the Now block",
+        )
+    ]
+
+
 def test_check_publishes_the_graph_findings_unchanged(
     planning_state: types.ModuleType,
     planning_graph: types.ModuleType,

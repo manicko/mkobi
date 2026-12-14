@@ -316,7 +316,7 @@ MILESTONE_STATUSES = (
 )
 # The Now block lists current work only, in this order.
 NOW_STATUS_ORDER = ("in-progress", "blocked", "planned")
-HISTORICAL_STATUSES = frozenset({"accepted", "archived"})
+HISTORICAL_STATUSES = frozenset({"accepted", "superseded", "archived"})
 TERMINAL_TASK_STATUSES = frozenset({
     "done",
     "accepted",
@@ -349,6 +349,12 @@ TABLE_HEADER = ("Milestone", "Status", "Owner", "Open tasks", "Next action")
 _TASK_NUMBER = re.compile(r"^(\d+)")
 _ISO_DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 _SIMPLE_FIELD = re.compile(r"^(?P<key>[a-z_]+):[ \t]*(?P<value>.*)$")
+# A Now table row starts with its milestone cell: a linked id when the
+# milestone has a track, otherwise the bare id. Only that cell identifies the
+# row; prose in the later cells never makes a milestone a Now row.
+_NOW_ROW = re.compile(
+    r"^\|\s*(?:\[(?P<linked>[^\]|]+)\]\([^)]*\)|(?P<bare>[^|]+?))\s*\|"
+)
 
 # Reading a repository file can fail on permissions and on non-UTF-8 content;
 # both are reported where they happen, never raised into the verdict.
@@ -980,6 +986,20 @@ def _check_statuses(milestones: Sequence[Milestone], findings: list[Finding]) ->
             )
 
 
+def _now_row_identifier(line: str) -> str | None:
+    """Return the milestone id a Now table row names in its first cell."""
+    match = _NOW_ROW.match(line.strip())
+    if match is None:
+        return None
+    linked = match.group("linked")
+    if linked is not None:
+        return linked.strip()
+    bare = match.group("bare").strip()
+    if bare == TABLE_HEADER[0] or set(bare) == {"-"}:
+        return None
+    return bare
+
+
 def _check_milestone_consistency(
     root: Path,
     milestones: Sequence[Milestone],
@@ -1005,10 +1025,13 @@ def _check_milestone_consistency(
     region = marker_region(lines)
     if region is None:
         return
-    block = "\n".join(lines[region.start : region.stop])
+    rows = {
+        identifier
+        for line in lines[region.start : region.stop]
+        if (identifier := _now_row_identifier(line)) is not None
+    }
     for milestone in historical:
-        pattern = re.compile(rf"(?<![\w-]){re.escape(milestone.identifier)}(?![\w-])")
-        if pattern.search(block):
+        if milestone.identifier in rows:
             findings.append(
                 Finding(
                     LEVEL_FAIL,
