@@ -1767,7 +1767,7 @@ objectives:
     names, and it is the retained home of that fact.
 
     '
-  state: active
+  state: achieved
   criteria:
   - id: C1
     statement: 'Reports enter the deletion set by ownership, in both directions: a report the milestone
@@ -1813,6 +1813,35 @@ objectives:
       sentence that deletes both report classes with the milestone
     findings: []
   amendments: []
+  result:
+    summary: 'An acceptance pass deletes a validation, lane or audit report only when the milestone can
+      claim it: the report is named for the milestone, or its path names no milestone and exactly one
+      milestone claims it as its plan''s citation, a task''s evidence source, a produced deliverable,
+      or the verification evidence a task closed on, while a report that merely names the milestone is
+      retained and another milestone''s report is never disposable.'
+    evidence:
+    - criterion: C1
+      path: tests/test_planning_retention.py
+      revision: 4a56df41
+      observed: reports enter the deletion set by ownership in both directions; the mutual-report and
+        own-report fixtures pass
+    - criterion: C2
+      path: tests/test_planning_retention.py
+      revision: 4a56df41
+      observed: the preflight is unchanged and still refuses a forced foreign report; an owned report
+        is deleted
+    - criterion: C3
+      path: docs/00-overview/development-process.md
+      revision: 4a56df41
+      observed: the retention clause states ownership and the module docstring matches; the claim resolver
+        exists once
+  disposition:
+    decided_by: maintainer
+    decided_at: 2026-12-14
+    rationale: 'The maintainer decided the RTN-02 acceptance on 2026-12-14 at 4a56df41: task 431 made
+      report disposal ownership-based in both directions with the preflight unchanged as the backstop,
+      the process clause and the module docstring state ownership instead of mention, and audit 442 disposed
+      W1. Hosted CI is not claimed.'
 - id: OBJ-019
   statement: 'A branch does not close while a mandatory check fails, pre-existing or not. The two mandatory
     gates that were measured red at `8e8727ae` and were owned by no milestone - the full `test-all` suite,

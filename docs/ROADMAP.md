@@ -55,7 +55,7 @@ related:
 | [DAI-01](roadmap/r-05-dashboard-interaction-architecture.md#dai-01) | in-progress | tech-lead | active 1 | 1 / 1 / 0 | 382 - Verify integrated interaction and performance |
 | [MAINT-01](roadmap/r-06-maintenance-quality.md#maint-01) | in-progress | tech-lead | none | 4 / 3 / 0 | 383 - Diagnose and fix the mixed-session defect that hangs `test-fresh` |
 | [EB-01](roadmap/r-07-execution-batch.md#eb-01) | in-progress | tech-lead | active 1 | 2 / 0 / 2 | 414 blocked - prerequisite 413 is blocked: external blocker: Owner `maintainer`. The `PERF-01` and `PERF-02` records live only on the independent, still-developing branch `worktree/mkobi-neon-pixel-926ae853` in `C:\py_dev\mkobi\.worktrees\neon-pixel`, which is diverged from this branch and has independently reused task ids `381`-`386`, plan number `97` and track `r-06`. That line may not be modified, merged, rebased, renumbered or cleaned now, and this branch's task `386` is `done/386-implement-shared-readiness-and-integrity_DONE.yaml`, an unrelated planning task, while plan `97` here is the outcome-driven planning workflow. The migration cannot name a record that is not present on this branch, and inventing a parallel copy would create the second state this milestone exists to remove. The blocker is therefore the integration of that line into `feat/react`, not a missing decision: the maintainer has ruled (2026-12-13), and the ruling records that both branches stay active and independent until the line is completed and integrated. |
-| [RTN-02](roadmap/r-06-planning-workflow.md#rtn-02) | planned | tech-lead | active 1 | 0 / 0 / 0 | No open task names this milestone; owner must plan work or record the decision |
+| [RTN-02](roadmap/r-06-planning-workflow.md#rtn-02) | planned | tech-lead | achieved 1 | 0 / 0 / 0 | No open task names this milestone; owner must plan work or record the decision |
 | [MNT-01](roadmap/r-08-maintenance.md#mnt-01) | planned | tech-lead | active 1 | 0 / 0 / 0 | No open task names this milestone; owner must plan work or record the decision |
 | [MNT-02](roadmap/r-08-maintenance.md#mnt-02) | planned | maintainer | active 1 | 1 / 0 / 1 | 435 blocked - The maintainer's push of the integrated `feat/react` branch. Nothing is pushed now, so no hosted CI run exists at an integrated revision; readiness clears only when that run exists, not when a workflow file is re-read. |
 
@@ -94,7 +94,7 @@ flowchart TD
     o_OBJ_015["OBJ-015 · achieved"]
     o_OBJ_016["OBJ-016 · achieved"]
     o_OBJ_017["OBJ-017 · achieved"]
-    o_OBJ_018["OBJ-018 · active"]
+    o_OBJ_018["OBJ-018 · achieved"]
     o_OBJ_019["OBJ-019 · active"]
     o_OBJ_020["OBJ-020 · active"]
     o_OBJ_021["OBJ-021 · achieved"]
@@ -596,7 +596,7 @@ flowchart TD
 ```mermaid
 flowchart TD
     m_RTN_02["RTN-02 · Acceptance report ownership · planned"]
-    o_OBJ_018["OBJ-018 · active"]
+    o_OBJ_018["OBJ-018 · achieved"]
     t_431["431 · done · implementation"]
     t_442["442 · done · audit"]
     m_RTN_02 --> o_OBJ_018
@@ -1081,7 +1081,6 @@ Colour is an entity cue; the label carries the state.
 ## Integrity findings
 
 - **continuity** · `OBJ-011` — is active with no continuation: no ready task serves it and it records no planned stage, decision, gate or owned blocker. Owner `tech-lead`: supply a ready task, a planned stage with a trigger, a pending decision, an owned blocker or a ready acceptance gate.
-- **continuity** · `OBJ-018` — is active with no continuation: no ready task serves it and it records no planned stage, decision, gate or owned blocker. Owner `tech-lead`: supply a ready task, a planned stage with a trigger, a pending decision, an owned blocker or a ready acceptance gate.
 - **dependency** · `028` prerequisite `098` — is neither a task in either queue nor a retired id with an archive receipt. Owner `maintainer`: resolve the reference as a durable receipt, repair it with its reason, or record the missing prerequisite as a visible blocker.
 - **dependency** · `106` prerequisite `105` — is neither a task in either queue nor a retired id with an archive receipt. Owner `maintainer`: resolve the reference as a durable receipt, repair it with its reason, or record the missing prerequisite as a visible blocker.
 - **dependency** · `154` prerequisite `153` — is neither a task in either queue nor a retired id with an archive receipt. Owner `maintainer`: resolve the reference as a durable receipt, repair it with its reason, or record the missing prerequisite as a visible blocker.
