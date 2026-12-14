@@ -59,7 +59,7 @@ related:
 | [RTN-02](roadmap/r-06-planning-workflow.md#rtn-02) | planned | tech-lead | active 1 | 0 / 0 / 0 | No open task names this milestone; owner must plan work or record the decision |
 | [MNT-01](roadmap/r-08-maintenance.md#mnt-01) | planned | tech-lead | active 1 | 0 / 0 / 0 | No open task names this milestone; owner must plan work or record the decision |
 | [MNT-02](roadmap/r-08-maintenance.md#mnt-02) | planned | maintainer | active 1 | 1 / 0 / 1 | 435 blocked - The maintainer's push of the integrated `feat/react` branch. Nothing is pushed now, so no hosted CI run exists at an integrated revision; readiness clears only when that run exists, not when a workflow file is re-read. |
-| [MNT-03](roadmap/r-08-maintenance.md#mnt-03) | planned | tech-lead | active 2 | 0 / 0 / 0 | No open task names this milestone; owner must plan work or record the decision |
+| [MNT-03](roadmap/r-08-maintenance.md#mnt-03) | planned | tech-lead | achieved 2 | 0 / 0 / 0 | No open task names this milestone; owner must plan work or record the decision |
 
 Non-milestone and deferred work: OBJ-001 (achieved), OBJ-015 (achieved), OBJ-016 (achieved), OBJ-017 (achieved).
 
@@ -100,8 +100,8 @@ flowchart TD
     o_OBJ_018["OBJ-018 · active"]
     o_OBJ_019["OBJ-019 · active"]
     o_OBJ_020["OBJ-020 · active"]
-    o_OBJ_021["OBJ-021 · active"]
-    o_OBJ_022["OBJ-022 · active"]
+    o_OBJ_021["OBJ-021 · achieved"]
+    o_OBJ_022["OBJ-022 · achieved"]
     m_DAI_01 --> o_OBJ_008
     m_EB_01 --> o_OBJ_014
     m_IA_01 --> o_OBJ_004
@@ -668,8 +668,8 @@ flowchart TD
 ```mermaid
 flowchart TD
     m_MNT_03["MNT-03 · Planning mechanism repairs · planned"]
-    o_OBJ_021["OBJ-021 · active"]
-    o_OBJ_022["OBJ-022 · active"]
+    o_OBJ_021["OBJ-021 · achieved"]
+    o_OBJ_022["OBJ-022 · achieved"]
     t_437["437 · done · implementation"]
     t_438["438 · done · implementation"]
     t_439["439 · done · implementation"]
@@ -1115,8 +1115,6 @@ Colour is an entity cue; the label carries the state.
 
 - **continuity** · `OBJ-011` — is active with no continuation: no ready task serves it and it records no planned stage, decision, gate or owned blocker. Owner `tech-lead`: supply a ready task, a planned stage with a trigger, a pending decision, an owned blocker or a ready acceptance gate.
 - **continuity** · `OBJ-018` — is active with no continuation: no ready task serves it and it records no planned stage, decision, gate or owned blocker. Owner `tech-lead`: supply a ready task, a planned stage with a trigger, a pending decision, an owned blocker or a ready acceptance gate.
-- **continuity** · `OBJ-021` — is active with no continuation: no ready task serves it and it records no planned stage, decision, gate or owned blocker. Owner `tech-lead`: supply a ready task, a planned stage with a trigger, a pending decision, an owned blocker or a ready acceptance gate.
-- **continuity** · `OBJ-022` — is active with no continuation: no ready task serves it and it records no planned stage, decision, gate or owned blocker. Owner `tech-lead`: supply a ready task, a planned stage with a trigger, a pending decision, an owned blocker or a ready acceptance gate.
 - **dependency** · `028` prerequisite `098` — is neither a task in either queue nor a retired id with an archive receipt. Owner `maintainer`: resolve the reference as a durable receipt, repair it with its reason, or record the missing prerequisite as a visible blocker.
 - **dependency** · `106` prerequisite `105` — is neither a task in either queue nor a retired id with an archive receipt. Owner `maintainer`: resolve the reference as a durable receipt, repair it with its reason, or record the missing prerequisite as a visible blocker.
 - **dependency** · `154` prerequisite `153` — is neither a task in either queue nor a retired id with an archive receipt. Owner `maintainer`: resolve the reference as a durable receipt, repair it with its reason, or record the missing prerequisite as a visible blocker.

@@ -1994,7 +1994,7 @@ objectives:
     its regression fixtures and the retention clause. It does not absorb PWF-01, OBJ-001 or its re-acceptance,
     task 428 or the recorded change class, MNT-01 or MNT-02, any product behaviour, the decision register,
     the archive and receipt protocol, any validation report or any record in the neon-pixel worktree.'
-  state: active
+  state: achieved
   criteria:
   - id: C1
     statement: 'The only evidence writer records the effective criterion''s content fingerprint and an
@@ -2035,6 +2035,29 @@ objectives:
     section: Validation and rework; Objective lifecycle; Criterion amendments; Retention and hygiene
     findings: []
   amendments: []
+  result:
+    summary: 'The planning transitions and the acceptance purge honour the rules the repository already
+      states: the only evidence writer records the effective criterion''s content fingerprint, an achieved
+      objective reopens with its prior result retained and re-achieves, and the acceptance purge retains
+      an artifact a live consumer cites while deleting an owned render directory in full.'
+    evidence:
+    - criterion: C1
+      path: tests/test_planning_lifecycle.py
+      revision: 781ab4ec
+      observed: the writer records the effective criterion's fingerprint and an achieved objective reopens
+        with its prior result preserved
+    - criterion: C2
+      path: tests/test_planning_retention.py
+      revision: 781ab4ec
+      observed: a live-cited artifact is retained and the purge proceeds; an owned render directory is
+        deleted in full
+  disposition:
+    decided_by: maintainer
+    decided_at: 2026-12-14
+    rationale: 'The maintainer decided the MNT-03 acceptance on 2026-12-14 at 781ab4ec: task 437 bound
+      evidence to the effective text and made an achieved objective reopenable with its prior result,
+      task 438 added the live-citation reading and the owned-directory sweep, and task 441 disposed the
+      eight mechanism findings. Hosted CI is not claimed.'
 - id: OBJ-022
   statement: 'The receipts'' retired-id rule and the retention rule it depends on agree: a terminal task
     record whose id a milestone receipt names with the same outcome is the record the receipt describes,
@@ -2058,7 +2081,7 @@ objectives:
     selection, PWF-01''s acceptance, OBJ-001 or its re-acceptance, task 428, MNT-01 or MNT-02, any product
     behaviour, the decision register, the ledger''s other objectives, any validation report or any record
     in the neon-pixel worktree.'
-  state: active
+  state: achieved
   criteria:
   - id: C1
     statement: 'The retired-id check admits exactly the record a receipt describes and refuses reuse:
@@ -2093,3 +2116,21 @@ objectives:
     findings:
     - F-3
   amendments: []
+  result:
+    summary: 'The receipts'' retired-id rule and the retention rule it depends on agree: the retired-id
+      check admits exactly the terminal task record a receipt describes with the same outcome, while a
+      non-terminal record or a terminal record with a disagreeing outcome is refused, and the process
+      document, the archive and the check state that one decision.'
+    evidence:
+    - criterion: C1
+      path: tests/test_planning_state.py
+      revision: 781ab4ec
+      observed: a retained terminal record whose receipt names the same outcome is not a reuse; non-terminal
+        or disagreeing outcomes fail
+  disposition:
+    decided_by: maintainer
+    decided_at: 2026-12-14
+    rationale: 'The maintainer decided the MNT-03 acceptance on 2026-12-14 at 781ab4ec: task 439 made
+      the retired-id post-load pass agree with the retention rule that keeps a live-cited record, task
+      441 disposed the eight mechanism findings, and the archive carries the appended correction naming
+      the live-cited retention rule. Hosted CI is not claimed.'
