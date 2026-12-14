@@ -1349,6 +1349,10 @@ def test_live_now_rows_name_a_real_action(
 
     # PA-ING-06's delivered task 282 leaves the milestone at its acceptance gate.
     continuation = planning_graph.milestone_continuation(graph, "PA-ING-06")
+    assert continuation.kind == "acceptance_gate"
+    assert continuation.owner == "implementor"
+    assert continuation.text.startswith("Acceptance gate: no open task")
+    assert "delivered task(s) await acceptance" in continuation.text
     assert cells["PA-ING-06"]
     assert continuation.text in cells["PA-ING-06"] or (
         cells["PA-ING-06"] == continuation.text

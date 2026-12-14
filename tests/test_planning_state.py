@@ -2441,6 +2441,14 @@ def test_live_registry_and_ledger_load(planning_state: types.ModuleType) -> None
     ]
     assert present_dates
     assert all(isinstance(review_by, date) for review_by in present_dates)
+    current = [
+        row
+        for row in registry.milestones
+        if row.status in {"planned", "in-progress", "blocked"}
+    ]
+    assert current
+    for row in current:
+        assert isinstance(row.review_by, date), row.id
     claims = [claim for row in registry.milestones for claim in row.accepts_when]
     assert claims
     assert all(isinstance(claim, str) for claim in claims)

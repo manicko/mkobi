@@ -2285,6 +2285,10 @@ def test_every_live_claim_is_a_reference_to_a_criterion_of_its_own_milestone(
     corpus = planning_state.load_corpus(_REPO_ROOT)
     assert corpus.registry is not None
     assert corpus.objectives is not None
+    by_id = {milestone.id: milestone for milestone in corpus.registry.milestones}
+    assert _LEGACY_UNMIGRATED_MILESTONES <= set(by_id)
+    for identifier in sorted(_LEGACY_UNMIGRATED_MILESTONES):
+        assert by_id[identifier].accepts_when, identifier
     all_claims = [
         claim
         for milestone in corpus.registry.milestones
@@ -2350,6 +2354,10 @@ def test_no_live_claim_duplicates_the_criterion_it_references(
     corpus = planning_state.load_corpus(_REPO_ROOT)
     assert corpus.registry is not None
     assert corpus.objectives is not None
+    by_id = {milestone.id: milestone for milestone in corpus.registry.milestones}
+    assert _LEGACY_UNMIGRATED_MILESTONES <= set(by_id)
+    for identifier in sorted(_LEGACY_UNMIGRATED_MILESTONES):
+        assert by_id[identifier].accepts_when, identifier
     all_claims = [
         claim
         for milestone in corpus.registry.milestones
