@@ -35,7 +35,7 @@ objectives:
     consolidation and cosmetic hygiene are excluded.
 
     '
-  state: active
+  state: achieved
   criteria:
   - id: C1
     statement: 'An objective exists with a stable, never-reused id before any finding does, carrying its
@@ -166,6 +166,85 @@ objectives:
     authority: EB-1
     approved_by: product-owner
     approved_at: 2026-12-12
+  result:
+    summary: 'OBJ-001 achieved: the outcome-driven planning workflow is delivered and every mandatory
+      criterion C1-C10 carries one pinned durable proof at b5bc25e8. Local gates at approval: test-all
+      exit 0 with 5441 passed at 763f7e67; config-check --contracts exit 0 at 03a3f325; roadmap check
+      0 fail and 24 warn. Hosted CI is not claimed.'
+    evidence:
+    - criterion: C1
+      path: tests/test_planning_state.py
+      revision: b5bc25e8ea32f34441fbd45fa1637b0bb3bbeb4c
+      observed: Refuses a duplicate objective id, a reused retired id and a duplicate criterion id, and
+        proves one task serves two objectives with no second store; test_planning_lifecycle.py proves
+        admission precedes findings and an amendment appends without touching the admitted statement or
+        criteria.
+    - criterion: C2
+      path: .ai/tools/planning_state.py
+      revision: b5bc25e8ea32f34441fbd45fa1637b0bb3bbeb4c
+      observed: The strict versioned loader refuses a repeated mapping key, an unknown schema version
+        and a duplicate milestone, task, objective or retired id, and every record is extra=forbid, strict
+        and frozen, so each appointed fact has one typed home and no second store.
+    - criterion: C3
+      path: tests/test_check_task_move.py
+      revision: b5bc25e8ea32f34441fbd45fa1637b0bb3bbeb4c
+      observed: A move is refused on a protected-field tamper, on a research closure without a verdict
+        or with an omitted finding disposition, and on a no-go recorded as done; a complete terminal record
+        with its evidence verifies and check keeps done status for a non-terminal record.
+    - criterion: C4
+      path: tests/test_planning_graph.py
+      revision: b5bc25e8ea32f34441fbd45fa1637b0bb3bbeb4c
+      observed: The engine names a stranded objective beside a healthy sibling, counts a planned stage
+        with an unmet trigger and an overdue continuation as real, and renders a named next action when
+        no task is ready, so a live Now row always names a real action.
+    - criterion: C5
+      path: .ai/tools/planning_graph.py
+      revision: b5bc25e8ea32f34441fbd45fa1637b0bb3bbeb4c
+      observed: One readiness implementation answers check, render, dispatch and the acceptance gates
+        with one ordering key; tests/test_planning_graph.py proves it refuses dangling, self, cyclic,
+        ambiguous, cancelled and superseded prerequisites and resolves a retired prerequisite through
+        a done receipt.
+    - criterion: C6
+      path: .agents/skills/plan-tasks/SKILL.md
+      revision: b5bc25e8ea32f34441fbd45fa1637b0bb3bbeb4c
+      observed: The one authoring procedure declares its modes and a caller table with caller, mode, inputs,
+        output contract and permission barrier; test_planning_docs.py gates the structure, and the delegated
+        captures at this revision carry the child session, loaded skill call and measured state delta
+        for A19-A24 and A37.
+    - criterion: C7
+      path: tests/test_planning_docs.py
+      revision: b5bc25e8ea32f34441fbd45fa1637b0bb3bbeb4c
+      observed: Injected broken links, broken anchors, missing frontmatter, duplicate document ids and
+        malformed Mermaid each fail in the roadmap-check lane with the GitHub slug rule; a tampered generated
+        region fails the entry point; the review cadence warns in the shared lane and docs-audit --due
+        fails when missing or overdue; a structural pass never claims a render.
+    - criterion: C8
+      path: docs/ROADMAP.md
+      revision: b5bc25e8ea32f34441fbd45fa1637b0bb3bbeb4c
+      observed: The generated document carries the global map of every current milestone and a top-down
+        Milestone to Objective to Task hierarchy with separate dependency graphs; test_roadmap_render.py
+        proves a second render is byte-identical, hand prose is preserved and a stale or tampered region
+        fails check.
+    - criterion: C9
+      path: tests/test_planning_acceptance.py
+      revision: b5bc25e8ea32f34441fbd45fa1637b0bb3bbeb4c
+      observed: The gate refuses an active objective, a missing revision, an unproven mandatory criterion,
+        an undisposed finding and mandatory documentation drift, prints one row per claim and per mandatory
+        criterion and binds evidence to the effective amended text; a cancelled prerequisite never satisfies
+        a dependent.
+    - criterion: C10
+      path: tests/test_planning_write.py
+      revision: b5bc25e8ea32f34441fbd45fa1637b0bb3bbeb4c
+      observed: A second writer is refused naming the holder, a stale per-file digest and a stale revision
+        are refused with the first write surviving, a duplicate operation and a hand-edited target are
+        refused, and an interrupted multi-file transaction recovers to one state.
+  disposition:
+    decided_by: maintainer
+    decided_at: 2026-12-14
+    rationale: 'Maintainer ruling of 2026-12-13 and 2026-12-14: local acceptance is approved once every
+      mandatory local check passes. F61 stays bounded_deferred with carrier 435 under MNT-02, so a hosted
+      run at the integrated feat/react revision is an outstanding obligation and no disposition claims
+      it passed.'
 - id: OBJ-002
   statement: 'Ingestion correctness and typed boundaries
 
@@ -1619,29 +1698,29 @@ objectives:
 - id: OBJ-019
   statement: 'A branch does not close while a mandatory check fails, pre-existing or not. The two mandatory
     gates that were measured red at `8e8727ae` and were owned by no milestone - the full `test-all` suite,
-    which fails eight `TestReconcilerLoop` tests in the single-process covered run, and `config-check --contracts`,
-    which reports `.ai/context/openapi.json` stale against the live app in the pinned `test-app` image
-    - are green at a pinned revision, by the mechanism the failure actually has rather than by a narrowed
-    scope, a deselection or a hand-edited generated artifact.
+    which fails eight `TestReconcilerLoop` tests in the single-process covered run, and `config-check
+    --contracts`, which reports `.ai/context/openapi.json` stale against the live app in the pinned `test-app`
+    image - are green at a pinned revision, by the mechanism the failure actually has rather than by a
+    narrowed scope, a deselection or a hand-edited generated artifact.
 
     '
   owner: tech-lead
   milestone: MNT-01
   kind: maintenance
-  maintenance_justification: 'Both gates already exist, are already required before a milestone or a
-    branch is accepted, and are red for a reason no record owns: the eight reconciler-loop failures were
-    attributed to cross-test state before PWF-01 (`git diff 22e288e7..HEAD -- src tests/test_data_worker.py`
-    is empty) and were carried as a baseline instead of being repaired, and the OpenAPI export was left
-    behind by an earlier live-app change. Repairing them restores checks the repository already promises
-    rather than adding a capability, and no product behaviour is decided by this objective: the same
-    classification the retention and acceptance-report repairs carry.
+  maintenance_justification: 'Both gates already exist, are already required before a milestone or a branch
+    is accepted, and are red for a reason no record owns: the eight reconciler-loop failures were attributed
+    to cross-test state before PWF-01 (`git diff 22e288e7..HEAD -- src tests/test_data_worker.py` is empty)
+    and were carried as a baseline instead of being repaired, and the OpenAPI export was left behind by
+    an earlier live-app change. Repairing them restores checks the repository already promises rather
+    than adding a capability, and no product behaviour is decided by this objective: the same classification
+    the retention and acceptance-report repairs carry.
 
     '
   scope: 'The two measured gates and nothing else: the mechanism of the eight `tests/test_data_worker.py::TestReconcilerLoop`
     failures in the single-process covered run and the per-test or per-worker isolation that removes it,
-    with the test module, the shared fixture surface and - only where the measured cause is a product race
-    - the named worker function it implicates; and the re-export of `.ai/context/openapi.json` from the
-    pinned `test-app` image by the documented route together with the TypeScript projection that reads
+    with the test module, the shared fixture surface and - only where the measured cause is a product
+    race - the named worker function it implicates; and the re-export of `.ai/context/openapi.json` from
+    the pinned `test-app` image by the documented route together with the TypeScript projection that reads
     it. It does not absorb the `check` warning baseline (22 warnings at `8e8727ae`), any other gate, the
     assertion set or the count of any existing test, the coverage floor, an xdist or ordering adoption,
     a re-run or retry policy, PWF-01 and its qualifying tasks, RTN-01, RTN-02 or task 431, any report,
@@ -1712,15 +1791,15 @@ objectives:
   milestone: MNT-02
   kind: maintenance
   maintenance_justification: 'The obligation already exists and is already required: hosted CI is a gate
-    the repository treats as mandatory, research 383 recorded its absence as finding F61, and the
-    maintainer''s ruling of 2026-12-13 makes it an explicit outstanding obligation after local acceptance.
-    Repairing it records an outcome the repository already promises rather than adding a capability, and
-    no product behaviour is decided: the same classification the local mandatory-gate closure carries.
+    the repository treats as mandatory, research 383 recorded its absence as finding F61, and the maintainer''s
+    ruling of 2026-12-13 makes it an explicit outstanding obligation after local acceptance. Repairing
+    it records an outcome the repository already promises rather than adding a capability, and no product
+    behaviour is decided: the same classification the local mandatory-gate closure carries.
 
     '
   scope: 'The hosted CI verification of the integrated `feat/react` branch and nothing else: the identity
-    of one hosted run at the integrated revision - run id, trigger time, revision and platform location -
-    its recorded verdict, and the re-entry of a red run as rework. It does not absorb the local mandatory
+    of one hosted run at the integrated revision - run id, trigger time, revision and platform location
+    - its recorded verdict, and the re-entry of a red run as rework. It does not absorb the local mandatory
     gates (`OBJ-019`/`MNT-01` and tasks 432-434), PWF-01''s claims, its local acceptance or its branch
     closure, the authoring or threshold of the hosted workflow itself, any second hosted obligation, or
     any record in the `neon-pixel` worktree.
@@ -1730,8 +1809,8 @@ objectives:
   criteria:
   - id: C1
     statement: 'A hosted CI run exists at the integrated `feat/react` revision and is recorded by its
-      own fields: run id, trigger time, the exact commit SHA it checked out and the platform run
-      location. A workflow file, a local run or a run on another revision is not this run.
+      own fields: run id, trigger time, the exact commit SHA it checked out and the platform run location.
+      A workflow file, a local run or a run on another revision is not this run.
 
       '
     mandatory: true
@@ -1770,8 +1849,8 @@ objectives:
       '
     owner: maintainer
     missing_input: 'The integrated `feat/react` branch is not pushed, so no hosted CI run exists at that
-      revision. The maintainer pushes it after PWF-01''s local acceptance and the branch integration, and
-      records the first run (id, trigger time, revision) in task 435; until then the obligation stays
+      revision. The maintainer pushes it after PWF-01''s local acceptance and the branch integration,
+      and records the first run (id, trigger time, revision) in task 435; until then the obligation stays
       visible as blocked, never passed.
 
       '

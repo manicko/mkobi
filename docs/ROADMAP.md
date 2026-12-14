@@ -56,7 +56,7 @@ related:
 | [TRR-02](roadmap/r-04-theiss-row-reduction.md#trr-02) | in-progress | tech-lead | active 3 | 11 / 7 / 4 | 309 - Verify Theiss aggregate optimization parity and performance |
 | [DAI-01](roadmap/r-05-dashboard-interaction-architecture.md#dai-01) | in-progress | tech-lead | active 1 | 1 / 1 / 0 | 382 - Verify integrated interaction and performance |
 | [MAINT-01](roadmap/r-06-maintenance-quality.md#maint-01) | in-progress | tech-lead | none | 4 / 3 / 0 | 383 - Diagnose and fix the mixed-session defect that hangs `test-fresh` |
-| [PWF-01](roadmap/r-06-planning-workflow.md#pwf-01) | in-progress | tech-lead | active 1 | 0 / 0 / 0 | Acceptance gate: no open task; 8 delivered task(s) await acceptance |
+| [PWF-01](roadmap/r-06-planning-workflow.md#pwf-01) | in-progress | tech-lead | achieved 1 | 0 / 0 / 0 | Acceptance gate: no open task; 8 delivered task(s) await acceptance |
 | [EB-01](roadmap/r-07-execution-batch.md#eb-01) | in-progress | tech-lead | active 1 | 2 / 0 / 2 | 414 blocked - prerequisite 413 is blocked: external blocker: Owner `maintainer`. The `PERF-01` and `PERF-02` records live only on the independent, still-developing branch `worktree/mkobi-neon-pixel-926ae853` in `C:\py_dev\mkobi\.worktrees\neon-pixel`, which is diverged from this branch and has independently reused task ids `381`-`386`, plan number `97` and track `r-06`. That line may not be modified, merged, rebased, renumbered or cleaned now, and this branch's task `386` is `done/386-implement-shared-readiness-and-integrity_DONE.yaml`, an unrelated planning task, while plan `97` here is the outcome-driven planning workflow. The migration cannot name a record that is not present on this branch, and inventing a parallel copy would create the second state this milestone exists to remove. The blocker is therefore the integration of that line into `feat/react`, not a missing decision: the maintainer has ruled (2026-12-13), and the ruling records that both branches stay active and independent until the line is completed and integrated. |
 | [AMC-01](roadmap/r-06-planning-workflow.md#amc-01) | planned | tech-lead | active 1 | 1 / 1 / 0 | 428 - Record each amendment's change class and prove a clarifies cannot remove an obligation |
 | [RTN-02](roadmap/r-06-planning-workflow.md#rtn-02) | planned | tech-lead | active 1 | 0 / 0 / 0 | No open task names this milestone; owner must plan work or record the decision |
@@ -83,7 +83,7 @@ flowchart TD
     m_RTN_02["RTN-02 · Acceptance report ownership · planned"]
     m_TRR_01["TRR-01 · Theiss row reduction and additive APPEND · in-progress"]
     m_TRR_02["TRR-02 · Theiss dashboard follow-ups · in-progress"]
-    o_OBJ_001["OBJ-001 · active"]
+    o_OBJ_001["OBJ-001 · achieved"]
     o_OBJ_002["OBJ-002 · active"]
     o_OBJ_003["OBJ-003 · active"]
     o_OBJ_004["OBJ-004 · active"]
@@ -555,7 +555,7 @@ flowchart TD
 ```mermaid
 flowchart TD
     m_PWF_01["PWF-01 · Outcome-driven planning workflow · in-progress"]
-    o_OBJ_001["OBJ-001 · active · C8 (amended)"]
+    o_OBJ_001["OBJ-001 · achieved · C8 (amended)"]
     t_387["387 · done · implementation"]
     t_391["391 · done · implementation"]
     t_398["398 · done · implementation"]
@@ -1151,7 +1151,6 @@ Colour is an entity cue; the label carries the state.
 
 ## Integrity findings
 
-- **continuity** · `OBJ-001` — is active with no continuation: no ready task serves it and it records no planned stage, decision, gate or owned blocker. Owner `tech-lead`: supply a ready task, a planned stage with a trigger, a pending decision, an owned blocker or a ready acceptance gate.
 - **continuity** · `OBJ-011` — is active with no continuation: no ready task serves it and it records no planned stage, decision, gate or owned blocker. Owner `tech-lead`: supply a ready task, a planned stage with a trigger, a pending decision, an owned blocker or a ready acceptance gate.
 - **continuity** · `OBJ-018` — is active with no continuation: no ready task serves it and it records no planned stage, decision, gate or owned blocker. Owner `tech-lead`: supply a ready task, a planned stage with a trigger, a pending decision, an owned blocker or a ready acceptance gate.
 - **dependency** · `028` prerequisite `098` — is neither a task in either queue nor a retired id with an archive receipt. Owner `maintainer`: resolve the reference as a durable receipt, repair it with its reason, or record the missing prerequisite as a visible blocker.
