@@ -774,7 +774,7 @@ drift; it covers the build itself, so no separate `npm --prefix frontend run bui
 step is needed. Run separate platform or release checks when the candidate requires
 them. Theiss task 059 retains its own candidate-specific evidence.
 
-`check` deliberately excludes the full Python suite: `\Makefile.ps1 test` and
+`check` deliberately excludes the full Python suite: `.\Makefile.ps1 test` and
 `test-all` are the covered complete-suite entry points, and the two are separate
 gates. The `worktree-finish` post-integration gate runs both `check` and the full
 Python `test` on the rebased tip before the target fast-forwards (`D-17-1`); that

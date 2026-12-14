@@ -232,10 +232,12 @@ $DevCompose = @('-p', $DevProject, '--env-file', $EnvFile)
 foreach ($composeFile in $DevComposeFiles) { $DevCompose += @('-f', $composeFile) }
 $TestCompose = @('-p', $TestProject)
 foreach ($composeFile in $TestComposeFiles) { $TestCompose += @('-f', $composeFile) }
-# Teardown must render the tracked model even when .env or .env.example is
-# broken or absent, and must never rewrite either file. Both cleanup arrays are
-# independent copies that name the tracked template explicitly, so an ambient
-# (or corrupt) `.env` is ignored in every checkout, not only isolated ones.
+# Teardown ignores the ambient `.env` and never rewrites either file. Both
+# cleanup arrays are independent copies that name the tracked `.env.example`
+# explicitly, so a broken or partial `.env` is ignored in every checkout, not
+# only isolated ones. `.env.example` is required whenever a project actually has
+# resources to remove: a missing template fails that project instead of
+# reporting success.
 $DevExampleEnvFile = Join-Path $CheckoutRoot '.env.example'
 $DevCleanupCompose = @('-p', $DevProject, '--env-file', $DevExampleEnvFile)
 foreach ($composeFile in $DevComposeFiles) { $DevCleanupCompose += @('-f', $composeFile) }
