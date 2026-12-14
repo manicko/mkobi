@@ -49,6 +49,6 @@ The container half of the acceptance that closes this milestone has a runnable, 
 `.\Makefile.ps1 test-acceptance <module|--scenario edge-tls>` starts the base production compose under
 a worktree-derived acceptance project and runs a selected module through the Dockerfile `test` stage
 against it (task `367`). That entry point proves the lane, not this milestone: the constrained-volume
-half is the procedure task `399` adds on top of the same override, and both halves are executed by task
+half is the procedure task `458` adds on top of the same override, and both halves are executed by task
 `282`'s single acceptance. The lane is documented in the
 [Docker Guide · Production acceptance lane](../11-guides/docker.md#production-acceptance-lane).

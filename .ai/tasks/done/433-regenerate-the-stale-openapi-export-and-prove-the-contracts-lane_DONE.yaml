@@ -203,7 +203,7 @@ closure:
       Integrated-revision actualisation (2026-12-14, recorded in `record_correction` below): at the
       integrated revision `.ai/context/openapi.json` and
       `frontend/src/shared/api/generated/api.ts` are byte-identical to the upstream artifact at
-      `f4a1a42c` (task 393) - `git diff f4a1a42c HEAD -- .ai/context/openapi.json
+      `f4a1a42c` (task 455) - `git diff f4a1a42c HEAD -- .ai/context/openapi.json
       frontend/src/shared/api/generated/api.ts` is empty - so 433 is satisfied by the identical
       upstream export and our own re-export commit produces no new diff; no new export is claimed.
 
@@ -213,7 +213,7 @@ record_correction:
   note: >-
     The artifact commit `03a3f325` and the before/after export transcript in the closure evidence
     above describe the pre-integration line. On integration the re-export commit became empty:
-    upstream (`f4a1a42c`, task 393; also `30f5eda6`) already carries the identical
+    upstream (`f4a1a42c`, task 455; also `30f5eda6`) already carries the identical
     `.ai/context/openapi.json` and `frontend/src/shared/api/generated/api.ts`, and
     `git diff f4a1a42c HEAD -- .ai/context/openapi.json frontend/src/shared/api/generated/api.ts`
     is empty at this revision. The task is therefore satisfied by the identical upstream artifact

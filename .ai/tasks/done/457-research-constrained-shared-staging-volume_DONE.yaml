@@ -1,16 +1,16 @@
-id: '398'
+id: '457'
 title: Research a real size-constrained shared staging volume mechanism
 roadmap_milestone: PA-ING-06
 executor: DeepSeek V4.1 Flash
 verification_owner: Codex
 type: research
-status: done
+status: pending
 validate_gate: pending
 priority: high
 
 # A research gate: it answers one question and returns go / go-with-changes / no-go.
-# It depends on no other task. Its dependent, task 399, is `blocked` and carries this
-# id in `depends_on` and `blocked_by`, so a `no-go` cancels 399 rather than leaving it
+# It depends on no other task. Its dependent, task 458, is `blocked` and carries this
+# id in `depends_on` and `blocked_by`, so a `no-go` cancels 458 rather than leaving it
 # parked.
 depends_on: []
 
@@ -30,14 +30,14 @@ description: >-
   in-tree today and the audit records none in `docs/` or `.ai/plans/`. This research
   gate settles which mechanism provides it on this Docker Desktop (WSL2) host before
   any procedure is authored. It answers one question and returns one verdict; it does
-  not implement the procedure (that is task 399) and does not build the lane (task
+  not implement the procedure (that is task 458) and does not build the lane (task
   367).
 
   Governing requirement: no separate maintainer direction was given for this research
   gate. Its governing requirement is the audit's F8/R4 and the maintainer-approved R4
-  requirements recorded verbatim in task 399, which this gate must satisfy. The
+  requirements recorded verbatim in task 458, which this gate must satisfy. The
   demonstration proves the filesystem property only; mounting the real `app` and
-  `rq-worker` services against the volume is task 399's acceptance, not this gate's.
+  `rq-worker` services against the volume is task 458's acceptance, not this gate's.
 
   The question: which mechanism provides a genuinely size-bounded filesystem shared
   by two containers on this host, so the staging reserve can be exercised by a real
@@ -57,7 +57,7 @@ goals:
   - Return go, go-with-changes or no-go with the evidence that settles it
 
 files:
-  - path: .ai/research/398-constrained-shared-staging-volume.md
+  - path: .ai/research/457-constrained-shared-staging-volume.md
     note: >-
       The research report this gate produces: the alternatives matrix, the executed
       demonstration record, the exact mount the acceptance override will use, and the
@@ -87,7 +87,7 @@ changes:
     container mounts, the induced bound and the refusal, plus the host-disk, checkout,
     sibling-worktree and unrelated-volume inventories captured before and after. The
     demonstration proves the filesystem property only and does not mount the real
-    `app`/`rq-worker` services — that is task 399's acceptance through the task 367
+    `app`/`rq-worker` services — that is task 458's acceptance through the task 367
     lane. The base `docker/docker-compose.yml` and `Makefile.ps1` are read-only inputs
     referenced for the integration path; no tracked compose file, Makefile or service
     definition is edited, and the report states the exact mount the task 367
@@ -99,9 +99,9 @@ changes:
     the main checkout, a sibling worktree or live production, and how setup and cleanup
     would be guarded by the existing ownership/cleanup mechanisms.
   - >-
-    Return a verdict. `go` — the mechanism is sound and task 399 proceeds as
-    specified. `go-with-changes` — task 399 proceeds with the named adjustments, which
-    this task's owner writes into task 399 before it is dispatched. `no-go` — the
+    Return a verdict. `go` — the mechanism is sound and task 458 proceeds as
+    specified. `go-with-changes` — task 458 proceeds with the named adjustments, which
+    this task's owner writes into task 458 before it is dispatched. `no-go` — the
     mechanism fails the constraints; name why, name the unresolved input and its
     decision owner, and state that task 282's constrained-volume criterion returns to
     the maintainer as an unresolved external with F1b re-opened, never left as an
@@ -130,15 +130,15 @@ acceptance_criteria:
   - >-
     The verdict is exactly one of `go`, `go-with-changes` or `no-go`, with the
     integration path through the task 367 lane and worktree-derived identity stated,
-    and — for `go-with-changes` — the exact adjustments named for task 399. A `no-go`
+    and — for `go-with-changes` — the exact adjustments named for task 458. A `no-go`
     names the unresolved input and its decision owner and returns task 282's
     constrained-volume criterion to the maintainer as an unresolved external with F1b
-    re-opened, never an indefinite block, and never a silently parked task 399.
+    re-opened, never an indefinite block, and never a silently parked task 458.
 
 acceptance_evidence:
   - >-
     Criterion 1: the alternatives matrix in
-    `.ai/research/398-constrained-shared-staging-volume.md`, one row per mechanism,
+    `.ai/research/457-constrained-shared-staging-volume.md`, one row per mechanism,
     one column per axis, each cell carrying its source (documentation, measurement or
     "unverified").
   - >-
@@ -164,15 +164,15 @@ tests_to_run:
 out_of_scope:
   - >-
     Authoring the reusable constrained-volume acceptance procedure and its test module
-    — task 399, which is `blocked` on this gate's verdict.
+    — task 458, which is `blocked` on this gate's verdict.
   - >-
     Mounting the bounded volume into the real `app` and `rq-worker` services against
-    live production-shaped services — that is task 399's acceptance through the task
+    live production-shaped services — that is task 458's acceptance through the task
     367 lane, not this research gate's demonstration.
   - >-
     The production acceptance lane itself (F1/F1c/A-OBS-1) — task 367.
   - >-
-    The spool-occupancy observable (F4/A-OBS-3) — task 397.
+    The spool-occupancy observable (F4/A-OBS-3) — task 456.
   - >-
     Task 282's joint scenarios and its criterion 5 wording; and the maintainer's `X-8`
     operations reserve value, which is an external decision (audit F3), not a research

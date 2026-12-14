@@ -550,7 +550,7 @@ Two instruments carry these criteria:
     admission, and slot and temporary-resource release after success and after a
     cancelled request.
   - `.\Makefile.ps1 test-acceptance --scenario joint-ingestion-constrained` runs
-    on the bounded staging volume from task 399. It proves the known-size and
+    on the bounded staging volume from task 458. It proves the known-size and
     streamed refusals as separate paths, the absence of rows, members and
     partials after each, recovery once capacity returns, and that the constrained
     filesystem is the one the admission capacity check inspects and is shared by

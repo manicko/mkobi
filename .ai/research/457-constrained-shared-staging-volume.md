@@ -1,10 +1,11 @@
-# Research — a real size-constrained shared staging volume (task 398)
+# Research — a real size-constrained shared staging volume (task 457)
 
 | Field | Value |
 | --- | --- |
-| Task | `398-research-constrained-shared-staging-volume` (`type: research`, gate for `399`) |
+| Task | `457-research-constrained-shared-staging-volume` (`type: research`, gate for `458`) |
+| Renumbered | task `398` -> `457` and its dependent `399` -> `458` in the 2026-12-14 integration remap; the experiment identifiers `mkobi-398`, `.ai/tmp/398` and `com.mkobi.research=398` stay as recorded |
 | Roadmap milestone | PA-ING-06 |
-| Source findings | audit-282 §8 **F8**, §10 **R4** (plan 90 R4 requirements, verbatim in task 399) |
+| Source findings | audit-282 §8 **F8**, §10 **R4** (plan 90 R4 requirements, verbatim in task 458) |
 | Host | Windows 11, Docker Desktop server **29.9.2**, Compose **v5.6.1**, VM kernel `6.6.87.2-microsoft-standard-WSL2`, 8 CPU, `MemTotal = 4 106 452 992` B (3.83 GiB), storage driver `overlayfs` |
 | Worktree | `C:\py_dev\mkobi\.worktrees\cosmic-eagle`, branch `worktree/mkobi-cosmic-eagle-97a59c66`, HEAD `a5094139` |
 | Executor | DeepSeek V4.1 Flash (implementation subagent) |
@@ -17,7 +18,7 @@
 
 **`go-with-changes`.**
 
-The mechanism is sound and demonstrated: a genuinely size-bounded filesystem can be created on this Docker Desktop host and mounted into two containers, and both containers observe one shared filesystem that refuses writes with a real `ENOSPC` once the declared bound is reached. Two variants were executed and measured — a loopback ext4 image (disk-backed) and a size-capped `tmpfs` named volume (RAM-backed) — and both satisfy the shared-visibility and real-enforcement requirements. Task 399 proceeds with the seven named adjustments in §8, the load-bearing ones being the mount point (the bucket `UPLOAD__TEMP_DIR`, not the data volume root), the bound-versus-reserve relationship, and the identity of the writer that produces the filesystem refusal (a positive reserve necessarily refuses before the filesystem can).
+The mechanism is sound and demonstrated: a genuinely size-bounded filesystem can be created on this Docker Desktop host and mounted into two containers, and both containers observe one shared filesystem that refuses writes with a real `ENOSPC` once the declared bound is reached. Two variants were executed and measured — a loopback ext4 image (disk-backed) and a size-capped `tmpfs` named volume (RAM-backed) — and both satisfy the shared-visibility and real-enforcement requirements. Task 458 proceeds with the seven named adjustments in §8, the load-bearing ones being the mount point (the bucket `UPLOAD__TEMP_DIR`, not the data volume root), the bound-versus-reserve relationship, and the identity of the writer that produces the filesystem refusal (a positive reserve necessarily refuses before the filesystem can).
 
 A `no-go` was **not** warranted: no constraint was violated, the host was not filled, and nothing outside the throwaway project was touched.
 
@@ -286,7 +287,7 @@ Created and removed by this task, all verified gone: volumes `mkobi-398-backing`
 
 ---
 
-## 7. Integration path for task 399 (stated, not implemented)
+## 7. Integration path for task 458 (stated, not implemented)
 
 ### 7.1 The exact mount
 
@@ -322,7 +323,7 @@ Why exactly this path, and not the volume root:
 | ≤ ~512 MiB, staging need not survive a full stop | **C2** — `local` volume, `type=tmpfs, device=tmpfs, o=size=<bound>,uid=100,gid=101,mode=0700` | one `docker volume create` | `compose down` then `docker volume rm` |
 | > ~512 MiB, or the staging area must survive a restart | **C1** — loopback ext4 image | `truncate` → `losetup` → `mkfs.ext4` → `nsenter -t 1 -m -- mount` over the volume's `_data`, then `chown 100:101`, `chmod 0700` | `compose down` → `umount` → `losetup -d` → `docker volume rm` |
 
-The recommended default for 399 is **C2 at 256 MiB** (the bound used in the demonstrations): no privilege, no loop device, no VM-namespace entry, exactly bounded, and far below the RAM the six-service stack needs. Choose **C1** only if the recorded bound must exceed the RAM the VM can spare or the scenario must survive a full stop of both services.
+The recommended default for 458 is **C2 at 256 MiB** (the bound used in the demonstrations): no privilege, no loop device, no VM-namespace entry, exactly bounded, and far below the RAM the six-service stack needs. Choose **C1** only if the recorded bound must exceed the RAM the VM can spare or the scenario must survive a full stop of both services.
 
 ### 7.3 Worktree-derived identity
 
@@ -337,7 +338,7 @@ The acceptance override is rendered by the lane with its own `-p`/`COMPOSE_PROJE
 
 ### 7.4 How it composes with the existing ownership and cleanup guards
 
-| Guard | What it covers today | What 399 must add |
+| Guard | What it covers today | What 458 must add |
 | --- | --- | --- |
 | `Assert-ProjectOwnership` (`:957-1011`) / `Assert-StackOwnership` (`:1013-1019`) | Containers only, via `com.docker.compose.project` + `com.docker.compose.project.working_dir` compared to this checkout | Nothing — the bounded volume carries no compose project label. The lane must label it (`com.mkobi.acceptance.worktree=<project>`) and assert that label before removing it. Never `docker volume prune`. |
 | `Invoke-FullClean` (`:3934-3966`) | `down -v` for `$DevProject` and `$TestProject` | **An external volume is not removed by `down -v`.** The bounded volume's removal is the acceptance scenario's own cleanup step, in the order in §7.2. Measured hazard: the C1 mount **survives `compose down`**, and `docker volume rm` then fails `volume is in use` — so the order is not cosmetic. |
@@ -355,7 +356,7 @@ Lowering the reserve in the acceptance environment is **not** the forbidden tech
 
 ---
 
-## 8. Named adjustments for task 399
+## 8. Named adjustments for task 458
 
 The verdict is `go-with-changes`; these are the changes, each traceable to a measurement above.
 
@@ -378,7 +379,7 @@ Marked rather than asserted:
 1. **Whether the Docker Desktop virtual disk is preallocated** (which is why 500 MiB of VM-internal writes cost the host 0.4 MiB). The `.vhdx` path is outside this session's read permission. What *is* settled: no measurable host free-space was consumed, and the C1 image size bounds the filesystem exactly.
 2. **Whether the VM data filesystem supports project quotas (`prjquota`)** — not inspected; this is the only route by which C5 could bound a per-directory tree, and it would be a machine-wide formatting decision, not a lane decision.
 3. **Behaviour across a Docker Desktop restart.** Not exercised (it would stop five live stacks owned by other worktrees). By construction the C1 mount lives in the VM mount namespace and would not survive a VM restart, while the image file would — re-mounting is repeatable without reformatting. C2 contents would be lost. Neither claim was measured.
-4. **Whether `app`/`rq-worker` — rather than two stand-in containers — accept the mount** with their real `read_only: true`, non-root user and read-only rootfs. Task 398's demonstration stops at the filesystem property by design; mounting the real services is task 399's acceptance through the task 367 lane.
+4. **Whether `app`/`rq-worker` — rather than two stand-in containers — accept the mount** with their real `read_only: true`, non-root user and read-only rootfs. Task 457's demonstration stops at the filesystem property by design; mounting the real services is task 458's acceptance through the task 367 lane.
 5. **`--storage-opt size=` behaviour on a non-overlayfs driver.** Only `overlayfs` was measured (silently ignored). Irrelevant to this design, recorded because it is a plausible-looking dead end.
 6. **FUSE (C7)** — not attempted.
 
@@ -389,8 +390,8 @@ Marked rather than asserted:
 | Finding | Status after this gate |
 | --- | --- |
 | **F8** — "no documented mechanism creates a genuinely size-constrained *shared* staging volume; the Docker `local` driver has no size option and a tmpfs cannot be shared between app and rq-worker" | **Mechanism exists and is demonstrated.** The `local` driver does have no size option for a disk-backed volume (measured: a plain volume exposes 1006.9 GiB, and a bare `size=` is rejected) — that half of F8 stands. The tmpfs half is correct only for the per-container `tmpfs:` key; a `tmpfs` **volume** is shared (measured). |
-| **R4** — "document the constrained-volume procedure … and the reserve value it assumes" | **Addressed for 399** by §7 and the seven adjustments; the procedure and its reserve coupling are now specified with measurements rather than suggested. |
-| **F1b** — mocked `shutil.disk_usage` cannot exercise a real refusal | Unchanged in scope (399 resolves it), but this gate supplies the mechanism that makes a real refusal reachable: a genuine `ENOSPC` at the staging path, reproduced twice. |
+| **R4** — "document the constrained-volume procedure … and the reserve value it assumes" | **Addressed for 458** by §7 and the seven adjustments; the procedure and its reserve coupling are now specified with measurements rather than suggested. |
+| **F1b** — mocked `shutil.disk_usage` cannot exercise a real refusal | Unchanged in scope (458 resolves it), but this gate supplies the mechanism that makes a real refusal reachable: a genuine `ENOSPC` at the staging path, reproduced twice. |
 
 ---
 
@@ -445,4 +446,4 @@ No image was pulled or built; `postgres:19-bookworm` and `alpine:latest` were al
 
 ---
 
-**Verdict: `go-with-changes`** — a genuinely size-bounded shared filesystem is reproducible on this host (two mechanisms, both executed, both refusing with a real `ENOSPC` shared by two containers), and task 399 proceeds with the seven named adjustments above, of which A1 (the bucket mount point), A4 (bound above a positive reserve) and A5 (the non-preflighting writer) are load-bearing.
+**Verdict: `go-with-changes`** — a genuinely size-bounded shared filesystem is reproducible on this host (two mechanisms, both executed, both refusing with a real `ENOSPC` shared by two containers), and task 458 proceeds with the seven named adjustments above, of which A1 (the bucket mount point), A4 (bound above a positive reserve) and A5 (the non-preflighting writer) are load-bearing.

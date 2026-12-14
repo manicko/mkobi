@@ -217,7 +217,7 @@ flowchart TD
 flowchart TD
     g_blocker_OBJ_003["blocked · PA-ING-06 blocker: task 282 is the only open task and it is blocked; nothing else is ready (missing: A live constrained-volume stack (the real non-ro…"]
     g_external_282_0["blocked_by · Nothing external blocks this task's own behavioural gate. The two remaining outstanding inputs — plan 11's reserve derivation (how the 4 GiB defau…"]
-    g_external_399_0["blocked_by · Task 367 — the `test-acceptance` entry point and the acceptance override this procedure extends, which do not exist until that task lands; this is…"]
+    g_external_458_0["blocked_by · Task 367 — the `test-acceptance` entry point and the acceptance override this procedure extends, which do not exist until that task lands; this is…"]
     m_PA_ING_06["PA-ING-06 · Ingestion capacity, locks and residence · in-progress"]
     o_OBJ_003["OBJ-003 · active"]
     t_273["273 · done · implementation"]
@@ -237,19 +237,19 @@ flowchart TD
     t_317["317 · done · implementation"]
     t_318["318 · done · implementation"]
     t_367["367 · done · implementation"]
-    t_397["397 · done · implementation"]
-    t_398["398 · done · research"]
-    t_399["399 · done · implementation"]
-    t_401["401 · done · implementation"]
+    t_456["456 · done · implementation"]
+    t_457["457 · done · research"]
+    t_458["458 · done · implementation"]
+    t_460["460 · done · implementation"]
     g_blocker_OBJ_003 -.-> o_OBJ_003
     g_external_282_0 -.-> t_282
-    g_external_399_0 -.-> t_399
+    g_external_458_0 -.-> t_458
     m_PA_ING_06 --> o_OBJ_003
     m_PA_ING_06 --> t_367
-    m_PA_ING_06 --> t_397
-    m_PA_ING_06 --> t_398
-    m_PA_ING_06 --> t_399
-    m_PA_ING_06 --> t_401
+    m_PA_ING_06 --> t_456
+    m_PA_ING_06 --> t_457
+    m_PA_ING_06 --> t_458
+    m_PA_ING_06 --> t_460
     o_OBJ_003 --> t_273
     o_OBJ_003 --> t_274
     o_OBJ_003 --> t_275
@@ -270,8 +270,8 @@ flowchart TD
     classDef done fill:#e8f5e9,stroke:#2e7d32,color:#1b5e20
     classDef milestone fill:#e0e7ff,stroke:#6366f1,color:#000000
     classDef objective fill:#fef3c7,stroke:#d97706,color:#000000
-    class g_blocker_OBJ_003,g_external_282_0,g_external_399_0 blocker
-    class t_273,t_274,t_275,t_276,t_277,t_278,t_279,t_280,t_281,t_282,t_283,t_293,t_294,t_295,t_317,t_318,t_367,t_397,t_398,t_399,t_401 done
+    class g_blocker_OBJ_003,g_external_282_0,g_external_458_0 blocker
+    class t_273,t_274,t_275,t_276,t_277,t_278,t_279,t_280,t_281,t_282,t_283,t_293,t_294,t_295,t_317,t_318,t_367,t_456,t_457,t_458,t_460 done
     class m_PA_ING_06 milestone
     class o_OBJ_003 objective
 ```
@@ -701,9 +701,9 @@ A criterion is listed only when an approved replacement moved its effective text
 ```mermaid
 flowchart LR
     g_external_282_0["blocked_by · Nothing external blocks this task's own behavioural gate. The two remaining outstanding inputs — plan 11's reserve derivation (how the 4 GiB defau…"]
-    g_external_399_0["blocked_by · Task 367 — the `test-acceptance` entry point and the acceptance override this procedure extends, which do not exist until that task lands; this is…"]
     g_external_413_0["blocked_by · Owner `maintainer`. The `PERF-01` and `PERF-02` records live only on the independent, still-developing branch `worktree/mkobi-neon-pixel-926ae853`…"]
     g_external_435_0["blocked_by · The maintainer's push of the integrated `feat/react` branch. Nothing is pushed now, so no hosted CI run exists at an integrated revision; readines…"]
+    g_external_458_0["blocked_by · Task 367 — the `test-acceptance` entry point and the acceptance override this procedure extends, which do not exist until that task lands; this is…"]
     g_milestone_M03["blocked · Maintainer publishes the PR workflow, runs the hosted pilot, and supplies the registry and rollback inputs"]
     g_unresolved_028_0["unresolved · 098"]
     g_unresolved_106_0["unresolved · 105"]
@@ -829,10 +829,6 @@ flowchart LR
     t_380["380 · done · documentation"]
     t_381["381 · done · documentation"]
     t_382["382 · ready · verification"]
-    t_397["397 · done · implementation"]
-    t_398["398 · done · research"]
-    t_399["399 · done · implementation"]
-    t_401["401 · done · implementation"]
     t_405["405 · done · audit"]
     t_406["406 · done · implementation"]
     t_407["407 · done · implementation"]
@@ -852,10 +848,14 @@ flowchart LR
     t_448["448 · ready · implementation"]
     t_449["449 · blocked · research"]
     t_450["450 · pending · implementation"]
+    t_456["456 · done · implementation"]
+    t_457["457 · done · research"]
+    t_458["458 · done · implementation"]
+    t_460["460 · done · implementation"]
     g_external_282_0 -.-> t_282
-    g_external_399_0 -.-> t_399
     g_external_413_0 -.-> t_413
     g_external_435_0 -.-> t_435
+    g_external_458_0 -.-> t_458
     g_milestone_M03 -.-> t_210
     g_milestone_M03 -.-> t_252
     g_unresolved_028_0 -.-> t_028
@@ -996,8 +996,8 @@ flowchart LR
     t_364 --> t_366
     t_365 --> t_362
     t_367 --> t_282
-    t_367 --> t_399
-    t_367 --> t_401
+    t_367 --> t_458
+    t_367 --> t_460
     t_369 --> t_372
     t_369 --> t_373
     t_369 --> t_376
@@ -1035,12 +1035,6 @@ flowchart LR
     t_380 --> t_381
     t_380 --> t_382
     t_381 --> t_382
-    t_397 --> t_282
-    t_397 --> t_401
-    t_398 --> t_399
-    t_399 --> t_282
-    t_399 --> t_401
-    t_401 --> t_282
     t_405 --> t_406
     t_405 --> t_411
     t_405 --> t_414
@@ -1076,11 +1070,17 @@ flowchart LR
     t_448 --> t_449
     t_449 --> t_447
     t_450 --> t_447
+    t_456 --> t_282
+    t_456 --> t_460
+    t_457 --> t_458
+    t_458 --> t_282
+    t_458 --> t_460
+    t_460 --> t_282
     classDef blocker fill:#fdecea,stroke:#c0392b,color:#7b241c
     classDef done fill:#e8f5e9,stroke:#2e7d32,color:#1b5e20
     classDef task fill:#cfe8ff,stroke:#2f6f9f,color:#000000
-    class g_external_282_0,g_external_399_0,g_external_413_0,g_external_435_0,g_milestone_M03,g_unresolved_028_0,g_unresolved_106_0,g_unresolved_154_0,g_unresolved_187_0,g_unresolved_210_1,g_unresolved_216_0,g_unresolved_216_1 blocker
-    class t_028,t_106,t_154,t_187,t_208,t_209,t_248,t_251,t_259,t_260,t_262,t_263,t_264,t_265,t_267,t_268,t_269,t_270,t_271,t_273,t_274,t_275,t_276,t_277,t_278,t_279,t_280,t_281,t_282,t_283,t_284,t_289,t_290,t_293,t_294,t_295,t_296,t_301,t_302,t_306,t_307,t_308,t_310,t_311,t_312,t_313,t_318,t_319,t_320,t_321,t_322,t_323,t_324,t_325,t_326,t_327,t_328,t_329,t_330,t_331,t_332,t_333,t_334,t_335,t_336,t_337,t_340,t_341,t_342,t_343,t_344,t_345,t_346,t_347,t_348,t_349,t_350,t_351,t_352,t_353,t_354,t_355,t_356,t_357,t_363,t_364,t_366,t_367,t_368,t_369,t_370,t_371,t_372,t_373,t_374,t_375,t_376,t_377,t_378,t_379,t_380,t_381,t_397,t_398,t_399,t_401,t_405,t_406,t_407,t_408,t_409,t_410,t_411,t_412,t_434,t_436 done
+    class g_external_282_0,g_external_413_0,g_external_435_0,g_external_458_0,g_milestone_M03,g_unresolved_028_0,g_unresolved_106_0,g_unresolved_154_0,g_unresolved_187_0,g_unresolved_210_1,g_unresolved_216_0,g_unresolved_216_1 blocker
+    class t_028,t_106,t_154,t_187,t_208,t_209,t_248,t_251,t_259,t_260,t_262,t_263,t_264,t_265,t_267,t_268,t_269,t_270,t_271,t_273,t_274,t_275,t_276,t_277,t_278,t_279,t_280,t_281,t_282,t_283,t_284,t_289,t_290,t_293,t_294,t_295,t_296,t_301,t_302,t_306,t_307,t_308,t_310,t_311,t_312,t_313,t_318,t_319,t_320,t_321,t_322,t_323,t_324,t_325,t_326,t_327,t_328,t_329,t_330,t_331,t_332,t_333,t_334,t_335,t_336,t_337,t_340,t_341,t_342,t_343,t_344,t_345,t_346,t_347,t_348,t_349,t_350,t_351,t_352,t_353,t_354,t_355,t_356,t_357,t_363,t_364,t_366,t_367,t_368,t_369,t_370,t_371,t_372,t_373,t_374,t_375,t_376,t_377,t_378,t_379,t_380,t_381,t_405,t_406,t_407,t_408,t_409,t_410,t_411,t_412,t_434,t_436,t_456,t_457,t_458,t_460 done
     class t_210,t_216,t_252,t_309,t_314,t_315,t_316,t_338,t_358,t_359,t_360,t_361,t_362,t_365,t_382,t_413,t_414,t_435,t_443,t_446,t_447,t_448,t_449,t_450 task
 ```
 

@@ -65,7 +65,7 @@ services:
       # reads the development `docker/secrets/redis_password`.
       - ./secrets/acceptance_redis_password:/run/secrets/redis_password:ro
       # The staging bucket `UPLOAD__TEMP_DIR`. The source selects the
-      # configuration: `acceptance_staging` (the task 399 bounded tmpfs) for the
+      # configuration: `acceptance_staging` (the task 458 bounded tmpfs) for the
       # refusal scenarios, or `acceptance_live_staging` (the unbounded host-backed
       # volume) for the live success scenarios. It is mounted at the bucket, never at
       # `/app/data`: `staging_capacity.available_bytes()` measures
@@ -226,7 +226,7 @@ services:
       edge:
 
 # =============================================================================
-# The bounded staging volume (task 399)
+# The bounded staging volume (task 458)
 #
 # `external: true` is a safety guard, not a style choice (research A2): if the
 # provisioning step did not run, Compose refuses to start -- measured:
@@ -245,7 +245,7 @@ volumes:
   acceptance_staging:
     external: true
     name: ${MKOBI_ACCEPTANCE_STAGING_VOLUME:?the bounded staging volume must be provisioned first}
-  # Host-backed, unbounded staging for the live success scenarios (task 401).
+  # Host-backed, unbounded staging for the live success scenarios (task 460).
   # It is created and removed with this acceptance project; it never carries the
   # bounded tmpfs mount and is never measured against the declared bound.
   acceptance_live_staging:

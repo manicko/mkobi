@@ -1,4 +1,4 @@
-id: '393'
+id: '455'
 
 title: "Clear the inherited red gate: fix the five pre-existing causes without weakening a contract"
 
@@ -165,19 +165,36 @@ acceptance_evidence:
 # assignment (TRR-02 THF-06 + DAI-01), which the plan declares "no id reused";
 # that line is renumbered here. The DAI/TRR batch keeps 368-372.
 renumbering_map:
+  # Original remap this task performed (as upstream task 393): 368-372 -> 397-401.
   '368': '397'
   '369': '398'
   '370': '399'
   '371': '400'
   '372': '401'
+  # 2026-12-14 integration remap onto feat/react (00d79b5c): the PWF-01 receipts
+  # retire ids 383-404, so the six upstream records move to 455-460. Chains:
+  # 368 -> 397 -> 456, 369 -> 398 -> 457, 370 -> 399 -> 458,
+  # 371 -> 400 -> 459, 372 -> 401 -> 460; this record 393 -> 455.
+  '393': '455'
+  '397': '456'
+  '398': '457'
+  '399': '458'
+  '400': '459'
+  '401': '460'
   slugs:
     368-publish-spool-occupancy-on-capacity-record: 397-publish-spool-occupancy-on-capacity-record
     369-research-constrained-shared-staging-volume: 398-research-constrained-shared-staging-volume
     370-implement-constrained-volume-acceptance-procedure: 399-implement-constrained-volume-acceptance-procedure
     371-correct-documentation-and-record-drift: 400-correct-documentation-and-record-drift
     372-implement-live-joint-upload-acceptance-scenarios: 401-implement-live-joint-upload-acceptance-scenarios
+    393-clear-inherited-red-gate: 455-clear-inherited-red-gate
+    397-publish-spool-occupancy-on-capacity-record: 456-publish-spool-occupancy-on-capacity-record
+    398-research-constrained-shared-staging-volume: 457-research-constrained-shared-staging-volume
+    399-implement-constrained-volume-acceptance-procedure: 458-implement-constrained-volume-acceptance-procedure
+    400-correct-documentation-and-record-drift: 459-correct-documentation-and-record-drift
+    401-implement-live-joint-upload-acceptance-scenarios: 460-implement-live-joint-upload-acceptance-scenarios
   research_record:
-    369-constrained-shared-staging-volume.md: 398-constrained-shared-staging-volume.md
+    369-constrained-shared-staging-volume.md: 457-constrained-shared-staging-volume.md
 
 tests_to_run:
   - '.\Makefile.ps1 test-select tests -k "theiss_v2_value_oracle or pinned_migration_head or agent_entry_documentation or managed_import_env"'

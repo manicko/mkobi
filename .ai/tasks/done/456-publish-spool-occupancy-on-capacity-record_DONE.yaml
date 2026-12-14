@@ -1,15 +1,15 @@
-id: '397'
+id: '456'
 title: Publish spool occupancy on the existing capacity record
 roadmap_milestone: PA-ING-06
 executor: DeepSeek V4.1 Flash
 verification_owner: Codex
 type: implementation
-status: done
+status: pending
 validate_gate: pending
 priority: high
 
 # Independent of the lane (367): this is application-code observability, not an
-# environment. It shares no source or test file with 367, 398, 399 or 400, so it can
+# environment. It shares no source or test file with 367, 457, 458 or 459, so it can
 # be dispatched in parallel; only the documentation file set is kept disjoint by
 # scope (see files). See the marker at the end of this file.
 depends_on: []
@@ -259,7 +259,7 @@ out_of_scope:
     The production acceptance lane (F1/F1c/F8/A-OBS-1) — task 367.
   - >-
     A genuinely size-constrained shared staging volume and its procedure (F8/R4) —
-    the research gate 398 and task 399.
+    the research gate 457 and task 458.
   - >-
     Editing task 282's criterion 5 or any other part of task 282; this task supplies
     the observable, not the criterion.
@@ -272,7 +272,7 @@ out_of_scope:
     `budget_*`) and their semantics, which are unchanged.
   - >-
     `docker/.env.production.example` capacity keys and the other documentation/record
-    drifts (F2/F5a/F5b/F6/F7a) — task 400.
+    drifts (F2/F5a/F5b/F6/F7a) — task 459.
 
 # ─────────────────────────────────────────────────────────────────────────────
 # Serialization note.
@@ -281,7 +281,7 @@ out_of_scope:
 # `docs/05-health/health-api.md` and the "Verify Effective Capacity" section of
 # `docs/11-guides/docker-capacity.md`. Task 367 owns `docs/11-guides/docker.md`,
 # `docs/11-guides/worktree-development.md`, `docs/06-backend/testing.md` and
-# `docs/10-deployment/deployment.md`; task 400 owns
+# `docs/10-deployment/deployment.md`; task 459 owns
 # `docker/.env.production.example`, the `docker/docker-compose.yml` comment and
 # `src/mkobi/models/error_response.py`. The sets are disjoint, so no `depends_on`
 # edge is required for the documentation half of this task.
