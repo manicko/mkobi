@@ -1,7 +1,7 @@
 id: '436'
 title: "Close the remaining full-gate classes so the full test-all exits 0"
 type: implementation
-status: pending
+status: done
 priority: high
 risk: high
 roadmap_milestone: MNT-01
@@ -253,3 +253,56 @@ documentation_impact:
     `docs/09-database/schema-processing.md`, and the delivery grace in `docs/06-backend/architecture.md`;
     this task repairs conformance to those statements rather than changing them. No command or
     operator-visible contract changes, so `.ai/context/commands.md` stays as it is.
+
+closure:
+  state: done
+  closed_by: implementor
+  closed_at: 2026-12-14
+  revision: >-
+    763f7e67086ac69493cf4219a533ba6f81b220f4, the fix commit; the full `test-all` gate, the three
+    class selections and the roadmap/ruff verdicts were all observed on that tree (this closure
+    commit adds only the moved record, the re-rendered region and the re-pin, no test or product code)
+  evidence:
+    - >-
+      Mounts (docs-link). `docker/docker-compose.test.yml` adds
+      `../.github:/app/.github:ro` and `../.kilo:/app/.kilo:ro` to `test-app` beside `.ai` and
+      `.agents`. `docs/00-overview/development-process.md` targets `../../.github/workflows/ci.yml`
+      and `docs/06-backend/testing.md` targets `../../.kilo/rules/commands.md`; `.dockerignore`
+      excludes both trees, so mounting them read-only lets the in-container roadmap check resolve the
+      targets instead of reddening the two live planning-graph tests. Both the host check and the
+      in-container check the tests run report `0 fail`, and
+      `test_live_check_is_green_and_enumerates_its_classes` plus
+      `test_live_graph_findings_are_derived_from_the_corpus` pass without a skip or weakened
+      assertion.
+    - >-
+      Blank diagnostics (wire contract). The test's exact member key set was the wrong side: migration
+      `000000000012` adds `preparing_started_at` and `prepared_at` to `ingestion_batch_members`, and
+      both the `BatchMemberStatus` model (`src/mkobi/models/ingestion_batch.py`), the frontend
+      `BatchMemberStatus` type and the generated client (`frontend/src/shared/api/generated/api.ts`)
+      publish them. The expected set in
+      `test_serialized_route_response_matches_the_frontend_diagnostics_shape` gains the two fields and
+      equality stays exact; the no-path and no-cell-value assertions are unchanged.
+    - >-
+      Recovery `[2400]` (whole-second conversion). The product was the wrong side: `_deliver`
+      converted `effective_deadline(...) - now_mono` with a bare `math.ceil`, which added a second
+      when the float sum rounded up (2400 s delivered as 2401 s at some monotonic instants). The new
+      `_delivery_timeout_seconds` rounds the residual to the persisted microsecond precision before
+      the ceiling, so an admitted 2400 s is delivered as exactly 2400 s and a fractional remaining
+      lifetime still rounds up; the clamp to the remaining lifetime and the one-second floor are
+      unchanged, and the truncation regression
+      (`test_delivery_keeps_the_admitted_duration_across_the_float_round_trip`) stays green. The new
+      pin `test_delivery_timeout_conversion_pins_the_admitted_whole_second` fixes the conversion at an
+      overshoot instant (2400, not 2401) and at a fractional remaining lifetime.
+    - >-
+      The mandatory gate is green: `.\Makefile.ps1 test-all` at 763f7e67 reports `5441 passed, 139
+      skipped, 1 deselected, 64 warnings` and exits `0`, against the `5 failed, 5435 passed, 139
+      skipped, 1 deselected, 64 warnings` reading at 8b4ed512. The five former failures are all gone
+      (the MNT-02 claim correction from the same planning pass plus this task's four), and the one
+      additional pass is the new conversion pin. No test is skipped, marked, xfailed, deselected,
+      retried or reordered; `pyproject.toml` (floor, `addopts`, selection) is unchanged, so the skip
+      and deselect counts hold.
+    - >-
+      `uv run --no-sync python .ai/tools/roadmap.py check` reports `0 fail, 24 warn (exit 0)` at the
+      branch tip, no warning class or instance above the 24-warning baseline.
+      `uv run --no-sync ruff check src tests alembic/env.py alembic/versions` reports "All checks
+      passed", and `ruff format --check` reports the three changed modules already formatted.
