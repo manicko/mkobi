@@ -86,6 +86,11 @@ extra_context: |
   and the exit-status capture; the completion branch was moved out of its acceptance so a
   deliverable owned by another task's file cannot deadlock it.
 
+  The growth was not a cache. The inventory excluded `functools` caches, handlers, engines and
+  registries; what it was is an unrestored env key turning a stale stub into an error storm -
+  ~135 `TypeError`s per second, 85,513 tracebacks in 10.5 minutes, +575 MB anon - which is what
+  drove the process to its ceiling.
+
   What a fix looks like. The fixture must be declared where every test that needs it can
   see it, unconditionally, without relying on collection order or on which module a mixed
   session happens to import first. The obvious candidate is the root `tests/conftest.py`,
@@ -114,6 +119,14 @@ files:
     targets:
       - type: function
         name: "_clear_pairing_cache"
+  - path: tests/test_config.py
+    targets:
+      - type: module
+        name: "the fixture that sets UPLOAD__DATA_VOLUME_BUDGET_BYTES for a test - its teardown must restore the prior value, not delete the key"
+  - path: tests/test_data_worker.py
+    targets:
+      - type: class
+        name: "TestReconcilerLoop - its stubs must accept the sweep's budgeted contract"
   - path: docs/06-backend/testing.md
     targets:
       - type: section
@@ -174,6 +187,22 @@ acceptance_criteria:
     `test_shutdown_waits_for_the_offloaded_sweep_before_the_lease_is_released`. The record states
     what memory could and could not explain; an inference from "it was slow" does not satisfy
     this.
+  - >-
+    The environment leak is fixed at its source: the `tests/test_config.py` fixture restores
+    `UPLOAD__DATA_VOLUME_BUDGET_BYTES` to `0` (or to its prior value) in teardown instead of
+    deleting the key, and a test asserts that a **later** module observes `0`. Prosaic, but it is
+    the defect.
+  - >-
+    The `TestReconcilerLoop` stubs accept the sweep's budgeted contract, so
+    `data_worker._sweep_stale_temp_files_off_loop`'s `file_sweep` call with `budget_bytes=` /
+    `staged=` / `entry_budget=` / `seconds_budget=` cannot `TypeError` against them.
+  - >-
+    The recorded reproducer - `tests/test_config.py` before `tests/test_data_worker.py`, one
+    process - no longer produces a `budget_bytes` `TypeError`, no longer hangs, and the eight
+    failures (six `TestReconcilerLoop`, two `test_batch_recovery`) are gone in the mixed session.
+  - >-
+    No test is skipped, deselected, marked or deleted, and no ceiling is raised to obtain any of
+    it.
 
 acceptance_evidence:
   - "Criterion 1: the pre-fix reproduction log and the `--setup-show` fixture-closure capture."
@@ -181,6 +210,10 @@ acceptance_evidence:
   - "Criterion 3: the conftest diff showing the fixture's new declaration and no change to test bodies."
   - "Criterion 4: the post-fix logs of the reproduction command, the second mixed pairing, and `test-select tests/dashboard_packages` with its totals."
   - "Criterion 7: the hanging run's container exit code 137, the `OOMKilled=true` flag and `memory.peak` 1,073,741,824 B after 62 min at 3,247 passed / 6 failed / 10 skipped, with the statement of what memory could and could not explain."
+  - "Criterion 8: the `tests/test_config.py` teardown diff restoring the prior value, plus the later-module assertion observing `0`."
+  - "Criterion 9: the `TestReconcilerLoop` stub signature accepting the budgeted contract, and the absence of the `budget_bytes` `TypeError` in the reproducer log."
+  - "Criterion 10: the recorded mixed-session run (`tests/test_config.py` then `tests/test_data_worker.py`, one process) showing no `budget_bytes` `TypeError`, no hang, and the eight failures gone."
+  - "Criterion 11: the unchanged selection and the diff review showing no skip, deselect, mark, deletion or ceiling change."
   - "Criterion 5: the quoted `docs/06-backend/testing.md` addition."
   - "Criterion 6: the lint and typecheck output."
 

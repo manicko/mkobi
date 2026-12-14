@@ -42,6 +42,9 @@ extra_context: |
   The premise, scoped by the maintainer's sequencing decision. This task is a **stability**
   fix: one process, no cut-off, no OOM, the whole gate finishing and reporting every verdict.
 
+  The declared 3 GiB value is not a result: it was measured while an error storm was inflating
+  the working set, so its derivation is void once `383` lands and its number is re-measured there.
+
   Why this raise is licensed. `PERF-R5` licenses it: a **test-stack** ceiling raised so a gate
   can **finish** is not a `PERF-R3` precedent - it buys completion of a gate that could not run,
   not a shorter duration of one that did. It is not a product envelope, no production limit
@@ -177,6 +180,12 @@ acceptance_criteria:
   - >-
     `.\Makefile.ps1 test-select tests/test_config.py` passes, so the compose/quality-gate
     wiring the suite asserts about itself is unchanged.
+  - >-
+    After the leak is fixed, the ceiling is **re-derived** from the fixed run's measured peak and
+    **lowered** if that peak allows it. A raise that is buying headroom for a defect is a
+    resource compensating for an architectural problem, which `PERF-R3` forbids in substance even
+    where `PERF-R5` licenses the value; the raise survives only at the size the fixed gate
+    actually needs.
 
 acceptance_evidence:
   - "Criterion 1: the compose diff for `services.test-app.deploy.resources` and the `docker inspect` memory limit of the run container."
@@ -185,6 +194,7 @@ acceptance_evidence:
   - "Criterion 4: the quoted `docs/11-guides/docker.md` paragraph under Quick Start → Testing (`#testing`), with the `## Testing` (`#testing-1`) section shown unchanged."
   - "Criterion 5 (only if applicable): the measured peak, the failed attempt, the host constraint and the hand-off sentence naming task 382."
   - "Criterion 6: the `tests/test_config.py` run output."
+  - "Criterion 7: the fixed run's `memory.peak`, the re-derived ceiling value, and the compose diff showing the limit lowered to it (or the statement that the fixed peak needs the larger value)."
 
 tests_to_run:
   - '.\Makefile.ps1 test-all'
