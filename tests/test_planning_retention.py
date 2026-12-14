@@ -391,8 +391,7 @@ def _repository(
         yaml.safe_dump(
             {
                 "version": 1,
-                "objectives": objectives
-                or [objective or _achieved_objective()],
+                "objectives": objectives or [objective or _achieved_objective()],
             },
             sort_keys=False,
         ),
@@ -479,9 +478,7 @@ def _milestone_record(root: Path, planning_state: types.ModuleType) -> Any:
     """Return the M1 milestone record from ``root``."""
     corpus = planning_state.load_corpus(root)
     return next(
-        milestone
-        for milestone in corpus.registry.milestones
-        if milestone.id == "M1"
+        milestone for milestone in corpus.registry.milestones if milestone.id == "M1"
     )
 
 
@@ -689,9 +686,10 @@ def test_a36_a_live_plan_citation_retains_the_artifact_and_the_purge_proceeds(
     assert RESEARCH in scope.paths
     kept = {artifact.path: artifact.kind for artifact in scope.retained}
     assert kept[PLAN_1] == planning_retention.LIVE_CONSUMER_RETAINED_CLASS
-    assert planning_retention.cleanup_preflight(
-        root, milestone, scope, corpus=corpus
-    ) == ()
+    assert (
+        planning_retention.cleanup_preflight(root, milestone, scope, corpus=corpus)
+        == ()
+    )
 
     report = planning_retention.accept_apply(
         root,
@@ -755,9 +753,10 @@ def test_a_live_objective_retains_its_citation_and_the_purge_proceeds(
     assert DONE_383 in scope.paths
     kept = {artifact.path: artifact.kind for artifact in scope.retained}
     assert kept[RESEARCH] == planning_retention.LIVE_CONSUMER_RETAINED_CLASS
-    assert planning_retention.cleanup_preflight(
-        root, milestone, scope, corpus=corpus
-    ) == ()
+    assert (
+        planning_retention.cleanup_preflight(root, milestone, scope, corpus=corpus)
+        == ()
+    )
 
     report = planning_retention.accept_apply(
         root,
@@ -788,9 +787,10 @@ def test_an_open_foreign_task_retains_the_record_and_the_purge_proceeds(
     scope = planning_retention.purge_scope(root, milestone, corpus=corpus)
 
     assert RESEARCH not in scope.paths
-    assert planning_retention.cleanup_preflight(
-        root, milestone, scope, corpus=corpus
-    ) == ()
+    assert (
+        planning_retention.cleanup_preflight(root, milestone, scope, corpus=corpus)
+        == ()
+    )
 
     report = planning_retention.accept_apply(
         root,
@@ -818,9 +818,10 @@ def test_a_terminal_task_and_an_achieved_objective_retain_nothing(
 
     assert RESEARCH in scope.paths
     assert DONE_383 in scope.paths
-    assert planning_retention.cleanup_preflight(
-        root, milestone, scope, corpus=corpus
-    ) == ()
+    assert (
+        planning_retention.cleanup_preflight(root, milestone, scope, corpus=corpus)
+        == ()
+    )
 
     report = planning_retention.accept_apply(
         root,
@@ -853,9 +854,7 @@ def test_an_accepted_milestones_plan_retains_nothing(
     )
 
     assert PLAN_1 in scope.paths
-    assert not any(
-        artifact.path == PLAN_1 for artifact in scope.retained
-    )
+    assert not any(artifact.path == PLAN_1 for artifact in scope.retained)
 
 
 def test_an_owned_render_directory_is_deleted_in_full(
@@ -885,9 +884,10 @@ def test_an_owned_render_directory_is_deleted_in_full(
     for name in contents:
         assert f"{owned}/{name}" in scope.paths
     assert foreign not in scope.paths
-    assert planning_retention.cleanup_preflight(
-        root, milestone, scope, corpus=corpus
-    ) == ()
+    assert (
+        planning_retention.cleanup_preflight(root, milestone, scope, corpus=corpus)
+        == ()
+    )
 
     report = planning_retention.accept_apply(
         root,
@@ -1118,9 +1118,7 @@ def test_preflight_refuses_a_cross_milestone_dependent(
     refusals = planning_retention.cleanup_preflight(
         root, milestone, _scope(planning_retention, DONE_383)
     )
-    dependent = [
-        item for item in refusals if item.code == "cross-milestone-dependent"
-    ]
+    dependent = [item for item in refusals if item.code == "cross-milestone-dependent"]
     assert dependent
     assert dependent[0].artifact == DONE_383
     assert "500" in dependent[0].entity
@@ -1296,12 +1294,15 @@ def test_the_mutual_reports_each_belong_to_their_own_milestone(
     m2 = _milestone_scope(planning_retention, planning_state, root, "M2")
     assert M2_REPORT in m2.paths
     assert M1_REPORT not in m2.paths
-    assert planning_retention.cleanup_preflight(
-        root,
-        _milestone_record(root, planning_state),
-        m1,
-        corpus=planning_state.load_corpus(root),
-    ) == ()
+    assert (
+        planning_retention.cleanup_preflight(
+            root,
+            _milestone_record(root, planning_state),
+            m1,
+            corpus=planning_state.load_corpus(root),
+        )
+        == ()
+    )
 
     report = _apply_m1(planning_retention, root)
     assert report.applied and report.permitted
@@ -1429,9 +1430,10 @@ def test_the_preflight_still_refuses_a_forced_foreign_report(
     _write(root, DECISION_PATH, _decision_document(M2_REPORT))
     milestone = _milestone_record(root, planning_state)
     corpus = planning_state.load_corpus(root)
-    assert M2_REPORT not in planning_retention.purge_scope(
-        root, milestone, corpus=corpus
-    ).paths
+    assert (
+        M2_REPORT
+        not in planning_retention.purge_scope(root, milestone, corpus=corpus).paths
+    )
 
     forced = _scope(planning_retention, M2_REPORT)
     refusals = planning_retention.cleanup_preflight(
@@ -1613,9 +1615,10 @@ def test_the_preflight_still_refuses_a_forced_foreign_research_record(
     )
     milestone = _milestone_record(root, planning_state)
     corpus = planning_state.load_corpus(root)
-    assert RESEARCH not in planning_retention.purge_scope(
-        root, milestone, corpus=corpus
-    ).paths
+    assert (
+        RESEARCH
+        not in planning_retention.purge_scope(root, milestone, corpus=corpus).paths
+    )
 
     forced = _scope(planning_retention, RESEARCH)
     refusals = planning_retention.cleanup_preflight(
@@ -1718,23 +1721,27 @@ def test_the_cli_exit_codes(
     base = ["milestone", "accept-apply", "M1", "--root", str(permitted)]
     assert roadmap.main([*base]) == 2
     assert roadmap.main([*base, "--accepted-by", "maintainer"]) == 2
-    assert roadmap.main(
-        [*base, "--accepted-by", "maintainer", "--revision", "pinned-abc"]
-    ) == 0
-    assert roadmap.main(
-        [
+    assert (
+        roadmap.main([*base, "--accepted-by", "maintainer", "--revision", "pinned-abc"])
+        == 0
+    )
+    assert (
+        roadmap.main([
             *base,
             "--accepted-by",
             "maintainer",
             "--revision",
             "pinned-abc",
             "--apply",
-        ]
-    ) == 0
+        ])
+        == 0
+    )
 
-    refused = _repository(tmp_path / "refused", objective=_achieved_objective(state="active"))
-    assert roadmap.main(
-        [
+    refused = _repository(
+        tmp_path / "refused", objective=_achieved_objective(state="active")
+    )
+    assert (
+        roadmap.main([
             "milestone",
             "accept-apply",
             "M1",
@@ -1745,8 +1752,9 @@ def test_the_cli_exit_codes(
             "--apply",
             "--root",
             str(refused),
-        ]
-    ) == 1
+        ])
+        == 1
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -1876,9 +1884,10 @@ def test_a37_a_batch_purge_records_the_parent_and_every_member(
     scope = planning_retention.purge_scope(root, milestone, corpus=corpus)
     expected = set(scope.paths)
     assert {BATCH_PARENT, *BATCH_MEMBERS, VALIDATION} <= expected
-    assert planning_retention.cleanup_preflight(
-        root, milestone, scope, corpus=corpus
-    ) == ()
+    assert (
+        planning_retention.cleanup_preflight(root, milestone, scope, corpus=corpus)
+        == ()
+    )
 
     report = planning_retention.accept_apply(
         root,
@@ -1934,9 +1943,7 @@ def test_a37_the_preflight_refuses_when_the_integrated_evidence_has_no_home(
     refusals = planning_retention.cleanup_preflight(
         root, milestone, scope, corpus=corpus
     )
-    missing = [
-        item for item in refusals if item.code == "integrated-evidence-missing"
-    ]
+    missing = [item for item in refusals if item.code == "integrated-evidence-missing"]
     assert missing
     assert missing[0].artifact == BATCH_PARENT
     assert "700" in missing[0].entity
@@ -2096,9 +2103,10 @@ def test_a37_a_member_belongs_to_its_parents_deletion_unit(
     corpus = planning_state.load_corpus(root)
     scope = planning_retention.purge_scope(root, milestone, corpus=corpus)
     assert BATCH_MEMBERS[0] in scope.paths
-    assert planning_retention.cleanup_preflight(
-        root, milestone, scope, corpus=corpus
-    ) == ()
+    assert (
+        planning_retention.cleanup_preflight(root, milestone, scope, corpus=corpus)
+        == ()
+    )
     plan = planning_retention.accept_apply(
         root,
         "M1",
@@ -2136,9 +2144,7 @@ def test_a37_a_non_batch_purge_is_byte_for_byte_unchanged(
     assert [(task.id, task.outcome, task.replaced_by) for task in tasks] == [
         ("383", "done", None)
     ]
-    assert planning_retention._receipts_block(
-        "M1", "pinned-abc", tasks
-    ) == (
+    assert planning_retention._receipts_block("M1", "pinned-abc", tasks) == (
         "```yaml\n"
         "milestone: M1\n"
         "satisfied_at: pinned-abc\n"
@@ -2148,17 +2154,16 @@ def test_a37_a_non_batch_purge_is_byte_for_byte_unchanged(
         "  replaced_by: null\n"
         "```\n"
     )
-    assert [
-        (artifact.path, artifact.kind) for artifact in scope.retained
-    ] == [
+    assert [(artifact.path, artifact.kind) for artifact in scope.retained] == [
         (".ai/objectives.yaml", "objective-record"),
         ("docs/00-overview/decision-register.md", "decision-record"),
         ("docs/roadmap/archive/2026.md", "archive-row"),
         (EVIDENCE, "objective-evidence"),
     ]
-    assert planning_retention.cleanup_preflight(
-        root, milestone, scope, corpus=corpus
-    ) == ()
+    assert (
+        planning_retention.cleanup_preflight(root, milestone, scope, corpus=corpus)
+        == ()
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -2177,14 +2182,13 @@ def test_the_amendment_history_survives_an_accept_apply(
     corpus = planning_state.load_corpus(root)
     scope = planning_retention.purge_scope(root, milestone, corpus=corpus)
     kinds = {
-        artifact.kind
-        for artifact in scope.retained
-        if artifact.path == OBJECTIVES_PATH
+        artifact.kind for artifact in scope.retained if artifact.path == OBJECTIVES_PATH
     }
     assert kinds == {"objective-record", "objective-amendment"}
-    assert planning_retention.cleanup_preflight(
-        root, milestone, scope, corpus=corpus
-    ) == ()
+    assert (
+        planning_retention.cleanup_preflight(root, milestone, scope, corpus=corpus)
+        == ()
+    )
     ledger = _digest(root / OBJECTIVES_PATH)
 
     report = planning_retention.accept_apply(
@@ -2242,9 +2246,7 @@ def test_a_claim_reference_still_resolves_after_cleanup(
     )
     assert report.applied and report.permitted
     corpus = planning_state.load_corpus(root)
-    milestone = next(
-        item for item in corpus.registry.milestones if item.id == "M1"
-    )
+    milestone = next(item for item in corpus.registry.milestones if item.id == "M1")
     objective = corpus.objective("OBJ-001")
     assert objective is not None
     claim = milestone.accepts_when[0]
@@ -2299,9 +2301,7 @@ def test_the_preflight_refuses_an_unpinned_evidence_source_an_amendment_cites(
     refusals = planning_retention.cleanup_preflight(
         root, milestone, _scope(planning_retention, RESEARCH)
     )
-    unpinned = [
-        item for item in refusals if item.code == "amendment-evidence-unpinned"
-    ]
+    unpinned = [item for item in refusals if item.code == "amendment-evidence-unpinned"]
     assert unpinned
     print(unpinned[0].line)
     assert unpinned[0].artifact == RESEARCH
@@ -2398,9 +2398,10 @@ def test_an_objective_without_an_amendment_is_retained_as_before(
         (ARCHIVE_PATH, "archive-row"),
         (EVIDENCE, "objective-evidence"),
     ]
-    assert planning_retention.cleanup_preflight(
-        root, milestone, scope, corpus=corpus
-    ) == ()
+    assert (
+        planning_retention.cleanup_preflight(root, milestone, scope, corpus=corpus)
+        == ()
+    )
     ledger = _digest(root / OBJECTIVES_PATH)
     report = planning_retention.accept_apply(
         root,
@@ -2434,7 +2435,9 @@ def test_an_objective_without_an_amendment_is_retained_as_before(
     assert "objective-amendment" not in {
         artifact.kind for artifact in batch_scope.retained
     }
-    assert planning_retention.cleanup_preflight(
-        batch, batch_milestone, batch_scope, corpus=batch_corpus
-    ) == ()
-
+    assert (
+        planning_retention.cleanup_preflight(
+            batch, batch_milestone, batch_scope, corpus=batch_corpus
+        )
+        == ()
+    )

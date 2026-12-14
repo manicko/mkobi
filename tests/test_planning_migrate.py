@@ -311,9 +311,10 @@ def test_a_pending_record_with_an_unmet_criterion_stays_unverified(
         if action.subject == "42"
     )
     written = {write.path: write for write in plan.writes}
-    assert b"status: done" not in written[
-        ".ai/tasks/done/42-fixture-task_DONE.yaml"
-    ].content
+    assert (
+        b"status: done"
+        not in written[".ai/tasks/done/42-fixture-task_DONE.yaml"].content
+    )
 
 
 def test_a_completed_record_becomes_done_with_its_commit_as_revision(
@@ -341,6 +342,7 @@ def test_a_completed_record_becomes_done_with_its_commit_as_revision(
     assert f"revision: {sha}" in text
     assert "closed_by: implementor" in text
     assert plan.unverified == ()
+
 
 def test_every_unverified_record_names_the_maintainer(
     planning_migrate: types.ModuleType,
@@ -475,9 +477,7 @@ def test_two_reports_reusing_one_local_finding_id_do_not_collide(
         monkeypatch.setattr(planning_migrate, "RETROFITS", (spec,))
         monkeypatch.setattr(planning_migrate, "MAPPED_VERDICTS", {identifier: "go"})
         plan = planning_migrate.plan_migration(root)
-        text = "".join(
-            write.content.decode("utf-8") for write in plan.writes
-        )
+        text = "".join(write.content.decode("utf-8") for write in plan.writes)
         assert text.count('id: "O3"') == 1
         assert "carried by 80" in text
 
@@ -536,8 +536,13 @@ def test_membership_writes_one_objective_and_leaves_obj001_alone(
     plan = planning_migrate.plan_migration(root)
     written = {write.path: write for write in plan.writes}
 
-    assert b"objective: OBJ-001" in written[".ai/tasks/todo/42-fixture-task.yaml"].content
-    assert b"objective: [OBJ-001, OBJ-002]" in written[".ai/tasks/todo/44-two.yaml"].content
+    assert (
+        b"objective: OBJ-001" in written[".ai/tasks/todo/42-fixture-task.yaml"].content
+    )
+    assert (
+        b"objective: [OBJ-001, OBJ-002]"
+        in written[".ai/tasks/todo/44-two.yaml"].content
+    )
     assert ".ai/tasks/todo/43-declared.yaml" not in written
     assert sorted(task for task, _ in plan.membership) == ["42", "44"]
 
@@ -724,7 +729,11 @@ def test_rollback_refuses_a_file_that_moved_since_the_migration(
         findings=(),
         idempotent=True,
     )
-    _write(root, ".ai/tasks/todo/42-fixture-task.yaml", "id: '42'\ntitle: later\nstatus: pending\n")
+    _write(
+        root,
+        ".ai/tasks/todo/42-fixture-task.yaml",
+        "id: '42'\ntitle: later\nstatus: pending\n",
+    )
 
     with pytest.raises(planning_migrate.MigrationRefused) as caught:
         planning_migrate.rollback(root, base)
@@ -840,7 +849,5 @@ def test_the_report_records_the_pinned_revision_and_every_write(
     assert [(path, before, after) for path, before, after in writes] == [
         (write.path, write.before, write.after) for write in plan.writes
     ]
-    document = json.loads(
-        json.dumps({path: after for path, _, after in writes})
-    )
+    document = json.loads(json.dumps({path: after for path, _, after in writes}))
     assert document[".ai/tasks/todo/42-fixture-task.yaml"]

@@ -238,14 +238,14 @@ def _write_valid_validation_report(repo: Path) -> None:
     _write(repo, _VALIDATION_REPORT, "# Validation report\n\nAccepted.\n")
 
 
-def _closed(text: str, lifecycle: dict[str, object] | None, *, status: str = "done") -> str:
+def _closed(
+    text: str, lifecycle: dict[str, object] | None, *, status: str = "done"
+) -> str:
     """Return the record text with its status and lifecycle fields closed."""
     done_text = text.replace("status: pending", f"status: {status}", 1)
     if lifecycle:
         done_text = (
-            done_text.rstrip("\n")
-            + "\n\n"
-            + yaml.safe_dump(lifecycle, sort_keys=False)
+            done_text.rstrip("\n") + "\n\n" + yaml.safe_dump(lifecycle, sort_keys=False)
         )
     return done_text
 
@@ -253,9 +253,7 @@ def _closed(text: str, lifecycle: dict[str, object] | None, *, status: str = "do
 def _done_relative(relative: str) -> str:
     """Return the terminal destination of one todo path."""
     path = Path(relative)
-    return (
-        path.parent.with_name("done") / f"{path.stem}_DONE{path.suffix}"
-    ).as_posix()
+    return (path.parent.with_name("done") / f"{path.stem}_DONE{path.suffix}").as_posix()
 
 
 def _write(repo: Path, relative: str, text: str) -> Path:
@@ -342,9 +340,7 @@ def _move(
     args = ["--milestone", milestone] if milestone is not None else []
     if destination is not None:
         args.extend(["--destination", destination])
-    result = _run(
-        repo, "verify", _TASK_RELATIVE, record, protected, commit, *args
-    )
+    result = _run(repo, "verify", _TASK_RELATIVE, record, protected, commit, *args)
     return result, done_path, record, protected, commit
 
 
@@ -509,9 +505,10 @@ def test_the_guard_uses_the_renderers_markers_and_the_controls_pin(
     assert helper.ROADMAP_TREE_BEGIN == planning_render.BEGIN_MARKER
     assert helper.ROADMAP_TREE_END == planning_render.END_MARKER
     assert helper.ROADMAP_DOCUMENT == control.ROADMAP_DOC
-    assert helper.region_digest(document) == hashlib.sha256(
-        body.encode("utf-8")
-    ).hexdigest()
+    assert (
+        helper.region_digest(document)
+        == hashlib.sha256(body.encode("utf-8")).hexdigest()
+    )
     pinned = getattr(control, helper.RENDER_PIN_NAME)
     assert helper.region_digest(document) == pinned
     control_source = (_REPO_ROOT / _RENDER_PIN_SOURCE).read_text(encoding="utf-8")
@@ -559,7 +556,13 @@ def test_lifecycle_only_closure_verifies(tmp_path: Path) -> None:
         ),
         ("name: run", "name: other", "files", "run", "other"),
         ("depends_on: []", 'depends_on: ["901"]', "depends_on", "from []", "'901'"),
-        ("Something else.", "Nothing else.", "out_of_scope", "Something else.", "Nothing else."),
+        (
+            "Something else.",
+            "Nothing else.",
+            "out_of_scope",
+            "Something else.",
+            "Nothing else.",
+        ),
         (
             "roadmap_milestone: PWF-01",
             "roadmap_milestone: PWF-02",
@@ -765,7 +768,9 @@ def test_five_of_six_dispositions_refuses_the_omitted_finding(tmp_path: Path) ->
     """Five dispositions of six source findings refuse and name the sixth."""
     repo = _repository(tmp_path)
     six = ["F1", "F2", "F3", "F4", "F5", "F6"]
-    original = _base_text(task_type="research", source_findings=str(six).replace("'", '"'))
+    original = _base_text(
+        task_type="research", source_findings=str(six).replace("'", '"')
+    )
     lifecycle = {
         **_closure(),
         "research_verdict": "go",
@@ -839,9 +844,7 @@ def test_owner_decision_disposition_with_owner_verifies(tmp_path: Path) -> None:
     lifecycle = {
         **_closure(),
         "research_verdict": "go",
-        "residual_items": [
-            _residual("F-1", "owner-decision", owner="maintainer")
-        ],
+        "residual_items": [_residual("F-1", "owner-decision", owner="maintainer")],
     }
     done = _closed(original, lifecycle)
 
@@ -946,9 +949,7 @@ def test_go_with_changes_conflicting_dependent_needs_the_amendment(
         "roadmap_milestone: PWF-01\n"
         'depends_on: ["389"]\n'
     )
-    dependent = _write(
-        repo, ".ai/tasks/todo/390-dependent.yaml", dependent_text
-    )
+    dependent = _write(repo, ".ai/tasks/todo/390-dependent.yaml", dependent_text)
     original = _base_text(task_type="research")
     amendment = {
         "actor": "tech-lead",
@@ -1079,9 +1080,7 @@ def test_an_unmapped_acceptance_criterion_refuses_the_parent(
     _write_valid_validation_report(repo)
     _write(repo, ".ai/tasks/done/500-member_DONE.yaml", _member_text("500"))
 
-    result, _done_path = _batch_move(
-        repo, criteria=criteria, evidence=evidence
-    )
+    result, _done_path = _batch_move(repo, criteria=criteria, evidence=evidence)
 
     assert result.returncode == 1
     assert "BATCH-CRITERION-UNMAPPED" in result.stderr
@@ -1107,9 +1106,7 @@ def test_a_self_acceptance_refuses_the_parent(
     _write_valid_validation_report(repo)
     _write(repo, ".ai/tasks/done/500-member_DONE.yaml", _member_text("500"))
 
-    result, _done_path = _batch_move(
-        repo, closed_by=closed_by, executor=executor
-    )
+    result, _done_path = _batch_move(repo, closed_by=closed_by, executor=executor)
 
     assert result.returncode == 1
     assert "BATCH-SELF-ACCEPTANCE" in result.stderr
@@ -1128,9 +1125,7 @@ def test_a_missing_durable_validation_report_refuses_the_parent(
     repo = _repository(tmp_path)
     _write(repo, ".ai/tasks/done/500-member_DONE.yaml", _member_text("500"))
 
-    result, _done_path = _batch_move(
-        repo, evidence=[f"AC1: {report} at rev proves it"]
-    )
+    result, _done_path = _batch_move(repo, evidence=[f"AC1: {report} at rev proves it"])
 
     assert result.returncode == 1
     assert "BATCH-VALIDATION-ARTEFACT-MISSING" in result.stderr

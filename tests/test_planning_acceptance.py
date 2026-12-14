@@ -688,7 +688,9 @@ def test_a_claim_referencing_an_undeclared_criterion_is_blocked_not_passed(
     root = _repository(tmp_path, objective=_active_objective(criteria=("C2",)))
     result = planning_acceptance.milestone_accept_check(root, "M1")
     accepts = [
-        row for row in result.evidence if row.kind == planning_acceptance.ACCEPTS_WHEN_KIND
+        row
+        for row in result.evidence
+        if row.kind == planning_acceptance.ACCEPTS_WHEN_KIND
     ]
     assert accepts
     assert all(row.verdict == planning_acceptance.BLOCKED for row in accepts)
@@ -729,7 +731,10 @@ def test_the_evidence_table_has_one_row_per_claim_and_per_mandatory_criterion(
         "PROVEN |"
     )
     header = result.report()[0]
-    assert header == "| requirement | criterion | evidence path | revision | observation | verdict |"
+    assert (
+        header
+        == "| requirement | criterion | evidence path | revision | observation | verdict |"
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -1433,8 +1438,8 @@ def test_the_writer_and_the_reopen_round_trip_clear_the_stale_gate(
             decided_at=date(2026, 12, 12),
         )
         planning_lifecycle.apply_transition(root, transition)
-    effective = planning_state.load_objectives(root, []).objectives[0].effective_criterion(
-        "C1"
+    effective = (
+        planning_state.load_objectives(root, []).objectives[0].effective_criterion("C1")
     )
 
     legacy = planning_lifecycle.EvidenceDraft(
@@ -1615,8 +1620,8 @@ def test_an_amended_criterion_prints_both_texts_and_follows_the_effective_text(
     assert len(row.cells) == 6
     assert row.amended
     assert row.amendment_line == (
-        "amended: OBJ-001/C1 admitted \"Claim C1\" -> effective "
-        "\"Claim C1, strengthened.\" (strengthens, authority AM-1)"
+        'amended: OBJ-001/C1 admitted "Claim C1" -> effective '
+        '"Claim C1, strengthened." (strengthens, authority AM-1)'
     )
     report = result.report()
     assert row.line in report
@@ -1996,12 +2001,16 @@ def test_the_authority_policy_is_the_one_export_task_420_consumes(
     assert planning_acceptance.INSIDE_SCOPE == leaf.INSIDE_SCOPE
     assert planning_acceptance.PROPOSER_ROLES == leaf.PROPOSER_ROLES
     assert policy == {
-        ("clarifies", "inside-approved-scope"): frozenset(
-            {"validator", "maintainer", "product-owner"}
-        ),
-        ("strengthens", "inside-approved-scope"): frozenset(
-            {"validator", "maintainer", "product-owner"}
-        ),
+        ("clarifies", "inside-approved-scope"): frozenset({
+            "validator",
+            "maintainer",
+            "product-owner",
+        }),
+        ("strengthens", "inside-approved-scope"): frozenset({
+            "validator",
+            "maintainer",
+            "product-owner",
+        }),
         ("weakens", "inside-approved-scope"): frozenset({"maintainer"}),
         ("*", "product-intent"): frozenset({"maintainer"}),
         ("*", "mandatory-scope-expansion"): frozenset({"maintainer"}),
@@ -2045,8 +2054,7 @@ def test_the_evidence_header_is_the_six_published_cells(
 
     header = next(line for line in result.report() if line.startswith("| requirement"))
     assert header == (
-        "| requirement | criterion | evidence path | revision | observation | "
-        "verdict |"
+        "| requirement | criterion | evidence path | revision | observation | verdict |"
     )
     assert all(len(row.cells) == 6 for row in result.evidence)
     assert all(row.line.count("|") == 7 for row in result.evidence)
@@ -2121,11 +2129,7 @@ R08_INSERTION = (
 
 def _claim_row(result: Any, module: types.ModuleType) -> Any:
     """Return the one ``accepts_when`` row of a single-claim fixture."""
-    rows = [
-        row
-        for row in result.evidence
-        if row.kind == module.ACCEPTS_WHEN_KIND
-    ]
+    rows = [row for row in result.evidence if row.kind == module.ACCEPTS_WHEN_KIND]
     assert len(rows) == 1, rows
     return rows[0]
 
@@ -2177,9 +2181,7 @@ def test_a_broken_claim_reference_blocks_and_names_the_target(
         assert "next:" in claim.detail, name
         assert not result.permitted
         blocker = _blockers(result, planning_acceptance.CLAIM_REFERENCE)[0]
-        assert blocker.line.startswith(
-            "[claim-reference] M1 blocked by "
-        ), name
+        assert blocker.line.startswith("[claim-reference] M1 blocked by "), name
         assert blocker.owner == "tech-lead", name
     # The target is named, never guessed at or silently resolved.
     dangling = _repository(
@@ -2299,9 +2301,9 @@ def test_every_live_claim_is_a_reference_to_a_criterion_of_its_own_milestone(
         ]
         if milestone.id in _LEGACY_UNMIGRATED_MILESTONES:
             assert objectives == [], milestone.id
-            assert all(
-                isinstance(claim, str) for claim in milestone.accepts_when
-            ), milestone.id
+            assert all(isinstance(claim, str) for claim in milestone.accepts_when), (
+                milestone.id
+            )
             continue
         criteria = planning_acceptance._criterion_ids(objectives)
         assert milestone.accepts_when, milestone.id
@@ -2364,9 +2366,9 @@ def test_no_live_claim_duplicates_the_criterion_it_references(
         ]
         if milestone.id in _LEGACY_UNMIGRATED_MILESTONES:
             assert objectives == [], milestone.id
-            assert all(
-                isinstance(claim, str) for claim in milestone.accepts_when
-            ), milestone.id
+            assert all(isinstance(claim, str) for claim in milestone.accepts_when), (
+                milestone.id
+            )
             continue
         criteria = planning_acceptance._criterion_ids(objectives)
         for position, claim in enumerate(milestone.accepts_when, start=1):

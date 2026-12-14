@@ -280,8 +280,7 @@ def _criterion_row(
     return next(
         row
         for row in rows
-        if row.kind == planning_acceptance.CRITERION_KIND
-        and row.subject == criterion
+        if row.kind == planning_acceptance.CRITERION_KIND and row.subject == criterion
     )
 
 
@@ -423,9 +422,7 @@ def test_a06_a_valid_achievement_preserves_result_decider_and_date(
         decided_at=DECIDED,
     )
     assert repeated.noop
-    assert (
-        planning_lifecycle.apply_transition(root, repeated).applied == ()
-    )
+    assert planning_lifecycle.apply_transition(root, repeated).applied == ()
 
 
 def test_a06_achievement_refuses_self_acceptance_and_an_implementor(
@@ -495,9 +492,10 @@ def test_a_fingerprint_row_proves_the_amended_criterion(
     record = _objective(planning_state, root)
     row = next(item for item in record.result.evidence if item.criterion == "C1")
     assert row.criterion_fingerprint == effective.fingerprint
-    assert _criterion_row(
-        planning_state, planning_acceptance, root
-    ).verdict == planning_acceptance.PROVEN
+    assert (
+        _criterion_row(planning_state, planning_acceptance, root).verdict
+        == planning_acceptance.PROVEN
+    )
 
 
 def test_a_fingerprint_less_row_is_stale_on_an_amended_criterion(
@@ -640,7 +638,10 @@ def test_an_achieved_objective_reopens_with_its_prior_result_and_re_achieves(
     assert amendment.field == "state"
     assert amendment.actor == "maintainer"
     assert amendment.prior_result is not None
-    assert amendment.prior_result.summary == "Both criteria are proven before the amendment."
+    assert (
+        amendment.prior_result.summary
+        == "Both criteria are proven before the amendment."
+    )
     retained = {entry.criterion: entry for entry in amendment.prior_result.evidence}
     assert set(retained) == set(before)
     assert all(retained[key] == before[key] for key in before)
@@ -653,19 +654,21 @@ def test_an_achieved_objective_reopens_with_its_prior_result_and_re_achieves(
         rationale="Revalidated after the reopen.",
         evidence=_evidence_with_fingerprint(
             planning_lifecycle,
-            c1=_objective(planning_state, root)
-            .effective_criterion("C1")
-            .fingerprint,
+            c1=_objective(planning_state, root).effective_criterion("C1").fingerprint,
         ),
         decided_at=date(2026, 12, 14),
     )
     planning_lifecycle.apply_transition(root, second)
     record = _objective(planning_state, root)
     assert record.state == "achieved"
-    assert record.result.summary == "Both criteria are proven again at the pinned revision."
-    assert _criterion_row(
-        planning_state, planning_acceptance, root
-    ).verdict == planning_acceptance.PROVEN
+    assert (
+        record.result.summary
+        == "Both criteria are proven again at the pinned revision."
+    )
+    assert (
+        _criterion_row(planning_state, planning_acceptance, root).verdict
+        == planning_acceptance.PROVEN
+    )
 
 
 def test_reopening_an_active_objective_is_refused_and_writes_nothing(
@@ -1365,7 +1368,8 @@ def test_the_approval_asks_the_one_authority_policy(
     assert caught.value.code == "unauthorised-approver"
     assert "the policy refused it" in caught.value.detail
     assert not any(
-        value for value in vars(planning_lifecycle).values()
+        value
+        for value in vars(planning_lifecycle).values()
         if isinstance(value, dict) and "clarifies" in value
     ), "the lifecycle module must not restate the authority matrix"
 
@@ -1443,10 +1447,13 @@ def test_each_recorded_change_class_is_decided_by_the_cli(
     root = _repository(tmp_path / change_class / approver)
     assert roadmap.main([*_admit_arguments(root), "--apply"]) == 0
     capsys.readouterr()
-    assert roadmap.main([
-        *_replacement_arguments(root, change_class=change_class),
-        "--apply",
-    ]) == 0
+    assert (
+        roadmap.main([
+            *_replacement_arguments(root, change_class=change_class),
+            "--apply",
+        ])
+        == 0
+    )
     capsys.readouterr()
 
     code = roadmap.main([
@@ -1482,10 +1489,13 @@ def test_the_cli_refuses_a_clarifies_that_removes_an_obligation(
     root = _repository(tmp_path)
     assert roadmap.main([*_admit_arguments(root), "--apply"]) == 0
     capsys.readouterr()
-    assert roadmap.main([
-        *_replacement_arguments(root, change_class="obligation-removal"),
-        "--apply",
-    ]) == 0
+    assert (
+        roadmap.main([
+            *_replacement_arguments(root, change_class="obligation-removal"),
+            "--apply",
+        ])
+        == 0
+    )
     capsys.readouterr()
 
     refused = roadmap.main([
@@ -1526,10 +1536,13 @@ def test_the_cli_refuses_a_class_that_disagrees_with_the_record(
     root = _repository(tmp_path)
     assert roadmap.main([*_admit_arguments(root), "--apply"]) == 0
     capsys.readouterr()
-    assert roadmap.main([
-        *_replacement_arguments(root, change_class="obligation-removal"),
-        "--apply",
-    ]) == 0
+    assert (
+        roadmap.main([
+            *_replacement_arguments(root, change_class="obligation-removal"),
+            "--apply",
+        ])
+        == 0
+    )
     capsys.readouterr()
 
     code = roadmap.main([
@@ -1653,11 +1666,7 @@ def test_admission_refuses_an_incomplete_or_duplicate_objective(
         ({"milestone": None}, "milestone-authorisation"),
         ({"criteria": ()}, "missing-criteria"),
         (
-            {
-                "criteria": (
-                    planning_lifecycle.CriterionDraft(id="C1", statement=""),
-                )
-            },
+            {"criteria": (planning_lifecycle.CriterionDraft(id="C1", statement=""),)},
             "criterion-statement",
         ),
         (
@@ -1982,24 +1991,27 @@ def test_the_cli_writes_the_fingerprint_and_a_four_part_row_without_one(
 
     legacy_root = _repository(tmp_path / "legacy")
     assert roadmap.main([*_admit_arguments(legacy_root), "--apply"]) == 0
-    assert roadmap.main([
-        "objective",
-        "achieve",
-        "OBJ-001",
-        "--decided-by",
-        "validator",
-        "--summary",
-        "The four-part row is recorded.",
-        "--rationale",
-        "the fingerprint part is omitted",
-        "--date",
-        "2026-12-12",
-        "--evidence",
-        f"C1|{OBJECTIVES_PATH}|d13f07d2|unchanged",
-        "--apply",
-        "--root",
-        str(legacy_root),
-    ]) == 0
+    assert (
+        roadmap.main([
+            "objective",
+            "achieve",
+            "OBJ-001",
+            "--decided-by",
+            "validator",
+            "--summary",
+            "The four-part row is recorded.",
+            "--rationale",
+            "the fingerprint part is omitted",
+            "--date",
+            "2026-12-12",
+            "--evidence",
+            f"C1|{OBJECTIVES_PATH}|d13f07d2|unchanged",
+            "--apply",
+            "--root",
+            str(legacy_root),
+        ])
+        == 0
+    )
     legacy = _objective(planning_state, legacy_root)
     assert legacy.result.evidence[0].criterion_fingerprint is None
 
@@ -2045,7 +2057,14 @@ def test_the_cli_usage_error_exits_two(
 ) -> None:
     """A missing required switch is a usage error, not a refusal."""
     root = _repository(tmp_path)
-    code = roadmap.main(["objective", "admit", "--owner", "tech-lead", "--root", str(root)])
+    code = roadmap.main([
+        "objective",
+        "admit",
+        "--owner",
+        "tech-lead",
+        "--root",
+        str(root),
+    ])
     assert code == 2
 
 

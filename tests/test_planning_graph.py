@@ -213,7 +213,9 @@ See [the track](roadmap/r-pwf.md).
     return root
 
 
-def _graph(planning_state: types.ModuleType, planning_graph: types.ModuleType, root: Path) -> Any:
+def _graph(
+    planning_state: types.ModuleType, planning_graph: types.ModuleType, root: Path
+) -> Any:
     """Return the built graph of one fixture repository."""
     return planning_graph.build_graph(planning_state.load_corpus(root))
 
@@ -642,9 +644,10 @@ def test_priority_matrix_orders_by_weight(
     # The absent value takes the named default, the weight of ``normal``, and is
     # then ordered after the declared ``normal`` task by number.
     assert order == ["006", "005", "004", "003", "002", "009"]
-    assert planning_graph.priority_weight(None) == planning_graph.PRIORITY_WEIGHTS[
-        planning_graph.DEFAULT_PRIORITY
-    ]
+    assert (
+        planning_graph.priority_weight(None)
+        == planning_graph.PRIORITY_WEIGHTS[planning_graph.DEFAULT_PRIORITY]
+    )
 
 
 def test_unknown_priority_defaults_and_is_reported(
@@ -756,9 +759,9 @@ def test_a04_stranded_objective_is_named_beside_a_healthy_sibling(
     findings = _continuity(planning_graph, graph)
     assert [finding.subject for finding in findings] == ["OBJ-002"]
     assert "no continuation" in findings[0].detail
-    assert planning_graph.objective_continuation(
-        graph, graph.objectives[0]
-    ).kind == "task"
+    assert (
+        planning_graph.objective_continuation(graph, graph.objectives[0]).kind == "task"
+    )
 
 
 def test_a05_planned_stage_with_an_unmet_trigger_is_a_continuation(
@@ -782,9 +785,7 @@ def test_a05_planned_stage_with_an_unmet_trigger_is_a_continuation(
         tasks=[("todo", _task("001", objective="OBJ-001", depends_on=["999"]))],
     )
     graph = _graph(planning_state, planning_graph, root)
-    continuation = planning_graph.objective_continuation(
-        graph, graph.objectives[0]
-    )
+    continuation = planning_graph.objective_continuation(graph, graph.objectives[0])
     assert continuation.kind == "planned_stage"
     assert "trigger: the owner publishes the decision" in continuation.text
     assert _continuity(planning_graph, graph) == []
@@ -860,7 +861,9 @@ def test_a05_overdue_continuation_is_actionable(
     graph = _graph(planning_state, planning_graph, root)
     findings = _continuity(planning_graph, graph)
     assert any("overdue" in finding.detail for finding in findings)
-    assert any("2" in finding.subject or "OBJ-001" in finding.subject for finding in findings)
+    assert any(
+        "2" in finding.subject or "OBJ-001" in finding.subject for finding in findings
+    )
 
 
 def test_overdue_deferral_is_reported(
@@ -1167,12 +1170,8 @@ def test_history_named_only_in_now_prose_does_not_fail(
             status="blocked",
             blocked_by="external input",
         ),
-        types.SimpleNamespace(
-            identifier="PERF-01", status="accepted", blocked_by=""
-        ),
-        types.SimpleNamespace(
-            identifier="PERF-02", status="archived", blocked_by=""
-        ),
+        types.SimpleNamespace(identifier="PERF-01", status="accepted", blocked_by=""),
+        types.SimpleNamespace(identifier="PERF-02", status="archived", blocked_by=""),
     ]
     findings: list[Any] = []
     roadmap._check_milestone_consistency(tmp_path, milestones, findings)
@@ -1200,15 +1199,11 @@ def test_historical_now_row_fails_exactly_once(
             status="blocked",
             blocked_by="input",
         ),
-        types.SimpleNamespace(
-            identifier="PERF-01", status="accepted", blocked_by=""
-        ),
+        types.SimpleNamespace(identifier="PERF-01", status="accepted", blocked_by=""),
     ]
     findings: list[Any] = []
     roadmap._check_milestone_consistency(tmp_path, milestones, findings)
-    assert [
-        (finding.level, finding.check, finding.detail) for finding in findings
-    ] == [
+    assert [(finding.level, finding.check, finding.detail) for finding in findings] == [
         (
             "FAIL",
             "now-block-history",
@@ -1234,17 +1229,19 @@ def test_check_publishes_the_graph_findings_unchanged(
     )
     assert roadmap.command_render(root) == 0
     graph = _graph(planning_state, planning_graph, root)
-    expected = {
-        finding.detail
-        for finding in planning_graph.integrity_findings(graph)
-    }
+    expected = {finding.detail for finding in planning_graph.integrity_findings(graph)}
     findings = roadmap.run_checks(root)
-    reported = {finding.detail for finding in findings if finding.check in (
-        "dependency",
-        "priority",
-        "continuity",
-        "milestone-continuation",
-    )}
+    reported = {
+        finding.detail
+        for finding in findings
+        if finding.check
+        in (
+            "dependency",
+            "priority",
+            "continuity",
+            "milestone-continuation",
+        )
+    }
     assert expected == reported
     assert all(
         finding.level == "WARN"
@@ -1299,8 +1296,7 @@ def test_live_no_invalid_prerequisite_is_ever_ready(
             continue
         for problem in problems:
             assert any(
-                "'" + problem.reference + "'" in reason
-                for reason in answer.reasons
+                "'" + problem.reference + "'" in reason for reason in answer.reasons
             ), (task_id, problem.reference, answer.reasons)
 
 
@@ -1385,9 +1381,7 @@ def test_live_check_is_green_and_enumerates_its_classes(
         "task-status",
         *planning_graph.GRAPH_CHECKS,
     }
-    assert {
-        finding.check for finding in findings
-    } <= allowed
+    assert {finding.check for finding in findings} <= allowed
     assert counts.get("WARN done-status", 0) > 0
 
 
@@ -1544,7 +1538,9 @@ def test_a_member_request_resolves_to_its_parent(
     assert parent.target == "010"
     assert parent.kind == "task"
     # The parent's request answers the internal child order, never the global one.
-    assert [answer.task_id for answer in planning_graph.internal_readiness(graph, "010")] == [
+    assert [
+        answer.task_id for answer in planning_graph.internal_readiness(graph, "010")
+    ] == [
         "011",
         "013",
         "012",
@@ -1572,11 +1568,15 @@ def test_a_pending_parent_has_no_internal_ready_work(
     assert planning_graph.internal_ready_tasks(graph, "010") == ()
     answers = planning_graph.internal_readiness(graph, "010")
     assert [answer.state for answer in answers] == ["pending", "pending"]
-    assert all("waits for batch '010' to start" in answer.reasons[0] for answer in answers)
+    assert all(
+        "waits for batch '010' to start" in answer.reasons[0] for answer in answers
+    )
 
     _rewrite(root, "todo", _batch("010", status="in-progress"))
     graph = _graph(planning_state, planning_graph, root)
-    assert [record.id for record in planning_graph.internal_ready_tasks(graph, "010")] == [
+    assert [
+        record.id for record in planning_graph.internal_ready_tasks(graph, "010")
+    ] == [
         "011",
         "012",
     ]
@@ -1590,7 +1590,10 @@ def test_eligibility_never_mutates_the_parent_state(
     """Eligibility is a question; only dispatch writes ``in-progress``."""
     root = _repository(
         tmp_path,
-        tasks=[("todo", _batch("010", status="pending")), ("todo", _member("011", "010"))],
+        tasks=[
+            ("todo", _batch("010", status="pending")),
+            ("todo", _member("011", "010")),
+        ],
     )
     parent_file = root / ".ai/tasks/todo/010-task.yaml"
     before = parent_file.read_bytes()
@@ -1677,13 +1680,11 @@ def test_a_member_with_an_external_dependency_is_refused(
         ],
     )
     graph = _graph(planning_state, planning_graph, moved)
-    assert [
-        record.id for record in planning_graph.ready_tasks(graph)
-    ] == ["020"]
+    assert [record.id for record in planning_graph.ready_tasks(graph)] == ["020"]
     assert planning_graph.readiness(graph, "010").state == "pending"
-    assert [record.id for record in planning_graph.internal_ready_tasks(graph, "010")] == [
-        "011"
-    ]
+    assert [
+        record.id for record in planning_graph.internal_ready_tasks(graph, "010")
+    ] == ["011"]
 
 
 def test_a_two_level_parent_chain_is_refused_by_the_graph_too(
@@ -1710,9 +1711,9 @@ def test_a_two_level_parent_chain_is_refused_by_the_graph_too(
     assert detail.subject == "012"
     assert "is a member of '011', which is itself a member of '010'" in detail.reason
     assert "chain longer than one" in detail.reason
-    assert detail.owner == planning_graph.PROMOTION_OWNERS[
-        planning_graph.CHECK_DEPENDENCY
-    ]
+    assert (
+        detail.owner == planning_graph.PROMOTION_OWNERS[planning_graph.CHECK_DEPENDENCY]
+    )
 
 
 def test_a_hierarchy_cycle_cannot_recurse(
@@ -1730,7 +1731,9 @@ def test_a_hierarchy_cycle_cannot_recurse(
     )
     graph = _graph(planning_state, planning_graph, root)
     assert dict(graph.batch_children) == {"010": ("011",), "011": ("010",)}
-    reasons = [finding.reason for finding in _details(planning_graph, graph, "dependency")]
+    reasons = [
+        finding.reason for finding in _details(planning_graph, graph, "dependency")
+    ]
     assert any("010 -> 011 -> 010" in reason for reason in reasons), reasons
     assert any("hierarchy cycle" in reason for reason in reasons), reasons
     # The traversal terminates for every consumer that reads the hierarchy.
@@ -1755,13 +1758,19 @@ def test_a_global_cycle_and_an_internal_cycle_each_name_their_path(
         ],
     )
     graph = _graph(planning_state, planning_graph, root)
-    reasons = [finding.reason for finding in _details(planning_graph, graph, "dependency")]
+    reasons = [
+        finding.reason for finding in _details(planning_graph, graph, "dependency")
+    ]
     assert any(
         "internal batch cycle 011 -> 012 -> 011 inside batch '010'" in reason
         for reason in reasons
     ), reasons
-    assert any("dependency cycle 020 -> 021 -> 020" in reason for reason in reasons), reasons
-    assert any("forms the dependency cycle 020" in reason for reason in reasons), reasons
+    assert any("dependency cycle 020 -> 021 -> 020" in reason for reason in reasons), (
+        reasons
+    )
+    assert any("forms the dependency cycle 020" in reason for reason in reasons), (
+        reasons
+    )
     internal = {
         answer.task_id: answer
         for answer in planning_graph.internal_readiness(graph, "010")
@@ -1792,7 +1801,9 @@ def test_a_cancelled_sibling_never_satisfies(
     assert answers["012"].state == "blocked"
     assert "cancelled" in answers["012"].reasons[0]
     assert planning_graph.internal_ready_tasks(graph, "010") == ()
-    reasons = [finding.reason for finding in _details(planning_graph, graph, "dependency")]
+    reasons = [
+        finding.reason for finding in _details(planning_graph, graph, "dependency")
+    ]
     assert any("is cancelled and never satisfies" in reason for reason in reasons)
     # A blocked member is reported through its parent, never as an independent
     # blocker of the milestone.
@@ -1817,9 +1828,9 @@ def test_a_member_whose_prerequisites_are_done_is_internally_ready(
         ],
     )
     graph = _graph(planning_state, planning_graph, root)
-    assert [record.id for record in planning_graph.internal_ready_tasks(graph, "010")] == [
-        "012"
-    ]
+    assert [
+        record.id for record in planning_graph.internal_ready_tasks(graph, "010")
+    ] == ["012"]
     assert planning_graph.internal_readiness(graph, "010")[1].unsatisfied == ()
 
 
@@ -1886,7 +1897,9 @@ def test_both_readiness_answers_share_the_one_ordering_key(
     ]
     _rewrite(root, "todo", _batch("010", status="in-progress", priority="high"))
     graph = _graph(planning_state, planning_graph, root)
-    assert [record.id for record in planning_graph.internal_ready_tasks(graph, "010")] == [
+    assert [
+        record.id for record in planning_graph.internal_ready_tasks(graph, "010")
+    ] == [
         "012",
         "011",
     ]
@@ -2035,7 +2048,9 @@ PRE_SPLIT_FINDINGS: tuple[tuple[str, str, str], ...] = (
 def _finding_triples(findings: Any) -> tuple[tuple[str, str, str], ...]:
     """Return the ``(check, subject, reference)`` triples of one finding set."""
     return tuple(
-        sorted((finding.check, finding.subject, finding.reference) for finding in findings)
+        sorted(
+            (finding.check, finding.subject, finding.reference) for finding in findings
+        )
     )
 
 
@@ -2282,9 +2297,10 @@ def test_a_refused_parent_blocks_its_dependents_with_the_code(
     _accepted_parent(root, members=(member, _member("012", "010")))
     _reopen(root, member)
     graph = _graph(planning_state, planning_graph, root)
-    assert planning_graph.integrated_acceptance_refusal(
-        graph, graph.tasks["010"]
-    ) == planning_graph.BATCH_MEMBER_REOPENED
+    assert (
+        planning_graph.integrated_acceptance_refusal(graph, graph.tasks["010"])
+        == planning_graph.BATCH_MEMBER_REOPENED
+    )
     answer = planning_graph.readiness(graph, "020")
     assert answer.state == "blocked"
     assert "010" in answer.reasons[0]
@@ -2293,7 +2309,9 @@ def test_a_refused_parent_blocks_its_dependents_with_the_code(
 
     continuation = planning_graph.milestone_continuation(graph, "M1")
     assert continuation.kind == "blocker"
-    assert continuation.text.startswith("010 recorded done, but its integrated acceptance is refused")
+    assert continuation.text.startswith(
+        "010 recorded done, but its integrated acceptance is refused"
+    )
     assert planning_graph.BATCH_MEMBER_REOPENED in continuation.text
     assert continuation.task_ids == ("010",)
 
@@ -2345,8 +2363,7 @@ def test_a_cancelled_member_does_not_satisfy_an_outside_dependent(
     assert not answer.is_ready
     assert "010 integrated acceptance" in answer.reasons[0]
     reasons = [
-        finding.reason
-        for finding in _details(planning_graph, graph, "dependency")
+        finding.reason for finding in _details(planning_graph, graph, "dependency")
     ]
     assert any("is cancelled and never satisfies" in reason for reason in reasons)
 
@@ -2378,4 +2395,3 @@ def test_a_sibling_edge_inside_the_batch_is_still_ordered_by_completion(
     _accepted_parent(root, members=(_member("011", "010"), _member("012", "010")))
     graph = _graph(planning_state, planning_graph, root)
     assert planning_graph.readiness(graph, "020").is_ready
-

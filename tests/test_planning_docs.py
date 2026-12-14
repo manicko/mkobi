@@ -123,9 +123,7 @@ def _write(root: Path, relative: str, text: str) -> Path:
 def _document(identifier: str, body: str, *, related: tuple[str, ...] = ()) -> str:
     """Return one domain document with complete frontmatter."""
     entry = "".join(f"  - {item}\n" for item in related)
-    related_block = (
-        "related:\n" + entry if entry else "related: []\n"
-    )
+    related_block = "related:\n" + entry if entry else "related: []\n"
     return (
         "---\n"
         f"id: {identifier}\n"
@@ -164,8 +162,7 @@ def _findings_by(
     return [
         finding
         for finding in findings
-        if finding.check == check
-        and (level is None or finding.level == level)
+        if finding.check == check and (level is None or finding.level == level)
     ]
 
 
@@ -413,9 +410,7 @@ def test_dangling_related_entry_warns_on_the_baseline_and_fails_outside_it(
         for finding in _findings_by(findings, planning_docs.CHECK_FRONTMATTER, "FAIL")
     )
 
-    declared = (
-        planning_docs.Baseline("docs/00-overview/gamma.md", "nope", "394"),
-    )
+    declared = (planning_docs.Baseline("docs/00-overview/gamma.md", "nope", "394"),)
     findings.clear()
     planning_docs.check_frontmatter(root, findings, baseline=declared)
     warnings = _findings_by(findings, planning_docs.CHECK_FRONTMATTER, "WARN")
@@ -601,7 +596,9 @@ def test_docs_audit_fails_when_the_record_is_missing(
         "no documentation review record" in finding.detail
         for finding in result.findings
     )
-    assert any("roadmap.py docs-audit --due" in finding.detail for finding in result.findings)
+    assert any(
+        "roadmap.py docs-audit --due" in finding.detail for finding in result.findings
+    )
 
 
 def test_docs_audit_fails_when_the_report_is_missing(
@@ -644,8 +641,7 @@ def test_malformed_review_record_is_a_shape_failure(
     result = planning_docs.docs_audit_result(root, today=date(2027, 1, 1))
     assert result.exit_code == 1
     assert any(
-        finding.check == planning_docs.CHECK_REVIEW_SHAPE
-        for finding in result.findings
+        finding.check == planning_docs.CHECK_REVIEW_SHAPE for finding in result.findings
     )
 
 
@@ -679,7 +675,7 @@ def test_structurally_invalid_mermaid_fails_and_never_claims_a_render(
         _document(
             "diagram",
             # `---` is a plain link, outside ALLOWED_EDGE_FORMS; `==>` is an allowed orchestration arrow since 410.
-            "```mermaid\nflowchart TD\n    A[\"x\"]\n    A --- B\n```\n",
+            '```mermaid\nflowchart TD\n    A["x"]\n    A --- B\n```\n',
         ),
     )
     findings: list[Any] = []
@@ -731,8 +727,7 @@ milestones: []
     findings: list[Any] = []
     planning_docs.check_records(corpus, findings)
     assert any(
-        finding.check == planning_state.CHECK_DUPLICATE_KEY
-        and finding.level == "FAIL"
+        finding.check == planning_state.CHECK_DUPLICATE_KEY and finding.level == "FAIL"
         for finding in findings
     )
 

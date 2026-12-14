@@ -171,9 +171,7 @@ def _repository(
     """Build a miniature repository and return its root."""
     root = tmp_path / "repo"
     milestone_rows = [_milestone()] if registry is None else registry["milestones"]
-    objective_rows = (
-        [_objective()] if objectives is None else objectives["objectives"]
-    )
+    objective_rows = [_objective()] if objectives is None else objectives["objectives"]
     task_document = _task() if task is None else task
     _write(
         root,
@@ -629,10 +627,12 @@ def test_one_task_serves_two_objectives_without_a_second_store(
     """A02: two references are preserved and derived under both objectives."""
     root = _repository(
         tmp_path,
-        objectives={"objectives": [
-            _objective(),
-            _objective(id="OBJ-002", statement="A second objective."),
-        ]},
+        objectives={
+            "objectives": [
+                _objective(),
+                _objective(id="OBJ-002", statement="A second objective."),
+            ]
+        },
         task=_task(objective=["OBJ-001", "OBJ-002"]),
     )
     corpus = planning_state.load_corpus(root)
@@ -692,10 +692,12 @@ def test_duplicate_objective_id_is_refused(
     """Two objectives with one id are a ``FAIL`` naming the id."""
     root = _repository(
         tmp_path,
-        objectives={"objectives": [
-            _objective(),
-            _objective(statement="A second statement."),
-        ]},
+        objectives={
+            "objectives": [
+                _objective(),
+                _objective(statement="A second statement."),
+            ]
+        },
     )
     findings = _findings(planning_state, root)
     details = _details(findings, planning_state.CHECK_DUPLICATE_ID)
@@ -709,7 +711,9 @@ def test_retired_id_reuse_is_refused(
 ) -> None:
     """An id an archive receipt retired cannot be reused by a live task."""
     root = _repository(tmp_path)
-    _receipts(root, """
+    _receipts(
+        root,
+        """
         # Accepted milestones — 2026
 
         ```yaml
@@ -720,12 +724,14 @@ def test_retired_id_reuse_is_refused(
             outcome: done
             replaced_by: null
         ```
-        """)
+        """,
+    )
     corpus = planning_state.load_corpus(root)
     assert corpus.receipts.retired_ids == frozenset({"001"})
     assert corpus.receipts.satisfies("001") is True
     retirements = [
-        finding for finding in corpus.findings
+        finding
+        for finding in corpus.findings
         if finding.check == planning_state.CHECK_RETIRED_ID
     ]
     assert len(retirements) == 1
@@ -770,7 +776,9 @@ def _retired_record_repository(
         ".ai/tasks/done/383-a-retained-research-record_DONE.yaml",
         _dump(record),
     )
-    _receipts(root, f"""
+    _receipts(
+        root,
+        f"""
         ```yaml
         milestone: PWF-01
         satisfied_at: b3eff308
@@ -779,7 +787,8 @@ def _retired_record_repository(
             outcome: {receipt_outcome}
             replaced_by: null
         ```
-        """)
+        """,
+    )
     return root
 
 
@@ -840,7 +849,9 @@ def test_cancelled_receipt_never_satisfies(
 ) -> None:
     """A ``cancelled`` outcome retires the id and satisfies nothing."""
     root = _repository(tmp_path)
-    _receipts(root, """
+    _receipts(
+        root,
+        """
         ```yaml
         milestone: PWF-01
         satisfied_at: b3eff308
@@ -849,7 +860,8 @@ def test_cancelled_receipt_never_satisfies(
             outcome: cancelled
             replaced_by: '002'
         ```
-        """)
+        """,
+    )
     corpus = planning_state.load_corpus(root)
     assert corpus.receipts.satisfies("001") is False
     assert corpus.receipts.resolve("001").replaced_by == "002"
@@ -862,14 +874,17 @@ def test_malformed_receipts_block_is_a_failure(
 ) -> None:
     """A receipts block without ``satisfied_at`` is a ``FAIL``, not a skip."""
     root = _repository(tmp_path)
-    _receipts(root, """
+    _receipts(
+        root,
+        """
         ```yaml
         milestone: PWF-01
         tasks:
           - id: '001'
             outcome: done
         ```
-        """)
+        """,
+    )
     findings = _findings(planning_state, root)
     details = _details(findings, planning_state.CHECK_ARCHIVE_RECEIPTS)
     assert len(details) == 1
@@ -900,14 +915,18 @@ def test_objective_missing_result_when_achieved_is_refused(
     """``achieved`` without ``result`` is refused."""
     root = _repository(
         tmp_path,
-        objectives={"objectives": [_objective(
-            state="achieved",
-            disposition={
-                "decided_by": "validator",
-                "decided_at": date(2026, 12, 12),
-                "rationale": "Every criterion is evidenced.",
-            },
-        )]},
+        objectives={
+            "objectives": [
+                _objective(
+                    state="achieved",
+                    disposition={
+                        "decided_by": "validator",
+                        "decided_at": date(2026, 12, 12),
+                        "rationale": "Every criterion is evidenced.",
+                    },
+                )
+            ]
+        },
     )
     details = _objective_findings(planning_state, root)
     assert len(details) == 1
@@ -935,14 +954,18 @@ def test_deferred_without_reentry_or_review_is_refused(
     """A deferral needs both the re-entry condition and the review date."""
     root = _repository(
         tmp_path,
-        objectives={"objectives": [_objective(
-            state="deferred",
-            disposition={
-                "decided_by": "maintainer",
-                "decided_at": date(2026, 12, 12),
-                "rationale": "Awaiting the owner's ruling.",
-            },
-        )]},
+        objectives={
+            "objectives": [
+                _objective(
+                    state="deferred",
+                    disposition={
+                        "decided_by": "maintainer",
+                        "decided_at": date(2026, 12, 12),
+                        "rationale": "Awaiting the owner's ruling.",
+                    },
+                )
+            ]
+        },
     )
     details = _objective_findings(planning_state, root)
     assert len(details) == 1
@@ -957,14 +980,18 @@ def test_superseded_without_successor_is_refused(
     """A supersession must name its successor."""
     root = _repository(
         tmp_path,
-        objectives={"objectives": [_objective(
-            state="superseded",
-            disposition={
-                "decided_by": "maintainer",
-                "decided_at": date(2026, 12, 12),
-                "rationale": "Replaced by a narrower objective.",
-            },
-        )]},
+        objectives={
+            "objectives": [
+                _objective(
+                    state="superseded",
+                    disposition={
+                        "decided_by": "maintainer",
+                        "decided_at": date(2026, 12, 12),
+                        "rationale": "Replaced by a narrower objective.",
+                    },
+                )
+            ]
+        },
     )
     details = _objective_findings(planning_state, root)
     assert len(details) == 1
@@ -978,15 +1005,19 @@ def test_superseded_successor_must_exist(
     """A successor that is not an objective in the ledger is refused."""
     root = _repository(
         tmp_path,
-        objectives={"objectives": [_objective(
-            state="superseded",
-            disposition={
-                "decided_by": "maintainer",
-                "decided_at": date(2026, 12, 12),
-                "rationale": "Replaced by a narrower objective.",
-                "successor": "OBJ-002",
-            },
-        )]},
+        objectives={
+            "objectives": [
+                _objective(
+                    state="superseded",
+                    disposition={
+                        "decided_by": "maintainer",
+                        "decided_at": date(2026, 12, 12),
+                        "rationale": "Replaced by a narrower objective.",
+                        "successor": "OBJ-002",
+                    },
+                )
+            ]
+        },
     )
     details = _objective_findings(planning_state, root)
     assert len(details) == 1
@@ -1006,18 +1037,20 @@ def test_superseded_successor_cycle_is_refused(
     }
     root = _repository(
         tmp_path,
-        objectives={"objectives": [
-            _objective(
-                state="superseded",
-                disposition={**disposition, "successor": "OBJ-002"},
-            ),
-            _objective(
-                id="OBJ-002",
-                statement="A second objective.",
-                state="superseded",
-                disposition={**disposition, "successor": "OBJ-001"},
-            ),
-        ]},
+        objectives={
+            "objectives": [
+                _objective(
+                    state="superseded",
+                    disposition={**disposition, "successor": "OBJ-002"},
+                ),
+                _objective(
+                    id="OBJ-002",
+                    statement="A second objective.",
+                    state="superseded",
+                    disposition={**disposition, "successor": "OBJ-001"},
+                ),
+            ]
+        },
     )
     details = _objective_findings(planning_state, root)
     assert len(details) == 1
@@ -1046,9 +1079,13 @@ def test_criterion_requiring_discovery_needs_an_action(
     """A discovery criterion carries the action that resolves it."""
     root = _repository(
         tmp_path,
-        objectives={"objectives": [_objective(
-            criteria=[_criterion(requires_discovery=True)],
-        )]},
+        objectives={
+            "objectives": [
+                _objective(
+                    criteria=[_criterion(requires_discovery=True)],
+                )
+            ]
+        },
     )
     details = _objective_findings(planning_state, root)
     assert len(details) == 1
@@ -1062,9 +1099,13 @@ def test_criterion_ids_inside_one_objective_are_unique(
     """A repeated criterion id is a duplicate-id ``FAIL`` naming the objective."""
     root = _repository(
         tmp_path,
-        objectives={"objectives": [_objective(
-            criteria=[_criterion(), _criterion(statement="Repeated id.")],
-        )]},
+        objectives={
+            "objectives": [
+                _objective(
+                    criteria=[_criterion(), _criterion(statement="Repeated id.")],
+                )
+            ]
+        },
     )
     details = _details(
         _findings(planning_state, root),
@@ -1089,10 +1130,16 @@ def test_two_reports_with_the_same_local_finding_id_stay_distinct(
     research = ".ai/research/383-planning-workflow-model.md"
     root = _repository(
         tmp_path,
-        objectives={"objectives": [_objective(sources=[
-            {"source": audit, "section": "Findings", "findings": ["O3"]},
-            {"source": research, "section": "Verdict", "findings": ["O3"]},
-        ])]},
+        objectives={
+            "objectives": [
+                _objective(
+                    sources=[
+                        {"source": audit, "section": "Findings", "findings": ["O3"]},
+                        {"source": research, "section": "Verdict", "findings": ["O3"]},
+                    ]
+                )
+            ]
+        },
     )
     corpus = planning_state.load_corpus(root)
     assert corpus.findings == ()
@@ -1117,9 +1164,19 @@ def test_repeated_finding_in_one_source_is_refused(
     source = ".ai/audit/2026-12-01-planning-audit.md"
     root = _repository(
         tmp_path,
-        objectives={"objectives": [_objective(sources=[
-            {"source": source, "section": "Findings", "findings": ["O3", "O3"]},
-        ])]},
+        objectives={
+            "objectives": [
+                _objective(
+                    sources=[
+                        {
+                            "source": source,
+                            "section": "Findings",
+                            "findings": ["O3", "O3"],
+                        },
+                    ]
+                )
+            ]
+        },
     )
     details = _details(
         _findings(planning_state, root),
@@ -1135,7 +1192,9 @@ def test_repeated_finding_in_one_source_is_refused(
 # ---------------------------------------------------------------------------
 
 
-def test_batch_fields_are_typed_and_not_legacy(planning_state: types.ModuleType) -> None:
+def test_batch_fields_are_typed_and_not_legacy(
+    planning_state: types.ModuleType,
+) -> None:
     """``batch_parent`` and ``batch_context`` are typed, never undeclared keys."""
     assert {"batch_parent", "batch_context"} <= planning_state._TYPED_TASK_FIELDS
     assert not {"batch_parent", "batch_context"} & planning_state.LEGACY_TASK_FIELDS
@@ -1554,9 +1613,10 @@ def test_batch_context_round_trips_and_appends(
         "the first shared decision"
     ]
 
-    context["updates"].append(
-        {"revision": "472886e8", "note": "the second shared decision"}
-    )
+    context["updates"].append({
+        "revision": "472886e8",
+        "note": "the second shared decision",
+    })
     root = _repository(
         tmp_path / "second",
         task=_task(type="batch", batch_context=context),
@@ -2095,9 +2155,7 @@ def test_the_fingerprint_collapses_whitespace_and_follows_the_text(
 ) -> None:
     """The fingerprint is a pure function of the normalised effective text."""
     fingerprint = planning_state.criterion_fingerprint
-    assert fingerprint("One  criterion\nhere.") == fingerprint(
-        " One criterion here. "
-    )
+    assert fingerprint("One  criterion\nhere.") == fingerprint(" One criterion here. ")
     assert fingerprint("caf\u00e9") == fingerprint("cafe\u0301")
     assert fingerprint("One criterion here.") != fingerprint("One criterion here!")
     assert len(fingerprint("anything")) == planning_state.FINGERPRINT_LENGTH
@@ -2122,15 +2180,13 @@ def test_the_fingerprint_survives_a_re_serialised_ledger(
     _write(
         again,
         OBJECTIVES_PATH,
-        _dump(
-            {
-                "version": 1,
-                "objectives": [objective.model_dump(exclude_none=True)],
-            }
-        ),
+        _dump({
+            "version": 1,
+            "objectives": [objective.model_dump(exclude_none=True)],
+        }),
     )
-    after = planning_state.load_objectives(again).objectives[0].effective_criterion(
-        "C1"
+    after = (
+        planning_state.load_objectives(again).objectives[0].effective_criterion("C1")
     )
     assert after.effective == before.effective
     assert after.admitted == before.admitted
@@ -2458,7 +2514,9 @@ def test_live_corpus_holds_no_batch_and_keeps_its_tolerated_warnings(
     assert len(batch_classes) == 10
     assert not firing & batch_classes
 
-    assert {task.type for task in corpus.tasks if task.type} <= planning_state.TASK_TYPES
+    assert {
+        task.type for task in corpus.tasks if task.type
+    } <= planning_state.TASK_TYPES
     assert planning_state.CHECK_TASK_TYPE not in firing
 
     missing = [
@@ -2467,9 +2525,7 @@ def test_live_corpus_holds_no_batch_and_keeps_its_tolerated_warnings(
         if finding.check == planning_state.CHECK_MISSING_FIELD
     ]
     absent = [
-        task
-        for task in corpus.tasks
-        if task.type is None or task.priority is None
+        task for task in corpus.tasks if task.type is None or task.priority is None
     ]
     assert absent
     assert len(missing) == len(absent)
@@ -2488,11 +2544,7 @@ def test_live_task_365_keeps_its_two_objectives(
     assert corpus.children_of("365") == ()
     assert any(task.id == "365" for task in corpus.members("OBJ-007"))
     assert any(task.id == "365" for task in corpus.members("OBJ-011"))
-    assert [
-        finding
-        for finding in corpus.findings
-        if "365" in finding.detail
-    ] == []
+    assert [finding for finding in corpus.findings if "365" in finding.detail] == []
 
 
 def test_the_live_ledger_keeps_its_two_legacy_amendments(
@@ -2511,7 +2563,9 @@ def test_the_live_ledger_keeps_its_two_legacy_amendments(
     ledger = planning_state.load_objectives(_REPO_ROOT, findings)
     assert findings == []
     amendments = [
-        amendment for objective in ledger.objectives for amendment in objective.amendments
+        amendment
+        for objective in ledger.objectives
+        for amendment in objective.amendments
     ]
     pre_schema = [
         amendment
@@ -2635,9 +2689,13 @@ def test_reserialising_the_ledger_never_moves_an_evidence_fingerprint(
             "objectives": [ledger.objectives[0].model_dump(exclude_none=True)],
         }),
     )
-    after = planning_state.load_objectives(again, []).objectives[
-        0
-    ].result.evidence[0].criterion_fingerprint
+    after = (
+        planning_state
+        .load_objectives(again, [])
+        .objectives[0]
+        .result.evidence[0]
+        .criterion_fingerprint
+    )
     assert before == fingerprint
     assert after == fingerprint
 
@@ -2664,9 +2722,7 @@ def test_a_stale_evidence_row_loads_and_warns_without_failing(
 
     corpus = planning_state.load_corpus(root)
     assert corpus.objectives is not None
-    assert any(
-        objective.id == "OBJ-001" for objective in corpus.objectives.objectives
-    )
+    assert any(objective.id == "OBJ-001" for objective in corpus.objectives.objectives)
 
 
 def test_a_fingerprint_less_row_on_an_unchanged_criterion_does_not_warn(
@@ -2698,7 +2754,9 @@ def test_a_fingerprint_less_row_on_an_amended_criterion_warns_stale(
             ]
         },
     )
-    stale = _details(_findings(planning_state, root), planning_state.CHECK_STALE_EVIDENCE)
+    stale = _details(
+        _findings(planning_state, root), planning_state.CHECK_STALE_EVIDENCE
+    )
     assert len(stale) == 1
     assert "no fingerprint" in stale[0]
 
@@ -2757,7 +2815,9 @@ def test_only_the_stale_row_warns_when_a_revalidation_sits_beside_it(
             ]
         },
     )
-    stale = _details(_findings(planning_state, root), planning_state.CHECK_STALE_EVIDENCE)
+    stale = _details(
+        _findings(planning_state, root), planning_state.CHECK_STALE_EVIDENCE
+    )
     assert len(stale) == 1
     assert "evidence/old.txt" in stale[0]
 
@@ -2773,4 +2833,3 @@ def test_the_live_corpus_reports_no_stale_evidence(
         for finding in corpus.findings
         if finding.check == planning_state.CHECK_STALE_EVIDENCE
     ] == []
-

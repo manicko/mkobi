@@ -355,9 +355,7 @@ def test_composite_hierarchy_node_and_edge_sets(
 ) -> None:
     """M1 renders exactly its objectives, tasks and backed gate nodes."""
     root = _composite_repository(tmp_path)
-    view = _hierarchy(
-        planning_state, planning_graph, planning_render, root, "M1"
-    )
+    view = _hierarchy(planning_state, planning_graph, planning_render, root, "M1")
     expected_nodes = {
         "m_M1",
         "o_OBJ_001",
@@ -406,9 +404,7 @@ def test_global_map_shows_every_current_milestone_and_unattached_objective(
     corpus = _corpus(planning_state, root)
     graph = planning_graph.build_graph(corpus)
     lines = planning_render.render_global_map(corpus, graph)
-    view = planning_render.diagram_view(
-        planning_render.mermaid_diagrams(lines)[0]
-    )
+    view = planning_render.diagram_view(planning_render.mermaid_diagrams(lines)[0])
     assert set(view.nodes) == {
         "m_M1",
         "m_M2",
@@ -438,9 +434,7 @@ def test_dependency_graph_uses_scheduling_edges_only(
     corpus = _corpus(planning_state, root)
     graph = planning_graph.build_graph(corpus)
     lines = planning_render.render_dependency_graphs(corpus, graph)
-    view = planning_render.diagram_view(
-        planning_render.mermaid_diagrams(lines)[0]
-    )
+    view = planning_render.diagram_view(planning_render.mermaid_diagrams(lines)[0])
     assert ("t_001", "-->", "t_002") in view.edges
     assert ("t_001", "-->", "t_010") in view.edges, "cross-milestone edge"
     assert ("t_004", "-.->", "t_009") in view.edges
@@ -449,9 +443,9 @@ def test_dependency_graph_uses_scheduling_edges_only(
     )
     assert ("g_external_006_0", "-.->", "t_006") in view.edges
     assert ("g_milestone_M3", "-.->", "t_006") in view.edges
-    assert not any(
-        node.startswith(("m_", "o_")) for node in view.nodes
-    ), "membership nodes never enter the dependency graph"
+    assert not any(node.startswith(("m_", "o_")) for node in view.nodes), (
+        "membership nodes never enter the dependency graph"
+    )
 
 
 def test_m2_decision_node_is_backed_by_the_stored_continuation(
@@ -462,9 +456,7 @@ def test_m2_decision_node_is_backed_by_the_stored_continuation(
 ) -> None:
     """A pending decision renders as a decision node, not as decoration."""
     root = _composite_repository(tmp_path)
-    view = _hierarchy(
-        planning_state, planning_graph, planning_render, root, "M2"
-    )
+    view = _hierarchy(planning_state, planning_graph, planning_render, root, "M2")
     assert set(view.nodes) == {
         "m_M2",
         "o_OBJ_003",
@@ -556,9 +548,7 @@ def test_adversarial_titles_do_not_break_or_collide(
     assert planning_render.validate_region(lines) == ()
     view = planning_render.diagram_view(
         planning_render.mermaid_diagrams(
-            planning_render.render_milestone_hierarchy(
-                graph, graph.milestones["M1"]
-            )
+            planning_render.render_milestone_hierarchy(graph, graph.milestones["M1"])
         )[0]
     )
     assert "o_OBJ_001" in view.nodes and "o_OBJ_002" in view.nodes
@@ -577,9 +567,7 @@ def test_escape_label_neutralises_the_label_breakers(
     planning_render: types.ModuleType,
 ) -> None:
     """A quote, a newline and an HTML tag cannot break a quoted label."""
-    text = planning_render.escape_label(
-        'line one\nline "two" <b>bold</b>\tend'
-    )
+    text = planning_render.escape_label('line one\nline "two" <b>bold</b>\tend')
     assert "\n" not in text
     assert '"' not in text
     assert "<b>" not in text
@@ -608,9 +596,7 @@ def test_large_milestone_splits_without_dropping_a_node(
         tasks=tasks,
     )
     graph = _graph(planning_state, planning_graph, root)
-    lines = planning_render.render_milestone_hierarchy(
-        graph, graph.milestones["M1"]
-    )
+    lines = planning_render.render_milestone_hierarchy(graph, graph.milestones["M1"])
     headings = [line for line in lines if line.startswith("#### ")]
     assert any(line.startswith("#### OBJ-001") for line in headings)
     assert "#### Unassigned to an objective" in headings
@@ -653,9 +639,7 @@ def test_validator_accepts_the_emitted_subset(
     tmp_path: Path,
 ) -> None:
     """A real emitted diagram passes and the verdict never claims a render."""
-    diagram = _diagram_of(
-        planning_state, planning_graph, planning_render, tmp_path
-    )
+    diagram = _diagram_of(planning_state, planning_graph, planning_render, tmp_path)
     assert planning_render.validate_mermaid_structure(diagram) == ()
     assert "render unverified" in planning_render.__doc__
 
@@ -775,9 +759,7 @@ def test_tampered_region_fails_check(
     )
     assert region is not None
     target = next(
-        index
-        for index in range(region.start, region.stop)
-        if '["' in lines[index]
+        index for index in range(region.start, region.stop) if '["' in lines[index]
     )
     lines[target] = '    t_001["broken label'
     roadmap.write_document(root / ROADMAP_DOC, lines, newline, trailing)
@@ -859,9 +841,7 @@ def test_live_region_is_current_and_idempotent(
     first = planning_render.render_regions(corpus, graph)
     second = planning_render.render_regions(corpus, graph)
     assert first == second
-    lines, _newline, _trailing = roadmap.read_document(
-        _REPO_ROOT / ROADMAP_DOC
-    )
+    lines, _newline, _trailing = roadmap.read_document(_REPO_ROOT / ROADMAP_DOC)
     region = roadmap.region_between(
         lines, planning_render.BEGIN_MARKER, planning_render.END_MARKER
     )
@@ -893,9 +873,7 @@ def test_live_check_reports_no_tree_failure(
 #: helper refuses a stale pin with ``RENDER-PIN-STALE``. The rule is stated once
 #: in the ``Closure`` clause of ``docs/00-overview/development-process.md``; this
 #: constant carries the value, not the contract.
-LIVE_REGION_SHA256 = (
-    "1451d2773eeab92d78de78ccd241a670e7f1cc1a5310f95a4f236aba706d3a76"
-)
+LIVE_REGION_SHA256 = "1451d2773eeab92d78de78ccd241a670e7f1cc1a5310f95a4f236aba706d3a76"
 
 
 def _batch_parent(**overrides: Any) -> dict[str, Any]:
@@ -1005,9 +983,7 @@ def _milestone_diagrams(
 ) -> list[Any]:
     """Return the views of one milestone's hierarchy and internal graphs."""
     graph = _graph(planning_state, planning_graph, root)
-    lines = planning_render.render_milestone_hierarchy(
-        graph, graph.milestones["M1"]
-    )
+    lines = planning_render.render_milestone_hierarchy(graph, graph.milestones["M1"])
     return [
         planning_render.diagram_view(diagram)
         for diagram in planning_render.mermaid_diagrams(lines)
@@ -1022,9 +998,7 @@ def test_batch_hierarchy_draws_parent_members_and_membership_edges(
 ) -> None:
     """The hierarchy is ``M1 -> objectives -> batch parent =>> members``."""
     root = _batch_repository(tmp_path)
-    views = _milestone_diagrams(
-        planning_state, planning_graph, planning_render, root
-    )
+    views = _milestone_diagrams(planning_state, planning_graph, planning_render, root)
     hierarchy = views[0]
     expected_nodes = {
         "m_M1",
@@ -1055,17 +1029,13 @@ def test_batch_hierarchy_draws_parent_members_and_membership_edges(
         ("g_external_014_0", "-.->", "t_014"),
     }
     assert set(hierarchy.nodes) == expected_nodes
-    assert len(hierarchy.nodes) == len(set(hierarchy.nodes)), (
-        "a node is defined twice"
-    )
+    assert len(hierarchy.nodes) == len(set(hierarchy.nodes)), "a node is defined twice"
     assert set(hierarchy.edges) == expected_edges
     # A member is rendered exactly once, under its parent, never at the
     # objective level.
     assert hierarchy.nodes.count("t_014") == 1
     assert hierarchy.nodes.count("b_010") == 1
-    assert not any(
-        edge[2] == "t_014" and edge[1] == "-->" for edge in hierarchy.edges
-    )
+    assert not any(edge[2] == "t_014" and edge[1] == "-->" for edge in hierarchy.edges)
 
 
 def test_the_three_edge_forms_appear_exactly_where_specified(
@@ -1076,15 +1046,11 @@ def test_the_three_edge_forms_appear_exactly_where_specified(
 ) -> None:
     """Membership, orchestration and scheduling are each in their own diagram."""
     root = _batch_repository(tmp_path)
-    views = _milestone_diagrams(
-        planning_state, planning_graph, planning_render, root
-    )
+    views = _milestone_diagrams(planning_state, planning_graph, planning_render, root)
     hierarchy, internal = views[0], views[1]
     # Orchestration is only a thick edge from a parent to its own members.
     orchestration = {
-        (source, target)
-        for source, arrow, target in hierarchy.edges
-        if arrow == "==>"
+        (source, target) for source, arrow, target in hierarchy.edges if arrow == "==>"
     }
     assert orchestration == {
         ("b_010", "t_011"),
@@ -1099,9 +1065,7 @@ def test_the_three_edge_forms_appear_exactly_where_specified(
 
     # Membership is only a solid edge; no member is placed at the objective level.
     membership = {
-        (source, target)
-        for source, arrow, target in hierarchy.edges
-        if arrow == "-->"
+        (source, target) for source, arrow, target in hierarchy.edges if arrow == "-->"
     }
     assert ("o_OBJ_001", "b_010") in membership
     assert ("m_M1", "o_OBJ_001") in membership
@@ -1111,12 +1075,10 @@ def test_the_three_edge_forms_appear_exactly_where_specified(
     assert {"t_011", "t_012", "t_013", "t_014"} <= set(internal.nodes)
     assert ("t_011", "-->", "t_012") in internal.edges
     assert ("t_012", "-->", "t_013") in internal.edges
-    assert not any(
-        node.startswith(("b_", "m_", "o_")) for node in internal.nodes
-    ), "the internal graph uses the dependency convention, not the hierarchy one"
-    assert not any(
-        arrow == "==>" for _source, arrow, _target in internal.edges
+    assert not any(node.startswith(("b_", "m_", "o_")) for node in internal.nodes), (
+        "the internal graph uses the dependency convention, not the hierarchy one"
     )
+    assert not any(arrow == "==>" for _source, arrow, _target in internal.edges)
 
 
 def test_dependency_graph_draws_scheduling_only_and_not_member_gates(
@@ -1130,17 +1092,13 @@ def test_dependency_graph_draws_scheduling_only_and_not_member_gates(
     corpus = _corpus(planning_state, root)
     graph = planning_graph.build_graph(corpus)
     lines = planning_render.render_dependency_graphs(corpus, graph)
-    view = planning_render.diagram_view(
-        planning_render.mermaid_diagrams(lines)[0]
-    )
+    view = planning_render.diagram_view(planning_render.mermaid_diagrams(lines)[0])
     assert ("t_011", "-->", "t_012") in view.edges
     assert ("t_012", "-->", "t_013") in view.edges
-    assert not any(
-        node.startswith(("b_", "m_", "o_")) for node in view.nodes
-    ), "no membership or orchestration node enters the dependency graph"
-    assert not any(
-        arrow == "==>" for _source, arrow, _target in view.edges
+    assert not any(node.startswith(("b_", "m_", "o_")) for node in view.nodes), (
+        "no membership or orchestration node enters the dependency graph"
     )
+    assert not any(arrow == "==>" for _source, arrow, _target in view.edges)
     assert "g_external_014_0" not in view.nodes
     assert ("g_external_014_0", "-.->", "t_014") not in view.edges
 
@@ -1158,9 +1116,7 @@ def test_a_ready_member_is_the_next_action(
     assert continuation.kind == "task"
     assert "010" in continuation.text
     assert "011" in continuation.text
-    rendered = planning_render.render_next_actions(
-        graph, [graph.milestones["M1"]]
-    )
+    rendered = planning_render.render_next_actions(graph, [graph.milestones["M1"]])
     assert rendered == [continuation.text]
 
 
@@ -1177,9 +1133,7 @@ def test_all_members_terminal_render_the_acceptance_gate(
     assert continuation.kind == "acceptance_gate"
     assert "010" in continuation.text
     assert "acceptance" in continuation.text.lower()
-    rendered = planning_render.render_next_actions(
-        graph, [graph.milestones["M1"]]
-    )
+    rendered = planning_render.render_next_actions(graph, [graph.milestones["M1"]])
     assert rendered == [continuation.text]
 
 
@@ -1244,9 +1198,7 @@ def test_large_batch_splits_without_dropping_a_member(
         tasks=[("todo", _batch_parent(objective="OBJ-001")), *members],
     )
     graph = _graph(planning_state, planning_graph, root)
-    lines = planning_render.render_milestone_hierarchy(
-        graph, graph.milestones["M1"]
-    )
+    lines = planning_render.render_milestone_hierarchy(graph, graph.milestones["M1"])
     raw = planning_render.mermaid_diagrams(lines)
     hierarchy_diagrams = [
         planning_render.diagram_view(diagram)
@@ -1503,10 +1455,6 @@ def test_validator_accepts_the_orchestration_arrow(
 ) -> None:
     """A well-formed ``==>`` edge is inside the emitted subset."""
     diagram = (
-        'flowchart TD\n'
-        '    b_010["010 batch"]\n'
-        '    t_011["011"]\n'
-        "    b_010 ==> t_011\n"
+        'flowchart TD\n    b_010["010 batch"]\n    t_011["011"]\n    b_010 ==> t_011\n'
     )
     assert planning_render.validate_mermaid_structure(diagram) == ()
-
