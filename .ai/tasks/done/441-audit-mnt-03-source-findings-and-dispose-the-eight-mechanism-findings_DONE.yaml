@@ -1,7 +1,7 @@
 id: '441'
 title: "Audit MNT-03's source findings and dispose the eight mechanism findings"
 type: audit
-status: pending
+status: done
 priority: high
 risk: low
 roadmap_milestone: MNT-03
@@ -115,7 +115,7 @@ documentation_impact:
     rule would become a `purge_scope` candidate and would lose the disposition, so this record is the
     home.
 
-research_verdict:
+research_verdict: go
 
 residual_items:
   - id: "PWF-ACC-01"
@@ -213,3 +213,47 @@ residual_items:
       the non-terminal and disagreeing-outcome cases each yield exactly one `FAIL`. The live seam is also
       proved on a scratch copy of `.ai` plus the archive with the PWF-01 receipts block. Task 439 at
       `85aaf250`.
+
+closure:
+  state: done
+  closed_by: auditor
+  closed_at: 2026-12-14
+  revision: 85aaf250
+  evidence:
+    - >-
+      The eight disposed mechanism findings. `residual_items` records one `verified_no_change` entry per
+      finding - `PWF-ACC-01`, `PWF-ACC-02`, `PWF-ACC-03`, `PWF-ACC-04`, `PWF-RET-01`, `PWF-RET-02`,
+      `F-3` and `F-4` - each owned by `tech-lead` and naming the task, commit and tests that prove it,
+      so `planning_acceptance.undisposed_findings` leaves none of them undisposed.
+    - >-
+      `PWF-ACC-01` and `PWF-ACC-02`, proved by task 437 at `e390908c`. The fingerprint writer records the
+      effective criterion's content fingerprint, and `test_a_fingerprint_row_proves_the_amended_criterion`,
+      `test_the_writer_and_the_reopen_round_trip_clear_the_stale_gate` and
+      `test_a_fingerprint_less_row_is_stale_on_an_amended_criterion` show a fingerprinted row proving the
+      amendment while a fingerprint-less row stays stale. The achieved-objective reopen is proved by
+      `test_an_achieved_objective_reopens_with_its_prior_result_and_re_achieves` and refused for an
+      active objective by `test_reopening_an_active_objective_is_refused_and_writes_nothing`.
+    - >-
+      `PWF-ACC-03` and `PWF-ACC-04`, proved by task 438 at `05ca5fd3`. The one live-consumer reading
+      (`planning_retention._live_citation`) retains a live-cited artifact while the purge proceeds
+      (`test_a_live_objective_retains_its_citation_and_the_purge_proceeds`,
+      `test_an_open_foreign_task_retains_the_record_and_the_purge_proceeds`,
+      `test_a36_a_live_plan_citation_retains_the_artifact_and_the_purge_proceeds`), with the preflight
+      backstop unchanged (`test_a36_the_preflight_still_refuses_a_forced_shared_plan`). An owned render
+      directory is deleted in full (`test_an_owned_render_directory_is_deleted_in_full` and the live
+      11-file `pwf-01-mermaid-render/` dry run) while a foreign milestone's directory is kept.
+    - >-
+      `PWF-RET-01`, `PWF-RET-02`, `F-3` and `F-4`, proved by task 439 at `85aaf250`. The retired-id pass
+      is outcome-aware and admits the described record while refusing the two reuses
+      (`test_retained_terminal_record_is_the_record_its_receipt_describes`,
+      `test_non_terminal_record_reusing_a_retired_id_is_refused`,
+      `test_terminal_record_with_a_disagreeing_outcome_is_refused`); the same decision is stated in the
+      `Deleted at acceptance`, `Objective exemption` and `Record schema` rows without weakening the
+      no-reuse rule (`test_retired_id_reuse_is_refused`, the duplicate-id tests,
+      `test_cancelled_receipt_never_satisfies`); the dated `Correction 2026-12-14` and the
+      `_archive_retention` premise repair close `F-3`; and the same three-case fixture closes `F-4`.
+    - >-
+      The gate-adjacent prerequisites. The PWF-01 re-acceptance and the third `MNT-03` claim are named
+      as non-task prerequisites in the plan and the registry; this audit neither ran them nor accepted
+      the milestone. `roadmap.py check` reports no new failure, and the audit changed no production code
+      or document.
