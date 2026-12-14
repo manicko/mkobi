@@ -270,7 +270,7 @@ milestones:
   - id: RTN-02
     track: pwf
     title: Acceptance report ownership
-    status: planned
+    status: accepted
     owner: tech-lead
     plan: .ai/plans/102-acceptance-report-ownership.md
     review_by: 2027-01-15

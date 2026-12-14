@@ -137,16 +137,16 @@ once in the scope construction, with the preflight left as the backstop. The fac
 are owned:
 
 - [`.ai/roadmap.yaml`](../../.ai/roadmap.yaml) - the `RTN-02` row: identity, status, claims, plan and review date.
-- [`.ai/plans/102-acceptance-report-ownership.md`](../../.ai/plans/102-acceptance-report-ownership.md)
-  - the finding, the measured dry runs, the home decision, the ownership rule, the split rationale, the
-  task, the documentation obligations and the proof commands.
 - [`.ai/objectives.yaml`](../../.ai/objectives.yaml) - `OBJ-018` and its criteria.
 
 The class was deferred by the retention work that repaired the research half, with an owner and a
 re-entry condition. The milestone is that re-entry, taken earlier than the deferral's named triggers
 because the two acceptances it endangers come first and because the trigger itself lived only in
 artifacts those acceptances would delete. The measured evidence and the reason this is a second
-milestone rather than a reopened `OBJ-016` are recorded in the plan, not here.
+milestone rather than a reopened `OBJ-016` are recorded in `OBJ-018`'s scope, sources and result, not
+restated here.
+
+`RTN-02` is accepted: its plan, its done records (`431`, `442`) and the verification report it was named for are purged, and the archive row at `docs/roadmap/archive/2026.md` plus the dependency receipts keep every retired id and the pre-deletion revision `01e713a8` resolvable. Its outcome is recorded once in `OBJ-018`.
 
 ## Navigation
 
