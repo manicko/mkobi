@@ -429,10 +429,11 @@ Behaviour that is deliberate and must not be "improved":
   is gated to dashboard permissions EDIT or ADMIN (`canMutateDashboardData` in
   `ui/managed/managedDataActionsState.ts`); a VIEW-only user never sees either
   mutation control.
-- **A publication outcome is stated, announced once and dismissed explicitly.**
-  The success line persists until the user dismisses it; nothing removes it on a
-  clock. [Managed publication outcome
-  notification](#managed-publication-outcome-notification) is the full contract.
+- **A publication renders no success line.** After a managed upload publishes,
+  the dashboard shows the refreshed data with no chip, badge, icon, toast or
+  `Updated at` line. A post-publication re-read that does not settle records a
+  distinct non-success warning; [Managed publication refresh
+  feedback](#managed-publication-refresh-feedback) is the full contract.
 
 ### Opening the dialog is not starting an import
 
@@ -590,77 +591,64 @@ lives here.
 The managed client mirrors those limits and adds none of its own; the server is
 the authority for every status transition.
 
-### Managed publication outcome notification
+### Managed publication refresh feedback
 
 After a managed upload is published, the action row
-(`ManagedDashboardActions.tsx`) states the outcome in one inline line backed by
-a per-actor, per-dashboard session record. The maintainer ruled this lifecycle as
-`THF-06` on 2026-12-10 ([decision register](../00-overview/decision-register.md)),
-and that ruling is the contract:
+(`ManagedDashboardActions.tsx`) renders no success line and introduces no
+replacement badge, icon, toast or `Updated at` line. The maintainer instruction
+of 2026-12-15 retired the persisted publication success line; the scoped
+successor ruling `THF-14` ([decision
+register](../00-overview/decision-register.md)) supersedes the visible
+success-line and published-outcome lifecycle obligations of `THF-06`, while
+`THF-06`'s no-timer, failure-record-preservation and sign-out-retains rules
+continue for the remaining records.
 
-- **Appearance and replacement.** The line is rendered whenever a `published`
-  outcome record exists for the current `(actor, dashboard)` — including one
-  restored from session storage at mount — and it appears immediately at the
-  moment this surface records a new `published` outcome, visibly in the action row
-  even while the upload dialog is still open (behind the modal). The text is
-  `The upload published new data.` plus `Publication revision N.` when the
-  revision is known. One line only: a newer published revision replaces that
-  text in place rather than adding a second line.
-- **An unsettled re-read is stated, never claimed away.** If the
-  post-publication fence re-read did not settle, the same line appends
-  `The dashboard could not be re-read yet; refresh the page to load it.`, and the
-  stored record carries that fact (`published.refreshed: false`, mirroring
-  `reset_accepted`'s `readOnlyRetry`). A record persisted before the field
-  existed parses as unsettled, so an old record never claims a read it cannot
-  vouch for. The record keeps the single key shape
-  `mkobi:managed-data-action:v1:<actor>:<dashboard>`; there is no version bump and
-  no second key.
-- **No timer and no automatic removal.** Nothing hides the line on a clock: no
-  interval, transition-driven hide or other automatic removal exists, which
-  removes the WCAG 2.2.1 timing question instead of managing it. The line ends
-  only by **Dismiss**, replacement by a later data action, tab close or actor
-  change. A remount or reload before dismissal renders it again; signing out does
-  **not** clear it, so the same actor sees their own line after signing back in.
-- **Dismissal is success-only.** A success line (`published`, `reset_accepted`)
-  carries exactly one control in the Alert action slot — a text **Dismiss** button,
-  keyboard reachable, never an icon-only affordance. One activation deletes the
-  stored transcript record through `clearDataActionRecord` and clears the component
-  record in the same handler, so the line disappears and does not return after a
-  remount, a reload or a route return; focus returns to **Upload data** (focus
-  never moves to the message). Dismissal applies to the revision currently shown:
-  a later revision shows again and is dismissible again, and the publication
-  dedupe still prevents the same revision from being re-written or re-announced.
-- **Failure and recovery records keep their lifetime.** `reset_unknown` renders no
-  Dismiss — that record is what keeps the destructive **Reset data** control
-  disabled after an unconfirmed write — and exposes only **Check again**;
-  `reset_refused` exposes only **Try again**. Neither is ever announced, hidden,
-  auto-dismissed or replaced by a success claim. A view-only user gets no line, no
-  region and no announcement.
-- **Announced exactly once, from a region mounted empty.** A newly recorded
-  `published` outcome is announced politely through one always-mounted
-  `role="status"` region with an explicit `aria-atomic="true"` that exists and is
-  empty before the message (ARIA22 procedure step 1) and receives the text in a
-  later commit on the same node. The visible transcript is not itself a live
-  region (MUI's Alert is overridden to a labelled `region`), so there is exactly
-  one announcement source and one utterance. Because the surface always observes a
-  publication behind its own open modal, the emission is deferred until the upload
-  dialog has completed its **exit transition** — the first moment the message is
-  on an `aria-hidden`-free path — and is emitted immediately when the dialog is
-  already closed. The dialog exposes that signal as
-  `ManagedBatchUploadModal`'s optional `onExitComplete` (the `Dialog` transition's
-  `onExited`); a fixed delay, a `setTimeout`, a `requestAnimationFrame` guess or an
-  `aria-hidden` probe is not used. A record restored at mount, a re-render, a
-  remount, a reload and the settled amendment of the same revision are visible but
-  silent, and no `reset_*` outcome is ever announced.
-- **R6 exception.** A restored unconfirmed write intent that is later reconciled
-  and then publishes is a genuinely new fact: it is written and announced again.
-  Nothing resumes observation of an acknowledged batch, so a dismissed record does
-  not return.
-- **Scope of the indication.** This line is currently the only persisted
-  publication indication on the managed path. The `P1` persistent
-  `Updated at <time>` status line is a separate surface and is not part of this
-  behaviour; the success line does not claim to be it. The text states only what
-  the server returned — no countdown, percentage, spinner or stage names — so it
+- **Publication refreshes data once per revision.** A newly published revision
+  is handed once to the existing post-batch fence (`fencePublication` →
+  `refreshAfterBatch`) under the existing stale-response guards, so the charts
+  and cached filter options stop describing the previous data. A repeated
+  observation of the same revision refreshes nothing a second time. A successful
+  publication writes no transcript record and renders nothing after publication,
+  remount, navigation or reload.
+- **A failed post-publication re-read is a distinct warning.** The
+  `refresh_failed` outcome is written only when the post-publication fence
+  re-read does not settle (`refreshed !== true` or rejected), never at
+  publication time. It renders in the action transcript Alert
+  (`managed-data-action-transcript`, `role="region"`,
+  `aria-label="Last data action"`) with warning severity — never success styling
+  or publication wording — and the exact text `The dashboard could not be re-read
+  yet; refresh the page to load it.`. It persists under the existing transcript
+  key shape `mkobi:managed-data-action:v1:<actor>:<dashboard>`; there is no
+  version bump and no second key. It is dismissible through one labelled
+  **Dismiss** button that clears the stored record and returns focus to
+  **Upload data**, never auto-hides, is never announced, and does not gate
+  **Reset data**. It is cleared by dismissal or a later reset outcome. A late
+  failure from an older revision or session is suppressed by the stale-response
+  and supersession guards, so it cannot overwrite a later publication, a reset
+  outcome or a dismissal.
+- **Legacy published records render nothing.** A stored `published` record
+  (settled, unsettled or missing `refreshed`) from before this change is not a
+  renderable outcome; restoring the transcript ignores it, so an old key cannot
+  resurrect a success line after the upgrade.
+- **Reset outcomes are unchanged.** `reset_accepted` keeps its success Alert and
+  single **Dismiss** control with focus returning to **Upload data**;
+  `reset_refused` keeps **Try again**; `reset_unknown` keeps **Check again** and
+  no **Dismiss**, and still keeps **Reset data** disabled while ambiguous. These
+  records keep the `THF-06` no-timer lifetime: nothing auto-hides, failure
+  records stay visible and are never announced. A view-only user gets no line, no
+  region and no announcement; the action surface owns no `role="status"`
+  announcement region.
+- **Failed upload feedback is unchanged.** Failures and recovery for an upload
+  itself remain in `ManagedBatchUploadModal` (`managed-batch-start-failure`,
+  `managed-batch-capability-recovery`) and `BatchProgress`; no transcript
+  success line is involved. A reconciled unconfirmed write that later publishes
+  follows the same rule: no success line is written, and only a failed re-read
+  records the warning.
+- **Scope of the indication.** No persisted publication-success indication
+  remains on the managed path. The `P1` persistent `Updated at <time>` status
+  line is a separate surface and is not part of this behaviour; it remains
+  unscheduled and is not introduced here. The warning text states only the
+  recovery action — no countdown, percentage, spinner or stage names — so it
   adds no invented progress.
 
 ## Cross-References
