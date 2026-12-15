@@ -1,0 +1,114 @@
+id: "462"
+title: "Confirm chart format and coverage seams"
+roadmap_milestone: DAI-02
+objective: OBJ-023
+type: research
+status: done
+priority: normal
+risk: low
+executor: researcher
+batch_parent: "461"
+depends_on: []
+source_reference: .ai/problems/05_dashboard_chart_presentation_problems.md
+source_section: "Chart presentation findings 1 through 5"
+source_findings:
+  - "DCP-01"
+  - "DCP-02"
+  - "DCP-03"
+  - "DCP-04"
+  - "DCP-05"
+
+description: "Trace numeric formatting, weekly comparison and covered dates through legacy and managed chart entry points. Compare reuse of accepted chart coverage against a minimal chart-specific projection when query-wide metadata is insufficient."
+
+files:
+  - path: frontend/src/features/dashboards/ui/charts/managedChartPlotValues.ts
+    targets:
+      - type: symbol
+        name: formatAbsoluteLabel
+  - path: frontend/src/features/dashboards/ui/charts/managedChartConversion.ts
+    targets:
+      - type: symbol
+        name: convertManagedChartPresentation
+  - path: frontend/src/features/dashboards/ui/charts/managedChartV2Figure.ts
+  - path: frontend/src/features/dashboards/ui/managed/ManagedChartCard.tsx
+    targets:
+      - type: symbol
+        name: ManagedChartCard
+  - path: src/mkobi/models/dashboard_query.py
+    targets:
+      - type: symbol
+        name: CoverageMetadata
+
+acceptance_criteria:
+  - "Record the observed renderer, unit source, existing axis/label/hover formatting and coverage grain for each path at a pinned revision."
+  - "Prove whether the applied chart scope can derive the cutoff from accepted response metadata. Check narrower chart data and uncomputed coverage and identify the smallest viable seam."
+  - "Record go, go-with-changes or no-go and one disposition per material finding."
+acceptance_evidence:
+  - "Pinned source trace and focused fixtures, including chart-specific coverage and raw ratio versus percentage-point examples."
+tests_to_run:
+  - ".\\Makefile.ps1 fe-test-fast managedChartPlotValues.test.ts managedChartConversion.test.ts ManagedChartRenderer.test.tsx ChartRenderer.test.tsx ManagedChartCard.test.tsx"
+
+documentation_impact:
+  no_impact_reason: "Discovery records implementation evidence in research. Members 463 to 465 own product documentation."
+
+research_verdict: go-with-changes
+
+residual_items:
+  - id: DCP-01
+    disposition: new task
+    owner: frontend-implementor
+    detail: "Carried by task 463 (open; depends on 462). Grouped whole amounts and whole percentages across managed V1 and V2 paths; exact separator U+202F; negative/zero/unavailable behaviour and raw-precision coordinates. Evidence: .ai/tmp/462/report.md §3."
+  - id: DCP-02
+    disposition: new task
+    owner: frontend-implementor
+    detail: "Carried by task 463. Use U+202F NARROW NO-BREAK SPACE for chart-measure digit grouping (problem line 24 codepoint; `12345.6 -> 12\u202F346`, `-12345.6 -> -12\u202F346`); divide regex/locale ambiguity; dates/identifiers untouched. Evidence: .ai/tmp/462/report.md §3.1."
+  - id: DCP-03
+    disposition: new task
+    owner: frontend-implementor
+    detail: "Carried by task 463. One shared unit-aware policy for axis ticks, data labels and hover; replace `tickformat: '~s'`/bare `ticksuffix` and raw `String(...)`/`toFixed(1)` hover, fix V2 `Share` raw fraction customdata (`Share 0.2 -> Share 20%`), preserve unavailable reasons and share fraction→percentage points. Evidence: .ai/tmp/462/report.md §3.3."
+  - id: DCP-04
+    disposition: new task
+    owner: frontend-implementor
+    detail: "Carried by task 464 (open; depends on 463). Both weekly prior-year traces use solid marker-free `mode: 'lines'`, `connectgaps: false`, chosen shared token `COMPARISON_LINE_COLOR = '#000000'` (contrast evidence .ai/tmp/462/contrast-fixture-output.txt); keep week alignment, gaps, legend and formatted hover. Evidence: .ai/tmp/462/report.md §4."
+  - id: DCP-05
+    disposition: new task
+    owner: frontend-implementor
+    detail: "Carried by task 465 (open; depends on 464), which MUST be amended via plan-tasks before dispatch: add a minimal chart-specific observed-range projection (explicit coverage state + observed_start/observed_end computed per chart graph and full applied RowScope) to ChartResult/service/repo/frontend types/generated contracts, backend tests and unconditional dashboards-managed-query-api.md update. Query-level CoverageMetadata and ChartResult.scope/rows/weekly_periods cannot supply the filtered chart cutoff; only comparable_ytd has per-chart observed bounds for its period. Evidence: .ai/tmp/462/report.md §5 and .ai/tmp/462/coverage-fixture.json."
+  - id: SCOPE-LEGACY-462
+    disposition: verified_no_change
+    owner: tech-lead
+    detail: "Legacy/unmanaged ChartRenderer.tsx/chartConversion.ts is the preserved non-template path (DashboardView routes no package_binding there; GraphDataWithConfig has no unit or coverage metadata; no tickformat/hover contract). Verified at 1c3e74252e357a63b456e85cbe797550e02f81 that it is outside OBJ-023 dashboard templates and requires no change in 463-465; it stays as baseline regression in tests_to_run. Route back via plan-tasks/new task only if maintainer scope adds generic legacy dashboards."
+
+amendments:
+  - actor: tech-lead
+    date: 2026-12-15
+    field: files
+    superseded:
+      - path: frontend/src/features/dashboards/ui/charts/managedChartPlotValues.ts
+        targets:
+          - type: symbol
+            name: formatAbsoluteLabel
+      - path: frontend/src/features/dashboards/ui/charts/managedChartConversion.ts
+        targets:
+          - type: symbol
+            name: convertManagedChartPresentation
+      - path: frontend/src/features/dashboards/ui/charts/managedChartV2Figure.ts
+      - path: frontend/src/features/dashboards/ui/managed/ManagedChartCard.tsx
+        targets:
+          - type: symbol
+            name: ManagedChartCard
+      - path: src/mkobi/models/dashboard_query.py
+        targets:
+          - type: symbol
+            name: CoverageMetadata
+    rationale: "REPLAN after 462 go-with-changes at 1c3e7b74252e357a63b456e85cbe797550e02f81 (report .ai/tmp/462/report.md sections 2 and 5.3): the pinned trace read paths beyond the authored target list — legacy ChartRenderer.tsx and chartConversion.ts (verified out of scope for OBJ-023 templates; baseline regression only), managedChartPalette.ts, frontend/src/shared/types/managedDashboard.types.ts, frontend/src/features/dashboards/model/managedDashboardState.ts, src/mkobi/services/dashboard_query_service.py and src/mkobi/db/repositories/dashboard_query_repo.py. The original target list stays above; the report is the evidence for the research acceptance criteria and no criterion changed."
+
+closure:
+  state: done
+  closed_by: implementor
+  closed_at: 2026-12-15
+  revision: 1c3e74252e357a63b456e85cbe797550e02f81
+  evidence:
+    - "Durable research report `.ai/research/462-chart-format-and-coverage-seams.md` is a byte-identical copy of `.ai/tmp/462/report.md`; verdict go-with-changes with DCP-01 through DCP-05 dispositions and SCOPE-LEGACY-462."
+    - "Baseline `fe-test-fast managedChartPlotValues.test.ts managedChartConversion.test.ts ManagedChartRenderer.test.tsx ChartRenderer.test.tsx ManagedChartCard.test.tsx` at 1c3e74252e357a63b456e85cbe797550e02f81: 5 test files passed, 316 tests passed, 0 failed (Vitest 4.1.7; log .ai/tmp/462/fe-test-fast.log)."
+    - "Scratch fixtures under .ai/tmp/462/: numeric-fixture.mjs and numeric-fixture-output.txt, contrast-fixture.mjs and contrast-fixture-output.txt, and coverage-fixture.json."
