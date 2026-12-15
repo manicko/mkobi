@@ -16,7 +16,7 @@ source_section: "Show the cutoff date for an incomplete latest year"
 source_findings:
   - "DCP-05"
 
-description: "Carry the accepted coverage source established by 462 to the visible year label or on-chart caption for every eligible chart."
+description: "Add the minimal chart-specific observed-range projection accepted by 462 to `ChartResult` (explicit coverage state plus inclusive `observed_start`/`observed_end` computed per chart graph and the full applied `RowScope`, riding the accepted chart read), regenerate the OpenAPI and TypeScript contracts, and carry the chart-level cutoff to the visible year label or short on-chart caption for every eligible chart as `2026 (по 30.11)` or plain `YYYY`."
 
 files:
   - path: frontend/src/features/dashboards/ui/managed/ManagedChartCard.tsx
@@ -25,20 +25,111 @@ files:
         name: ManagedChartCard
   - path: frontend/src/features/dashboards/ui/charts/managedChartV2Figure.ts
   - path: frontend/src/features/dashboards/ui/charts/managedChartConversion.ts
+  - path: frontend/src/shared/types/managedDashboard.types.ts
+    targets:
+      - type: symbol
+        name: ChartResult
+  - path: frontend/src/features/dashboards/model/managedDashboardState.ts
+    targets:
+      - type: symbol
+        name: coverageIsComputed
+      - type: symbol
+        name: observedRangeFrom
+  - path: src/mkobi/models/dashboard_query.py
+    targets:
+      - type: symbol
+        name: ChartResult
+      - type: symbol
+        name: CoverageMetadata
+  - path: src/mkobi/services/dashboard_query_service.py
+    targets:
+      - type: symbol
+        name: _finalize
+      - type: symbol
+        name: _coverage
+  - path: src/mkobi/db/repositories/dashboard_query_repo.py
+    targets:
+      - type: symbol
+        name: row_conditions
+      - type: symbol
+        name: observed_range
+      - type: symbol
+        name: _observed_bounds
+  - path: src/mkobi/interfaces/repository_interfaces.py
+    targets:
+      - type: symbol
+        name: observed_range
+  - path: .ai/context/openapi.json
+  - path: frontend/src/shared/api/generated/api.ts
 
 acceptance_criteria:
   - "A latest year covered through November 30 shows exactly `2026 (по 30.11)` with an inclusive, zero-padded date. A complete year shows the year only."
   - "Cutoff follows the actual displayed chart coverage after Apply. Draft edits and unknown coverage cannot produce a false date. Respect partial periods, timezone boundaries, and the empty chart state."
   - "Reuse the accepted response path and verify no extra chart request or inference from the client clock."
+  - "`ChartResult` carries the minimal chart-specific observed-range projection with an explicit coverage state and inclusive `observed_start`/`observed_end` computed for each chart graph and the full applied `RowScope`; `UNCOMPUTED`, empty and legacy absence are never read as a zero date, and query-level `CoverageMetadata` is not used as the chart cutoff."
+  - "Regenerate the OpenAPI and TypeScript contracts from the backend without hand-editing generated artifacts, and keep `docs/02-dashboards/dashboards-managed-query-api.md` in sync with the new chart-level response contract."
 acceptance_evidence:
   - "Figure and renderer checks for complete, incomplete and unknown coverage, including a filtered cutoff and the visible fallback caption."
+  - "Backend model, service and repository tests under tests/dashboard_packages proving the chart-level projection per graph and full applied RowScope, regenerated OpenAPI and TypeScript contract proof (config-check --contracts and frontend contract check), and frontend figure/renderer tests."
 tests_to_run:
   - ".\\Makefile.ps1 fe-test-fast managedChartPlotValues.test.ts managedChartConversion.test.ts ManagedChartRenderer.test.tsx ChartRenderer.test.tsx ManagedChartCard.test.tsx"
   - "npm --prefix frontend run build"
+  - ".\\Makefile.ps1 test-select -k dashboard_query -v"
+  - ".\\Makefile.ps1 config-check --contracts"
+  - "npm --prefix frontend run check"
 
 documentation_impact:
   affected:
     - path: docs/07-frontend/architecture.md
       action: "Document chart-level cutoff source and label placement."
     - path: docs/02-dashboards/dashboards-managed-query-api.md
-      action: "Update the coverage contract if the verified solution changes the response shape."
+      action: "Unconditionally update the managed query API response contract for the new chart-level observed-range projection on ChartResult, including coverage state and observed_start/observed_end semantics."
+
+amendments:
+  - actor: tech-lead
+    date: 2026-12-15
+    field: description
+    superseded: "Carry the accepted coverage source established by 462 to the visible year label or on-chart caption for every eligible chart."
+    rationale: "REPLAN after 462 go-with-changes (report .ai/tmp/462/report.md sections 5.1 and 5.2, revision 1c3e7b74252e357a63b456e85cbe797550e02f81): query-level CoverageMetadata, ChartResult.scope, rows and weekly_periods cannot supply the filtered chart cutoff; the accepted minimal seam is a chart-specific observed-range projection on ChartResult riding the accepted chart read. The original description stays verbatim in superseded."
+  - actor: tech-lead
+    date: 2026-12-15
+    field: files
+    superseded:
+      - path: frontend/src/features/dashboards/ui/managed/ManagedChartCard.tsx
+        targets:
+          - type: symbol
+            name: ManagedChartCard
+      - path: frontend/src/features/dashboards/ui/charts/managedChartV2Figure.ts
+      - path: frontend/src/features/dashboards/ui/charts/managedChartConversion.ts
+    rationale: "462 go-with-changes section 5.3 requires widening 465 before dispatch to the backend model/service/repo (and interface if a method is added), frontend shared ChartResult types, the state helper if needed, and the generated OpenAPI/TypeScript contract artifacts; the original three frontend files stay. Generated artifacts are produced by tooling and never hand-edited."
+  - actor: tech-lead
+    date: 2026-12-15
+    field: acceptance_criteria
+    superseded:
+      - "A latest year covered through November 30 shows exactly `2026 (по 30.11)` with an inclusive, zero-padded date. A complete year shows the year only."
+      - "Cutoff follows the actual displayed chart coverage after Apply. Draft edits and unknown coverage cannot produce a false date. Respect partial periods, timezone boundaries, and the empty chart state."
+      - "Reuse the accepted response path and verify no extra chart request or inference from the client clock."
+    rationale: "462 go-with-changes sections 5.1, 5.2 and 5.3: the backend chart-level projection with explicit coverage state and observed bounds is a required part of OBJ-023/C3, and generated contracts must be regenerated with the query API doc updated. The original three criteria stay unchanged above; the two added criteria only widen the backend contract obligation and never weaken the cutoff, draft-isolation or no-extra-request criteria."
+  - actor: tech-lead
+    date: 2026-12-15
+    field: acceptance_evidence
+    superseded:
+      - "Figure and renderer checks for complete, incomplete and unknown coverage, including a filtered cutoff and the visible fallback caption."
+    rationale: "462 go-with-changes section 5.3: acceptance evidence must include backend model/service/repo tests, regenerated-contract proof and frontend figure/renderer tests. The original evidence line stays above and is retained verbatim in superseded."
+  - actor: tech-lead
+    date: 2026-12-15
+    field: tests_to_run
+    superseded:
+      - ".\\Makefile.ps1 fe-test-fast managedChartPlotValues.test.ts managedChartConversion.test.ts ManagedChartRenderer.test.tsx ChartRenderer.test.tsx ManagedChartCard.test.tsx"
+      - "npm --prefix frontend run build"
+    rationale: "462 go-with-changes section 5.3: add the backend dashboard_query test selection and contract checks alongside the existing frontend test filters and production build. Both original commands stay in tests_to_run."
+  - actor: tech-lead
+    date: 2026-12-15
+    field: documentation_impact
+    superseded:
+      affected:
+        - path: docs/07-frontend/architecture.md
+          action: "Document chart-level cutoff source and label placement."
+        - path: docs/02-dashboards/dashboards-managed-query-api.md
+          action: "Update the coverage contract if the verified solution changes the response shape."
+    rationale: "462 go-with-changes section 5.3: the chart-level projection changes the accepted response shape, so the docs/02-dashboards/dashboards-managed-query-api.md update becomes unconditional alongside docs/07-frontend/architecture.md. The architecture action is unchanged; the old conditional action stays verbatim in superseded."

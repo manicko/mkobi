@@ -45,3 +45,9 @@ documentation_impact:
   affected:
     - path: docs/07-frontend/architecture.md
       action: "Document shared unit selection, digit grouping, rounding and numeric surfaces."
+
+amendments:
+  - actor: tech-lead
+    date: 2026-12-15
+    field: files
+    rationale: "REPLAN after 462 go-with-changes (report .ai/tmp/462/report.md sections 2, 3 and 5.3, revision 1c3e7b74252e357a63b456e85cbe797550e02f81): the authored managed files are sufficient for the numeric policy across the managed V1 and V2 paths; legacy/unmanaged ChartRenderer.tsx and chartConversion.ts are explicitly out of scope for OBJ-023 dashboard templates and remain regression baseline only in tests_to_run. No target is added, removed or widened and the original files and criteria stay unchanged above."

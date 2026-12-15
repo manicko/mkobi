@@ -21,8 +21,11 @@ description: "Independently verify the confirmed chip is absent and the dashboar
 acceptance_criteria:
   - "On an isolated dashboard, verify publication displays fresh data, then reload and confirm the chip stays absent."
   - "Verify failure and refresh-retry behavior with component fixtures. Record OBJ-024/C1 evidence at the tested revision and return regressions to task 469."
+  - "Verify a new publication refreshes chart data once per revision through the existing fence behind stale guards and leaves no persisted or rendered success record; verify legacy stored `published` records render nothing."
+  - "Verify failed upload feedback in ManagedBatchUploadModal and BatchProgress and all reset outcomes remain unchanged, and verify the exact failed-refresh text `The dashboard could not be re-read yet; refresh the page to load it.` is persisted, dismissible, never auto-hides and is never announced."
+  - "Write the independent durable validation report under `.ai/tasks/validation/` pinned to the tested revision and mapped by stable position to parent 467 AC1 and OBJ-024/C1, including rendered absence evidence for settled publication, reload, legacy stored records and the failed-refresh warning (or the typed capability-unavailable verdict), and confirm the appended `THF-14` row and updated `docs/07-frontend/upload-ui.md` match the implementation without rewriting `THF-06`."
 acceptance_evidence:
-  - "Independent upload validation report including settled, restored and failure outcomes."
+  - "Independent upload validation report under `.ai/tasks/validation/` including settled, restored/legacy, failed-upload, failed-refresh and reset outcomes, commands, pinned revision and rendered evidence, mapped by stable position to parent 467 AC1 and OBJ-024/C1."
 tests_to_run:
   - ".\\Makefile.ps1 fe-test-fast managedDashboardActions.test.tsx"
   - "npm --prefix frontend run build"
@@ -30,3 +33,18 @@ failure_action: "Return failures and pinned evidence to the owning implementatio
 
 documentation_impact:
   no_impact_reason: "The validator verifies the revised guidance and records results. Task 469 owns the product documentation."
+
+amendments:
+  - actor: tech-lead
+    date: 2026-12-15
+    field: acceptance_criteria
+    superseded:
+      - "On an isolated dashboard, verify publication displays fresh data, then reload and confirm the chip stays absent."
+      - "Verify failure and refresh-retry behavior with component fixtures. Record OBJ-024/C1 evidence at the tested revision and return regressions to task 469."
+    rationale: "REPLAN after 468 go-with-changes and audit-467/audit-470 (report .ai/tmp/468/report.md section 6.3, revision 1c3e7b74252e357a63b456e85cbe797550e02f81): verify the once-per-revision refresh and absent success record, legacy record suppression, unchanged failed upload and reset outcomes, the exact persisted/dismissible/unannounced failed-refresh warning, the appended THF-14 row and revised upload-ui guidance, and the durable validation report under `.ai/tasks/validation/` mapped to parent 467 AC1 and OBJ-024/C1. The original two criteria stay unchanged above."
+  - actor: tech-lead
+    date: 2026-12-15
+    field: acceptance_evidence
+    superseded:
+      - "Independent upload validation report including settled, restored and failure outcomes."
+    rationale: "Batch closure contract and audit-467/audit-470: the report is a durable artifact under `.ai/tasks/validation/`, includes commands, pinned revision, rendered evidence and stable-position mapping to parent 467 AC1 and OBJ-024/C1. The original sentence stays verbatim in superseded."

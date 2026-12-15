@@ -22,17 +22,50 @@ source_findings:
   - "DCP-04"
   - "DCP-05"
 
-description: "Independently qualify the chart policy at the integrated revision across Theiss and another supported renderer or template fixture."
+description: "Independently qualify the chart policy at the integrated revision across Theiss and another supported renderer or template fixture, verify the chart-level observed-range contract, applied-scope cutoff change after Apply and draft-edit stability, and write the durable validation report under `.ai/tasks/validation/`."
 
 acceptance_criteria:
   - "Cross-check axis, label and hover samples on absolute and percentage charts. Cover full, incomplete and unknown periods, and verify the weekly comparison on a dense chart."
   - "Record chart evidence for all OBJ-023 criteria and route failures to the owning member."
+  - "Verify at the integrated revision that draft filter edits leave the plotted figure and its numeric output stable without a draft-driven chart read or render (DIA-1, DIA-4), and that the chart-level cutoff updates after Apply to the applied-scope coverage on a filtered fixture."
+  - "Verify the chart-level observed-range contract on `ChartResult` (explicit coverage state plus inclusive observed_start/observed_end computed per chart graph and the full applied RowScope), not query-level `CoverageMetadata`, across managed V1 and V2 paths on the Theiss dashboard and an alternate fixture or renderer/template fixture; cover complete, incomplete, unknown, empty and legacy-absent coverage, and verify the solid marker-free weekly comparison."
+  - "Write the independent durable validation report under `.ai/tasks/validation/` pinned to the tested revision and mapped by stable position to parent 461 AC1 and OBJ-023/C1 through C3, including backend and contract proof for the chart-level response change and confirmation that `docs/07-frontend/architecture.md` and `docs/02-dashboards/dashboards-managed-query-api.md` were updated; route failures to the owning member."
 acceptance_evidence:
-  - "Independent chart validation report with commands, pinned revision, fixtures and rendered evidence."
+  - "Independent chart validation report under `.ai/tasks/validation/` with commands, pinned revision, fixtures, rendered evidence (or the typed capability-unavailable verdict per browser-evidence-guide), backend and contract proof, and stable-position mapping to parent 461 AC1 and OBJ-023/C1 through C3."
 tests_to_run:
   - ".\\Makefile.ps1 fe-test-fast managedChartPlotValues.test.ts managedChartConversion.test.ts ManagedChartRenderer.test.tsx ChartRenderer.test.tsx ManagedChartCard.test.tsx"
   - "npm --prefix frontend run build"
+  - ".\\Makefile.ps1 test-select -k dashboard_query -v"
+  - ".\\Makefile.ps1 config-check --contracts"
+  - "npm --prefix frontend run check"
 failure_action: "Return failures and pinned evidence to the owning implementation task."
 
 documentation_impact:
   no_impact_reason: "The validator checks the documented behavior and records evidence. Implementation members own product documentation."
+
+amendments:
+  - actor: tech-lead
+    date: 2026-12-15
+    field: description
+    superseded: "Independently qualify the chart policy at the integrated revision across Theiss and another supported renderer or template fixture."
+    rationale: "REPLAN after 462 go-with-changes and audits 461/466 (report .ai/tmp/462/report.md section 5.3, .ai/tmp/audit-466.md, revision 1c3e7b74252e357a63b456e85cbe797550e02f81): the verification must explicitly cover the chart-level observed-range contract, applied-scope cutoff change, draft-edit stability and durable report path required by parent 461 AC1. The original description stays verbatim in superseded."
+  - actor: tech-lead
+    date: 2026-12-15
+    field: acceptance_criteria
+    superseded:
+      - "Cross-check axis, label and hover samples on absolute and percentage charts. Cover full, incomplete and unknown periods, and verify the weekly comparison on a dense chart."
+      - "Record chart evidence for all OBJ-023 criteria and route failures to the owning member."
+    rationale: "462 go-with-changes section 5.3 and audit-461/audit-466 SPEC-DEVIATION: add explicit verification of parent 461 AC1 draft-edit stability, the cutoff update after Apply, the chart-level contract across V1/V2 on Theiss plus an alternate fixture/renderer, and the durable report under `.ai/tasks/validation/` mapped to parent 461 AC1 and OBJ-023/C1-C3. The original two criteria stay unchanged above; the three added criteria only make the existing parent obligation explicit."
+  - actor: tech-lead
+    date: 2026-12-15
+    field: acceptance_evidence
+    superseded:
+      - "Independent chart validation report with commands, pinned revision, fixtures and rendered evidence."
+    rationale: "462 go-with-changes section 5.3 and audit-461: the durable report path `.ai/tasks/validation/`, backend/contract proof, rendered evidence or typed unavailable verdict, and stable-position mapping to parent 461 AC1/OBJ-023 must be explicit. The original sentence stays verbatim in superseded."
+  - actor: tech-lead
+    date: 2026-12-15
+    field: tests_to_run
+    superseded:
+      - ".\\Makefile.ps1 fe-test-fast managedChartPlotValues.test.ts managedChartConversion.test.ts ManagedChartRenderer.test.tsx ChartRenderer.test.tsx ManagedChartCard.test.tsx"
+      - "npm --prefix frontend run build"
+    rationale: "462 go-with-changes section 5.3 and audit-466: 465 changes the accepted response shape, so verification must run the backend dashboard_query tests and OpenAPI-to-TypeScript contract checks in addition to the existing frontend filters and build; both original commands stay."

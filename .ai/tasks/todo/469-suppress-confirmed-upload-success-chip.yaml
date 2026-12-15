@@ -16,24 +16,59 @@ source_section: "Remove the post-upload chip from the dashboard"
 source_findings:
   - "DCP-06"
 
-description: "Remove the element confirmed by 468. If it is the persisted success line implemented in task 368, the December 15 owner instruction supersedes its visible publication-success requirement."
+description: "Remove the persisted publication success line confirmed by 468 (the ManagedDashboardActions transcript Alert, UPLOAD_PUBLISHED_MESSAGE and the published outcome lifecycle) entirely, with no replacement badge. New publication still hands the revision once to the existing post-batch fence to refresh chart data under stale guards. A post-publication re-read that does not settle is recorded as a distinct non-success failure outcome with the exact text `The dashboard could not be re-read yet; refresh the page to load it.` (persisted, dismissible, no auto-hide, never announced); legacy stored `published` records render nothing; failed upload feedback and all reset outcomes are unchanged. Append the THF-14 successor row without rewriting THF-06 and update upload-ui guidance."
 
 files:
   - path: frontend/src/features/dashboards/ui/managed/ManagedDashboardActions.tsx
     targets:
       - type: symbol
         name: ManagedDashboardActions
+      - type: symbol
+        name: fencePublication
+      - type: symbol
+        name: dismissLine
+      - type: symbol
+        name: remember
+      - type: symbol
+        name: flushAnnouncement
+      - type: symbol
+        name: completeUploadExit
   - path: frontend/src/features/dashboards/ui/managed/managedDataActionsState.ts
     targets:
       - type: symbol
+        name: DataActionOutcome
+      - type: symbol
+        name: StoredOutcome
+      - type: symbol
+        name: isOutcome
+      - type: symbol
+        name: normalizeOutcome
+      - type: symbol
+        name: parseRecord
+      - type: symbol
+        name: DataActionView
+      - type: symbol
+        name: dataActionView
+      - type: symbol
         name: UPLOAD_PUBLISHED_MESSAGE
+      - type: symbol
+        name: UPLOAD_PUBLISHED_UNSETTLED_READ_MESSAGE
+  - path: frontend/src/features/upload/ui/ManagedBatchUploadModal.tsx
+    targets:
+      - type: symbol
+        name: ManagedBatchUploadModal
+  - path: frontend/src/features/dashboards/__tests__/managedDashboardActions.test.tsx
 
 acceptance_criteria:
   - "A settled publication renders the new dashboard data without the chip or replacement badge. Remount, navigation and reload with a legacy stored success record also show no chip."
   - "Verify failed upload and failed refresh feedback, stale-response guards and reset recovery through the existing component paths."
   - "Record the scoped successor to THF-06 if the removed element is the line governed by that ruling."
+  - "Remove the persisted publication success Alert, `UPLOAD_PUBLISHED_MESSAGE` and the `published` outcome lifecycle completely; no replacement badge, icon, toast or `Updated at` line is introduced; a new published revision still calls the existing post-batch refresh once per revision behind stale guards, and a refused or rejected refresh writes no success outcome."
+  - "A post-publication re-read that does not settle writes a distinct non-success failure outcome whose rendered text is exactly `The dashboard could not be re-read yet; refresh the page to load it.`; it is persisted under the existing transcript key, dismissible, never auto-hides, is never announced, does not gate Reset, and is cleared by dismissal or a later reset outcome. Legacy stored `published` records, including missing or false `refreshed`, render nothing."
+  - "Failed upload feedback in ManagedBatchUploadModal and BatchProgress and all reset outcomes (`reset_accepted`, `reset_refused`, `reset_unknown`) keep their current behavior and controls; the failed-refresh warning is never styled or worded as a publication success."
+  - "Append the scoped successor row `THF-14` to docs/00-overview/decision-register.md without editing, rewriting or deleting `THF-06`; update docs/07-frontend/upload-ui.md to the implemented behavior."
 acceptance_evidence:
-  - "Lifecycle component tests for new, restored and failed outcomes, and rendered success evidence from a disposable dashboard."
+  - "Lifecycle component tests in frontend/src/features/dashboards/__tests__/managedDashboardActions.test.tsx for new, restored/legacy, failed-refresh and reset outcomes; rendered absence evidence at the tested revision from a disposable dashboard; the appended `THF-14` row and updated docs/07-frontend/upload-ui.md. The independent durable validation report under `.ai/tasks/validation/` mapped to parent 467 AC1 and OBJ-024/C1 is carried by task 470."
 tests_to_run:
   - ".\\Makefile.ps1 fe-test-fast managedDashboardActions.test.tsx"
   - "npm --prefix frontend run build"
@@ -41,6 +76,50 @@ tests_to_run:
 documentation_impact:
   affected:
     - path: docs/07-frontend/upload-ui.md
-      action: "Update the dashboard success feedback and its relationship to recovery messages."
+      action: "Replace the persisted publication success-line contract with the no-chip publication behavior, the distinct failed-refresh warning with exact text, legacy stored published-record suppression, unchanged failed upload and reset outcomes, and the THF-14 reference."
     - path: docs/00-overview/decision-register.md
-      action: "Record the owner decision superseding the visible success-chip obligation if THF-06 governs the confirmed element."
+      action: "Append the scoped `THF-14` successor row (append-only; never rewrite or delete `THF-06`) recording the no-success-line rule, the distinct failed-refresh outcome, and unchanged failure and reset rules."
+
+amendments:
+  - actor: tech-lead
+    date: 2026-12-15
+    field: description
+    superseded: "Remove the element confirmed by 468. If it is the persisted success line implemented in task 368, the December 15 owner instruction supersedes its visible publication-success requirement."
+    rationale: "REPLAN after 468 go-with-changes (report .ai/tmp/468/report.md sections 5 and 6.3, revision 1c3e7b74252e357a63b456e85cbe797550e02f81): the element is confirmed as the persisted ManagedDashboardActions publication success Alert; the adjusted contract removes it with no replacement badge, keeps the once-per-revision refresh with stale guards, and re-homes failed-refresh guidance to a distinct non-success outcome with the exact required text. The original description stays verbatim in superseded."
+  - actor: tech-lead
+    date: 2026-12-15
+    field: files
+    superseded:
+      - path: frontend/src/features/dashboards/ui/managed/ManagedDashboardActions.tsx
+        targets:
+          - type: symbol
+            name: ManagedDashboardActions
+      - path: frontend/src/features/dashboards/ui/managed/managedDataActionsState.ts
+        targets:
+          - type: symbol
+            name: UPLOAD_PUBLISHED_MESSAGE
+    rationale: "468 go-with-changes section 6.3: widen the authored target list to the real seams required by the confirmed change — managedDataActionsState.ts outcome/view/parse helpers and both upload messages, ManagedDashboardActions.tsx publication, dismissal, transcript and announcement seams, the optional ManagedBatchUploadModal onExitComplete removal, and the lifecycle test file. The original two file targets stay."
+  - actor: tech-lead
+    date: 2026-12-15
+    field: acceptance_criteria
+    superseded:
+      - "A settled publication renders the new dashboard data without the chip or replacement badge. Remount, navigation and reload with a legacy stored success record also show no chip."
+      - "Verify failed upload and failed refresh feedback, stale-response guards and reset recovery through the existing component paths."
+      - "Record the scoped successor to THF-06 if the removed element is the line governed by that ruling."
+    rationale: "468 go-with-changes section 6.3 and the accepted DCP-06 decision: add the concrete no-success-outcome contract, the exact failed-refresh guidance text and its persistence/dismissal/no-announcement/no-auto-hide behavior, legacy published-record suppression, unchanged failed upload and reset outcomes, and the append-only THF-14 successor row. The original three criteria remain unchanged above."
+  - actor: tech-lead
+    date: 2026-12-15
+    field: acceptance_evidence
+    superseded:
+      - "Lifecycle component tests for new, restored and failed outcomes, and rendered success evidence from a disposable dashboard."
+    rationale: "468 go-with-changes section 6.3: acceptance evidence names the amended lifecycle test file, rendered absence at the tested revision, the THF-14 row and upload-ui update, and states that task 470 carries the independent durable report under `.ai/tasks/validation/` mapped to parent 467 AC1/OBJ-024/C1. The original evidence line stays verbatim in superseded."
+  - actor: tech-lead
+    date: 2026-12-15
+    field: documentation_impact
+    superseded:
+      affected:
+        - path: docs/07-frontend/upload-ui.md
+          action: "Update the dashboard success feedback and its relationship to recovery messages."
+        - path: docs/00-overview/decision-register.md
+          action: "Record the owner decision superseding the visible success-chip obligation if THF-06 governs the confirmed element."
+    rationale: "468 go-with-changes sections 6.1 to 6.3 and the accepted THF-14 decision: both document updates are now unconditional, with the register row appended as `THF-14` and `THF-06` never rewritten or deleted. The original actions stay verbatim in superseded."
