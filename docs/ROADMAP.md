@@ -74,7 +74,7 @@ credential. The registry wins on any disagreement, and prose outside the markers
 | [EB-01](roadmap/r-07-execution-batch.md#eb-01) | in-progress | tech-lead | 2 | 414 blocked - prerequisite 413 is blocked: external blocker: Owner `maintainer`. The blocker is the integration of this branch into `feat/react` at a recorded revision, not a missing ruling and not a missing `PERF` record: `feat/react` at `00d79b5c` carries the `PERF-01` (accepted), `PERF-02` (accepted) and `MAINT-01` (in-progress) rows and the upstream live todo tasks `383`-`396`, and this branch carries those live tasks renumbered `443`-`453` (the mapping is recorded in plan 97's header) with the PWF-01 receipt collision resolved. The migration still cannot run against an un-integrated tree: its record must be read on the recorded integrated revision, and `finish` (the D-17-1 gate: `check` and the full test suite on the rebased tip before `feat/react` moves) must land this branch there. `PERF-01`'s accepted upstream records include no live task files on this tree - only the accepted milestone row and archive row exist - so the original twelve-record negative control cannot be dispatched here; that fact is recorded in this task and the migration plan rather than filled in. Until the integration lands this task and task `414` stay blocked and are reported as blocked with owner `maintainer`, never as passed by omission. |
 | [PA-ING-07](roadmap/r-01-pa-ingestion.md#pa-ing-07) | blocked | tech-lead | 5 | DAI-02 batch 467 must record integrated acceptance before the Tech Lead dispatches batch 471. Both batches update the managed upload documentation. |
 | [M03](roadmap/r-02-m03-release.md#m03) | blocked | maintainer | 2 | Maintainer publishes the PR workflow, runs the hosted pilot, and supplies the registry and rollback inputs |
-| [DAI-02](roadmap/r-05-dashboard-interaction-architecture.md#dai-02) | planned | tech-lead | 10 | 461 - Deliver shared dashboard chart presentation |
+| [DAI-02](roadmap/r-05-dashboard-interaction-architecture.md#dai-02) | planned | tech-lead | 10 | 461 in progress; next member 462 - Confirm chart format and coverage seams |
 | [MNT-01](roadmap/r-08-maintenance.md#mnt-01) | planned | tech-lead | 0 | No open task names this milestone; owner must plan work or record the decision |
 | [MNT-02](roadmap/r-08-maintenance.md#mnt-02) | planned | maintainer | 1 | 435 blocked - The maintainer's push of the integrated `feat/react` branch. Nothing is pushed now, so no hosted CI run exists at an integrated revision; readiness clears only when that run exists, not when a workflow file is re-read. |
 <!-- END:now -->
@@ -94,7 +94,7 @@ credential. The registry wins on any disagreement, and prose outside the markers
 | [TRR-01](roadmap/r-04-theiss-row-reduction.md#trr-01) | in-progress | tech-lead | active 3, rejected 1 | 3 / 2 / 1 | 448 - Make a corpus-scale APPEND startable: the append-overlap pass must not outlive the execution lease |
 | [TRR-02](roadmap/r-04-theiss-row-reduction.md#trr-02) | in-progress | tech-lead | active 3 | 11 / 7 / 4 | 309 - Verify Theiss aggregate optimization parity and performance |
 | [DAI-01](roadmap/r-05-dashboard-interaction-architecture.md#dai-01) | in-progress | tech-lead | active 1 | 1 / 1 / 0 | 382 - Verify integrated interaction and performance |
-| [DAI-02](roadmap/r-05-dashboard-interaction-architecture.md#dai-02) | planned | tech-lead | active 2 | 10 / 2 / 0 | 461 - Deliver shared dashboard chart presentation |
+| [DAI-02](roadmap/r-05-dashboard-interaction-architecture.md#dai-02) | planned | tech-lead | active 2 | 10 / 0 / 0 | 461 in progress; next member 462 - Confirm chart format and coverage seams |
 | [MAINT-01](roadmap/r-06-maintenance-quality.md#maint-01) | in-progress | tech-lead | none | 4 / 3 / 0 | 443 - Diagnose and fix the mixed-session defect that hangs `test-fresh` |
 | [EB-01](roadmap/r-07-execution-batch.md#eb-01) | in-progress | tech-lead | active 1 | 2 / 0 / 2 | 414 blocked - prerequisite 413 is blocked: external blocker: Owner `maintainer`. The blocker is the integration of this branch into `feat/react` at a recorded revision, not a missing ruling and not a missing `PERF` record: `feat/react` at `00d79b5c` carries the `PERF-01` (accepted), `PERF-02` (accepted) and `MAINT-01` (in-progress) rows and the upstream live todo tasks `383`-`396`, and this branch carries those live tasks renumbered `443`-`453` (the mapping is recorded in plan 97's header) with the PWF-01 receipt collision resolved. The migration still cannot run against an un-integrated tree: its record must be read on the recorded integrated revision, and `finish` (the D-17-1 gate: `check` and the full test suite on the rebased tip before `feat/react` moves) must land this branch there. `PERF-01`'s accepted upstream records include no live task files on this tree - only the accepted milestone row and archive row exist - so the original twelve-record negative control cannot be dispatched here; that fact is recorded in this task and the migration plan rather than filled in. Until the integration lands this task and task `414` stay blocked and are reported as blocked with owner `maintainer`, never as passed by omission. |
 | [MNT-01](roadmap/r-08-maintenance.md#mnt-01) | planned | tech-lead | active 1 | 0 / 0 / 0 | No open task names this milestone; owner must plan work or record the decision |
@@ -628,8 +628,8 @@ flowchart TD
 
 ```mermaid
 flowchart TD
-    b_461["461 · batch · ready · tech-lead"]
-    b_467["467 · batch · ready · tech-lead"]
+    b_461["461 · batch · in_progress · tech-lead"]
+    b_467["467 · batch · in_progress · tech-lead"]
     m_DAI_02["DAI-02 · Shared dashboard presentation and upload feedback · planned"]
     o_OBJ_023["OBJ-023 · active"]
     o_OBJ_024["OBJ-024 · active"]
@@ -999,7 +999,7 @@ flowchart LR
     t_464["464 · pending · implementation"]
     t_465["465 · pending · implementation"]
     t_466["466 · pending · verification"]
-    t_467["467 · ready · batch"]
+    t_467["467 · in_progress · batch"]
     t_468["468 · pending · research"]
     t_469["469 · pending · implementation"]
     t_470["470 · pending · verification"]
@@ -1280,6 +1280,8 @@ Colour is an entity cue; the label carries the state.
 ## Integrity findings
 
 - **continuity** · `OBJ-011` — is active with no continuation: no ready task serves it and it records no planned stage, decision, gate or owned blocker. Owner `tech-lead`: supply a ready task, a planned stage with a trigger, a pending decision, an owned blocker or a ready acceptance gate.
+- **continuity** · `OBJ-023` — is active with no continuation: no ready task serves it and it records no planned stage, decision, gate or owned blocker. Owner `tech-lead`: supply a ready task, a planned stage with a trigger, a pending decision, an owned blocker or a ready acceptance gate.
+- **continuity** · `OBJ-024` — is active with no continuation: no ready task serves it and it records no planned stage, decision, gate or owned blocker. Owner `tech-lead`: supply a ready task, a planned stage with a trigger, a pending decision, an owned blocker or a ready acceptance gate.
 - **dependency** · `028` prerequisite `098` — is neither a task in either queue nor a retired id with an archive receipt. Owner `maintainer`: resolve the reference as a durable receipt, repair it with its reason, or record the missing prerequisite as a visible blocker.
 - **dependency** · `106` prerequisite `105` — is neither a task in either queue nor a retired id with an archive receipt. Owner `maintainer`: resolve the reference as a durable receipt, repair it with its reason, or record the missing prerequisite as a visible blocker.
 - **dependency** · `154` prerequisite `153` — is neither a task in either queue nor a retired id with an archive receipt. Owner `maintainer`: resolve the reference as a durable receipt, repair it with its reason, or record the missing prerequisite as a visible blocker.

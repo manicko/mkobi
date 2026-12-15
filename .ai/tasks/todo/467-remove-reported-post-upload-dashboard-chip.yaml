@@ -3,7 +3,7 @@ title: "Remove the reported post-upload dashboard chip"
 roadmap_milestone: DAI-02
 objective: OBJ-024
 type: batch
-status: pending
+status: in-progress
 priority: normal
 risk: low
 executor: tech-lead
