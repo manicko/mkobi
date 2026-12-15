@@ -3,7 +3,7 @@ title: "Verify dashboard upload feedback after chip removal"
 roadmap_milestone: DAI-02
 objective: OBJ-024
 type: verification
-status: pending
+status: done
 priority: normal
 risk: low
 executor: validator
@@ -48,3 +48,18 @@ amendments:
     superseded:
       - "Independent upload validation report including settled, restored and failure outcomes."
     rationale: "Batch closure contract and audit-467/audit-470: the report is a durable artifact under `.ai/tasks/validation/`, includes commands, pinned revision, rendered evidence and stable-position mapping to parent 467 AC1 and OBJ-024/C1. The original sentence stays verbatim in superseded."
+
+closure:
+  state: done
+  closed_by: validator
+  closed_at: 2026-12-16
+  revision: 32332161cb1baa304e1e84558a64397538ce7353
+  evidence:
+    - "Independent durable validation report: .ai/tasks/validation/467-post-upload-chip-removal.md (verdict ACCEPTED WITH ADVISORIES; 0 critical, 1 major record-only defect F-1 for resolution before milestone acceptance, 1 minor finding F-2 and advisories A-1 through A-3)"
+    - "Executed checks at pinned revision 32332161cb1baa304e1e84558a64397538ce7353: .\\Makefile.ps1 fe-test-fast managedDashboardActions.test.tsx - 43/43 tests passed"
+    - "Related filters (.\\Makefile.ps1 fe-test-fast managedDashboardActions.test.tsx ManagedDashboardView.test.tsx ManagedBatchUploadModal.test.tsx): 4 files, 218/218 tests passed"
+    - "npm --prefix frontend run build: clean (tsc -b && vite build, exit 0)"
+    - ".\\Makefile.ps1 fe-lint: clean (exit 0)"
+    - "uv run --no-sync python .ai/tools/roadmap.py check: verdict 0 fail, 50 warn (exit 0)"
+    - "Rendered evidence captured at the tested revision on the worktree isolated app stack via a scratch static and /api proxy: live settled publication and reload, legacy stored published variants suppressed, failed-refresh warning with exact text The dashboard could not be re-read yet; refresh the page to load it. at warning severity persisted dismissible with Reset not gated and no status region, failed-upload feedback unchanged, and absence of transcript/chip/success text/Updated at"
+    - "Documentation verified: THF-14 appended append-only to docs/00-overview/decision-register.md with THF-06 unchanged; docs/07-frontend/upload-ui.md matches implementation"
