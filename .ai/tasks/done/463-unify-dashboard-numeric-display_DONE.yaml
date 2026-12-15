@@ -3,7 +3,7 @@ title: "Unify chart numeric labels and tooltips"
 roadmap_milestone: DAI-02
 objective: OBJ-023
 type: implementation
-status: blocked
+status: done
 priority: normal
 risk: medium
 executor: frontend-implementor
@@ -51,3 +51,16 @@ amendments:
     date: 2026-12-15
     field: files
     rationale: "REPLAN after 462 go-with-changes (report .ai/tmp/462/report.md sections 2, 3 and 5.3, revision 1c3e7b74252e357a63b456e85cbe797550e02f81): the authored managed files are sufficient for the numeric policy across the managed V1 and V2 paths; legacy/unmanaged ChartRenderer.tsx and chartConversion.ts are explicitly out of scope for OBJ-023 dashboard templates and remain regression baseline only in tests_to_run. No target is added, removed or widened and the original files and criteria stay unchanged above."
+closure:
+  state: done
+  closed_by: implementor
+  closed_at: 2026-12-15
+  revision: a97fad6ad239cfca2cf3f01663e6002fb2a81676
+  evidence:
+    - "Failing-before evidence `.ai/tmp/463/failing-before.log`: the focused task suite before production edits failed with 29 failed tests / 300 passed (3 failed files of 5) on the old ungrouped and raw-hover behavior."
+    - "Post-fix focused task command `.\\Makefile.ps1 fe-test-fast managedChartPlotValues.test.ts managedChartConversion.test.ts ManagedChartRenderer.test.tsx ChartRenderer.test.tsx ManagedChartCard.test.tsx`: 5 test files passed, 329 tests passed, 0 failed (log .ai/tmp/463/post-fix-tests.log)."
+    - "Full frontend regression suite `npm --prefix frontend run test -- --coverage.enabled=false`: 107 test files passed, 2346 tests passed, 0 failed (log .ai/tmp/463/full-fe-tests.log); affected weekly labels test passed 28/28."
+    - "`npm --prefix frontend run build` passed (tsc -b && vite build; built in 13.98 s; log .ai/tmp/463/build.log)."
+    - "Frontend lint command `.\\Makefile.ps1 fe-lint` passed (eslint, exit 0; log .ai/tmp/463/lint.log)."
+    - "Architecture documentation updated at `docs/07-frontend/architecture.md`: shared unit selection, U+202F digit grouping, whole rounding and numeric surfaces across managed V1 and V2 paths; legacy renderer remains out of scope."
+    - "Policy implemented from accepted research report `.ai/research/462-chart-format-and-coverage-seams.md` sections 2, 3 and 5.3: grouped whole amounts and percentages, U+202F separator, ratio converted to percentage points before rounding, typed unavailable reasons preserved, raw precision and coordinates retained."
