@@ -10,11 +10,11 @@ related:
   - processing-api
 ---
 
-# Ingestion remediation (PA-ING)
+# Ingestion (PA-ING)
 
 ## Purpose
 
-The two PA-ING milestones that carry the ingestion audit remediation, and the plan that decomposes the work.
+The PA-ING milestones cover ingestion audit remediation and the shared managed upload experience.
 
 ## Milestones
 
@@ -52,3 +52,13 @@ against it (task `367`). That entry point proves the lane, not this milestone: t
 half is the procedure task `458` adds on top of the same override, and both halves are executed by task
 `282`'s single acceptance. The lane is documented in the
 [Docker Guide · Production acceptance lane](../11-guides/docker.md#production-acceptance-lane).
+
+### PA-ING-07
+
+The shared Import Monitor for dashboard packages presents the managed upload from
+file selection through the published result or recovery. It uses the existing
+managed batch commands and status observation.
+
+- [Milestone registry](../../.ai/roadmap.yaml)
+- [Import Monitor plan](../../.ai/plans/107-managed-import-monitor.md)
+- [Generated roadmap](../ROADMAP.md)

@@ -1,0 +1,53 @@
+id: '475'
+title: Verify the shared managed Import Monitor
+roadmap_milestone: PA-ING-07
+objective: OBJ-025
+type: verification
+status: pending
+priority: normal
+risk: low
+executor: independent-validator
+depends_on:
+  - '474'
+batch_parent: '471'
+source_reference: .ai/plans/107-managed-import-monitor.md
+source_section: Archive requirements and findings
+source_findings:
+  - IM-01
+  - IM-02
+  - IM-03
+  - IM-04
+  - IM-05
+  - IM-06
+description: Independently verify the integrated monitor on the ordinary packaged dashboard path, with an alternate
+  managed package fixture and a legacy smoke check.
+acceptance_criteria:
+  - Reconcile API and callable model/control results with the same rendered batch for draft/empty, 11 files
+    and long names, transfer failure, preparation failure, publication failure, overlap levels, reconnect, restart
+    and terminal success. Cover failed recovery, stale and unknown values, restored timing, and safe diagnostics.
+  - Compare equivalent before/after scenarios with the same fixture, deterministic accepted snapshot and read
+    schedule, and observation settings. Count HTTP capability/status and write operations, SQL reads at the
+    status seam, and source scans; prove no monitor-driven increase while preserving command idempotency and
+    one chart refresh per published revision.
+  - Use rendered evidence for desktop and narrow layouts, keyboard/focus and reduced motion. Establish command/filter
+    observations through direct API, controller or pure model tests. Check that the unmanaged route retains
+    its own behavior and the dashboard does not reintroduce the success chip.
+  - Produce one independent pinned report that maps parent AC1 through AC3 and objective C1 through C3, and
+    records the exact mismatch and return-to-rework action on any failure.
+acceptance_evidence:
+  - Pinned independent report and rendered evidence, with a before/after request and SQL-read comparison and
+    command parity matrix.
+tests_to_run:
+  - .\Makefile.ps1 test-select tests/dashboard_packages/test_batch_api.py tests/dashboard_packages/test_batch_runtime_verification.py
+    tests/dashboard_packages/test_batch_stage_timing.py
+  - .\Makefile.ps1 fe-test-fast ManagedBatchUploadModal.test.tsx BatchProgress.test.tsx managedBatchState.test.ts
+    managedDashboardActions.test.tsx
+  - npm --prefix frontend run build
+  - .\Makefile.ps1 config-check --contracts
+documentation_impact:
+  no_impact_reason: Verification checks the documentation through tasks 473 and 474, with discrepancies returned
+    as findings.
+verifies:
+  - '473'
+  - '474'
+failure_action: Return the failing projection or UI seam to rework and rerun integrated verification.

@@ -1,0 +1,65 @@
+id: '471'
+title: Deliver the shared managed Import Monitor
+roadmap_milestone: PA-ING-07
+objective: OBJ-025
+type: batch
+status: pending
+priority: normal
+risk: medium
+executor: tech-lead
+depends_on:
+  - '467'
+source_reference: .ai/plans/107-managed-import-monitor.md
+source_section: Archive requirements and findings
+source_findings:
+  - IM-01
+  - IM-02
+  - IM-03
+  - IM-04
+  - IM-05
+  - IM-06
+description: Deliver the monitor as one integrated acceptance cycle across dashboard packages, with a read-only
+  evidence gate before implementation and a separate independent acceptance.
+acceptance_criteria:
+  - The normal managed action mounts one package-independent, accessible import surface with one table and one
+    stage timeline across the operator journey.
+  - The rendered result and safe diagnostics agree with the accepted API and local observations during active,
+    stale, and terminal flows, including after supported restoration.
+  - The monitor preserves publication and recovery authority, keeping equivalent command and status traffic,
+    database reads, source scans, and chart refresh behavior within the existing contract.
+acceptance_evidence:
+  - Independent validation report under .ai/tasks/validation/ at a pinned revision, mapping AC1 through AC3
+    and OBJ-025/C1 through C3 to callable and rendered observations.
+tests_to_run:
+  - .\Makefile.ps1 test-select tests/dashboard_packages/test_batch_api.py tests/dashboard_packages/test_batch_runtime_verification.py
+  - .\Makefile.ps1 fe-test-fast ManagedBatchUploadModal.test.tsx BatchProgress.test.tsx managedBatchState.test.ts
+  - npm --prefix frontend run build
+  - .\Makefile.ps1 config-check --contracts
+documentation_impact:
+  affected:
+    - path: docs/07-frontend/upload-ui.md
+      action: Replace the managed dialog presentation contract and document the shared surface, supported states,
+        diagnostics, and recovery.
+    - path: docs/00-overview/decision-register.md
+      action: Record the scoped presentation successor to THF-07 for managed uploads before acceptance.
+batch_context:
+  objectives:
+    - OBJ-025
+  acceptance_criteria:
+    - One monitor with evidence-backed active and settled presentation plus command and read-budget parity.
+  constraints:
+    - Use the existing controller, dialog entry, capability read, writes, and observation lifecycle. Keep alerts
+      and recovery reachable.
+  findings:
+    - IM-01
+    - IM-02
+    - IM-03
+    - IM-04
+    - IM-05
+    - IM-06
+  decisions:
+    - Adapt the archive using current MUI tokens and real observations. Preserve APPEND confirmation authority,
+      idempotency, atomic publication, and DIA-1 through DIA-4.
+  expected_evidence:
+    - Pinned before/after request and database-read counts, callable contracts, and desktop/mobile captures.
+  updates: []

@@ -63,6 +63,19 @@ milestones:
       - "C8 · OBJ-003/C8 - capacity runbooks"
       - "C9 · OBJ-003/C9 - constrained-volume qualification"
 
+  - id: PA-ING-07
+    track: pa-ing
+    title: Shared managed Import Monitor
+    status: blocked
+    blocked_by: "DAI-02 batch 467 must record integrated acceptance before the Tech Lead dispatches batch 471. Both batches update the managed upload documentation."
+    owner: tech-lead
+    plan: .ai/plans/107-managed-import-monitor.md
+    review_by: 2027-01-15
+    accepts_when:
+      - "C1 → OBJ-025/C1 - one accessible managed import surface"
+      - "C2 → OBJ-025/C2 - snapshot-backed progress and settled diagnostics"
+      - "C3 → OBJ-025/C3 - command parity and bounded observation"
+
   - id: IA-01
     track: ia
     title: Identity and access remediation

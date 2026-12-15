@@ -2266,3 +2266,38 @@ objectives:
     section: Remove the post-upload chip from the dashboard
     findings: [DCP-06]
   amendments: []
+
+- id: OBJ-025
+  statement: Deliver a shared Import Monitor for dashboard packages from file selection through publication, confirmation or recovery.
+  owner: tech-lead
+  milestone: PA-ING-07
+  kind: product
+  scope: The managed upload dialog and its presentation of existing batch observations for all dashboard packages. The separate unmanaged upload path retains its own protocol and behavior.
+  state: active
+  criteria:
+  - id: C1
+    statement: One accessible managed upload dialog presents one file table and one stage timeline across draft, transfer, preparation, publication, confirmation and terminal outcomes.
+    mandatory: true
+    requires_discovery: false
+  - id: C2
+    statement: Status, member evidence, summary counts, durations and diagnostics distinguish measured, unknown and stale data, and preserve available settled evidence when the active stage clears.
+    mandatory: true
+    requires_discovery: true
+    resolution_action: Task 472 records which existing status and client evidence can support each field and the smallest compatible projection for any gap.
+  - id: C3
+    statement: Callable upload and recovery commands retain their authority and behavior, and equivalent upload scenarios introduce no extra network requests, database reads or source scans for the monitor.
+    mandatory: true
+    requires_discovery: false
+  sources:
+  - source: .ai/plans/design/MKOBI_Import_Monitor_Design.zip
+    section: "mkobi_import_monitor/DESIGN.md sections 1 through 5"
+    findings: [IM-01, IM-02, IM-03, IM-04, IM-05, IM-06]
+  - source: .ai/plans/107-managed-import-monitor.md
+    section: Intake and scope
+    findings: []
+  amendments: []
+  continuation:
+    kind: planned_stage
+    title: PLAN handoff for managed Import Monitor batch 471
+    owner: tech-lead
+    trigger: After independent acceptance of DAI-02 batch 467, dispatch PA-ING-07 batch 471 and run its bounded research member 472 before releasing implementation.

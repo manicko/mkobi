@@ -72,6 +72,7 @@ credential. The registry wins on any disagreement, and prose outside the markers
 | [DAI-01](roadmap/r-05-dashboard-interaction-architecture.md#dai-01) | in-progress | tech-lead | 1 | 382 - Verify integrated interaction and performance |
 | [MAINT-01](roadmap/r-06-maintenance-quality.md#maint-01) | in-progress | tech-lead | 4 | 443 - Diagnose and fix the mixed-session defect that hangs `test-fresh` |
 | [EB-01](roadmap/r-07-execution-batch.md#eb-01) | in-progress | tech-lead | 2 | 414 blocked - prerequisite 413 is blocked: external blocker: Owner `maintainer`. The blocker is the integration of this branch into `feat/react` at a recorded revision, not a missing ruling and not a missing `PERF` record: `feat/react` at `00d79b5c` carries the `PERF-01` (accepted), `PERF-02` (accepted) and `MAINT-01` (in-progress) rows and the upstream live todo tasks `383`-`396`, and this branch carries those live tasks renumbered `443`-`453` (the mapping is recorded in plan 97's header) with the PWF-01 receipt collision resolved. The migration still cannot run against an un-integrated tree: its record must be read on the recorded integrated revision, and `finish` (the D-17-1 gate: `check` and the full test suite on the rebased tip before `feat/react` moves) must land this branch there. `PERF-01`'s accepted upstream records include no live task files on this tree - only the accepted milestone row and archive row exist - so the original twelve-record negative control cannot be dispatched here; that fact is recorded in this task and the migration plan rather than filled in. Until the integration lands this task and task `414` stay blocked and are reported as blocked with owner `maintainer`, never as passed by omission. |
+| [PA-ING-07](roadmap/r-01-pa-ingestion.md#pa-ing-07) | blocked | tech-lead | 5 | DAI-02 batch 467 must record integrated acceptance before the Tech Lead dispatches batch 471. Both batches update the managed upload documentation. |
 | [M03](roadmap/r-02-m03-release.md#m03) | blocked | maintainer | 2 | Maintainer publishes the PR workflow, runs the hosted pilot, and supplies the registry and rollback inputs |
 | [DAI-02](roadmap/r-05-dashboard-interaction-architecture.md#dai-02) | planned | tech-lead | 10 | 461 - Deliver shared dashboard chart presentation |
 | [MNT-01](roadmap/r-08-maintenance.md#mnt-01) | planned | tech-lead | 0 | No open task names this milestone; owner must plan work or record the decision |
@@ -87,6 +88,7 @@ credential. The registry wins on any disagreement, and prose outside the markers
 | --- | --- | --- | --- | --- | --- |
 | [PA-ING-05](roadmap/r-01-pa-ingestion.md#pa-ing-05) | in-progress | implementor | active 1 | 0 / 0 / 0 | Acceptance gate: no open task; 17 delivered task(s) await acceptance |
 | [PA-ING-06](roadmap/r-01-pa-ingestion.md#pa-ing-06) | in-progress | implementor | active 1 | 0 / 0 / 0 | Acceptance gate: no open task; 21 delivered task(s) await acceptance |
+| [PA-ING-07](roadmap/r-01-pa-ingestion.md#pa-ing-07) | blocked | tech-lead | active 1 | 5 / 0 / 1 | DAI-02 batch 467 must record integrated acceptance before the Tech Lead dispatches batch 471. Both batches update the managed upload documentation. |
 | [IA-01](roadmap/r-03-identity-access.md#ia-01) | in-progress | tech-lead | active 1 | 0 / 0 / 0 | Acceptance gate: no open task; 4 delivered task(s) await acceptance |
 | [M03](roadmap/r-02-m03-release.md#m03) | blocked | maintainer | active 1 | 2 / 0 / 2 | Maintainer publishes the PR workflow, runs the hosted pilot, and supplies the registry and rollback inputs |
 | [TRR-01](roadmap/r-04-theiss-row-reduction.md#trr-01) | in-progress | tech-lead | active 3, rejected 1 | 3 / 2 / 1 | 448 - Make a corpus-scale APPEND startable: the append-overlap pass must not outlive the execution lease |
@@ -114,6 +116,7 @@ flowchart TD
     m_MNT_02["MNT-02 · Hosted CI verification on the integrated branch · planned"]
     m_PA_ING_05["PA-ING-05 · Ingestion correctness and typed boundaries · in-progress"]
     m_PA_ING_06["PA-ING-06 · Ingestion capacity, locks and residence · in-progress"]
+    m_PA_ING_07["PA-ING-07 · Shared managed Import Monitor · blocked"]
     m_TRR_01["TRR-01 · Theiss row reduction and additive APPEND · in-progress"]
     m_TRR_02["TRR-02 · Theiss dashboard follow-ups · in-progress"]
     o_OBJ_001["OBJ-001 · achieved"]
@@ -140,6 +143,7 @@ flowchart TD
     o_OBJ_022["OBJ-022 · achieved"]
     o_OBJ_023["OBJ-023 · active"]
     o_OBJ_024["OBJ-024 · active"]
+    o_OBJ_025["OBJ-025 · active"]
     m_DAI_01 --> o_OBJ_008
     m_DAI_02 --> o_OBJ_023
     m_DAI_02 --> o_OBJ_024
@@ -150,6 +154,7 @@ flowchart TD
     m_MNT_02 --> o_OBJ_020
     m_PA_ING_05 --> o_OBJ_002
     m_PA_ING_06 --> o_OBJ_003
+    m_PA_ING_07 --> o_OBJ_025
     m_TRR_01 --> o_OBJ_006
     m_TRR_01 --> o_OBJ_009
     m_TRR_01 --> o_OBJ_010
@@ -159,8 +164,8 @@ flowchart TD
     m_TRR_02 --> o_OBJ_012
     classDef milestone fill:#e0e7ff,stroke:#6366f1,color:#000000
     classDef objective fill:#fef3c7,stroke:#d97706,color:#000000
-    class m_DAI_01,m_DAI_02,m_EB_01,m_IA_01,m_M03,m_MAINT_01,m_MNT_01,m_MNT_02,m_PA_ING_05,m_PA_ING_06,m_TRR_01,m_TRR_02 milestone
-    class o_OBJ_001,o_OBJ_002,o_OBJ_003,o_OBJ_004,o_OBJ_005,o_OBJ_006,o_OBJ_007,o_OBJ_008,o_OBJ_009,o_OBJ_010,o_OBJ_011,o_OBJ_012,o_OBJ_013,o_OBJ_014,o_OBJ_015,o_OBJ_016,o_OBJ_017,o_OBJ_018,o_OBJ_019,o_OBJ_020,o_OBJ_021,o_OBJ_022,o_OBJ_023,o_OBJ_024 objective
+    class m_DAI_01,m_DAI_02,m_EB_01,m_IA_01,m_M03,m_MAINT_01,m_MNT_01,m_MNT_02,m_PA_ING_05,m_PA_ING_06,m_PA_ING_07,m_TRR_01,m_TRR_02 milestone
+    class o_OBJ_001,o_OBJ_002,o_OBJ_003,o_OBJ_004,o_OBJ_005,o_OBJ_006,o_OBJ_007,o_OBJ_008,o_OBJ_009,o_OBJ_010,o_OBJ_011,o_OBJ_012,o_OBJ_013,o_OBJ_014,o_OBJ_015,o_OBJ_016,o_OBJ_017,o_OBJ_018,o_OBJ_019,o_OBJ_020,o_OBJ_021,o_OBJ_022,o_OBJ_023,o_OBJ_024,o_OBJ_025 objective
 ```
 
 ## Milestone hierarchies
@@ -281,6 +286,56 @@ flowchart TD
     class t_273,t_274,t_275,t_276,t_277,t_278,t_279,t_280,t_281,t_282,t_283,t_293,t_294,t_295,t_317,t_318,t_367,t_456,t_457,t_458,t_460 done
     class m_PA_ING_06 milestone
     class o_OBJ_003 objective
+```
+
+### PA-ING-07 · Shared managed Import Monitor
+
+```mermaid
+flowchart TD
+    b_471["471 · batch · blocked · tech-lead"]
+    g_milestone_PA_ING_07["blocked · DAI-02 batch 467 must record integrated acceptance before the Tech Lead dispatches batch 471. Both batches update the managed upload documentation."]
+    g_stage_OBJ_025["planned · PLAN handoff for managed Import Monitor batch 471 (trigger: After independent acceptance of DAI-02 batch 467, dispatch PA-ING-07 batch 471 and run it…"]
+    m_PA_ING_07["PA-ING-07 · Shared managed Import Monitor · blocked"]
+    o_OBJ_025["OBJ-025 · active"]
+    t_472["472 · pending · research"]
+    t_473["473 · pending · implementation"]
+    t_474["474 · pending · implementation"]
+    t_475["475 · pending · verification"]
+    b_471 ==> t_472
+    b_471 ==> t_473
+    b_471 ==> t_474
+    b_471 ==> t_475
+    g_milestone_PA_ING_07 -.-> m_PA_ING_07
+    g_stage_OBJ_025 -.-> o_OBJ_025
+    m_PA_ING_07 --> o_OBJ_025
+    o_OBJ_025 --> b_471
+    classDef batch fill:#cffafe,stroke:#0891b2,color:#000000
+    classDef blocker fill:#fdecea,stroke:#c0392b,color:#7b241c
+    classDef gate fill:#ffffff,stroke:#2f6f9f,stroke-dasharray:4 3,color:#000000
+    classDef milestone fill:#e0e7ff,stroke:#6366f1,color:#000000
+    classDef objective fill:#fef3c7,stroke:#d97706,color:#000000
+    classDef task fill:#cfe8ff,stroke:#2f6f9f,color:#000000
+    class b_471 batch
+    class g_milestone_PA_ING_07 blocker
+    class g_stage_OBJ_025 gate
+    class m_PA_ING_07 milestone
+    class o_OBJ_025 objective
+    class t_472,t_473,t_474,t_475 task
+```
+
+#### Batch 471 internal order
+
+```mermaid
+flowchart LR
+    t_472["472 · pending · research"]
+    t_473["473 · pending · implementation"]
+    t_474["474 · pending · implementation"]
+    t_475["475 · pending · verification"]
+    t_472 --> t_473
+    t_473 --> t_474
+    t_474 --> t_475
+    classDef task fill:#cfe8ff,stroke:#2f6f9f,color:#000000
+    class t_472,t_473,t_474,t_475 task
 ```
 
 ### IA-01 · Identity and access remediation
@@ -791,6 +846,7 @@ flowchart LR
     g_external_435_0["blocked_by · The maintainer's push of the integrated `feat/react` branch. Nothing is pushed now, so no hosted CI run exists at an integrated revision; readines…"]
     g_external_458_0["blocked_by · Task 367 — the `test-acceptance` entry point and the acceptance override this procedure extends, which do not exist until that task lands; this is…"]
     g_milestone_M03["blocked · Maintainer publishes the PR workflow, runs the hosted pilot, and supplies the registry and rollback inputs"]
+    g_milestone_PA_ING_07["blocked · DAI-02 batch 467 must record integrated acceptance before the Tech Lead dispatches batch 471. Both batches update the managed upload documentation."]
     g_unresolved_028_0["unresolved · 098"]
     g_unresolved_106_0["unresolved · 105"]
     g_unresolved_154_0["unresolved · 153"]
@@ -943,15 +999,26 @@ flowchart LR
     t_464["464 · pending · implementation"]
     t_465["465 · pending · implementation"]
     t_466["466 · pending · verification"]
+    t_467["467 · ready · batch"]
     t_468["468 · pending · research"]
     t_469["469 · pending · implementation"]
     t_470["470 · pending · verification"]
+    t_471["471 · blocked · batch"]
+    t_472["472 · pending · research"]
+    t_473["473 · pending · implementation"]
+    t_474["474 · pending · implementation"]
+    t_475["475 · pending · verification"]
     g_external_282_0 -.-> t_282
     g_external_413_0 -.-> t_413
     g_external_435_0 -.-> t_435
     g_external_458_0 -.-> t_458
     g_milestone_M03 -.-> t_210
     g_milestone_M03 -.-> t_252
+    g_milestone_PA_ING_07 -.-> t_471
+    g_milestone_PA_ING_07 -.-> t_472
+    g_milestone_PA_ING_07 -.-> t_473
+    g_milestone_PA_ING_07 -.-> t_474
+    g_milestone_PA_ING_07 -.-> t_475
     g_unresolved_028_0 -.-> t_028
     g_unresolved_106_0 -.-> t_106
     g_unresolved_154_0 -.-> t_154
@@ -1176,14 +1243,18 @@ flowchart LR
     t_464 --> t_465
     t_464 --> t_466
     t_465 --> t_466
+    t_467 --> t_471
     t_468 --> t_469
     t_469 --> t_470
+    t_472 --> t_473
+    t_473 --> t_474
+    t_474 --> t_475
     classDef blocker fill:#fdecea,stroke:#c0392b,color:#7b241c
     classDef done fill:#e8f5e9,stroke:#2e7d32,color:#1b5e20
     classDef task fill:#cfe8ff,stroke:#2f6f9f,color:#000000
-    class g_external_282_0,g_external_413_0,g_external_435_0,g_external_458_0,g_milestone_M03,g_unresolved_028_0,g_unresolved_106_0,g_unresolved_154_0,g_unresolved_187_0,g_unresolved_210_1,g_unresolved_216_0,g_unresolved_216_1 blocker
+    class g_external_282_0,g_external_413_0,g_external_435_0,g_external_458_0,g_milestone_M03,g_milestone_PA_ING_07,g_unresolved_028_0,g_unresolved_106_0,g_unresolved_154_0,g_unresolved_187_0,g_unresolved_210_1,g_unresolved_216_0,g_unresolved_216_1 blocker
     class t_028,t_106,t_154,t_187,t_208,t_209,t_248,t_251,t_259,t_260,t_262,t_263,t_264,t_265,t_267,t_268,t_269,t_270,t_271,t_273,t_274,t_275,t_276,t_277,t_278,t_279,t_280,t_281,t_282,t_283,t_284,t_289,t_290,t_293,t_294,t_295,t_296,t_301,t_302,t_306,t_307,t_308,t_310,t_311,t_312,t_313,t_318,t_319,t_320,t_321,t_322,t_323,t_324,t_325,t_326,t_327,t_328,t_329,t_330,t_331,t_332,t_333,t_334,t_335,t_336,t_337,t_340,t_341,t_342,t_343,t_344,t_345,t_346,t_347,t_348,t_349,t_350,t_351,t_352,t_353,t_354,t_355,t_356,t_357,t_363,t_364,t_366,t_367,t_368,t_369,t_370,t_371,t_372,t_373,t_374,t_375,t_376,t_377,t_378,t_379,t_380,t_381,t_405,t_406,t_407,t_408,t_409,t_410,t_411,t_412,t_434,t_436,t_456,t_457,t_458,t_460 done
-    class t_210,t_216,t_252,t_309,t_314,t_315,t_316,t_338,t_358,t_359,t_360,t_361,t_362,t_365,t_382,t_413,t_414,t_435,t_443,t_446,t_447,t_448,t_449,t_450,t_462,t_463,t_464,t_465,t_466,t_468,t_469,t_470 task
+    class t_210,t_216,t_252,t_309,t_314,t_315,t_316,t_338,t_358,t_359,t_360,t_361,t_362,t_365,t_382,t_413,t_414,t_435,t_443,t_446,t_447,t_448,t_449,t_450,t_462,t_463,t_464,t_465,t_466,t_467,t_468,t_469,t_470,t_471,t_472,t_473,t_474,t_475 task
 ```
 
 ## Legend

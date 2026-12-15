@@ -1,0 +1,69 @@
+id: '473'
+title: Project evidenced import monitor state
+roadmap_milestone: PA-ING-07
+objective: OBJ-025
+type: implementation
+status: pending
+priority: normal
+risk: medium
+executor: frontend-implementor
+depends_on:
+  - '472'
+batch_parent: '471'
+source_reference: .ai/plans/107-managed-import-monitor.md
+source_section: Archive requirements and findings
+source_findings:
+  - IM-02
+  - IM-03
+  - IM-04
+description: Implement a pure typed presentation projection from accepted managed snapshots and local draft/transfer
+  state. Preserve existing authority, write intent and observation. Add nullable measured compressed bytes to
+  the existing typed member status only if the research gate proves the loaded member field is sufficient; otherwise
+  use the unavailable state.
+acceptance_criteria:
+  - Project one stable row per selected or authoritative member, keeping transfer and preparation distinct across
+    acceptance, errors, retries, restore and restart. Use server uploaded and prepared counts, valid timestamps,
+    and only actual publication results for committed row counts and revision.
+  - Expose active, completed, failed, pending, skipped and action-required stages only when supported; show
+    overlapping admission and transfer as such. Freeze confirmed terminal spans and stale observation, anchor
+    active durations to the accepted snapshot, and keep user wait distinct from service time. Unknown and unmeasured
+    values remain unavailable.
+  - Publication remains indeterminate until settled. Performance compares measured durations only. Quality uses
+    confirmed eligible/excluded with the source count as denominator and no proportion for zero or unavailable
+    source counts.
+  - Build an allowlisted diagnostics payload from batch ID, state, confirmed timing, revision and stable error
+    codes. Exclude raw file contents, sample values, names and paths, credentials, tokens, digests and unreviewed
+    error strings.
+  - If exposing compressed bytes, project only existing observed values, update the Pydantic and TypeScript/OpenAPI
+    contracts compatibly, and prove no query-count change. Distinguish selected file sizes from measured received
+    sizes; unavailable or partial data never appears as a complete sum.
+acceptance_evidence:
+  - Focused view-model cases, optional member schema and service test plus contracts lane if the DTO changes,
+    and before/after query evidence for any additive field.
+tests_to_run:
+  - .\Makefile.ps1 fe-test-fast managedBatchState.test.ts managedBatchObservation.test.ts apiDtoContract.test.ts
+  - .\Makefile.ps1 test-select tests/dashboard_packages/test_batch_api.py tests/dashboard_packages/test_batch_runtime_verification.py
+  - .\Makefile.ps1 config-check --contracts
+documentation_impact:
+  affected:
+    - path: docs/03-processing/processing-api.md
+      action: If the optional member field ships, describe field provenance and unavailable semantics.
+files:
+  - path: frontend/src/features/upload/model/managedBatchState.ts
+    targets:
+      - type: symbol
+        name: resolveBatchView
+      - type: symbol
+        name: resolveStagePresentation
+  - path: frontend/src/shared/types/ingestionBatch.types.ts
+    targets:
+      - type: symbol
+        name: BatchMemberStatus
+  - path: src/mkobi/models/ingestion_batch.py
+    targets:
+      - type: symbol
+        name: BatchMemberStatus
+  - path: src/mkobi/services/ingestion_batch_service.py
+    targets:
+      - type: symbol
+        name: IngestionBatchService.status

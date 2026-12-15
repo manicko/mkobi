@@ -1,0 +1,63 @@
+id: '474'
+title: Render the shared managed Import Monitor
+roadmap_milestone: PA-ING-07
+objective: OBJ-025
+type: implementation
+status: pending
+priority: normal
+risk: medium
+executor: frontend-implementor
+depends_on:
+  - '473'
+batch_parent: '471'
+source_reference: .ai/plans/107-managed-import-monitor.md
+source_section: Archive requirements and findings
+source_findings:
+  - IM-01
+  - IM-05
+description: Adapt the supplied summary, timeline, one file table, and diagnostics layout in the shared managed
+  dialog with existing MUI components and tokens. Replace duplicate lists and progress regions while preserving
+  their real controls, alerts and information.
+acceptance_criteria:
+  - Render one semantic files table from selection through outcome, with local remove/reorder affordances before
+    start, complete filenames, separate transfer and preparation statuses, a callable Errors filter, in-row
+    file errors, and one batch-level error.
+  - Display responsive step layout, summary, existing notices, elapsed or settled duration, performance comparison,
+    data quality, and expandable copy-safe diagnostics. One measured local transfer indicator may remain. Keep
+    unmeasured publication to activity and elapsed, without server ratio or ETA. Label the slowest measured
+    stage and provide accessible clipboard success/failure feedback from the allowlisted callable serializer.
+  - Retain capability limits/retry, pause/resume, unknown-write recovery, refusal, Stop/Cancel, cleanup warnings,
+    blank-cell diagnostics and existing server-authorized overlap review and actions. Dialog closure retains
+    its existing meaning. Settled results remain visible while the dialog is open, with no replacement dashboard
+    chip.
+  - Use keyboard-accessible controls, preserve dialog focus and live announcements without announcing every
+    elapsed tick, honor reduced motion, and contain horizontal overflow in the table at narrow widths. Do not
+    ship the demo selector, placeholder figures or prototype branding. Keep the table header sticky within its
+    own scrolling region.
+acceptance_evidence:
+  - Component and callable tests spanning exact state and control predicates, including keyboard and repeat/reopen
+    behavior.
+tests_to_run:
+  - .\Makefile.ps1 fe-test-fast ManagedBatchUploadModal.test.tsx BatchProgress.test.tsx managedBatchOverlapAndStop.test.ts
+    managedBatchAdmissionPolicy.test.ts
+  - npm --prefix frontend run build
+documentation_impact:
+  affected:
+    - path: docs/07-frontend/upload-ui.md
+      action: Replace the managed dialog presentation contract and document the shared surface, supported states,
+        diagnostics, and recovery.
+    - path: docs/00-overview/decision-register.md
+      action: Record the scoped presentation successor to THF-07 for managed uploads before acceptance.
+files:
+  - path: frontend/src/features/upload/ui/ManagedBatchUploadModal.tsx
+    targets:
+      - type: symbol
+        name: ManagedBatchUploadModal
+  - path: frontend/src/features/upload/ui/BatchProgress.tsx
+    targets:
+      - type: symbol
+        name: BatchProgress
+  - path: frontend/src/features/upload/ui/BatchFileDropzone.tsx
+    targets:
+      - type: symbol
+        name: BatchFileDropzone

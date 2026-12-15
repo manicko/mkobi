@@ -1,0 +1,62 @@
+id: '472'
+title: Verify import monitor observation sources
+roadmap_milestone: PA-ING-07
+objective: OBJ-025
+type: research
+status: pending
+priority: normal
+risk: low
+executor: researcher
+depends_on: []
+batch_parent: '471'
+source_reference: .ai/plans/107-managed-import-monitor.md
+source_section: Archive requirements and findings
+source_findings:
+  - IM-02
+  - IM-03
+  - IM-04
+  - IM-06
+description: Answer whether every requested display value can be supported by the existing snapshot, or requires
+  an honest unavailable state or a compatible field from an already loaded member row. Compare a frontend-only
+  projection with adding optional measured compressed bytes to the existing status DTO.
+acceptance_criteria:
+  - Record a source matrix per value and state, including attempt boundaries, overlapping admission and transfer
+    clocks, missing stage versus closed terminal spans, member preparation timestamps, result counts, pause/stale
+    handling, local file size and actual stored bytes.
+  - Trace draft identity to accepted member identity, including duplicate basenames, reordered drafts, removed/rejected
+    files, reload and a new attempt. Identify the authoritative instant for each claimed interval without combining
+    distinct clock origins.
+  - Verify the normal package-independent host path on Theiss and an alternate package fixture, and trace the
+    unmanaged legacy modal separately. Locate the current API and DB read baselines and safe diagnostic fields.
+  - Return one verdict and a residual disposition for every material finding. A go proves the projection adds
+    no read, storage, scan, or request and defines the fallback when data is absent.
+acceptance_evidence:
+  - Revision-pinned source matrix and sampled status fixtures, parity baseline recipe, explicit go, go-with-changes,
+    or no-go with material findings disposed.
+tests_to_run:
+  - .\Makefile.ps1 test-select tests/dashboard_packages/test_batch_api.py tests/dashboard_packages/test_batch_runtime_verification.py
+  - .\Makefile.ps1 fe-test-fast managedBatchState.test.ts managedBatchObservation.test.ts
+documentation_impact:
+  no_impact_reason: The source matrix is batch evidence. Tasks 473 and 474 own shipped contract and presentation
+    documentation.
+files:
+  - path: frontend/src/features/upload/model/managedBatchState.ts
+    targets:
+      - type: symbol
+        name: resolveBatchView
+      - type: symbol
+        name: resolveStagePresentation
+  - path: frontend/src/features/upload/model/useManagedBatchController.ts
+    targets:
+      - type: symbol
+        name: createManagedBatchController
+  - path: src/mkobi/services/ingestion_batch_service.py
+    targets:
+      - type: symbol
+        name: IngestionBatchService.status
+  - path: src/mkobi/models/ingestion_batch.py
+    targets:
+      - type: symbol
+        name: BatchStatus
+      - type: symbol
+        name: BatchMemberStatus
