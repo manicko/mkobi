@@ -287,6 +287,22 @@ export interface MeasureCoverage {
 }
 
 /**
+ * One chart's inclusive observed date range under its own graph and full applied
+ * row scope (API ``observed_range``).
+ *
+ * Deliberately separate from ``CoverageMetadata``: that query-level block is one
+ * generation-wide, audience-only range on the first chart graph. Here
+ * ``observed_start`` and ``observed_end`` are inclusive civil dates and are
+ * ``null`` only when a computed chart observed no date at all; ``UNCOMPUTED``
+ * carries no bounds, and a legacy payload omits the field entirely.
+ */
+export interface ChartObservedRange {
+  coverage: DashboardQueryCoverage
+  observed_start: string | null
+  observed_end: string | null
+}
+
+/**
  * One chart's complete typed result within the generation.
  *
  * A complete chart carries ``rows``; an ``OUTPUT_LIMIT`` chart carries only
@@ -316,6 +332,11 @@ export interface ChartResult {
   comparable_ytd?: ComparableYTD
   segment_order?: string[]
   profile_scatter?: ProfileScatter
+  /**
+   * Chart-level inclusive observed date bounds under this chart's own graph and
+   * full applied row scope. Omitted (never ``null``) on a legacy payload.
+   */
+  observed_range?: ChartObservedRange
   /**
    * Per-measure observation evidence. Omitted (never ``null``) when the
    * aggregate predates stored coverage, so a legacy payload keeps its exact

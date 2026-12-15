@@ -35,6 +35,7 @@ if TYPE_CHECKING:
         AnnualShare,
         AnnualTotal,
         FamilyRatio,
+        ObservedBounds,
         OptionVocabularyRequest,
         RowScope,
         SegmentShare,
@@ -900,6 +901,14 @@ class IDashboardQueryRepository(Protocol):
         db: AsyncSession,
     ) -> tuple[date | None, date | None, int]: ...
 
+    async def chart_observed_bounds(
+        self,
+        graph_id: UUID,
+        dashboard_id: UUID,
+        scope: "RowScope",
+        db: AsyncSession,
+    ) -> tuple[date | None, date | None]: ...
+
     async def market_entity_rank(
         self,
         graph_id: UUID,
@@ -925,7 +934,7 @@ class IDashboardQueryRepository(Protocol):
         scope: "RowScope",
         budget: int,
         db: AsyncSession,
-    ) -> tuple[int, list["AnnualTotal"]]: ...
+    ) -> tuple[int, list["AnnualTotal"], "ObservedBounds"]: ...
 
     async def annual_shares(
         self,
@@ -934,7 +943,7 @@ class IDashboardQueryRepository(Protocol):
         scope: "RowScope",
         budget: int,
         db: AsyncSession,
-    ) -> tuple[int, list["AnnualShare"]]: ...
+    ) -> tuple[int, list["AnnualShare"], "ObservedBounds"]: ...
 
     async def comparable_ytd_bounds(
         self,
@@ -953,7 +962,11 @@ class IDashboardQueryRepository(Protocol):
         cutoff: date,
         budget: int,
         db: AsyncSession,
-    ) -> tuple[int, list[tuple[int, str, str | None, float | None, date, date]]]: ...
+    ) -> tuple[
+        int,
+        list[tuple[int, str, str | None, float | None, date, date]],
+        "ObservedBounds",
+    ]: ...
 
     async def comparable_ytd_census(
         self,
@@ -972,7 +985,7 @@ class IDashboardQueryRepository(Protocol):
         scope: "RowScope",
         budget: int,
         db: AsyncSession,
-    ) -> tuple[int, list["WeeklyTotal"]]: ...
+    ) -> tuple[int, list["WeeklyTotal"], "ObservedBounds"]: ...
 
     async def weekly_prior(
         self,
@@ -993,7 +1006,7 @@ class IDashboardQueryRepository(Protocol):
         db: AsyncSession,
         *,
         rank_segments: bool = False,
-    ) -> tuple[int, list["SegmentShare"]]: ...
+    ) -> tuple[int, list["SegmentShare"], "ObservedBounds"]: ...
 
     async def profile_segments_by_year(
         self,
@@ -1072,7 +1085,7 @@ class IDashboardQueryRepository(Protocol):
         *,
         date_start: date | None = None,
         date_end: date | None = None,
-    ) -> tuple[int, int, bool, int | None]: ...
+    ) -> tuple[int, int, bool, int | None, "ObservedBounds"]: ...
 
     async def scope_census_by_year(
         self,
@@ -1080,7 +1093,7 @@ class IDashboardQueryRepository(Protocol):
         dashboard_id: UUID,
         scope: "RowScope",
         db: AsyncSession,
-    ) -> dict[int, tuple[int, int, bool, int]]: ...
+    ) -> dict[int, tuple[int, int, bool, int, "ObservedBounds"]]: ...
 
     async def graph_is_covered(
         self,
@@ -1160,7 +1173,7 @@ class IDashboardQueryRepository(Protocol):
         scope: "RowScope",
         windows: tuple[tuple[int, date, date], ...],
         db: AsyncSession,
-    ) -> int: ...
+    ) -> tuple[int, "ObservedBounds"]: ...
 
     async def scatter_window_census(
         self,

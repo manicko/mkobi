@@ -44,6 +44,7 @@ from mkobi.db.models.graphs import Graph
 from mkobi.db.repositories.dashboard_query_repo import (
     DashboardQueryRepository,
     FamilyRatio,
+    ObservedBounds,
     ObservedBucket,
     ObservedMeasure,
     OptionVocabularyRequest,
@@ -58,6 +59,7 @@ from mkobi.models.dashboard_package import (
 )
 from mkobi.models.dashboard_query import (
     ChartAnnotation,
+    ChartObservedRange,
     ChartResult,
     ComparableYTD,
     ComparableYTDWindow,
@@ -222,6 +224,8 @@ class _ScopeCensus:
     covered_facts: int
     store_covered: bool
     observed: int | None = None
+    observed_start: date | None = None
+    observed_end: date | None = None
 
     @property
     def store_is_legacy(self) -> bool:
@@ -242,8 +246,15 @@ async def _census(
     category, advertisers, entity selection and profile year), so it is the
     same population the chart's buckets are drawn from and the denominator of
     "N of M facts observed" always describes the chart the user is looking at.
+    The same statement carries the scope's inclusive observed dates.
     """
-    facts, covered_facts, store_covered, observed = await repository.scope_census(
+    (
+        facts,
+        covered_facts,
+        store_covered,
+        observed,
+        bounds,
+    ) = await repository.scope_census(
         graph_id,
         dashboard_id,
         scope,
@@ -254,6 +265,8 @@ async def _census(
         covered_facts=covered_facts,
         store_covered=store_covered,
         observed=observed,
+        observed_start=bounds.start,
+        observed_end=bounds.end,
     )
 
 
@@ -1555,11 +1568,21 @@ class DashboardQueryService:
             graph_id, dashboard_id, scope, db
         )
         if earliest is None or cutoff is None:
-            return self._finalize(chart, [], [], [], [], [], scope, remaining_budget)
+            return self._finalize(
+                chart,
+                [],
+                [],
+                [],
+                [],
+                [],
+                scope,
+                remaining_budget,
+                observed_range=self._chart_observed_range(None, None),
+            )
 
         first_year = (scope.date_start or earliest).year
         budget = min(self.max_rows_per_graph, remaining_budget)
-        count, totals = await self.repo.comparable_ytd_totals(
+        count, totals, bounds = await self.repo.comparable_ytd_totals(
             graph_id,
             dashboard_id,
             scope,
@@ -1568,6 +1591,7 @@ class DashboardQueryService:
             budget,
             db,
         )
+        observed_range = self._chart_observed_range(bounds.start, bounds.end)
         facts, observed_facts, store_covered = await self.repo.comparable_ytd_census(
             graph_id,
             dashboard_id,
@@ -1604,6 +1628,7 @@ class DashboardQueryService:
                 remaining_budget,
                 count_override=count,
                 metric_coverage=coverage,
+                observed_range=observed_range,
             )
 
         rows: list[TypedRow] = []
@@ -1661,6 +1686,7 @@ class DashboardQueryService:
             },
             comparable_ytd=metadata,
             metric_coverage=coverage,
+            observed_range=observed_range,
         )
 
     async def _annual_chart(
@@ -1680,9 +1706,10 @@ class DashboardQueryService:
         rows: list[TypedRow] = []
         buckets: list[ObservedBucket] = []
         if chart.denominator == PackageDenominator.ELIGIBLE_YEAR:
-            count, shares = await self.repo.annual_shares(
+            count, shares, bounds = await self.repo.annual_shares(
                 graph_id, dashboard_id, scope, budget, db
             )
+            observed_range = self._chart_observed_range(bounds.start, bounds.end)
             if count > budget:
                 return self._finalize(
                     chart,
@@ -1694,6 +1721,7 @@ class DashboardQueryService:
                     scope,
                     remaining_budget,
                     count_override=count,
+                    observed_range=observed_range,
                 )
             for index, share in enumerate(shares):
                 await _assembly_checkpoint(index)
@@ -1724,9 +1752,10 @@ class DashboardQueryService:
                 )
                 buckets.append(share.coverage)
         else:
-            count, totals = await self.repo.annual_totals(
+            count, totals, bounds = await self.repo.annual_totals(
                 graph_id, dashboard_id, scope, budget, db
             )
+            observed_range = self._chart_observed_range(bounds.start, bounds.end)
             if count > budget:
                 return self._finalize(
                     chart,
@@ -1738,6 +1767,7 @@ class DashboardQueryService:
                     scope,
                     remaining_budget,
                     count_override=count,
+                    observed_range=observed_range,
                 )
             for index, annual in enumerate(totals):
                 await _assembly_checkpoint(index)
@@ -1775,6 +1805,7 @@ class DashboardQueryService:
                     db,
                 ),
             ),
+            observed_range=observed_range,
         )
 
     # --- Weekly comparison (G04) --------------------------------------------
@@ -1793,9 +1824,10 @@ class DashboardQueryService:
     ) -> tuple[ChartResult, int]:
         scope = self._chart_scope(chart, scope_base, selected_measure, None)
         budget = min(self.max_rows_per_graph, remaining_budget)
-        count, current = await self.repo.weekly_current(
+        count, current, bounds = await self.repo.weekly_current(
             graph_id, dashboard_id, scope, budget, db
         )
+        observed_range = self._chart_observed_range(bounds.start, bounds.end)
         if count > budget:
             return self._finalize(
                 chart,
@@ -1807,6 +1839,7 @@ class DashboardQueryService:
                 scope,
                 remaining_budget,
                 count_override=count,
+                observed_range=observed_range,
             )
         # The baseline matches each displayed current week against the SAME week
         # in the prior ISO year, so the pairs requested are (year - 1, week). The
@@ -1906,6 +1939,7 @@ class DashboardQueryService:
                     db,
                 ),
             ),
+            observed_range=observed_range,
         )
 
     @staticmethod
@@ -1939,8 +1973,19 @@ class DashboardQueryService:
         if structure_scope is not None:
             scope = structure_scope
             if scope.date_start is None:
+                observed_range = await self._scope_chart_observed_range(
+                    graph_id, dashboard_id, scope, db
+                )
                 return self._finalize(
-                    chart, [], [], [], [], [], scope, remaining_budget
+                    chart,
+                    [],
+                    [],
+                    [],
+                    [],
+                    [],
+                    scope,
+                    remaining_budget,
+                    observed_range=observed_range,
                 )
         else:
             profile_year = request.profile_year
@@ -1957,7 +2002,7 @@ class DashboardQueryService:
                 detail="Profile chart requires a segment field",
             )
         rank_segments = structure_scope is not None and chart.segment_field == "channel"
-        count, segments = await self.repo.profile_segments(
+        count, segments, bounds = await self.repo.profile_segments(
             graph_id,
             dashboard_id,
             scope,
@@ -1966,7 +2011,9 @@ class DashboardQueryService:
             db,
             rank_segments=rank_segments,
         )
+        observed_range: ChartObservedRange | None = None
         if count > budget:
+            observed_range = self._chart_observed_range(bounds.start, bounds.end)
             return self._finalize(
                 chart,
                 [],
@@ -1977,7 +2024,10 @@ class DashboardQueryService:
                 scope,
                 remaining_budget,
                 count_override=count,
+                observed_range=observed_range,
             )
+        if segments:
+            observed_range = self._chart_observed_range(bounds.start, bounds.end)
         families: dict[tuple[str, str | None], FamilyRatio] = {}
         if chart.show_duration_average and segments:
             raw_measure, standard_measure = self._measure_family_pair(
@@ -1995,6 +2045,10 @@ class DashboardQueryService:
         census, missing = await self._profile_scope(
             graph_id, dashboard_id, scope, chart, segments, db
         )
+        if observed_range is None:
+            observed_range = self._chart_observed_range(
+                census.observed_start, census.observed_end
+            )
         return await self._profile_result(
             definition,
             chart,
@@ -2008,6 +2062,7 @@ class DashboardQueryService:
             missing=missing,
             market_rank=structure_rank,
             rank_segments=rank_segments,
+            observed_range=observed_range,
         )
 
     async def _profile_result(
@@ -2025,6 +2080,7 @@ class DashboardQueryService:
         missing: int,
         market_rank: dict[str, int] | None,
         rank_segments: bool,
+        observed_range: ChartObservedRange | None,
     ) -> tuple[ChartResult, int]:
         """Assemble one profile chart result from already-fetched year data."""
         budget = min(self.max_rows_per_graph, remaining_budget)
@@ -2039,6 +2095,7 @@ class DashboardQueryService:
                 scope,
                 remaining_budget,
                 count_override=count,
+                observed_range=observed_range,
             )
         segment_order = (
             list(dict.fromkeys(item.row[2] for item in segments))
@@ -2112,6 +2169,7 @@ class DashboardQueryService:
                 relevant_facts=relevant_facts,
                 missing_dimension_facts=missing_dimension_facts,
             ),
+            observed_range=observed_range,
         )
 
     async def _profile_scope(
@@ -2303,8 +2361,27 @@ class DashboardQueryService:
             for chart_id in ordered_ids:
                 await _assembly_checkpoint()
                 chart = charts[chart_id]
+                if chart.is_observed_scatter:
+                    observed_range = self._chart_observed_range(None, None)
+                else:
+                    graph_id = graph_by_chart.get(chart_id)
+                    if graph_id is None:
+                        raise AppException(
+                            ErrorCode.GRAPH_NOT_FOUND, detail="Chart graph not found"
+                        )
+                    observed_range = await self._scope_chart_observed_range(
+                        graph_id, dashboard_id, empty_scope, db
+                    )
                 result, _consumed = self._finalize(
-                    chart, [], [], [], [], [], empty_scope, remaining_budget
+                    chart,
+                    [],
+                    [],
+                    [],
+                    [],
+                    [],
+                    empty_scope,
+                    remaining_budget,
+                    observed_range=observed_range,
                 )
                 results.append(result)
             return results, output_limit, []
@@ -2398,7 +2475,7 @@ class DashboardQueryService:
             rank_segments=rank_segments,
         )
         families_by_year: dict[int, dict[tuple[str, str | None], FamilyRatio]] = {}
-        census_by_year: dict[int, tuple[int, int, bool, int]] = {}
+        census_by_year: dict[int, tuple[int, int, bool, int, ObservedBounds]] = {}
         missing_by_year: dict[int, int] = {}
         if chart.show_duration_average:
             # The G05 family statement runs once for every year with each year's
@@ -2453,7 +2530,15 @@ class DashboardQueryService:
             scope = per_year_scopes[year]
             if scope.date_start is None:
                 result, consumed = self._finalize(
-                    chart, [], [], [], [], [], scope, remaining
+                    chart,
+                    [],
+                    [],
+                    [],
+                    [],
+                    [],
+                    scope,
+                    remaining,
+                    observed_range=self._chart_observed_range(None, None),
                 )
                 if result.status == DashboardQueryRowStatus.OUTPUT_LIMIT:
                     output_limit = True
@@ -2468,6 +2553,11 @@ class DashboardQueryService:
             )
             budget = min(self.max_rows_per_graph, remaining)
             if count > budget:
+                summary_scope = data.scope if data is not None else None
+                observed_range = self._chart_observed_range(
+                    summary_scope.observed_start if summary_scope is not None else None,
+                    summary_scope.observed_end if summary_scope is not None else None,
+                )
                 result, _consumed = self._finalize(
                     chart,
                     [],
@@ -2478,6 +2568,7 @@ class DashboardQueryService:
                     scope,
                     remaining,
                     count_override=count,
+                    observed_range=observed_range,
                 )
                 output_limit = True
                 results.append(result)
@@ -2496,15 +2587,37 @@ class DashboardQueryService:
                         observed=0,
                     )
                 else:
-                    facts_y, covered_facts_y, store_covered_y, observed_y = census_entry
+                    (
+                        facts_y,
+                        covered_facts_y,
+                        store_covered_y,
+                        observed_y,
+                        bounds_y,
+                    ) = census_entry
                     census = _ScopeCensus(
                         facts=facts_y,
                         covered_facts=covered_facts_y,
                         store_covered=store_covered_y,
                         observed=observed_y,
+                        observed_start=bounds_y.start,
+                        observed_end=bounds_y.end,
                     )
                 missing = missing_by_year.get(year, 0)
                 families = families_by_year.get(year, {}) if segments else {}
+                if segments and segments[0].scope is not None:
+                    derived_scope = segments[0].scope
+                    observed_range = self._chart_observed_range(
+                        derived_scope.observed_start, derived_scope.observed_end
+                    )
+                elif data is not None and data.scope is not None:
+                    summary_scope = data.scope
+                    observed_range = self._chart_observed_range(
+                        summary_scope.observed_start, summary_scope.observed_end
+                    )
+                else:
+                    observed_range = self._chart_observed_range(
+                        census.observed_start, census.observed_end
+                    )
             elif segments:
                 derived = segments[0].scope
                 if derived is None:
@@ -2517,6 +2630,9 @@ class DashboardQueryService:
                     covered_facts=derived.covered_facts,
                     store_covered=derived.store_covered,
                 )
+                observed_range = self._chart_observed_range(
+                    derived.observed_start, derived.observed_end
+                )
                 missing = derived.missing_facts
                 families = {}
             elif data is not None and data.scope is not None:
@@ -2525,6 +2641,9 @@ class DashboardQueryService:
                     facts=summary.facts,
                     covered_facts=summary.covered_facts,
                     store_covered=summary.store_covered,
+                )
+                observed_range = self._chart_observed_range(
+                    summary.observed_start, summary.observed_end
                 )
                 missing = census.facts
                 families = {}
@@ -2538,6 +2657,7 @@ class DashboardQueryService:
                     store_covered=store_covered,
                     observed=0,
                 )
+                observed_range = self._chart_observed_range(None, None)
                 missing = 0
                 families = {}
             result, consumed = await self._profile_result(
@@ -2553,6 +2673,7 @@ class DashboardQueryService:
                 missing=missing,
                 market_rank=rank_by_year.get(year, {}),
                 rank_segments=rank_segments,
+                observed_range=observed_range,
             )
             if result.status == DashboardQueryRowStatus.OUTPUT_LIMIT:
                 output_limit = True
@@ -2598,7 +2719,15 @@ class DashboardQueryService:
             scope = per_year_scopes[year]
             if scope.profile_year is None:
                 result, consumed = self._finalize(
-                    chart, [], [], [], [], [], scope, remaining
+                    chart,
+                    [],
+                    [],
+                    [],
+                    [],
+                    [],
+                    scope,
+                    remaining,
+                    observed_range=self._chart_observed_range(None, None),
                 )
                 if result.status == DashboardQueryRowStatus.OUTPUT_LIMIT:
                     output_limit = True
@@ -2625,12 +2754,20 @@ class DashboardQueryService:
                     observed=0,
                 )
             else:
-                facts_y, covered_facts_y, store_covered_y, observed_y = census_entry
+                (
+                    facts_y,
+                    covered_facts_y,
+                    store_covered_y,
+                    observed_y,
+                    bounds_y,
+                ) = census_entry
                 census = _ScopeCensus(
                     facts=facts_y,
                     covered_facts=covered_facts_y,
                     store_covered=store_covered_y,
                     observed=observed_y,
+                    observed_start=bounds_y.start,
+                    observed_end=bounds_y.end,
                 )
             result, consumed = await self._scatter_result(
                 chart,
@@ -2675,7 +2812,20 @@ class DashboardQueryService:
         """
         year = scope.profile_year
         if year is None:
-            return self._finalize(chart, [], [], [], [], [], scope, remaining_budget)
+            # No profile year resolved under the rank graph means the chart
+            # performs no row calculation; it carries an explicit observed-state
+            # empty range without a second population read.
+            return self._finalize(
+                chart,
+                [],
+                [],
+                [],
+                [],
+                [],
+                scope,
+                remaining_budget,
+                observed_range=self._chart_observed_range(None, None),
+            )
         if scope.entity_scope is None:
             raise AppException(
                 ErrorCode.INTERNAL_ERROR,
@@ -2724,6 +2874,9 @@ class DashboardQueryService:
             scoped_observed,
         ) = market
         budget = min(self.max_rows_per_graph, remaining_budget)
+        observed_range = self._chart_observed_range(
+            census.observed_start, census.observed_end
+        )
         # Coverage states the census, never the outcome: an ``output_limit``
         # chart is never complete though ``measured_facts == applicable_facts``,
         # so guard on ``status`` before stating or exporting completeness.
@@ -2747,6 +2900,7 @@ class DashboardQueryService:
                         scoped_population=scoped_facts,
                     ),
                 ),
+                observed_range=observed_range,
             )
         if scope.entity_scope is None:
             raise AppException(
@@ -2817,6 +2971,7 @@ class DashboardQueryService:
                 census,
                 scoped_facts=scoped_facts,
             ),
+            observed_range=observed_range,
         )
 
     async def _scatter_chart(
@@ -2863,13 +3018,14 @@ class DashboardQueryService:
         windows = [(current_year, current_start, reference_date)]
         if prior_start is not None and prior_end is not None:
             windows.append((prior_year, prior_start, prior_end))
-        group_count = await self.repo.scatter_group_count(
+        group_count, bounds = await self.repo.scatter_group_count(
             graph_id,
             dashboard_id,
             scope,
             tuple(windows),
             db,
         )
+        observed_range = self._chart_observed_range(bounds.start, bounds.end)
         count = 2 * group_count
         budget = min(self.max_rows_per_graph, remaining_budget)
         if count == 0 or count > budget:
@@ -2883,6 +3039,7 @@ class DashboardQueryService:
                 chart_scope,
                 remaining_budget,
                 count_override=count,
+                observed_range=observed_range,
             )
         weekly_budget = 53 * group_count
         current_weekly, current_counts = await self.repo.scatter_weekly(
@@ -2944,6 +3101,7 @@ class DashboardQueryService:
                 ),
                 observed_facts,
             ),
+            observed_range=observed_range,
         )
 
     async def _scatter_math(
@@ -3064,6 +3222,36 @@ class DashboardQueryService:
 
     # --- Bounds -------------------------------------------------------------
 
+    @staticmethod
+    def _chart_observed_range(
+        start: date | None,
+        end: date | None,
+    ) -> ChartObservedRange:
+        """Wrap one chart's computed inclusive observed bounds."""
+        return ChartObservedRange(
+            coverage=DashboardQueryCoverage.OBSERVED_ONLY,
+            observed_start=start,
+            observed_end=end,
+        )
+
+    async def _scope_chart_observed_range(
+        self,
+        graph_id: UUID,
+        dashboard_id: UUID,
+        scope: RowScope,
+        db: AsyncSession,
+    ) -> ChartObservedRange:
+        """Chart-level bounds from the index-supported row-scope aggregate.
+
+        Used only for the unbounded profile structure scope that resolves no
+        year or date interval (including the no-available-years entry), which
+        has no grouped reduction row to state the scope's dates.
+        """
+        start, end = await self.repo.chart_observed_bounds(
+            graph_id, dashboard_id, scope, db
+        )
+        return self._chart_observed_range(start, end)
+
     def _finalize(
         self,
         chart: PackageChartDefinition,
@@ -3082,6 +3270,7 @@ class DashboardQueryService:
         segment_order: list[str] | None = None,
         profile_scatter: ProfileScatter | None = None,
         metric_coverage: MeasureCoverage | None = None,
+        observed_range: ChartObservedRange | None = None,
     ) -> tuple[ChartResult, int]:
         """Refuse OUTPUT_LIMIT before any partial payload, stating the exact count.
 
@@ -3094,11 +3283,16 @@ class DashboardQueryService:
         ``metric_coverage`` is the per-measure evidence of the reduction that fed
         the chart; it is optional because a legacy store has none and keeps its
         exact legacy payload. Every reachable family attaches one on the refusal
-        path by running its census there — the profile family fuses that census
+        path by running its census there - the profile family fuses that census
         with its missing-dimension counts, and the entity scatter states
-        ``measured_facts == 0`` because it emits no point — so a refusal never
+        ``measured_facts == 0`` because it emits no point - so a refusal never
         fetches the bounded page. The applied ``budget`` is stated as
         ``output_limit`` so the refusal message needs no literal.
+
+        ``observed_range`` is the chart-level inclusive observed date evidence
+        under this chart's graph and full applied row scope. Every COMPLETE,
+        EMPTY and OUTPUT_LIMIT path attaches it so a refusal or an empty chart
+        states explicit coverage facts rather than an absent or zero date.
         """
         true_count = count_override if count_override is not None else len(rows)
         chart_scope = scope_override or (
@@ -3115,6 +3309,7 @@ class DashboardQueryService:
                     returned_row_count=0,
                     profile_scatter=profile_scatter,
                     metric_coverage=metric_coverage,
+                    observed_range=observed_range,
                 ),
                 0,
             )
@@ -3132,6 +3327,7 @@ class DashboardQueryService:
                     unavailable_reason=DashboardQueryValueReason.OUTPUT_LIMIT,
                     output_limit=budget,
                     metric_coverage=metric_coverage,
+                    observed_range=observed_range,
                 ),
                 0,
             )
@@ -3193,6 +3389,7 @@ class DashboardQueryService:
                 segment_order=segment_order,
                 profile_scatter=profile_scatter,
                 metric_coverage=metric_coverage,
+                observed_range=observed_range,
             ),
             true_count,
         )

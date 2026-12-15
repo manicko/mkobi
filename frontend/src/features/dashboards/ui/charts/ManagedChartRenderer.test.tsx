@@ -1894,3 +1894,88 @@ describe('weekly axis follows the plotly_relayout window (task 356)', () => {
     expect((figure?.layout.xaxis as { range?: number[] }).range).toBeUndefined()
   })
 })
+
+describe('chart-level cutoff rendering (task 465)', () => {
+  const known = (value: number) => ({ value, reason: null })
+  const observed = (end: string | null) => ({
+    coverage: 'observed_only' as const,
+    observed_start: '2026-01-01',
+    observed_end: end,
+  })
+  function weeklyResult(end: string | null = '2026-11-30'): ChartResult {
+    return result({
+      chart_id: 'weekly',
+      scope: scope({ date_start: '2026-01-01', date_end: '2026-12-15' }),
+      groups: [BRAND_A],
+      rows: [
+        row({ iso_year: 2026, iso_week: 1, group: BRAND_A.id }, { value: known(10) }),
+        row({ iso_year: 2026, iso_week: 2, group: BRAND_A.id }, { value: known(20) }),
+      ],
+      observed_range: observed(end),
+    })
+  }
+  const weeklyChart = chart({ id: 'weekly', kind: 'bar_line', period: 'iso_week_previous_year' })
+
+  it('renders the exact fallback caption for a chart without a year label', () => {
+    renderFigure(weeklyChart, weeklyResult())
+    const caption = screen.getByTestId('managed-chart-cutoff-weekly')
+    expect(caption).toBeVisible()
+    expect(caption.textContent).toBe('2026 (по 30.11)')
+  })
+
+  it('renders the same fallback caption on the marked V2 path', () => {
+    renderFigureV2(weeklyChart, weeklyResult())
+    expect(screen.getByTestId('managed-chart-cutoff-weekly').textContent).toBe('2026 (по 30.11)')
+  })
+
+  it('shows a complete year as plain YYYY in the fallback caption', () => {
+    renderFigure(weeklyChart, weeklyResult('2026-12-31'))
+    expect(screen.getByTestId('managed-chart-cutoff-weekly').textContent).toBe('2026')
+  })
+
+  it('passes the cutoff year label to the plot for a year-axis chart', () => {
+    const annualChart = chart({ id: 'annual', kind: 'stacked_bar', period: 'calendar_year' })
+    const annualResult = result({
+      chart_id: 'annual',
+      groups: [BRAND_A],
+      rows: [
+        row({ year: 2024, group: BRAND_A.id }, { value: known(10) }),
+        row({ year: 2026, group: BRAND_A.id }, { value: known(20) }),
+      ],
+      observed_range: observed('2026-11-30'),
+    })
+    const { figure } = renderFigureV2(annualChart, annualResult)
+    expect((figure.layout.xaxis as { ticktext?: string[] }).ticktext)
+      .toEqual(['2024', '2026 (по 30.11)'])
+    // A year-axis chart carries the label in the plot, not as a duplicate caption.
+    expect(screen.queryByTestId('managed-chart-cutoff-annual')).not.toBeInTheDocument()
+  })
+
+  it('omits the caption for unknown, uncomputed, legacy and empty chart states', () => {
+    const legacy = { ...weeklyResult(), observed_range: undefined }
+    const first = renderFigureV2(weeklyChart, legacy)
+    expect(screen.queryByTestId('managed-chart-cutoff-weekly')).not.toBeInTheDocument()
+    first.view.unmount()
+
+    const second = renderFigureV2(weeklyChart, {
+      ...weeklyResult(),
+      observed_range: { coverage: 'uncomputed', observed_start: null, observed_end: null },
+    })
+    expect(screen.queryByTestId('managed-chart-cutoff-weekly')).not.toBeInTheDocument()
+    second.view.unmount()
+
+    renderFigureV2(weeklyChart, { ...weeklyResult(), status: 'empty', rows: [] })
+    expect(screen.queryByTestId('managed-chart-cutoff-weekly')).not.toBeInTheDocument()
+  })
+
+  it('derives the caption from the accepted chart range, not the client clock', () => {
+    vi.useFakeTimers()
+    try {
+      vi.setSystemTime(new Date('2031-04-05T23:59:59Z'))
+      renderFigure(weeklyChart, weeklyResult('2026-11-30'))
+      expect(screen.getByTestId('managed-chart-cutoff-weekly').textContent).toBe('2026 (по 30.11)')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+})

@@ -13,9 +13,10 @@ import {
   type ManagedV2FigureInput, type ManagedVisibleWindow, type SeriesStyle,
 } from './managedChartPalette'
 import {
-  COMPARISON_LINE_COLOR, UNAVAILABLE_REASON_TEXT, amountAxisTicks, civilDateToDdMmYyyy, ddMmYyyyUtc,
-  escapeHtml, formatAbsoluteLabel, formatDurationAverage, formatPercent, isoWeekStartUtc, numericAxisTicks,
-  numericValue, percentAxisTicks, toPercent,
+  COMPARISON_LINE_COLOR, UNAVAILABLE_REASON_TEXT, amountAxisTicks, chartCutoffLabel,
+  civilDateToDdMmYyyy, ddMmYyyyUtc, escapeHtml, formatAbsoluteLabel, formatDurationAverage,
+  formatPercent, isoWeekStartUtc, latestShownYear, numericAxisTicks, numericValue,
+  percentAxisTicks, toPercent,
 } from './managedChartPlotValues'
 import {
   placeScatterLabels,
@@ -887,6 +888,10 @@ function marketStack(
   const periods = weekly ? result.scope.weekly_periods.flatMap((period) => weekId(period.iso_year, period.iso_week) ?? []) : []
   const weekStarts = weekly ? weekStartsByKey(result.scope.weekly_periods) : new Map<string, string>()
   const categories = [...new Set([...periods, ...observed])].sort((a, b) => weekly ? a.localeCompare(b) : Number(a) - Number(b))
+  const latestYear = weekly ? null : latestShownYear(chart, result)
+  const cutoff = weekly ? null : chartCutoffLabel(result.observed_range, latestYear)
+  const yearLabel = (year: string): string =>
+    cutoff !== null && latestYear !== null && year === String(latestYear) ? cutoff : year
   const totals = weekly ? weekTotals(result, categoryFor) : undefined
   const rows = rowsBySeries(result.rows, (key) => rowDimension(key, 'group'))
   // Presence is only where a group actually draws a segment, so an empty period
@@ -958,9 +963,11 @@ function marketStack(
   // other family, so only this weekly margin moves.
   const legendMinimum = weekly ? 458 : 350
   const bottomBand = weekly ? weeklyAxisBottomBandPx(type) : VERTICAL_LEGEND_BOTTOM_BAND_PX
-  const tickLabels = budget === undefined
-    ? undefined
-    : { ids: budget.ticks.ids, labels: budget.ticks.ids.map((id) => weeklyDateLabel(id, weekStarts)) }
+  const tickLabels: GroupTickLabels | undefined = weekly
+    ? (budget === undefined
+      ? undefined
+      : { ids: budget.ticks.ids, labels: budget.ticks.ids.map((id) => weeklyDateLabel(id, weekStarts)) })
+    : (cutoff !== null ? { ids: categories, labels: categories.map(yearLabel) } : undefined)
   return withLegendLimit(figure(chart, traces, {
     // The right legend occupies the whole figure: its envelope, then its bands
     // once, and never below the whole-figure minimum the chart declares.
@@ -996,8 +1003,12 @@ function comparableBars(
   const ids = [...groups.keys()]
   const byYear = rowsBySeries(result.rows, (key) => rowDimension(key, 'year'))
   const years = [...byYear.keys()].sort((a, b) => Number(a) - Number(b))
+  const latestYear = latestShownYear(chart, result)
+  const cutoff = chartCutoffLabel(result.observed_range, latestYear)
+  const yearLabel = (year: string): string =>
+    cutoff !== null && latestYear !== null && year === String(latestYear) ? cutoff : year
   const traces = years.map((year, index) => barTrace({
-    name: year, style: yearSeriesStyle(input.paletteId, Number(year)), rows: byYear.get(year) ?? [],
+    name: yearLabel(year), style: yearSeriesStyle(input.paletteId, Number(year)), rows: byYear.get(year) ?? [],
     category: (key) => rowDimension(key, 'group'), label: (id) => entityHoverLabel(groups.get(id), id),
     verticalText: true, legendRank: index, offsetGroup: year,
   }, type))

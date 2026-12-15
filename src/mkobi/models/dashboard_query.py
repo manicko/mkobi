@@ -506,6 +506,43 @@ class MeasureCoverage(QueryContract):
         return self
 
 
+class ChartObservedRange(QueryContract):
+    """One chart's inclusive observed date bounds under its own ``RowScope``.
+
+    This is deliberately separate from :class:`CoverageMetadata`: the query-level
+    block is one generation-wide, audience-only range on the first chart graph,
+    while this projection is per chart (its own graph and full applied row scope:
+    audience, category, entity scope, advertisers, date bounds and profile year).
+    ``observed_start`` and ``observed_end`` are inclusive civil dates and are
+    ``None`` only when a computed chart observed no date at all.
+
+    ``coverage`` is required at construction so no payload can inherit a state it
+    was not given: ``OBSERVED_ONLY`` states the computed bounds, while
+    ``UNCOMPUTED`` states that no chart calculation was performed and therefore
+    carries no bounds. A legacy payload without the field omits the key entirely.
+    """
+
+    coverage: DashboardQueryCoverage
+    observed_start: date | None = None
+    observed_end: date | None = None
+
+    @model_validator(mode="after")
+    def consistent_bounds(self) -> "ChartObservedRange":
+        has_start = self.observed_start is not None
+        has_end = self.observed_end is not None
+        if has_start != has_end:
+            raise ValueError("Chart observed range states both bounds or neither")
+        if (
+            self.observed_start is not None
+            and self.observed_end is not None
+            and self.observed_start > self.observed_end
+        ):
+            raise ValueError("Chart observed range start cannot follow its end")
+        if self.coverage is DashboardQueryCoverage.UNCOMPUTED and has_start:
+            raise ValueError("Uncomputed chart coverage carries no observed bounds")
+        return self
+
+
 class ChartResult(_QueryResponseContract):
     """One chart's complete typed result within the generation.
 
@@ -538,6 +575,10 @@ class ChartResult(_QueryResponseContract):
     # ``None`` for a legacy binding whose stored aggregates predate the
     # reserved coverage object; the key is then omitted, never sent as null.
     metric_coverage: MeasureCoverage | None = None
+    # The chart's own inclusive observed date range under this result's graph
+    # and full applied ``RowScope``. Absent only on a legacy payload that
+    # predates the projection; the key is then omitted, never sent as null.
+    observed_range: ChartObservedRange | None = None
 
     @model_serializer(mode="wrap")
     def serialize_chart(
@@ -555,6 +596,8 @@ class ChartResult(_QueryResponseContract):
             values.pop("profile_scatter", None)
         if self.metric_coverage is None:
             values.pop("metric_coverage", None)
+        if self.observed_range is None:
+            values.pop("observed_range", None)
         return values
 
     @model_validator(mode="after")

@@ -44,8 +44,9 @@ import {
   DashboardQueryValueReason,
 } from '../../../../shared/types/enums'
 import {
-  COMPARISON_LINE_COLOR, UNAVAILABLE_REASON_TEXT, amountAxisTicks, escapeHtml, formatAbsoluteLabel,
-  formatDurationAverage, formatPercent, numericValue, percentAxisTicks, toPercent,
+  COMPARISON_LINE_COLOR, UNAVAILABLE_REASON_TEXT, amountAxisTicks, chartCutoffLabel, escapeHtml,
+  formatAbsoluteLabel, formatDurationAverage, formatPercent, latestShownYear, numericValue,
+  percentAxisTicks, toPercent,
 } from './managedChartPlotValues'
 import { MANAGED_SCREEN_FIGURE_TYPE, type ManagedFigureTypography } from './managedChartFigureType'
 import type { ManagedV2FigureInput } from './managedChartPalette'
@@ -153,6 +154,34 @@ export interface ManagedChartPresentation {
   figure: ManagedChartFigure
   /** Plain text rendered outside the plot so long labels can wrap naturally. */
   notes: string[]
+  /**
+   * Short on-chart cutoff caption for chart families without a in-plot year
+   * label, computed from the accepted chart observed range. ``null`` when the
+   * chart is not in a drawable computed state, has no computed cutoff, or
+   * already carries its cutoff in the year axis/trace label.
+   */
+  cutoffCaption: string | null
+}
+
+/** Whether this chart family carries its year label inside the plot. */
+function hasInPlotYearLabel(chart: PackageChartDefinition): boolean {
+  return chart.kind !== PackageChartKind.SCATTER
+    && (chart.period === 'calendar_year' || chart.period === 'comparable_ytd')
+}
+
+/** The cutoff caption for a drawable chart without an in-plot year label. */
+function chartCutoffCaption(
+  chart: PackageChartDefinition,
+  result: ChartResult,
+  state: ManagedChartPresentationState,
+): string | null {
+  if (state.kind !== 'ready'
+    && state.kind !== 'label_layout_limit'
+    && state.kind !== 'legend_overflow_limit') {
+    return null
+  }
+  if (hasInPlotYearLabel(chart)) return null
+  return chartCutoffLabel(result.observed_range, latestShownYear(chart, result))
 }
 
 /** The unavailable reason of a gap, or `null` when the value is present. */
@@ -572,6 +601,10 @@ function annualBars(
   const series = grouped ? years : ids
   const categories = grouped ? ids : years
   const axisValues: number[] = []
+  const latestYear = latestShownYear(chart, result)
+  const cutoff = chartCutoffLabel(result.observed_range, latestYear)
+  const yearLabel = (year: string): string =>
+    cutoff !== null && latestYear !== null && year === String(latestYear) ? cutoff : year
 
   const data: Data[] = series.map((seriesId) => {
     const yValues: (number | null)[] = []
@@ -589,7 +622,7 @@ function annualBars(
     }
     const trace: Partial<Data> = {
       type: 'bar',
-      name: grouped ? seriesId : groupLabel(groups.get(seriesId), seriesId),
+      name: grouped ? yearLabel(seriesId) : groupLabel(groups.get(seriesId), seriesId),
       x: grouped ? ids : years,
       y: yValues,
       marker: { color: grouped ? ids.map((id) => colors.get(id) ?? GROUP_COLOR_PALETTE[0]) : colors.get(seriesId) },
@@ -619,7 +652,14 @@ function annualBars(
       legend: managedLegend(),
       ...categoryAxis('v'),
       ...absoluteValueAxis('v', axisValues),
-      xaxis: { type: 'category', automargin: true, categoryorder: 'array', categoryarray: categories },
+      xaxis: {
+        type: 'category', automargin: true, categoryorder: 'array', categoryarray: categories,
+        ...(!grouped && cutoff !== null ? {
+          tickmode: 'array' as const,
+          tickvals: years,
+          ticktext: years.map(yearLabel),
+        } : {}),
+      },
       ...(stacked && chart.show_totals ? {
         annotations: stackTotalAnnotations(result, (dimensions) => {
           const index = typeof dimensions.year === 'number' ? years.indexOf(String(dimensions.year)) : -1
@@ -690,6 +730,10 @@ function annualShareBars(
   const ids = orderedGroupIds(result)
   const colors = buildGroupColorMap(ids)
   const years = orderedYears(result.rows)
+  const latestYear = latestShownYear(chart, result)
+  const cutoff = chartCutoffLabel(result.observed_range, latestYear)
+  const yearLabel = (year: string): string =>
+    cutoff !== null && latestYear !== null && year === String(latestYear) ? cutoff : year
 
   const data: Data[] = ids.map((id) => {
     const yValues: (number | null)[] = []
@@ -725,6 +769,12 @@ function annualShareBars(
       legend: managedLegend(),
       ...categoryAxis('v'),
       ...percentValueAxis('v'),
+      ...(cutoff !== null ? {
+        xaxis: {
+          type: 'category' as const, automargin: true,
+          tickmode: 'array' as const, tickvals: years, ticktext: years.map(yearLabel),
+        },
+      } : {}),
     },
     config: { responsive: true, displayModeBar: 'hover' },
   }
@@ -1281,27 +1331,29 @@ export function convertManagedChartPresentation(
       state: reported,
       figure,
       notes: state.kind === 'output_limit' ? [] : comparableWindowNotes(result),
+      cutoffCaption: chartCutoffCaption(chart, result, reported),
     }
   }
   const state = classifyManagedChart(result)
   const notes = chart.kind === PackageChartKind.SCATTER && state.kind !== 'output_limit'
     ? scatterUnavailableNotes(result) : []
+  const cutoffCaption = chartCutoffCaption(chart, result, state)
   if (state.kind !== 'ready') {
-    return { state, figure: stateFigure(chart, state), notes }
+    return { state, figure: stateFigure(chart, state), notes, cutoffCaption }
   }
   if (chart.kind === PackageChartKind.SCATTER) {
-    return { state, figure: scatterFigure(chart, result), notes }
+    return { state, figure: scatterFigure(chart, result), notes, cutoffCaption }
   }
   if (chart.period === 'profile_year') {
-    return { state, figure: profileStack(chart, result), notes }
+    return { state, figure: profileStack(chart, result), notes, cutoffCaption }
   }
   if (chart.period === 'iso_week_previous_year') {
-    return { state, figure: weeklyBarsWithPriorLine(chart, result), notes }
+    return { state, figure: weeklyBarsWithPriorLine(chart, result), notes, cutoffCaption }
   }
   if (chart.kind === PackageChartKind.SHARE_BAR) {
-    return { state, figure: annualShareBars(chart, result), notes }
+    return { state, figure: annualShareBars(chart, result), notes, cutoffCaption }
   }
-  return { state, figure: annualBars(chart, result), notes }
+  return { state, figure: annualBars(chart, result), notes, cutoffCaption }
 }
 
 /**

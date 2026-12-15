@@ -833,3 +833,87 @@ describe('ManagedChartCard identity (task 369)', { timeout: SUITE_TIMEOUT_MS }, 
     expect(plotProps.renders).toBe(afterChange + 1)
   })
 })
+
+describe('ManagedChartCard chart cutoff (task 465)', { timeout: SUITE_TIMEOUT_MS }, () => {
+  const known = (value: number) => ({ value, reason: null })
+  const observed = (end: string) => ({
+    coverage: 'observed_only' as const,
+    observed_start: '2026-01-01',
+    observed_end: end,
+  })
+  const weekly = chart({ kind: 'bar_line', period: 'iso_week_previous_year' })
+  function weeklyResult(end: string = '2026-11-30'): ChartResult {
+    return result({
+      groups: [BRAND_A],
+      rows: [
+        row({ iso_year: 2026, iso_week: 1, group: BRAND_A.id }, { value: known(10) }),
+        row({ iso_year: 2026, iso_week: 2, group: BRAND_A.id }, { value: known(20) }),
+      ],
+      observed_range: observed(end),
+    })
+  }
+
+  it('shows the chart cutoff caption without conflating the query coverage line', () => {
+    renderCard({ chart: weekly, result: weeklyResult(), coverage })
+    const caption = screen.getByTestId('managed-chart-cutoff-c')
+    expect(caption).toBeVisible()
+    expect(caption.textContent).toBe('2026 (по 30.11)')
+    // The query-level coverage chrome still states its own range, unchanged.
+    const coverageLine = screen.getByText(/Coverage:/)
+    expect(coverageLine).toHaveTextContent('OBSERVED_ONLY')
+    expect(coverageLine).toHaveTextContent('2026-03-15')
+    expect(coverageLine).not.toHaveTextContent('30.11')
+  })
+
+  it('updates the visible cutoff when the accepted chart result changes after apply', () => {
+    const { rerender } = renderCard({ chart: weekly, result: weeklyResult('2026-11-30') })
+    expect(screen.getByTestId('managed-chart-cutoff-c').textContent).toBe('2026 (по 30.11)')
+
+    rerender(
+      <ManagedChartCard
+        chart={weekly}
+        result={weeklyResult('2026-06-15')}
+        measureLabel="Rating"
+        audience="Adults"
+        effectivePeriod="2026-01-01 to 2026-03-31"
+        referenceDate="2026-03-20"
+        businessTimezone="Europe/Podgorica"
+        coverage={coverage}
+      />,
+    )
+    expect(screen.getByTestId('managed-chart-cutoff-c').textContent).toBe('2026 (по 15.06)')
+  })
+
+  it('passes the year-axis cutoff label through the card figure', () => {
+    const annual = chart({ kind: 'stacked_bar', period: 'calendar_year' })
+    const annualResult = result({
+      groups: [BRAND_A],
+      rows: [
+        row({ year: 2026, group: BRAND_A.id }, { value: known(100) }),
+      ],
+      observed_range: observed('2026-11-30'),
+    })
+    renderCard({ chart: annual, result: annualResult })
+    expect((plotProps.last?.layout?.xaxis as { ticktext?: string[] } | undefined)?.ticktext)
+      .toEqual(['2026 (по 30.11)'])
+  })
+
+  it('shows no cutoff for uncomputed, legacy-absent or empty chart coverage', () => {
+    renderCard({ chart: weekly, result: result({ ...weeklyResult(), observed_range: undefined }) })
+    expect(screen.queryByTestId('managed-chart-cutoff-c')).not.toBeInTheDocument()
+    cleanup()
+
+    renderCard({
+      chart: weekly,
+      result: {
+        ...weeklyResult(),
+        observed_range: { coverage: 'uncomputed', observed_start: null, observed_end: null },
+      },
+    })
+    expect(screen.queryByTestId('managed-chart-cutoff-c')).not.toBeInTheDocument()
+    cleanup()
+
+    renderCard({ chart: weekly, result: result({ ...weeklyResult(), status: 'empty', rows: [] }) })
+    expect(screen.queryByTestId('managed-chart-cutoff-c')).not.toBeInTheDocument()
+  })
+})

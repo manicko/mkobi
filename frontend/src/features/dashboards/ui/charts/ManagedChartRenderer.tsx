@@ -347,6 +347,15 @@ export function ManagedChartRenderer({
           {message}
         </Box>
       )}
+      {presentation.cutoffCaption !== null && (
+        <Box
+          component="p"
+          data-testid={`managed-chart-cutoff-${chart.id}`}
+          sx={{ m: 0, mb: 1, fontSize: 13, color: 'text.secondary' }}
+        >
+          {presentation.cutoffCaption}
+        </Box>
+      )}
       {(!v2 || drawable) && <Box
         ref={setHost}
         data-testid={`managed-chart-plot-${chart.id}`}

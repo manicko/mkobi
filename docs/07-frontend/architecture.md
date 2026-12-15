@@ -389,6 +389,32 @@ and no database-side rounding is applied. Hidden value axes stay hidden. The
 legacy unmanaged renderer (`ChartRenderer.tsx`/`chartConversion.ts`) is outside
 this managed presentation policy and remains unchanged.
 
+**Chart-level cutoff labels and captions are driven only by the accepted chart
+range.** `ChartResult.observed_range` (not the query-level `CoverageMetadata` and
+never the client clock) is the sole cutoff source. A computed (`observed_only`)
+range whose `observed_end` belongs to the latest displayed year formats through
+`formatYearCutoff`/`chartCutoffLabel` in `managedChartPlotValues.ts` as the exact
+literal `YYYY (по DD.MM)` (Cyrillic `по`, ASCII spaces, zero-padded inclusive day
+and month) for an incomplete year, or plain `YYYY` for a complete civil year
+(December 31). A missing, `uncomputed`, bound-less (`null` bounds), malformed,
+year-mismatched or non-drawable (empty, output-limit, unavailable,
+`profile_centres_only`) state produces no cutoff at all; `chartCutoffLabel`
+reads the range directly and gates it through `coverageIsComputed`. Placement
+follows the chart family: year-label charts
+(managed V1 annual stacks/shares/grouped, V2 annual market stack, V2 comparable
+bars) replace only the latest shown year label inside the plot (`ticktext` or
+trace `name`); families without an in-plot year label (weekly comparison,
+profile stacks, V1 and V2 scatter) expose `ManagedChartPresentation.cutoffCaption`
+and `ManagedChartRenderer` renders it as a short caption before the plot
+(`data-testid="managed-chart-cutoff-<chart id>"`), never duplicating a year-axis
+label. Draft edits do not change the caption; it follows the accepted result
+only after Apply, requires no extra request, and leaves the query coverage line
+(`Coverage`/`Query coverage`) unchanged and separate. In all-years mode the
+presented-year projection preserves each presented year's own `observed_range`;
+switching years keeps the previously presented caption or label stable until the
+after-paint reveal swaps the structure results, and no extra request or chart
+prop is added.
+
 **Previous-year weekly comparison style is shared.** Both managed weekly figures
 — V1 `weeklyBarsWithPriorLine` and V2 `marketStack` — draw the prior ISO-year
 total as one solid, marker-free trace (`mode: 'lines'`, no marker trace) using

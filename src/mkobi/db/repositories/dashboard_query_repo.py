@@ -155,6 +155,31 @@ class ObservedBucket:
 
 
 @dataclass(frozen=True)
+class ObservedBounds:
+    """Inclusive observed date bounds one chart reduction states over its scope.
+
+    ``start`` and ``end`` are the reduction's own min/max observed day when the
+    reduction can state them in the same statement; both are ``None`` when the
+    reduction observed no date (or when a withheld page states none). This is
+    chart-level evidence, never the query-level audience-only coverage range.
+    """
+
+    start: date | None = None
+    end: date | None = None
+
+
+def _scope_bounds(rows: Sequence[Any]) -> ObservedBounds:
+    """Read the scope-wide observed bounds a reduction attached to its page."""
+    if not rows:
+        return ObservedBounds()
+    values = rows[0]._mapping
+    return ObservedBounds(
+        start=values["scope_observed_start"],
+        end=values["scope_observed_end"],
+    )
+
+
+@dataclass(frozen=True)
 class AnnualTotal:
     row: tuple[int, str, str | None, float | None]
     coverage: ObservedBucket
@@ -186,12 +211,16 @@ class SegmentScope:
     states, but read from the one reduction. ``facts`` stays the whole scope, so
     a group that placed some facts and left others without a segment keeps the
     census exact even though its null row is not a dimension loss.
+    ``observed_start`` and ``observed_end`` are the inclusive observed dates of
+    the same scope-wide reduction (both ``None`` when the scope observed no row).
     """
 
     facts: int
     covered_facts: int
     store_covered: bool
     missing_facts: int
+    observed_start: date | None = None
+    observed_end: date | None = None
 
 
 @dataclass(frozen=True)
@@ -648,6 +677,8 @@ class DashboardQueryRepository:
                 func.sum(typed.c.measure_observed).label("observed_facts"),
                 func.sum(typed.c.fact_count).label("bucket_facts"),
                 func.bool_or(typed.c.row_covered).label("covered"),
+                func.min(typed.c.typed_date).label("bucket_observed_start"),
+                func.max(typed.c.typed_date).label("bucket_observed_end"),
             )
             .group_by(
                 extract("year", typed.c.typed_date),
@@ -665,6 +696,7 @@ class DashboardQueryRepository:
         *,
         total: FunctionElement[int] | None = None,
         all_columns: bool = False,
+        keep_refused: bool = False,
     ) -> tuple[int, Sequence[Any]]:
         """Fetch the bounded page and the reduction's exact total in one statement.
 
@@ -682,6 +714,12 @@ class DashboardQueryRepository:
         ``all_columns`` fetches a subquery's complete column list, which is how a
         reduction reads the observation counts beside its values; without it the
         bounded transfer executes the statement exactly as it was built.
+
+        ``keep_refused`` returns the bounded refusal rows instead of discarding
+        them, so a reduction that carries scope-wide observed bounds in its own
+        window columns can state the chart's required cutoff facts on the
+        refusal arm without a second statement. The service still serves no
+        payload row for a refused chart.
         """
         aggregate = total if total is not None else func.count()
         page = query.add_columns(aggregate.over().label(_TOTAL_ROWS)).limit(budget + 1)
@@ -695,7 +733,7 @@ class DashboardQueryRepository:
         # total come from the same execution or the statement was built wrongly.
         if len(fetched) != min(count, budget + 1):
             raise RuntimeError(_COUNT_DISAGREEMENT)
-        if count > budget:
+        if count > budget and not keep_refused:
             return count, []
         return count, fetched
 
@@ -814,11 +852,27 @@ class DashboardQueryRepository:
         scope: RowScope,
         budget: int,
         db: AsyncSession,
-    ) -> tuple[int, list[AnnualTotal]]:
-        """Bound the complete G01/G03 annual display-group relation, stating its total."""
+    ) -> tuple[int, list[AnnualTotal], ObservedBounds]:
+        """Bound the complete G01/G03 annual display-group relation, stating its total.
+
+        The reduction's own statement also carries the scope-wide inclusive
+        observed bounds as window columns over the complete grouped relation, so
+        a complete or refused chart states its cutoff dates from the same single
+        execution and never re-reads the population.
+        """
         relation = self._annual_relation(graph_id, dashboard_id, scope)
         count, rows = await self._count_and_fetch(
-            select(relation).order_by(
+            select(
+                relation,
+                func
+                .min(relation.c.bucket_observed_start)
+                .over()
+                .label("scope_observed_start"),
+                func
+                .max(relation.c.bucket_observed_end)
+                .over()
+                .label("scope_observed_end"),
+            ).order_by(
                 relation.c.year,
                 relation.c.group_kind,
                 relation.c.group_value,
@@ -826,14 +880,27 @@ class DashboardQueryRepository:
             budget,
             db,
             all_columns=True,
+            keep_refused=True,
         )
-        return count, [
-            AnnualTotal(
-                row=(int(r.year), r.group_kind, r.group_value, _measure_total(r.total)),
-                coverage=_observed_bucket(r),
-            )
-            for r in rows
-        ]
+        bounds = _scope_bounds(rows)
+        if count > budget:
+            return count, [], bounds
+        return (
+            count,
+            [
+                AnnualTotal(
+                    row=(
+                        int(r.year),
+                        r.group_kind,
+                        r.group_value,
+                        _measure_total(r.total),
+                    ),
+                    coverage=_observed_bucket(r),
+                )
+                for r in rows
+            ],
+            bounds,
+        )
 
     async def annual_shares(
         self,
@@ -842,15 +909,16 @@ class DashboardQueryRepository:
         scope: RowScope,
         budget: int,
         db: AsyncSession,
-    ) -> tuple[int, list[AnnualShare]]:
+    ) -> tuple[int, list[AnnualShare], ObservedBounds]:
         """Fetch G02 groups with their complete eligible-year totals and exact count.
 
         The year total is a ``SUM`` window over the same annual display-group rows,
         partitioned by ``year``. Every named group and the pooled OTHERS rows share
         the year partition, so the denominator still covers the complete eligible
-        market — but the filtered source rows are reduced once instead of joined to
+        market - but the filtered source rows are reduced once instead of joined to
         a second, independent year reduction, and the row total rides the same
-        statement as a window column.
+        statement as a window column. The same statement carries the scope-wide
+        observed bounds for the chart-level projection.
         """
         annual = self._annual_relation(graph_id, dashboard_id, scope)
         query = select(
@@ -863,27 +931,41 @@ class DashboardQueryRepository:
             .sum(annual.c.observed_facts)
             .over(partition_by=annual.c.year)
             .label("year_observed"),
+            func
+            .min(annual.c.bucket_observed_start)
+            .over()
+            .label("scope_observed_start"),
+            func.max(annual.c.bucket_observed_end).over().label("scope_observed_end"),
         ).order_by(annual.c.year, annual.c.group_kind, annual.c.group_value)
-        count, rows = await self._count_and_fetch(query, budget, db, all_columns=True)
-        return count, [
-            AnnualShare(
-                row=(
-                    int(r.year),
-                    r.group_kind,
-                    r.group_value,
-                    _measure_total(r.total),
-                    _measure_total(r.year_total),
-                ),
-                coverage=_observed_bucket(r),
-                denominator=_observed_bucket(
-                    r,
-                    observed="year_observed",
-                    value="year_total",
-                    facts="bucket_facts",
-                ),
-            )
-            for r in rows
-        ]
+        count, rows = await self._count_and_fetch(
+            query, budget, db, all_columns=True, keep_refused=True
+        )
+        bounds = _scope_bounds(rows)
+        if count > budget:
+            return count, [], bounds
+        return (
+            count,
+            [
+                AnnualShare(
+                    row=(
+                        int(r.year),
+                        r.group_kind,
+                        r.group_value,
+                        _measure_total(r.total),
+                        _measure_total(r.year_total),
+                    ),
+                    coverage=_observed_bucket(r),
+                    denominator=_observed_bucket(
+                        r,
+                        observed="year_observed",
+                        value="year_total",
+                        facts="bucket_facts",
+                    ),
+                )
+                for r in rows
+            ],
+            bounds,
+        )
 
     async def comparable_ytd_bounds(
         self,
@@ -911,8 +993,15 @@ class DashboardQueryRepository:
         cutoff: date,
         budget: int,
         db: AsyncSession,
-    ) -> tuple[int, list[tuple[int, str, str | None, float | None, date, date]]]:
-        """Bound year/group totals with each year's observed bounds and exact count."""
+    ) -> tuple[
+        int, list[tuple[int, str, str | None, float | None, date, date]], ObservedBounds
+    ]:
+        """Bound year/group totals with each year's observed bounds and exact count.
+
+        The statement also carries the scope-wide observed bounds of the displayed
+        comparable window as window columns, so a refused comparable chart still
+        states its cutoff facts from the execution that counted it.
+        """
         window_scope = RowScope(
             audience=scope.audience,
             measure=scope.measure,
@@ -956,19 +1045,28 @@ class DashboardQueryRepository:
             .max(grouped.c.last_day)
             .over(partition_by=grouped.c.year)
             .label("observed_end"),
+            func.min(grouped.c.first_day).over().label("scope_observed_start"),
+            func.max(grouped.c.last_day).over().label("scope_observed_end"),
         ).order_by(grouped.c.year, grouped.c.group_kind, grouped.c.group_value)
-        count, rows = await self._count_and_fetch(query, budget, db)
-        return count, [
-            (
-                int(row.year),
-                row.group_kind,
-                row.group_value,
-                _measure_total(row.total),
-                row.observed_start,
-                row.observed_end,
-            )
-            for row in rows
-        ]
+        count, rows = await self._count_and_fetch(query, budget, db, keep_refused=True)
+        bounds = _scope_bounds(rows)
+        if count > budget:
+            return count, [], bounds
+        return (
+            count,
+            [
+                (
+                    int(row.year),
+                    row.group_kind,
+                    row.group_value,
+                    _measure_total(row.total),
+                    row.observed_start,
+                    row.observed_end,
+                )
+                for row in rows
+            ],
+            bounds,
+        )
 
     async def comparable_ytd_census(
         self,
@@ -1039,7 +1137,7 @@ class DashboardQueryRepository:
         scope: RowScope,
         budget: int,
         db: AsyncSession,
-    ) -> tuple[int, list[WeeklyTotal]]:
+    ) -> tuple[int, list[WeeklyTotal], ObservedBounds]:
         """Reduce current ISO-year/week/group buckets with their exact total.
 
         The grouping keys are the chart's own display keys and no predicate is
@@ -1047,6 +1145,8 @@ class DashboardQueryRepository:
         weekly scope's rows and ``bucket_facts`` is each bucket's
         ``sum(eligible_facts)``. Their sum is the chart's completeness census
         (task 375), read here instead of by a second statement over the scope.
+        The same statement carries the scope-wide observed bounds as window
+        columns for the chart-level projection.
         """
         _value, observed = self._measure_observation(scope.measure)
         typed = self._filtered_relation(
@@ -1060,7 +1160,7 @@ class DashboardQueryRepository:
         )
         iso_year = extract("isoyear", typed.c.typed_date)
         iso_week = extract("week", typed.c.typed_date)
-        query = (
+        grouped = (
             select(
                 iso_year.label("iso_year"),
                 iso_week.label("iso_week"),
@@ -1070,24 +1170,48 @@ class DashboardQueryRepository:
                 func.sum(typed.c.measure_observed).label("observed_facts"),
                 func.sum(typed.c.fact_count).label("bucket_facts"),
                 func.bool_or(typed.c.row_covered).label("covered"),
+                func.min(typed.c.typed_date).label("bucket_observed_start"),
+                func.max(typed.c.typed_date).label("bucket_observed_end"),
             )
             .group_by(iso_year, iso_week, typed.c.group_kind, typed.c.group_value)
-            .order_by(iso_year, iso_week, typed.c.group_kind, typed.c.group_value)
+            .subquery()
         )
-        count, rows = await self._count_and_fetch(query, budget, db)
-        return count, [
-            WeeklyTotal(
-                row=(
-                    int(r.iso_year),
-                    int(r.iso_week),
-                    r.group_kind,
-                    r.group_value,
-                    _measure_total(r.total),
-                ),
-                coverage=_observed_bucket(r),
-            )
-            for r in rows
-        ]
+        query = select(
+            grouped,
+            func
+            .min(grouped.c.bucket_observed_start)
+            .over()
+            .label("scope_observed_start"),
+            func.max(grouped.c.bucket_observed_end).over().label("scope_observed_end"),
+        ).order_by(
+            grouped.c.iso_year,
+            grouped.c.iso_week,
+            grouped.c.group_kind,
+            grouped.c.group_value,
+        )
+        count, rows = await self._count_and_fetch(
+            query, budget, db, all_columns=True, keep_refused=True
+        )
+        bounds = _scope_bounds(rows)
+        if count > budget:
+            return count, [], bounds
+        return (
+            count,
+            [
+                WeeklyTotal(
+                    row=(
+                        int(r.iso_year),
+                        int(r.iso_week),
+                        r.group_kind,
+                        r.group_value,
+                        _measure_total(r.total),
+                    ),
+                    coverage=_observed_bucket(r),
+                )
+                for r in rows
+            ],
+            bounds,
+        )
 
     async def weekly_prior(
         self,
@@ -1152,7 +1276,9 @@ class DashboardQueryRepository:
         The single-year and all-years reductions share this one builder: adding
         ``by_year`` only adds the calendar-year key to every grouping and every
         partition, so the scope totals, group totals and missing-fact rules stay
-        identical per year instead of being re-expressed in a second query.
+        identical per year instead of being re-expressed in a second query. The
+        scope-wide observed date bounds ride the same reduction so a chart's
+        cutoff facts need no second statement.
         """
         if segment_key not in _PROFILE_SEGMENT_KEYS:
             raise ValueError(f"Unsupported segment key: {segment_key}")
@@ -1186,6 +1312,8 @@ class DashboardQueryRepository:
             func.sum(typed.c.measure_observed).label("observed_facts"),
             func.sum(typed.c.fact_count).label("bucket_facts"),
             func.bool_or(typed.c.row_covered).label("covered"),
+            func.min(typed.c.typed_date).label("bucket_observed_start"),
+            func.max(typed.c.typed_date).label("bucket_observed_end"),
         ])
         grouped = select(*grouped_columns).group_by(*grouped_keys).subquery()
         group_partition: list[Any] = [grouped.c.group_kind, grouped.c.group_value]
@@ -1224,6 +1352,12 @@ class DashboardQueryRepository:
             _window_over(func.bool_or(grouped.c.covered), scope_partition).label(
                 "scope_covered"
             ),
+            _window_over(
+                func.min(grouped.c.bucket_observed_start), scope_partition
+            ).label("scope_observed_start"),
+            _window_over(
+                func.max(grouped.c.bucket_observed_end), scope_partition
+            ).label("scope_observed_end"),
         ])
         flagged = select(*flagged_columns).subquery()
         # Second pass: the null facts of a group that placed nothing are the
@@ -1251,6 +1385,8 @@ class DashboardQueryRepository:
             flagged.c.scope_facts,
             flagged.c.scope_covering_facts,
             flagged.c.scope_covered,
+            flagged.c.scope_observed_start,
+            flagged.c.scope_observed_end,
             _window_over(
                 func.sum(case((null_only, flagged.c.bucket_facts), else_=literal(0))),
                 flagged_scope_partition,
@@ -1288,7 +1424,7 @@ class DashboardQueryRepository:
         db: AsyncSession,
         *,
         rank_segments: bool = False,
-    ) -> tuple[int, list[SegmentShare]]:
+    ) -> tuple[int, list[SegmentShare], ObservedBounds]:
         """G05-G10: one segment row with its segment and group observation evidence.
 
         Each row's segment share is computed against the complete group total, so
@@ -1313,6 +1449,8 @@ class DashboardQueryRepository:
         ``missing_dimension_fact``, and when the group placed some it stays in the
         census only. G05 keeps its separate census and missing statements because
         ``duration_family_totals`` is limit-bounded (see the service exception).
+        The returned ``ObservedBounds`` are the scope-wide inclusive observed
+        dates carried by the same reduction, including on a refused page.
         """
         scoped = self._profile_segments_relation(
             graph_id,
@@ -1341,8 +1479,12 @@ class DashboardQueryRepository:
             budget,
             db,
             total=func.count().filter(scoped.c.segment.is_not(None)),
+            keep_refused=True,
         )
-        return count, [_segment_share(r) for r in rows]
+        bounds = _scope_bounds(rows)
+        if count > budget:
+            return count, [], bounds
+        return count, [_segment_share(r) for r in rows], bounds
 
     async def profile_segments_by_year(
         self,
@@ -1813,6 +1955,8 @@ class DashboardQueryRepository:
                 case((covered, self._row_fact_count()), else_=literal(0)),
             ).label("covered_facts"),
             func.count().label("rows"),
+            func.min(self._typed_date()).label("scope_observed_start"),
+            func.max(self._typed_date()).label("scope_observed_end"),
         ]
         if scope is not None:
             _value, observed_expr = self._measure_observation(scope.measure)
@@ -1836,16 +1980,17 @@ class DashboardQueryRepository:
         *,
         date_start: date | None = None,
         date_end: date | None = None,
-    ) -> tuple[int, int, bool, int | None]:
+    ) -> tuple[int, int, bool, int | None, ObservedBounds]:
         """The chart scope's source-fact population and its coverage state.
 
-        Returns ``(facts, covered_facts, store_covered, observed_facts)`` where
-        ``facts`` is the
+        Returns ``(facts, covered_facts, store_covered, observed_facts, bounds)``
+        where ``facts`` is the
         source-fact population of the rows the chart scopes (the stored
         ``eligible_facts``, the same unit as every chart count and as the
         measure's own ``observed`` count), ``covered_facts`` the part of it
-        carried by rows that state coverage, and ``store_covered`` whether the
-        store holds any covered row at all.
+        carried by rows that state coverage, ``store_covered`` whether the
+        store holds any covered row at all, and ``bounds`` the inclusive observed
+        dates of the same row scope.
 
         ``scope`` is the chart's own frozen scope, so the population carries the
         request's audience/category/advertiser, entity selection and profile
@@ -1886,6 +2031,7 @@ class DashboardQueryRepository:
             int(row.covered_facts or 0),
             covered_rows,
             observed,
+            ObservedBounds(start=row.scope_observed_start, end=row.scope_observed_end),
         )
 
     async def scope_census_by_year(
@@ -1894,12 +2040,14 @@ class DashboardQueryRepository:
         dashboard_id: UUID,
         scope: RowScope,
         db: AsyncSession,
-    ) -> dict[int, tuple[int, int, bool, int]]:
+    ) -> dict[int, tuple[int, int, bool, int, ObservedBounds]]:
         """The chart scope's census per calendar year in one execution.
 
         Only years that contain matching rows appear in the result; a year with
         no row is decided by the graph's single covered-state probe in the
-        service, never by a per-year statement here.
+        service, never by a per-year statement here. Each year's tuple carries
+        the inclusive observed dates of that year's row scope beside the census
+        values.
         """
         rows = (
             await db.execute(
@@ -1918,6 +2066,10 @@ class DashboardQueryRepository:
                 int(row.covered_facts or 0),
                 int(row.covered_facts or 0) > 0,
                 int(row.observed or 0),
+                ObservedBounds(
+                    start=row.scope_observed_start,
+                    end=row.scope_observed_end,
+                ),
             )
             for row in rows
         }
@@ -2292,17 +2444,24 @@ class DashboardQueryRepository:
             )
         return candidate
 
-    async def _observed_bounds(
-        self, graph_id: UUID, dashboard_id: UUID, context: RowScope, db: AsyncSession
-    ) -> list[str]:
-        """Observed inclusive date-range bounds under the applicable context.
+    async def chart_observed_bounds(
+        self,
+        graph_id: UUID,
+        dashboard_id: UUID,
+        scope: RowScope,
+        db: AsyncSession,
+    ) -> tuple[date | None, date | None]:
+        """Inclusive observed date bounds of one chart's applied row scope.
 
-        The aggregate reads the stored ISO-8601 **text** key (``dims ->> 'date'``,
-        :meth:`_date_key`) and casts only the two returned scalars to ``date``.
-        Text comparison is chronological comparison because the write path stores
-        ``date.isoformat()``, so the text minimum/maximum is the same day bound a
-        typed comparison of the same rows would give — the same bound, not an
-        approximation. Reading the text key is what lets
+        This is the same index-supported aggregate as :meth:`_observed_bounds`,
+        applying the chart's complete ``row_conditions`` predicate (audience,
+        category, entity scope categories, advertisers, date bounds and profile
+        year). The aggregate reads the stored ISO-8601 **text** key
+        (``dims ->> 'date'``, :meth:`_date_key`) and casts only the two returned
+        scalars to ``date``. Text comparison is chronological comparison because
+        the write path stores ``date.isoformat()``, so the text minimum/maximum is
+        the same day bound a typed comparison of the same rows would give — the
+        same bound, not an approximation. Reading the text key is what lets
         ``idx_aggregated_data_dashboard_graph_date`` answer this statement with an
         index scan instead of a sequential scan: the row-level
         ``(dims ->> 'date')::date`` cast is STABLE and matches no index
@@ -2318,6 +2477,13 @@ class DashboardQueryRepository:
         predicate over the whole relation, which is exactly the scan this
         statement avoids. The stored inventory is pinned by
         ``test_dashboard_query_date_bound.test_the_inventory_contains_no_malformed_stored_date``.
+
+        Chart families whose reduction already returns its own observed bounds
+        (annual, comparable YTD, weekly, profile segments, scatter group count)
+        derive them inside that statement; the structure flow uses this bounded
+        aggregate only for the profile branch whose structure scope has no
+        resolved year or date bounds, including the no-available-years entry,
+        and ``_observed_bounds`` serves the option vocabulary.
         """
         key = self._date_key()
         row = (
@@ -2325,10 +2491,19 @@ class DashboardQueryRepository:
                 select(
                     cast(func.min(key), Date),
                     cast(func.max(key), Date),
-                ).where(*self.row_conditions(graph_id, dashboard_id, context))
+                ).where(*self.row_conditions(graph_id, dashboard_id, scope))
             )
         ).one()
-        return [bound.isoformat() for bound in row if bound is not None]
+        return row[0], row[1]
+
+    async def _observed_bounds(
+        self, graph_id: UUID, dashboard_id: UUID, context: RowScope, db: AsyncSession
+    ) -> list[str]:
+        """Observed inclusive date-range bounds under the applicable context."""
+        start, end = await self.chart_observed_bounds(
+            graph_id, dashboard_id, context, db
+        )
+        return [bound.isoformat() for bound in (start, end) if bound is not None]
 
     # --- Scatter (G11) ------------------------------------------------------
 
@@ -2699,21 +2874,48 @@ class DashboardQueryRepository:
         scope: RowScope,
         windows: tuple[tuple[int, date, date], ...],
         db: AsyncSession,
-    ) -> int:
-        """Count actual distinct displayed groups across both eligible YTD windows."""
+    ) -> tuple[int, ObservedBounds]:
+        """Count actual distinct displayed groups across both eligible YTD windows.
+
+        The same single statement also states the inclusive observed bounds of
+        the eligible rows in those windows, so a complete or refused legacy
+        weekly scatters state their own cutoff facts without another statement.
+        """
         typed = self._filtered_relation(graph_id, dashboard_id, scope)
-        groups = (
-            select(typed.c.group_kind, typed.c.group_value)
-            .distinct()
-            .where(
-                _any_of([
-                    self._scatter_window(typed, year, start, end)
-                    for year, start, end in windows
-                ])
+        window_filter = _any_of([
+            self._scatter_window(typed, year, start, end)
+            for year, start, end in windows
+        ])
+        scoped = (
+            select(
+                typed.c.group_kind,
+                typed.c.group_value,
+                typed.c.typed_date,
             )
+            .where(window_filter)
             .subquery()
         )
-        return int(await db.scalar(select(func.count()).select_from(groups)) or 0)
+        groups = select(scoped.c.group_kind, scoped.c.group_value).distinct().subquery()
+        row = (
+            await db.execute(
+                select(
+                    select(func.count())
+                    .select_from(groups)
+                    .scalar_subquery()
+                    .label("group_count"),
+                    select(func.min(scoped.c.typed_date))
+                    .scalar_subquery()
+                    .label("scope_observed_start"),
+                    select(func.max(scoped.c.typed_date))
+                    .scalar_subquery()
+                    .label("scope_observed_end"),
+                )
+            )
+        ).one()
+        return int(row.group_count or 0), ObservedBounds(
+            start=row.scope_observed_start,
+            end=row.scope_observed_end,
+        )
 
     async def scatter_window_census(
         self,
@@ -2891,7 +3093,7 @@ def _observed_bucket(
 
 
 def _segment_scope(row: Any) -> SegmentScope:
-    """The scope-wide totals one retained-null-row reduction carries (task 376)."""
+    """The scope-wide totals and observed bounds one retained-null row carries."""
     values = row._mapping
     return SegmentScope(
         facts=0 if values["scope_facts"] is None else int(values["scope_facts"]),
@@ -2906,6 +3108,8 @@ def _segment_scope(row: Any) -> SegmentScope:
             if values["scope_missing_facts"] is None
             else int(values["scope_missing_facts"])
         ),
+        observed_start=values["scope_observed_start"],
+        observed_end=values["scope_observed_end"],
     )
 
 

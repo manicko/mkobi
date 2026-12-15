@@ -192,7 +192,7 @@ in [Configuration](../06-backend/configuration.md#environment-variables).
 | --- | --- | --- |
 | `generation` | `DashboardQueryGeneration` | One complete generation for every result. |
 | `context` | `QueryContext` | Measure vocabulary, controls with their declared `context_slots`, business timezone, and reference date. |
-| `charts` | `list[ChartResult]` | Typed rows, comparisons, annotations, V1 scatter endpoints/summaries, V2 `profile_scatter`/`comparable_ytd`, effective scope, optional `metric_coverage`, and the refusal's `output_limit`. |
+| `charts` | `list[ChartResult]` | Typed rows, comparisons, annotations, V1 scatter endpoints/summaries, V2 `profile_scatter`/`comparable_ytd`, effective scope, optional `metric_coverage`, optional `observed_range`, and the refusal's `output_limit`. |
 | `options` | `list[OptionPage]` | Contextual candidates and full selected-value validity. |
 | `coverage` | `CoverageMetadata` | Required `coverage` discriminator: `observed_only` range/gap evidence on a chart read, or `uncomputed` on an options-only read. |
 | `total_returned_rows` | `int` | Returned rows/points/endpoints across complete charts. |
@@ -228,9 +228,13 @@ see [row statuses](../09-database/enums.md#19-dashboardqueryrowstatus) and
   distinguished by `scope.profile_year`. Every entry has the exact payload the
   existing single-year request returns for that chart and year: status, clipped
   `date_start`/`date_end`, groups, rows, segment order, annotations, profile
-  scatter points/centres and `metric_coverage`, including empty/absent years,
-  rows-with-zero-rendered-segments years, G05 duration-family behaviour and G11
-  per-year scatter/coverage parity. No new `ChartResult` shape is introduced.
+  scatter points/centres, `metric_coverage` and `observed_range`, including
+  empty/absent years, rows-with-zero-rendered-segments years, G05
+  duration-family behaviour and G11 per-year scatter/coverage parity. Each
+  per-year entry carries its own `observed_range` under that year's clipped
+  per-year scope and equals the single-year request's `observed_range` for the
+  same chart and year. No new `ChartResult` shape is introduced beyond the
+  additive optional per-chart `observed_range` field.
 - **Response totals and global coverage.** `total_returned_rows` is the sum over
   all entries; `output_limit_reached` is true when any entry is `output_limit`;
   response-level `coverage` is computed once by the existing
@@ -344,6 +348,44 @@ observed-zero tonal state; see [Frontend Pages → Managed coverage](../07-front
 Counts are measured against `applicable_facts`, so a chart that legitimately
 cannot place some facts is measured against what it can show, never against the
 whole scope.
+
+**Per-chart observed range (`ChartResult.observed_range`):**
+
+Each chart result carries its own inclusive observed date range under its chart
+graph and the full applied `RowScope` (audience, category, entity-scope
+categories, advertisers, date bounds and profile year). It is deliberately
+separate from the response-level `coverage` (`CoverageMetadata`): that block is
+one generation-wide, audience-only range on the first chart's shared graph,
+while `observed_range` states the dates the chart itself actually observed. A
+consumer **MUST** use `ChartResult.observed_range`, never `CoverageMetadata`, as
+the chart cutoff source.
+
+```json
+{"coverage":"observed_only","observed_start":"2026-01-01","observed_end":"2026-11-30"}
+```
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `coverage` | `DashboardQueryCoverage` | Required discriminator: `observed_only` states the computed chart bounds; `uncomputed` states no chart calculation was performed and carries no bounds. |
+| `observed_start` | `string \| null` | Inclusive first observed civil date (`YYYY-MM-DD`), or `null` when a computed chart observed no date. |
+| `observed_end` | `string \| null` | Inclusive last observed civil date (`YYYY-MM-DD`), or `null` when a computed chart observed no date. |
+
+The bounds are inclusive and computed per chart graph and full applied row scope;
+on `COMPLETE`, `EMPTY` and `OUTPUT_LIMIT` results the chart attaches the computed
+range (an empty or refused chart still states explicit coverage facts; a chart
+that observed no date has both bounds `null`, never a zero or invented date).
+`observed_start` and `observed_end` are always both present or both absent, and
+`observed_start` never follows `observed_end`. `UNCOMPUTED` carries no bounds and
+a legacy payload omits the field entirely (never `null`). Chart families derive
+the bounds inside their own reduction so the chart read stays one statement:
+annual totals/shares, comparable YTD totals, weekly current, profile segments
+and the legacy weekly scatter's group count carry their scope-wide min/max as
+window columns; the profile and entity-scatter empty/refused paths and G11 use
+the census bounds read by the same statement. Only the unbounded profile
+structure scope with no resolved year or date bounds (including the all-years
+no-available-years entry) uses the index-supported bounded row-scope aggregate.
+The query-level `CoverageMetadata` contract, counters and options-only
+`uncomputed` behaviour are unchanged.
 
 **Completeness rule.** A managed chart result is **complete** when, for the
 applied filter scope, `observed_facts == applicable_facts` — every fact in scope

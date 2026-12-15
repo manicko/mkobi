@@ -5429,3 +5429,210 @@ function intersectsRects(
 ): boolean {
   return a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height
 }
+
+describe('chart-level cutoff labels and captions (task 465)', () => {
+  const observed = (end: string | null, start: string | null = '2026-01-01') => ({
+    coverage: 'observed_only' as const,
+    observed_start: start,
+    observed_end: end,
+  })
+
+  function annualFixture(end: string = '2026-11-30'): ChartResult {
+    return result({
+      scope: { ...result().scope, date_start: '2024-01-01', date_end: '2026-12-15' },
+      groups: [BRAND_A],
+      rows: [
+        row({ year: 2024, group: BRAND_A.id }, { value: known(10) }),
+        row({ year: 2026, group: BRAND_A.id }, { value: known(20) }),
+      ],
+      observed_range: observed(end),
+    })
+  }
+
+  it('labels the latest year tick on V1 annual stacks and shares after apply', () => {
+    const stacked = convertManagedChart(chart({ kind: 'stacked_bar' }), annualFixture()).layout.xaxis as {
+      tickvals?: string[]; ticktext?: string[]
+    }
+    expect(stacked.tickvals).toEqual(['2024', '2026'])
+    expect(stacked.ticktext).toEqual(['2024', '2026 (по 30.11)'])
+
+    const shareFixture = result({
+      groups: [BRAND_A],
+      rows: [
+        row({ year: 2025, group: BRAND_A.id }, { value: known(10), share: known(1) }),
+        row({ year: 2026, group: BRAND_A.id }, { value: known(20), share: known(1) }),
+      ],
+      observed_range: observed('2026-06-15'),
+    })
+    const share = convertManagedChart(
+      chart({ kind: 'share_bar', denominator: 'eligible_year', segment_labels: 'percent' }),
+      shareFixture,
+    ).layout.xaxis as { tickvals?: string[]; ticktext?: string[] }
+    expect(share.tickvals).toEqual(['2025', '2026'])
+    expect(share.ticktext).toEqual(['2025', '2026 (по 15.06)'])
+  })
+
+  it('labels the latest year trace on V1 grouped bars and V2 comparable bars', () => {
+    const groupedFixture = result({
+      groups: [BRAND_A],
+      rows: [
+        row({ year: 2025, group: BRAND_A.id }, { value: known(10) }),
+        row({ year: 2026, group: BRAND_A.id }, { value: known(20) }),
+      ],
+      observed_range: observed('2026-11-30'),
+    })
+    const grouped = convertManagedChart(chart({ kind: 'grouped_bar' }), groupedFixture)
+    expect(grouped.data.map((trace) => (trace as { name?: string }).name)).toEqual([
+      '2025', '2026 (по 30.11)',
+    ])
+
+    const comparable = convertManagedChart(
+      chart({ kind: 'grouped_bar', period: 'comparable_ytd' }),
+      { ...groupedFixture, comparable_ytd: { cutoff: '2026-11-30', windows: [] } },
+      v2,
+    )
+    expect(comparable.data.map((trace) => (trace as { name?: string }).name)).toEqual([
+      '2025', '2026 (по 30.11)',
+    ])
+  })
+
+  it('labels the year tick on the V2 market stack and keeps complete years plain', () => {
+    const incomplete = convertManagedChart(v2AnnualChart(), annualFixture(), v2)
+    const axis = incomplete.layout.xaxis as { tickvals?: string[]; ticktext?: string[] }
+    expect(axis.tickvals).toEqual(['2024', '2026'])
+    expect(axis.ticktext).toEqual(['2024', '2026 (по 30.11)'])
+
+    const complete = convertManagedChart(v2AnnualChart(), annualFixture('2026-12-31'), v2)
+    expect((complete.layout.xaxis as { ticktext?: string[] }).ticktext).toEqual(['2024', '2026'])
+    expect(convertManagedChartPresentation(v2AnnualChart(), annualFixture('2026-12-31'), v2).cutoffCaption)
+      .toBeNull()
+  })
+
+  function v2AnnualChart() {
+    return chart({ kind: 'stacked_bar', period: 'calendar_year' })
+  }
+
+  it('uses a short caption for chart families without a year label (managed V1 and V2)', () => {
+    const weeklyFixture = result({
+      groups: [BRAND_A],
+      rows: [
+        row({ iso_year: 2026, iso_week: 1, group: BRAND_A.id }, { value: known(10) }),
+        row({ iso_year: 2026, iso_week: 2, group: BRAND_A.id }, { value: known(20) }),
+      ],
+      comparisons: [
+        { key: { iso_year: 2026, iso_week: 1, group: BRAND_A.id }, values: { prior: known(5) } },
+      ],
+      observed_range: observed('2026-11-27'),
+      scope: { ...result().scope, date_start: '2026-01-01', date_end: '2026-12-15' },
+    })
+    const weeklyChart = chart({ kind: 'bar_line', period: 'iso_week_previous_year' })
+    expect(convertManagedChartPresentation(weeklyChart, weeklyFixture).cutoffCaption)
+      .toBe('2026 (по 27.11)')
+    expect(convertManagedChartPresentation(weeklyChart, weeklyFixture, v2).cutoffCaption)
+      .toBe('2026 (по 27.11)')
+    const weeklyComplete = { ...weeklyFixture, observed_range: observed('2026-12-31') }
+    expect(convertManagedChartPresentation(weeklyChart, weeklyComplete).cutoffCaption).toBe('2026')
+
+    const profileChart = chart({
+      kind: 'stacked_bar', orientation: 'h', period: 'profile_year',
+      denominator: 'display_group', segment_field: 'duration_seconds',
+      segment_labels: 'percent',
+    })
+    const profileFixture = result({
+      groups: [BRAND_A],
+      rows: [row({ group: BRAND_A.id, segment: '10' }, { value: known(20), share: known(1) })],
+      scope: { ...result().scope, profile_year: 2026 },
+      observed_range: observed('2026-11-30'),
+    })
+    expect(convertManagedChartPresentation(profileChart, profileFixture).cutoffCaption)
+      .toBe('2026 (по 30.11)')
+    expect(convertManagedChartPresentation(profileChart, profileFixture, v2).cutoffCaption)
+      .toBe('2026 (по 30.11)')
+
+    const scatterFixture = result({
+      scope: { ...result().scope, iso_year: 2026 },
+      groups: [BRAND_A],
+      scatter_points: [{
+        group: BRAND_A, iso_year: 2026,
+        x: known(3), y: known(10), active_weeks: known(3),
+      }],
+      observed_range: observed('2026-11-30'),
+    })
+    expect(convertManagedChartPresentation(chart({ kind: 'scatter' }), scatterFixture).cutoffCaption)
+      .toBe('2026 (по 30.11)')
+
+    const profileScatterFixture = result({
+      scope: { ...result().scope, profile_year: 2026 },
+      profile_scatter: {
+        year: 2026,
+        points: [{ group: BRAND_A, observed_weeks: 2, total_rating: 20, aww: 10 }],
+        x_center: known(2),
+        y_center: known(10),
+      },
+      observed_range: observed('2026-11-30'),
+    })
+    expect(convertManagedChartPresentation(
+      profileScatterChart, profileScatterFixture, v2,
+    ).cutoffCaption).toBe('2026 (по 30.11)')
+  })
+
+  it('never renders a cutoff for unknown, uncomputed, legacy-absent or empty coverage', () => {
+    const incomplete = annualFixture()
+    expect(convertManagedChartPresentation(
+      v2AnnualChart(),
+      { ...incomplete, observed_range: undefined },
+      v2,
+    ).cutoffCaption).toBeNull()
+    expect(convertManagedChartPresentation(
+      v2AnnualChart(),
+      { ...incomplete, observed_range: { coverage: 'uncomputed', observed_start: null, observed_end: null } },
+      v2,
+    ).cutoffCaption).toBeNull()
+    for (const coverage of [undefined, { coverage: 'uncomputed' as const, observed_start: null, observed_end: null }]) {
+      const figure = convertManagedChart(v2AnnualChart(), {
+        ...incomplete,
+        observed_range: coverage,
+      }, v2)
+      expect((figure.layout.xaxis as { ticktext?: string[] }).ticktext).toEqual(['2024', '2026'])
+    }
+
+    const emptyAnnual = convertManagedChartPresentation(v2AnnualChart(), {
+      ...incomplete,
+      status: 'empty',
+      rows: [],
+    }, v2)
+    expect(emptyAnnual.cutoffCaption).toBeNull()
+    expect((emptyAnnual.figure.layout.xaxis as { ticktext?: string[] } | undefined)?.ticktext)
+      .toBeUndefined()
+
+    const weeklyEmpty = result({
+      status: 'empty',
+      groups: [BRAND_A],
+      observed_range: observed('2026-11-27'),
+    })
+    expect(convertManagedChartPresentation(
+      chart({ kind: 'bar_line', period: 'iso_week_previous_year' }),
+      weeklyEmpty,
+    ).cutoffCaption).toBeNull()
+
+    const emptyScatter = convertManagedChartPresentation(profileScatterChart, result({
+      scope: { ...result().scope, profile_year: 2030 },
+      profile_scatter: {
+        year: 2030, points: [], x_center: { value: null, reason: 'no_data' }, y_center: { value: null, reason: 'no_data' },
+      },
+      observed_range: observed('2026-11-30'),
+    }), v2)
+    expect(emptyScatter.cutoffCaption).toBeNull()
+  })
+
+  it('follows the chart observed_end after apply rather than request bounds or the client clock', () => {
+    // The request scope ends later than actual data; only the chart's own
+    // observed_range supplies the cutoff.
+    const observedEarly = convertManagedChart(v2AnnualChart(), annualFixture('2026-11-30'), v2)
+    const observedLater = convertManagedChart(v2AnnualChart(), annualFixture('2026-12-15'), v2)
+    expect((observedEarly.layout.xaxis as { ticktext?: string[] }).ticktext?.[1])
+      .toBe('2026 (по 30.11)')
+    expect((observedLater.layout.xaxis as { ticktext?: string[] }).ticktext?.[1])
+      .toBe('2026 (по 15.12)')
+  })
+})

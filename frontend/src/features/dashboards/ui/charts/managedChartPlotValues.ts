@@ -1,5 +1,13 @@
-import type { TypedValue } from '../../../../shared/types/managedDashboard.types'
-import { DashboardQueryValueReason } from '../../../../shared/types/enums'
+import type { PackageChartDefinition } from '../../../../shared/types/api.types'
+import type {
+  ChartObservedRange,
+  ChartResult,
+  TypedValue,
+} from '../../../../shared/types/managedDashboard.types'
+import {
+  DashboardQueryCoverage,
+  DashboardQueryValueReason,
+} from '../../../../shared/types/enums'
 
 /** The shared high-contrast stroke for the prior-year weekly comparison line. */
 export const COMPARISON_LINE_COLOR = '#000000'
@@ -152,6 +160,90 @@ export function amountAxisTicks(
 /** The fixed 0-100% ticks for a percentage axis. */
 export function percentAxisTicks(): NumericAxisTicks {
   return numericAxisTicks(0, 100, formatPercentPoints)
+}
+
+const YEAR_CUTOFF_SHAPE = /^(\d{4})-(\d{2})-(\d{2})$/
+
+function daysInMonth(year: number, month: number): number {
+  if (month === 2) {
+    const leap = (year % 4 === 0 && year % 100 !== 0) || year % 400 === 0
+    return leap ? 29 : 28
+  }
+  return [4, 6, 9, 11].includes(month) ? 30 : 31
+}
+
+/**
+ * The visible year label for one chart year from its inclusive observed end.
+ *
+ * The date is parsed from the accepted ``YYYY-MM-DD`` text without a ``Date``
+ * and without consulting the client clock: the observed end must belong to the
+ * displayed year. A complete civil year (December 31 of that year) stays the
+ * plain ``YYYY``; an incomplete year shows ``YYYY (по DD.MM)`` with the exact
+ * Cyrillic ``по`` and zero-padded day and month. Missing, malformed or
+ * year-mismatched bounds yield ``null`` rather than a fabricated date.
+ */
+export function formatYearCutoff(
+  year: number,
+  observedEnd: string | null | undefined,
+): string | null {
+  if (observedEnd == null) return null
+  const match = YEAR_CUTOFF_SHAPE.exec(observedEnd)
+  if (!match) return null
+  const [, yearText, monthText, dayText] = match
+  const observedYear = Number(yearText)
+  const month = Number(monthText)
+  const day = Number(dayText)
+  if (observedYear !== year) return null
+  if (month < 1 || month > 12) return null
+  if (day < 1 || day > daysInMonth(observedYear, month)) return null
+  if (month === 12 && day === 31) return String(year)
+  return `${year} (\u043F\u043E ${dayText}.${monthText})`
+}
+
+/**
+ * The cutoff label for a chart's latest displayed year.
+ *
+ * Only an explicitly computed ``observed_range`` can produce a label; an
+ * absent (legacy) or ``UNCOMPUTED`` range never yields a date.
+ */
+export function chartCutoffLabel(
+  observedRange: ChartObservedRange | null | undefined,
+  latestYear: number | null | undefined,
+): string | null {
+  if (latestYear == null || !Number.isFinite(latestYear)) return null
+  if (!observedRange || observedRange.coverage !== DashboardQueryCoverage.OBSERVED_ONLY) {
+    return null
+  }
+  return formatYearCutoff(latestYear, observedRange.observed_end)
+}
+
+/** The latest displayed year in a chart result, or ``null`` when none is shown. */
+export function latestShownYear(
+  chart: PackageChartDefinition,
+  result: ChartResult,
+): number | null {
+  const years: number[] = []
+  const add = (value: unknown): void => {
+    if (value == null || value === '') return
+    const numeric = typeof value === 'number' ? value : Number(value)
+    if (Number.isFinite(numeric)) years.push(numeric)
+  }
+  if (chart.period === 'profile_year') {
+    add(result.scope.profile_year)
+    add(result.profile_scatter?.year)
+  } else if (chart.period === 'iso_week_previous_year') {
+    add(result.scope.iso_year)
+  } else {
+    add(result.scope.profile_year)
+    add(result.scope.iso_year)
+  }
+  for (const row of result.rows) {
+    add(row.key.year)
+    add(row.key.iso_year)
+  }
+  for (const point of result.scatter_points) add(point.iso_year)
+  for (const comparison of result.comparisons) add(comparison.key.iso_year)
+  return years.length > 0 ? Math.max(...years) : null
 }
 
 const MILLISECONDS_PER_DAY = 86_400_000

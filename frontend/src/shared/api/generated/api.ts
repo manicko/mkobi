@@ -1116,6 +1116,29 @@ export interface components {
       yaxis?: components["schemas"]["AxisConfig-Output"] | null;
     };
     /**
+     * ChartObservedRange
+     * @description One chart's inclusive observed date bounds under its own ``RowScope``.
+     *
+     * This is deliberately separate from :class:`CoverageMetadata`: the query-level
+     * block is one generation-wide, audience-only range on the first chart graph,
+     * while this projection is per chart (its own graph and full applied row scope:
+     * audience, category, entity scope, advertisers, date bounds and profile year).
+     * ``observed_start`` and ``observed_end`` are inclusive civil dates and are
+     * ``None`` only when a computed chart observed no date at all.
+     *
+     * ``coverage`` is required at construction so no payload can inherit a state it
+     * was not given: ``OBSERVED_ONLY`` states the computed bounds, while
+     * ``UNCOMPUTED`` states that no chart calculation was performed and therefore
+     * carries no bounds. A legacy payload without the field omits the key entirely.
+     */
+    ChartObservedRange: {
+      coverage: components["schemas"]["DashboardQueryCoverage"];
+      /** Observed End */
+      observed_end?: string | null;
+      /** Observed Start */
+      observed_start?: string | null;
+    };
+    /**
      * ChartResult
      * @description One chart's complete typed result within the generation.
      *
@@ -1134,6 +1157,7 @@ export interface components {
       /** Groups */
       groups?: components["schemas"]["GroupIdentity"][];
       metric_coverage?: components["schemas"]["MeasureCoverage"] | null;
+      observed_range?: components["schemas"]["ChartObservedRange"] | null;
       /** Output Limit */
       output_limit?: number | null;
       profile_scatter?: components["schemas"]["ProfileScatter"] | null;

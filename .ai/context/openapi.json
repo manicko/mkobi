@@ -1239,6 +1239,44 @@
         "title": "ChartLayoutConfig",
         "type": "object"
       },
+      "ChartObservedRange": {
+        "additionalProperties": false,
+        "description": "One chart's inclusive observed date bounds under its own ``RowScope``.\n\nThis is deliberately separate from :class:`CoverageMetadata`: the query-level\nblock is one generation-wide, audience-only range on the first chart graph,\nwhile this projection is per chart (its own graph and full applied row scope:\naudience, category, entity scope, advertisers, date bounds and profile year).\n``observed_start`` and ``observed_end`` are inclusive civil dates and are\n``None`` only when a computed chart observed no date at all.\n\n``coverage`` is required at construction so no payload can inherit a state it\nwas not given: ``OBSERVED_ONLY`` states the computed bounds, while\n``UNCOMPUTED`` states that no chart calculation was performed and therefore\ncarries no bounds. A legacy payload without the field omits the key entirely.",
+        "properties": {
+          "coverage": {
+            "$ref": "#/components/schemas/DashboardQueryCoverage"
+          },
+          "observed_end": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Observed End"
+          },
+          "observed_start": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Observed Start"
+          }
+        },
+        "required": [
+          "coverage"
+        ],
+        "title": "ChartObservedRange",
+        "type": "object"
+      },
       "ChartResult": {
         "additionalProperties": false,
         "description": "One chart's complete typed result within the generation.\n\nA complete chart carries ``rows``; an ``OUTPUT_LIMIT`` chart carries only\n``true_row_count`` and no rows, comparisons, annotations or summaries, so a\npartial ratio or population mean can never be served.",
@@ -1282,6 +1320,16 @@
             "anyOf": [
               {
                 "$ref": "#/components/schemas/MeasureCoverage"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "observed_range": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ChartObservedRange"
               },
               {
                 "type": "null"

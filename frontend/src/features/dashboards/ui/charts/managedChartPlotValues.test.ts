@@ -1,12 +1,14 @@
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, vi } from 'vitest'
 import type { PackageChartDefinition } from '../../../../shared/types/api.types'
 import type { ChartResult, GroupIdentity, TypedRow } from '../../../../shared/types/managedDashboard.types'
 import { brandGroupId } from '../../../../shared/types/managedDashboard.types'
 import {
   COMPARISON_LINE_COLOR,
+  chartCutoffLabel,
   formatAbsoluteLabel,
   formatDurationAverage,
   formatPercent,
+  formatYearCutoff,
   toPercent,
 } from './managedChartPlotValues'
 import { convertManagedChart } from './managedChartConversion'
@@ -270,5 +272,69 @@ describe('the shared V2 boundary keeps analytical data while formatting only its
     expect(trace.customdata).toEqual(['A · 10<br>Value 9<br>Share zero denominator'])
     // A vertical stack keeps its categories on x; the gap is a blank label and no zero width.
     expect(trace.text).toEqual([''])
+  })
+})
+
+describe('chart-level cutoff label (task 465)', () => {
+  it('formats the inclusive cutoff with the exact Cyrillic copy and ASCII spaces', () => {
+    const label = formatYearCutoff(2026, '2026-11-30')
+    expect(label).toBe('2026 (по 30.11)')
+    // Pin the code points: U+043F U+043E Cyrillic "по", ASCII spaces/parentheses/dot.
+    expect(Array.from(label ?? '').map((char) => char.charCodeAt(0))).toEqual([
+      0x32, 0x30, 0x32, 0x36, 0x20, 0x28, 0x043f, 0x043e, 0x20, 0x33, 0x30, 0x2e, 0x31, 0x31, 0x29,
+    ])
+  })
+
+  it('shows a complete year as plain YYYY and zero-pads day and month', () => {
+    expect(formatYearCutoff(2026, '2026-12-31')).toBe('2026')
+    expect(formatYearCutoff(2026, '2026-01-05')).toBe('2026 (по 05.01)')
+    expect(formatYearCutoff(2025, '2025-09-09')).toBe('2025 (по 09.09)')
+  })
+
+  it('never invents a date from missing, malformed or mismatched coverage', () => {
+    expect(formatYearCutoff(2026, null)).toBeNull()
+    expect(formatYearCutoff(2026, '')).toBeNull()
+    expect(formatYearCutoff(2026, '2026-1-5')).toBeNull()
+    expect(formatYearCutoff(2026, 'not-a-date')).toBeNull()
+    expect(formatYearCutoff(2026, '2025-12-31')).toBeNull()
+  })
+
+  it('reads the chart-level observed range only under its computed state', () => {
+    expect(chartCutoffLabel(
+      { coverage: 'observed_only', observed_start: '2026-01-01', observed_end: '2026-11-30' },
+      2026,
+    )).toBe('2026 (по 30.11)')
+    expect(chartCutoffLabel(
+      { coverage: 'observed_only', observed_start: '2026-01-01', observed_end: '2026-12-31' },
+      2026,
+    )).toBe('2026')
+    // UNCOMPUTED is never read as a range, even defensively if it carried a date.
+    expect(chartCutoffLabel(
+      { coverage: 'uncomputed', observed_start: null, observed_end: '2026-11-30' },
+      2026,
+    )).toBeNull()
+    expect(chartCutoffLabel(
+      { coverage: 'observed_only', observed_start: null, observed_end: null },
+      2026,
+    )).toBeNull()
+    expect(chartCutoffLabel(undefined, 2026)).toBeNull()
+    expect(chartCutoffLabel(
+      { coverage: 'observed_only', observed_start: '2026-01-01', observed_end: '2026-11-30' },
+      null,
+    )).toBeNull()
+  })
+
+  it('does not infer a cutoff from the client clock', () => {
+    vi.useFakeTimers()
+    try {
+      vi.setSystemTime(new Date('2031-04-05T23:59:59Z'))
+      expect(formatYearCutoff(2026, '2026-11-30')).toBe('2026 (по 30.11)')
+      expect(chartCutoffLabel(
+        { coverage: 'observed_only', observed_start: '2026-01-01', observed_end: '2026-11-30' },
+        2026,
+      )).toBe('2026 (по 30.11)')
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })
