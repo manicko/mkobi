@@ -4,10 +4,10 @@ Reported on 2026-12-08 for the managed dashboard created from the `theiss` packa
 
 ## Reproduction
 
-- Start with the existing [Theiss dashboard](http://localhost:5173/dashboard/7eae8db8-97e0-4c1a-8b2d-923b734ea8a0). Read its data without resetting it.
+- Start with the [current Theiss reproduction dashboard](05_dashboard_chart_presentation_problems.md#reproduction). Read its data without resetting it.
 - If the dashboard or its data is unavailable, create a separate disposable dashboard via Admin → Dashboard Management → Create Dashboard → Package and pick `theiss`. Use Upload Data → Start and confirm Load if prompted. Start with 5–7 `.csv.gz` archives from `C:\py_dev\mkobi\data\tmp_uploads\theiss\data`. Record the new dashboard ID, input filenames and their date coverage. Prefer a subset that exercises the required brands, categories and date boundaries. Use a deterministic small fixture when a subset cannot reproduce a specific condition.
 - Run shared-stack uploads, publication and upload-dependent measurements sequentially. Wait for publication before reading results or starting the next upload. Read-only analysis and isolated frontend checks can run independently.
-- The local dashboard URL returned HTTP 200 when triaged, which confirms that Vite served the route. Authenticated dashboard data and the reported symptoms were not verified in this triage. No upload was started.
+- The original local dashboard URL returned HTTP 200 when triaged, which confirms that Vite served that route. Authenticated dashboard data and the reported symptoms were unverified in that triage. No upload was started.
 
 ## 1. Move the action row above the top filters
 

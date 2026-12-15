@@ -1,0 +1,52 @@
+id: "462"
+title: "Confirm chart format and coverage seams"
+roadmap_milestone: DAI-02
+objective: OBJ-023
+type: research
+status: pending
+priority: normal
+risk: low
+executor: researcher
+batch_parent: "461"
+depends_on: []
+source_reference: .ai/problems/05_dashboard_chart_presentation_problems.md
+source_section: "Chart presentation findings 1 through 5"
+source_findings:
+  - "DCP-01"
+  - "DCP-02"
+  - "DCP-03"
+  - "DCP-04"
+  - "DCP-05"
+
+description: "Trace numeric formatting, weekly comparison and covered dates through legacy and managed chart entry points. Compare reuse of accepted chart coverage against a minimal chart-specific projection when query-wide metadata is insufficient."
+
+files:
+  - path: frontend/src/features/dashboards/ui/charts/managedChartPlotValues.ts
+    targets:
+      - type: symbol
+        name: formatAbsoluteLabel
+  - path: frontend/src/features/dashboards/ui/charts/managedChartConversion.ts
+    targets:
+      - type: symbol
+        name: convertManagedChartPresentation
+  - path: frontend/src/features/dashboards/ui/charts/managedChartV2Figure.ts
+  - path: frontend/src/features/dashboards/ui/managed/ManagedChartCard.tsx
+    targets:
+      - type: symbol
+        name: ManagedChartCard
+  - path: src/mkobi/models/dashboard_query.py
+    targets:
+      - type: symbol
+        name: CoverageMetadata
+
+acceptance_criteria:
+  - "Record the observed renderer, unit source, existing axis/label/hover formatting and coverage grain for each path at a pinned revision."
+  - "Prove whether the applied chart scope can derive the cutoff from accepted response metadata. Check narrower chart data and uncomputed coverage and identify the smallest viable seam."
+  - "Record go, go-with-changes or no-go and one disposition per material finding."
+acceptance_evidence:
+  - "Pinned source trace and focused fixtures, including chart-specific coverage and raw ratio versus percentage-point examples."
+tests_to_run:
+  - ".\\Makefile.ps1 fe-test-fast managedChartPlotValues.test.ts managedChartConversion.test.ts ManagedChartRenderer.test.tsx ChartRenderer.test.tsx ManagedChartCard.test.tsx"
+
+documentation_impact:
+  no_impact_reason: "Discovery records implementation evidence in research. Members 463 to 465 own product documentation."

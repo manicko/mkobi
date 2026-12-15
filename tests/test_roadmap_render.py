@@ -873,7 +873,7 @@ def test_live_check_reports_no_tree_failure(
 #: helper refuses a stale pin with ``RENDER-PIN-STALE``. The rule is stated once
 #: in the ``Closure`` clause of ``docs/00-overview/development-process.md``; this
 #: constant carries the value, not the contract.
-LIVE_REGION_SHA256 = "eee2f5a550211180569f1b28deb14da6f1b75c2cb331c8c65df9789bd1a47a67"
+LIVE_REGION_SHA256 = "1f1b6dfb26de7a49b312acc0f33348689ea085e7a4a64997005e09d619427ef9"
 
 
 def _batch_parent(**overrides: Any) -> dict[str, Any]:
@@ -1218,12 +1218,7 @@ def test_live_region_bytes_are_pinned_to_the_baseline(
     roadmap: types.ModuleType,
     planning_render: types.ModuleType,
 ) -> None:
-    """Zero live batches, so the whole ``roadmap-tree`` region is unchanged.
-
-    A snapshot of the exact region bytes is the regression control: any drift in
-    the batch-free hierarchy, dependency graph or legend fails here, not only in
-    a "render succeeds" smoke test.
-    """
+    """Pin the live hierarchy, dependency graphs and legend byte for byte."""
     lines, _newline, _trailing = roadmap.read_document(_REPO_ROOT / ROADMAP_DOC)
     region = roadmap.region_between(
         lines, planning_render.BEGIN_MARKER, planning_render.END_MARKER

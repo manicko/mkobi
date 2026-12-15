@@ -12,7 +12,7 @@
 # Accepted history is frozen in `docs/roadmap/archive/<year>.md`; it is never re-edited, only appended.
 
 version: 1
-updated: 2026-12-14
+updated: 2026-12-15
 
 # Track to document mapping. `render` builds the milestone link as `<doc>#<milestone id, lowercased>`.
 tracks:
@@ -138,6 +138,19 @@ milestones:
       - "C6 · OBJ-008/C6 - normative interaction rules"
       - "C7 · OBJ-008/C7 - regression tripwires"
       - "C8 · OBJ-008/C8 - integrated before/after verification"
+
+  - id: DAI-02
+    track: dai
+    title: Shared dashboard presentation and upload feedback
+    status: planned
+    owner: tech-lead
+    plan: .ai/plans/106-shared-dashboard-presentation.md
+    review_by: 2027-01-15
+    accepts_when:
+      - "C1 · OBJ-023/C1 - consistent numeric display"
+      - "C2 · OBJ-023/C2 - visible weekly comparison"
+      - "C3 · OBJ-023/C3 - accurate incomplete-year cutoff"
+      - "C4 · OBJ-024/C1 - remove the post-upload chip"
 
   - id: PERF-01
     track: perf

@@ -2222,3 +2222,47 @@ objectives:
       the retired-id post-load pass agree with the retention rule that keeps a live-cited record, task
       441 disposed the eight mechanism findings, and the archive carries the appended correction naming
       the live-cited retention rule. Hosted CI is not claimed.'
+- id: OBJ-023
+  statement: Apply the numeric display and incomplete-year label rules across all chart types in current and future dashboard templates. Apply the comparison line style wherever a weekly chart shows a previous-year series.
+  owner: tech-lead
+  milestone: DAI-02
+  kind: product
+  scope: Shared chart formatting, accepted chart coverage and weekly comparison rendering across dashboard templates.
+  state: active
+  criteria:
+  - id: C1
+    statement: Axis ticks, data labels and tooltips show whole amounts with grouped digits and whole percentages with a percent sign, using one unit-aware policy for current and future templates.
+    mandatory: true
+    requires_discovery: false
+  - id: C2
+    statement: Weekly previous-year series use a contrasting solid line without markers and retain the correct weeks, gaps and hover values.
+    mandatory: true
+    requires_discovery: false
+  - id: C3
+    statement: 'Every chart with an incomplete latest year visibly shows the actual inclusive cutoff from its applied data, in the format `2026 (по 30.11)`. Complete years use the plain year.'
+    mandatory: true
+    requires_discovery: true
+    resolution_action: Verify which current response fields provide chart-level coverage by renderer and scope in task 462.
+  sources:
+  - source: .ai/problems/05_dashboard_chart_presentation_problems.md
+    section: Chart presentation findings 1 through 5
+    findings: [DCP-01, DCP-02, DCP-03, DCP-04, DCP-05]
+  amendments: []
+- id: OBJ-024
+  statement: Remove the chip shown in `Screenshot_7.webp` from the dashboard after a successful upload.
+  owner: tech-lead
+  milestone: DAI-02
+  kind: product
+  scope: The reported dashboard success chip, its restoration and the documentation for the confirmed UI element.
+  state: active
+  criteria:
+  - id: C1
+    statement: The reported chip is absent after successful publication and reload. Publication still refreshes chart data and users can recover from publication and refresh failures.
+    mandatory: true
+    requires_discovery: true
+    resolution_action: Match Screenshot_7.webp to the mounted dashboard component and outcome in task 468.
+  sources:
+  - source: .ai/problems/05_dashboard_chart_presentation_problems.md
+    section: Remove the post-upload chip from the dashboard
+    findings: [DCP-06]
+  amendments: []

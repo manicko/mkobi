@@ -2498,21 +2498,12 @@ def test_live_corpus_reports_its_classes(planning_state: types.ModuleType) -> No
     assert sum(counts.values()) == len(corpus.findings)
 
 
-def test_live_corpus_holds_no_batch_and_keeps_its_tolerated_warnings(
+def test_live_corpus_validates_batches_and_keeps_its_tolerated_warnings(
     planning_state: types.ModuleType,
 ) -> None:
-    """The batch schema is silent on the live corpus and narrows no tolerance.
-
-    The compatibility window's control: no live record is a member, no batch
-    refusal class fires, every declared ``type`` is inside the closed
-    vocabulary, and each record missing ``type`` or ``priority`` keeps exactly
-    one ``schema-missing-field`` warning instead of gaining a second finding or
-    a refused record.
-    """
+    """Validate live batch relationships and preserve legacy schema warnings."""
     corpus = planning_state.load_corpus(_REPO_ROOT)
     assert corpus.failures == ()
-    assert [task.id for task in corpus.tasks if task.batch_parent is not None] == []
-    assert [task.id for task in corpus.tasks if task.batch_context is not None] == []
 
     firing = {finding.check for finding in corpus.findings}
     batch_classes = {

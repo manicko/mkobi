@@ -1,0 +1,44 @@
+id: "465"
+title: "Show the cutoff for incomplete chart years"
+roadmap_milestone: DAI-02
+objective: OBJ-023
+type: implementation
+status: blocked
+priority: normal
+risk: medium
+executor: frontend-implementor
+batch_parent: "461"
+depends_on:
+  - "464"
+blocked_by: "464"
+source_reference: .ai/problems/05_dashboard_chart_presentation_problems.md
+source_section: "Show the cutoff date for an incomplete latest year"
+source_findings:
+  - "DCP-05"
+
+description: "Carry the accepted coverage source established by 462 to the visible year label or on-chart caption for every eligible chart."
+
+files:
+  - path: frontend/src/features/dashboards/ui/managed/ManagedChartCard.tsx
+    targets:
+      - type: symbol
+        name: ManagedChartCard
+  - path: frontend/src/features/dashboards/ui/charts/managedChartV2Figure.ts
+  - path: frontend/src/features/dashboards/ui/charts/managedChartConversion.ts
+
+acceptance_criteria:
+  - "A latest year covered through November 30 shows exactly `2026 (по 30.11)` with an inclusive, zero-padded date. A complete year shows the year only."
+  - "Cutoff follows the actual displayed chart coverage after Apply. Draft edits and unknown coverage cannot produce a false date. Respect partial periods, timezone boundaries, and the empty chart state."
+  - "Reuse the accepted response path and verify no extra chart request or inference from the client clock."
+acceptance_evidence:
+  - "Figure and renderer checks for complete, incomplete and unknown coverage, including a filtered cutoff and the visible fallback caption."
+tests_to_run:
+  - ".\\Makefile.ps1 fe-test-fast managedChartPlotValues.test.ts managedChartConversion.test.ts ManagedChartRenderer.test.tsx ChartRenderer.test.tsx ManagedChartCard.test.tsx"
+  - "npm --prefix frontend run build"
+
+documentation_impact:
+  affected:
+    - path: docs/07-frontend/architecture.md
+      action: "Document chart-level cutoff source and label placement."
+    - path: docs/02-dashboards/dashboards-managed-query-api.md
+      action: "Update the coverage contract if the verified solution changes the response shape."

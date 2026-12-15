@@ -1,0 +1,46 @@
+id: "469"
+title: "Remove the confirmed success chip from the dashboard"
+roadmap_milestone: DAI-02
+objective: OBJ-024
+type: implementation
+status: blocked
+priority: normal
+risk: medium
+executor: frontend-implementor
+batch_parent: "467"
+depends_on:
+  - "468"
+blocked_by: "468"
+source_reference: .ai/problems/05_dashboard_chart_presentation_problems.md
+source_section: "Remove the post-upload chip from the dashboard"
+source_findings:
+  - "DCP-06"
+
+description: "Remove the element confirmed by 468. If it is the persisted success line implemented in task 368, the December 15 owner instruction supersedes its visible publication-success requirement."
+
+files:
+  - path: frontend/src/features/dashboards/ui/managed/ManagedDashboardActions.tsx
+    targets:
+      - type: symbol
+        name: ManagedDashboardActions
+  - path: frontend/src/features/dashboards/ui/managed/managedDataActionsState.ts
+    targets:
+      - type: symbol
+        name: UPLOAD_PUBLISHED_MESSAGE
+
+acceptance_criteria:
+  - "A settled publication renders the new dashboard data without the chip or replacement badge. Remount, navigation and reload with a legacy stored success record also show no chip."
+  - "Verify failed upload and failed refresh feedback, stale-response guards and reset recovery through the existing component paths."
+  - "Record the scoped successor to THF-06 if the removed element is the line governed by that ruling."
+acceptance_evidence:
+  - "Lifecycle component tests for new, restored and failed outcomes, and rendered success evidence from a disposable dashboard."
+tests_to_run:
+  - ".\\Makefile.ps1 fe-test-fast managedDashboardActions.test.tsx"
+  - "npm --prefix frontend run build"
+
+documentation_impact:
+  affected:
+    - path: docs/07-frontend/upload-ui.md
+      action: "Update the dashboard success feedback and its relationship to recovery messages."
+    - path: docs/00-overview/decision-register.md
+      action: "Record the owner decision superseding the visible success-chip obligation if THF-06 governs the confirmed element."

@@ -73,6 +73,7 @@ credential. The registry wins on any disagreement, and prose outside the markers
 | [MAINT-01](roadmap/r-06-maintenance-quality.md#maint-01) | in-progress | tech-lead | 4 | 443 - Diagnose and fix the mixed-session defect that hangs `test-fresh` |
 | [EB-01](roadmap/r-07-execution-batch.md#eb-01) | in-progress | tech-lead | 2 | 414 blocked - prerequisite 413 is blocked: external blocker: Owner `maintainer`. The blocker is the integration of this branch into `feat/react` at a recorded revision, not a missing ruling and not a missing `PERF` record: `feat/react` at `00d79b5c` carries the `PERF-01` (accepted), `PERF-02` (accepted) and `MAINT-01` (in-progress) rows and the upstream live todo tasks `383`-`396`, and this branch carries those live tasks renumbered `443`-`453` (the mapping is recorded in plan 97's header) with the PWF-01 receipt collision resolved. The migration still cannot run against an un-integrated tree: its record must be read on the recorded integrated revision, and `finish` (the D-17-1 gate: `check` and the full test suite on the rebased tip before `feat/react` moves) must land this branch there. `PERF-01`'s accepted upstream records include no live task files on this tree - only the accepted milestone row and archive row exist - so the original twelve-record negative control cannot be dispatched here; that fact is recorded in this task and the migration plan rather than filled in. Until the integration lands this task and task `414` stay blocked and are reported as blocked with owner `maintainer`, never as passed by omission. |
 | [M03](roadmap/r-02-m03-release.md#m03) | blocked | maintainer | 2 | Maintainer publishes the PR workflow, runs the hosted pilot, and supplies the registry and rollback inputs |
+| [DAI-02](roadmap/r-05-dashboard-interaction-architecture.md#dai-02) | planned | tech-lead | 10 | 461 - Deliver shared dashboard chart presentation |
 | [MNT-01](roadmap/r-08-maintenance.md#mnt-01) | planned | tech-lead | 0 | No open task names this milestone; owner must plan work or record the decision |
 | [MNT-02](roadmap/r-08-maintenance.md#mnt-02) | planned | maintainer | 1 | 435 blocked - The maintainer's push of the integrated `feat/react` branch. Nothing is pushed now, so no hosted CI run exists at an integrated revision; readiness clears only when that run exists, not when a workflow file is re-read. |
 <!-- END:now -->
@@ -91,6 +92,7 @@ credential. The registry wins on any disagreement, and prose outside the markers
 | [TRR-01](roadmap/r-04-theiss-row-reduction.md#trr-01) | in-progress | tech-lead | active 3, rejected 1 | 3 / 2 / 1 | 448 - Make a corpus-scale APPEND startable: the append-overlap pass must not outlive the execution lease |
 | [TRR-02](roadmap/r-04-theiss-row-reduction.md#trr-02) | in-progress | tech-lead | active 3 | 11 / 7 / 4 | 309 - Verify Theiss aggregate optimization parity and performance |
 | [DAI-01](roadmap/r-05-dashboard-interaction-architecture.md#dai-01) | in-progress | tech-lead | active 1 | 1 / 1 / 0 | 382 - Verify integrated interaction and performance |
+| [DAI-02](roadmap/r-05-dashboard-interaction-architecture.md#dai-02) | planned | tech-lead | active 2 | 10 / 2 / 0 | 461 - Deliver shared dashboard chart presentation |
 | [MAINT-01](roadmap/r-06-maintenance-quality.md#maint-01) | in-progress | tech-lead | none | 4 / 3 / 0 | 443 - Diagnose and fix the mixed-session defect that hangs `test-fresh` |
 | [EB-01](roadmap/r-07-execution-batch.md#eb-01) | in-progress | tech-lead | active 1 | 2 / 0 / 2 | 414 blocked - prerequisite 413 is blocked: external blocker: Owner `maintainer`. The blocker is the integration of this branch into `feat/react` at a recorded revision, not a missing ruling and not a missing `PERF` record: `feat/react` at `00d79b5c` carries the `PERF-01` (accepted), `PERF-02` (accepted) and `MAINT-01` (in-progress) rows and the upstream live todo tasks `383`-`396`, and this branch carries those live tasks renumbered `443`-`453` (the mapping is recorded in plan 97's header) with the PWF-01 receipt collision resolved. The migration still cannot run against an un-integrated tree: its record must be read on the recorded integrated revision, and `finish` (the D-17-1 gate: `check` and the full test suite on the rebased tip before `feat/react` moves) must land this branch there. `PERF-01`'s accepted upstream records include no live task files on this tree - only the accepted milestone row and archive row exist - so the original twelve-record negative control cannot be dispatched here; that fact is recorded in this task and the migration plan rather than filled in. Until the integration lands this task and task `414` stay blocked and are reported as blocked with owner `maintainer`, never as passed by omission. |
 | [MNT-01](roadmap/r-08-maintenance.md#mnt-01) | planned | tech-lead | active 1 | 0 / 0 / 0 | No open task names this milestone; owner must plan work or record the decision |
@@ -103,6 +105,7 @@ Non-milestone and deferred work: OBJ-001 (achieved), OBJ-015 (achieved), OBJ-016
 ```mermaid
 flowchart TD
     m_DAI_01["DAI-01 · Dashboard interaction architecture and filter performance · in-progress"]
+    m_DAI_02["DAI-02 · Shared dashboard presentation and upload feedback · planned"]
     m_EB_01["EB-01 · Execution batches for coordinated decision cycles · in-progress"]
     m_IA_01["IA-01 · Identity and access remediation · in-progress"]
     m_M03["M03 · Hosted CI, dependency reports and release qualification · blocked"]
@@ -135,7 +138,11 @@ flowchart TD
     o_OBJ_020["OBJ-020 · active"]
     o_OBJ_021["OBJ-021 · achieved"]
     o_OBJ_022["OBJ-022 · achieved"]
+    o_OBJ_023["OBJ-023 · active"]
+    o_OBJ_024["OBJ-024 · active"]
     m_DAI_01 --> o_OBJ_008
+    m_DAI_02 --> o_OBJ_023
+    m_DAI_02 --> o_OBJ_024
     m_EB_01 --> o_OBJ_014
     m_IA_01 --> o_OBJ_004
     m_M03 --> o_OBJ_005
@@ -152,8 +159,8 @@ flowchart TD
     m_TRR_02 --> o_OBJ_012
     classDef milestone fill:#e0e7ff,stroke:#6366f1,color:#000000
     classDef objective fill:#fef3c7,stroke:#d97706,color:#000000
-    class m_DAI_01,m_EB_01,m_IA_01,m_M03,m_MAINT_01,m_MNT_01,m_MNT_02,m_PA_ING_05,m_PA_ING_06,m_TRR_01,m_TRR_02 milestone
-    class o_OBJ_001,o_OBJ_002,o_OBJ_003,o_OBJ_004,o_OBJ_005,o_OBJ_006,o_OBJ_007,o_OBJ_008,o_OBJ_009,o_OBJ_010,o_OBJ_011,o_OBJ_012,o_OBJ_013,o_OBJ_014,o_OBJ_015,o_OBJ_016,o_OBJ_017,o_OBJ_018,o_OBJ_019,o_OBJ_020,o_OBJ_021,o_OBJ_022 objective
+    class m_DAI_01,m_DAI_02,m_EB_01,m_IA_01,m_M03,m_MAINT_01,m_MNT_01,m_MNT_02,m_PA_ING_05,m_PA_ING_06,m_TRR_01,m_TRR_02 milestone
+    class o_OBJ_001,o_OBJ_002,o_OBJ_003,o_OBJ_004,o_OBJ_005,o_OBJ_006,o_OBJ_007,o_OBJ_008,o_OBJ_009,o_OBJ_010,o_OBJ_011,o_OBJ_012,o_OBJ_013,o_OBJ_014,o_OBJ_015,o_OBJ_016,o_OBJ_017,o_OBJ_018,o_OBJ_019,o_OBJ_020,o_OBJ_021,o_OBJ_022,o_OBJ_023,o_OBJ_024 objective
 ```
 
 ## Milestone hierarchies
@@ -562,6 +569,77 @@ flowchart TD
     class t_382 task
 ```
 
+### DAI-02 · Shared dashboard presentation and upload feedback
+
+```mermaid
+flowchart TD
+    b_461["461 · batch · ready · tech-lead"]
+    b_467["467 · batch · ready · tech-lead"]
+    m_DAI_02["DAI-02 · Shared dashboard presentation and upload feedback · planned"]
+    o_OBJ_023["OBJ-023 · active"]
+    o_OBJ_024["OBJ-024 · active"]
+    t_462["462 · pending · research"]
+    t_463["463 · pending · implementation"]
+    t_464["464 · pending · implementation"]
+    t_465["465 · pending · implementation"]
+    t_466["466 · pending · verification"]
+    t_468["468 · pending · research"]
+    t_469["469 · pending · implementation"]
+    t_470["470 · pending · verification"]
+    b_461 ==> t_462
+    b_461 ==> t_463
+    b_461 ==> t_464
+    b_461 ==> t_465
+    b_461 ==> t_466
+    b_467 ==> t_468
+    b_467 ==> t_469
+    b_467 ==> t_470
+    m_DAI_02 --> o_OBJ_023
+    m_DAI_02 --> o_OBJ_024
+    o_OBJ_023 --> b_461
+    o_OBJ_024 --> b_467
+    classDef batch fill:#cffafe,stroke:#0891b2,color:#000000
+    classDef milestone fill:#e0e7ff,stroke:#6366f1,color:#000000
+    classDef objective fill:#fef3c7,stroke:#d97706,color:#000000
+    classDef task fill:#cfe8ff,stroke:#2f6f9f,color:#000000
+    class b_461,b_467 batch
+    class m_DAI_02 milestone
+    class o_OBJ_023,o_OBJ_024 objective
+    class t_462,t_463,t_464,t_465,t_466,t_468,t_469,t_470 task
+```
+
+#### Batch 461 internal order
+
+```mermaid
+flowchart LR
+    t_462["462 · pending · research"]
+    t_463["463 · pending · implementation"]
+    t_464["464 · pending · implementation"]
+    t_465["465 · pending · implementation"]
+    t_466["466 · pending · verification"]
+    t_462 --> t_463
+    t_463 --> t_464
+    t_463 --> t_466
+    t_464 --> t_465
+    t_464 --> t_466
+    t_465 --> t_466
+    classDef task fill:#cfe8ff,stroke:#2f6f9f,color:#000000
+    class t_462,t_463,t_464,t_465,t_466 task
+```
+
+#### Batch 467 internal order
+
+```mermaid
+flowchart LR
+    t_468["468 · pending · research"]
+    t_469["469 · pending · implementation"]
+    t_470["470 · pending · verification"]
+    t_468 --> t_469
+    t_469 --> t_470
+    classDef task fill:#cfe8ff,stroke:#2f6f9f,color:#000000
+    class t_468,t_469,t_470 task
+```
+
 ### MAINT-01 · Test environment and queue hygiene
 
 ```mermaid
@@ -860,6 +938,14 @@ flowchart LR
     t_457["457 · done · research"]
     t_458["458 · done · implementation"]
     t_460["460 · done · implementation"]
+    t_462["462 · pending · research"]
+    t_463["463 · pending · implementation"]
+    t_464["464 · pending · implementation"]
+    t_465["465 · pending · implementation"]
+    t_466["466 · pending · verification"]
+    t_468["468 · pending · research"]
+    t_469["469 · pending · implementation"]
+    t_470["470 · pending · verification"]
     g_external_282_0 -.-> t_282
     g_external_413_0 -.-> t_413
     g_external_435_0 -.-> t_435
@@ -1084,12 +1170,20 @@ flowchart LR
     t_458 --> t_282
     t_458 --> t_460
     t_460 --> t_282
+    t_462 --> t_463
+    t_463 --> t_464
+    t_463 --> t_466
+    t_464 --> t_465
+    t_464 --> t_466
+    t_465 --> t_466
+    t_468 --> t_469
+    t_469 --> t_470
     classDef blocker fill:#fdecea,stroke:#c0392b,color:#7b241c
     classDef done fill:#e8f5e9,stroke:#2e7d32,color:#1b5e20
     classDef task fill:#cfe8ff,stroke:#2f6f9f,color:#000000
     class g_external_282_0,g_external_413_0,g_external_435_0,g_external_458_0,g_milestone_M03,g_unresolved_028_0,g_unresolved_106_0,g_unresolved_154_0,g_unresolved_187_0,g_unresolved_210_1,g_unresolved_216_0,g_unresolved_216_1 blocker
     class t_028,t_106,t_154,t_187,t_208,t_209,t_248,t_251,t_259,t_260,t_262,t_263,t_264,t_265,t_267,t_268,t_269,t_270,t_271,t_273,t_274,t_275,t_276,t_277,t_278,t_279,t_280,t_281,t_282,t_283,t_284,t_289,t_290,t_293,t_294,t_295,t_296,t_301,t_302,t_306,t_307,t_308,t_310,t_311,t_312,t_313,t_318,t_319,t_320,t_321,t_322,t_323,t_324,t_325,t_326,t_327,t_328,t_329,t_330,t_331,t_332,t_333,t_334,t_335,t_336,t_337,t_340,t_341,t_342,t_343,t_344,t_345,t_346,t_347,t_348,t_349,t_350,t_351,t_352,t_353,t_354,t_355,t_356,t_357,t_363,t_364,t_366,t_367,t_368,t_369,t_370,t_371,t_372,t_373,t_374,t_375,t_376,t_377,t_378,t_379,t_380,t_381,t_405,t_406,t_407,t_408,t_409,t_410,t_411,t_412,t_434,t_436,t_456,t_457,t_458,t_460 done
-    class t_210,t_216,t_252,t_309,t_314,t_315,t_316,t_338,t_358,t_359,t_360,t_361,t_362,t_365,t_382,t_413,t_414,t_435,t_443,t_446,t_447,t_448,t_449,t_450 task
+    class t_210,t_216,t_252,t_309,t_314,t_315,t_316,t_338,t_358,t_359,t_360,t_361,t_362,t_365,t_382,t_413,t_414,t_435,t_443,t_446,t_447,t_448,t_449,t_450,t_462,t_463,t_464,t_465,t_466,t_468,t_469,t_470 task
 ```
 
 ## Legend
@@ -1099,13 +1193,18 @@ Colour is an entity cue; the label carries the state.
 - `milestone` — purple: a current milestone.
 - `objective` — amber: a durable objective.
 - `task` — light blue: open task work.
+- `batch` — teal: a batch parent that dispatches its members.
 - `decision` — green: a decision that gates a continuation.
 - `blocker` — red: an owned blocker or an unresolved reference.
 - `gate` — dashed white: an external gate, receipt or planned stage.
 - `done` — green-grey: a delivered or accepted task.
 - `cancelled` — grey: a cancelled or superseded task.
 - Task states: `pending`, `ready`, `blocked`, `in_progress`, `awaiting_acceptance`, `awaiting_decision`, `done`, `accepted`, `cancelled`, `superseded`.
-- Arrows: `-->` a live task prerequisite; `-.->` a non-task gate, an external input, or an unresolved or retired prerequisite.
+- Membership (`-->`): a milestone or objective holds its children; drawn only in the milestone hierarchy.
+- Orchestration (`==>`): a batch parent is the dispatch entry for each member; drawn only in the hierarchy, from the parent to its members.
+- Scheduling (`-->`): a task cannot start before another; drawn only in the dependency graph and each batch's internal graph.
+- External gate (`-.->`): a non-task prerequisite; drawn only in the dependency graph and each batch's internal graph.
+- Membership and scheduling both use a solid arrow because they live in different diagrams; orchestration is thick so a reader never has to infer it.
 
 ## Integrity findings
 

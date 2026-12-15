@@ -1,0 +1,43 @@
+id: "464"
+title: "Make weekly previous-year comparisons distinct"
+roadmap_milestone: DAI-02
+objective: OBJ-023
+type: implementation
+status: blocked
+priority: normal
+risk: medium
+executor: frontend-implementor
+batch_parent: "461"
+depends_on:
+  - "463"
+blocked_by: "463"
+source_reference: .ai/problems/05_dashboard_chart_presentation_problems.md
+source_section: "Make the previous-year weekly comparison line distinct"
+source_findings:
+  - "DCP-04"
+
+description: "Use a solid, marker-free comparison trace that is visible over weekly bars in supported palettes."
+
+files:
+  - path: frontend/src/features/dashboards/ui/charts/managedChartConversion.ts
+    targets:
+      - type: symbol
+        name: convertManagedChartPresentation
+  - path: frontend/src/features/dashboards/ui/charts/managedChartV2Figure.ts
+  - path: frontend/src/features/dashboards/ui/charts/managedChartPlotValues.ts
+    targets:
+      - type: symbol
+        name: COMPARISON_LINE_COLOR
+
+acceptance_criteria:
+  - "The prior-year series uses a solid visible stroke with no markers across weekly figure paths."
+  - "Verify the same comparison weeks, missing-week gaps, legend behavior and formatted hover values."
+acceptance_evidence:
+  - "Trace assertions and a rendered comparison on the reported palette and another supported palette."
+tests_to_run:
+  - ".\\Makefile.ps1 fe-test-fast managedChartPlotValues.test.ts managedChartConversion.test.ts ManagedChartRenderer.test.tsx ChartRenderer.test.tsx ManagedChartCard.test.tsx"
+
+documentation_impact:
+  affected:
+    - path: docs/07-frontend/architecture.md
+      action: "Document the shared previous-year weekly styling default."

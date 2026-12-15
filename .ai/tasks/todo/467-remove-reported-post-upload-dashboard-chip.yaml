@@ -1,0 +1,42 @@
+id: "467"
+title: "Remove the reported post-upload dashboard chip"
+roadmap_milestone: DAI-02
+objective: OBJ-024
+type: batch
+status: pending
+priority: normal
+risk: low
+executor: tech-lead
+depends_on: []
+batch_context:
+  objectives:
+    - "OBJ-024"
+  acceptance_criteria:
+    - "A published upload leaves a usable, refreshed dashboard without the reported chip."
+  constraints:
+    - "Keep failure and refresh recovery reachable and test new and stored outcomes."
+  findings:
+    - "DCP-06"
+  decisions:
+    - "Remove the reported chip entirely from the dashboard."
+  expected_evidence:
+    - "Confirmed UI target, passing lifecycle tests and independent visual verification."
+source_reference: .ai/problems/05_dashboard_chart_presentation_problems.md
+source_section: "Remove the post-upload chip from the dashboard"
+source_findings:
+  - "DCP-06"
+
+description: "Resolve the reported dashboard chrome issue through component identification, a scoped fix and independent verification."
+
+acceptance_criteria:
+  - "After successful upload, the dashboard shows fresh data without the reported chip, including after reload, and refresh or publication failures remain actionable."
+acceptance_evidence:
+  - "Independent validation report for OBJ-024/C1 against the identified component and real publication lifecycle."
+tests_to_run:
+  - ".\\Makefile.ps1 fe-test-fast managedDashboardActions.test.tsx"
+  - "npm --prefix frontend run build"
+
+documentation_impact:
+  affected:
+    - path: docs/07-frontend/upload-ui.md
+      action: "Update the confirmed upload feedback contract through task 469."

@@ -56,3 +56,8 @@ The registry names the plan pointer
 dispatch order and dependency edges, the rulings it is bound by and the exit
 criteria this milestone is accepted against; the task queue is the only record of
 the task state, joined through `roadmap_milestone`.
+
+## DAI-02
+
+See the [milestone registry](../../.ai/roadmap.yaml) for shared dashboard presentation
+and upload feedback. The [generated roadmap](../ROADMAP.md) shows the task order.

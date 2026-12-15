@@ -1,0 +1,32 @@
+id: "470"
+title: "Verify dashboard upload feedback after chip removal"
+roadmap_milestone: DAI-02
+objective: OBJ-024
+type: verification
+status: pending
+priority: normal
+risk: low
+executor: validator
+batch_parent: "467"
+depends_on:
+  - "469"
+verifies: ["469"]
+source_reference: .ai/problems/05_dashboard_chart_presentation_problems.md
+source_section: "Acceptance for finding 6"
+source_findings:
+  - "DCP-06"
+
+description: "Independently verify the confirmed chip is absent and the dashboard still recovers after upload failures."
+
+acceptance_criteria:
+  - "On an isolated dashboard, verify publication displays fresh data, then reload and confirm the chip stays absent."
+  - "Verify failure and refresh-retry behavior with component fixtures. Record OBJ-024/C1 evidence at the tested revision and return regressions to task 469."
+acceptance_evidence:
+  - "Independent upload validation report including settled, restored and failure outcomes."
+tests_to_run:
+  - ".\\Makefile.ps1 fe-test-fast managedDashboardActions.test.tsx"
+  - "npm --prefix frontend run build"
+failure_action: "Return failures and pinned evidence to the owning implementation task."
+
+documentation_impact:
+  no_impact_reason: "The validator verifies the revised guidance and records results. Task 469 owns the product documentation."
