@@ -797,13 +797,12 @@ function weeklyBarsWithPriorLine(
   }
   const priorTrace: Partial<Data> = {
     type: 'scatter',
-    mode: 'lines+markers',
+    mode: 'lines',
     name: 'Prior ISO year total',
     x: weeks.map((week) => week.label),
     y: priorY,
     connectgaps: false,
-    line: { color: COMPARISON_LINE_COLOR, dash: 'dot' },
-    marker: { color: COMPARISON_LINE_COLOR },
+    line: { color: COMPARISON_LINE_COLOR, width: 2 },
     customdata: priorHover,
     hovertemplate: `%{x}<br>%{customdata}<extra>%{fullData.name}</extra>`,
   }

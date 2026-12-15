@@ -389,6 +389,17 @@ and no database-side rounding is applied. Hidden value axes stay hidden. The
 legacy unmanaged renderer (`ChartRenderer.tsx`/`chartConversion.ts`) is outside
 this managed presentation policy and remains unchanged.
 
+**Previous-year weekly comparison style is shared.** Both managed weekly figures
+— V1 `weeklyBarsWithPriorLine` and V2 `marketStack` — draw the prior ISO-year
+total as one solid, marker-free trace (`mode: 'lines'`, no marker trace) using
+the shared `COMPARISON_LINE_COLOR = '#000000'` token with a 2 px stroke, chosen
+from palette contrast evidence (21:1 against the white plot background and at
+least 2.92:1 against every supported palette bar fill, versus 1.02:1 for the
+former grey). The trace keeps the same ISO-week category ids and legend name,
+`connectgaps: false` preserves missing-week gaps, and hover values inherit the
+numeric display policy above (grouped whole amounts with typed unavailable
+reasons).
+
 Each V2 renderer reports its measured content-host width through the optional
 `onContentWidth(chartId, width)` callback. The view resolves paired sections from
 their own members' widths, sharing wrapping, gutters and row spacing. Card chrome

@@ -130,6 +130,31 @@ function expectSharedAmountAxis(axis: unknown): void {
   expect(contract.ticktext).toEqual(contract.tickvals?.map((value) => formatAbsoluteLabel(value)))
 }
 
+interface ComparisonTraceProbe {
+  type?: string
+  mode?: string
+  name?: string
+  x?: string[]
+  y?: Array<number | null>
+  connectgaps?: boolean
+  line?: { color?: string; dash?: string; width?: number }
+  marker?: unknown
+  customdata?: string[]
+  hovertemplate?: string
+  legendrank?: number
+}
+
+function expectSolidComparisonTrace(trace: ComparisonTraceProbe): void {
+  expect(trace.type).toBe('scatter')
+  expect(trace.mode).toBe('lines')
+  expect(trace.name).toBe('Prior ISO year total')
+  expect(trace.connectgaps).toBe(false)
+  expect(trace.line).toMatchObject({ color: '#000000', width: 2 })
+  expect(trace.line?.color).toBe(COMPARISON_LINE_COLOR)
+  expect(trace.line?.dash).toBeUndefined()
+  expect(trace.marker).toBeUndefined()
+}
+
 describe('group colors', () => {
   it('keys colors on group id, never on label', () => {
     const colors = buildGroupColorMap([
@@ -429,10 +454,13 @@ describe('weekly stacked bars with a prior line (G04)', () => {
     expect(figure.layout.xaxis).toMatchObject({ categoryorder: 'array', categoryarray: ['2025-W01', '2026-W01'] })
     expect(figure.layout.annotations).toHaveLength(2)
     expect(figure.layout.annotations).toMatchObject([{ x: 1, y: 0, text: '0' }, { x: 0, y: 319, text: '319' }])
-    expect(figure.data[1]).toMatchObject({ y: [null, null], line: { color: '#7f7f7f' }, connectgaps: false })
+    const prior = figure.data[1] as ComparisonTraceProbe
+    expectSolidComparisonTrace(prior)
+    expect(prior.x).toEqual(['2025-W01', '2026-W01'])
+    expect(prior.y).toEqual([null, null])
   })
 
-  it('renders stacked bars plus a gray prior-ISO-total line', () => {
+  it('renders stacked bars plus a solid black prior-ISO-total line', () => {
     const figure = convertManagedChart(
       chart({ kind: 'bar_line', period: 'iso_week_previous_year' }),
       result({
@@ -449,17 +477,12 @@ describe('weekly stacked bars with a prior line (G04)', () => {
     )
     const names = figure.data.map((trace) => (trace as { name: string }).name)
     expect(names).toContain('Prior ISO year total')
-    const prior = figure.data[figure.data.length - 1] as {
-      type: string
-      y: unknown[]
-      connectgaps: boolean
-      line: { color: string }
-    }
-    expect(prior.type).toBe('scatter')
+    const prior = figure.data[figure.data.length - 1] as ComparisonTraceProbe
+    expectSolidComparisonTrace(prior)
     // The null comparison is a gap with its reason, and never connects across it.
+    expect(prior.x).toEqual(['2025-W01', '2025-W02'])
     expect(prior.y).toEqual([40, null])
-    expect(prior.connectgaps).toBe(false)
-    expect(prior.line.color).toBe(COMPARISON_LINE_COLOR)
+    expect(prior.customdata).toEqual(['40', 'missing_iso_week'])
   })
 
   it('keeps the ISO year/week pair labels in returned order', () => {
@@ -1400,12 +1423,17 @@ describe('marked sparse chart figures', () => {
       annotations: [{ key: 'last-total', kind: 'stack_total', dimensions: { iso_year: 2024, iso_week: 3 }, value: known(0) }],
     })
     const figure = convertManagedChart(chart({ kind: 'bar_line', period: 'iso_week_previous_year', show_totals: true }), fixture, v2)
-    expect(figure.data).toMatchObject([
+    expect(figure.data).toHaveLength(3)
+    expect(figure.data.slice(0, 2)).toMatchObject([
       { type: 'bar', name: 'A', legendrank: 2, x: ['2024-W01', '2024-W02'], y: [12, 5], textangle: -90 },
       { type: 'bar', name: 'Others', legendrank: 1, x: ['2024-W03'], y: [0] },
-      { type: 'scatter', legendrank: 3, x: ['2024-W01', '2024-W02', '2024-W03'], y: [33, null, 0], connectgaps: false,
-        line: { color: COMPARISON_LINE_COLOR }, customdata: ['33', 'no prior-period data', '0'] },
     ])
+    const prior = figure.data[2] as ComparisonTraceProbe
+    expectSolidComparisonTrace(prior)
+    expect(prior).toMatchObject({
+      legendrank: 3, x: ['2024-W01', '2024-W02', '2024-W03'], y: [33, null, 0],
+      customdata: ['33', 'no prior-period data', '0'],
+    })
     expect(figure.layout.legend).toMatchObject({ orientation: 'v', traceorder: 'normal' })
     expect(figure.layout.annotations).toMatchObject([{ x: 2, y: 0 }])
   })
@@ -1491,8 +1519,11 @@ describe('shared numeric display policy across managed paths (task 463)', () => 
     expect(bars.x).toEqual(['2024-W01', '2024-W02'])
     expect(bars.text).toEqual(['12\u202F346', '-12\u202F346'])
     expect(bars.customdata).toEqual(['12\u202F346', '-12\u202F346'])
-    const prior = figure.data[1] as { customdata: string[] }
+    const prior = figure.data[1] as ComparisonTraceProbe
+    expectSolidComparisonTrace(prior)
     expect(prior.customdata).toEqual(['-12\u202F346', 'no_prior_data'])
+    expect(prior.x).toEqual(['2024-W01', '2024-W02'])
+    expect(prior.y).toEqual([-12345.6, null])
     expect(figure.layout.annotations).toMatchObject([
       { text: '1\u202F234\u202F568', hovertext: '1\u202F234\u202F568' },
     ])
@@ -1524,8 +1555,11 @@ describe('shared numeric display policy across managed paths (task 463)', () => 
       '2024-W01 · A<br>Value 12\u202F346<br>Share 34%<br>Total 1\u202F234\u202F568',
       '2024-W02 · A<br>Value 0<br>Share 0%<br>Total Total unavailable: no data observed',
     ])
-    const prior = figure.data[1] as { customdata: string[] }
+    const prior = figure.data[1] as ComparisonTraceProbe
+    expectSolidComparisonTrace(prior)
     expect(prior.customdata).toEqual(['-12\u202F346', 'no prior-period data'])
+    expect(prior.x).toEqual(['2024-W01', '2024-W02'])
+    expect(prior.y).toEqual([-12345.6, null])
     const axis = figure.layout.xaxis as { tickvals?: string[]; ticktext?: string[] }
     expect(axis.tickvals).toEqual(['2024-W01', '2024-W02'])
     expect(axis.ticktext).toEqual(['01/01/2024', '08/01/2024'])
@@ -1604,6 +1638,48 @@ describe('shared numeric display policy across managed paths (task 463)', () => 
     expect((figure.layout.xaxis2 as { ticktext?: string[] }).ticktext?.some((text) => text.includes('\u202F'))).toBe(true)
     expect((figure.layout.yaxis2 as { ticktext?: string[] }).ticktext?.some((text) => text.includes('\u202F'))).toBe(true)
   })
+})
+
+describe('previous-year weekly comparison styling (task 464)', () => {
+  function weeklyFixture(): ChartResult {
+    return result({
+      groups: [BRAND_A],
+      rows: [
+        row({ iso_year: 2024, iso_week: 1, group: BRAND_A.id }, { value: known(30) }),
+        row({ iso_year: 2024, iso_week: 2, group: BRAND_A.id }, { value: known(20) }),
+      ],
+      comparisons: [
+        { key: { iso_year: 2024, iso_week: 1, group: BRAND_A.id }, values: { prior: known(12345.6) } },
+        { key: { iso_year: 2024, iso_week: 2, group: BRAND_A.id }, values: { prior: { value: null, reason: 'missing_iso_week' } } },
+      ],
+    })
+  }
+
+  it('draws the V1 comparison solid and marker-free with weeks, gap and formatted hover preserved', () => {
+    const figure = convertManagedChart(chart({ kind: 'bar_line', period: 'iso_week_previous_year' }), weeklyFixture())
+    const prior = figure.data[figure.data.length - 1] as ComparisonTraceProbe
+    expectSolidComparisonTrace(prior)
+    expect(prior.x).toEqual(['2024-W01', '2024-W02'])
+    expect(prior.y).toEqual([12345.6, null])
+    expect(prior.customdata).toEqual(['12\u202F346', 'missing_iso_week'])
+    expect(prior.hovertemplate).toBe('%{x}<br>%{customdata}<extra>%{fullData.name}</extra>')
+  })
+
+  it.each(['D', 'B'] as const)(
+    'draws the V2 comparison solid and marker-free in palette %s with weeks, gap and formatted hover preserved',
+    (paletteId) => {
+      const figure = convertManagedChart(
+        chart({ kind: 'bar_line', period: 'iso_week_previous_year' }), weeklyFixture(), { ...v2, paletteId },
+      )
+      const prior = figure.data[figure.data.length - 1] as ComparisonTraceProbe
+      expectSolidComparisonTrace(prior)
+      expect(prior.legendrank).toBe(2)
+      expect(prior.x).toEqual(['2024-W01', '2024-W02'])
+      expect(prior.y).toEqual([12345.6, null])
+      expect(prior.customdata).toEqual(['12\u202F346', 'missing ISO week'])
+      expect(prior.hovertemplate).toBe('%{x}<br>%{customdata}<extra>%{fullData.name}</extra>')
+    },
+  )
 })
 
 describe('marked native scatter axes', () => {

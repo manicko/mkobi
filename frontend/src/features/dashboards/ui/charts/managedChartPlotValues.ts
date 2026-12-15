@@ -1,7 +1,8 @@
 import type { TypedValue } from '../../../../shared/types/managedDashboard.types'
 import { DashboardQueryValueReason } from '../../../../shared/types/enums'
 
-export const COMPARISON_LINE_COLOR = '#7f7f7f'
+/** The shared high-contrast stroke for the prior-year weekly comparison line. */
+export const COMPARISON_LINE_COLOR = '#000000'
 
 export const UNAVAILABLE_REASON_TEXT: Record<DashboardQueryValueReason, string> = {
   [DashboardQueryValueReason.NO_DATA]: 'no data observed',

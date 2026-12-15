@@ -3,6 +3,7 @@ import type { PackageChartDefinition } from '../../../../shared/types/api.types'
 import type { ChartResult, GroupIdentity, TypedRow } from '../../../../shared/types/managedDashboard.types'
 import { brandGroupId } from '../../../../shared/types/managedDashboard.types'
 import {
+  COMPARISON_LINE_COLOR,
   formatAbsoluteLabel,
   formatDurationAverage,
   formatPercent,
@@ -27,6 +28,12 @@ interface TraceProbe {
 function tracesOf(figure: ReturnType<typeof convertManagedChart>): ReadonlyArray<TraceProbe> {
   return figure.data as unknown as ReadonlyArray<TraceProbe>
 }
+
+describe('shared weekly comparison line token', () => {
+  it('uses the high-contrast black stroke chosen for weekly comparisons', () => {
+    expect(COMPARISON_LINE_COLOR).toBe('#000000')
+  })
+})
 
 describe('formatPercent rounds percentage points after converting the fraction', () => {
   it('matches the whole-number acceptance examples', () => {

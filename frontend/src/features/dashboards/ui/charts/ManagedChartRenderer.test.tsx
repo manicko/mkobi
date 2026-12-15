@@ -1099,7 +1099,7 @@ describe('ManagedChartRenderer — capability dispatch', () => {
     expect(figure.layout.barmode).toBe('stack')
   })
 
-  it('keeps the C1 G04 prior-line behavior with the gray comparison color', () => {
+  it('keeps the C1 G04 prior-line behavior with the solid black comparison line', () => {
     const { figure } = renderFigure(
       chart({ id: 'weekly', kind: 'bar_line', period: 'iso_week_previous_year' }),
       result({
@@ -1116,13 +1116,26 @@ describe('ManagedChartRenderer — capability dispatch', () => {
       }),
     )
     const prior = figure.data[figure.data.length - 1] as unknown as {
+      type?: string
+      mode?: string
       name: string
+      x?: string[]
       y: unknown[]
-      line: { color: string }
+      connectgaps?: boolean
+      line: { color: string; dash?: string; width?: number }
+      marker?: unknown
     }
+    expect(prior.type).toBe('scatter')
+    expect(prior.mode).toBe('lines')
     expect(prior.name).toBe('Prior ISO year total')
+    expect(prior.x).toEqual(['2025-W01', '2025-W02'])
     expect(prior.y).toEqual([40, null])
+    expect(prior.connectgaps).toBe(false)
     expect(prior.line.color).toBe(COMPARISON_LINE_COLOR)
+    expect(prior.line.color).toBe('#000000')
+    expect(prior.line.width).toBe(2)
+    expect(prior.line.dash).toBeUndefined()
+    expect(prior.marker).toBeUndefined()
   })
 
   it('renders a card testid anchor for the given chart id', () => {
@@ -1220,6 +1233,13 @@ describe('weekly axis labels and bar alignment (G04)', () => {
     expect(prior.x).toEqual(bars.x)
     expect(prior.y).toEqual(fallbackPrior.y)
     expect(prior.customdata).toEqual(fallbackPrior.customdata)
+    const priorStyle = prior as unknown as {
+      mode?: string; marker?: unknown; line?: { color?: string; dash?: string; width?: number }
+    }
+    expect(priorStyle.mode).toBe('lines')
+    expect(priorStyle.marker).toBeUndefined()
+    expect(priorStyle.line).toMatchObject({ color: '#000000', width: 2 })
+    expect(priorStyle.line?.dash).toBeUndefined()
     // The drawn totals keep their positions and numbers.
     expect(withStartsFigure.layout.annotations).toEqual(fallbackFigure.layout.annotations)
   })

@@ -919,9 +919,9 @@ function marketStack(
       if (id !== null && comparison.values.prior && !prior.has(id)) prior.set(id, comparison.values.prior)
     }
     traces.push({
-      type: 'scatter', mode: 'lines+markers', name: 'Prior ISO year total', legendrank: result.groups.length + 1,
+      type: 'scatter', mode: 'lines', name: 'Prior ISO year total', legendrank: result.groups.length + 1,
       x: categories, y: categories.map((id) => numericValue(prior.get(id))), connectgaps: false,
-      line: { color: COMPARISON_LINE_COLOR, dash: 'dot' }, marker: { color: COMPARISON_LINE_COLOR },
+      line: { color: COMPARISON_LINE_COLOR, width: 2 },
       customdata: categories.map((id) => valueText(prior.get(id))),
       hovertemplate: '%{x}<br>%{customdata}<extra>%{fullData.name}</extra>',
     })
