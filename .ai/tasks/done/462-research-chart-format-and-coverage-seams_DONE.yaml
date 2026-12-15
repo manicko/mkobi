@@ -77,7 +77,7 @@ residual_items:
   - id: SCOPE-LEGACY-462
     disposition: verified_no_change
     owner: tech-lead
-    detail: "Legacy/unmanaged ChartRenderer.tsx/chartConversion.ts is the preserved non-template path (DashboardView routes no package_binding there; GraphDataWithConfig has no unit or coverage metadata; no tickformat/hover contract). Verified at 1c3e74252e357a63b456e85cbe797550e02f81 that it is outside OBJ-023 dashboard templates and requires no change in 463-465; it stays as baseline regression in tests_to_run. Route back via plan-tasks/new task only if maintainer scope adds generic legacy dashboards."
+    detail: "Legacy/unmanaged ChartRenderer.tsx/chartConversion.ts is the preserved non-template path (DashboardView routes no package_binding there; GraphDataWithConfig has no unit or coverage metadata; no tickformat/hover contract). Verified at 1c3e7b74252e357a63b456e85cbe797550e02f81 that it is outside OBJ-023 dashboard templates and requires no change in 463-465; it stays as baseline regression in tests_to_run. Route back via plan-tasks/new task only if maintainer scope adds generic legacy dashboards."
 
 amendments:
   - actor: tech-lead
@@ -107,8 +107,29 @@ closure:
   state: done
   closed_by: implementor
   closed_at: 2026-12-15
-  revision: 1c3e74252e357a63b456e85cbe797550e02f81
+  revision: 1c3e7b74252e357a63b456e85cbe797550e02f81
   evidence:
     - "Durable research report `.ai/research/462-chart-format-and-coverage-seams.md` is a byte-identical copy of `.ai/tmp/462/report.md`; verdict go-with-changes with DCP-01 through DCP-05 dispositions and SCOPE-LEGACY-462."
-    - "Baseline `fe-test-fast managedChartPlotValues.test.ts managedChartConversion.test.ts ManagedChartRenderer.test.tsx ChartRenderer.test.tsx ManagedChartCard.test.tsx` at 1c3e74252e357a63b456e85cbe797550e02f81: 5 test files passed, 316 tests passed, 0 failed (Vitest 4.1.7; log .ai/tmp/462/fe-test-fast.log)."
+    - "Baseline `fe-test-fast managedChartPlotValues.test.ts managedChartConversion.test.ts ManagedChartRenderer.test.tsx ChartRenderer.test.tsx ManagedChartCard.test.tsx` at 1c3e7b74252e357a63b456e85cbe797550e02f81: 5 test files passed, 316 tests passed, 0 failed (Vitest 4.1.7; log .ai/tmp/462/fe-test-fast.log)."
     - "Scratch fixtures under .ai/tmp/462/: numeric-fixture.mjs and numeric-fixture-output.txt, contrast-fixture.mjs and contrast-fixture-output.txt, and coverage-fixture.json."
+
+record_correction:
+  date: '2026-12-16'
+  finding: F1-REVISION-PIN
+  attributed: 'Planner via plan-tasks RECONCILE for milestone DAI-02 (Tech Lead delegation); independent validator finding F-1 in .ai/tasks/validation/467-post-upload-chip-removal.md, carried from .ai/tmp/review-amended-requirements-463-469.md F-1'
+  superseded_revision: '1c3e74252e357a63b456e85cbe797550e02f81'
+  corrected_revision: '1c3e7b74252e357a63b456e85cbe797550e02f81'
+  note: >-
+    The recorded revision `1c3e74252e357a63b456e85cbe797550e02f81` is 38 hex characters and does not
+    resolve (`git cat-file -t` reports "Not a valid object name"); it was a transcription typo for the
+    commit the research was observed at, `1c3e7b74252e357a63b456e85cbe797550e02f81`
+    (`chore(461, 467, DAI-02): start the chart and upload-chip batches at dispatch`). `closure.revision`,
+    the baseline `fe-test-fast` evidence line and the `SCOPE-LEGACY-462` residual-item detail now cite
+    the resolving commit; the superseded string is retained above as the record of what was written on
+    2026-12-15. The `go-with-changes` verdict, residual dispositions, criteria, closure state, closed_by,
+    closed_at and every other evidence claim are unchanged; the research result is not re-verified by
+    this correction and no requirement, code, test, product documentation or accepted behavior revision
+    changed. The durable report `.ai/research/462-chart-format-and-coverage-seams.md` and its scratch
+    copy `.ai/tmp/462/report.md` (byte-identical before correction; SHA-256 75bb8d79a39122d12c6c3db6ba9e9dba52c63544c0999ffc8ee18a3d66cff57e)
+    carry the same typo and are corrected by the Implementor as a companion record repair; the SHA-256
+    recorded in commit `0ddeee44` pins the pre-correction bytes as history.

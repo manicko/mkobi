@@ -65,8 +65,27 @@ closure:
   state: done
   closed_by: implementor
   closed_at: 2026-12-15
-  revision: 1c3e74252e357a63b456e85cbe797550e02f81
+  revision: 1c3e7b74252e357a63b456e85cbe797550e02f81
   evidence:
     - "Durable research report `.ai/research/468-identify-post-upload-dashboard-chip.md` is a byte-identical copy of `.ai/tmp/468/report.md`; verdict go-with-changes with DCP-06 disposition new task targeting task 469."
-    - "Baseline `fe-test-fast managedDashboardActions.test.tsx` at 1c3e74252e357a63b456e85cbe797550e02f81: 1 test file passed, 43 tests passed, 0 failed (Vitest 4.1.7; log .ai/tmp/468/fe-test-fast.log)."
+    - "Baseline `fe-test-fast managedDashboardActions.test.tsx` at 1c3e7b74252e357a63b456e85cbe797550e02f81: 1 test file passed, 43 tests passed, 0 failed (Vitest 4.1.7; log .ai/tmp/468/fe-test-fast.log)."
     - "Rendered and source evidence record `.ai/tmp/468/evidence.json` plus `.ai/tmp/468/report.md`: screenshot assets absent; served frontend source identical to worktree HEAD; literal screenshot match not performed."
+
+record_correction:
+  date: '2026-12-16'
+  finding: F1-REVISION-PIN
+  attributed: 'Planner via plan-tasks RECONCILE for milestone DAI-02 (Tech Lead delegation); independent validator finding F-1 in .ai/tasks/validation/467-post-upload-chip-removal.md, carried from .ai/tmp/review-amended-requirements-463-469.md F-1'
+  superseded_revision: '1c3e74252e357a63b456e85cbe797550e02f81'
+  corrected_revision: '1c3e7b74252e357a63b456e85cbe797550e02f81'
+  note: >-
+    The recorded revision `1c3e74252e357a63b456e85cbe797550e02f81` is 38 hex characters and does not
+    resolve (`git cat-file -t` reports "Not a valid object name"); it was a transcription typo for the
+    commit the research was observed at, `1c3e7b74252e357a63b456e85cbe797550e02f81`
+    (`chore(461, 467, DAI-02): start the chart and upload-chip batches at dispatch`). `closure.revision`
+    and the baseline `fe-test-fast` evidence line now cite the resolving commit; the superseded string
+    is retained above as the record of what was written on 2026-12-15. The `go-with-changes` verdict,
+    the DCP-06 disposition targeting task 469, the appended `files` amendment, closure state, closed_by,
+    closed_at and every other evidence claim are unchanged; the research result is not re-verified by
+    this correction and no requirement, code, test, product documentation or accepted behavior revision
+    changed. The durable report `.ai/research/468-identify-post-upload-dashboard-chip.md` already
+    carries the correct pin and needs no correction.

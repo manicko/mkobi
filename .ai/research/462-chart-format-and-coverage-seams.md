@@ -4,7 +4,7 @@
 **Report path:** `.ai/tmp/462/report.md`
 **Signed:** Researcher
 **Date:** 2026-12-15
-**Revision inspected:** `1c3e74252e357a63b456e85cbe797550e02f81` (worktree HEAD, branch `worktree/mkobi-glowing-circuit-fbc63695`; clean at inspection)
+**Revision inspected:** `1c3e7b74252e357a63b456e85cbe797550e02f81` (worktree HEAD, branch `worktree/mkobi-glowing-circuit-fbc63695`; clean at inspection)
 **Task:** `.ai/tasks/todo/462-research-chart-format-and-coverage-seams.yaml` — member of batch parent `461`, milestone `DAI-02`, objective `OBJ-023`
 **Scope of evidence:** read-only source/Git inspection, read-only baseline tests, scratch fixtures under `.ai/tmp/462/`. No tracked file changed, no Git mutation, no task moved.
 
@@ -12,7 +12,7 @@
 
 | Purpose | Command | Result |
 |---|---|---|
-| Revision/state | `git rev-parse HEAD`, `git status --porcelain`, `git branch --show-current` | `1c3e74252e357a63b456e85cbe797550e02f81`; tree clean; `worktree/mkobi-glowing-circuit-fbc63695` |
+| Revision/state | `git rev-parse HEAD`, `git status --porcelain`, `git branch --show-current` | `1c3e7b74252e357a63b456e85cbe797550e02f81`; tree clean; `worktree/mkobi-glowing-circuit-fbc63695` |
 | Baseline frontend tests | `.\Makefile.ps1 fe-test-fast managedChartPlotValues.test.ts managedChartConversion.test.ts ManagedChartRenderer.test.tsx ChartRenderer.test.tsx ManagedChartCard.test.tsx` | **5 test files passed, 316 tests passed, 0 failed**, 11.12 s (Vitest 4.1.7; log `.ai/tmp/462/fe-test-fast.log`) |
 | Separator/rounding fixture | `node .ai\tmp\462\numeric-fixture.mjs` | Output `.ai/tmp/462/numeric-fixture-output.txt` |
 | Weekly stroke contrast fixture | `node .ai\tmp\462\contrast-fixture.mjs` | Output `.ai/tmp/462/contrast-fixture-output.txt` |
@@ -28,7 +28,7 @@
 
 ## 1. Pinned source trace
 
-All line numbers and symbols are at `1c3e74252e357a63b456e85cbe797550e02f81`.
+All line numbers and symbols are at `1c3e7b74252e357a63b456e85cbe797550e02f81`.
 
 ### 1.1 Numeric formatting sources
 
@@ -259,7 +259,7 @@ residual_items:
   - id: SCOPE-LEGACY-462
     disposition: verified_no_change
     owner: tech-lead
-    detail: "Legacy/unmanaged ChartRenderer.tsx/chartConversion.ts is the preserved non-template path (DashboardView routes no package_binding there; GraphDataWithConfig has no unit or coverage metadata; no tickformat/hover contract). Verified at 1c3e74252e357a63b456e85cbe797550e02f81 that it is outside OBJ-023 dashboard templates and requires no change in 463-465; it stays as baseline regression in tests_to_run. Route back via plan-tasks/new task only if maintainer scope adds generic legacy dashboards."
+    detail: "Legacy/unmanaged ChartRenderer.tsx/chartConversion.ts is the preserved non-template path (DashboardView routes no package_binding there; GraphDataWithConfig has no unit or coverage metadata; no tickformat/hover contract). Verified at 1c3e7b74252e357a63b456e85cbe797550e02f81 that it is outside OBJ-023 dashboard templates and requires no change in 463-465; it stays as baseline regression in tests_to_run. Route back via plan-tasks/new task only if maintainer scope adds generic legacy dashboards."
 ```
 
 **Disposition summary (closed vocabulary):**
@@ -277,4 +277,4 @@ residual_items:
 ## 7. Baseline test record
 
 Command: `.\Makefile.ps1 fe-test-fast managedChartPlotValues.test.ts managedChartConversion.test.ts ManagedChartRenderer.test.tsx ChartRenderer.test.tsx ManagedChartCard.test.tsx`
-Result at `1c3e74252e357a63b456e85cbe797550e02f81`: **Test Files 5 passed (5); Tests 316 passed (316); 0 failed; Duration 11.12 s** (transform 3.31 s, setup 1.38 s, import 17.00 s, tests 6.92 s, environment 12.71 s; Vitest 4.1.7). Full log: `.ai/tmp/462/fe-test-fast.log`. Tracked tree remained clean; scratch artifacts are under ignored `.ai/tmp/462/`.
+Result at `1c3e7b74252e357a63b456e85cbe797550e02f81`: **Test Files 5 passed (5); Tests 316 passed (316); 0 failed; Duration 11.12 s** (transform 3.31 s, setup 1.38 s, import 17.00 s, tests 6.92 s, environment 12.71 s; Vitest 4.1.7). Full log: `.ai/tmp/462/fe-test-fast.log`. Tracked tree remained clean; scratch artifacts are under ignored `.ai/tmp/462/`.

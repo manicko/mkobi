@@ -133,6 +133,42 @@ amendments:
         - path: docs/02-dashboards/dashboards-managed-query-api.md
           action: "Update the coverage contract if the verified solution changes the response shape."
     rationale: "462 go-with-changes section 5.3: the chart-level projection changes the accepted response shape, so the docs/02-dashboards/dashboards-managed-query-api.md update becomes unconditional alongside docs/07-frontend/architecture.md. The architecture action is unchanged; the old conditional action stays verbatim in superseded."
+  - actor: tech-lead
+    date: 2026-12-16
+    field: files
+    delivered_files:
+      - .ai/context/openapi.json
+      - docs/02-dashboards/dashboards-managed-query-api.md
+      - docs/07-frontend/architecture.md
+      - frontend/src/features/dashboards/__tests__/ManagedChartCard.test.tsx
+      - frontend/src/features/dashboards/model/managedDashboardState.ts
+      - frontend/src/features/dashboards/ui/charts/ManagedChartRenderer.test.tsx
+      - frontend/src/features/dashboards/ui/charts/ManagedChartRenderer.tsx
+      - frontend/src/features/dashboards/ui/charts/managedChartConversion.test.ts
+      - frontend/src/features/dashboards/ui/charts/managedChartConversion.ts
+      - frontend/src/features/dashboards/ui/charts/managedChartPlotValues.test.ts
+      - frontend/src/features/dashboards/ui/charts/managedChartPlotValues.ts
+      - frontend/src/features/dashboards/ui/charts/managedChartV2Figure.ts
+      - frontend/src/shared/api/generated/api.ts
+      - frontend/src/shared/types/managedDashboard.types.ts
+      - src/mkobi/db/repositories/dashboard_query_repo.py
+      - src/mkobi/interfaces/repository_interfaces.py
+      - src/mkobi/models/dashboard_query.py
+      - src/mkobi/services/dashboard_query_service.py
+      - tests/dashboard_packages/test_dashboard_query_observed_range.py
+    rationale: >-
+      Record-only post-closure correction (RECORD-465-FILES; independent validator finding F-2 in
+      .ai/tmp/validate-466.md). The delivered change
+      `02d35b95946781b1385adabe79f1334bbb38d82d` edited
+      `frontend/src/features/dashboards/ui/charts/managedChartPlotValues.ts` (shared cutoff formatter
+      and latest shown year) and
+      `frontend/src/features/dashboards/ui/charts/ManagedChartRenderer.tsx` (chart-level cutoff caption
+      rendering), neither of which was in the declared `files` list above; the declared
+      `frontend/src/features/dashboards/ui/managed/ManagedChartCard.tsx` target was not changed by that
+      commit. `delivered_files` records the complete file set the commit changed, including the normal
+      unlisted test edits, the regenerated contracts and the two documentation paths already named in
+      `documentation_impact`. The original `files` list, every acceptance criterion, the closure block
+      and the accepted behavior are unchanged; no scope was widened and no rework is required.
 
 closure:
   state: done
