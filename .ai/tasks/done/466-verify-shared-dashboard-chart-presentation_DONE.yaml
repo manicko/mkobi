@@ -3,7 +3,7 @@ title: "Verify shared dashboard chart presentation"
 roadmap_milestone: DAI-02
 objective: OBJ-023
 type: verification
-status: pending
+status: done
 priority: normal
 risk: low
 executor: validator
@@ -69,3 +69,20 @@ amendments:
       - ".\\Makefile.ps1 fe-test-fast managedChartPlotValues.test.ts managedChartConversion.test.ts ManagedChartRenderer.test.tsx ChartRenderer.test.tsx ManagedChartCard.test.tsx"
       - "npm --prefix frontend run build"
     rationale: "462 go-with-changes section 5.3 and audit-466: 465 changes the accepted response shape, so verification must run the backend dashboard_query tests and OpenAPI-to-TypeScript contract checks in addition to the existing frontend filters and build; both original commands stay."
+
+closure:
+  state: done
+  closed_by: validator
+  closed_at: 2026-12-16
+  revision: 32332161cb1baa304e1e84558a64397538ce7353
+  evidence:
+    - "Independent durable validation report: .ai/tasks/validation/461-shared-dashboard-chart-presentation.md (verdict ACCEPTED WITH ADVISORIES; 0 critical, 0 major, 5 minor findings F-1 through F-5 and advisories A-1 and A-2)"
+    - "Executed checks at pinned revision 32332161cb1baa304e1e84558a64397538ce7353: .\\Makefile.ps1 fe-test-fast managedChartPlotValues.test.ts managedChartConversion.test.ts ManagedChartRenderer.test.tsx ChartRenderer.test.tsx ManagedChartCard.test.tsx - 5 test files passed, 355 tests passed"
+    - "npm --prefix frontend run build: clean (tsc -b && vite build, exit 0)"
+    - ".\\Makefile.ps1 test-select -k dashboard_query -v: 393 passed, 1 pre-existing skipped"
+    - ".\\Makefile.ps1 config-check --contracts: clean (exit 0)"
+    - "npm --prefix frontend run check: clean (exit 0)"
+    - "Independent Vite-SSR fixture over the real TS modules (verify-charts.mjs): 92/92 checks passed"
+    - "Draft-stability view tests (ManagedDashboardView.test.tsx -t draft entity toggle|burst of three draft edits|Apply after the draft edit): 3/3 passed"
+    - "Rendered evidence: alternate Theiss-package fixture dashboard 82f19afa-1e39-4a2d-ba95-0f10af332056 observed via the worktree isolated backend and host-served dist - 8 exact 2026 (по 30.11) captions, in-plot year ticks and legend, weekly prior trace mode:'lines' #000000 width 2 no marker connectgaps:false, draft edits options-only with 0 chart requests and 11/11 plot nodes unchanged"
+    - "Literal production Theiss dashboard fd995cf9-5c3e-441e-9a53-2785a452ee18: typed capability-unavailable verdict per docs/99-reference/browser-evidence-guide.md (dataset absent in isolated DB; main stack prohibited); no rendered claim made"
