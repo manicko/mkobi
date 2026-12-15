@@ -234,6 +234,38 @@ describe('FileDropzone', () => {
     expect(mockRemove).toHaveBeenCalledWith('test.csv')
   })
 
+  it('sizes its polite live region in pixels so it cannot widen the page', () => {
+    vi.mocked(useDropzone).mockReturnValue({
+      getRootProps: vi.fn(() => ({})),
+      getInputProps: vi.fn(() => ({})),
+      isDragActive: false,
+      isFocused: false,
+      isDragAccept: false,
+      isDragReject: false,
+      isFileDialogActive: false,
+      acceptedFiles: [],
+      fileRejections: [],
+      open: vi.fn(),
+    } as unknown as ReturnType<typeof useDropzone>)
+
+    render(
+      <FileDropzone
+        onFilesSelected={mockOnFilesSelected}
+        onFileRemove={mockOnFileRemove}
+        selectedFiles={[]}
+      />
+    )
+
+    const region = document.querySelector<HTMLElement>('[aria-live="polite"]')
+    expect(region).not.toBeNull()
+    expect(region).toHaveStyle({
+      position: 'absolute',
+      width: '1px',
+      height: '1px',
+      overflow: 'hidden',
+    })
+  })
+
   it('shows drop files text when isDragActive is true', () => {
     vi.mocked(useDropzone).mockReturnValue({
       getRootProps: vi.fn(() => ({})),

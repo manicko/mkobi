@@ -664,6 +664,20 @@ describe('ManagedDashboardActions surface', { timeout: SUITE_TIMEOUT_MS }, () =>
     expect(buttonIn(header!, /export png/i)).not.toBeNull()
     expect(surface().contains(headerAction(/upload data/i))).toBe(true)
   })
+
+  it('clips the announcement region to a 1px box so it cannot widen the page', () => {
+    renderActions()
+    // MUI sx converts numeric sizing values <= 1 into percentages, so a
+    // unitless width/height renders as 100% and, absolutely positioned at the
+    // row's static offset, expands the document's scroll width. The hidden
+    // region must be explicitly sized in pixels.
+    expect(liveRegion()).toHaveStyle({
+      position: 'absolute',
+      width: '1px',
+      height: '1px',
+      overflow: 'hidden',
+    })
+  })
 })
 
 // ---------------------------------------------------------------------------

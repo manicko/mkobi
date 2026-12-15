@@ -798,6 +798,21 @@ describe('observable accessibility surface', { timeout: SUITE_TIMEOUT_MS }, () =
     expect(within(region).getByRole('progressbar', { name: /server progress/i })).toBeInTheDocument()
     expect(within(region).queryByRole('progressbar', { name: /transfer progress/i })).toBeNull()
   })
+
+  it('sizes the pending-status live region in pixels so it cannot widen the page', () => {
+    const { controller } = createControllerDouble(snapshot({
+      phase: 'draft',
+      draft: [draftMember(0, 'a.csv')],
+    }))
+    renderModal(controller)
+
+    expect(screen.getByRole('status')).toHaveStyle({
+      position: 'absolute',
+      width: '1px',
+      height: '1px',
+      overflow: 'hidden',
+    })
+  })
 })
 
 // ---------------------------------------------------------------------------
