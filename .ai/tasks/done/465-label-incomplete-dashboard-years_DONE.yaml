@@ -3,7 +3,7 @@ title: "Show the cutoff for incomplete chart years"
 roadmap_milestone: DAI-02
 objective: OBJ-023
 type: implementation
-status: blocked
+status: done
 priority: normal
 risk: medium
 executor: frontend-implementor
@@ -133,3 +133,15 @@ amendments:
         - path: docs/02-dashboards/dashboards-managed-query-api.md
           action: "Update the coverage contract if the verified solution changes the response shape."
     rationale: "462 go-with-changes section 5.3: the chart-level projection changes the accepted response shape, so the docs/02-dashboards/dashboards-managed-query-api.md update becomes unconditional alongside docs/07-frontend/architecture.md. The architecture action is unchanged; the old conditional action stays verbatim in superseded."
+
+closure:
+  state: done
+  closed_by: implementor
+  closed_at: 2026-12-15
+  revision: 02d35b95946781b1385adabe79f1334bbb38d82d
+  evidence:
+    - "feat(dashboards): add per-chart observed range and year cutoff labels (02d35b95946781b1385adabe79f1334bbb38d82d)"
+    - "Backend failing-before: .ai/tmp/465/failing-before-backend.log; frontend failing-before: .ai/tmp/465/failing-before-frontend.log"
+    - ".\\Makefile.ps1 test-select -k dashboard_query -v: 393 passed, 1 skipped"
+    - ".\\Makefile.ps1 fe-test-fast managedChartPlotValues.test.ts managedChartConversion.test.ts ManagedChartRenderer.test.tsx ChartRenderer.test.tsx ManagedChartCard.test.tsx: 355 passed"
+    - "npm --prefix frontend run build; .\\Makefile.ps1 fe-lint; npm --prefix frontend run check; .\\Makefile.ps1 config-check --contracts: clean"
