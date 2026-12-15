@@ -155,7 +155,7 @@ milestones:
   - id: DAI-02
     track: dai
     title: Shared dashboard presentation and upload feedback
-    status: planned
+    status: in-progress
     owner: tech-lead
     plan: .ai/plans/106-shared-dashboard-presentation.md
     review_by: 2027-01-15
