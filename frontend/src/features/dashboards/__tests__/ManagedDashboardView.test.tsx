@@ -73,6 +73,7 @@ vi.mock('../ui/charts/PlotlyChart', async () => {
 })
 
 import { ManagedDashboardView } from '../ui/managed/ManagedDashboardView'
+import { managedPostPaintScheduler } from '../ui/managed/usePostPaintYearReveal'
 import {
   MANAGED_V2_SAVED_CONTROL_VERSION,
   managedSelectionsStorageKey,
@@ -3095,11 +3096,32 @@ describe('ManagedDashboardView staged filters and options-first restore', () => 
     const channelCard = screen.getByTestId('managed-chart-card-channels')
     expect(within(channelCard).getByTestId('plotly-values').textContent).toContain('25')
 
-    const renders2025 = plotRenders.count
-    await user.click(year2025)
-    await waitFor(() => expect(plotRenders.count).toBe(renders2025 + 1))
-    expect(year2026).toHaveAttribute('aria-pressed', 'true')
-    expect(within(channelCard).getByTestId('plotly-values').textContent).toContain('50')
+    const callbacks: Array<() => void> = []
+    const scheduleSpy = vi.spyOn(managedPostPaintScheduler, 'scheduleAfterPaint').mockImplementation((callback) => {
+      callbacks.push(callback)
+      return () => {
+        const index = callbacks.indexOf(callback)
+        if (index >= 0) callbacks.splice(index, 1)
+      }
+    })
+    try {
+      const renders2025 = plotRenders.count
+      await user.click(year2025)
+      await waitFor(() => expect(callbacks).toHaveLength(1))
+      // The null-deselect commit immediately paints the resolved latest year
+      // while the chart presentation remains on the previously presented year.
+      expect(year2026).toHaveAttribute('aria-pressed', 'true')
+      expect(year2025).toHaveAttribute('aria-pressed', 'false')
+      expect(plotRenders.count).toBe(renders2025)
+      expect(within(channelCard).getByTestId('plotly-values').textContent).toContain('25')
+
+      await act(async () => { callbacks.shift()!(); await Promise.resolve() })
+      await waitFor(() => expect(plotRenders.count).toBe(renders2025 + 1))
+      expect(year2026).toHaveAttribute('aria-pressed', 'true')
+      expect(within(channelCard).getByTestId('plotly-values').textContent).toContain('50')
+    } finally {
+      scheduleSpy.mockRestore()
+    }
     expect(chartBodies()).toHaveLength(2)
     expect(chartBodies().every((body) => body.profile_year == null)).toBe(true)
     expect(JSON.parse(sessionStorage.getItem(managedV2SelectionsStorageKey('actor-1', dashboard.id))!))

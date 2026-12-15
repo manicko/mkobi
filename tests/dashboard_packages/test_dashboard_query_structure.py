@@ -1794,6 +1794,70 @@ async def test_all_profile_years_model_validation_refuses_value_combinations(
         assert phrase in error["msg"]
 
 
+async def test_all_profile_years_refuses_unbound_selected_measure_like_single_year(
+    package_env: tuple[Any, Any, Any],
+    scope_rows: tuple[fx.SourceRow, ...],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Both V2 structure paths refuse a chart that does not bind the measure."""
+    maker, actor, package_service = package_env
+    payload = _v2_resource_payload()
+    chart_payload = next(chart for chart in payload["charts"] if chart["code"] == "G06")
+    chart_payload["measure_ids"] = [
+        measure_id
+        for measure_id in chart_payload["measure_ids"]
+        if measure_id != "StandRtgPerSum"
+    ]
+    definition = DashboardPackageDefinition.model_validate_json(json.dumps(payload))
+    monkeypatch.setattr(package_service, "_load_definition", lambda _: definition)
+    async with maker() as db:
+        result = await package_service.apply(
+            "theiss", DashboardPackageApplyRequest(), db
+        )
+        await db.commit()
+    await fx.seed_bases(maker, result, scope_rows)
+    query_service = fx.build_service(maker, actor)
+    user = UserRead(
+        id=actor,
+        email=f"{actor}@unbound-measure.example.com",
+        role=UserRole.ADMIN,
+        is_active=True,
+        created_at=datetime.now(tz=UTC),
+    )
+    app = FastAPI()
+    add_exception_handlers(app)
+    app.include_router(query_router)
+    app.dependency_overrides[get_dashboard_query_service] = lambda: query_service
+    app.dependency_overrides[get_current_user_dependency] = lambda: user
+    chart_id = fx.chart_id_for(result.binding.snapshot, "G06")
+    body = {
+        "audience": "A1",
+        "chart_ids": [chart_id],
+        "measure": "StandRtgPerSum",
+        "date_interval": _MULTI_INTERVAL,
+        "entity_scope": _scope(categories=("C1", "C2")),
+    }
+    outcomes = []
+    async with AsyncClient(
+        transport=ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        for extra in ({"profile_year": 2026}, {"all_profile_years": True}):
+            response = await client.post(
+                f"/dashboards/{result.dashboard_id}/package-query",
+                json={**body, **extra},
+            )
+            assert response.status_code == 422
+            assert response.headers["content-type"].startswith(
+                "application/problem+json"
+            )
+            problem = response.json()
+            assert problem["status"] == 422
+            assert problem["code"] == ErrorCode.VALIDATION_ERROR
+            assert problem["detail"] == "Selected measure is not bound to every chart"
+            outcomes.append((problem["status"], problem["code"], problem["detail"]))
+    assert outcomes[0] == outcomes[1]
+
+
 @pytest.mark.parametrize(
     ("codes", "omit_chart_ids"),
     [

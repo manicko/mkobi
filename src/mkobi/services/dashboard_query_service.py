@@ -828,6 +828,15 @@ class DashboardQueryService:
         ordered_ids = self._ordered_chart_ids(requested_chart_ids, definition)
         results: list[ChartResult] = []
         profile_years: list[int] | None = None
+        if request.entity_scope is not None:
+            if any(
+                selected_measure not in chart.measure_ids
+                for chart in requested_charts
+            ):
+                raise AppException(
+                    ErrorCode.VALIDATION_ERROR,
+                    detail="Selected measure is not bound to every chart",
+                )
         if request.all_profile_years:
             results, output_limit, profile_years = (
                 await self._all_profile_years_results(
@@ -846,14 +855,6 @@ class DashboardQueryService:
             structure_scope: RowScope | None = None
             structure_rank: dict[str, int] | None = None
             if request.entity_scope is not None:
-                if any(
-                    selected_measure not in chart.measure_ids
-                    for chart in requested_charts
-                ):
-                    raise AppException(
-                        ErrorCode.VALIDATION_ERROR,
-                        detail="Selected measure is not bound to every chart",
-                    )
                 needs_market = any(
                     self._is_v2_market_chart(chart) for chart in requested_charts
                 )

@@ -2197,7 +2197,7 @@ function ManagedV2DashboardView({
   const actions = typeof headerActions === 'function' ? headerActions({
     dashboard, query: result, dataStatus, fence: dataWriteFence, dataActions,
   }) : headerActions
-  const displayYear = structureView ? presentedYear : null
+  const displayYear = structureView ? resolvedActiveYear : null
   // The display selections are a value: every control reads its own entry from
   // this object, so a new wrapper per render would re-render the whole panel on
   // an unrelated change (task 369 criterion 2).
