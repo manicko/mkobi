@@ -728,14 +728,65 @@ describe('ManagedChartRenderer — G01 supplied segment and total labels', () =>
 
     expect(figure.layout.xaxis).toMatchObject({ categoryorder: 'array', categoryarray: ['2025', '2026'] })
     expect(figure.data[0]).toMatchObject({
-      // The plotted marks keep full precision: only the drawn label text is a whole number.
+      // The plotted marks keep full precision: only the drawn label and hover text are whole numbers.
       x: ['2025', '2026'], y: [560.7500000000025, 0],
-      text: ['561', '0'], customdata: ['560.7500000000025', '0'],
+      text: ['561', '0'], customdata: ['561', '0'],
     })
     expect(figure.layout.annotations).toMatchObject([
       { x: 1, yref: 'paper', text: 'Total unavailable: no data observed' },
-      { x: 0, y: 999.5000000000025, text: '1000', hovertext: '999.5000000000025' },
+      { x: 0, y: 999.5000000000025, text: '1\u202F000', hovertext: '1\u202F000' },
     ])
+  })
+
+  it('passes grouped whole labels, hover and axis ticks to Plotly while preserving raw marks', () => {
+    const { figure } = renderFigure(
+      chart({ id: 'fmt', code: 'G01', kind: 'grouped_bar' }),
+      result({
+        chart_id: 'fmt',
+        groups: [BRAND_A],
+        rows: [
+          row({ year: 2025, group: BRAND_A.id }, { value: { value: 12345.6, reason: null } }),
+        ],
+      }),
+    )
+    expect(figure.data[0]).toMatchObject({
+      x: ['brand:A'], y: [12345.6], text: ['12\u202F346'], customdata: ['12\u202F346'],
+    })
+    const axis = figure.layout.yaxis as { tickmode?: string; tickformat?: string; tickvals?: number[]; ticktext?: string[] }
+    expect(axis.tickformat).toBeUndefined()
+    expect(axis.tickmode).toBe('array')
+    expect(axis.ticktext).toEqual(axis.tickvals?.map((value) => {
+      const rounded = Math.sign(value) * Math.round(Math.abs(value)) + 0
+      return rounded === 0 ? '0' : String(rounded).replace(/\B(?=(\d{3})+(?!\d))/g, '\u202F')
+    }))
+    expect(axis.ticktext?.some((text) => text.includes('\u202F'))).toBe(true)
+  })
+
+  it('passes V2 percentage labels and hover to Plotly with explicit percent ticks', () => {
+    const { figure } = renderFigureV2(
+      chart({ id: 'fmt-v2', code: 'G02', kind: 'share_bar', orientation: 'h', period: 'profile_year', segment_field: 'channel' }),
+      result({
+        chart_id: 'fmt-v2',
+        groups: [BRAND_A],
+        rows: [
+          row({ group: BRAND_A.id, segment: 'TV' }, { value: { value: 12345.6, reason: null }, share: { value: 0.34231, reason: null } }),
+        ],
+      }),
+    )
+    expect(figure.data[0]).toMatchObject({
+      name: 'TV', y: [BRAND_A.id], text: ['34%'],
+      customdata: ['A · TV<br>Value 12\u202F346<br>Share 34%'],
+    })
+    const x = (figure.data[0] as { x?: number[] }).x ?? []
+    expect(x[0]).toBeCloseTo(34.231, 6)
+    expect(figure.layout.yaxis).toMatchObject({ autorange: 'reversed', categoryarray: [BRAND_A.id] })
+    expect(figure.layout.xaxis).toMatchObject({
+      tickmode: 'array',
+      tickvals: [0, 20, 40, 60, 80, 100],
+      ticktext: ['0%', '20%', '40%', '60%', '80%', '100%'],
+      range: [0, 100],
+    })
+    expect((figure.layout.xaxis as { ticksuffix?: string }).ticksuffix).toBeUndefined()
   })
 
   it('renders one stacked bar per group with the exact literal values', () => {
@@ -848,8 +899,8 @@ describe('ManagedChartRenderer — G11 scatter literal fixture', () => {
     )
     expect(boxes).toHaveLength(2)
     const texts = boxes.map((box) => String(box.text))
-    expect(texts.some((text) => text.startsWith('2025: mean AWW 75.0'))).toBe(true)
-    expect(texts.some((text) => text.startsWith('2024: mean AWW 63.3'))).toBe(true)
+    expect(texts.some((text) => text.startsWith('2025: mean AWW 75'))).toBe(true)
+    expect(texts.some((text) => text.startsWith('2024: mean AWW 63'))).toBe(true)
     expect(boxes[0]).toMatchObject({ y: 1, yshift: 152, yanchor: 'top' })
     expect(boxes[1]).toMatchObject({ y: 1, yshift: 88, yanchor: 'top' })
     expect(view.getByTestId('managed-chart-plot-weekly-weight-scatter')).toHaveStyle({ height: '488px' })

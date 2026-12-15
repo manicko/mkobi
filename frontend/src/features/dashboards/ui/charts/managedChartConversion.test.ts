@@ -49,7 +49,7 @@ import {
   type ManagedExportPosition,
   type ManagedExportSnapshotV1,
 } from '../../model/managedDashboardExportSnapshot'
-import { escapeHtml } from './managedChartPlotValues'
+import { escapeHtml, formatAbsoluteLabel } from './managedChartPlotValues'
 import semanticSlots from './theissV2PaletteSlots.json'
 
 const BRAND_A: GroupIdentity = { kind: 'brand', value: 'A', id: brandGroupId('A'), label: 'A' }
@@ -111,6 +111,25 @@ function row(
   return { key, values }
 }
 
+function expectPercentValueAxis(axis: unknown): void {
+  expect(axis).toMatchObject({
+    tickmode: 'array',
+    tickvals: [0, 20, 40, 60, 80, 100],
+    ticktext: ['0%', '20%', '40%', '60%', '80%', '100%'],
+    range: [0, 100],
+  })
+  expect((axis as { ticksuffix?: string }).ticksuffix).toBeUndefined()
+  expect((axis as { tickformat?: string }).tickformat).toBeUndefined()
+}
+
+function expectSharedAmountAxis(axis: unknown): void {
+  const contract = axis as { tickmode?: string; tickvals?: number[]; ticktext?: string[]; tickformat?: string }
+  expect(contract.tickformat).toBeUndefined()
+  expect(contract.tickmode).toBe('array')
+  expect(contract.tickvals?.length).toBeGreaterThan(0)
+  expect(contract.ticktext).toEqual(contract.tickvals?.map((value) => formatAbsoluteLabel(value)))
+}
+
 describe('group colors', () => {
   it('keys colors on group id, never on label', () => {
     const colors = buildGroupColorMap([
@@ -169,17 +188,17 @@ describe('annual absolute stacks (G01)', () => {
   it.each([
     [560.7500000000025, '561'],
     [1.23456789e-12, '0'],
-    [1.44e25, '14399999999999999328911360'],
+    [1.44e25, '14\u202F399\u202F999\u202F999\u202F999\u202F999\u202F328\u202F911\u202F360'],
     [0, '0'],
-  ])('bounds visible absolute labels for %s while preserving raw marks and hover precision', (value, label) => {
+  ])('bounds visible absolute labels and hover for %s while preserving raw marks', (value, label) => {
     const figure = convertManagedChart(chart({ show_totals: true }), result({
       groups: [BRAND_A],
       rows: [row({ year: 2025, group: BRAND_A.id }, { value: { value, reason: null } })],
       annotations: [{ key: 'stack:year:2025', kind: 'stack_total', dimensions: { year: 2025 }, value: { value, reason: null } }],
     }))
 
-    expect(figure.data[0]).toMatchObject({ y: [value], text: [label], customdata: [String(value)] })
-    expect(figure.layout.annotations).toMatchObject([{ x: 0, y: value, text: label, hovertext: String(value) }])
+    expect(figure.data[0]).toMatchObject({ y: [value], text: [label], customdata: [label] })
+    expect(figure.layout.annotations).toMatchObject([{ x: 0, y: value, text: label, hovertext: label }])
   })
 
   it('labels segments and positions only supplied totals, preserving zero and unavailable totals', () => {
@@ -259,7 +278,7 @@ describe('annual share bars (G02)', () => {
         ],
       }),
     )
-    expect((figure.layout.yaxis as { ticksuffix?: string }).ticksuffix).toBe('%')
+    expectPercentValueAxis(figure.layout.yaxis)
     const a = figure.data[0] as { y: number[] }
     expect(a.y[0]).toBeCloseTo(28.571, 3)
   })
@@ -284,8 +303,39 @@ describe('annual grouped bars (G03)', () => {
     expect(figure.data[0]).toMatchObject({ name: '2035', x: ['brand:A', 'brand:B'], y: [150, 230], customdata: ['150', '230'] })
     expect(figure.data[1]).toMatchObject({ name: '2032', x: ['brand:A', 'brand:B'], y: [100, 210], customdata: ['100', '210'] })
     expect(figure.layout.xaxis).toMatchObject({ categoryarray: ['brand:A', 'brand:B'], tickvals: ['brand:A', 'brand:B'], ticktext: ['A', 'B'] })
-    // The value axis abbreviates for display only.
-    expect((figure.layout.yaxis as { tickformat?: string }).tickformat).toBe('~s')
+    expectSharedAmountAxis(figure.layout.yaxis)
+  })
+
+  it('groups whole amounts on the value axis, data labels and hover together', () => {
+    const figure = convertManagedChart(chart({ kind: 'grouped_bar' }), result({
+      groups: [BRAND_A],
+      rows: [
+        row({ year: 2024, group: BRAND_A.id }, { value: { value: 12345.6, reason: null } }),
+        row({ year: 2025, group: BRAND_A.id }, { value: { value: -12345.6, reason: null } }),
+      ],
+    }))
+    expectSharedAmountAxis(figure.layout.yaxis)
+    const axis = figure.layout.yaxis as { ticktext?: string[] }
+    expect(axis.ticktext?.some((text) => text.includes('\u202F'))).toBe(true)
+    expect(figure.data[0]).toMatchObject({
+      y: [12345.6], text: ['12\u202F346'], customdata: ['12\u202F346'],
+    })
+    expect(figure.data[1]).toMatchObject({
+      y: [-12345.6], text: ['-12\u202F346'], customdata: ['-12\u202F346'],
+    })
+  })
+
+  it('keeps unavailable values distinct from an observed zero on labels, hover and axis', () => {
+    const figure = convertManagedChart(chart({ kind: 'grouped_bar' }), result({
+      groups: [BRAND_A],
+      rows: [
+        row({ year: 2024, group: BRAND_A.id }, { value: { value: 0, reason: null } }),
+        row({ year: 2025, group: BRAND_A.id }, { value: { value: null, reason: 'no_data' } }),
+      ],
+    }))
+    expect(figure.data[0]).toMatchObject({ y: [0], text: ['0'], customdata: ['0'] })
+    expect(figure.data[1]).toMatchObject({ y: [null], text: [''], customdata: ['no_data'] })
+    expectSharedAmountAxis(figure.layout.yaxis)
   })
 
   it('keeps zero and unavailable or absent brand values distinct across dynamic years', () => {
@@ -300,7 +350,7 @@ describe('annual grouped bars (G03)', () => {
     expect(figure.data).toMatchObject([
       { name: '2022', x: ['brand:B', 'brand:A'], y: [null, 0], customdata: ['', '0'] },
       { name: '2024', x: ['brand:B', 'brand:A'], y: [null, null], customdata: ['no_prior_data', ''] },
-      { name: '2027', x: ['brand:B', 'brand:A'], y: [17.125, null], customdata: ['17.125', ''] },
+      { name: '2027', x: ['brand:B', 'brand:A'], y: [17.125, null], customdata: ['17', ''] },
     ])
   })
 })
@@ -320,17 +370,43 @@ describe('scatter summary geometry and year key', () => {
       ],
     }))
     expect(figure.data).toMatchObject([
-      { name: '2036', showlegend: true, x: [3], y: [10], marker: { symbol: 'circle-open' } },
-      { name: '2037', showlegend: true, x: [0], y: [20], marker: { symbol: 'circle' } },
+      { name: '2036', showlegend: true, x: [3], y: [10], marker: { symbol: 'circle-open' }, customdata: ['A — 3 active weeks, AWW 10'] },
+      { name: '2037', showlegend: true, x: [0], y: [20], marker: { symbol: 'circle' }, customdata: ['A — 0 active weeks, AWW 20'] },
     ])
     const boxes = figure.layout.annotations!.filter((annotation) => !annotation.showarrow)
     expect(boxes).toMatchObject([
-      { text: '2037: mean AWW 1119.3<br>mean active weeks 7.5', x: 0, y: 1, yshift: 152, xref: 'paper', yref: 'paper', xanchor: 'left', yanchor: 'top' },
-      { text: '2036: mean AWW<br>no defined average weekly weight<br>mean active weeks 0.0', x: 0, y: 1, yshift: 88, xref: 'paper', yref: 'paper', xanchor: 'left', yanchor: 'top' },
+      { text: '2037: mean AWW 1\u202F119<br>mean active weeks 8', x: 0, y: 1, yshift: 152, xref: 'paper', yref: 'paper', xanchor: 'left', yanchor: 'top' },
+      { text: '2036: mean AWW<br>no defined average weekly weight<br>mean active weeks 0', x: 0, y: 1, yshift: 88, xref: 'paper', yref: 'paper', xanchor: 'left', yanchor: 'top' },
     ])
+    expectSharedAmountAxis(figure.layout.xaxis)
+    expectSharedAmountAxis(figure.layout.yaxis)
     expect(figure.layout.margin).toMatchObject({ t: 192, b: 80 })
     expect(figure.layout.height).toBe(488)
     expect(figure.layout.showlegend).toBe(true)
+  })
+
+  it('formats scatter hover, summary boxes and numeric axes with grouped whole numbers', () => {
+    const figure = convertManagedChart(chart({ kind: 'scatter', period: 'current_iso_ytd' }), result({
+      scope: { ...result().scope, iso_year: 2037 },
+      groups: [BRAND_A],
+      scatter_points: [
+        { group: BRAND_A, iso_year: 2037, x: { value: 12345.6, reason: null }, y: { value: -12345.6, reason: null }, active_weeks: { value: 12345.6, reason: null } },
+      ],
+      scatter_summaries: [
+        { iso_year: 2037, mean_aww: { value: 12345.6, reason: null }, mean_active_weeks: { value: 12345.6, reason: null } },
+      ],
+    }))
+    expect(figure.data[0]).toMatchObject({
+      x: [12345.6], y: [-12345.6], customdata: ['A — 12\u202F346 active weeks, AWW -12\u202F346'],
+    })
+    const boxes = figure.layout.annotations!.filter((annotation) => !annotation.showarrow)
+    expect(boxes).toMatchObject([
+      { text: '2037: mean AWW 12\u202F346<br>mean active weeks 12\u202F346' },
+    ])
+    expectSharedAmountAxis(figure.layout.xaxis)
+    expectSharedAmountAxis(figure.layout.yaxis)
+    expect((figure.layout.xaxis as { ticktext?: string[] }).ticktext?.some((text) => text.includes('\u202F'))).toBe(true)
+    expect((figure.layout.yaxis as { ticktext?: string[] }).ticktext?.some((text) => text.includes('\u202F'))).toBe(true)
   })
 })
 
@@ -514,7 +590,7 @@ describe('profile share mixes (G06-G10)', () => {
         ],
       }),
     )
-    expect((figure.layout.xaxis as { ticksuffix?: string }).ticksuffix).toBe('%')
+    expectPercentValueAxis(figure.layout.xaxis)
     const names = figure.data.map((trace) => (trace as { name: string }).name)
     expect(names).toEqual(['A', 'B', 'C'])
     const a = figure.data[0] as { orientation?: string; x: number[] }
@@ -545,7 +621,7 @@ describe('profile share mixes (G06-G10)', () => {
         ],
       }),
     )
-    expect((figure.layout.yaxis as { ticksuffix?: string }).ticksuffix).toBe('%')
+    expectPercentValueAxis(figure.layout.yaxis)
     const tv = figure.data[0] as { orientation?: string; y: number[] }
     expect(tv.orientation).toBe('v')
     expect(tv.y).toEqual([30])
@@ -1228,7 +1304,7 @@ describe('segment series fill assignment (P15)', () => {
     }
   })
 
-  it('keeps trace identity, order, legendrank, values and customdata unchanged', () => {
+  it('keeps trace identity, order, legendrank and coordinates while converting share hover to percentages', () => {
     const segments = ['Прайм-тайм', 'Unknown', 'Вне прайм-тайма']
     const figure = convertManagedChart(
       profileDefinition('prime_status', 'v'),
@@ -1244,10 +1320,11 @@ describe('segment series fill assignment (P15)', () => {
       v2,
     )
     expect(figure.data).toMatchObject([
-      { type: 'bar', name: 'Прайм-тайм', legendrank: 3, x: [BRAND_A.id], y: [20], customdata: ['A · Прайм-тайм<br>Value 1<br>Share 0.2'] },
-      { type: 'bar', name: 'Unknown', legendrank: 2, x: [BRAND_A.id], y: [30], customdata: ['A · Unknown<br>Value 1<br>Share 0.3'] },
-      { type: 'bar', name: 'Вне прайм-тайма', legendrank: 1, x: [BRAND_A.id], y: [50], customdata: ['A · Вне прайм-тайма<br>Value 1<br>Share 0.5'] },
+      { type: 'bar', name: 'Прайм-тайм', legendrank: 3, x: [BRAND_A.id], y: [20], customdata: ['A · Прайм-тайм<br>Value 1<br>Share 20%'] },
+      { type: 'bar', name: 'Unknown', legendrank: 2, x: [BRAND_A.id], y: [30], customdata: ['A · Unknown<br>Value 1<br>Share 30%'] },
+      { type: 'bar', name: 'Вне прайм-тайма', legendrank: 1, x: [BRAND_A.id], y: [50], customdata: ['A · Вне прайм-тайма<br>Value 1<br>Share 50%'] },
     ])
+    expect(figure.layout.yaxis).toMatchObject({ visible: false })
   })
 
   it('agrees between screen and PDF typography on every marker colour', () => {
@@ -1307,7 +1384,7 @@ describe('marked sparse chart figures', () => {
     expect(presentation.figure.data).toMatchObject([
       { name: '2023', x: [second.id], y: [0], marker: { color: '#4A69AE' }, insidetextanchor: 'start', textangle: -90 },
       { name: '2024', x: [BRAND_A.id, POOLED.id], y: [12.123456789, 9], marker: { color: '#D98753' },
-        customdata: ['A<br>Value 12.123456789', 'Others (pooled)<br>Value 9'] },
+        customdata: ['A<br>Value 12', 'Others (pooled)<br>Value 9'] },
     ])
     expect(presentation.notes).toEqual(['2023 observed 2023-01-01 to 2023-02-27. Requested 2023-01-01 to 2023-02-28.'])
   })
@@ -1346,12 +1423,13 @@ describe('marked sparse chart figures', () => {
     const figure = convertManagedChart(chart({ period: 'profile_year', orientation: 'h', segment_field: 'duration_seconds', show_duration_average: true }), fixture, v2)
     expect(figure.data).toMatchObject([
       { name: '0 s', x: [0], y: [BRAND_B.id], text: ['100%'] },
-      { name: '30 s', x: [93], y: [BRAND_A.id], text: ['40%'], customdata: ['A · 30 s<br>Value 93<br>Share 0.4'] },
+      { name: '30 s', x: [93], y: [BRAND_A.id], text: ['40%'], customdata: ['A · 30 s<br>Value 93<br>Share 40%'] },
     ])
+    expectSharedAmountAxis(figure.layout.xaxis)
     expect(figure.layout.yaxis).toMatchObject({ autorange: 'reversed', categoryarray: [BRAND_B.id, BRAND_A.id, POOLED.id] })
     expect(figure.layout.legend).toMatchObject({ orientation: 'h', yanchor: 'bottom' })
     expect(figure.layout.annotations).toMatchObject([
-      { xref: 'paper', yref: 'y', y: 1, text: 'Av 0 s', hovertext: '0 s' },
+      { xref: 'paper', yref: 'y', y: 1, text: 'Av 0 s', hovertext: 'Av 0 s' },
       { xref: 'paper', yref: 'y', y: 2, text: 'Av unavailable', hovertext: 'zero denominator' },
     ])
   })
@@ -1383,11 +1461,148 @@ describe('marked sparse chart figures', () => {
     expect(figure.data[0].name?.replaceAll('<br>', '')).toBe(first)
     expect(figure.data).toMatchObject([
       { legendrank: 2, x: [BRAND_B.id, POOLED.id], y: [75, 100],
-        customdata: [`B · ${first}<br>Value 3<br>Share 0.75`, `Others (pooled) · ${first}<br>Value 7<br>Share 1`] },
+        customdata: [`B · ${first}<br>Value 3<br>Share 75%`, `Others (pooled) · ${first}<br>Value 7<br>Share 100%`] },
       { legendrank: 1, name: second, x: [BRAND_B.id], y: [25] },
     ])
     expect(figure.layout).toMatchObject({ legend: { orientation: 'v', traceorder: 'normal' },
       xaxis: { categoryarray: [BRAND_B.id, BRAND_A.id, POOLED.id] } })
+  })
+})
+
+describe('shared numeric display policy across managed paths (task 463)', () => {
+  it('formats V1 weekly bars, prior values, totals and hover while keeping ISO week labels', () => {
+    const figure = convertManagedChart(chart({
+      kind: 'bar_line', period: 'iso_week_previous_year', show_totals: true, segment_labels: 'absolute',
+    }), result({
+      groups: [BRAND_A],
+      rows: [
+        row({ iso_year: 2024, iso_week: 1, group: BRAND_A.id }, { value: known(12345.6) }),
+        row({ iso_year: 2024, iso_week: 2, group: BRAND_A.id }, { value: known(-12345.6) }),
+      ],
+      annotations: [
+        { key: 't1', kind: 'stack_total', dimensions: { iso_year: 2024, iso_week: 1 }, value: known(1234567.8) },
+      ],
+      comparisons: [
+        { key: { iso_year: 2024, iso_week: 1, group: BRAND_A.id }, values: { prior: known(-12345.6) } },
+        { key: { iso_year: 2024, iso_week: 2, group: BRAND_A.id }, values: { prior: { value: null, reason: 'no_prior_data' } } },
+      ],
+    }))
+    const bars = figure.data[0] as { x: string[]; text: string[]; customdata: string[] }
+    expect(bars.x).toEqual(['2024-W01', '2024-W02'])
+    expect(bars.text).toEqual(['12\u202F346', '-12\u202F346'])
+    expect(bars.customdata).toEqual(['12\u202F346', '-12\u202F346'])
+    const prior = figure.data[1] as { customdata: string[] }
+    expect(prior.customdata).toEqual(['-12\u202F346', 'no_prior_data'])
+    expect(figure.layout.annotations).toMatchObject([
+      { text: '1\u202F234\u202F568', hovertext: '1\u202F234\u202F568' },
+    ])
+    expectSharedAmountAxis(figure.layout.yaxis)
+  })
+
+  it('formats V2 weekly bars, prior values, totals and hover while keeping DD/MM/YYYY date labels', () => {
+    const figure = convertManagedChart(chart({
+      kind: 'bar_line', period: 'iso_week_previous_year', show_totals: true,
+    }), result({
+      groups: [BRAND_A],
+      rows: [
+        row({ iso_year: 2024, iso_week: 1, group: BRAND_A.id }, { value: known(12345.6), share: known(0.34231) }),
+        row({ iso_year: 2024, iso_week: 2, group: BRAND_A.id }, { value: known(0), share: known(0) }),
+      ],
+      annotations: [
+        { key: 't1', kind: 'stack_total', dimensions: { iso_year: 2024, iso_week: 1 }, value: known(1234567.8) },
+        { key: 't2', kind: 'stack_total', dimensions: { iso_year: 2024, iso_week: 2 }, value: { value: null, reason: 'no_data' } },
+      ],
+      comparisons: [
+        { key: { iso_year: 2024, iso_week: 1, group: BRAND_A.id }, values: { prior: known(-12345.6) } },
+        { key: { iso_year: 2024, iso_week: 2, group: BRAND_A.id }, values: { prior: { value: null, reason: 'no_prior_data' } } },
+      ],
+    }), v2)
+    const bars = figure.data[0] as { x: string[]; text: string[]; customdata: string[] }
+    expect(bars.x).toEqual(['2024-W01', '2024-W02'])
+    expect(bars.text).toEqual(['12\u202F346', '0'])
+    expect(bars.customdata).toEqual([
+      '2024-W01 · A<br>Value 12\u202F346<br>Share 34%<br>Total 1\u202F234\u202F568',
+      '2024-W02 · A<br>Value 0<br>Share 0%<br>Total Total unavailable: no data observed',
+    ])
+    const prior = figure.data[1] as { customdata: string[] }
+    expect(prior.customdata).toEqual(['-12\u202F346', 'no prior-period data'])
+    const axis = figure.layout.xaxis as { tickvals?: string[]; ticktext?: string[] }
+    expect(axis.tickvals).toEqual(['2024-W01', '2024-W02'])
+    expect(axis.ticktext).toEqual(['01/01/2024', '08/01/2024'])
+    expect(figure.layout.annotations).toMatchObject([
+      { text: '1\u202F234\u202F568', hovertext: '1\u202F234\u202F568' },
+    ])
+    expect(figure.layout.yaxis).toMatchObject({ visible: false })
+  })
+
+  it('formats V2 profile share and absolute axes, labels and hover by unit', () => {
+    const shareFigure = convertManagedChart(chart({
+      kind: 'share_bar', orientation: 'h', period: 'profile_year',
+      denominator: 'display_group', segment_field: 'channel', segment_labels: 'percent',
+    }), result({
+      groups: [BRAND_A],
+      rows: [
+        row({ group: BRAND_A.id, segment: 'TV' }, { value: known(12345.6), share: known(0.34231) }),
+        row({ group: BRAND_A.id, segment: 'Radio' }, { value: known(0), share: known(0) }),
+      ],
+      segment_order: ['TV', 'Radio'],
+    }), v2)
+    expectPercentValueAxis(shareFigure.layout.xaxis)
+    const tv = shareFigure.data[0] as { x: number[]; y: string[]; text: string[]; customdata: string[] }
+    expect(tv.y).toEqual([BRAND_A.id])
+    expect(tv.x[0]).toBeCloseTo(34.231, 6)
+    expect(tv.text).toEqual(['34%'])
+    expect(tv.customdata).toEqual(['A · TV<br>Value 12\u202F346<br>Share 34%'])
+    expect(shareFigure.data[1]).toMatchObject({
+      x: [0], y: [BRAND_A.id], text: ['0%'], customdata: ['A · Radio<br>Value 0<br>Share 0%'],
+    })
+
+    const absoluteFigure = convertManagedChart(chart({
+      kind: 'stacked_bar', orientation: 'h', period: 'profile_year',
+      denominator: 'display_group', segment_field: 'duration_seconds', segment_labels: 'percent',
+    }), result({
+      groups: [BRAND_A],
+      rows: [
+        row({ group: BRAND_A.id, segment: '10' }, { value: known(12345.6), share: known(0.25) }),
+      ],
+    }), v2)
+    expectSharedAmountAxis(absoluteFigure.layout.xaxis)
+    expect(absoluteFigure.data[0]).toMatchObject({
+      x: [12345.6], y: [BRAND_A.id], text: ['25%'], customdata: ['A · 10 s<br>Value 12\u202F346<br>Share 25%'],
+    })
+  })
+
+  it('formats V2 market stack labels and hover by unit while keeping the hidden value axis hidden', () => {
+    const figure = convertManagedChart(chart({ kind: 'share_bar', period: 'calendar_year' }), result({
+      groups: [BRAND_A],
+      rows: [
+        row({ year: 2024, group: BRAND_A.id }, { value: known(12345.6), share: known(0.34231) }),
+      ],
+    }), v2)
+    expect(figure.data[0]).toMatchObject({
+      x: ['2024'], y: [34.231], text: ['34%'],
+      customdata: ['2024 · A<br>Value 12\u202F346<br>Share 34%'],
+    })
+    expect(figure.layout.xaxis).toMatchObject({ ticktext: ['2024'] })
+    expect(figure.layout.yaxis).toMatchObject({ visible: false, showgrid: false, zeroline: false })
+  })
+
+  it('formats V2 scatter hover and both rails with grouped whole values while preserving coordinates', () => {
+    const figure = convertManagedChart(profileScatterChart, result({
+      scope: { ...result().scope, profile_year: 2024 },
+      profile_scatter: {
+        year: 2024, x_center: known(12345.6), y_center: known(-12345.6),
+        points: [{ group: BRAND_A, observed_weeks: 12345.6, total_rating: 12345.6, aww: -12345.6 }],
+      },
+    }), v2)
+    expect(figure.data[0]).toMatchObject({
+      x: [12345.6], y: [-12345.6],
+      customdata: ['A<br>Weeks 12\u202F346<br>Total rating 12\u202F346<br>AWW -12\u202F346'],
+    })
+    expectSharedAmountAxis(figure.layout.xaxis2)
+    expectSharedAmountAxis(figure.layout.yaxis2)
+    expect((figure.layout.xaxis2 as { ticktext?: string[] }).ticktext?.some((text) => text.includes('\u202F'))).toBe(true)
+    expect((figure.layout.yaxis2 as { ticktext?: string[] }).ticktext?.some((text) => text.includes('\u202F'))).toBe(true)
   })
 })
 
@@ -3386,11 +3601,15 @@ describe('narrow-screen labels — G11 point text (task 116)', () => {
     expect(xaxis2?.tickfont).toEqual(xaxis?.tickfont)
     expect(yaxis2?.tickfont).toEqual(yaxis?.tickfont)
 
-    // A rail never gains a tick mode or a match group: the shared range is the single source.
+    // A rail draws explicit shared-formatted ticks, never a match group or Plotly's auto text.
     for (const rail of [xaxis2, yaxis2]) {
-      expect(rail?.tickmode).toBeUndefined()
+      expect(rail?.tickmode).toBe('array')
       expect(rail?.matches).toBeUndefined()
+      expect(rail?.tickvals?.length).toBeGreaterThan(0)
+      expect(rail?.ticktext?.length).toBe(rail?.tickvals?.length)
     }
+    expect(xaxis2).toMatchObject({ tickmode: 'array', tickvals: [2, 4, 6, 8], ticktext: ['2', '4', '6', '8'] })
+    expect(yaxis2).toMatchObject({ tickmode: 'array', tickvals: [60, 80, 100], ticktext: ['60', '80', '100'] })
   })
 
   it('registers both rails with an invisible trace that cannot join hover or the legend', () => {
@@ -3564,7 +3783,7 @@ describe('narrow-screen labels — G11 point text (task 116)', () => {
     expect(trace.customdata).toEqual([
       `${escapeHtml(nearLeft.label)}<br>Weeks 1<br>Total rating 100<br>AWW 100`,
       `${escapeHtml(middle.label)}<br>Weeks 5<br>Total rating 500<br>AWW 100`,
-      `${escapeHtml(nearRight.label)}<br>Weeks 14<br>Total rating 1400<br>AWW 100`,
+      `${escapeHtml(nearRight.label)}<br>Weeks 14<br>Total rating 1\u202F400<br>AWW 100`,
     ])
     expect(trace.hovertemplate).toBe('%{customdata}<extra></extra>')
     expect(figure.layout).toMatchObject({ showlegend: false, dragmode: false })

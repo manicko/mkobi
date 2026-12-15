@@ -365,9 +365,29 @@ snapshot version.
 
 **Figure geometry is shared and independently callable.** The screen, PNG and
 PDF consume the same capability-driven figure builders. Numeric display labels
-are rounded to whole numbers; analytical values and API ranking remain unchanged.
-The PDF page caption owns its chart title, while a single-chart PNG keeps its
-raster title.
+follow the shared policy below; analytical values and API ranking remain
+unchanged. The PDF page caption owns its chart title, while a single-chart PNG
+keeps its raster title.
+
+**Numeric display is shared across managed chart versions.** One pure policy in
+`ui/charts/managedChartPlotValues.ts` owns the displayed unit of every managed
+V1 (`managedChartConversion.ts`) and V2 (`managedChartV2Figure.ts`) figure.
+Absolute measures are rounded to whole amounts; a share fraction is converted to
+percentage points before also being rounded to a whole percentage; duration
+averages keep their `Av <seconds> s` unit. Rounding is nearest whole with ties
+away from zero, `-0` normalizes to `0`, and an unavailable value is never coerced
+to zero: drawn labels keep their blank form where they are blank, and hover
+keeps its typed reason. Integer digits use exactly `U+202F` NARROW NO-BREAK SPACE
+as the group separator (`12` U+202F `346`, `-12` U+202F `346`), so the text is
+locale-independent and never wraps at a group boundary. The same formatter
+supplies numeric axis ticks (explicit `tickvals`/`ticktext`, never Plotly's `~s`
+abbreviation or a bare `%` suffix), data labels and hover tooltips, so tick,
+label and tooltip agree for one unit. Calendar labels (`DD/MM/YYYY`, year categories) and identity
+labels keep their own formats. Only display text is formatted: plotted
+coordinates, aggregates, shares and analytical customdata keep raw precision,
+and no database-side rounding is applied. Hidden value axes stay hidden. The
+legacy unmanaged renderer (`ChartRenderer.tsx`/`chartConversion.ts`) is outside
+this managed presentation policy and remains unchanged.
 
 Each V2 renderer reports its measured content-host width through the optional
 `onContentWidth(chartId, width)` callback. The view resolves paired sections from

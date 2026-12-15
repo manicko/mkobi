@@ -9,7 +9,7 @@ import { convertManagedChartPresentation, type ManagedChartFigure } from './mana
 import { MANAGED_PDF_FIGURE_TYPE, MANAGED_SCREEN_FIGURE_TYPE, type ManagedFigureTypography } from './managedChartFigureType'
 import type { ManagedV2FigureInput } from './managedChartPalette'
 import { estimatedLineWidth, stackPlotWidth, verticalLegendWidthPx } from './managedChartV2Figure'
-import { civilDateToDdMmYyyy, ddMmYyyyUtc, isoWeekStartUtc } from './managedChartPlotValues'
+import { civilDateToDdMmYyyy, ddMmYyyyUtc, formatAbsoluteLabel, isoWeekStartUtc } from './managedChartPlotValues'
 
 /*
  * Task 168: the real 130-week G04 drew all 130 full ISO ticks and all 130 totals
@@ -239,7 +239,7 @@ describe('weekly display budget (168)', () => {
     // Every drawn total sits on a drawn week and carries its real number.
     for (const annotation of annotations) {
       expect(ordinals.has(Number(annotation.x))).toBe(true)
-      expect(String(annotation.text)).toMatch(/^\d+$/)
+      expect(String(annotation.text)).toMatch(/^\d{1,3}(?:\u202F\d{3})*$/)
     }
   })
 
@@ -289,9 +289,11 @@ describe('weekly display budget (168)', () => {
     let hidden = 0
     bars.customdata.forEach((entry, index) => {
       const week = bars.x[index]
-      // The entity/value lines are unchanged; the total is appended verbatim.
+      // The entity/value lines are unchanged; the total uses the shared grouped whole format.
       expect(entry).toContain('Value ')
-      expect(entry.split('<br>').at(-1)).toBe(`Total ${String(totals.get(week))}`)
+      const total = totals.get(week)
+      expect(total).toBeTypeOf('number')
+      expect(entry.split('<br>').at(-1)).toBe(`Total ${formatAbsoluteLabel(total as number)}`)
       if (!visible.has(week)) hidden += 1
     })
     // The hover addition is real evidence exactly because some labels are hidden.
@@ -405,7 +407,7 @@ describe('weekly totals are budgeted by their own text width (168 repair)', () =
       // And no two drawn totals intersect once the budget reads that text.
       expect(intersectingPairs(extents)).toBe(0)
       // Every numeric total that IS drawn keeps its real number.
-      for (const extent of extents) expect(extent.text).toBe('123456789012345')
+      for (const extent of extents) expect(extent.text).toBe('123\u202F456\u202F789\u202F012\u202F345')
     }
   })
 
@@ -477,7 +479,7 @@ describe('weekly totals are budgeted by their own text width (168 repair)', () =
     expect(ticks.length).toBeGreaterThanOrEqual(1)
     // Every total remains in hover, so nothing is lost from the data.
     const bars = figure.data[0] as { customdata: string[] }
-    expect(bars.customdata.every((entry) => entry.split('<br>').at(-1) === 'Total 123456789012345')).toBe(true)
+    expect(bars.customdata.every((entry) => entry.split('<br>').at(-1) === 'Total 123\u202F456\u202F789\u202F012\u202F345')).toBe(true)
   })
 
   it('leaves a fitting small fixture an identity: every label and every numeric total', () => {

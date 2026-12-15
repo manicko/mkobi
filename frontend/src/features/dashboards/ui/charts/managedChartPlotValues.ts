@@ -23,25 +23,43 @@ export function toPercent(fraction: number): number {
   return fraction * 100
 }
 
+/** The chart-measure digit-group separator: U+202F NARROW NO-BREAK SPACE. */
+export const DIGIT_GROUP_SEPARATOR = '\u202F'
+
+const DIGIT_GROUPING = /\B(?=(\d{3})+(?!\d))/g
+
+function groupDigits(digits: string): string {
+  return digits.replace(DIGIT_GROUPING, DIGIT_GROUP_SEPARATOR)
+}
+
 /**
- * Round one displayed amount to a whole number.
+ * Round one displayed amount to a grouped whole number.
  *
  * Nearest integer, ties away from zero (`Math.round` rounds a half up, so the
  * magnitude is rounded and the sign restored), with a normalized zero so a
  * negative fraction never renders as `-0`. Plain decimal digits, never exponent
  * notation — `String` switches to exponent form past 1e20 — so an ordinary
- * large amount stays readable.
+ * large amount stays readable. Integer digits are grouped with U+202F after
+ * the sign so the value is consistent across locale and never wraps.
  */
 export function wholeNumber(value: number): string {
   const rounded = Math.sign(value) * Math.round(Math.abs(value)) + 0
   if (rounded === 0) return '0'
   // Whole numbers are exact up to 1e20; past that the fractional part is already zero.
-  return Math.abs(rounded) < 1e21 ? String(rounded) : BigInt(rounded).toString()
+  const digits = Math.abs(rounded) < 1e21 ? String(rounded) : BigInt(rounded).toString()
+  const sign = digits.startsWith('-') ? '-' : ''
+  const magnitude = sign ? digits.slice(1) : digits
+  return `${sign}${groupDigits(magnitude)}`
+}
+
+/** Whole percentage points with the shared unit suffix. */
+export function formatPercentPoints(points: number): string {
+  return `${wholeNumber(points)}%`
 }
 
 /** A decimal share fraction as whole percentage points, the fraction converted first. */
 export function formatPercent(fraction: number): string {
-  return `${wholeNumber(toPercent(fraction))}%`
+  return formatPercentPoints(toPercent(fraction))
 }
 
 export function formatDurationAverage(seconds: number): string {
@@ -50,6 +68,89 @@ export function formatDurationAverage(seconds: number): string {
 
 export function formatAbsoluteLabel(value: number): string {
   return wholeNumber(value)
+}
+
+/** Explicit numeric ticks carrying shared-formatted text, never locale-dependent. */
+export interface NumericAxisTicks {
+  readonly tickmode: 'array'
+  readonly tickvals: number[]
+  readonly ticktext: string[]
+}
+
+/**
+ * A whole-number tick step for a span, so every formatter label is distinct.
+ *
+ * The step is never below one because displayed chart measures are whole
+ * numbers; the 2.5 factor is only usable once it multiplies a magnitude of at
+ * least ten and therefore remains an integer.
+ */
+function wholeTickStep(span: number, targetCount: number): number {
+  const raw = span / Math.max(1, targetCount)
+  if (!Number.isFinite(raw) || raw <= 1) return 1
+  const magnitude = 10 ** Math.floor(Math.log10(raw))
+  const normalized = raw / magnitude
+  const factors = magnitude >= 10 ? [1, 2, 2.5, 5, 10] : [1, 2, 5, 10]
+  const factor = factors.find((candidate) => normalized <= candidate) ?? 10
+  return Math.max(1, Math.round(magnitude * factor))
+}
+
+/**
+ * Explicit ticks inside a numeric range, formatted by the shared display policy.
+ *
+ * Plotly's own tick formatters either abbreviate (`~s`) or use a locale
+ * separator; generating the values and their text here keeps every visible
+ * numeric axis on one unit-aware, locale-free format. Ticks stay within the
+ * supplied range so a fixed-range axis clips none and an autoranged axis only
+ * shows what its own padding includes.
+ */
+export function numericAxisTicks(
+  minimum: number,
+  maximum: number,
+  format: (value: number) => string,
+  targetCount = 5,
+): NumericAxisTicks {
+  const low = Math.min(minimum, maximum)
+  const high = Math.max(minimum, maximum)
+  if (!Number.isFinite(low) || !Number.isFinite(high)) {
+    return { tickmode: 'array', tickvals: [], ticktext: [] }
+  }
+  if (low === high) {
+    return { tickmode: 'array', tickvals: [low], ticktext: [format(low)] }
+  }
+  const step = wholeTickStep(high - low, targetCount)
+  const first = Math.ceil(low / step - 1e-9) * step
+  const last = Math.floor(high / step + 1e-9) * step
+  const tickvals: number[] = []
+  for (let value = first; value <= last + step * 1e-9 && tickvals.length < 100; value += step) {
+    tickvals.push(Math.abs(value) < 1e-9 ? 0 : value)
+  }
+  if (tickvals.length === 0) {
+    const middle = Math.min(high, Math.max(low, Math.round((low + high) / 2)))
+    tickvals.push(middle)
+  }
+  return { tickmode: 'array', tickvals, ticktext: tickvals.map((value) => format(value)) }
+}
+
+/** Ticks for an absolute-measure axis over its plotted values. */
+export function amountAxisTicks(
+  values: readonly number[],
+  includeZero = false,
+): NumericAxisTicks | null {
+  const finite = values.filter((value) => Number.isFinite(value))
+  if (includeZero) finite.push(0)
+  if (finite.length === 0) return null
+  let minimum = finite[0]
+  let maximum = finite[0]
+  for (const value of finite) {
+    minimum = Math.min(minimum, value)
+    maximum = Math.max(maximum, value)
+  }
+  return numericAxisTicks(minimum, maximum, formatAbsoluteLabel)
+}
+
+/** The fixed 0-100% ticks for a percentage axis. */
+export function percentAxisTicks(): NumericAxisTicks {
+  return numericAxisTicks(0, 100, formatPercentPoints)
 }
 
 const MILLISECONDS_PER_DAY = 86_400_000

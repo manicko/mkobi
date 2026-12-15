@@ -13,8 +13,9 @@ import {
   type ManagedV2FigureInput, type ManagedVisibleWindow, type SeriesStyle,
 } from './managedChartPalette'
 import {
-  COMPARISON_LINE_COLOR, UNAVAILABLE_REASON_TEXT, civilDateToDdMmYyyy, ddMmYyyyUtc, escapeHtml,
-  formatAbsoluteLabel, formatDurationAverage, formatPercent, isoWeekStartUtc, numericValue, toPercent,
+  COMPARISON_LINE_COLOR, UNAVAILABLE_REASON_TEXT, amountAxisTicks, civilDateToDdMmYyyy, ddMmYyyyUtc,
+  escapeHtml, formatAbsoluteLabel, formatDurationAverage, formatPercent, isoWeekStartUtc, numericAxisTicks,
+  numericValue, percentAxisTicks, toPercent,
 } from './managedChartPlotValues'
 import {
   placeScatterLabels,
@@ -194,6 +195,13 @@ function figure(
 function rowDimension(key: RowKey, field: string): string | null {
   const value = key[field]
   return value == null ? null : String(value)
+}
+
+function traceNumericValues(trace: unknown, field: 'x' | 'y'): number[] {
+  const coordinates = (trace as Record<string, unknown> | undefined)?.[field]
+  return Array.isArray(coordinates)
+    ? coordinates.filter((value): value is number => typeof value === 'number' && Number.isFinite(value))
+    : []
 }
 
 function weekId(year: RowKey[string] | undefined, week: RowKey[string] | undefined): string | null {
@@ -697,9 +705,10 @@ function withLegendLimit(
   }
 }
 
-function valueText(typed: TypedValue | undefined): string {
+/** A value's display text by unit; an unavailable value keeps its typed reason. */
+function valueText(typed: TypedValue | undefined, unit: 'absolute' | 'percent' = 'absolute'): string {
   const value = numericValue(typed)
-  if (value !== null) return String(value)
+  if (value !== null) return unit === 'percent' ? formatPercent(value) : formatAbsoluteLabel(value)
   return typed?.reason ? UNAVAILABLE_REASON_TEXT[typed.reason] : 'no data observed'
 }
 
@@ -751,7 +760,7 @@ function barTrace(series: BarSeries, type: ManagedFigureTypography): PlotTrace {
     customdata.push([
       escapeHtml(series.label(category)),
       `Value ${valueText(absolute)}`,
-      ...(share ? [`Share ${valueText(share)}`] : []),
+      ...(share ? [`Share ${valueText(share, 'percent')}`] : []),
       ...(total === undefined ? [] : [`Total ${total}`]),
     ].join('<br>'))
   }
@@ -1021,7 +1030,7 @@ function durationRail(result: Pick<ChartResult, 'annotations'>, ids: readonly st
     const seconds = numericValue(annotation.value)
     const text = seconds === null ? 'Av unavailable' : formatDurationAverage(seconds)
     return [{ x: 1.025, xref: 'paper', y, yref: 'y', text, xanchor: 'left', showarrow: false,
-      hovertext: seconds === null ? valueText(annotation.value) : `${String(seconds)} s`, font: { size: type.labelPx } }]
+      hovertext: seconds === null ? valueText(annotation.value) : formatDurationAverage(seconds), font: { size: type.labelPx } }]
   })
 }
 
@@ -1558,9 +1567,10 @@ function profileStack(
   const namesAxis = categoricalAxis(
     ids, result.groups.map(entityLabel), type, wrapLength,
   )
+  const axisValues = traces.flatMap((trace) => traceNumericValues(trace, horizontal ? 'x' : 'y'))
   const valueAxis: Partial<Axis> = share
-    ? { ticksuffix: '%', range: [0, 100], showgrid: false, zeroline: false }
-    : { tickformat: '~s', showgrid: false, zeroline: false }
+    ? { ...percentAxisTicks(), range: [0, 100], showgrid: false, zeroline: false }
+    : { ...(amountAxisTicks(axisValues, true) ?? {}), showgrid: false, zeroline: false }
   const leftMargin = horizontal ? (input.pairFrame?.labelGutter ?? horizontalLabelGutter((namesAxis.ticktext ?? []) as readonly string[], type)) : 20
   const annotations = chart.show_duration_average ? durationRail(result, ids, type) : []
   // The Av rail's complete formatted text and its paper offset are reserved in the
@@ -1705,9 +1715,10 @@ function freeAxis(range: [number, number], position: number, type: ManagedFigure
  * that subplot and its plot clip. `anchor` is the OPPOSITE axis id — `y` for an
  * x rail, `x` for a y rail — and that is what resolves the line to the plot
  * edge; a `free` anchor would drop the rail back onto the mean-crossing line.
- * The rail declares no `tickmode` (an overlaying non-categorical axis defaults
- * to syncing the main axis' tick values) and no `matches`; it shares the free
- * axis' `range` array, which is the single source of the numeric scale.
+ * The rail declares explicit `tickmode: 'array'` ticks from the shared
+ * formatter, because Plotly's automatic numeric text is neither whole nor
+ * grouped with U+202F; no `matches` is set and the explicit `range` stays the
+ * single source of the numeric scale.
  */
 function railAxis(
   range: [number, number],
@@ -1720,6 +1731,7 @@ function railAxis(
     type: 'linear', overlaying, anchor, side, position: 0, domain: [0, 1], range,
     autorange: false, fixedrange: true, showline: false, showgrid: false, zeroline: false,
     ticks: '', showticklabels: true, automargin: true, tickfont: { ...themeOf(type).plotFont },
+    ...numericAxisTicks(range[0], range[1], formatAbsoluteLabel),
   }
 }
 
@@ -1813,18 +1825,18 @@ function scatterCaptionShiftPx(type: ManagedFigureTypography, tickPx: number, ti
 }
 
 /**
- * The longest text the native y rail can format for its padded range.
+ * The longest text the native y rail draws for its padded range.
  *
- * Plotly auto-formats the rail's numbers (no `tickformat` is declared), and the widest
- * string any tick of the range can produce is an integer over the padded endpoints —
- * a range of this shape is always two-digit. The estimate is deliberately conservative:
- * the integers of the range plus them.
+ * The rail draws explicit ticks from the shared formatter; a wide range keeps
+ * its widest grouped text so the caption clearance reserves the real label.
+ * A degenerate range falls back to its formatted endpoints.
  */
 function widestRailTickText(range: readonly [number, number]): string {
-  const integers: string[] = []
-  for (let value = Math.ceil(range[0]); value <= Math.floor(range[1]); value += 1) integers.push(String(value))
-  integers.push(String(Math.ceil(range[0])), String(Math.floor(range[1])))
-  return integers.reduce((widest, text) => (text.length > widest.length ? text : widest), '')
+  const ticks = numericAxisTicks(range[0], range[1], formatAbsoluteLabel)
+  const labels = ticks.ticktext.length > 0
+    ? ticks.ticktext
+    : [formatAbsoluteLabel(Math.ceil(range[0])), formatAbsoluteLabel(Math.floor(range[1]))]
+  return labels.reduce((widest, text) => (text.length > widest.length ? text : widest), '')
 }
 
 /**
@@ -2139,8 +2151,10 @@ function profileScatterFigure(
     type: 'scatter', mode: 'markers', x: points.map((point) => point.observed_weeks),
     y: points.map((point) => point.aww),
     marker: { size: G11_MARKER_SIZE, color: markerColor, symbol: 'circle', line: { color: '#ffffff', width: 1 } },
-    customdata: points.map((point) => [escapeHtml(point.group.label), `Weeks ${point.observed_weeks}`,
-      `Total rating ${point.total_rating}`, `AWW ${point.aww}`].join('<br>')),
+    customdata: points.map((point) => [escapeHtml(point.group.label),
+      `Weeks ${formatAbsoluteLabel(point.observed_weeks)}`,
+      `Total rating ${formatAbsoluteLabel(point.total_rating)}`,
+      `AWW ${formatAbsoluteLabel(point.aww)}`].join('<br>')),
     hovertemplate: '%{customdata}<extra></extra>',
   }, ...(geometry === null ? [] : [scatterRailTrace(geometry)])] : []
 

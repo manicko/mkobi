@@ -44,8 +44,8 @@ import {
   DashboardQueryValueReason,
 } from '../../../../shared/types/enums'
 import {
-  COMPARISON_LINE_COLOR, UNAVAILABLE_REASON_TEXT, escapeHtml, formatAbsoluteLabel,
-  formatDurationAverage, formatPercent, numericValue, toPercent,
+  COMPARISON_LINE_COLOR, UNAVAILABLE_REASON_TEXT, amountAxisTicks, escapeHtml, formatAbsoluteLabel,
+  formatDurationAverage, formatPercent, numericValue, percentAxisTicks, toPercent,
 } from './managedChartPlotValues'
 import { MANAGED_SCREEN_FIGURE_TYPE, type ManagedFigureTypography } from './managedChartFigureType'
 import type { ManagedV2FigureInput } from './managedChartPalette'
@@ -292,16 +292,24 @@ function sameKey(
   return aKeys.every((key) => a[key] === b[key])
 }
 
-/** The absolute value axis formatting: thousands are abbreviated for display. */
-function absoluteValueAxis(orientation: OrientationEnum): Partial<Layout> {
-  const axis = { tickformat: '~s' }
+/** The absolute value axis formatting: shared grouped whole tick labels. */
+function absoluteValueAxis(orientation: OrientationEnum, values: readonly number[]): Partial<Layout> {
+  const ticks = amountAxisTicks(values, true)
+  const axis = ticks === null ? {} : { ...ticks }
   return orientation === 'h' ? { xaxis: axis } : { yaxis: axis }
 }
 
 /** The percent value axis formatting for a 100-percent stack. */
 function percentValueAxis(orientation: OrientationEnum): Partial<Layout> {
-  const axis = { ticksuffix: '%', range: [0, 100] as [number, number] }
+  const axis = { ...percentAxisTicks(), range: [0, 100] as [number, number] }
   return orientation === 'h' ? { xaxis: axis } : { yaxis: axis }
+}
+
+/** The finite numbers of one Plotly coordinate array. */
+function traceNumbers(coordinates: unknown): number[] {
+  return Array.isArray(coordinates)
+    ? coordinates.filter((value): value is number => typeof value === 'number' && Number.isFinite(value))
+    : []
 }
 
 /** The category axis for a chart whose value axis runs the other way. */
@@ -563,6 +571,7 @@ function annualBars(
   const labels = ids.map((id) => groupLabel(groups.get(id), id))
   const series = grouped ? years : ids
   const categories = grouped ? ids : years
+  const axisValues: number[] = []
 
   const data: Data[] = series.map((seriesId) => {
     const yValues: (number | null)[] = []
@@ -573,6 +582,7 @@ function annualBars(
       const id = grouped ? category : seriesId
       const row = findRow(result.rows, (candidate) => String(candidate.key.year) === year && String(candidate.key.group) === id)
       const value = numericValue(row?.values.value)
+      if (value !== null) axisValues.push(value)
       yValues.push(value)
       reasons.push(gapReason(row?.values.value) ?? formatHoverValue(row?.values.value))
       text.push(segmentLabel(chart, row))
@@ -593,6 +603,11 @@ function annualBars(
     }
     return trace
   })
+  for (const annotation of result.annotations) {
+    if (annotation.kind !== DashboardQueryAnnotationKind.STACK_TOTAL) continue
+    const total = numericValue(annotation.value)
+    if (total !== null) axisValues.push(total)
+  }
 
   return {
     data,
@@ -603,7 +618,7 @@ function annualBars(
       showlegend: true,
       legend: managedLegend(),
       ...categoryAxis('v'),
-      ...absoluteValueAxis('v'),
+      ...absoluteValueAxis('v', axisValues),
       xaxis: { type: 'category', automargin: true, categoryorder: 'array', categoryarray: categories },
       ...(stacked && chart.show_totals ? {
         annotations: stackTotalAnnotations(result, (dimensions) => {
@@ -622,10 +637,10 @@ function annualBars(
   }
 }
 
-/** Format a present value for hover text; a gap is never a number. */
+/** Format a present value for hover text with the shared policy; a gap is never a number. */
 function formatHoverValue(value: TypedValue | undefined): string {
   const numeric = numericValue(value)
-  return numeric === null ? '' : String(numeric)
+  return numeric === null ? '' : formatAbsoluteLabel(numeric)
 }
 
 /** Format a declared segment label from its supplied value or share. */
@@ -654,7 +669,7 @@ function stackTotalAnnotations(
       text: value === null
         ? `Total unavailable: ${UNAVAILABLE_REASON_TEXT[valueReason(annotation.value) ?? DashboardQueryValueReason.NO_DATA]}`
         : formatAbsoluteLabel(value),
-      hovertext: value === null ? undefined : String(value),
+      hovertext: value === null ? undefined : formatAbsoluteLabel(value),
       showarrow: false, yanchor: 'bottom' as const, yshift: 6,
       font: { size: 11 },
     }]
@@ -730,6 +745,7 @@ function weeklyBarsWithPriorLine(
   const ids = orderedGroupIds(result)
   const colors = buildGroupColorMap(ids)
   const weeks = orderedWeeks(result.rows)
+  const axisValues: number[] = []
 
   const barTraces: Data[] = ids.map((id) => {
     const yValues: (number | null)[] = []
@@ -744,8 +760,9 @@ function weeklyBarsWithPriorLine(
           String(candidate.key.group) === id,
       )
       const value = numericValue(row?.values.value)
+      if (value !== null) axisValues.push(value)
       yValues.push(value)
-      hover.push(value === null ? (gapReason(row?.values.value) ?? '') : String(value))
+      hover.push(value === null ? (gapReason(row?.values.value) ?? '') : formatAbsoluteLabel(value))
       text.push(segmentLabel(chart, row))
     }
     const trace: Partial<Data> = {
@@ -772,9 +789,10 @@ function weeklyBarsWithPriorLine(
     )
     const comparison = row ? comparisonFor(result.comparisons, row) : undefined
     const prior = numericValue(comparison?.values.prior)
+    if (prior !== null) axisValues.push(prior)
     priorY.push(prior)
     priorHover.push(
-      prior === null ? (gapReason(comparison?.values.prior) ?? 'no_prior_data') : String(prior),
+      prior === null ? (gapReason(comparison?.values.prior) ?? 'no_prior_data') : formatAbsoluteLabel(prior),
     )
   }
   const priorTrace: Partial<Data> = {
@@ -789,6 +807,11 @@ function weeklyBarsWithPriorLine(
     customdata: priorHover,
     hovertemplate: `%{x}<br>%{customdata}<extra>%{fullData.name}</extra>`,
   }
+  for (const annotation of result.annotations) {
+    if (annotation.kind !== DashboardQueryAnnotationKind.STACK_TOTAL) continue
+    const total = numericValue(annotation.value)
+    if (total !== null) axisValues.push(total)
+  }
 
   return {
     data: [...barTraces, priorTrace],
@@ -799,7 +822,7 @@ function weeklyBarsWithPriorLine(
       showlegend: true,
       legend: managedLegend(),
       ...categoryAxis('v'),
-      ...absoluteValueAxis('v'),
+      ...absoluteValueAxis('v', axisValues),
       xaxis: { type: 'category', automargin: true, categoryorder: 'array', categoryarray: weeks.map((week) => week.label) },
       ...(chart.show_totals ? {
         annotations: stackTotalAnnotations(result, (dimensions) => {
@@ -865,6 +888,7 @@ function profileStack(
   const percent = chart.kind === PackageChartKind.SHARE_BAR
   const averages = annotationsByGroup(result.annotations)
   const segmentColors = buildGroupColorMap(segments)
+  const axisValues: number[] = []
 
   const groupLabelFor = (id: string): string => {
     const base = groupLabel(groups.get(id), id)
@@ -889,9 +913,10 @@ function profileStack(
         hover.push(share === null ? (gapReason(row?.values.share) ?? '') : formatPercent(share))
       } else {
         const value = numericValue(row?.values.value)
+        if (value !== null) axisValues.push(value)
         values.push(value)
         text.push(segmentLabel(chart, row))
-        hover.push(value === null ? (gapReason(row?.values.value) ?? '') : String(value))
+        hover.push(value === null ? (gapReason(row?.values.value) ?? '') : formatAbsoluteLabel(value))
       }
     }
     const trace: Partial<Data> = {
@@ -919,7 +944,7 @@ function profileStack(
       showlegend: true,
       legend: managedLegend(),
       ...categoryAxis(chart.orientation),
-      ...(percent ? percentValueAxis(chart.orientation) : absoluteValueAxis(chart.orientation)),
+      ...(percent ? percentValueAxis(chart.orientation) : absoluteValueAxis(chart.orientation, axisValues)),
     },
     config: { responsive: true, displayModeBar: 'hover' },
   }
@@ -962,8 +987,8 @@ function scatterPointFor(
 function summaryLine(label: string, meanAww: TypedValue, meanActive: TypedValue): string {
   const aww = numericValue(meanAww)
   const active = numericValue(meanActive)
-  const awwText = aww === null ? UNAVAILABLE_REASON_TEXT[valueReason(meanAww) ?? DashboardQueryValueReason.NO_DEFINED_AWW] : aww.toFixed(1)
-  const activeText = active === null ? 'unavailable' : active.toFixed(1)
+  const awwText = aww === null ? UNAVAILABLE_REASON_TEXT[valueReason(meanAww) ?? DashboardQueryValueReason.NO_DEFINED_AWW] : formatAbsoluteLabel(aww)
+  const activeText = active === null ? 'unavailable' : formatAbsoluteLabel(active)
   return `${label}: mean AWW${aww === null ? '<br>' : ' '}${awwText}<br>mean active weeks ${activeText}`
 }
 
@@ -1085,6 +1110,10 @@ function scatterFigure(
   const annotations: Partial<Layout>['annotations'] = [...arrows]
   const summaryBoxes = summaries.map((summary, index) => summaryBox(summary, summaries.length - index))
   annotations.push(...summaryBoxes)
+  const scatterX = data.flatMap((trace) => traceNumbers((trace as unknown as { x?: unknown }).x))
+  const scatterY = data.flatMap((trace) => traceNumbers((trace as unknown as { y?: unknown }).y))
+  const xTicks = amountAxisTicks(scatterX, true)
+  const yTicks = amountAxisTicks(scatterY, false)
 
   return {
     data,
@@ -1095,8 +1124,8 @@ function scatterFigure(
       showlegend: true,
       legend: managedLegend(),
       annotations,
-      xaxis: { title: { text: 'Active weeks' }, rangemode: 'tozero' },
-      yaxis: { title: { text: 'Average weekly weight' } },
+      xaxis: { title: { text: 'Active weeks' }, rangemode: 'tozero', ...(xTicks ?? {}) },
+      yaxis: { title: { text: 'Average weekly weight' }, ...(yTicks ?? {}) },
       hovermode: 'closest',
     },
     config: { responsive: true, displayModeBar: 'hover' },
@@ -1165,7 +1194,7 @@ function scatterTrace(
 
 /** The escaped hover line for one numerical scatter point. */
 function hoverLine(label: string, x: number, y: number): string {
-  return `${escapeHtml(label)} — ${x} active weeks, AWW ${y.toFixed(1)}`
+  return `${escapeHtml(label)} — ${formatAbsoluteLabel(x)} active weeks, AWW ${formatAbsoluteLabel(y)}`
 }
 
 /** Plain text for a point whose numerical AWW is unavailable. */
@@ -1180,7 +1209,7 @@ function unavailableNote(
   const activeReason = valueReason(point?.active_weeks)
   const activeText = active === null
     ? `active weeks unavailable${activeReason ? ` (${UNAVAILABLE_REASON_TEXT[activeReason]})` : ''}`
-    : `active weeks ${active}`
+    : `active weeks ${formatAbsoluteLabel(active)}`
   return `${label} (${year}): ${reason}; ${activeText}`
 }
 

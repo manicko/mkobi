@@ -34,6 +34,12 @@ describe('formatPercent rounds percentage points after converting the fraction',
     expect(formatPercent(0.035)).toBe('4%')
     expect(formatPercent(1)).toBe('100%')
     expect(formatPercent(0.5)).toBe('50%')
+    expect(formatPercent(0.34231)).toBe('34%')
+    expect(formatPercent(-0.34231)).toBe('-34%')
+  })
+
+  it('groups large whole percentage points with the shared separator', () => {
+    expect(formatPercent(12345.6)).toBe('1\u202F234\u202F560%')
   })
 
   it('rounds percentage points, never the fraction first', () => {
@@ -58,7 +64,7 @@ describe('formatPercent rounds percentage points after converting the fraction',
   })
 })
 
-describe('formatAbsoluteLabel rounds to whole numbers', () => {
+describe('formatAbsoluteLabel rounds and groups whole numbers', () => {
   it('matches the whole-number acceptance examples', () => {
     expect(formatAbsoluteLabel(3.3)).toBe('3')
     expect(formatAbsoluteLabel(3.5)).toBe('4')
@@ -66,18 +72,31 @@ describe('formatAbsoluteLabel rounds to whole numbers', () => {
     expect(formatAbsoluteLabel(20.5)).toBe('21')
   })
 
+  it('groups digits with U+202F NARROW NO-BREAK SPACE', () => {
+    expect(formatAbsoluteLabel(12345.6)).toBe('12\u202F346')
+    expect(formatAbsoluteLabel(-12345.6)).toBe('-12\u202F346')
+    expect(formatAbsoluteLabel(999.4)).toBe('999')
+    expect(formatAbsoluteLabel(999.5)).toBe('1\u202F000')
+    expect(formatAbsoluteLabel(-999.5)).toBe('-1\u202F000')
+    expect(formatAbsoluteLabel(1_234_567_890)).toBe('1\u202F234\u202F567\u202F890')
+  })
+
   it('normalizes a negative zero to a plain zero', () => {
     expect(formatAbsoluteLabel(0)).toBe('0')
     expect(formatAbsoluteLabel(-0)).toBe('0')
     expect(formatAbsoluteLabel(-0.2)).toBe('0')
     expect(formatAbsoluteLabel(-0.4)).toBe('0')
+    expect(formatAbsoluteLabel(-0.4999)).toBe('0')
   })
 
-  it('keeps large ordinary values in plain decimal, never scientific notation', () => {
-    expect(formatAbsoluteLabel(1_234_567_890)).toBe('1234567890')
-    expect(formatAbsoluteLabel(999_999)).toBe('999999')
+  it('keeps large ordinary values in grouped plain decimal, never scientific notation', () => {
+    expect(formatAbsoluteLabel(1_234_567_890)).toBe('1\u202F234\u202F567\u202F890')
+    expect(formatAbsoluteLabel(999_999)).toBe('999\u202F999')
+    expect(formatAbsoluteLabel(123_456_789_012)).toBe('123\u202F456\u202F789\u202F012')
     expect(formatAbsoluteLabel(123_456_789_012)).not.toMatch(/e/i)
+    expect(formatAbsoluteLabel(1e15)).toBe('1\u202F000\u202F000\u202F000\u202F000\u202F000')
     expect(formatAbsoluteLabel(1e15)).not.toMatch(/e/i)
+    expect(formatAbsoluteLabel(1.44e25)).toBe('14\u202F399\u202F999\u202F999\u202F999\u202F999\u202F328\u202F911\u202F360')
   })
 })
 
@@ -86,6 +105,11 @@ describe('formatDurationAverage rounds seconds and keeps its text unit', () => {
     expect(formatDurationAverage(20.0)).toBe('Av 20 s')
     expect(formatDurationAverage(20.5)).toBe('Av 21 s')
     expect(formatDurationAverage(17.5)).toBe('Av 18 s')
+  })
+
+  it('groups large durations with the shared separator', () => {
+    expect(formatDurationAverage(12345.6)).toBe('Av 12\u202F346 s')
+    expect(formatDurationAverage(-12345.6)).toBe('Av -12\u202F346 s')
   })
 
   it('never renders a negative zero and keeps the unit', () => {
@@ -144,8 +168,8 @@ function observedZeroFixture(): ChartResult {
   })
 }
 
-describe('the shared V2 boundary keeps analytical data while rounding only its text', () => {
-  it('leaves the trace numbers, customdata and source values byte-equal to the input', () => {
+describe('the shared V2 boundary keeps analytical data while formatting only its text', () => {
+  it('leaves trace coordinates and source values untouched while formatting labels and hover', () => {
     const fixture = observedZeroFixture()
     const before = structuredClone(fixture)
     const figure = convertManagedChart(chart({ orientation: 'h' }), fixture, V2)
@@ -157,16 +181,16 @@ describe('the shared V2 boundary keeps analytical data while rounding only its t
     // Bar lengths are the scaled analytical shares, not the rounded labels.
     expect(first.x).toEqual([(11 / 13) * 100, 0])
     expect(first.customdata).toEqual([
-      `A · 10<br>Value 11<br>Share ${11 / 13}`,
-      `B · 10<br>Value 0<br>Share 0`,
+      'A · 10<br>Value 11<br>Share 85%',
+      'B · 10<br>Value 0<br>Share 0%',
     ])
     expect(second.x).toEqual([(2 / 13) * 100, 0])
 
-    // A genuine observed zero is a real 0 in the trace and its exact source value in hover.
+    // A genuine observed zero is a real 0 in the trace and a formatted zero in hover.
     expect(first.x?.[1]).toBe(0)
     expect(Object.is(first.x?.[1], -0)).toBe(false)
     expect(first.customdata?.[1]).toContain('Value 0')
-    expect(first.customdata?.[1]).toContain('Share 0')
+    expect(first.customdata?.[1]).toContain('Share 0%')
   })
 
   it('independently rounds each segment of one group to whole percentage points', () => {
