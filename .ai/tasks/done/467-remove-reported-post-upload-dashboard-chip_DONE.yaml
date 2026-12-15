@@ -1,0 +1,56 @@
+id: "467"
+title: "Remove the reported post-upload dashboard chip"
+roadmap_milestone: DAI-02
+objective: OBJ-024
+type: batch
+status: done
+priority: normal
+risk: low
+executor: tech-lead
+depends_on: []
+batch_context:
+  objectives:
+    - "OBJ-024"
+  acceptance_criteria:
+    - "A published upload leaves a usable, refreshed dashboard without the reported chip."
+  constraints:
+    - "Keep failure and refresh recovery reachable and test new and stored outcomes."
+  findings:
+    - "DCP-06"
+  decisions:
+    - "Remove the reported chip entirely from the dashboard."
+  expected_evidence:
+    - "Confirmed UI target, passing lifecycle tests and independent visual verification."
+source_reference: .ai/problems/05_dashboard_chart_presentation_problems.md
+source_section: "Remove the post-upload chip from the dashboard"
+source_findings:
+  - "DCP-06"
+
+description: "Resolve the reported dashboard chrome issue through component identification, a scoped fix and independent verification."
+
+acceptance_criteria:
+  - "After successful upload, the dashboard shows fresh data without the reported chip, including after reload, and refresh or publication failures remain actionable."
+acceptance_evidence:
+  - "Independent validation report for OBJ-024/C1 against the identified component and real publication lifecycle."
+tests_to_run:
+  - ".\\Makefile.ps1 fe-test-fast managedDashboardActions.test.tsx"
+  - "npm --prefix frontend run build"
+
+documentation_impact:
+  affected:
+    - path: docs/07-frontend/upload-ui.md
+      action: "Update the confirmed upload feedback contract through task 469."
+
+closure:
+  state: done
+  closed_by: validator
+  closed_at: 2026-12-16
+  revision: 86252aea65cb27fa53417a781c04cc1e2a3950b3
+  evidence:
+    - "AC1: accepted at 86252aea65cb27fa53417a781c04cc1e2a3950b3: durable validation report .ai/tasks/validation/467-post-upload-chip-removal.md (task 470) and integrated acceptance report .ai/tasks/validation/467-batch-acceptance.md; independent checks at the pin: managedDashboardActions.test.tsx 43/43 passed, related filters 4 files / 218 tests passed, frontend build clean, fe-lint clean, roadmap check 0 fail / 50 warn; rendered evidence captured at the tested revision 32332161 on the worktree isolated stack confirmed live settled publication and reload without the reported chip, legacy stored published variants rendering nothing, failed-refresh warning with exact text 'The dashboard could not be re-read yet; refresh the page to load it.' with warning severity, persisted, dismissible, Reset not gated and no status region, failed-upload feedback intact, and absence of transcript, chip, success text and Updated at."
+    - "Members 468, 469 and 470 are all terminal in .ai/tasks/done/ with status done and complete closure blocks; no member sits in todo/."
+    - "Research member 468 is disposed go-with-changes with residual item DCP-06 disposed new task to 469; durable research report .ai/research/468-identify-post-upload-dashboard-chip.md."
+    - "Record correction 12fd3085 resolved F1-REVISION-PIN (468 closure revision now cites resolving commit 1c3e7b74252e357a63b456e85cbe797550e02f81)."
+    - "Verifier independence: member 470 executor validator verifies 469 executed by frontend-implementor; closed_by validator differs from batch executor tech-lead."
+    - "Decision register THF-14 appended append-only with THF-06 untouched, and docs/07-frontend/upload-ui.md matches the implemented no-chip behavior and distinct failed-refresh warning."
+    - "Advisories carried: missing .ai/tmp/469/rendered-evidence.md logs recorded as finding F-2 (non-blocking, 470 evidence is load-bearing); a refresh_failed warning survives a later successful publication until dismissed or a later reset outcome, as written in THF-14 and upload-ui.md; literal Screenshot_7.webp match not performed because the asset is absent from the worktree; task 469 historical symbol list names removed symbols; task 470 source_section label does not match a problem heading."
