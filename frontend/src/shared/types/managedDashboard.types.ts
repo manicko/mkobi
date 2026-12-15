@@ -104,6 +104,7 @@ export interface DashboardPackageQueryRequest {
   date_interval?: QueryDateInterval | null
   display_brands?: string[]
   profile_year?: number | null
+  all_profile_years?: boolean
   active_week_threshold?: Finite | null
   options?: QueryOptionControl[]
   expected_generation?: ExpectedGeneration | null
@@ -462,6 +463,12 @@ export interface DashboardPackageQueryResponse {
   total_returned_rows: number
   output_limit_reached: boolean
   entity_scope?: QueryEntityScope
+  /**
+   * The sorted ascending available structure years carried by an
+   * ``all_profile_years`` structure response. Absent from responses to ordinary
+   * single-year requests.
+   */
+  profile_years?: number[] | null
 }
 
 /**

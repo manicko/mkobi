@@ -38,7 +38,6 @@ import {
   type ManagedQueryFailure,
   type ManagedV2QueryRequest,
   type ManagedV2RequestAuthority,
-  type ManagedV2Scope,
   type UseManagedDashboardQueryParams,
 } from '../../api/managedDashboardApi'
 import {
@@ -77,6 +76,12 @@ import {
 import { ManagedChartCard } from './ManagedChartCard'
 import { ManagedDashboardPdfAction } from './ManagedDashboardPdfAction'
 import { useManagedDashboardPdfAction } from './useManagedDashboardPdfAction'
+import { usePostPaintYearReveal } from './usePostPaintYearReveal'
+import {
+  availableStructureYears,
+  resolveActiveStructureYear,
+  structureResponseForYear,
+} from '../../model/managedDashboardStructureYear'
 import { resolveFigureCaptions, resolveV2DashboardPresentation, v2SelectionSummary, acceptedSelectionLabels, captureSelectedLabels } from './managedDashboardLayoutState'
 import { pairFramesFor, pairMemberRailText } from './managedDashboardPairFrames'
 import { drawsDurationRail } from '../charts/managedChartV2Figure'
@@ -1246,10 +1251,40 @@ function ManagedV2DashboardView({
   const optionControls = filters
     .filter((control) => isSupportedControl(control, true) && control.kind !== 'number')
     .map((control) => option(control.id))
-  /** Chart bodies derive from `applied` only and never carry an option block. */
-  const chartRequest = useCallback((scope: ManagedV2Scope) => buildManagedV2ChartRequest({
-    binding, selections: applied, scope, expectedGeneration, options: [],
-  }), [binding, applied, expectedGeneration])
+  const appliedContext = normalizeManagedV2Context(binding, applied)
+  /**
+   * The main-filter request identity: every chart-request input except the
+   * profile year. A year commit changes only the year, so the market and
+   * structure request objects (and therefore their query keys) keep their
+   * identities and no read is dispatched.
+   */
+  const mainFilterIdentity = JSON.stringify({
+    measure: appliedContext.measure,
+    audience: appliedContext.audience,
+    date_interval: appliedContext.date_interval
+      ? { start: appliedContext.date_interval.start, end: appliedContext.date_interval.end }
+      : null,
+    entity_scope: {
+      dimension_mode: appliedContext.entity_scope.dimension_mode,
+      category_ids: appliedContext.entity_scope.category_ids,
+      entity_ids: appliedContext.entity_scope.entity_ids,
+    },
+  })
+  /** Chart bodies derive from the main-filter projection, never the local year. */
+  const chartRequests = useMemo(() => {
+    const main = JSON.parse(mainFilterIdentity) as Pick<
+      ManagedV2QueryContext, 'measure' | 'audience' | 'date_interval' | 'entity_scope'
+    >
+    const context: ManagedV2QueryContext = { ...main, profile_year: null }
+    return {
+      market: buildManagedV2ChartRequest({
+        binding, selections: {}, context, scope: 'market', expectedGeneration, options: [],
+      }),
+      structure: buildManagedV2ChartRequest({
+        binding, selections: {}, context, scope: 'structure', expectedGeneration, options: [],
+      }),
+    }
+  }, [binding, expectedGeneration, mainFilterIdentity])
   /** Option bodies derive from `draft`, so values narrow while the user edits. */
   const optionRequest = useCallback((values: ManagedControlSelections, optionControls: readonly QueryOptionControl[]) =>
     buildManagedV2OptionsRequest({ binding, selections: values, scope: 'structure', expectedGeneration, options: optionControls }),
@@ -1258,8 +1293,8 @@ function ManagedV2DashboardView({
   // caption request, the presentation copy every control reads. A fresh literal
   // per render would re-derive that copy and re-render the panel on a draft edit
   // (task 369 criterion 2).
-  const marketRequest = useMemo(() => chartRequest('market'), [chartRequest])
-  const structureRequest = useMemo(() => chartRequest('structure'), [chartRequest])
+  const marketRequest = chartRequests.market
+  const structureRequest = chartRequests.structure
   /** The request context the current draft produces: every declared slot's source. */
   const draftContext = useMemo(
     () => normalizeManagedV2Context(binding, draft),
@@ -1650,7 +1685,26 @@ function ManagedV2DashboardView({
   // The product caption copy comes from the presentation resource, never a literal.
   const captions = resolveFigureCaptions(binding.package_key)
   const figureInput = useMemo(() => ({ paletteId, dimensionMode, measureLabel, captions }), [paletteId, dimensionMode, measureLabel, captions])
-  const resolvedYear = structureView?.response.charts.find((chart) => chart.scope.profile_year != null)?.scope.profile_year
+  // The raw accepted structure response stays the retention/generation/query
+  // identity. Every chart-facing consumer reads the presented-year projection.
+  const rawStructureResponse = structureView?.response ?? null
+  const marketRequestForView = marketView?.request ?? null
+  const marketResponseForView = marketView?.response ?? null
+  const structureRequestForView = structureView?.request ?? null
+  const availableYears = availableStructureYears(rawStructureResponse)
+  const resolvedActiveYear = resolveActiveStructureYear(appliedContext.profile_year, availableYears)
+  const revealSyncKey = JSON.stringify([
+    authority.actorId, authority.sessionRevision, generationId, mainFilterIdentity,
+  ])
+  const presentedYear = usePostPaintYearReveal({
+    targetYear: resolvedActiveYear,
+    syncKey: revealSyncKey,
+    syncToken: rawStructureResponse,
+  })
+  const presentedStructureResponse = useMemo(
+    () => (rawStructureResponse ? structureResponseForYear(rawStructureResponse, presentedYear) : null),
+    [rawStructureResponse, presentedYear],
+  )
 
   useEffect(() => {
     const current = operation.current
@@ -1982,9 +2036,9 @@ function ManagedV2DashboardView({
     // (the controls whose context the edit moved). A multiselect additionally
     // needs its own page re-read for display, because its candidate list excludes
     // its own selection; that read never blocks Apply (task 374). The profile year
-    // is the one exception: it commits its own applied slot immediately (one
-    // structure read, no market read, no Apply click) while the other draft edits
-    // stay pending.
+    // is the one exception: it commits its own applied slot immediately and
+    // selects from the loaded all-years structure payload (no chart read, no
+    // market read, no Apply click) while the other draft edits stay pending.
     const edited = filters.find((control) => control.id === id)
     if (operation.current) stopOption()
     setApplyNotice(null)
@@ -2143,7 +2197,7 @@ function ManagedV2DashboardView({
   const actions = typeof headerActions === 'function' ? headerActions({
     dashboard, query: result, dataStatus, fence: dataWriteFence, dataActions,
   }) : headerActions
-  const displayYear = structureView ? resolvedYear : null
+  const displayYear = structureView ? presentedYear : null
   // The display selections are a value: every control reads its own entry from
   // this object, so a new wrapper per render would re-render the whole panel on
   // an unrelated change (task 369 criterion 2).
@@ -2165,7 +2219,7 @@ function ManagedV2DashboardView({
   /**
    * Retry exactly the scopes whose current-key read failed.
    *
-   * The scope set is read from the failed queries themselves, so a year-only
+   * The scope set is read from the failed queries themselves, so a structure-only
    * failure retries the structure scope only and a two-scope failure retries the
    * pair, without guessing from the draft.
    */
@@ -2223,37 +2277,45 @@ function ManagedV2DashboardView({
    *
    * The object is memoised (task 369): it used to be a fresh literal on every
    * render, which defeated the card-level `memo` for every chart. It is keyed on
-   * the authority, the dashboard, the data generation, the applied selection and
-   * the accepted responses — everything the exported selection is made of — so a
-   * draft edit, a palette-independent notice or any other unrelated parent state
-   * change keeps the same capture, and an Apply or an accepted response produces
-   * exactly one new one. The requests are read from the accepted views here; they
-   * are a pure function of the applied selection the key names.
+   * the live authority primitives, the dashboard, the binding, the data
+   * generation, the palette, the accepted market request/response, the accepted
+   * structure request and the memoised presented-year structure response —
+   * everything the exported selection is made of — so a draft edit, a palette-
+   * independent notice or any other unrelated parent state change keeps the same
+   * capture, and an Apply, an accepted response or a revealed year produces
+   * exactly one new one.
    */
+  const authorityActorId = authority.actorId
+  const authoritySessionRevision = authority.sessionRevision
   const exportCapture = useMemo<ManagedExportCaptureInput | null>(() => {
-    if (blocked || currentProblem || metadataError || !visibleGeneration || !marketView || !structureView ||
-        !marketView.request.audience || !sameChartSelection(marketView.request, structureView.request) ||
-        !ownsDashboardAuthority(queryClient, authority)) {
+    if (blocked || currentProblem || metadataError || !visibleGeneration || !marketRequestForView ||
+        !marketResponseForView || !structureRequestForView || !presentedStructureResponse ||
+        !marketRequestForView.audience ||
+        !sameChartSelection(marketRequestForView, structureRequestForView) ||
+        !ownsDashboardAuthority(queryClient, {
+          actorId: authorityActorId, sessionRevision: authoritySessionRevision,
+        })) {
       return null
     }
     return {
-      actorId: authority.actorId,
-      sessionRevision: authority.sessionRevision,
+      actorId: authorityActorId,
+      sessionRevision: authoritySessionRevision,
       dashboardId,
       binding,
       generation: visibleGeneration,
-      market: marketView.request,
-      structure: structureView.request,
-      marketResponse: marketView.response,
-      structureResponse: structureView.response,
+      market: marketRequestForView,
+      structure: structureRequestForView,
+      marketResponse: marketResponseForView,
+      structureResponse: presentedStructureResponse,
       paletteId,
     }
-  // The applied selection names the requests; the responses name the result. The
-  // views themselves are per-render literals and must not key this memo.
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [blocked, currentProblem, metadataError, visibleGeneration, applied, binding, dashboardId,
-    authority.actorId, authority.sessionRevision, queryClient, paletteId,
-    marketView?.response, structureView?.response])
+  }, [blocked, currentProblem, metadataError, visibleGeneration, marketRequestForView, marketResponseForView,
+    structureRequestForView, presentedStructureResponse, binding, dashboardId,
+    authorityActorId, authoritySessionRevision, queryClient, paletteId])
+  const exportCaptureRef = useRef<ManagedExportCaptureInput | null>(null)
+  exportCaptureRef.current = exportCapture
+  const readExportCapture = useCallback(() => exportCaptureRef.current, [])
+  const exportCaptureReady = exportCapture !== null
   const measureCatalog = marketView?.response.context.measures.catalog ?? binding.snapshot.metrics.measures
   const pdf = useManagedDashboardPdfAction({ binding, capture: exportCapture })
   // The caption names the applied selection the visible charts were accepted
@@ -2308,22 +2370,22 @@ function ManagedV2DashboardView({
   // the accepted responses (task 369): their identities are what every chart
   // card's figure input is keyed on, so recomputing them on an unrelated parent
   // render would re-plot every chart even though nothing analytical changed.
-  const marketResponse = marketView?.response ?? null
-  const structureResponse = structureView?.response ?? null
+  // Structure charts read the presented-year projection; the raw all-years
+  // response remains the accepted retention/query identity.
   const results = useMemo(() => {
     const rows = new Map<string, { chart: ChartResult; response: DashboardPackageQueryResponse }>()
-    for (const chart of marketResponse?.charts ?? []) rows.set(chart.chart_id, { chart, response: marketResponse! })
-    for (const chart of structureResponse?.charts ?? []) rows.set(chart.chart_id, { chart, response: structureResponse! })
+    for (const chart of marketResponseForView?.charts ?? []) rows.set(chart.chart_id, { chart, response: marketResponseForView! })
+    for (const chart of presentedStructureResponse?.charts ?? []) rows.set(chart.chart_id, { chart, response: presentedStructureResponse! })
     return rows
-  }, [marketResponse, structureResponse])
+  }, [marketResponseForView, presentedStructureResponse])
   // Task 160 repair: one shared frame per paired section so the group gutters,
   // reserved top band and row pitch align across the two figures.
   const chartDefinitions = useMemo(
     () => new Map(binding.snapshot.charts.map((definition) => [definition.id, definition] as const)),
     [binding],
   )
-  const segments = useMemo(() => new Map([...(marketResponse?.charts ?? []), ...(structureResponse?.charts ?? [])]
-    .map((chart) => [chart.chart_id, chart.segment_order ?? []] as const)), [marketResponse, structureResponse])
+  const segments = useMemo(() => new Map([...(marketResponseForView?.charts ?? []), ...(presentedStructureResponse?.charts ?? [])]
+    .map((chart) => [chart.chart_id, chart.segment_order ?? []] as const)), [marketResponseForView, presentedStructureResponse])
   const pairSources = useMemo(() => new Map([...results].map(([id, row]) => [id, {
     result: {
       chart_id: id, groups: row.chart.groups, segment_order: segments.get(id) ?? [], annotations: row.chart.annotations,
@@ -2392,8 +2454,9 @@ function ManagedV2DashboardView({
       effectivePeriod={effectivePeriodFromScope(row.chart.scope)} referenceDate={row.response.context.reference_date}
       businessTimezone={row.response.context.business_timezone} coverage={row.response.coverage}
       v2={chartFigures.get(definition.id) ?? figureInput}
-      exportCapture={exportCapture} onContentWidth={acceptContentWidth} />
-  }, [results, chartFigures, figureInput, exportCapture, acceptContentWidth])
+      readExportCapture={readExportCapture} exportCaptureReady={exportCaptureReady}
+      onContentWidth={acceptContentWidth} />
+  }, [results, chartFigures, figureInput, exportCaptureReady, readExportCapture, acceptContentWidth])
   let state: ReactNode = null
   if (blank) state = <Alert severity="warning">{UNSUPPORTED_MANAGED_CAPABILITY_MESSAGE}</Alert>
   else if (currentProblem?.recovering && !metadataError) state = <Alert severity="info">{MANAGED_LOADING_MESSAGE}</Alert>

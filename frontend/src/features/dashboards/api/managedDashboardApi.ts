@@ -260,6 +260,12 @@ export interface ManagedV2RequestInput {
   scope: ManagedV2Scope
   expectedGeneration: ExpectedGeneration
   options?: readonly QueryOptionControl[]
+  /**
+   * Optional pre-normalized main-filter context. When supplied it replaces the
+   * selection normalization, so a host can key chart request identities on the
+   * main filter slots alone and keep them stable across a profile-year commit.
+   */
+  context?: ManagedV2QueryContext
 }
 
 const PROFILE_SHARE_SEGMENTS = new Set(['ad_type', 'distribution', 'prime_status', 'position', 'channel'])
@@ -298,8 +304,9 @@ function copyExpectedGeneration(expected: ExpectedGeneration): ExpectedGeneratio
 }
 
 function buildManagedV2Request(input: ManagedV2RequestInput, optionsOnly: boolean): ManagedV2QueryRequest {
-  const { binding, scope, selections, expectedGeneration, options } = input
-  const { measure, audience, date_interval, profile_year, entity_scope } = normalizeManagedV2Context(binding, selections)
+  const { binding, scope, selections, expectedGeneration, options, context } = input
+  const normalized = context ?? normalizeManagedV2Context(binding, selections)
+  const { measure, audience, date_interval, profile_year, entity_scope } = normalized
   let chart_ids: string[] = []
   if (!optionsOnly && audience) {
     const allowed = new Set(binding.snapshot.charts.filter((chart) => chartScope(chart) === scope).map((chart) => chart.id))
@@ -307,7 +314,12 @@ function buildManagedV2Request(input: ManagedV2RequestInput, optionsOnly: boolea
   }
   return {
     chart_ids, measure, audience, date_interval, entity_scope,
-    ...(scope === 'structure' && profile_year != null ? { profile_year } : {}),
+    // Options-only reads keep their existing shape, including the structure-scope
+    // year. A structure chart read asks for every available year in one request
+    // and never carries the local profile year; market chart bodies are unchanged.
+    ...(optionsOnly && scope === 'structure' && profile_year != null ? { profile_year } : {}),
+    ...(!optionsOnly && scope === 'structure' && chart_ids.length > 0
+      ? { all_profile_years: true } : {}),
     options: (options ?? []).map(copyOption),
     expected_generation: copyExpectedGeneration(expectedGeneration),
   }
@@ -352,6 +364,7 @@ function managedV2Key(
     chart_ids: request.chart_ids,
     options: request.options?.map(copyOption),
     expected_generation: expected ? copyExpectedGeneration(expected) : expected,
+    ...(request.all_profile_years ? { all_profile_years: request.all_profile_years } : {}),
   })
   return [
     prefix, dashboardId, 'v2', authority.actorId, authority.sessionRevision,
@@ -387,6 +400,60 @@ export const MANAGED_READ_TIMEOUT_MS = 45_000
 
 /** The one admission instance every managed V2 read passes through. */
 const managedReadAdmission = createManagedReadAdmission()
+
+/** Whether a response's all-years list is sorted ascending distinct integers. */
+function validProfileYears(value: unknown): value is number[] {
+  if (!Array.isArray(value)) return false
+  let previous: number | null = null
+  for (const year of value) {
+    if (typeof year !== 'number' || !Number.isInteger(year) || !Number.isFinite(year)) return false
+    if (previous !== null && year <= previous) return false
+    previous = year
+  }
+  return true
+}
+
+/**
+ * Whether a response's chart sequence echoes the request.
+ *
+ * A non-all-years request keeps the exact requested chart-id sequence. An
+ * all-years response carries one ordinary result per requested chart per
+ * available year in chart-order x year-ascending order (each requested chart's
+ * years form one ascending block, in requested chart order); an empty
+ * available-year list carries one null-year result per requested chart (never
+ * zero charts).
+ */
+function chartsMatchRequest(
+  data: DashboardPackageQueryResponse,
+  request: ManagedV2QueryRequest,
+): boolean {
+  if (!Array.isArray(data.charts)) return false
+  if (request.all_profile_years !== true) {
+    return request.chart_ids == null ||
+      JSON.stringify(data.charts.map((chart) => chart.chart_id)) === JSON.stringify(request.chart_ids)
+  }
+  const profileYears = data.profile_years
+  if (!validProfileYears(profileYears)) return false
+  const requested = request.chart_ids ?? []
+  if (profileYears.length === 0) {
+    if (data.charts.length !== requested.length) return false
+    return requested.every((chartId, index) => {
+      const chart = data.charts[index]
+      return chart.chart_id === chartId && chart.scope?.profile_year === null
+    })
+  }
+  if (data.charts.length !== requested.length * profileYears.length) return false
+  for (let chartIndex = 0; chartIndex < requested.length; chartIndex += 1) {
+    const chartId = requested[chartIndex]
+    for (let yearIndex = 0; yearIndex < profileYears.length; yearIndex += 1) {
+      const chart = data.charts[chartIndex * profileYears.length + yearIndex]
+      if (chart.chart_id !== chartId || chart.scope?.profile_year !== profileYears[yearIndex]) {
+        return false
+      }
+    }
+  }
+  return true
+}
 
 /**
  * Send the exact V2 key body once. The host owns recovery on a typed conflict.
@@ -427,7 +494,7 @@ export async function requestManagedV2Query(
       echoed?.dimension_mode === expected.dimension_mode &&
       JSON.stringify(echoed.category_ids) === JSON.stringify(expected.category_ids) &&
       JSON.stringify(echoed.entity_ids) === JSON.stringify(expected.entity_ids) &&
-      (request.chart_ids == null || JSON.stringify(data.charts.map((chart) => chart.chart_id)) === JSON.stringify(request.chart_ids)) &&
+      chartsMatchRequest(data, request) &&
       data.options.length === (request.options?.length ?? 0) &&
       (request.options ?? []).every((option, index) => {
         const page = data.options[index]

@@ -35,6 +35,7 @@ import {
   type ManagedExportRefusalReason,
 } from './managedDashboardExportSnapshot'
 import { managedPdfSnapshotContext } from './managedDashboardPdfPlan'
+import { structureResponseForYear } from './managedDashboardStructureYear'
 
 // ---------------------------------------------------------------------------
 // Fixture: a two-scope V2 binding whose declared layout is
@@ -134,7 +135,6 @@ function requests(values: ManagedControlSelections = selections()): { market: Ma
       measure: 'RtgPerSum',
       audience,
       date_interval: interval,
-      profile_year: typeof values['profile-year'] === 'number' ? values['profile-year'] : 2026,
       entity_scope: entityScope,
     },
   }
@@ -764,6 +764,49 @@ describe('captureManagedExportSnapshot — single-chart PNG', () => {
     const { structure } = requests()
     const unresolved = response(structure.chart_ids ?? [], {}, () => ({ scope: { ...chartResult('x').scope, profile_year: null } }))
     expect(refusalReason(capture({ structureResponse: unresolved }))).toBe('year_unresolved')
+  })
+
+  it('captures the projected presented year of one all-years response with stable structure query identity', () => {
+    const base = input()
+    const chartIds = base.structure.chart_ids ?? []
+    const allYears = withScope({
+      ...response(chartIds),
+      profile_years: [2025, 2026],
+      charts: chartIds.flatMap((chartId) => [2025, 2026].map((year) => chartResult(
+        chartId,
+        {
+          scope: {
+            ...chartResult(chartId).scope,
+            date_start: `${year}-01-01`,
+            date_end: `${year}-12-31`,
+            profile_year: year,
+          },
+        },
+        year,
+      ))),
+      total_returned_rows: chartIds.length * 2,
+    }, base.structure)
+    const captured = (year: number) => {
+      const result = captureManagedExportSnapshot({
+        ...base,
+        structureResponse: structureResponseForYear(allYears, year),
+      }, pdfTarget)
+      if (!result.ok) throw new Error(`unexpected refusal: ${result.reason}`)
+      return result.snapshot
+    }
+    const first = captured(2025)
+    const second = captured(2026)
+    // The year is frozen from the projected scopes; the request context no
+    // longer distinguishes presented years.
+    expect(first.metadata.structure_year).toBe(2025)
+    expect(second.metadata.structure_year).toBe(2026)
+    expect(first.queryIdentity.structure).toBe(second.queryIdentity.structure)
+    expect(first.queryIdentity.structure).toBe(managedDashboardContextSignature(base.structure))
+    expect(first.queryIdentity.market).toBe(second.queryIdentity.market)
+    expect(chartIds.map((chartId) => first.results[chartId]?.chart_id)).toEqual(chartIds)
+    expect(chartIds.every((chartId) => first.results[chartId]?.scope.profile_year === 2025)).toBe(true)
+    expect(chartIds.every((chartId) => second.results[chartId]?.scope.profile_year === 2026)).toBe(true)
+    expect(chartIds.every((chartId) => first.results[chartId] !== second.results[chartId])).toBe(true)
   })
 })
 

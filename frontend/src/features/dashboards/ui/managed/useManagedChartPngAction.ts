@@ -275,10 +275,12 @@ export interface UseManagedChartPngActionInput {
   /** The V2 figure input; absent means V1/unmanaged, so there is no action. */
   v2: ManagedV2FigureInput | undefined
   /**
-   * The accepted capture source; absent means the host has no coherent,
-   * current snapshot, so there is no action.
+   * Stable reader of the accepted capture source, read on press. Its identity
+   * stays stable across year commits and unrelated renders.
    */
-  capture: ManagedExportCaptureInput | null
+  readExportCapture: () => ManagedExportCaptureInput | null
+  /** Whether the host currently has a coherent accepted capture source. */
+  exportCaptureReady: boolean
   /** The installed callable command surface (005); defaults to production. */
   commands?: ManagedExportCommands
   /** The browser-only ports. */
@@ -320,7 +322,7 @@ export function isManagedChartPngActionInWindow(
  * path.
  */
 export function useManagedChartPngAction(input: UseManagedChartPngActionInput): UseManagedChartPngActionResult {
-  const { chart, result, v2, capture, index, limit } = input
+  const { chart, result, v2, readExportCapture, exportCaptureReady, index, limit } = input
   const commands = input.commands ?? managedChartPngCommands()
   const ports = input.ports ?? MANAGED_CHART_PNG_BROWSER_PORTS
   const [pending, setPending] = useState(false)
@@ -339,11 +341,13 @@ export function useManagedChartPngAction(input: UseManagedChartPngActionInput): 
 
   const exportable = isManagedChartPngExportable(chart, result, v2)
   const busy = commands.isBusy()
-  const available = exportable && capture !== null &&
+  const available = exportable && exportCaptureReady &&
     isManagedChartPngActionInWindow(index, limit) && (!busy || pending)
 
   const exportPng = useCallback(async (): Promise<void> => {
-    if (!available || !capture || pending) return
+    if (!available || pending) return
+    const capture = readExportCapture()
+    if (capture === null) return
     const abort = new AbortController()
     controller.current = abort
     setPending(true)
@@ -392,7 +396,7 @@ export function useManagedChartPngAction(input: UseManagedChartPngActionInput): 
       commands.releaseArtifactUrl(outcome.artifact.url)
     }
     setPending(false)
-  }, [available, capture, chart.code, chart.id, chart.title, commands, pending, ports])
+  }, [available, readExportCapture, chart.code, chart.id, chart.title, commands, pending, ports])
 
   return {
     available,

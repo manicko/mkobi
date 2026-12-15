@@ -195,13 +195,16 @@ function renderAction(input: {
   ports?: PortsHarness
   index?: number
   limit?: number
+  readExportCapture?: () => ManagedExportControlInput['capture'] | null
+  exportCaptureReady?: boolean
 }) {
   const ports = input.ports ?? portsHarness()
   const hook = renderHook(() => useManagedChartPngAction({
     chart: input.chart ?? chart(),
     result: input.result ?? result(),
     v2: { paletteId: 'D', dimensionMode: 'brand' },
-    capture: captureInput(),
+    readExportCapture: input.readExportCapture ?? (() => captureInput()),
+    exportCaptureReady: input.exportCaptureReady ?? true,
     commands: input.commands.commands,
     ports: ports.ports,
     ...(input.index !== undefined ? { index: input.index } : {}),
@@ -239,11 +242,33 @@ describe('useManagedChartPngAction — admission', () => {
       chart: chart(),
       result: result(),
       v2: undefined,
-      capture: captureInput(),
+      readExportCapture: () => captureInput(),
+      exportCaptureReady: true,
       commands: commands.commands,
       ports: portsHarness().ports,
     }))
     expect(hook.current.available).toBe(false)
+  })
+
+  it('uses the readiness flag and reads the current capture on press', async () => {
+    const commands = commandHarness(() => Promise.resolve(artifact()))
+    const first = captureInput()
+    const second = { ...captureInput(), dashboardId: 'dash-2' }
+    let current = first
+    const reader = vi.fn(() => current)
+    const hidden = renderAction({
+      commands, readExportCapture: reader, exportCaptureReady: false,
+    })
+    expect(hidden.result.current.available).toBe(false)
+    hidden.unmount()
+    const visible = renderAction({
+      commands, readExportCapture: reader, exportCaptureReady: true,
+    })
+    expect(visible.result.current.available).toBe(true)
+    current = second
+    await act(async () => { await visible.result.current.exportPng() })
+    expect(reader).toHaveBeenCalled()
+    expect(commandInput(commands).capture).toBe(second)
   })
 
   it('excludes a card while the shared reservation is busy, without masking busy itself', () => {

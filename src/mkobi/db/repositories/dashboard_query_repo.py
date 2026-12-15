@@ -204,6 +204,23 @@ class SegmentShare:
 
 
 @dataclass(frozen=True)
+class SegmentYear:
+    """One calendar year's slice of the year-partitioned segment reduction.
+
+    ``count`` is the rendered segment count for the year. ``segments`` carries
+    the bounded page only when it fits ``budget``; a refused year keeps its
+    exact count and transfers no page. ``scope`` carries the year's scope totals
+    even when the year has rows but rendered no segment (the retained-null-row
+    summary), so the service can assemble the empty-year payload and its
+    coverage without a per-year fallback statement.
+    """
+
+    count: int
+    segments: tuple[SegmentShare, ...]
+    scope: SegmentScope | None = None
+
+
+@dataclass(frozen=True)
 class FamilyRatio:
     """One display group's duration family: the paired ratio and its evidence.
 
@@ -289,6 +306,11 @@ class DashboardQueryRepository:
         intended explicit failure, not a silent zero.
         """
         return cast(Model.dims[_DATE].astext, Date)
+
+    @staticmethod
+    def _calendar_year(typed_date: Any) -> Any:
+        """The calendar-year expression shared by single-year and by-year reads."""
+        return extract("year", typed_date)
 
     @staticmethod
     def _measure_value(measure: str) -> Any:
@@ -709,6 +731,81 @@ class DashboardQueryRepository:
         mode = scope.entity_scope.dimension_mode.value
         return count, [f"{mode}:{row.group_value}" for row in rows]
 
+    async def market_entity_rank_by_year(
+        self,
+        graph_id: UUID,
+        dashboard_id: UUID,
+        scope: RowScope,
+        budget: int,
+        db: AsyncSession,
+    ) -> dict[int, tuple[int, list[str]]]:
+        """Rank named groups per calendar year in one execution.
+
+        The per-year order, tie-break and budget semantics are the single-year
+        ``market_entity_rank`` rules partitioned by year: each year carries its
+        own ``count(*) OVER (PARTITION BY year)`` total and its own page bound of
+        ``budget + 1``. A year whose named-group count exceeds ``budget`` returns
+        its exact count with an empty identifier list, matching the single-year
+        refusal map; no global count or limit is applied.
+        """
+        if scope.entity_scope is None:
+            raise ValueError("Market rank requires an entity scope")
+        typed = self._filtered_relation(
+            graph_id,
+            dashboard_id,
+            scope,
+            finite_date_bounds=scope.entity_scope is not None,
+        )
+        year = self._calendar_year(typed.c.typed_date)
+        named_value = typed.c.group_value.collate("C")
+        grouped = (
+            select(
+                year.label("year"),
+                named_value.label("group_value"),
+                func.sum(typed.c.measure_value).label("total"),
+            )
+            .where(typed.c.group_value.is_not(None))
+            .group_by(year, named_value)
+            .subquery()
+        )
+        ranked = select(
+            grouped.c.year,
+            grouped.c.group_value,
+            func.count().over(partition_by=grouped.c.year).label(_TOTAL_ROWS),
+            func.row_number()
+            .over(
+                partition_by=grouped.c.year,
+                order_by=[
+                    grouped.c.total.desc().nulls_last(),
+                    grouped.c.group_value.collate("C"),
+                ],
+            )
+            .label("page_rank"),
+        ).subquery()
+        rows = (
+            await db.execute(
+                select(ranked)
+                .where(ranked.c.page_rank <= budget + 1)
+                .order_by(ranked.c.year, ranked.c.page_rank)
+            )
+        ).all()
+        grouped_rows: dict[int, list[Any]] = {}
+        for row in rows:
+            grouped_rows.setdefault(int(row.year), []).append(row)
+        mode = scope.entity_scope.dimension_mode.value
+        result: dict[int, tuple[int, list[str]]] = {}
+        for year_value, year_rows in grouped_rows.items():
+            count = int(year_rows[0]._mapping[_TOTAL_ROWS])
+            if len(year_rows) != min(count, budget + 1):
+                raise RuntimeError(_COUNT_DISAGREEMENT)
+            ranked_ids = (
+                []
+                if count > budget
+                else [f"{mode}:{row.group_value}" for row in year_rows]
+            )
+            result[year_value] = (count, ranked_ids)
+        return result
+
     async def annual_totals(
         self,
         graph_id: UUID,
@@ -1039,6 +1136,147 @@ class DashboardQueryRepository:
 
     # --- Profile reductions (G05-G10) ---------------------------------------
 
+    def _profile_segments_relation(
+        self,
+        graph_id: UUID,
+        dashboard_id: UUID,
+        scope: RowScope,
+        segment_key: str,
+        *,
+        by_year: bool = False,
+        finite_date_bounds: bool = False,
+    ) -> Any:
+        """Build the retained-null-row segment relation, optionally per year.
+
+        The single-year and all-years reductions share this one builder: adding
+        ``by_year`` only adds the calendar-year key to every grouping and every
+        partition, so the scope totals, group totals and missing-fact rules stay
+        identical per year instead of being re-expressed in a second query.
+        """
+        if segment_key not in _PROFILE_SEGMENT_KEYS:
+            raise ValueError(f"Unsupported segment key: {segment_key}")
+        _value, observed = self._measure_observation(scope.measure)
+        typed = self._filtered_relation(
+            graph_id,
+            dashboard_id,
+            scope,
+            extra_columns={
+                "segment": self._segment_value(segment_key),
+                "measure_observed": observed,
+                "fact_count": self._row_fact_count(),
+            },
+            finite_date_bounds=finite_date_bounds,
+        )
+        year = self._calendar_year(typed.c.typed_date) if by_year else None
+        grouped_keys: list[Any] = [
+            typed.c.group_kind,
+            typed.c.group_value,
+            typed.c.segment,
+        ]
+        grouped_columns: list[Any] = []
+        if year is not None:
+            grouped_keys = [year, *grouped_keys]
+            grouped_columns.append(year.label("year"))
+        grouped_columns.extend([
+            typed.c.group_kind.label("group_kind"),
+            typed.c.group_value.label("group_value"),
+            cast(typed.c.segment, Model.dims[_BRAND].astext.type).label("segment"),
+            func.sum(typed.c.measure_value).label("segment_total"),
+            func.sum(typed.c.measure_observed).label("observed_facts"),
+            func.sum(typed.c.fact_count).label("bucket_facts"),
+            func.bool_or(typed.c.row_covered).label("covered"),
+        ])
+        grouped = select(*grouped_columns).group_by(*grouped_keys).subquery()
+        group_partition: list[Any] = [grouped.c.group_kind, grouped.c.group_value]
+        scope_partition: list[Any] | None = None
+        if by_year:
+            group_partition = [grouped.c.year, *group_partition]
+            scope_partition = [grouped.c.year]
+        rendered = grouped.c.segment.is_not(None)
+        # First pass: the year/scope totals and, per row, whether its group
+        # placed any segment. Both read the retained null row, so the census and
+        # the "rendered no segment" test need no second statement.
+        flagged_columns: list[Any] = []
+        if by_year:
+            flagged_columns.append(grouped.c.year)
+        flagged_columns.extend([
+            grouped.c.group_kind,
+            grouped.c.group_value,
+            grouped.c.segment,
+            grouped.c.segment_total,
+            grouped.c.observed_facts,
+            grouped.c.bucket_facts,
+            grouped.c.covered,
+            func
+            .bool_or(rendered)
+            .over(partition_by=group_partition)
+            .label("group_rendered"),
+            _window_over(func.sum(grouped.c.bucket_facts), scope_partition).label(
+                "scope_facts"
+            ),
+            _window_over(
+                func.sum(
+                    case((grouped.c.covered, grouped.c.bucket_facts), else_=literal(0))
+                ),
+                scope_partition,
+            ).label("scope_covering_facts"),
+            _window_over(
+                func.bool_or(grouped.c.covered), scope_partition
+            ).label("scope_covered"),
+        ])
+        flagged = select(*flagged_columns).subquery()
+        # Second pass: the null facts of a group that placed nothing are the
+        # missing-dimension facts; every group window filters the retained row out.
+        null_only = and_(
+            flagged.c.segment.is_(None),
+            ~flagged.c.group_rendered,
+        )
+        flagged_partition: list[Any] = [flagged.c.group_kind, flagged.c.group_value]
+        flagged_scope_partition: list[Any] | None = None
+        if by_year:
+            flagged_partition = [flagged.c.year, *flagged_partition]
+            flagged_scope_partition = [flagged.c.year]
+        scoped_columns: list[Any] = []
+        if by_year:
+            scoped_columns.append(flagged.c.year)
+        scoped_columns.extend([
+            flagged.c.group_kind,
+            flagged.c.group_value,
+            flagged.c.segment,
+            flagged.c.segment_total,
+            flagged.c.observed_facts,
+            flagged.c.bucket_facts,
+            flagged.c.covered,
+            flagged.c.scope_facts,
+            flagged.c.scope_covering_facts,
+            flagged.c.scope_covered,
+            _window_over(
+                func.sum(case((null_only, flagged.c.bucket_facts), else_=literal(0))),
+                flagged_scope_partition,
+            ).label("scope_missing_facts"),
+            func
+            .sum(flagged.c.segment_total)
+            .filter(flagged.c.segment.is_not(None))
+            .over(partition_by=flagged_partition)
+            .label("group_total"),
+            func
+            .sum(flagged.c.observed_facts)
+            .filter(flagged.c.segment.is_not(None))
+            .over(partition_by=flagged_partition)
+            .label("group_observed"),
+            func
+            .sum(flagged.c.bucket_facts)
+            .filter(flagged.c.segment.is_not(None))
+            .over(partition_by=flagged_partition)
+            .label("group_facts"),
+            func
+            .bool_or(flagged.c.covered)
+            .filter(flagged.c.segment.is_not(None))
+            .over(partition_by=flagged_partition)
+            .label("group_covered"),
+        ])
+        return select(*scoped_columns).subquery()
+
     async def profile_segments(
         self,
         graph_id: UUID,
@@ -1075,117 +1313,15 @@ class DashboardQueryRepository:
         census only. G05 keeps its separate census and missing statements because
         ``duration_family_totals`` is limit-bounded (see the service exception).
         """
-        if segment_key not in _PROFILE_SEGMENT_KEYS:
-            raise ValueError(f"Unsupported segment key: {segment_key}")
-        _value, observed = self._measure_observation(scope.measure)
-        typed = self._filtered_relation(
+        scoped = self._profile_segments_relation(
             graph_id,
             dashboard_id,
             scope,
-            extra_columns={
-                "segment": self._segment_value(segment_key),
-                "measure_observed": observed,
-                "fact_count": self._row_fact_count(),
-            },
+            segment_key,
+            by_year=False,
         )
-        grouped = (
-            select(
-                typed.c.group_kind.label("group_kind"),
-                typed.c.group_value.label("group_value"),
-                cast(typed.c.segment, Model.dims[_BRAND].astext.type).label("segment"),
-                func.sum(typed.c.measure_value).label("segment_total"),
-                func.sum(typed.c.measure_observed).label("observed_facts"),
-                func.sum(typed.c.fact_count).label("bucket_facts"),
-                func.bool_or(typed.c.row_covered).label("covered"),
-            )
-            .group_by(typed.c.group_kind, typed.c.group_value, typed.c.segment)
-            .subquery()
-        )
-        group_partition = (grouped.c.group_kind, grouped.c.group_value)
-        rendered = grouped.c.segment.is_not(None)
-        # First pass: the whole-scope totals and, per row, whether its group
-        # placed any segment. Both read the retained null row, so the census and
-        # the "rendered no segment" test need no second statement.
-        flagged = select(
-            grouped.c.group_kind,
-            grouped.c.group_value,
-            grouped.c.segment,
-            grouped.c.segment_total,
-            grouped.c.observed_facts,
-            grouped.c.bucket_facts,
-            grouped.c.covered,
-            func
-            .bool_or(rendered)
-            .over(partition_by=group_partition)
-            .label("group_rendered"),
-            func.sum(grouped.c.bucket_facts).over().label("scope_facts"),
-            func
-            .sum(case((grouped.c.covered, grouped.c.bucket_facts), else_=literal(0)))
-            .over()
-            .label("scope_covering_facts"),
-            func.bool_or(grouped.c.covered).over().label("scope_covered"),
-        ).subquery()
-        # Second pass: the null facts of a group that placed nothing are the
-        # missing-dimension facts; every group window filters the retained row out.
-        null_only = and_(
-            flagged.c.segment.is_(None),
-            ~flagged.c.group_rendered,
-        )
-        flagged_partition = (flagged.c.group_kind, flagged.c.group_value)
-        scoped = select(
-            flagged.c.group_kind,
-            flagged.c.group_value,
-            flagged.c.segment,
-            flagged.c.segment_total,
-            flagged.c.observed_facts,
-            flagged.c.bucket_facts,
-            flagged.c.covered,
-            flagged.c.scope_facts,
-            flagged.c.scope_covering_facts,
-            flagged.c.scope_covered,
-            func
-            .sum(case((null_only, flagged.c.bucket_facts), else_=literal(0)))
-            .over()
-            .label("scope_missing_facts"),
-            func
-            .sum(flagged.c.segment_total)
-            .filter(flagged.c.segment.is_not(None))
-            .over(partition_by=flagged_partition)
-            .label("group_total"),
-            func
-            .sum(flagged.c.observed_facts)
-            .filter(flagged.c.segment.is_not(None))
-            .over(partition_by=flagged_partition)
-            .label("group_observed"),
-            func
-            .sum(flagged.c.bucket_facts)
-            .filter(flagged.c.segment.is_not(None))
-            .over(partition_by=flagged_partition)
-            .label("group_facts"),
-            func
-            .bool_or(flagged.c.covered)
-            .filter(flagged.c.segment.is_not(None))
-            .over(partition_by=flagged_partition)
-            .label("group_covered"),
-        ).subquery()
         query = (
-            select(
-                scoped.c.group_kind,
-                scoped.c.group_value,
-                scoped.c.segment,
-                scoped.c.segment_total,
-                scoped.c.observed_facts,
-                scoped.c.bucket_facts,
-                scoped.c.covered,
-                scoped.c.scope_facts,
-                scoped.c.scope_covering_facts,
-                scoped.c.scope_covered,
-                scoped.c.scope_missing_facts,
-                scoped.c.group_total,
-                scoped.c.group_observed,
-                scoped.c.group_facts,
-                scoped.c.group_covered,
-            )
+            select(scoped)
             .where(scoped.c.segment.is_not(None))
             .order_by(scoped.c.group_kind, scoped.c.group_value, scoped.c.segment)
         )
@@ -1205,27 +1341,150 @@ class DashboardQueryRepository:
             db,
             total=func.count().filter(scoped.c.segment.is_not(None)),
         )
-        return count, [
-            SegmentShare(
-                row=(
-                    r.group_kind,
-                    r.group_value,
-                    str(r.segment),
-                    _measure_total(r.segment_total),
-                    _measure_total(r.group_total),
-                ),
-                coverage=_observed_bucket(r, value="segment_total"),
-                group=_observed_bucket(
-                    r,
-                    observed="group_observed",
-                    value="group_total",
-                    covered="group_covered",
-                    facts="group_facts",
-                ),
-                scope=_segment_scope(r),
+        return count, [_segment_share(r) for r in rows]
+
+    async def profile_segments_by_year(
+        self,
+        graph_id: UUID,
+        dashboard_id: UUID,
+        scope: RowScope,
+        segment_key: str,
+        budget: int,
+        db: AsyncSession,
+        *,
+        rank_segments: bool = False,
+    ) -> dict[int, SegmentYear]:
+        """G05-G10: one year-partitioned execution of the segment reduction.
+
+        Every year carries its own rendered count window and bounded page of
+        ``budget + 1`` rows; a year whose rows all have a null segment still
+        transfers one year-level summary row carrying the scope totals, so that
+        year's empty payload and coverage are assembled from this one execution
+        rather than a per-year fallback statement.
+        """
+        scoped = self._profile_segments_relation(
+            graph_id,
+            dashboard_id,
+            scope,
+            segment_key,
+            by_year=True,
+            finite_date_bounds=scope.entity_scope is not None,
+        )
+        source = select(scoped)
+        if rank_segments:
+            segment_volume = func.sum(scoped.c.segment_total).over(
+                partition_by=[scoped.c.year, scoped.c.segment]
             )
-            for r in rows
-        ]
+            source = select(scoped, segment_volume.label("segment_volume"))
+        source_rows = source.subquery()
+        rendered_flag = case(
+            (source_rows.c.segment.is_not(None), 0),
+            else_=literal(1),
+        )
+        order_keys: list[Any] = [rendered_flag]
+        if rank_segments:
+            order_keys.extend([
+                source_rows.c.segment_volume.desc().nulls_last(),
+                source_rows.c.segment.collate("C"),
+                source_rows.c.group_kind,
+                source_rows.c.group_value,
+            ])
+        else:
+            order_keys.extend([
+                source_rows.c.group_kind,
+                source_rows.c.group_value,
+                source_rows.c.segment,
+            ])
+        ranked = select(
+            source_rows,
+            func.count()
+            .filter(source_rows.c.segment.is_not(None))
+            .over(partition_by=source_rows.c.year)
+            .label("year_rendered_count"),
+            func.row_number()
+            .over(partition_by=source_rows.c.year, order_by=order_keys)
+            .label("page_rank"),
+        ).subquery()
+        keep = or_(
+            and_(
+                ranked.c.segment.is_not(None),
+                ranked.c.page_rank <= budget + 1,
+            ),
+            and_(
+                ranked.c.segment.is_(None),
+                ranked.c.year_rendered_count == 0,
+                ranked.c.page_rank == 1,
+            ),
+        )
+        rows = (
+            await db.execute(
+                select(ranked)
+                .where(keep)
+                .order_by(ranked.c.year, ranked.c.page_rank)
+            )
+        ).all()
+        grouped_rows: dict[int, list[Any]] = {}
+        for row in rows:
+            grouped_rows.setdefault(int(row.year), []).append(row)
+        result: dict[int, SegmentYear] = {}
+        for year_value, year_rows in grouped_rows.items():
+            count = int(year_rows[0]._mapping["year_rendered_count"])
+            rendered_rows = [row for row in year_rows if row.segment is not None]
+            if len(rendered_rows) != min(count, budget + 1):
+                raise RuntimeError(_COUNT_DISAGREEMENT)
+            result[year_value] = SegmentYear(
+                count=count,
+                segments=(
+                    ()
+                    if count > budget
+                    else tuple(_segment_share(row) for row in rendered_rows)
+                ),
+                scope=_segment_scope(year_rows[0]),
+            )
+        return result
+
+    def _group_missing_dimension_facts_query(
+        self,
+        graph_id: UUID,
+        dashboard_id: UUID,
+        scope: RowScope,
+        segment_key: str,
+        *,
+        by_year: bool = False,
+        finite_date_bounds: bool = False,
+    ) -> Select[Any]:
+        if segment_key not in _PROFILE_SEGMENT_KEYS:
+            raise ValueError(f"Unsupported segment key: {segment_key}")
+        typed = self._filtered_relation(
+            graph_id,
+            dashboard_id,
+            scope,
+            extra_columns={
+                "segment": self._segment_value(segment_key),
+                "fact_count": self._row_fact_count(),
+            },
+            finite_date_bounds=finite_date_bounds,
+        )
+        segmented = func.count().filter(typed.c.segment.is_not(None))
+        columns: list[Any] = []
+        group_keys: list[Any] = []
+        if by_year:
+            year = self._calendar_year(typed.c.typed_date)
+            columns.append(year.label("year"))
+            group_keys.append(year)
+        columns.extend([
+            typed.c.group_kind.label("group_kind"),
+            typed.c.group_value.label("group_value"),
+            func.sum(
+                case(
+                    (typed.c.segment.is_(None), typed.c.fact_count),
+                    else_=literal(0),
+                ),
+            ).label("missing_facts"),
+            segmented.label("rendered_segments"),
+        ])
+        group_keys.extend([typed.c.group_kind, typed.c.group_value])
+        return select(*columns).group_by(*group_keys)
 
     async def group_missing_dimension_facts(
         self,
@@ -1243,36 +1502,128 @@ class DashboardQueryRepository:
         instead of being read as a zero segment. The count is the same source
         fact as every other coverage count.
         """
-        if segment_key not in _PROFILE_SEGMENT_KEYS:
-            raise ValueError(f"Unsupported segment key: {segment_key}")
-        typed = self._filtered_relation(
-            graph_id,
-            dashboard_id,
-            scope,
-            extra_columns={
-                "segment": self._segment_value(segment_key),
-                "fact_count": self._row_fact_count(),
-            },
-        )
-        segmented = func.count().filter(typed.c.segment.is_not(None))
         rows = await db.execute(
-            select(
-                typed.c.group_kind.label("group_kind"),
-                typed.c.group_value.label("group_value"),
-                func.sum(
-                    case(
-                        (typed.c.segment.is_(None), typed.c.fact_count),
-                        else_=literal(0),
-                    ),
-                ).label("missing_facts"),
-                segmented.label("rendered_segments"),
-            ).group_by(typed.c.group_kind, typed.c.group_value)
+            self._group_missing_dimension_facts_query(
+                graph_id,
+                dashboard_id,
+                scope,
+                segment_key,
+                by_year=False,
+            )
         )
         return {
             (r.group_kind, r.group_value): int(r.missing_facts or 0)
             for r in rows
             if int(r.missing_facts or 0) > 0 and int(r.rendered_segments) == 0
         }
+
+    async def group_missing_dimension_facts_by_year(
+        self,
+        graph_id: UUID,
+        dashboard_id: UUID,
+        scope: RowScope,
+        segment_key: str,
+        db: AsyncSession,
+    ) -> dict[int, dict[tuple[str, str | None], int]]:
+        """The missing-dimension facts of every calendar year in one execution."""
+        rows = await db.execute(
+            self._group_missing_dimension_facts_query(
+                graph_id,
+                dashboard_id,
+                scope,
+                segment_key,
+                by_year=True,
+                finite_date_bounds=scope.entity_scope is not None,
+            )
+        )
+        result: dict[int, dict[tuple[str, str | None], int]] = {}
+        for r in rows:
+            missing = int(r.missing_facts or 0)
+            if missing > 0 and int(r.rendered_segments) == 0:
+                result.setdefault(int(r.year), {})[
+                    (r.group_kind, r.group_value)
+                ] = missing
+        return result
+
+    def _duration_family_relation(
+        self,
+        graph_id: UUID,
+        dashboard_id: UUID,
+        scope: RowScope,
+        raw_measure: str,
+        standard_measure: str,
+        *,
+        by_year: bool = False,
+        finite_date_bounds: bool = False,
+    ) -> Any:
+        if raw_measure not in _MEASURE_KEYS or standard_measure not in _MEASURE_KEYS:
+            raise ValueError("Unsupported duration family measure")
+        raw_observed = self._measure_observed(raw_measure)
+        standard_observed = self._measure_observed(standard_measure)
+        pair = Model.metrics[COVERAGE_KEY]["pairs"][
+            _pair_key(raw_measure, standard_measure)
+        ]
+        # Materialize the group kind/value columns once in a subquery: grouping
+        # by the raw CASE expressions re-emits them with fresh bind markers, so
+        # PostgreSQL cannot match them to the SELECT list and refuses the query.
+        columns: list[Any] = [
+            self._group_kind_column(scope).label("group_kind"),
+            self._group_value_column(scope).label("group_value"),
+            cast(Model.metrics[raw_measure].astext, Float).label("raw_value"),
+            cast(Model.metrics[standard_measure].astext, Float).label("std_value"),
+            raw_observed.label("raw_observed"),
+            standard_observed.label("std_observed"),
+            cast(pair["joint_observed"].astext, Integer).label("joint_observed"),
+            cast(pair["raw_sum"].astext, Float).label("joint_raw"),
+            cast(pair["standard_sum"].astext, Float).label("joint_standard"),
+            cast(Model.dims[_DURATION].astext, Float).label("duration"),
+            self._row_fact_count().label("fact_count"),
+            Model.metrics[COVERAGE_KEY].is_not(None).label("covered"),
+        ]
+        if by_year:
+            columns.append(self._calendar_year(self._typed_date()).label("year"))
+        return (
+            select(*columns)
+            .where(
+                *self.row_conditions(
+                    graph_id,
+                    dashboard_id,
+                    scope,
+                    finite_date_bounds=finite_date_bounds,
+                )
+            )
+            .subquery()
+        )
+
+    def _duration_family_group_query(self, typed: Any, *, by_year: bool) -> Select[Any]:
+        columns: list[Any] = []
+        group_keys: list[Any] = []
+        if by_year:
+            columns.append(typed.c.year.label("year"))
+            group_keys.append(typed.c.year)
+        columns.extend([
+            typed.c.group_kind.label("group_kind"),
+            typed.c.group_value.label("group_value"),
+            func.sum(typed.c.raw_value).label("raw_total"),
+            func.sum(typed.c.std_value).label("std_total"),
+            func.sum(typed.c.raw_observed).label("raw_observed"),
+            func.sum(typed.c.std_observed).label("std_observed"),
+            func.sum(typed.c.joint_observed).label("joint_observed"),
+            func.sum(typed.c.joint_raw).label("joint_raw"),
+            func.sum(typed.c.joint_standard).label("joint_standard"),
+            func.sum(typed.c.fact_count).label("facts"),
+            # A fact the family's own numeric dimension does not carry
+            # (a blank duration) is excluded from this ratio only.
+            func.sum(
+                case(
+                    (typed.c.duration.is_(None), typed.c.fact_count),
+                    else_=literal(0),
+                ),
+            ).label("missing_dimension"),
+            func.bool_or(typed.c.covered).label("covered"),
+        ])
+        group_keys.extend([typed.c.group_kind, typed.c.group_value])
+        return select(*columns).group_by(*group_keys)
 
     async def duration_family_totals(
         self,
@@ -1295,79 +1646,81 @@ class DashboardQueryRepository:
         the family's own numeric dimension left out are reported beside it. A
         zero raw denominator still returns an unavailable value.
         """
-        if raw_measure not in _MEASURE_KEYS or standard_measure not in _MEASURE_KEYS:
-            raise ValueError("Unsupported duration family measure")
-        raw_observed = self._measure_observed(raw_measure)
-        standard_observed = self._measure_observed(standard_measure)
-        pair = Model.metrics[COVERAGE_KEY]["pairs"][
-            _pair_key(raw_measure, standard_measure)
-        ]
-        # Materialize the group kind/value columns once in a subquery: grouping
-        # by the raw CASE expressions re-emits them with fresh bind markers, so
-        # PostgreSQL cannot match them to the SELECT list and refuses the query.
-        typed = (
-            select(
-                self._group_kind_column(scope).label("group_kind"),
-                self._group_value_column(scope).label("group_value"),
-                cast(Model.metrics[raw_measure].astext, Float).label("raw_value"),
-                cast(Model.metrics[standard_measure].astext, Float).label("std_value"),
-                raw_observed.label("raw_observed"),
-                standard_observed.label("std_observed"),
-                cast(pair["joint_observed"].astext, Integer).label("joint_observed"),
-                cast(pair["raw_sum"].astext, Float).label("joint_raw"),
-                cast(pair["standard_sum"].astext, Float).label("joint_standard"),
-                cast(Model.dims[_DURATION].astext, Float).label("duration"),
-                self._row_fact_count().label("fact_count"),
-                Model.metrics[COVERAGE_KEY].is_not(None).label("covered"),
-            )
-            .where(*self.row_conditions(graph_id, dashboard_id, scope))
-            .subquery()
+        typed = self._duration_family_relation(
+            graph_id,
+            dashboard_id,
+            scope,
+            raw_measure,
+            standard_measure,
+            by_year=False,
         )
         rows = (
             await db.execute(
-                select(
-                    typed.c.group_kind.label("group_kind"),
-                    typed.c.group_value.label("group_value"),
-                    func.sum(typed.c.raw_value).label("raw_total"),
-                    func.sum(typed.c.std_value).label("std_total"),
-                    func.sum(typed.c.raw_observed).label("raw_observed"),
-                    func.sum(typed.c.std_observed).label("std_observed"),
-                    func.sum(typed.c.joint_observed).label("joint_observed"),
-                    func.sum(typed.c.joint_raw).label("joint_raw"),
-                    func.sum(typed.c.joint_standard).label("joint_standard"),
-                    func.sum(typed.c.fact_count).label("facts"),
-                    # A fact the family's own numeric dimension does not carry
-                    # (a blank duration) is excluded from this ratio only.
-                    func.sum(
-                        case(
-                            (typed.c.duration.is_(None), typed.c.fact_count),
-                            else_=literal(0),
-                        ),
-                    ).label("missing_dimension"),
-                    func.bool_or(typed.c.covered).label("covered"),
+                self._duration_family_group_query(typed, by_year=False).limit(
+                    group_budget
                 )
-                .group_by(typed.c.group_kind, typed.c.group_value)
-                .limit(group_budget)
             )
         ).all()
         return {
-            (r.group_kind, r.group_value): FamilyRatio(
-                raw=ObservedMeasure(
-                    value=_measure_total(r.raw_total),
-                    observed=_covered_count(r.raw_observed) if r.covered else None,
-                ),
-                standard=ObservedMeasure(
-                    value=_measure_total(r.std_total),
-                    observed=_covered_count(r.std_observed) if r.covered else None,
-                ),
-                joint_facts=_covered_count(r.joint_observed),
-                joint_raw=_measure_total(r.joint_raw),
-                joint_standard=_measure_total(r.joint_standard),
-                facts=_covered_count(r.facts),
-                missing_dimension_facts=_covered_count(r.missing_dimension),
-            )
-            for r in rows
+            (r.group_kind, r.group_value): _family_ratio(r) for r in rows
         }
+
+    async def duration_family_totals_by_year(
+        self,
+        graph_id: UUID,
+        dashboard_id: UUID,
+        scope: RowScope,
+        raw_measure: str,
+        standard_measure: str,
+        group_budgets: dict[int, int],
+        db: AsyncSession,
+    ) -> dict[int, dict[tuple[str, str | None], FamilyRatio]]:
+        """G05 family pairs for every calendar year in one execution.
+
+        Each year applies its own group budget (the number of distinct groups on
+        that year's returned segment page), never one global limit, and keeps the
+        single-year grouping/selection semantics.
+        """
+        typed = self._duration_family_relation(
+            graph_id,
+            dashboard_id,
+            scope,
+            raw_measure,
+            standard_measure,
+            by_year=True,
+            finite_date_bounds=scope.entity_scope is not None,
+        )
+        grouped = self._duration_family_group_query(typed, by_year=True).subquery()
+        ranked = select(
+            grouped,
+            func.row_number()
+            .over(partition_by=grouped.c.year)
+            .label("page_rank"),
+        ).subquery()
+        budget_case = (
+            case(
+                *(
+                    (ranked.c.year == year, budget)
+                    for year, budget in group_budgets.items()
+                ),
+                else_=literal(0),
+            )
+            if group_budgets
+            else literal(0)
+        )
+        rows = (
+            await db.execute(
+                select(ranked)
+                .where(ranked.c.page_rank <= budget_case)
+                .order_by(ranked.c.year, ranked.c.page_rank)
+            )
+        ).all()
+        result: dict[int, dict[tuple[str, str | None], FamilyRatio]] = {}
+        for r in rows:
+            result.setdefault(int(r.year), {})[
+                (r.group_kind, r.group_value)
+            ] = _family_ratio(r)
+        return result
 
     async def latest_profile_year(
         self,
@@ -1388,6 +1741,94 @@ class DashboardQueryRepository:
             )
         )
         return int(year) if year is not None else None
+
+    async def profile_years(
+        self,
+        graph_id: UUID,
+        dashboard_id: UUID,
+        scope: RowScope,
+        db: AsyncSession,
+    ) -> list[int]:
+        """The available calendar years over the complete rank row context.
+
+        Uses the same row context as ``latest_profile_year`` (audience, category
+        selection, date interval and measure), returning the sorted distinct
+        years in one statement.
+        """
+        year = self._calendar_year(self._typed_date())
+        rows = await db.execute(
+            select(year)
+            .where(
+                *self.row_conditions(
+                    graph_id,
+                    dashboard_id,
+                    scope,
+                    finite_date_bounds=scope.entity_scope is not None,
+                )
+            )
+            .group_by(year)
+            .order_by(year)
+        )
+        return [int(row[0]) for row in rows]
+
+    def _scope_census_query(
+        self,
+        graph_id: UUID,
+        dashboard_id: UUID,
+        scope: RowScope | None,
+        *,
+        date_start: date | None = None,
+        date_end: date | None = None,
+        by_year: bool = False,
+        finite_date_bounds: bool = False,
+    ) -> Select[Any]:
+        if scope is not None:
+            conditions = self.row_conditions(
+                graph_id,
+                dashboard_id,
+                scope,
+                finite_date_bounds=finite_date_bounds,
+            )
+        else:
+            conditions = [
+                Model.dashboard_id == dashboard_id,
+                Model.graph_id == graph_id,
+            ]
+            typed_day = self._typed_date()
+            if date_start is not None:
+                start: Any = (
+                    cast(literal(date_start.isoformat()), Date)
+                    if date_start in (date.min, date.max)
+                    else date_start
+                )
+                conditions.append(typed_day >= start)
+            if date_end is not None:
+                end: Any = (
+                    cast(literal(date_end.isoformat()), Date)
+                    if date_end in (date.min, date.max)
+                    else date_end
+                )
+                conditions.append(typed_day <= end)
+        covered = Model.metrics[COVERAGE_KEY].is_not(None)
+        columns: list[Any] = [
+            func.sum(self._row_fact_count()).label("facts"),
+            func.sum(
+                case((covered, self._row_fact_count()), else_=literal(0)),
+            ).label("covered_facts"),
+            func.count().label("rows"),
+        ]
+        if scope is not None:
+            _value, observed_expr = self._measure_observation(scope.measure)
+            columns.append(func.sum(observed_expr).label("observed"))
+        if by_year:
+            year = self._calendar_year(self._typed_date())
+            return (
+                select(year.label("year"), *columns)
+                .where(*conditions)
+                .group_by(year)
+                .order_by(year)
+            )
+        return select(*columns).where(*conditions)
 
     async def scope_census(
         self,
@@ -1426,40 +1867,17 @@ class DashboardQueryRepository:
         because then no row is left to state the store's coverage. The profile
         chart (G05) and the entity scatter (G11) still read their census here.
         """
-        if scope is not None:
-            conditions = self.row_conditions(graph_id, dashboard_id, scope)
-        else:
-            conditions = [
-                Model.dashboard_id == dashboard_id,
-                Model.graph_id == graph_id,
-            ]
-            typed_day = self._typed_date()
-            if date_start is not None:
-                start: Any = (
-                    cast(literal(date_start.isoformat()), Date)
-                    if date_start in (date.min, date.max)
-                    else date_start
+        row = (
+            await db.execute(
+                self._scope_census_query(
+                    graph_id,
+                    dashboard_id,
+                    scope,
+                    date_start=date_start,
+                    date_end=date_end,
                 )
-                conditions.append(typed_day >= start)
-            if date_end is not None:
-                end: Any = (
-                    cast(literal(date_end.isoformat()), Date)
-                    if date_end in (date.min, date.max)
-                    else date_end
-                )
-                conditions.append(typed_day <= end)
-        covered = Model.metrics[COVERAGE_KEY].is_not(None)
-        columns: list[Any] = [
-            func.sum(self._row_fact_count()).label("facts"),
-            func.sum(
-                case((covered, self._row_fact_count()), else_=literal(0)),
-            ).label("covered_facts"),
-            func.count().label("rows"),
-        ]
-        if scope is not None:
-            _value, observed_expr = self._measure_observation(scope.measure)
-            columns.append(func.sum(observed_expr).label("observed"))
-        row = (await db.execute(select(*columns).where(*conditions))).one()
+            )
+        ).one()
         covered_rows = (
             int(row.covered_facts or 0) > 0
             if int(row.rows or 0) > 0
@@ -1472,6 +1890,40 @@ class DashboardQueryRepository:
             covered_rows,
             observed,
         )
+
+    async def scope_census_by_year(
+        self,
+        graph_id: UUID,
+        dashboard_id: UUID,
+        scope: RowScope,
+        db: AsyncSession,
+    ) -> dict[int, tuple[int, int, bool, int]]:
+        """The chart scope's census per calendar year in one execution.
+
+        Only years that contain matching rows appear in the result; a year with
+        no row is decided by the graph's single covered-state probe in the
+        service, never by a per-year statement here.
+        """
+        rows = (
+            await db.execute(
+                self._scope_census_query(
+                    graph_id,
+                    dashboard_id,
+                    scope,
+                    by_year=True,
+                    finite_date_bounds=scope.entity_scope is not None,
+                )
+            )
+        ).all()
+        return {
+            int(row.year): (
+                int(row.facts or 0),
+                int(row.covered_facts or 0),
+                int(row.covered_facts or 0) > 0,
+                int(row.observed or 0),
+            )
+            for row in rows
+        }
 
     async def scope_census_with_missing(
         self,
@@ -1576,6 +2028,15 @@ class DashboardQueryRepository:
             .limit(1)
         )
         return found is not None
+
+    async def graph_is_covered(
+        self,
+        graph_id: UUID,
+        dashboard_id: UUID,
+        db: AsyncSession,
+    ) -> bool:
+        """Public one-row graph coverage probe for years with no census row."""
+        return await self._graph_is_covered(dashboard_id, graph_id, db)
 
     # --- Contextual options -------------------------------------------------
 
@@ -1874,6 +2335,187 @@ class DashboardQueryRepository:
 
     # --- Scatter (G11) ------------------------------------------------------
 
+    def _profile_scatter_entities(
+        self,
+        graph_id: UUID,
+        dashboard_id: UUID,
+        scope: RowScope,
+        *,
+        by_year: bool = False,
+        finite_date_bounds: bool = False,
+    ) -> Any:
+        """Build the entity totals subquery shared by both scatter reads."""
+        if scope.entity_scope is None:
+            raise ValueError("Profile scatter requires an entity scope")
+        day = self._typed_date()
+        _value, observed = self._measure_observation(scope.measure)
+        fact_columns: list[Any] = [self._entity_value(scope.entity_scope).label("entity")]
+        if by_year:
+            fact_columns.append(self._calendar_year(day).label("year"))
+        fact_columns.extend([
+            extract("isoyear", day).label("iso_year"),
+            extract("week", day).label("iso_week"),
+            self._measure_value(scope.measure).label("rating"),
+            observed.label("rating_observed"),
+            self._row_fact_count().label("fact_count"),
+            (Model.metrics[COVERAGE_KEY].is_not(None)).label("row_covered"),
+        ])
+        facts = (
+            select(*fact_columns)
+            .where(
+                *self.row_conditions(
+                    graph_id,
+                    dashboard_id,
+                    scope,
+                    finite_date_bounds=finite_date_bounds,
+                )
+            )
+            .subquery()
+        )
+        week_keys: list[Any] = [facts.c.entity, facts.c.iso_year, facts.c.iso_week]
+        week_columns: list[Any] = []
+        if by_year:
+            week_keys = [facts.c.year, *week_keys]
+            week_columns.append(facts.c.year)
+        week_columns.extend([
+            facts.c.entity,
+            func.sum(facts.c.rating).label("week_rating"),
+            func.sum(facts.c.rating_observed).label("week_rating_observed"),
+            func.sum(facts.c.fact_count).label("week_facts"),
+            func.bool_or(facts.c.row_covered).label("week_covered"),
+        ])
+        weeks = (
+            select(*week_columns)
+            .where(facts.c.entity.is_not(None))
+            .group_by(*week_keys)
+            .subquery()
+        )
+        entity_keys: list[Any] = [weeks.c.entity]
+        entity_columns: list[Any] = []
+        if by_year:
+            entity_keys = [weeks.c.year, weeks.c.entity]
+            entity_columns.append(weeks.c.year)
+        entity_columns.extend([
+            weeks.c.entity,
+            # A point's total rating is a sum of weeks that all observed it;
+            # every week is observed here, so the sum is a real value and an
+            # absent point (rather than a zero point) marks no observed week.
+            func.coalesce(func.sum(weeks.c.week_rating), 0.0).label("total_rating"),
+            func.count().label("observed_weeks"),
+            func.sum(
+                case(
+                    (
+                        and_(weeks.c.week_covered, weeks.c.week_rating_observed > 0),
+                        literal(1),
+                    ),
+                    # A legacy week has no stored count, so its rating is an
+                    # observation exactly when the week carried a value.
+                    (
+                        and_(~weeks.c.week_covered, weeks.c.week_rating.is_not(None)),
+                        literal(1),
+                    ),
+                    else_=literal(0),
+                )
+            ).label("rating_weeks"),
+            # The stored observed count of the selected measure, summed over
+            # the entity's weeks: the same number as ``measures[m].observed``,
+            # never the whole eligible-fact population of an aggregate.
+            func.sum(weeks.c.week_rating_observed).label("rating_facts"),
+            # The entity's own source-fact population (the stored
+            # ``eligible_facts``), so the scoped census below can pair the
+            # numerator with the same population in the same window.
+            func.sum(weeks.c.week_facts).label("entity_facts"),
+        ])
+        return select(*entity_columns).group_by(*entity_keys).subquery()
+
+    def _profile_scatter_windowed(
+        self,
+        entities: Any,
+        scope: RowScope,
+        *,
+        by_year: bool = False,
+    ) -> Any:
+        """Apply selection and market/scoped window aggregates, optionally per year."""
+        if scope.entity_scope is None:
+            raise ValueError("Profile scatter requires an entity scope")
+        selected = tuple(scope.entity_scope.entity_ids)
+        visible = (
+            _matches_values(entities.c.entity, selected) if selected else literal(True)
+        )
+        # A drawable point is a visible real entity that actually has an observed
+        # selected-rating week; an entirely unrated entity is not drawn at all.
+        in_scope = and_(visible, entities.c.rating_weeks > 0)
+        partition: list[Any] | None = [entities.c.year] if by_year else None
+        # ``visible`` is the selection, not the drawable predicate: every entity
+        # the request scopes counts in the coverage population, including an
+        # unrated one that contributes no point. Carrying the market aggregates
+        # and the scoped pair as window columns over the **unfiltered** relation
+        # states them beside the page in the same execution, so they are available
+        # even when the chart truncates below.
+        return select(
+            entities,
+            in_scope.label("in_scope"),
+            _window_over(func.count().filter(in_scope), partition).label(
+                "visible_count"
+            ),
+            _window_over(func.count(), partition).label("entity_count"),
+            _window_over(func.sum(entities.c.total_rating), partition).label(
+                "market_rating"
+            ),
+            _window_over(func.sum(entities.c.observed_weeks), partition).label(
+                "market_weeks"
+            ),
+            _window_over(func.sum(entities.c.rating_weeks), partition).label(
+                "market_rating_weeks"
+            ),
+            _window_over(
+                func.sum(
+                    case((visible, entities.c.entity_facts), else_=literal(0)),
+                ),
+                partition,
+            ).label("scoped_facts"),
+            # The numerator over the same selected entities, so the truncated
+            # path can still state the exact pair without a partial payload.
+            _window_over(
+                func.sum(
+                    case((visible, entities.c.rating_facts), else_=literal(0)),
+                ),
+                partition,
+            ).label("scoped_observed"),
+        ).subquery()
+
+    @staticmethod
+    def _scatter_points(
+        rows: Sequence[Any],
+    ) -> list[tuple[str, float, int, int, int, int]]:
+        return [
+            (
+                str(row.entity),
+                float(row.total_rating),
+                int(row.observed_weeks),
+                int(row.rating_weeks),
+                0 if row.rating_facts is None else int(row.rating_facts),
+                0 if row.entity_facts is None else int(row.entity_facts),
+            )
+            for row in rows
+        ]
+
+    @staticmethod
+    def _scatter_market(
+        rows: Sequence[Any],
+    ) -> tuple[int, float, int, int, int, int]:
+        market_size = int(rows[0].entity_count) if rows else 0
+        if not market_size:
+            return (0, 0.0, 0, 0, 0, 0)
+        return (
+            market_size,
+            float(rows[0].market_rating),
+            int(rows[0].market_weeks),
+            int(rows[0].market_rating_weeks),
+            int(rows[0].scoped_facts or 0),
+            int(rows[0].scoped_observed or 0),
+        )
+
     async def profile_scatter(
         self,
         graph_id: UUID,
@@ -1921,108 +2563,13 @@ class DashboardQueryRepository:
             or scope.date_end is None
         ):
             raise ValueError("Profile scatter requires a bounded structure scope")
-        day = self._typed_date()
-        _value, observed = self._measure_observation(scope.measure)
-        facts = (
-            select(
-                self._entity_value(scope.entity_scope).label("entity"),
-                extract("isoyear", day).label("iso_year"),
-                extract("week", day).label("iso_week"),
-                self._measure_value(scope.measure).label("rating"),
-                observed.label("rating_observed"),
-                self._row_fact_count().label("fact_count"),
-                (Model.metrics[COVERAGE_KEY].is_not(None)).label("row_covered"),
-            )
-            .where(*self.row_conditions(graph_id, dashboard_id, scope))
-            .subquery()
+        entities = self._profile_scatter_entities(
+            graph_id,
+            dashboard_id,
+            scope,
+            by_year=False,
         )
-        weeks = (
-            select(
-                facts.c.entity,
-                func.sum(facts.c.rating).label("week_rating"),
-                func.sum(facts.c.rating_observed).label("week_rating_observed"),
-                func.sum(facts.c.fact_count).label("week_facts"),
-                func.bool_or(facts.c.row_covered).label("week_covered"),
-            )
-            .where(facts.c.entity.is_not(None))
-            .group_by(facts.c.entity, facts.c.iso_year, facts.c.iso_week)
-            .subquery()
-        )
-        entities = (
-            select(
-                weeks.c.entity,
-                # A point's total rating is a sum of weeks that all observed it;
-                # every week is observed here, so the sum is a real value and an
-                # absent point (rather than a zero point) marks no observed week.
-                func.coalesce(func.sum(weeks.c.week_rating), 0.0).label("total_rating"),
-                func.count().label("observed_weeks"),
-                func.sum(
-                    case(
-                        (
-                            and_(
-                                weeks.c.week_covered, weeks.c.week_rating_observed > 0
-                            ),
-                            literal(1),
-                        ),
-                        # A legacy week has no stored count, so its rating is an
-                        # observation exactly when the week carried a value.
-                        (
-                            and_(
-                                ~weeks.c.week_covered, weeks.c.week_rating.is_not(None)
-                            ),
-                            literal(1),
-                        ),
-                        else_=literal(0),
-                    )
-                ).label("rating_weeks"),
-                # The stored observed count of the selected measure, summed over
-                # the entity's weeks: the same number as ``measures[m].observed``,
-                # never the whole eligible-fact population of an aggregate.
-                func.sum(weeks.c.week_rating_observed).label("rating_facts"),
-                # The entity's own source-fact population (the stored
-                # ``eligible_facts``), so the scoped census below can pair the
-                # numerator with the same population in the same window.
-                func.sum(weeks.c.week_facts).label("entity_facts"),
-            )
-            .group_by(weeks.c.entity)
-            .subquery()
-        )
-        selected = tuple(scope.entity_scope.entity_ids)
-        visible = (
-            _matches_values(entities.c.entity, selected) if selected else literal(True)
-        )
-        # A drawable point is a visible real entity that actually has an observed
-        # selected-rating week; an entirely unrated entity is not drawn at all.
-        in_scope = and_(visible, entities.c.rating_weeks > 0)
-        # ``visible`` is the selection, not the drawable predicate: every entity
-        # the request scopes counts in the coverage population, including an
-        # unrated one that contributes no point. Carrying the market aggregates
-        # and the scoped pair as window columns over the **unfiltered** relation
-        # states them beside the page in the same execution, so they are available
-        # even when the chart truncates below.
-        windowed = select(
-            entities,
-            in_scope.label("in_scope"),
-            func.count().filter(in_scope).over().label("visible_count"),
-            func.count().over().label("entity_count"),
-            func.sum(entities.c.total_rating).over().label("market_rating"),
-            func.sum(entities.c.observed_weeks).over().label("market_weeks"),
-            func.sum(entities.c.rating_weeks).over().label("market_rating_weeks"),
-            func
-            .sum(
-                case((visible, entities.c.entity_facts), else_=literal(0)),
-            )
-            .over()
-            .label("scoped_facts"),
-            # The numerator over the same selected entities, so the truncated
-            # path can still state the exact pair without a partial payload.
-            func
-            .sum(
-                case((visible, entities.c.rating_facts), else_=literal(0)),
-            )
-            .over()
-            .label("scoped_observed"),
-        ).subquery()
+        windowed = self._profile_scatter_windowed(entities, scope, by_year=False)
         # The page filter is outside the window functions, so the centres read the
         # complete market. ``visible_count = 0`` keeps the totals reachable when
         # the scope draws no point: the transfer then rides rows that are not in
@@ -2049,33 +2596,89 @@ class DashboardQueryRepository:
         # total come from the same execution or the statement was built wrongly.
         if len(page) != min(count, budget + 1):
             raise RuntimeError(_SCATTER_DISAGREEMENT)
-        market_size = int(transferred[0].entity_count) if transferred else 0
-        market = (
-            (
-                market_size,
-                float(transferred[0].market_rating),
-                int(transferred[0].market_weeks),
-                int(transferred[0].market_rating_weeks),
-                int(transferred[0].scoped_facts or 0),
-                int(transferred[0].scoped_observed or 0),
-            )
-            if market_size
-            else (0, 0.0, 0, 0, 0, 0)
-        )
+        market = self._scatter_market(transferred)
         if count > budget:
             return count, market, []
-        points: list[tuple[str, float, int, int, int, int]] = [
-            (
-                str(row.entity),
-                float(row.total_rating),
-                int(row.observed_weeks),
-                int(row.rating_weeks),
-                0 if row.rating_facts is None else int(row.rating_facts),
-                0 if row.entity_facts is None else int(row.entity_facts),
-            )
-            for row in page
+        return count, market, self._scatter_points(page)
+
+    async def profile_scatter_by_year(
+        self,
+        graph_id: UUID,
+        dashboard_id: UUID,
+        scope: RowScope,
+        budget: int,
+        db: AsyncSession,
+    ) -> dict[
+        int,
+        tuple[
+            int,
+            tuple[int, float, int, int, int, int],
+            list[tuple[str, float, int, int, int, int]],
+        ],
+    ]:
+        """G11 entity scatter for every calendar year in one execution.
+
+        The facts carry the calendar year, weekly and entity grouping partition
+        by it, and the market/scoped window aggregates and bounded page rank are
+        partitioned by year. Each year therefore states its own count, market
+        centres and bounded point page; a refused year returns its exact count
+        and market tuple with an empty point list.
+        """
+        entities = self._profile_scatter_entities(
+            graph_id,
+            dashboard_id,
+            scope,
+            by_year=True,
+            finite_date_bounds=scope.entity_scope is not None,
+        )
+        windowed = self._profile_scatter_windowed(entities, scope, by_year=True)
+        order_keys = [
+            case((windowed.c.in_scope, 0), else_=literal(1)),
+            windowed.c.entity,
         ]
-        return count, market, points
+        ranked = select(
+            windowed,
+            func.row_number()
+            .over(partition_by=windowed.c.year, order_by=order_keys)
+            .label("page_rank"),
+        ).subquery()
+        keep = or_(
+            and_(ranked.c.in_scope, ranked.c.page_rank <= budget + 1),
+            and_(ranked.c.visible_count == 0, ranked.c.page_rank == 1),
+        )
+        rows = (
+            await db.execute(
+                select(ranked)
+                .where(keep)
+                .order_by(ranked.c.year, ranked.c.page_rank)
+            )
+        ).all()
+        grouped_rows: dict[int, list[Any]] = {}
+        for row in rows:
+            grouped_rows.setdefault(int(row.year), []).append(row)
+        result: dict[
+            int,
+            tuple[
+                int,
+                tuple[int, float, int, int, int, int],
+                list[tuple[str, float, int, int, int, int]],
+            ],
+        ] = {}
+        for year_value, year_rows in grouped_rows.items():
+            totals = {int(row.visible_count) for row in year_rows}
+            if len(totals) > 1:
+                raise RuntimeError(_SCATTER_DISAGREEMENT)
+            count = totals.pop() if totals else 0
+            page = [row for row in year_rows if row.in_scope]
+            if len(page) != min(count, budget + 1):
+                raise RuntimeError(_SCATTER_DISAGREEMENT)
+            market = self._scatter_market(year_rows)
+            result[year_value] = (
+                count,
+                market,
+                [] if count > budget else self._scatter_points(page),
+            )
+        return result
 
     def _scatter_window(
         self,
@@ -2229,6 +2832,13 @@ class DashboardQueryRepository:
         return weeks, counts
 
 
+def _window_over(expression: Any, partition: Sequence[Any] | None) -> Any:
+    """Apply an empty window or a partitioned one to an aggregate expression."""
+    if partition:
+        return expression.over(partition_by=list(partition))
+    return expression.over()
+
+
 def _measure_text(value: Any) -> str:
     """One reduced text scalar as its stored string."""
     return str(value)
@@ -2298,6 +2908,47 @@ def _segment_scope(row: Any) -> SegmentScope:
             if values["scope_missing_facts"] is None
             else int(values["scope_missing_facts"])
         ),
+    )
+
+
+def _segment_share(row: Any) -> SegmentShare:
+    """Read one rendered segment row from the shared segment relation."""
+    return SegmentShare(
+        row=(
+            row.group_kind,
+            row.group_value,
+            str(row.segment),
+            _measure_total(row.segment_total),
+            _measure_total(row.group_total),
+        ),
+        coverage=_observed_bucket(row, value="segment_total"),
+        group=_observed_bucket(
+            row,
+            observed="group_observed",
+            value="group_total",
+            covered="group_covered",
+            facts="group_facts",
+        ),
+        scope=_segment_scope(row),
+    )
+
+
+def _family_ratio(row: Any) -> FamilyRatio:
+    """Read one grouped duration-family row into its typed ratio evidence."""
+    return FamilyRatio(
+        raw=ObservedMeasure(
+            value=_measure_total(row.raw_total),
+            observed=_covered_count(row.raw_observed) if row.covered else None,
+        ),
+        standard=ObservedMeasure(
+            value=_measure_total(row.std_total),
+            observed=_covered_count(row.std_observed) if row.covered else None,
+        ),
+        joint_facts=_covered_count(row.joint_observed),
+        joint_raw=_measure_total(row.joint_raw),
+        joint_standard=_measure_total(row.joint_standard),
+        facts=_covered_count(row.facts),
+        missing_dimension_facts=_covered_count(row.missing_dimension),
     )
 
 

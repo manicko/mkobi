@@ -50,10 +50,15 @@ import {
   readPlotRenderHistory,
   resetPlotRenderCount,
 } from '../../../test/plotRenderCounter'
+import { managedPostPaintScheduler } from '../ui/managed/usePostPaintYearReveal'
 
 const DASHBOARD_ID = 'contract-dashboard'
 const ACTOR_ID = 'contract-actor'
 const CHART_ID = 'volume'
+const STRUCTURE_CHART_IDS = ['duration', 'channels'] as const
+const STRUCTURE_YEARS = [2025, 2026] as const
+const DECLARED_CHART_COUNT = 1 + STRUCTURE_CHART_IDS.length
+const SCOPED_CHART_READ_COUNT = 2
 
 /** The values the suite selects; none is a shipped template's filter value. */
 const AUDIENCE = 'Audience A'
@@ -71,6 +76,7 @@ const CANDIDATES: Readonly<Record<string, readonly string[]>> = {
   category: ['Category A', 'Category B'],
   mode: ['brand', 'advertiser'],
   entities: ['Entity One', 'Entity Two'],
+  profile: ['2026', '2025'],
 }
 
 /**
@@ -79,18 +85,19 @@ const CANDIDATES: Readonly<Record<string, readonly string[]>> = {
  * These are the server's `context_slots` (task 374), restated so the suite
  * consumes the declaration the wire carries instead of the client fail-safe:
  * the entity candidates read the audience, categories, interval and dimension
- * mode, the audience and entities read the categories, and no control reads the
- * entity ids or the mode alone. Every dependency the suite asserts is therefore
- * a declared one.
+ * mode, the audience, entities and profile year read the categories, and no
+ * control reads the entity ids, the mode alone or the profile year. Every
+ * dependency the suite asserts is therefore a declared one.
  */
 const DECLARED_CONTEXT_SLOTS: Readonly<Record<string, readonly OptionContextSlot[]>> = {
   audience: ['category_ids', 'date_interval'],
   category: ['audience', 'date_interval'],
   mode: [],
   entities: ['audience', 'category_ids', 'date_interval', 'dimension_mode'],
+  profile: ['audience', 'category_ids', 'date_interval'],
 }
 
-const { post, get, captureRecords } = vi.hoisted(() => ({
+const { post, get, captureRecords, stopPdfAfterCapture } = vi.hoisted(() => ({
   post: vi.fn<(
     url: string,
     body: DashboardPackageQueryRequest,
@@ -104,6 +111,12 @@ const { post, get, captureRecords } = vi.hoisted(() => ({
     target: ManagedExportCaptureTarget
     result: ManagedExportCaptureResult
   }>,
+  /**
+   * Stop the PDF command after its capture port so a press observes the frozen
+   * input without starting a real renderer; the refusal is surfaced and never
+   * downloads.
+   */
+  stopPdfAfterCapture: { current: true },
 }))
 
 vi.mock('../../../shared/api/axiosInstance', () => ({ default: { post, get } }))
@@ -124,12 +137,17 @@ vi.mock('../model/managedDashboardExportSnapshot', async (importOriginal) => {
     ) => {
       const result = actual.captureManagedExportSnapshot(input, target)
       captureRecords.push({ input, target, result })
+      if (stopPdfAfterCapture.current && target.kind === 'pdf') {
+        return {
+          ok: false as const, reason: 'unknown_target' as const, chartIds: [], message: 'Captured for assertion.',
+        }
+      }
       return result
     },
   }
 })
 
-/** The minimal package definition: one chart, four platform controls. */
+/** The minimal package definition: one market chart, two structure charts, five controls. */
 function contractDashboard(): DashboardDetail {
   return {
     id: DASHBOARD_ID,
@@ -175,11 +193,25 @@ function contractDashboard(): DashboardDetail {
               id: 'rating', label: 'Rating', field: 'rating', family: 'ordinary', standardized: false, reduction: 'sum',
             }],
           },
-          charts: [{
-            id: CHART_ID, code: 'volume', title: 'Volume', kind: 'stacked_bar',
-            orientation: 'v', period: 'calendar_year', dimensions: ['year', 'group'],
-            measure_ids: ['rating'], denominator: 'none', segment_labels: 'absolute',
-          }],
+          charts: [
+            {
+              id: CHART_ID, code: 'volume', title: 'Volume', kind: 'stacked_bar',
+              orientation: 'v', period: 'calendar_year', dimensions: ['year', 'group'],
+              measure_ids: ['rating'], denominator: 'none', segment_labels: 'absolute',
+            },
+            {
+              id: 'duration', code: 'G05', title: 'Duration mix', kind: 'stacked_bar',
+              orientation: 'h', period: 'profile_year', dimensions: ['group', 'duration_seconds'],
+              measure_ids: ['rating'], denominator: 'display_group', segment_labels: 'percent',
+              segment_field: 'duration_seconds', show_duration_average: true,
+            },
+            {
+              id: 'channels', code: 'G06', title: 'Channel mix', kind: 'share_bar',
+              orientation: 'h', period: 'profile_year', dimensions: ['group', 'channel'],
+              measure_ids: ['rating'], denominator: 'display_group', segment_labels: 'percent',
+              segment_field: 'channel',
+            },
+          ],
           filters: [
             {
               id: 'audience', label: 'Audience', kind: 'select', binding: 'row', field: 'audience',
@@ -197,10 +229,17 @@ function contractDashboard(): DashboardDetail {
               id: 'entities', label: 'Entities', kind: 'multiselect', binding: 'parameter',
               parameter: 'entity_ids', scope: 'global', chart_ids: [], default_policy: 'all',
             },
+            {
+              id: 'profile', label: 'Profile year', kind: 'segmented', binding: 'row', field: 'year',
+              scope: 'profile', chart_ids: [...STRUCTURE_CHART_IDS],
+            },
           ],
           layout: {
             top_filter_ids: ['audience', 'category', 'mode', 'entities'],
-            sections: [{ id: 'overview', chart_ids: [CHART_ID], filter_ids: [] }],
+            sections: [
+              { id: 'overview', chart_ids: [CHART_ID], filter_ids: [] },
+              { id: 'structure', chart_ids: [...STRUCTURE_CHART_IDS], filter_ids: ['profile'] },
+            ],
             stack_on_narrow_screens: true,
           },
         },
@@ -223,6 +262,7 @@ function selectedValues(request: DashboardPackageQueryRequest): Record<string, s
     category: scope?.category_ids ?? [],
     mode: scope?.dimension_mode ? [scope.dimension_mode] : [],
     entities: scope?.entity_ids ?? [],
+    profile: request.profile_year != null ? [String(request.profile_year)] : [],
   }
 }
 
@@ -249,8 +289,7 @@ function optionPage(
   }
 }
 
-/** One complete chart result for the single declared chart. */
-function chartResult(request: DashboardPackageQueryRequest): ChartResult {
+function baseChartResult(request: DashboardPackageQueryRequest): ChartResult {
   return {
     chart_id: CHART_ID,
     status: 'complete',
@@ -286,6 +325,41 @@ function chartResult(request: DashboardPackageQueryRequest): ChartResult {
   }
 }
 
+/** One complete market chart result. */
+function marketChartResult(request: DashboardPackageQueryRequest): ChartResult {
+  return baseChartResult(request)
+}
+
+/** One complete structure result for a chart and calendar year. */
+function structureChartResult(
+  chartId: string,
+  year: number,
+  request: DashboardPackageQueryRequest,
+): ChartResult {
+  const base = baseChartResult(request)
+  const segment = chartId === 'duration' ? '15' : 'Channel One'
+  const segmentField = chartId === 'duration' ? 'duration_seconds' : 'channel'
+  const measure = year === 2025 ? 10 : 20
+  return {
+    ...base,
+    chart_id: chartId,
+    scope: {
+      ...base.scope,
+      date_start: `${year}-01-01`,
+      date_end: `${year}-12-31`,
+      profile_year: year,
+    },
+    rows: [{
+      key: { year, group: 'brand:contract', [segmentField]: segment },
+      values: {
+        value: { value: measure, reason: null },
+        share: { value: year === 2025 ? 0.4 : 0.6, reason: null },
+      },
+    }],
+    segment_order: [segment],
+  }
+}
+
 /** The response to one request, echoing the selection and the declaration. */
 function contractResponse(
   request: DashboardPackageQueryRequest,
@@ -293,6 +367,14 @@ function contractResponse(
 ): DashboardPackageQueryResponse {
   const binding = dashboard.config.package_binding!
   const selected = selectedValues(request)
+  const chartIds = request.chart_ids ?? []
+  const charts = chartIds.flatMap((chartId) => {
+    if (chartId === CHART_ID) return [marketChartResult(request)]
+    if (request.all_profile_years === true) {
+      return STRUCTURE_YEARS.map((year) => structureChartResult(chartId, year, request))
+    }
+    return [structureChartResult(chartId, 2026, request)]
+  })
   return {
     generation: buildManagedGeneration(dashboard.id, binding, dashboard.config.package_data_state),
     ...(request.entity_scope ? { entity_scope: request.entity_scope } : {}),
@@ -316,14 +398,15 @@ function contractResponse(
       business_timezone: 'Europe/Podgorica',
       reference_date: '2026-01-31',
     },
-    charts: (request.chart_ids ?? []).map(() => chartResult(request)),
+    charts,
     options: (request.options ?? []).map((window) => optionPage(window, selected)),
     coverage: {
       coverage: 'observed_only', observed_start: '2026-01-01', observed_end: '2026-01-31',
       observed_date_count: 3, observed_gaps: false,
     },
-    total_returned_rows: (request.chart_ids ?? []).length,
+    total_returned_rows: charts.reduce((sum, result) => sum + result.returned_row_count, 0),
     output_limit_reached: false,
+    ...(request.all_profile_years === true ? { profile_years: [...STRUCTURE_YEARS] } : {}),
   }
 }
 
@@ -386,7 +469,10 @@ async function renderApplied(): Promise<DashboardDetail> {
   await apply()
 
   await screen.findByTestId(`managed-chart-card-${CHART_ID}`)
-  await waitFor(() => expect(readPlotRenderCount()).toBeGreaterThan(0))
+  for (const chartId of STRUCTURE_CHART_IDS) {
+    await screen.findByTestId(`managed-chart-card-${chartId}`)
+  }
+  await waitFor(() => expect(readPlotRenderCount()).toBeGreaterThanOrEqual(DECLARED_CHART_COUNT))
   await waitFor(() => expect(screen.queryByTestId('managed-charts-updating')).not.toBeInTheDocument())
   return dashboard
 }
@@ -432,12 +518,14 @@ beforeEach(() => {
   localStorage.clear()
   resetPlotRenderCount()
   captureRecords.length = 0
+  stopPdfAfterCapture.current = true
   post.mockReset()
   get.mockReset()
   sessionRevision = beginAuthenticatedSession('test-token')
 })
 
 afterEach(() => {
+  vi.restoreAllMocks()
   clients.splice(0).forEach((client) => client.clear())
 })
 
@@ -522,7 +610,7 @@ describe('managed dashboard interaction contract (task 377)', () => {
 
     const [read] = held
     // Exactly the controls whose published declaration names `category_ids`.
-    expect(requestedControls(read.request)).toEqual(['audience', 'entities'])
+    expect(requestedControls(read.request)).toEqual(['audience', 'entities', 'profile'])
     expect(requestedControls(read.request)).not.toContain('category')
     expect(read.request.entity_scope?.category_ids).toEqual([CATEGORY])
     expect(chartReads(baseline)).toEqual([])
@@ -630,27 +718,162 @@ describe('managed dashboard interaction contract (task 377)', () => {
     await renderApplied()
     const chartBaseline = chartReads().length
     const renders = readPlotRenderCount()
+    // Lazy export: rendering a dashboard captures and plans nothing.
     const settledCapture = latestPdfCapture()
-    expect(settledCapture).not.toBeNull()
-    expect(capturedMetadata(settledCapture!.input)?.entity_ids).toEqual([])
+    expect(settledCapture).toBeNull()
 
     // A draft edit moves nothing the export may record.
     await pick('Entities', ENTITY)
     expect(chartReads().length).toBe(chartBaseline)
     expect(readPlotRenderCount()).toBe(renders)
-    expect(latestPdfCapture()?.input).toBe(settledCapture!.input)
-    expect(capturedMetadata(latestPdfCapture()!.input)?.entity_ids).toEqual([])
+    expect(latestPdfCapture()).toBeNull()
 
-    // The applied change is the only promotion, and it re-plots the chart once.
+    // The applied change is the only promotion, and it re-plots each chart once.
     await apply()
-    await waitFor(() => expect(chartReads().length).toBe(chartBaseline + 1))
-    await waitFor(() => expect(readPlotRenderCount()).toBe(renders + 1))
-    await waitFor(() => expect(latestPdfCapture()?.input).not.toBe(settledCapture!.input))
+    await waitFor(() => expect(chartReads().length).toBe(chartBaseline + SCOPED_CHART_READ_COUNT))
+    await waitFor(() => expect(readPlotRenderCount()).toBe(renders + DECLARED_CHART_COUNT))
 
-    const appliedCapture = latestPdfCapture()
-    expect(appliedCapture).not.toBeNull()
-    const metadata = capturedMetadata(appliedCapture!.input)
+    // Pressing the PDF action performs the frozen projection once and names
+    // the applied selection, never the draft.
+    const user = userEvent.setup()
+    await user.click(screen.getByTestId('managed-dashboard-pdf-action'))
+    await waitFor(() => expect(latestPdfCapture()).not.toBeNull())
+    const appliedCapture = latestPdfCapture()!
+    expect(appliedCapture.input.market.entity_scope.entity_ids).toEqual([ENTITY])
+    expect(appliedCapture.input.structure.entity_scope.entity_ids).toEqual([ENTITY])
+    const metadata = capturedMetadata(appliedCapture.input)
     expect(metadata?.audience_id).toBe(AUDIENCE)
     expect(metadata?.entity_ids).toEqual([ENTITY])
+  }, INTERACTION_TIMEOUT_MS)
+
+  it('switches the presented structure year after the paint boundary with zero requests and zero market plots', async () => {
+    await renderApplied()
+    const chartBaseline = chartReads().length
+    const renders = readPlotRenderCount()
+    const historyBaseline = readPlotRenderHistory().length
+    const scheduled: Array<() => void> = []
+    const schedule = vi.spyOn(managedPostPaintScheduler, 'scheduleAfterPaint').mockImplementation((callback) => {
+      scheduled.push(callback)
+      return () => {
+        const index = scheduled.indexOf(callback)
+        if (index >= 0) scheduled.splice(index, 1)
+      }
+    })
+    try {
+      const yearControl = screen.getByRole('group', { name: 'Profile year' })
+      const year2025 = within(yearControl).getByRole('button', { name: '2025' })
+      const year2026 = within(yearControl).getByRole('button', { name: '2026' })
+      expect(year2026).toHaveAttribute('aria-pressed', 'true')
+      const marketCard = screen.getByTestId(`managed-chart-card-${CHART_ID}`)
+      const marketFigure = within(marketCard).getByTestId('plotly-data').textContent
+
+      const user = userEvent.setup()
+      await user.click(year2025)
+      // The control commits first while chart inputs keep the previous year and
+      // no request or plot render happens on the commit frame.
+      expect(year2025).toHaveAttribute('aria-pressed', 'true')
+      expect(chartReads().length).toBe(chartBaseline)
+      expect(readPlotRenderCount()).toBe(renders)
+      expect(readPlotRenderHistory()).toHaveLength(historyBaseline)
+      expect(captureRecords).toHaveLength(0)
+      expect(scheduled).toHaveLength(1)
+      expect(schedule).toHaveBeenCalledTimes(1)
+
+      // After the paint boundary only the structure charts re-plot, once each.
+      await act(async () => { scheduled.shift()!(); await Promise.resolve() })
+      await waitFor(() => expect(readPlotRenderCount())
+        .toBe(renders + STRUCTURE_CHART_IDS.length))
+      expect(chartReads().length).toBe(chartBaseline)
+      expect(chartReads().every((request) => request.profile_year == null)).toBe(true)
+      expect(chartReads().filter((request) => request.chart_ids?.includes(CHART_ID)))
+        .toHaveLength(1)
+      const newRenders = readPlotRenderHistory().slice(historyBaseline)
+      expect(newRenders).toHaveLength(STRUCTURE_CHART_IDS.length)
+      expect(newRenders.some((record) => JSON.stringify(record.data) === marketFigure)).toBe(false)
+      expect(within(screen.getByTestId(`managed-chart-card-${CHART_ID}`))
+        .getByTestId('plotly-data').textContent).toBe(marketFigure)
+    } finally {
+      schedule.mockRestore()
+    }
+  }, INTERACTION_TIMEOUT_MS)
+
+  it('captures only the presented year of the structure results for export', async () => {
+    await renderApplied()
+    const scheduled: Array<() => void> = []
+    const schedule = vi.spyOn(managedPostPaintScheduler, 'scheduleAfterPaint').mockImplementation((callback) => {
+      scheduled.push(callback)
+      return () => {
+        const index = scheduled.indexOf(callback)
+        if (index >= 0) scheduled.splice(index, 1)
+      }
+    })
+    try {
+      const yearControl = screen.getByRole('group', { name: 'Profile year' })
+      const user = userEvent.setup()
+      // Before the switch the export capture is the latest presented year.
+      await user.click(screen.getByTestId('managed-dashboard-pdf-action'))
+      await waitFor(() => expect(latestPdfCapture()).not.toBeNull())
+      const before = latestPdfCapture()!.input
+      expect(before.structureResponse!.charts.every((chart) => chart.scope.profile_year === 2026)).toBe(true)
+      const capturesBeforeSwitch = captureRecords.filter((record) => record.target.kind === 'pdf').length
+
+      await user.click(within(yearControl).getByRole('button', { name: '2025' }))
+      // The commit keeps the previous capture: no new projection until reveal.
+      expect(captureRecords.filter((record) => record.target.kind === 'pdf'))
+        .toHaveLength(capturesBeforeSwitch)
+      await act(async () => { scheduled.shift()!(); await Promise.resolve() })
+      await waitFor(() => expect(screen.getByTestId('managed-dashboard-pdf-action')).toBeInTheDocument())
+      await user.click(screen.getByTestId('managed-dashboard-pdf-action'))
+      await waitFor(() => expect(latestPdfCapture()?.input).not.toBe(before))
+      const capture = latestPdfCapture()!.input
+      const structureResponse = capture.structureResponse!
+      expect(structureResponse.profile_years).toEqual([...STRUCTURE_YEARS])
+      expect(structureResponse.charts.map((chart) => chart.chart_id))
+        .toEqual([...STRUCTURE_CHART_IDS])
+      expect(structureResponse.charts.every((chart) => chart.scope.profile_year === 2025)).toBe(true)
+      expect(structureResponse.charts.every((chart) => chart.status === 'complete')).toBe(true)
+    } finally {
+      schedule.mockRestore()
+    }
+  }, INTERACTION_TIMEOUT_MS)
+
+  it('never dispatches a chart read when the option declarations are missing on a year switch', async () => {
+    const dashboard = contractDashboard()
+    post.mockImplementation((_url, request) => {
+      const response = contractResponse(request, dashboard)
+      return Promise.resolve({
+        data: {
+          ...response,
+          context: {
+            ...response.context,
+            controls: response.context.controls.map((control) => ({
+              ...control,
+              context_slots: null as unknown as OptionContextSlot[],
+            })),
+          },
+        },
+      })
+    })
+    renderContract(dashboard)
+    await screen.findByText(MANAGED_AUDIENCE_REQUIRED_MESSAGE)
+    await pick('Audience', AUDIENCE)
+    await waitFor(() => expect(screen.getByTestId('managed-apply')).toBeEnabled())
+    await apply()
+    await screen.findByTestId(`managed-chart-card-${CHART_ID}`)
+    for (const chartId of STRUCTURE_CHART_IDS) {
+      await screen.findByTestId(`managed-chart-card-${chartId}`)
+    }
+
+    const chartBaseline = chartReads().length
+    const optionBaseline = optionReads().length
+    const yearControl = screen.getByRole('group', { name: 'Profile year' })
+    const user = userEvent.setup()
+    await user.click(within(yearControl).getByRole('button', { name: '2025' }))
+    // The fail-safe treats profile_year as read, so option evidence revalidates
+    // with an options-only request; no chart read is ever dispatched.
+    await waitFor(() => expect(optionReads().length).toBeGreaterThan(optionBaseline))
+    expect(chartReads().length).toBe(chartBaseline)
+    expect(optionReads().slice(optionBaseline).every((request) => (request.chart_ids?.length ?? 0) === 0))
+      .toBe(true)
   }, INTERACTION_TIMEOUT_MS)
 })

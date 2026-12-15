@@ -3,7 +3,11 @@ import { renderHook, waitFor } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { ReactNode } from 'react'
 import type { DashboardPackageBinding, PackageChartDefinition } from '../../../shared/types/api.types'
-import type { DashboardPackageQueryResponse, DashboardPackageQueryRequest } from '../../../shared/types/managedDashboard.types'
+import type {
+  ChartResult,
+  DashboardPackageQueryResponse,
+  DashboardPackageQueryRequest,
+} from '../../../shared/types/managedDashboard.types'
 import { beginAuthenticatedSession, AuthSessionSupersededError } from '../../../shared/auth/tokenStore'
 
 // ---------------------------------------------------------------------------
@@ -122,6 +126,39 @@ function makeResponse(
     // test-only marker used to identify which response landed
     marker,
   } as DashboardPackageQueryResponse & { marker: string }
+}
+
+function chartResultFor(chartId: string, year: number | null): ChartResult {
+  return {
+    chart_id: chartId,
+    status: 'complete',
+    scope: {
+      audience: 'A',
+      category: null,
+      advertisers: [],
+      date_start: year === null ? null : `${year}-01-01`,
+      date_end: year === null ? null : `${year}-12-31`,
+      profile_year: year,
+      iso_year: null,
+      iso_week_start: null,
+      iso_week_end: null,
+      current_partial_week: false,
+      active_week_threshold: null,
+      weekly_periods: [],
+      prior_date_start: null,
+      prior_date_end: null,
+      prior_reason: null,
+    },
+    groups: [],
+    rows: [],
+    comparisons: [],
+    annotations: [],
+    scatter_points: [],
+    scatter_summaries: [],
+    true_row_count: 0,
+    returned_row_count: 0,
+    unavailable_reason: null,
+  }
 }
 
 function wrapper(queryClient: QueryClient) {
@@ -248,8 +285,11 @@ describe('callable V2 managed query commands', () => {
     expect(structure).toEqual({
       ...market,
       chart_ids: ['points', 'profile-channel', 'duration', 'profile-position', 'profile-prime_status', 'profile-distribution', 'profile-ad_type'],
-      profile_year: 2026, options: [],
+      all_profile_years: true, options: [],
     })
+    expect(structure).not.toHaveProperty('profile_year')
+    expect(buildManagedV2ChartRequest({ ...input, scope: 'structure', selections: { ...input.selections, y: null } }))
+      .toEqual(structure)
     expect(buildManagedV2ChartRequest({ ...input, scope: 'structure', selections: { ...input.selections, y: null } }))
       .not.toHaveProperty('profile_year')
     expect(buildManagedV2ChartRequest({ ...input, selections: { ...input.selections, sample: null } }))
@@ -260,11 +300,12 @@ describe('callable V2 managed query commands', () => {
     expect(post).not.toHaveBeenCalled()
   })
 
-  it('deduplicates exact sets, keeps palette out, and isolates a year or mode change to its scopes', () => {
+  it('deduplicates exact sets, keeps palette out, and keys structure independently of the year', () => {
     const marketKey = (request = buildManagedV2ChartRequest(input)) => managedV2DashboardQueryKey('dash-1', authority, request)
-    const structureKey = (year: number) => managedV2DashboardQueryKey('dash-1', authority, buildManagedV2ChartRequest({
+    const structureRequest = (year: number) => buildManagedV2ChartRequest({
       ...input, scope: 'structure', selections: { ...input.selections, y: year },
-    }))
+    })
+    const structureKey = (year: number) => managedV2DashboardQueryKey('dash-1', authority, structureRequest(year))
     const equivalent = buildManagedV2ChartRequest({ ...input, selections: {
       ...input.selections, 'market-cats': ['B', 'Z'], names: [' Same ', 'same'], y: 2025, palette: 'E',
     } })
@@ -277,7 +318,16 @@ describe('callable V2 managed query commands', () => {
       expect(marketKey(buildManagedV2ChartRequest({ ...input, selections: { ...input.selections, ...selections } })))
         .not.toEqual(marketKey())
     }
-    expect(structureKey(2026)).not.toEqual(structureKey(2025))
+    // The structure request carries no profile year: every year selects the same
+    // cached all-years entry, and its key differs from a legacy single-year key.
+    expect(structureRequest(2025)).toEqual(structureRequest(2026))
+    expect(structureKey(2025)).toEqual(structureKey(2026))
+    const legacy = {
+      ...structureRequest(2026),
+      profile_year: 2025,
+    }
+    delete (legacy as { all_profile_years?: boolean }).all_profile_years
+    expect(managedV2DashboardQueryKey('dash-1', authority, legacy)).not.toEqual(structureKey(2026))
     const advertiser = { ...input.selections, 'group-by': 'advertiser' }
     expect(marketKey(buildManagedV2ChartRequest({ ...input, selections: advertiser }))).not.toEqual(marketKey())
     expect(managedV2DashboardQueryKey('dash-1', authority, buildManagedV2ChartRequest({
@@ -358,6 +408,114 @@ describe('callable V2 managed query commands', () => {
     expect(transitionManagedV2Selection(binding, committed, 'p', { start: '2000-03-01', end: '2000-02-29' })).toBe(committed)
     expect(transitionManagedV2Selection(binding, committed, 'p', { start: '1900-02-29', end: '1900-03-01' })).toBe(committed)
     expect(buildManagedV2ChartRequest({ ...input, selections: transitionManagedV2Selection(binding, committed, 'p', null) }).date_interval).toBeNull()
+  })
+
+  it('validates an all-years response echo in chart-order x year-ascending blocks', async () => {
+    const sessionRevision = beginAuthenticatedSession('all-years-accept')
+    const request = {
+      ...buildManagedV2ChartRequest({ ...input, scope: 'structure' }),
+      chart_ids: ['points', 'duration'],
+    }
+    const caller = { ...authority, sessionRevision }
+    const valid: DashboardPackageQueryResponse = {
+      ...makeResponse(),
+      generation,
+      entity_scope: request.entity_scope,
+      profile_years: [2025, 2026],
+      charts: [
+        chartResultFor('points', 2025),
+        chartResultFor('points', 2026),
+        chartResultFor('duration', 2025),
+        chartResultFor('duration', 2026),
+      ],
+      options: [],
+    }
+    post.mockResolvedValueOnce({ data: valid })
+    const { signal } = new AbortController()
+    await expect(requestManagedV2Query('dash-1', request, caller, signal)).resolves.toEqual(valid)
+
+    const emptyYears: DashboardPackageQueryResponse = {
+      ...valid,
+      profile_years: [],
+      charts: [chartResultFor('points', null), chartResultFor('duration', null)],
+      total_returned_rows: 0,
+    }
+    post.mockResolvedValueOnce({ data: emptyYears })
+    await expect(requestManagedV2Query('dash-1', request, caller, signal)).resolves.toEqual(emptyYears)
+  })
+
+  it('rejects malformed all-years response echoes', async () => {
+    const sessionRevision = beginAuthenticatedSession('all-years-reject')
+    const request = {
+      ...buildManagedV2ChartRequest({ ...input, scope: 'structure' }),
+      chart_ids: ['points', 'duration'],
+    }
+    const caller = { ...authority, sessionRevision }
+    const base = (): DashboardPackageQueryResponse => ({
+      ...makeResponse(),
+      generation,
+      entity_scope: request.entity_scope,
+      profile_years: [2025, 2026],
+      charts: [
+        chartResultFor('points', 2025),
+        chartResultFor('points', 2026),
+        chartResultFor('duration', 2025),
+        chartResultFor('duration', 2026),
+      ],
+      options: [],
+    })
+    const cases: DashboardPackageQueryResponse[] = [
+      { ...base(), profile_years: undefined },
+      { ...base(), profile_years: null },
+      { ...base(), profile_years: [2026, 2025] },
+      { ...base(), profile_years: [2025, 2025] },
+      { ...base(), profile_years: [2025.5, 2026] },
+      {
+        ...base(),
+        charts: [
+          chartResultFor('points', 2025),
+          chartResultFor('duration', 2025),
+          chartResultFor('points', 2026),
+          chartResultFor('duration', 2026),
+        ],
+      },
+      {
+        ...base(),
+        charts: [
+          chartResultFor('points', 2026),
+          chartResultFor('points', 2025),
+          chartResultFor('duration', 2025),
+          chartResultFor('duration', 2026),
+        ],
+      },
+      {
+        ...base(),
+        charts: [
+          chartResultFor('points', 2025),
+          chartResultFor('points', 2025),
+          chartResultFor('duration', 2025),
+          chartResultFor('duration', 2026),
+        ],
+      },
+      { ...base(), charts: [] },
+      {
+        ...base(),
+        profile_years: [],
+        charts: [chartResultFor('points', 2025), chartResultFor('duration', 2025)],
+      },
+      {
+        ...base(),
+        profile_years: [],
+        charts: [chartResultFor('points', null)],
+      },
+      { ...base(), charts: [chartResultFor('points', 2025), chartResultFor('duration', 2026)] },
+    ]
+    for (const data of cases) {
+      post.mockResolvedValueOnce({ data })
+      const { signal } = new AbortController()
+      await expect(requestManagedV2Query('dash-1', request, caller, signal))
+        .rejects.toBeInstanceOf(ManagedV2ResponseMismatchError)
+    }
   })
 })
 

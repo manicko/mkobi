@@ -59,7 +59,12 @@ vi.mock('../ui/charts/PlotlyChart', async () => {
       }
       previous.current = { data, layout }
       return (
-        <div data-testid="plotly-values" data-marker-colors={markerColors(data)} data-layout={JSON.stringify(layout ?? null)}>
+        <div
+          data-testid="plotly-values"
+          data-marker-colors={markerColors(data)}
+          data-trace-names={JSON.stringify(data.map((trace) => trace.name ?? null))}
+          data-layout={JSON.stringify(layout ?? null)}
+        >
           {JSON.stringify(data.map((trace) => 'y' in trace ? trace.y : []))}
         </div>
       )
@@ -239,7 +244,13 @@ function v2OptionControls(dashboard: DashboardDetail): OptionControl[] {
   }))
 }
 
-function makeV2Response(request: DashboardPackageQueryRequest, dashboard: DashboardDetail): DashboardPackageQueryResponse {
+const V2_AVAILABLE_YEARS = [2025, 2026] as const
+
+function makeV2Response(
+  request: DashboardPackageQueryRequest,
+  dashboard: DashboardDetail,
+  availableYears: readonly number[] = V2_AVAILABLE_YEARS,
+): DashboardPackageQueryResponse {
   const response = makeResponse({ ...request, chart_ids: ['annual'] })
   const binding = dashboard.config.package_binding!
   const { entity_scope: scope, profile_year: year } = request
@@ -247,33 +258,52 @@ function makeV2Response(request: DashboardPackageQueryRequest, dashboard: Dashbo
     audience: request.audience ? [request.audience] : [], category: scope?.category_ids ?? [],
     entities: scope?.entity_ids ?? [], profile: year ? [String(year)] : [],
   }
+  const structureResult = (id: string, resolvedYear: number) => {
+    const original = response.charts[0]
+    // Model the server's structure-year intersection
+    // (`_resolve_v2_structure_scope`): the year window clipped by the applied
+    // date interval, so "year applied" is distinguishable from "interval
+    // intersected". An omitted year resolves to the fixture's latest year.
+    const yearStart = `${String(resolvedYear).padStart(4, '0')}-01-01`
+    const yearEnd = `${String(resolvedYear).padStart(4, '0')}-12-31`
+    const interval = request.date_interval ?? null
+    const start = interval && interval.start > yearStart ? interval.start : yearStart
+    const end = interval && interval.end < yearEnd ? interval.end : yearEnd
+    const intersects = start <= end
+    return {
+      ...original, chart_id: id,
+      scope: {
+        ...original.scope, profile_year: resolvedYear,
+        date_start: intersects ? start : null, date_end: intersects ? end : null,
+      },
+      segment_order: ['First'],
+      rows: [{
+        key: { group: 'brand:Acme', segment: 'First' },
+        values: { share: { value: resolvedYear === 2025 ? 0.25 : 0.5, reason: null } },
+      }],
+    }
+  }
+  const emptyStructureResult = (id: string) => ({
+    ...response.charts[0], chart_id: id,
+    status: 'empty' as const,
+    scope: { ...response.charts[0].scope, profile_year: null, date_start: null, date_end: null },
+    groups: [], rows: [], true_row_count: 0, returned_row_count: 0,
+  })
+  const charts = (request.chart_ids ?? []).flatMap((id) => {
+    if (id === 'annual') return [response.charts[0]]
+    if (request.all_profile_years === true) {
+      if (availableYears.length === 0) return [emptyStructureResult(id)]
+      return availableYears.map((resolvedYear) => structureResult(id, resolvedYear))
+    }
+    return [structureResult(id, year ?? 2026)]
+  })
   return {
     ...response, entity_scope: scope ?? undefined,
     context: { ...response.context, controls: v2OptionControls(dashboard) },
     generation: buildManagedGeneration(dashboard.id, binding, dashboard.config.package_data_state),
-    charts: (request.chart_ids ?? []).map((id) => {
-      const original = response.charts[0]
-      if (id === 'annual') return original
-      // Model the server's structure-year intersection
-      // (`_resolve_v2_structure_scope`): the year window clipped by the applied
-      // date interval, so "year applied" is distinguishable from "interval
-      // intersected". An omitted year resolves to the fixture's latest year.
-      const resolvedYear = year ?? 2026
-      const yearStart = `${String(resolvedYear).padStart(4, '0')}-01-01`
-      const yearEnd = `${String(resolvedYear).padStart(4, '0')}-12-31`
-      const interval = request.date_interval ?? null
-      const start = interval && interval.start > yearStart ? interval.start : yearStart
-      const end = interval && interval.end < yearEnd ? interval.end : yearEnd
-      const intersects = start <= end
-      return {
-        ...original, chart_id: id,
-        scope: {
-          ...original.scope, profile_year: resolvedYear,
-          date_start: intersects ? start : null, date_end: intersects ? end : null,
-        },
-        rows: [{ key: { group: 'brand:Acme', channel: 'First' }, values: { share: { value: 1, reason: null } } }],
-      }
-    }),
+    charts,
+    ...(request.all_profile_years === true ? { profile_years: [...availableYears] } : {}),
+    total_returned_rows: charts.reduce((sum, chart) => sum + chart.returned_row_count, 0),
     options: (request.options ?? []).map(({ control_id, offset, limit, search }) => {
       const candidates = v2Candidates[control_id] ?? []
       const eligible = candidates.filter((value) => search == null || value.includes(search))
@@ -1205,7 +1235,6 @@ describe('ManagedDashboardView V2 request and authority integration', () => {
       data.charts = data.charts.map((result) => ({
         ...result,
         status: 'empty', rows: [], groups: [], true_row_count: 0, returned_row_count: 0,
-        scope: { ...result.scope, profile_year: binding.snapshot.charts.find((chart) => chart.id === result.chart_id)?.period === 'profile_year' ? 2026 : null },
       }))
       data.total_returned_rows = 0
       data.options = data.options.map((page) => {
@@ -1391,7 +1420,7 @@ describe('ManagedDashboardView V2 request and authority integration', () => {
     expect(post.mock.calls.length).toBe(calls)
   })
 
-  it('discovers options only, applies the audience as the first chart read and re-reads only structure on a year Apply', async () => {
+  it('discovers options only, applies the audience as the first all-years chart read and switches year without a request', async () => {
     const dashboard = makeV2Dashboard()
     post.mockImplementation((_url, request) => Promise.resolve({ data: makeV2Response(request, dashboard) }))
     const legacy = JSON.stringify({ selections: { audience: 'Adults 25+' } })
@@ -1418,7 +1447,10 @@ describe('ManagedDashboardView V2 request and authority integration', () => {
     expect(chartBodies().map((body) => body.chart_ids)).toEqual([['annual'], ['channels']])
     const [marketBody, structureBody] = chartBodies()
     expect(marketBody).not.toHaveProperty('profile_year')
+    expect(marketBody).not.toHaveProperty('all_profile_years')
     expect(structureBody).not.toHaveProperty('profile_year')
+    expect(structureBody).toMatchObject({ chart_ids: ['channels'], all_profile_years: true })
+    expect(structureBody).not.toHaveProperty('profile_years')
     expect(marketBody.options).toEqual([])
     expect(structureBody.options).toEqual([])
     for (const [, body, { signal, ...options }] of post.mock.calls) {
@@ -1432,14 +1464,16 @@ describe('ManagedDashboardView V2 request and authority integration', () => {
     expect(marketReads()).toBe(1)
     expect(structureReads()).toBe(1)
 
+    const structureRenders = plotRenders.count
     await userEvent.click(await screen.findByRole('button', { name: '2025' }))
-    // A year commit is its own applied change: exactly one structure read, no
-    // market read, and no Apply click. The market pairing (and its export) is
-    // unchanged.
-    await waitFor(() => expect(structureReads()).toBe(2))
+    // A year commit selects the cached year from the loaded all-years payload:
+    // zero new HTTP reads, no market read and no Apply click. The structure
+    // presentation swaps only after the paint boundary.
+    await waitFor(() => expect(plotRenders.count).toBe(structureRenders + 1))
+    expect(structureReads()).toBe(1)
     expect(marketReads()).toBe(1)
-    expect(chartBodies()).toHaveLength(3)
-    expect(chartBodies().at(-1)).toMatchObject({ chart_ids: ['channels'], profile_year: 2025 })
+    expect(chartBodies()).toHaveLength(2)
+    for (const body of chartBodies()) expect(body).not.toHaveProperty('profile_year')
     expect(chartBodies().at(-1)!.entity_scope!.category_ids).toEqual([])
     expect(screen.getByText('Annual volume')).toBe(market)
     // A legacy fingerprint-only record proves no scope, so it is never read or rewritten.
@@ -1457,16 +1491,26 @@ describe('ManagedDashboardView V2 request and authority integration', () => {
     const first = renderView(dashboard)
     await choose('Audience', 'Adults 25+')
     await applyFilters()
+    const chartReads = () => post.mock.calls.map(([, body]) => body)
+      .filter((body) => (body.chart_ids?.length ?? 0) > 0)
+    const readsBeforeYear = chartReads().length
     await userEvent.click(await screen.findByRole('button', { name: '2025' }))
-    await applyFilters()
-    await waitFor(() => expect(post.mock.calls.at(-1)?.[1]).toMatchObject({ chart_ids: ['channels'], profile_year: 2025 }))
+    expect(screen.getByRole('button', { name: '2025' })).toHaveAttribute('aria-pressed', 'true')
+    // The year commit selects from the loaded all-years payload: no chart read.
+    expect(chartReads()).toHaveLength(readsBeforeYear)
+    expect(JSON.parse(sessionStorage.getItem(managedV2SelectionsStorageKey(first.authority.actorId, dashboard.id))!))
+      .toMatchObject({ selections: { audience: 'Adults 25+', profile: 2025 } })
     first.unmount()
 
     const reloaded = makeV2Dashboard()
     post.mockClear()
     renderView(reloaded)
     expect(await screen.findByTestId('managed-chart-card-annual')).toBeInTheDocument()
-    await waitFor(() => expect(post.mock.calls.at(-1)?.[1]).toMatchObject({ chart_ids: ['channels'], audience: 'Adults 25+', profile_year: 2025 }))
+    await waitFor(() => expect(screen.getByRole('button', { name: '2025' })).toHaveAttribute('aria-pressed', 'true'))
+    const structure = chartReads().find((body) => body.chart_ids?.includes('channels'))
+    expect(structure).toMatchObject({ chart_ids: ['channels'], audience: 'Adults 25+', all_profile_years: true })
+    expect(structure).not.toHaveProperty('profile_year')
+    expect(chartReads().some((body) => body.profile_year != null)).toBe(false)
     expect(screen.queryByText(MANAGED_AUDIENCE_REQUIRED_MESSAGE)).not.toBeInTheDocument()
   })
 
@@ -1477,14 +1521,17 @@ describe('ManagedDashboardView V2 request and authority integration', () => {
     await choose('Audience', 'Adults 18+')
     await applyFilters()
     await userEvent.click(await screen.findByRole('button', { name: '2025' }))
-    await applyFilters()
-    await waitFor(() => expect(post.mock.calls.at(-1)?.[1]).toMatchObject({ chart_ids: ['channels'], profile_year: 2025 }))
+    expect(screen.getByRole('button', { name: '2025' })).toHaveAttribute('aria-pressed', 'true')
     first.unmount()
 
     post.mockClear()
     renderView(dashboard)
-    await waitFor(() => expect(post.mock.calls.at(-1)?.[1]).toMatchObject({ chart_ids: ['channels'], profile_year: 2025 }))
-    expect(await screen.findByRole('button', { name: '2025' })).toHaveAttribute('aria-pressed', 'true')
+    await waitFor(() => expect(screen.getByRole('button', { name: '2025' })).toHaveAttribute('aria-pressed', 'true'))
+    await screen.findByTestId('managed-chart-card-channels')
+    const structure = post.mock.calls.map(([, body]) => body)
+      .find((body) => body.chart_ids?.includes('channels'))
+    expect(structure).toMatchObject({ chart_ids: ['channels'], all_profile_years: true })
+    expect(structure).not.toHaveProperty('profile_year')
   })
 
   it('restores this actor dashboard selections after a reload without a fingerprint legacy record', async () => {
@@ -1494,8 +1541,7 @@ describe('ManagedDashboardView V2 request and authority integration', () => {
     await choose('Audience', 'Adults 25+')
     await applyFilters()
     await userEvent.click(await screen.findByRole('button', { name: '2025' }))
-    await applyFilters()
-    await waitFor(() => expect(post.mock.calls.at(-1)?.[1]).toMatchObject({ chart_ids: ['channels'], profile_year: 2025 }))
+    expect(screen.getByRole('button', { name: '2025' })).toHaveAttribute('aria-pressed', 'true')
     expect(JSON.parse(sessionStorage.getItem(managedV2SelectionsStorageKey(first.authority.actorId, dashboard.id))!))
       .toMatchObject({ actorId: first.authority.actorId, dashboardId: dashboard.id, fingerprint: 'fp-abc', resetEpoch: 2 })
 
@@ -1509,7 +1555,10 @@ describe('ManagedDashboardView V2 request and authority integration', () => {
     expect(bodies[0]).toMatchObject({ audience: 'Adults 25+', chart_ids: [] })
     expect(bodies.filter((request) => (request.chart_ids?.length ?? 0) > 0)[0])
       .toMatchObject({ audience: 'Adults 25+', chart_ids: ['annual'] })
-    await waitFor(() => expect(post.mock.calls.at(-1)?.[1]).toMatchObject({ chart_ids: ['channels'], profile_year: 2025 }))
+    const structure = bodies.find((request) => request.chart_ids?.includes('channels'))
+    expect(structure).toMatchObject({ chart_ids: ['channels'], audience: 'Adults 25+', all_profile_years: true })
+    expect(structure).not.toHaveProperty('profile_year')
+    await waitFor(() => expect(screen.getByRole('button', { name: '2025' })).toHaveAttribute('aria-pressed', 'true'))
     expect(screen.queryByText(MANAGED_AUDIENCE_REQUIRED_MESSAGE)).not.toBeInTheDocument()
   })
 
@@ -1520,11 +1569,17 @@ describe('ManagedDashboardView V2 request and authority integration', () => {
     await choose('Audience', 'Adults 18+')
     await applyFilters()
     await userEvent.click(await screen.findByRole('button', { name: '2025' }))
-    await applyFilters()
-    await waitFor(() => expect(post.mock.calls.at(-1)?.[1]).toMatchObject({ profile_year: 2025 }))
+    expect(screen.getByRole('button', { name: '2025' })).toHaveAttribute('aria-pressed', 'true')
+    expect(JSON.parse(sessionStorage.getItem(managedV2SelectionsStorageKey(view.authority.actorId, dashboard.id))!))
+      .toMatchObject({ selections: { audience: 'Adults 18+', profile: 2025 } })
 
     view.rerenderDashboard({ ...dashboard, config: { ...dashboard.config, package_data_state: { ...dashboard.config.package_data_state! } } })
-    await waitFor(() => expect(post.mock.calls.at(-1)?.[1]).toMatchObject({ chart_ids: ['channels'], audience: 'Adults 18+', profile_year: 2025 }))
+    expect(screen.getByRole('button', { name: '2025' })).toHaveAttribute('aria-pressed', 'true')
+    const structure = post.mock.calls.map(([, body]) => body)
+      .find((body) => body.chart_ids?.includes('channels'))
+    expect(structure).toMatchObject({ chart_ids: ['channels'], audience: 'Adults 18+', all_profile_years: true })
+    expect(structure).not.toHaveProperty('profile_year')
+    expect(post.mock.calls.every(([, body]) => body.profile_year == null)).toBe(true)
     expect(JSON.parse(sessionStorage.getItem(managedV2SelectionsStorageKey(view.authority.actorId, dashboard.id))!))
       .toMatchObject({ selections: { audience: 'Adults 18+', profile: 2025 } })
   })
@@ -1884,7 +1939,7 @@ describe('ManagedDashboardView paired geometry from the renderer content width (
 
   let unmountView: (() => void) | null = null
 
-  async function renderStructurePair() {
+  async function renderStructurePair(options: { perYearRows?: boolean } = {}) {
     const dashboard = makeV2Dashboard()
     dashboard.config.package_binding!.snapshot.filters[0].default = 'Adults 18+'
     const binding = dashboard.config.package_binding!
@@ -1902,7 +1957,7 @@ describe('ManagedDashboardView paired geometry from the renderer content width (
       top_filter_ids: ['audience'],
       stack_on_narrow_screens: true,
       sections: [
-        { id: 'structure', chart_ids: ['chart-1', 'chart-2'], filter_ids: [] },
+        { id: 'structure', chart_ids: ['chart-1', 'chart-2'], filter_ids: ['profile'] },
         { id: 'weekly-weight', chart_ids: ['weekly-weight'], filter_ids: [] },
       ],
     }
@@ -1912,36 +1967,43 @@ describe('ManagedDashboardView paired geometry from the renderer content width (
         { kind: 'brand' as const, id: 'brand:long-a', value: 'long-a', label: 'Синтетический длинный бренд один с наименованием' },
         { kind: 'brand' as const, id: 'brand:long-b', value: 'long-b', label: 'Синтетический длинный бренд два с наименованием' },
       ]
-      data.charts = data.charts.map((chartResult) => ({
-        ...chartResult,
-        ...(chartResult.chart_id === 'weekly-weight' ? {} : { groups }),
-        rows: chartResult.chart_id === 'weekly-weight'
-          ? chartResult.rows
-          : groups.map((group) => ({
-            key: { group: group.id, segment: chartResult.chart_id === 'chart-1' ? '10' : 'A' },
-            values: { value: { value: 100, reason: null }, share: { value: 1, reason: null } },
-          })),
-        ...(chartResult.chart_id === 'chart-1'
-          ? {
-            annotations: groups.map((group) => ({
-              key: group.id, kind: 'duration_average', dimensions: { group: group.id },
-              value: { value: 20, reason: null },
+      data.charts = data.charts.map((chartResult) => {
+        const year = chartResult.scope.profile_year
+        const durationSegment = options.perYearRows && year === 2025 ? '10' : options.perYearRows ? '20' : '10'
+        const adSegment = options.perYearRows && year === 2025 ? 'A' : options.perYearRows ? 'B' : 'A'
+        const segment = chartResult.chart_id === 'chart-1' ? durationSegment : adSegment
+        return {
+          ...chartResult,
+          ...(chartResult.chart_id === 'weekly-weight' ? {} : { groups }),
+          ...(chartResult.chart_id === 'weekly-weight' ? {} : { segment_order: [segment] }),
+          rows: chartResult.chart_id === 'weekly-weight'
+            ? chartResult.rows
+            : groups.map((group) => ({
+              key: { group: group.id, segment },
+              values: { value: { value: 100, reason: null }, share: { value: 1, reason: null } },
             })),
-          }
-          : {}),
-        // The wide single-column scatter must really draw: it is the section whose
-        // grid used to become every pair's width.
-        ...(chartResult.chart_id === 'weekly-weight'
-          ? {
-            profile_scatter: {
-              year: 2026, x_center: { value: 7.5, reason: null }, y_center: { value: 100, reason: null },
-              points: groups.map((group, index) => ({
-                group, observed_weeks: 1 + index, total_rating: 100 + index * 30, aww: 20 + index,
+          ...(chartResult.chart_id === 'chart-1'
+            ? {
+              annotations: groups.map((group) => ({
+                key: group.id, kind: 'duration_average', dimensions: { group: group.id },
+                value: { value: 20, reason: null },
               })),
-            },
-          }
-          : {}),
-      }))
+            }
+            : {}),
+          // The wide single-column scatter must really draw: it is the section whose
+          // grid used to become every pair's width.
+          ...(chartResult.chart_id === 'weekly-weight'
+            ? {
+              profile_scatter: {
+                year: year ?? 2026, x_center: { value: 7.5, reason: null }, y_center: { value: 100, reason: null },
+                points: groups.map((group, index) => ({
+                  group, observed_weeks: 1 + index, total_rating: 100 + index * 30, aww: 20 + index,
+                })),
+              },
+            }
+            : {}),
+        }
+      })
       return Promise.resolve({ data })
     })
     const view = renderView(dashboard)
@@ -1987,6 +2049,22 @@ describe('ManagedDashboardView paired geometry from the renderer content width (
     const scatterLayout = JSON.parse(within(screen.getByTestId('managed-chart-card-weekly-weight'))
       .getByTestId('plotly-values').dataset.layout ?? 'null') as { margin?: { t?: number } }
     expect(scatterLayout.margin?.t).not.toBe(at1366.duration.t)
+  }, 30_000)
+
+  it('builds paired figure segments from the presented structure year projection', async () => {
+    await renderStructurePair({ perYearRows: true })
+    const traceNames = (cardId: string) => JSON.parse(
+      within(screen.getByTestId(`managed-chart-card-${cardId}`)).getByTestId('plotly-values')
+        .dataset.traceNames ?? '[]',
+    ) as string[]
+    expect(traceNames('chart-1')).toEqual(['20 s'])
+    expect(traceNames('chart-2')).toEqual(['B'])
+
+    const user = userEvent.setup()
+    const yearControl = screen.getByRole('group', { name: 'Profile year' })
+    await user.click(within(yearControl).getByRole('button', { name: '2025' }))
+    await waitFor(() => expect(traceNames('chart-1')).toEqual(['10 s']))
+    expect(traceNames('chart-2')).toEqual(['A'])
   }, 30_000)
 
   it('stops reporting once the measured width no longer changes', async () => {
@@ -2700,11 +2778,14 @@ describe('ManagedDashboardView managed read admission (task 182)', () => {
     dashboard.config.package_binding!.snapshot.filters[0].default = 'Adults 18+'
     const heldStructure = hold<{ data: DashboardPackageQueryResponse }>()
     let structureSignal: AbortSignal | undefined
+    let structureBody: DashboardPackageQueryRequest | undefined
     const isSearch = (request: DashboardPackageQueryRequest) =>
       request.options?.some((option) => option.search != null) ?? false
     const state = trackPosts((request, _url, config) => {
-      if (readLabel(request) === 'structure' && request.profile_year === 2025) {
+      if (readLabel(request) === 'structure' &&
+          request.entity_scope?.category_ids?.includes('Retail')) {
         structureSignal = config.signal
+        structureBody = request
         return heldStructure.promise
       }
       return Promise.resolve({ data: makeV2Response(request, dashboard) })
@@ -2714,14 +2795,19 @@ describe('ManagedDashboardView managed read admission (task 182)', () => {
     }
     const user = userEvent.setup()
     renderView(dashboard)
+    expect(await screen.findByTestId('managed-chart-card-annual')).toBeInTheDocument()
     expect(await screen.findByTestId('managed-chart-card-channels')).toBeInTheDocument()
+    const marketReadsBefore = state.dispatched.filter((request) => readLabel(request) === 'market').length
 
-    // The year commit re-reads the structure group only, so that read owns the
-    // lease while the market group (and its accepted option pages) stays intact.
-    await user.click(await screen.findByRole('button', { name: '2025' }))
-    await waitFor(() => expect(state.dispatched.some((request) =>
-      readLabel(request) === 'structure' && request.profile_year === 2025)).toBe(true))
-    expect(state.dispatched.filter((request) => readLabel(request) === 'market')).toHaveLength(1)
+    // Applying a main-filter change re-reads both scopes; the structure read is
+    // held and owns the lease while the market group settles.
+    await user.click(screen.getByRole('combobox', { name: 'Category' }))
+    const categorySurface = await screen.findByRole('listbox', { name: 'Category' })
+    await user.click(within(categorySurface).getByRole('option', { name: 'Retail' }))
+    await user.keyboard('{Escape}')
+    await applyFilters()
+    await waitFor(() => expect(structureBody).toBeDefined())
+    expect(state.dispatched.filter((request) => readLabel(request) === 'market')).toHaveLength(marketReadsBefore + 1)
     expect(state.active).toBe(1)
 
     await user.click(screen.getByRole('combobox', { name: 'Entities' }))
@@ -2742,10 +2828,8 @@ describe('ManagedDashboardView managed read admission (task 182)', () => {
     // The active structure read and its lease are undisturbed by that abort.
     expect(structureSignal?.aborted).toBe(false)
 
-    const structureBody = state.dispatched.find((request) =>
-      readLabel(request) === 'structure' && request.profile_year === 2025)!
     await act(async () => {
-      heldStructure.resolve({ data: makeV2Response(structureBody, dashboard) })
+      heldStructure.resolve({ data: makeV2Response(structureBody!, dashboard) })
       await heldStructure.promise
     })
 
@@ -2758,10 +2842,14 @@ describe('ManagedDashboardView managed read admission (task 182)', () => {
       request.options?.some((option) => option.search === 'z'))).toBe(false)
     await waitFor(() => expect(state.active).toBe(0))
     expect(await screen.findByTestId('managed-chart-card-annual')).toBeInTheDocument()
-    // Exactly one structure read for the applied year and exactly one admitted
-    // search: nothing else was re-read by the obsolete keystroke.
-    expect(state.dispatched.filter((request) =>
-      readLabel(request) === 'structure' && request.profile_year === 2025)).toHaveLength(1)
+    // Exactly one structure read for the applied selection and exactly one
+    // admitted search: nothing else was re-read by the obsolete keystroke.
+    expect(state.dispatched.filter((request) => readLabel(request) === 'structure')).toHaveLength(2)
+    expect(state.dispatched.filter((request) => readLabel(request) === 'market')).toHaveLength(marketReadsBefore + 1)
+    const chartRequests = state.dispatched.filter((request) => (request.chart_ids?.length ?? 0) > 0)
+    expect(chartRequests.every((request) => request.profile_year == null)).toBe(true)
+    expect(structureBody).toMatchObject({ chart_ids: ['channels'], all_profile_years: true })
+    expect(structureBody!.entity_scope?.category_ids).toEqual(['Retail'])
     expect(screen.queryByText(MANAGED_QUERY_FAILED_MESSAGE)).not.toBeInTheDocument()
   })
 })
@@ -2880,7 +2968,7 @@ describe('ManagedDashboardView staged filters and options-first restore', () => 
     }
   }, CONTENDED_INTERACTION_TIMEOUT_MS)
 
-  it('refreshes exactly one structure body and no market body when the year changes', async () => {
+  it('switches the presented year from the loaded all-years payload with zero requests', async () => {
     const dashboard = makeV2Dashboard()
     post.mockImplementation((_url, request) => Promise.resolve({ data: makeV2Response(request, dashboard) }))
     renderView(dashboard)
@@ -2890,12 +2978,22 @@ describe('ManagedDashboardView staged filters and options-first restore', () => 
     await waitFor(() => expect(chartBodies()).toHaveLength(2))
     const marketReads = () => chartBodies().filter((body) => body.chart_ids?.includes('annual')).length
     const structureReads = () => chartBodies().filter((body) => body.chart_ids?.includes('channels')).length
+    const annualCard = screen.getByTestId('managed-chart-card-annual')
+    const annualPlot = within(annualCard).getByTestId('plotly-values')
+    const marketBefore = annualPlot.textContent
+    const structureRenders = plotRenders.count
 
     const user = userEvent.setup()
     await user.click(await screen.findByRole('button', { name: '2025' }))
-    await waitFor(() => expect(structureReads()).toBe(2))
+    // The chart presentation swaps after the paint boundary, without any request.
+    await waitFor(() => expect(plotRenders.count).toBe(structureRenders + 1))
+    expect(structureReads()).toBe(1)
     expect(marketReads()).toBe(1)
-    expect(chartBodies().at(-1)).toMatchObject({ chart_ids: ['channels'], profile_year: 2025 })
+    expect(chartBodies()).toHaveLength(2)
+    for (const body of chartBodies()) expect(body).not.toHaveProperty('profile_year')
+    // Market charts keep their exact figure and DOM node untouched.
+    expect(within(annualCard).getByTestId('plotly-values')).toBe(annualPlot)
+    expect(annualPlot.textContent).toBe(marketBefore)
     // The year is no longer a discardable draft diff; only main edits are.
     expect(screen.getByRole('button', { name: 'Discard' })).toBeDisabled()
     // A main-filter Apply still needs the current option snapshot (unchanged rule).
@@ -2904,13 +3002,10 @@ describe('ManagedDashboardView staged filters and options-first restore', () => 
   })
 
   /**
-   * An immediate year change uses the last applied main scope.
-   *
-   * The category edit stays in the draft, so the structure body carries the
-   * applied category ids (empty), not the dirty draft value, and no market read
-   * is issued for the year.
+   * A year switch with a dirty draft main scope issues no request at all and
+   * still projects the loaded all-years payload accepted for the applied scope.
    */
-  it('uses the last applied main scope for an immediate year change and leaves the draft main edits untouched', async () => {
+  it('switches the presented year with a dirty draft main edit and leaves the draft untouched', async () => {
     const dashboard = makeV2Dashboard()
     post.mockImplementation((_url, request) => Promise.resolve({ data: makeV2Response(request, dashboard) }))
     const user = userEvent.setup()
@@ -2921,6 +3016,7 @@ describe('ManagedDashboardView staged filters and options-first restore', () => 
     await waitFor(() => expect(chartBodies()).toHaveLength(2))
     const marketReads = () => chartBodies().filter((body) => body.chart_ids?.includes('annual')).length
     const structureReads = () => chartBodies().filter((body) => body.chart_ids?.includes('channels')).length
+    const structureRenders = plotRenders.count
 
     // Edit Category = Retail in the draft only, then click a year.
     await user.click(screen.getByRole('combobox', { name: 'Category' }))
@@ -2929,24 +3025,22 @@ describe('ManagedDashboardView staged filters and options-first restore', () => 
     await user.keyboard('{Escape}')
 
     await user.click(await screen.findByRole('button', { name: '2025' }))
-    await waitFor(() => expect(structureReads()).toBe(2))
+    await waitFor(() => expect(plotRenders.count).toBe(structureRenders + 1))
+    // Zero reads, and the loaded payload was accepted for the applied scope.
+    expect(structureReads()).toBe(1)
     expect(marketReads()).toBe(1)
-    const structure = chartBodies().filter((body) => body.chart_ids?.includes('channels'))
-    expect(structure.at(-1)).toMatchObject({ profile_year: 2025 })
-    // The applied selection, not the dirty draft, supplied the main filter.
-    expect(structure.at(-1)!.entity_scope!.category_ids).toEqual([])
+    expect(chartBodies()).toHaveLength(2)
+    expect(chartBodies().every((body) => body.profile_year == null)).toBe(true)
+    expect(chartBodies().every((body) => (body.entity_scope?.category_ids ?? []).length === 0)).toBe(true)
     // The dirty main edit stays pending and discardable.
     expect(screen.getByRole('button', { name: 'Discard' })).toBeEnabled()
   })
 
   /**
-   * One Apply carries a global control and the retained year together.
-   *
-   * Category is global and the profile year belongs to the structure section, so
-   * a single Apply dispatches exactly one market read without the local year and
-   * one structure read with it, both carrying the staged category id.
+   * One Apply carries a global category in both scopes' all-years bodies and
+   * the local year switch then selects from that loaded payload.
    */
-  it('still carries a global category and the retained year in one Apply', async () => {
+  it('carries a global category and the retained year in one Apply', async () => {
     const dashboard = makeV2Dashboard()
     post.mockImplementation((_url, request) => Promise.resolve({ data: makeV2Response(request, dashboard) }))
     const user = userEvent.setup()
@@ -2961,18 +3055,75 @@ describe('ManagedDashboardView staged filters and options-first restore', () => 
     await applyFilters()
     await waitFor(() => expect(chartBodies()).toHaveLength(2))
 
-    // The year commits immediately (its own structure read).
+    // The year commits immediately from the loaded all-years payload.
+    const structureRenders = plotRenders.count
     await user.click(await screen.findByRole('button', { name: '2025' }))
-    await waitFor(() => expect(chartBodies().at(-1)).toMatchObject({ chart_ids: ['channels'], profile_year: 2025 }))
+    await waitFor(() => expect(plotRenders.count).toBe(structureRenders + 1))
 
     const market = chartBodies().filter((body) => body.chart_ids?.includes('annual'))
     const structure = chartBodies().filter((body) => body.chart_ids?.includes('channels'))
-    // The market scope never carries the local year; the structure scope does.
+    expect(chartBodies()).toHaveLength(2)
+    // The market scope never carries a year flag; the structure scope asks for all years.
     expect(market[0]).not.toHaveProperty('profile_year')
+    expect(market[0]).not.toHaveProperty('all_profile_years')
     expect(market[0].entity_scope?.category_ids).toEqual(['Retail'])
+    expect(structure[0]).not.toHaveProperty('profile_year')
+    expect(structure[0]).toMatchObject({ all_profile_years: true })
     expect(structure[0].entity_scope?.category_ids).toEqual(['Retail'])
-    expect(structure.at(-1)).toMatchObject({ profile_year: 2025 })
-    expect(structure.at(-1)!.entity_scope!.category_ids).toEqual(['Retail'])
+    expect(JSON.parse(sessionStorage.getItem(managedV2SelectionsStorageKey('actor-1', dashboard.id))!))
+      .toMatchObject({ selections: { audience: 'Adults 18+', category: ['Retail'], profile: 2025 } })
+  })
+
+  it('treats a null year deselect as no explicit year and presents the latest available year', async () => {
+    const dashboard = makeV2Dashboard()
+    post.mockImplementation((_url, request) => Promise.resolve({ data: makeV2Response(request, dashboard) }))
+    const user = userEvent.setup()
+    renderView(dashboard)
+    await expectOptionStoreSettled()
+    await choose('Audience', 'Adults 18+')
+    await applyFilters()
+    await waitFor(() => expect(chartBodies()).toHaveLength(2))
+    const yearControl = screen.getByRole('group', { name: 'Profile year' })
+    const year2025 = within(yearControl).getByRole('button', { name: '2025' })
+    const year2026 = within(yearControl).getByRole('button', { name: '2026' })
+    expect(year2026).toHaveAttribute('aria-pressed', 'true')
+
+    const renders = plotRenders.count
+    await user.click(year2025)
+    await waitFor(() => expect(plotRenders.count).toBe(renders + 1))
+    expect(year2025).toHaveAttribute('aria-pressed', 'true')
+    const channelCard = screen.getByTestId('managed-chart-card-channels')
+    expect(within(channelCard).getByTestId('plotly-values').textContent).toContain('25')
+
+    const renders2025 = plotRenders.count
+    await user.click(year2025)
+    await waitFor(() => expect(plotRenders.count).toBe(renders2025 + 1))
+    expect(year2026).toHaveAttribute('aria-pressed', 'true')
+    expect(within(channelCard).getByTestId('plotly-values').textContent).toContain('50')
+    expect(chartBodies()).toHaveLength(2)
+    expect(chartBodies().every((body) => body.profile_year == null)).toBe(true)
+    expect(JSON.parse(sessionStorage.getItem(managedV2SelectionsStorageKey('actor-1', dashboard.id))!))
+      .toMatchObject({ selections: { audience: 'Adults 18+', profile: null } })
+  })
+
+  it('presents no year and one unbounded empty structure result when no years are available', async () => {
+    const dashboard = makeV2Dashboard()
+    post.mockImplementation((_url, request) => Promise.resolve({
+      data: makeV2Response(request, dashboard, []),
+    }))
+    renderView(dashboard)
+    await expectOptionStoreSettled()
+    await choose('Audience', 'Adults 18+')
+    await applyFilters()
+    const card = await screen.findByTestId('managed-chart-card-channels')
+    expect(card).toHaveAttribute('data-chart-state', 'empty')
+    expect(chartBodies()).toHaveLength(2)
+    expect(chartBodies().find((body) => body.chart_ids?.includes('channels')))
+      .toMatchObject({ chart_ids: ['channels'], all_profile_years: true })
+    expect(chartBodies().every((body) => body.profile_year == null)).toBe(true)
+    const yearControl = screen.getByRole('group', { name: 'Profile year' })
+    expect(within(yearControl).getByRole('button', { name: '2025' })).toHaveAttribute('aria-pressed', 'false')
+    expect(within(yearControl).getByRole('button', { name: '2026' })).toHaveAttribute('aria-pressed', 'false')
   })
 
   it('performs no request and writes no storage record for an unchanged Apply', async () => {
@@ -3138,11 +3289,11 @@ describe('ManagedDashboardView retained result safety and recovery affordances',
     return post.mock.calls.map(([, body]) => body).filter((body) => (body.chart_ids?.length ?? 0) > 0)
   }
 
-  it('retries only the structure scope after a year-only Apply fails', async () => {
+  it('retries only the structure scope after a structure read fails', async () => {
     const dashboard = makeV2Dashboard()
     let failStructure = false
     post.mockImplementation((_url, request) => failStructure &&
-      request.profile_year === 2025 && request.chart_ids?.includes('channels')
+      request.chart_ids?.includes('channels')
       ? Promise.reject(apiError(503, ErrorCode.INTERNAL_ERROR))
       : Promise.resolve({ data: makeV2Response(request, dashboard) }))
     const user = userEvent.setup()
@@ -3151,22 +3302,27 @@ describe('ManagedDashboardView retained result safety and recovery affordances',
     await applyFilters()
     await waitFor(() => expect(screen.getAllByTestId('plotly-values')).toHaveLength(2))
     const marketReads = () => chartBodies().filter((body) => body.chart_ids?.includes('annual')).length
+    const structureReads = () => chartBodies().filter((body) => body.chart_ids?.includes('channels')).length
     expect(marketReads()).toBe(1)
 
     failStructure = true
-    await user.click(await screen.findByRole('button', { name: '2025' }))
+    await choose('Audience', 'Adults 25+')
     await applyFilters()
     expect(await screen.findByText(MANAGED_QUERY_FAILED_MESSAGE)).toBeInTheDocument()
     // The structure replacement failed, so its previous accepted result stays.
     expect(screen.getAllByTestId('plotly-values')).toHaveLength(2)
     expect(screen.getByText(/All categories · Rating · Adults 18\+/)).toBeInTheDocument()
+    expect(marketReads()).toBe(2)
+    expect(structureReads()).toBe(2)
 
     failStructure = false
     await user.click(screen.getByRole('button', { name: 'Retry' }))
-    await waitFor(() => expect(chartBodies()
-      .filter((body) => body.profile_year === 2025 && body.chart_ids?.includes('channels'))).toHaveLength(2))
+    await waitFor(() => expect(structureReads()).toBe(3))
     // The failed scope set was the structure scope only: market was never retried.
-    expect(marketReads()).toBe(1)
+    expect(marketReads()).toBe(2)
+    expect(chartBodies().some((body) => body.profile_year != null)).toBe(false)
+    expect(chartBodies().filter((body) => body.chart_ids?.includes('channels'))
+      .every((body) => body.all_profile_years === true)).toBe(true)
     expect(screen.queryByText(MANAGED_QUERY_FAILED_MESSAGE)).not.toBeInTheDocument()
   })
 

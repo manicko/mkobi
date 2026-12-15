@@ -1293,9 +1293,9 @@ interface ManagedV2RecordedValidity {
  *
  * The profile year is the one slot that may move in `applied` without an Apply:
  * {@link ManagedV2DashboardControls.commitProfileYear} promotes only that slot,
- * constructed from `applied`, because the structure query key carries the year
- * and the market query key does not, so a year change dispatches one structure
- * read and no market read.
+ * constructed from `applied`. The structure query requests every available year
+ * once under a year-independent key, so a later year change selects the cached
+ * per-year projection client-side and dispatches no read.
  *
  * A reset epoch change rebuilds the declared defaults and never re-requests with
  * a value made against the previous data, and the stored record it replaced is

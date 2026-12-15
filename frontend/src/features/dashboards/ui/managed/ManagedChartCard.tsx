@@ -89,12 +89,16 @@ export interface ManagedChartCardProps {
   /** Compact presentation for a trusted V2 result. */
   v2?: ManagedV2FigureInput
   /**
-   * The accepted capture source for this card's V2 PNG export.
+   * Stable reader of the accepted capture source for this card's V2 PNG export.
    *
-   * Absent means the host has no coherent current snapshot (V1, unmanaged, no
-   * authority yet), so the card offers no export action at all.
+   * The card reads the current capture only on press, so a changing capture
+   * object never re-renders this card. Absent means the host has no coherent
+   * current snapshot (V1, unmanaged, no authority yet), so the card offers no
+   * export action at all.
    */
-  exportCapture?: ManagedExportCaptureInput | null
+  readExportCapture?: () => ManagedExportCaptureInput | null
+  /** Whether the host currently has a coherent accepted capture source. */
+  exportCaptureReady?: boolean
   /**
    * Optional observer receiving the measured content-host width of this card's
    * marked V2 plot, keyed by the declared chart id (task 160g).
@@ -104,6 +108,9 @@ export interface ManagedChartCardProps {
    */
   onContentWidth?: (chartId: string, width: number) => void
 }
+
+/** The stable no-capture reader a V1/unmanaged or capture-less card uses. */
+const NO_EXPORT_CAPTURE = (): ManagedExportCaptureInput | null => null
 
 /** The accessible name of the routine scope/coverage disclosure toggle. */
 const SCOPE_DETAILS_LABEL = 'Scope and observed coverage'
@@ -196,7 +203,8 @@ export const ManagedChartCard = memo(function ManagedChartCard({
   businessTimezone,
   coverage,
   v2,
-  exportCapture,
+  readExportCapture,
+  exportCaptureReady = false,
   onContentWidth,
 }: ManagedChartCardProps) {
   const entityScopeV2 = v2 !== undefined
@@ -228,7 +236,9 @@ export const ManagedChartCard = memo(function ManagedChartCard({
   const [scopeDetailsOpen, setScopeDetailsOpen] = useState(false)
   const scopeDetailsId = useId()
   const png = useManagedChartPngAction({
-    chart, result, v2, capture: exportCapture ?? null,
+    chart, result, v2,
+    readExportCapture: readExportCapture ?? NO_EXPORT_CAPTURE,
+    exportCaptureReady,
   })
   const replacePngModeBarButton = png.available || png.pending
 

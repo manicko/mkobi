@@ -413,3 +413,92 @@ async def test_normalized_unicode_request_byte_boundary(api_env, byte_delta):
             f"/dashboards/{result.dashboard_id}/package-query", json=minimal_payload
         )
         assert response.status_code == 422
+
+
+@pytest.mark.parametrize(
+    ("extra", "phrase"),
+    [
+        (
+            {"profile_year": 2026},
+            "all_profile_years cannot be combined with profile_year",
+        ),
+        (
+            {"chart_ids": []},
+            "all_profile_years requires at least one structure chart",
+        ),
+        (
+            {"options": [{"control_id": "entity_ids"}]},
+            "all_profile_years cannot be combined with options",
+        ),
+    ],
+    ids=["profile-year", "options-only", "options"],
+)
+async def test_all_profile_years_model_validation_is_422(
+    validation_client: tuple[AsyncClient, AsyncMock],
+    extra: dict,
+    phrase: str,
+) -> None:
+    """The model-level all-years refusals keep the closed 422 vocabulary."""
+    client, query = validation_client
+    body = {
+        "audience": fx.AUDIENCE,
+        "chart_ids": ["some-chart"],
+        "all_profile_years": True,
+        **extra,
+    }
+    if extra.get("chart_ids") == []:
+        body.pop("audience", None)
+    response = await client.post(
+        f"/dashboards/{uuid4()}/package-query", json=body
+    )
+    message = _validation_error(response, ["body"], "value_error")
+    assert phrase in message
+    query.assert_not_called()
+
+
+async def test_all_profile_years_service_refusal_is_rfc7807_422(api_env):
+    """A mixed request is refused through the RFC 9457 handler at the boundary."""
+    client, _, _, _, result = api_env
+    g05 = fx.chart_id_for(result.binding.snapshot, "G05")
+    g01 = fx.chart_id_for(result.binding.snapshot, "G01")
+    body = {
+        "audience": fx.AUDIENCE,
+        "chart_ids": [g05, g01],
+        "all_profile_years": True,
+        "entity_scope": fx.entity_scope(),
+    }
+    response = await client.post(
+        f"/dashboards/{result.dashboard_id}/package-query", json=body
+    )
+    assert response.status_code == 422
+    assert response.headers["content-type"].startswith("application/problem+json")
+    payload = response.json()
+    assert payload["status"] == 422
+    assert payload["code"] == ErrorCode.VALIDATION_ERROR
+    assert payload["detail"] == "all_profile_years supports only structure charts"
+    assert payload["details"] == {"charts": [g01]}
+
+
+async def test_all_profile_years_generation_conflict_is_409(api_env):
+    """The all-years request keeps the existing generation fence."""
+    client, _, _, _, result = api_env
+    g05 = fx.chart_id_for(result.binding.snapshot, "G05")
+    body = {
+        "audience": fx.AUDIENCE,
+        "chart_ids": [g05],
+        "all_profile_years": True,
+        "entity_scope": fx.entity_scope(),
+        "expected_generation": {
+            "published_revision": 1,
+            "reset_epoch": 0,
+            "definition_revision": 1,
+            "fingerprint": result.binding.fingerprint,
+        },
+    }
+    response = await client.post(
+        f"/dashboards/{result.dashboard_id}/package-query", json=body
+    )
+    assert response.status_code == 409
+    assert response.json()["code"] == (
+        ErrorCode.DASHBOARD_PACKAGE_GENERATION_CONFLICT
+    )

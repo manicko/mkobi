@@ -1730,6 +1730,11 @@ export interface components {
       active_week_threshold?: number | null;
       /** Advertisers */
       advertisers?: string[];
+      /**
+       * All Profile Years
+       * @default false
+       */
+      all_profile_years?: boolean;
       /** Audience */
       audience?: string | null;
       /** Category */
@@ -1766,6 +1771,8 @@ export interface components {
        * @default false
        */
       output_limit_reached?: boolean;
+      /** Profile Years */
+      profile_years?: number[] | null;
       /**
        * Total Returned Rows
        * @default 0

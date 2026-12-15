@@ -38,6 +38,7 @@ if TYPE_CHECKING:
         OptionVocabularyRequest,
         RowScope,
         SegmentShare,
+        SegmentYear,
         WeeklyTotal,
     )
     from mkobi.models.ingestion_batch import (
@@ -908,6 +909,15 @@ class IDashboardQueryRepository(Protocol):
         db: AsyncSession,
     ) -> tuple[int, list[str]]: ...
 
+    async def market_entity_rank_by_year(
+        self,
+        graph_id: UUID,
+        dashboard_id: UUID,
+        scope: "RowScope",
+        budget: int,
+        db: AsyncSession,
+    ) -> dict[int, tuple[int, list[str]]]: ...
+
     async def annual_totals(
         self,
         graph_id: UUID,
@@ -985,6 +995,18 @@ class IDashboardQueryRepository(Protocol):
         rank_segments: bool = False,
     ) -> tuple[int, list["SegmentShare"]]: ...
 
+    async def profile_segments_by_year(
+        self,
+        graph_id: UUID,
+        dashboard_id: UUID,
+        scope: "RowScope",
+        segment_key: str,
+        budget: int,
+        db: AsyncSession,
+        *,
+        rank_segments: bool = False,
+    ) -> dict[int, "SegmentYear"]: ...
+
     async def duration_family_totals(
         self,
         graph_id: UUID,
@@ -996,6 +1018,17 @@ class IDashboardQueryRepository(Protocol):
         db: AsyncSession,
     ) -> dict[tuple[str, str | None], "FamilyRatio"]: ...
 
+    async def duration_family_totals_by_year(
+        self,
+        graph_id: UUID,
+        dashboard_id: UUID,
+        scope: "RowScope",
+        raw_measure: str,
+        standard_measure: str,
+        group_budgets: dict[int, int],
+        db: AsyncSession,
+    ) -> dict[int, dict[tuple[str, str | None], "FamilyRatio"]]: ...
+
     async def latest_profile_year(
         self,
         graph_id: UUID,
@@ -1003,6 +1036,14 @@ class IDashboardQueryRepository(Protocol):
         scope: "RowScope",
         db: AsyncSession,
     ) -> int | None: ...
+
+    async def profile_years(
+        self,
+        graph_id: UUID,
+        dashboard_id: UUID,
+        scope: "RowScope",
+        db: AsyncSession,
+    ) -> list[int]: ...
 
     async def group_missing_dimension_facts(
         self,
@@ -1012,6 +1053,15 @@ class IDashboardQueryRepository(Protocol):
         segment_key: str,
         db: AsyncSession,
     ) -> dict[tuple[str, str | None], int]: ...
+
+    async def group_missing_dimension_facts_by_year(
+        self,
+        graph_id: UUID,
+        dashboard_id: UUID,
+        scope: "RowScope",
+        segment_key: str,
+        db: AsyncSession,
+    ) -> dict[int, dict[tuple[str, str | None], int]]: ...
 
     async def scope_census(
         self,
@@ -1023,6 +1073,21 @@ class IDashboardQueryRepository(Protocol):
         date_start: date | None = None,
         date_end: date | None = None,
     ) -> tuple[int, int, bool, int | None]: ...
+
+    async def scope_census_by_year(
+        self,
+        graph_id: UUID,
+        dashboard_id: UUID,
+        scope: "RowScope",
+        db: AsyncSession,
+    ) -> dict[int, tuple[int, int, bool, int]]: ...
+
+    async def graph_is_covered(
+        self,
+        graph_id: UUID,
+        dashboard_id: UUID,
+        db: AsyncSession,
+    ) -> bool: ...
 
     async def scope_census_with_missing(
         self,
@@ -1044,6 +1109,22 @@ class IDashboardQueryRepository(Protocol):
         int,
         tuple[int, float, int, int, int, int],
         list[tuple[str, float, int, int, int, int]],
+    ]: ...
+
+    async def profile_scatter_by_year(
+        self,
+        graph_id: UUID,
+        dashboard_id: UUID,
+        scope: "RowScope",
+        budget: int,
+        db: AsyncSession,
+    ) -> dict[
+        int,
+        tuple[
+            int,
+            tuple[int, float, int, int, int, int],
+            list[tuple[str, float, int, int, int, int]],
+        ],
     ]: ...
 
     async def option_page(

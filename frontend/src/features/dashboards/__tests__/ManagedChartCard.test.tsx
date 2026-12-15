@@ -1,4 +1,4 @@
-import { describe, it, expect, vi } from 'vitest'
+import { beforeEach, describe, it, expect, vi } from 'vitest'
 import { render, screen, cleanup } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { useState } from 'react'
@@ -156,7 +156,8 @@ function renderCard(props: Partial<Parameters<typeof ManagedChartCard>[0]> = {})
       businessTimezone={props.businessTimezone ?? 'Europe/Podgorica'}
       coverage={props.coverage ?? coverage}
       v2={props.v2}
-      exportCapture={props.exportCapture}
+      readExportCapture={props.readExportCapture}
+      exportCaptureReady={props.exportCaptureReady}
     />,
   )
 }
@@ -531,8 +532,18 @@ describe('ManagedChartCard', { timeout: SUITE_TIMEOUT_MS }, () => {
 
 describe('ManagedChartCard — V2 PNG action presence', { timeout: SUITE_TIMEOUT_MS }, () => {
   const V2 = { paletteId: 'D', dimensionMode: 'brand' } as const
+  const readCapture = () => CAPTURE
   const renderV2Card = (props: Partial<Parameters<typeof ManagedChartCard>[0]> = {}) =>
-    renderCard({ ...props, v2: V2, exportCapture: props.exportCapture ?? CAPTURE })
+    renderCard({
+      ...props,
+      v2: V2,
+      readExportCapture: props.readExportCapture ?? readCapture,
+      exportCaptureReady: props.exportCaptureReady ?? true,
+    })
+
+  beforeEach(() => {
+    commandMocks.exportManagedChartPng.mockClear()
+  })
 
   it('offers the PNG action for a drawable chart, including a known zero', () => {
     renderV2Card()
@@ -559,6 +570,43 @@ describe('ManagedChartCard — V2 PNG action presence', { timeout: SUITE_TIMEOUT
   it('omits the action when the host has no capture source yet', () => {
     renderCard({ v2: V2 })
     expect(screen.getByTestId('plotly-stub')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Export chart as PNG' })).not.toBeInTheDocument()
+  })
+
+  it('uses the readiness flag for availability and reads the current capture on press', async () => {
+    const first = { ...CAPTURE, paletteId: 'first' }
+    const second = { ...CAPTURE, paletteId: 'second' }
+    let current = first
+    const reader = vi.fn(() => current)
+    const view = renderV2Card({
+      readExportCapture: reader, exportCaptureReady: true, onContentWidth: vi.fn(),
+    })
+    expect(screen.getByRole('button', { name: 'Export chart as PNG' })).toBeInTheDocument()
+    current = second
+    view.rerender(
+      <ManagedChartCard
+        chart={chart()}
+        result={result({
+          groups: [BRAND_A],
+          rows: [row({ year: 2024, group: BRAND_A.id }, { value: { value: 100, reason: null } })],
+          true_row_count: 1, returned_row_count: 1,
+        })}
+        measureLabel="Rating" audience="Adults" effectivePeriod="2026-01-01 to 2026-03-31"
+        referenceDate="2026-03-20" businessTimezone="Europe/Podgorica" coverage={coverage}
+        v2={V2} readExportCapture={reader} exportCaptureReady
+      />,
+    )
+    const callsBefore = commandMocks.exportManagedChartPng.mock.calls.length
+    await userEvent.click(screen.getByRole('button', { name: 'Export chart as PNG' }))
+    expect(reader).toHaveBeenCalled()
+    expect(commandMocks.exportManagedChartPng).toHaveBeenCalledTimes(callsBefore + 1)
+    expect(commandMocks.exportManagedChartPng.mock.calls.at(-1)?.[0]).toMatchObject({
+      capture: second,
+    })
+  })
+
+  it('keeps the action hidden while the readiness flag is false even if a reader exists', () => {
+    renderV2Card({ readExportCapture: () => CAPTURE, exportCaptureReady: false })
     expect(screen.queryByRole('button', { name: 'Export chart as PNG' })).not.toBeInTheDocument()
   })
 
@@ -739,6 +787,7 @@ describe('ManagedChartCard identity (task 369)', { timeout: SUITE_TIMEOUT_MS }, 
   // Every prop is a value the host owns and keeps: the declaration comes from the
   // activated package, exactly as the real host hands it over.
   const definition = chart()
+  const readCapture = () => CAPTURE
 
   /** A host whose own state changes without changing any card prop. */
   function Host({ value }: { value: ChartResult }) {
@@ -748,7 +797,8 @@ describe('ManagedChartCard identity (task 369)', { timeout: SUITE_TIMEOUT_MS }, 
         <button onClick={() => setTick((count) => count + 1)}>{`Unrelated ${tick}`}</button>
         <ManagedChartCard chart={definition} result={value} measureLabel="Rating" audience="Adults"
           effectivePeriod="2026-01-01 to 2026-03-31" referenceDate="2026-03-20"
-          businessTimezone="Europe/Podgorica" coverage={coverage} v2={v2} exportCapture={CAPTURE} />
+          businessTimezone="Europe/Podgorica" coverage={coverage} v2={v2}
+          readExportCapture={readCapture} exportCaptureReady />
       </>
     )
   }

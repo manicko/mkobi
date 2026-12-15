@@ -18,10 +18,18 @@
  *   governs both.
  */
 
-import { describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, renderHook } from '@testing-library/react'
 import type { DashboardPackageBinding, PackageChartDefinition } from '../../../../shared/types/api.types'
-import type { ChartResult } from '../../../../shared/types/managedDashboard.types'
+import type {
+  ChartResult,
+  DashboardPackageQueryResponse,
+} from '../../../../shared/types/managedDashboard.types'
+import type { ManagedV2QueryRequest } from '../../api/managedDashboardApi'
+import {
+  beginAuthenticatedSession,
+  getAuthenticatedSessionAuthority,
+} from '../../../../shared/auth/tokenStore'
 import type { ManagedChartPresentationState } from '../charts/managedChartConversion'
 import {
   MANAGED_EXPORT_LIMITS,
@@ -250,9 +258,98 @@ function refusal(reason: ManagedExportJobRefusal['reason'], message?: string): M
   }
 }
 
-function captureInput(): ManagedExportCaptureInput {
-  return { dashboardId: 'dash-1' } as ManagedExportCaptureInput
+const CAPTURE_GENERATION = {
+  dashboard_id: 'dash-1',
+  package_key: 'theiss',
+  schema_version: 1,
+  version: '2.0.0',
+  definition_revision: 1,
+  data_contract_fingerprint: 'contract',
+  fingerprint: 'fp',
+  published_revision: 1,
+  reset_epoch: 0,
 }
+
+interface CaptureFaults {
+  missingChartId?: string
+  duplicateChartId?: string
+  limitedChartId?: string
+}
+
+function coherentCaptureInput(faults: CaptureFaults = {}): ManagedExportCaptureInput {
+  const chartIds = BINDING.snapshot.charts.map((chart) => chart.id)
+  const marketIds = chartIds.slice(0, 6)
+  const structureIds = chartIds.slice(6)
+  const expected = {
+    published_revision: 1,
+    reset_epoch: 0,
+    definition_revision: 1,
+    fingerprint: 'fp',
+  }
+  const entityScope = { dimension_mode: 'brand' as const, category_ids: [], entity_ids: [] }
+  const base = {
+    measure: 'RtgPerSum',
+    audience: 'Взрослые 18+',
+    date_interval: { start: '2026-01-01', end: '2026-01-31' },
+    entity_scope: entityScope,
+    options: [],
+    expected_generation: expected,
+  }
+  const marketRequest: ManagedV2QueryRequest = { ...base, chart_ids: marketIds }
+  const structureRequest: ManagedV2QueryRequest = {
+    ...base, chart_ids: structureIds, all_profile_years: true,
+  }
+  const chartsFor = (ids: readonly string[]): ChartResult[] =>
+    ids.flatMap((id) => {
+      if (faults.missingChartId === id) return []
+      const result = resultOf(id)
+      const entry = faults.limitedChartId === id
+        ? { ...result, status: 'output_limit' as const, unavailable_reason: 'output_limit' as const, true_row_count: 2, returned_row_count: 0, rows: [] }
+        : result
+      const duplicate = faults.duplicateChartId === id
+      return duplicate ? [entry, { ...entry }] : [entry]
+    })
+  const responseFor = (charts: ChartResult[]): DashboardPackageQueryResponse => ({
+    generation: CAPTURE_GENERATION,
+    context: {
+      measures: {
+        selected: 'RtgPerSum', selected_label: 'Rtg', family: 'ordinary', standardized: false, catalog: [],
+      },
+      controls: [],
+      business_timezone: 'Europe/Podgorica',
+      reference_date: '2026-01-31',
+    },
+    charts,
+    options: [],
+    coverage: {
+      coverage: 'observed_only', observed_start: '2026-01-01', observed_end: '2026-01-31',
+      observed_date_count: 31, observed_gaps: false,
+    },
+    total_returned_rows: charts.reduce((sum, chart) => sum + chart.returned_row_count, 0),
+    output_limit_reached: false,
+    entity_scope: entityScope,
+  })
+  return {
+    actorId: 'a',
+    sessionRevision: getAuthenticatedSessionAuthority().revision,
+    dashboardId: 'dash-1',
+    binding: BINDING,
+    generation: CAPTURE_GENERATION,
+    market: marketRequest,
+    structure: structureRequest,
+    marketResponse: responseFor(chartsFor(marketIds)),
+    structureResponse: responseFor(chartsFor(structureIds)),
+    paletteId: 'D',
+  }
+}
+
+function captureInput(): ManagedExportCaptureInput {
+  return coherentCaptureInput()
+}
+
+beforeEach(() => {
+  beginAuthenticatedSession()
+})
 
 interface CommandHarness {
   commands: ManagedExportCommands
@@ -344,9 +441,11 @@ function renderAction(input: {
   planFor?: (binding: DashboardPackageBinding, snapshot: ManagedExportSnapshotV1) => ManagedPdfPlanResult
 }) {
   const ports = input.ports ?? portsHarness()
+  const binding = input.binding === undefined ? BINDING : input.binding
+  const capture = input.capture === undefined ? captureInput() : input.capture
   const hook = renderHook(() => useManagedDashboardPdfAction({
-    binding: input.binding === undefined ? BINDING : input.binding,
-    capture: input.capture === undefined ? captureInput() : input.capture,
+    binding,
+    capture,
     commands: input.commands.commands,
     ports: ports.ports,
     ...(input.planFor ? { planFor: input.planFor } : {}),
@@ -500,41 +599,43 @@ function smallestTextSize(layout: unknown): number {
 
 describe('managed dashboard PDF — admission', () => {
   it('offers the action for one coherent all-eleven capture, on the real planner', () => {
-    // No `planFor` double: the default production path must admit.
+    // No `planFor` double: the default production path must admit, and the
+    // cheap render-time inspection must not freeze or plan.
     const commands = commandHarness(() => Promise.resolve(artifact()))
     const { result: hook } = renderAction({ commands })
     expect(hook.current.blocked).toBeNull()
     expect(hook.current.available).toBe(true)
+    expect(commands.capture).not.toHaveBeenCalled()
     expect(commands.exportManagedDashboardPdf).not.toHaveBeenCalled()
   })
 
   it('refuses an incomplete set before the command, even when every remaining position is drawable', async () => {
-    const commands = commandHarness(() => Promise.resolve(artifact()), () => ({
-      ok: true, snapshot: snapshotOf({ drop: ['chart-7'] }),
-    }))
-    const { result: hook, ports } = renderAction({ commands })
+    const commands = commandHarness(() => Promise.resolve(artifact()))
+    const { result: hook, ports } = renderAction({
+      commands, capture: coherentCaptureInput({ missingChartId: 'chart-7' }),
+    })
     expect(hook.current.available).toBe(false)
     expect(hook.current.blocked).toMatchObject({ reason: 'incomplete', chartIds: ['chart-7'] })
     await act(async () => { await hook.current.exportPdf() })
+    expect(commands.capture).not.toHaveBeenCalled()
     expect(commands.exportManagedDashboardPdf).not.toHaveBeenCalled()
     expect(ports.downloads).toHaveLength(0)
   })
 
   it('refuses a duplicate position', () => {
-    const base = snapshotOf()
-    const commands = commandHarness(() => Promise.resolve(artifact()), () => ({
-      ok: true, snapshot: { ...base, positions: [...base.positions, base.positions[0]] },
-    }))
-    const { result: hook } = renderAction({ commands })
+    const commands = commandHarness(() => Promise.resolve(artifact()))
+    const { result: hook } = renderAction({
+      commands, capture: coherentCaptureInput({ duplicateChartId: 'chart-7' }),
+    })
     expect(hook.current.available).toBe(false)
-    expect(hook.current.blocked?.reason).toBe('duplicate')
+    expect(hook.current.blocked).toMatchObject({ reason: 'duplicate', chartIds: ['chart-7'] })
   })
 
   it('refuses a limited envelope, naming the chart that is over its display limit', async () => {
-    const commands = commandHarness(() => Promise.resolve(artifact()), () => ({
-      ok: true, snapshot: snapshotOf({ limited: ['chart-9'] }),
-    }))
-    const { result: hook, ports } = renderAction({ commands })
+    const commands = commandHarness(() => Promise.resolve(artifact()))
+    const { result: hook, ports } = renderAction({
+      commands, capture: coherentCaptureInput({ limitedChartId: 'chart-9' }),
+    })
     expect(hook.current.available).toBe(false)
     expect(hook.current.blocked).toEqual(expect.objectContaining({ reason: 'output_limit', chartIds: ['chart-9'] }))
     await act(async () => { await hook.current.exportPdf() })
@@ -542,12 +643,26 @@ describe('managed dashboard PDF — admission', () => {
     expect(ports.downloads).toHaveLength(0)
   })
 
-  it('surfaces 004\'s own projection refusal instead of starting a command', async () => {
+  it('reports the declared-empty layout block from the cheap inspection', () => {
+    const commands = commandHarness(() => Promise.resolve(artifact()))
+    const emptyBinding = {
+      ...BINDING,
+      snapshot: { ...BINDING.snapshot, charts: [] },
+    }
+    const { result: hook } = renderAction({ commands, binding: emptyBinding })
+    expect(hook.current.available).toBe(false)
+    expect(hook.current.blocked?.reason).toBe('layout')
+  })
+
+  it('surfaces 004\'s own projection refusal on press instead of starting a command', async () => {
     const commands = commandHarness(() => Promise.resolve(artifact()), () => ({ ok: false as const, reason: 'output_limit' as const, chartIds: [], message: 'Over its display limit.' }))
     const { result: hook } = renderAction({ commands })
-    expect(hook.current.available).toBe(false)
-    expect(hook.current.blocked?.reason).toBe('output_limit')
+    expect(hook.current.available).toBe(true)
+    expect(hook.current.blocked).toBeNull()
     await act(async () => { await hook.current.exportPdf() })
+    expect(commands.capture).toHaveBeenCalledTimes(1)
+    expect(hook.current.blocked?.reason).toBe('output_limit')
+    expect(hook.current.available).toBe(false)
     expect(commands.exportManagedDashboardPdf).not.toHaveBeenCalled()
   })
 
@@ -563,6 +678,28 @@ describe('managed dashboard PDF — admission', () => {
     expect(managedDashboardPdfBlock(BINDING, snapshotOf({ drop: ['chart-1'] }))?.reason).toBe('incomplete')
   })
 
+  it('never freezes or plans during render or on capture identity change', async () => {
+    const commands = commandHarness(() => Promise.resolve(artifact()))
+    const plan = vi.fn(planManagedDashboardPdf)
+    const ports = portsHarness()
+    const { result, rerender } = renderHook(
+      ({ capture }: { capture: ManagedExportCaptureInput }) => useManagedDashboardPdfAction({
+        binding: BINDING, capture, commands: commands.commands, ports: ports.ports, planFor: plan,
+      }),
+      { initialProps: { capture: captureInput() } },
+    )
+    expect(commands.capture).not.toHaveBeenCalled()
+    expect(plan).not.toHaveBeenCalled()
+    expect(result.current.available).toBe(true)
+    rerender({ capture: captureInput() })
+    expect(commands.capture).not.toHaveBeenCalled()
+    expect(plan).not.toHaveBeenCalled()
+    await act(async () => { await result.current.exportPdf() })
+    expect(commands.capture).toHaveBeenCalledTimes(1)
+    expect(plan).toHaveBeenCalledTimes(1)
+    expect(commands.exportManagedDashboardPdf).toHaveBeenCalledTimes(1)
+  })
+
   it('never reports a readability block for the default coherent snapshot', async () => {
     // The default path must succeed: no readability block, one command, one download.
     const commands = commandHarness(() => Promise.resolve(artifact()))
@@ -575,17 +712,21 @@ describe('managed dashboard PDF — admission', () => {
     expect(ports.downloads).toHaveLength(1)
   })
 
-  it('still blocks a genuinely impossible geometry as a readability refusal', () => {
-    // A caller that measures an unplaceable figure keeps the typed block.
+  it('computes a readability refusal on press, shows it as blocked and issues no command', async () => {
     const commands = commandHarness(() => Promise.resolve(artifact()))
-    const { result: hook } = renderAction({
-      commands,
-      planFor: () => ({
-        ok: false as const, reason: 'chart_label_floor' as const, chartCodes: ['G01'], message: 'A chart is too small.',
-      }),
-    })
+    const plan = vi.fn(() => ({
+      ok: false as const, reason: 'chart_label_floor' as const, chartCodes: ['G01'], message: 'A chart is too small.',
+    }))
+    const { result: hook, ports } = renderAction({ commands, planFor: plan })
+    expect(hook.current.available).toBe(true)
+    expect(hook.current.blocked).toBeNull()
+    expect(plan).not.toHaveBeenCalled()
+    await act(async () => { await hook.current.exportPdf() })
+    expect(plan).toHaveBeenCalledTimes(1)
     expect(hook.current.available).toBe(false)
     expect(hook.current.blocked?.reason).toBe('readability')
+    expect(commands.exportManagedDashboardPdf).not.toHaveBeenCalled()
+    expect(ports.downloads).toHaveLength(0)
   })
 })
 

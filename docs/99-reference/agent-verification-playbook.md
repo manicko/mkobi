@@ -502,10 +502,19 @@ Notes:
   (`valid`/`invalid` selected values). Send `chart_ids: []` to avoid chart
   calculations during discovery.
 - Theiss V2 sends separate market and structure chart requests with the same
-  applied scope and expected generation. The structure request also carries its
-  profile year. Each request gets its own deadline and row budget. A combined
-  request can hit the running total limit even when both separate requests pass.
-  Verify the exact chart IDs, generation and limit flags of each response.
+  applied scope and expected generation. A structure chart request carries
+  `all_profile_years: true` and **no** `profile_year`; its response carries
+  `profile_years` and one normal `ChartResult` per requested structure chart per
+  available year in chart-order × year-ascending order (or one null-year `EMPTY`
+  result per chart when `profile_years: []`). Market requests are unchanged, and
+  options-only requests retain their existing shape (including the structure
+  `profile_year` when present). Each request gets its own deadline and row
+  budget; a combined request can hit the running total limit even when both
+  separate requests pass. Verify the exact chart IDs, `profile_years`, per-entry
+  `scope.profile_year`, generation and limit flags, and that an all-years
+  response passes the client's response-echo validation (reject missing,
+  unsorted, duplicate or non-integer `profile_years`, wrong chart repetition or
+  per-entry year, and zero charts when requested charts exist).
 - Project exactly `published_revision`, `reset_epoch`, `definition_revision` and
   `fingerprint` from the response's `generation` into `expected_generation` on the
   next request. Preserve the actual nullable `published_revision`; do not assume
@@ -532,12 +541,30 @@ count, the response shape and the plot count for one draft edit and one Apply.
   The production bundle carries no probe (`typeof
   window.__mkobiPlotlyReactProbe === 'undefined'`); use the plot-subtree observer
   in Recipe 14 there.
+- A profile-year click after the all-years structure payload is loaded sends
+  **zero** `package-query` requests under the production `context_slots`
+  declarations (which exclude `profile_year` from every control), changes no
+  query key, paints the year control state before the chart redraw, then re-plots
+  exactly the structure chart count and zero market charts. Zero plots occur on
+  the control commit frame. The `DIA-2` fail-safe qualification applies: when a
+  response lacks declarations (or names an unsupported slot), the client treats
+  every slot including `profile_year` as read and a year change may issue an
+  **options-only** (`chart_ids: []`) read, but never a chart read.
+- All-years response validation is client-side (`requestManagedV2Query`): a
+  valid response must echo sorted distinct integer `profile_years`, chart-order ×
+  year-ascending result blocks matching `request.chart_ids` and each block's
+  `scope.profile_year`, or the empty-years one-null-year-per-requested-chart
+  form; the existing non-all-years exact sequence check stays unchanged.
 
 ```powershell
 # A draft edit reaches no chart body and no chart read.
 npm --prefix frontend run test -- --coverage.enabled=false ManagedDashboardView.test.tsx -t "a draft entity toggle re-renders no chart body and issues no chart read"
 # Apply re-plots each chart exactly once, with no second pass.
 npm --prefix frontend run test -- --coverage.enabled=false ManagedDashboardView.test.tsx -t "Apply after the draft edit re-plots each chart exactly once"
+# All-years body/echo validation and key identity.
+npm --prefix frontend run test -- --coverage.enabled=false managedDashboardApi.test.tsx
+# Zero-request year switch and control-paint order on the shared contract suite.
+npm --prefix frontend run test -- --coverage.enabled=false managedDashboardInteractionContract.test.tsx
 ```
 
 **Twin tests.** `tests/dashboard_packages/test_dashboard_query_api.py`,
@@ -920,7 +947,18 @@ behaviour; the compliance verdict is task 382's.
      request with a non-empty `chart_ids` since the log was cleared;
    - Apply enabled and no `managed-apply-pending` notice.
 
-3. **Optional rendered evidence — Apply available for an unaffected pending read,
+3. **Optional rendered evidence — profile-year switch, zero requests and paint
+   order.** After the initial Apply has loaded all structure charts and the
+   all-years payload, clear the resource log and record the `Plotly.react`
+   probe count (DEV) or reinstall the plot-subtree observer (production). Click
+   one year button; record the `aria-pressed` change timestamp/observed state
+   before any plot mutation, confirm **zero** `package-query` requests on the
+   switch, and after the reveal confirm only the structure chart count of
+   `Plotly.react` calls/plot bursts and zero market-chart mutations. Record the
+   `profile_years` list, the all-years request count (one per structure context),
+   and whether a missing-declaration fail-safe options-only read occurred.
+
+4. **Optional rendered evidence — Apply available for an unaffected pending read,
    blocked for an unknown affected value.** Throttle the network in DevTools (for
    example 2–3 s latency), then:
    - edit Entities again. Its own page read is display-only: while it is in
@@ -930,7 +968,7 @@ behaviour; the compliance verdict is task 382's.
      re-read: while that read is in flight, record `managed-apply` **disabled**
      and `managed-apply-pending` **present**; after it settles, enabled again.
 
-4. **The check — run the interaction contract suite.** The suite is
+5. **The check — run the interaction contract suite.** The suite is
    template-agnostic over the shared managed surface:
 
    ```powershell
@@ -953,10 +991,13 @@ behaviour; the compliance verdict is task 382's.
 
    The remaining cases pin the rapid-edit guard (`rapid edits across three controls
    never reach a chart read or a plot render between them`), the declared-only
-   dimension-mode re-read, out-of-order safety and the applied-only export capture.
-   A red case is a reintroduced draft-driven read or render, a client-inferred
-   invalidation, a whole-store gate or a stale-evidence write. This is regression
-   protection under task 377, not verified compliance; task 382 owns that verdict.
+   dimension-mode re-read, out-of-order safety, the applied-only export capture,
+   the zero-request structure-year switch with the control painted before the
+   structure-only plot render, the presented-year export capture and the
+   missing-declaration fail-safe. A red case is a reintroduced draft-driven read
+   or render, a client-inferred invalidation, a whole-store gate or a
+   stale-evidence write. This is regression protection under task 377 and plan
+   105, not verified compliance; task 382 owns that verdict.
 
 **Teardown.** Retire the target with its own recorded command, which touches only that
 project; then prove its network is gone. The stage's own check is

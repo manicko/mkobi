@@ -46,6 +46,7 @@ import {
   type ManagedExportJobRefusal,
   type ManagedExportSnapshotV1,
 } from '../../model/managedDashboardExport'
+import { inspectManagedExportCapture } from '../../model/managedDashboardExportSnapshot'
 import type { ManagedPdfPagePlan, ManagedPdfPlanResult } from '../../model/managedDashboardPdfPlan'
 import {
   MANAGED_DASHBOARD_PDF_VIEWPORT,
@@ -199,6 +200,18 @@ function acceptPdf(
   return { snapshot: projected.snapshot, plan }
 }
 
+/** The cheap render-time pre-flight, shared with the frozen projection. */
+function inspectPdfEnvelope(
+  binding: DashboardPackageBinding | null,
+  capture: ManagedExportCaptureInput | null,
+): ManagedDashboardPdfBlock | null {
+  if (!binding || !capture) return null
+  if (binding.snapshot.charts.length === 0) return block('layout')
+  const inspection = inspectManagedExportCapture(capture, { kind: 'pdf' })
+  if (inspection.ok) return null
+  return block(reasonForRefusal(inspection.reason), inspection.chartIds, inspection.message)
+}
+
 /** Map 004's projection refusal onto the action's own pre-flight vocabulary. */
 function reasonForRefusal(reason: string): ManagedDashboardPdfBlockReason {
   switch (reason) {
@@ -232,6 +245,11 @@ export function useManagedDashboardPdfAction(input: UseManagedDashboardPdfAction
   const ports = input.ports ?? MANAGED_DASHBOARD_PDF_BROWSER_PORTS
   const [pending, setPending] = useState(false)
   const [refusal, setRefusal] = useState<ManagedExportJobRefusal | null>(null)
+  const [pressBlock, setPressBlock] = useState<{
+    binding: DashboardPackageBinding
+    capture: ManagedExportCaptureInput
+    block: ManagedDashboardPdfBlock
+  } | null>(null)
   const controller = useRef<AbortController | null>(null)
   const mounted = useRef(true)
 
@@ -245,14 +263,30 @@ export function useManagedDashboardPdfAction(input: UseManagedDashboardPdfAction
   }, [])
 
   const planner = planFor ?? planManagedDashboardPdf
-  const acceptance = useMemo(() => acceptPdf(commands, binding, capture, planner), [commands, binding, capture, planner])
-  const blocked = acceptance !== null && 'reason' in acceptance ? acceptance : null
-  const accepted = acceptance !== null && 'snapshot' in acceptance ? acceptance : null
+  // Render-time admission is the cheap shared inspection only: no frozen
+  // snapshot and no planner run until the user actually issues the export.
+  const renderBlock = useMemo(
+    () => inspectPdfEnvelope(binding, capture),
+    [binding, capture],
+  )
+  const activePressBlock = pressBlock !== null &&
+    pressBlock.binding === binding && pressBlock.capture === capture
+    ? pressBlock.block : null
+  const blocked = renderBlock ?? activePressBlock
   const busy = commands.isBusy()
-  const available = accepted !== null && (!busy || pending)
+  const available = binding !== null && capture !== null &&
+    renderBlock === null && activePressBlock === null && (!busy || pending)
 
   const exportPdf = useCallback(async (): Promise<void> => {
-    if (!available || !capture || !accepted || !binding || pending) return
+    if (!available || !capture || !binding || pending) return
+    // Freeze/plan exactly once on invocation; a refusal discovered here becomes
+    // the same blocked result and issues no command.
+    const acceptance = acceptPdf(commands, binding, capture, planner)
+    if (acceptance === null) return
+    if ('reason' in acceptance) {
+      setPressBlock({ binding, capture, block: acceptance })
+      return
+    }
     const abort = new AbortController()
     controller.current = abort
     setPending(true)
@@ -272,7 +306,7 @@ export function useManagedDashboardPdfAction(input: UseManagedDashboardPdfAction
         // The product caption copy (task 161 V2), from the committed resource.
         captions: resolveFigureCaptions(binding.package_key),
         signal: abort.signal,
-        budget: { pageCount: accepted.plan.pageCount },
+        budget: { pageCount: acceptance.plan.pageCount },
       })
     } catch {
       // 005 maps its own failures to typed refusals; a throw here can only be an
@@ -305,7 +339,7 @@ export function useManagedDashboardPdfAction(input: UseManagedDashboardPdfAction
       commands.releaseArtifactUrl(outcome.artifact.url)
     }
     setPending(false)
-  }, [accepted, available, binding, capture, commands, pending, ports])
+  }, [available, binding, capture, commands, pending, planner, ports])
 
   return {
     available,

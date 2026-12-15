@@ -182,6 +182,7 @@ class DashboardPackageQueryRequest(QueryContract):
         default_factory=list, max_length=MAX_SELECTION_VALUES
     )
     profile_year: int | None = None
+    all_profile_years: bool = False
     active_week_threshold: NonNegativeFinite | None = None
     options: list[QueryOptionControl] = Field(
         default_factory=list, max_length=MAX_OPTION_CONTROLS
@@ -197,6 +198,8 @@ class DashboardPackageQueryRequest(QueryContract):
         values: dict[str, object] = handler(self)
         if "entity_scope" not in self.model_fields_set:
             values.pop("entity_scope", None)
+        if not self.all_profile_years:
+            values.pop("all_profile_years", None)
         return values
 
     @model_validator(mode="after")
@@ -208,6 +211,19 @@ class DashboardPackageQueryRequest(QueryContract):
             raise ValueError("chart_ids must not repeat")
         if len(self.options) != len({item.control_id for item in self.options}):
             raise ValueError("option control ids must not repeat")
+        if self.all_profile_years:
+            if self.profile_year is not None:
+                raise ValueError(
+                    "all_profile_years cannot be combined with profile_year"
+                )
+            if self.chart_ids == []:
+                raise ValueError(
+                    "all_profile_years requires at least one structure chart"
+                )
+            if self.options:
+                raise ValueError(
+                    "all_profile_years cannot be combined with options"
+                )
         charts_requested = self.chart_ids is None or bool(self.chart_ids)
         if charts_requested and self.audience is None:
             raise ValueError("audience is required for any chart query")
@@ -772,6 +788,7 @@ class DashboardPackageQueryResponse(_QueryResponseContract):
     total_returned_rows: int = Field(default=0, ge=0)
     output_limit_reached: bool = False
     entity_scope: QueryEntityScope | None = None
+    profile_years: list[int] | None = None
 
     @model_serializer(mode="wrap")
     def serialize_response(
@@ -781,6 +798,8 @@ class DashboardPackageQueryResponse(_QueryResponseContract):
         values: dict[str, object] = handler(self)
         if self.entity_scope is None:
             values.pop("entity_scope", None)
+        if self.profile_years is None:
+            values.pop("profile_years", None)
         return values
 
 

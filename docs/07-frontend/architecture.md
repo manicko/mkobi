@@ -504,13 +504,17 @@ The V2 host keeps a **draft** and an **applied** selection per mounted actor and
 dashboard. `draft` is edited by the controls; `applied` alone feeds the scoped
 chart request builders, the saved record, the summary and the export capture, so
 a main-filter edit cannot dispatch a request structurally, rather than being
-guarded after the fact. The profile year is the single exception: a year change
-commits immediately into `applied` — built from `applied`, never from the dirty
-draft — with no Apply click and no market read, dispatching exactly one structure
-read with the last applied main filters while any dirty main-filter edit stays in
-the draft. A year commit during `restorePending` is rejected, and a `null`
-deselect is a valid commit meaning "no explicit year", which omits
-`profile_year` from the structure key.
+guarded after the fact. The profile year is the single exception
+([`DIA-5`](../00-overview/decision-register.md#dashboard-interaction-and-rendering)):
+a year change commits immediately into `applied` — built from `applied`, never
+from the dirty draft — with no Apply click and no chart read. The chart requests
+derive from the applied main-filter projection, which excludes the year, and the
+V2 structure chart read carries `all_profile_years: true` once for the whole
+context; a year change then selects the cached per-year projection client-side
+with zero HTTP and database reads while any dirty main-filter edit stays in the
+draft. A year commit during `restorePending` is rejected, and a `null` deselect
+is a valid commit meaning "no explicit year", which resolves to the latest
+available year (or presents no year when the response has none).
 
 | Concern | Module | Notes |
 | --- | --- | --- |
@@ -535,8 +539,9 @@ This subsection is the approved standard for every dashboard template that rende
 charts, not for the Theiss dashboard alone. Its rulings are
 [`DIA-1`](../00-overview/decision-register.md#dashboard-interaction-and-rendering),
 [`DIA-2`](../00-overview/decision-register.md#dashboard-interaction-and-rendering),
-[`DIA-3`](../00-overview/decision-register.md#dashboard-interaction-and-rendering) and
-[`DIA-4`](../00-overview/decision-register.md#dashboard-interaction-and-rendering)
+[`DIA-3`](../00-overview/decision-register.md#dashboard-interaction-and-rendering),
+[`DIA-4`](../00-overview/decision-register.md#dashboard-interaction-and-rendering) and
+[`DIA-5`](../00-overview/decision-register.md#dashboard-interaction-and-rendering)
 in the decision register. Where this subsection describes today's code, it says
 so; nothing below is a description of shipped behaviour unless it is marked as
 current. Every statement carries one of five statuses: approved requirement,
@@ -546,16 +551,21 @@ current behaviour, known gap, planned remediation or verified compliance.
 reach the chart data or the chart rendering pipeline. Charts update only on an
 explicit Apply, or on a
 separately declared chart lifecycle event that is unrelated to draft editing. The
-one approved exception already shipped is the profile-year commit: a year change
-commits immediately into `applied` — built from `applied`, never from the dirty
-draft — dispatching exactly one structure read and no market read, while dirty
-main-filter edits stay in the draft.
+one approved exception is the profile-year commit
+([`DIA-5`](../00-overview/decision-register.md#dashboard-interaction-and-rendering)):
+a year change commits immediately into `applied` — built from `applied`, never
+from the dirty draft — with no chart read and no market read; the structure read
+requests every available year once under a year-independent key, and a year
+change selects the cached per-year projection client-side while dirty main-filter
+edits stay in the draft.
 
 **Immediate local interaction — approved requirement.** A local control MUST
 acknowledge the user's action before any network result. A draft edit is
 local-only state: no response,
 validity snapshot or load state may be a precondition for the control showing the
-new value or its own state.
+new value or its own state. A profile-year commit updates the control state
+immediately and swaps the chart presentation only after the committed control
+state has had a paint opportunity ([`DIA-5`](../00-overview/decision-register.md#dashboard-interaction-and-rendering)).
 
 **Render isolation and stable identities — approved requirement
 ([`DIA-1`](../00-overview/decision-register.md#dashboard-interaction-and-rendering)).**
@@ -594,19 +604,31 @@ The requirement above is unchanged. Every statement below carries its own status
 standard binds that does not meet it, and *planned remediation* is the task that
 owns closing it. None of it is verified compliance.
 
-**Render isolation — current behaviour (task 369).** A draft edit dispatches no
-chart read and produces no plot render while the applied selection and every
-legitimate chart input are unchanged. `ManagedChartCard` is memoised and every
-prop is referentially stable: the host memoises the per-chart figure inputs, the
-caption object, the pair frames and the export capture, `ManagedChartRenderer`
-memoises its Plotly `layout` and `config`, and `PlotlyComponent` memoises the
-objects it hands `react-plotly.js`. The behaviour is observable twice: a
+**Render isolation — current behaviour (tasks 369 and plan 105).** A draft edit
+dispatches no chart read and produces no plot render while the applied selection
+and every legitimate chart input are unchanged. `ManagedChartCard` is memoised
+and every prop is referentially stable: the host memoises the per-chart figure
+inputs, the caption object, the pair frames and the content-keyed export capture
+(no write-only `applied` dependency), and the card receives a stable
+`readExportCapture` reader plus an `exportCaptureReady` flag rather than a
+changing capture prop. `ManagedChartRenderer` memoises its Plotly `layout` and
+`config`, and `PlotlyComponent` memoises the objects it hands `react-plotly.js`.
+The PDF action no longer freezes a snapshot or runs the page planner in render:
+its render-time admission is the cheap shared capture inspection and the frozen
+snapshot plus planner run once on press. The current structure year is projected
+from the one loaded all-years response (`structureResponseForYear`, memoised per
+response and presented year) for `results`, `segments`/paired figures, export
+capture and year evidence; the raw response remains the retention/query identity.
+A year click therefore issues zero HTTP reads, renders no card on the control
+commit, and after the post-paint boundary replots only the structure charts once
+each; market charts stay untouched. The behaviour is observable twice: a
 DEV-only probe (`window.__mkobiPlotlyReactProbe`) counts completed `Plotly.react`
 calls, and a test-only comparator counter (`resetPlotRenderCount` /
 `readPlotRenderCount`) reproduces the wrapper's re-plot predicate. Measured on
-the eleven-chart Theiss dashboard: 0 `Plotly.react` calls for a draft edit, and
-Apply re-plots each chart exactly once. Neither the probe nor the counter is in
-the production bundle.
+the eleven-chart Theiss dashboard: 0 `Plotly.react` calls for a draft edit, Apply
+re-plots each chart exactly once, and a year switch sends zero requests and
+re-plots only the structure charts after the control paint boundary. Neither the
+probe nor the counter is in the production bundle.
 
 **Dependency declaration — current behaviour (tasks 371 and 374).** The backend
 publishes `context_slots` per option control: the request slots that control's
@@ -652,17 +674,37 @@ zero (the card draws no coverage line for it). Chart reads keep
 must contain is the managed query document's rule, owned by task 380; this page
 records only the shipped behaviour.
 
-**Regression protection — current behaviour (task 377); option-read protection
-owned by task 378.** `managedDashboardInteractionContract.test.tsx` is the shared,
-template-agnostic contract suite that protects `DIA-1`, `DIA-2` and `DIA-3` on
-the shared managed surface. It drives the real managed host and fails on a
-draft-driven chart read or plot render, a client-inferred invalidation set, a
-whole-store gate or a pending-request Apply block, and on an out-of-order response
-that overwrites newer state or evidence. Its cases include the draft-edit guard,
-the declared-only entity, dimension-mode and category re-reads, both Apply
-outcomes, the rapid-edit guard and the applied-only export capture. The
-option-read contract and benchmark protection belongs to task 378. Protection is
-not compliance: task 382 owns the verdict.
+**Year presentation and export capture — current behaviour (plan 105,
+[`DIA-5`](../00-overview/decision-register.md#dashboard-interaction-and-rendering)).**
+`usePostPaintYearReveal` owns the presented year. A year commit updates the
+control immediately while the chart projection stays on the previously presented
+year; a double-`requestAnimationFrame` after-paint scheduler then reveals the new
+year, coalescing rapid clicks to the latest committed year, cancelling a no-op
+reveal, cancelling on unmount, and presenting the resolved active year
+synchronously on initial load, restore, Apply or a main-filter/generation/
+authority change. While a reveal is pending no loading indicator is shown because
+nothing is loading. `segments`, paired geometry (`pairSources` → `pairFrames` →
+`chartFigures`), year evidence and `exportCapture.structureResponse` all read the
+projected response, so a paired figure cannot take its segment order from another
+year's repeated entry. Export PNG uses the same invariant capture source through
+the stable reader; the PDF action keeps its existing one-command, busy, abort,
+URL-lifetime and refusal contract while moving snapshot/planner work from render
+to press.
+
+**Regression protection — current behaviour (task 377, extended by plan 105);
+option-read protection owned by task 378.** `managedDashboardInteractionContract.test.tsx`
+is the shared, template-agnostic contract suite that protects `DIA-1`, `DIA-2`,
+`DIA-3` and the structure-year/export behaviour of `DIA-5` on the shared managed
+surface. It drives the real managed host and fails on a draft-driven chart read
+or plot render, a client-inferred invalidation set, a whole-store gate or a
+pending-request Apply block, and on an out-of-order response that overwrites
+newer state or evidence. Its cases include the draft-edit guard, the
+declared-only entity, dimension-mode and category re-reads, both Apply outcomes,
+the rapid-edit guard, the zero-request year switch with the control painted
+before the structure-only plot render, the presented-year export capture and the
+fail-safe missing-declaration case. The option-read contract and benchmark
+protection belongs to task 378. Protection is not compliance: task 382 owns the
+verdict.
 
 **Known gaps.** The standard binds every dashboard template that renders charts,
 not the Theiss dashboard alone. The task 375 compliance audit, judging the

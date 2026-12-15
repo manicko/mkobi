@@ -89,7 +89,8 @@ the presence of `entity_scope`, including explicit `null`.
 | `advertisers` | `list[str]` | `[]` | Advertiser membership filter. Max 10,000. |
 | `date_interval` | `QueryDateInterval \| null` | `null` | Inclusive `{start, end}`; reversed dates refused (422). Constrains V2 G11; V1 G11 retains its business-clock ISO window. |
 | `display_brands` | `list[str]` | `[]` | Selected brands retain distinct identities; other brands pool into `OTHERS`. Max 10,000. |
-| `profile_year` | `int \| null` | `null` | V2 structure year for G05–G11, intersected with the global interval; omitted year resolves to the latest eligible year. V1 G11 ignores it. |
+| `profile_year` | `int \| null` | `null` | Single-year V2 structure year for G05–G11 (and V1 G11 compatibility), intersected with the global interval; omitted year resolves to the latest eligible year. V1 G11 ignores it. Retained for existing single-year callers; a `all_profile_years` request must leave it `null`. |
+| `all_profile_years` | `bool` | `false` | Requests every available structure year for all requested structure charts in one response (`profile_years` plus chart-order × year-ascending normal `ChartResult`s). Serialized only when `true`; forbidden with `profile_year`, options-only `chart_ids: []`, non-structure charts or `chart_ids: null` resolving to non-structure charts, absent `entity_scope` (V1), or non-empty `options` (422 `VALIDATION_ERROR`). |
 | `active_week_threshold` | `float \| null` | `null` | Non-negative scatter qualifying-week threshold; affects the active-week denominator, not eligible observations. |
 | `options` | `list[QueryOptionControl]` | `[]` | Contextual option discovery requests. Max 8. |
 | `expected_generation` | `ExpectedGeneration \| null` | `null` | Optional stale-client guard. |
@@ -197,12 +198,75 @@ in [Configuration](../06-backend/configuration.md#environment-variables).
 | `total_returned_rows` | `int` | Returned rows/points/endpoints across complete charts. |
 | `output_limit_reached` | `bool` | Whether any chart was refused by the output budget. |
 | `entity_scope` | `QueryEntityScope`, V2 only | The accepted V2 scope; absent from retained V1 responses. |
+| `profile_years` | `list[int] \| null` | Optional sorted ascending available structure-year list for an `all_profile_years` response; serialized only when not `null`, absent from responses to ordinary single-year requests. |
 
 A `TypedValue` is either a finite numeric `value` with `reason:null`, or
 `value:null` with an explicit reason. Known zero remains numeric zero. Chart
 states `complete`, `empty`, `output_limit`, and `unavailable` remain distinct;
 see [row statuses](../09-database/enums.md#19-dashboardqueryrowstatus) and
 [value reasons](../09-database/enums.md#21-dashboardqueryvaluereason).
+
+**Multi-year structure read (`all_profile_years`) contract:**
+
+- **Available years.** The server reads `profile_years` once on the
+  `_market_rank_source` graph under the global structure row context — audience,
+  `entity_scope.category_ids`, the display entities' effect on the row scope,
+  `date_interval` intersection and measure context — the same row context
+  `latest_profile_year` uses. On Theiss this rank graph coincides with the year
+  option page's common graph, but availability is defined by the rank-graph
+  context and is not a universal equality for arbitrary packages. The list is
+  sorted ascending and distinct. When no year is available, `profile_years` is
+  `[]` and the response carries one `EMPTY` `ChartResult` per requested
+  structure chart with the unbounded structure scope (`profile_year: null`,
+  `date_start: null`, `date_end: null`), mirroring the single-year
+  `latest_profile_year → None` path.
+- **Order and per-year parity.** For a non-empty `profile_years`, `charts`
+  contains one ordinary `ChartResult` per requested structure chart per
+  available year in deterministic **chart order × year ascending** order (each
+  requested chart's years form an ascending block, in requested chart order).
+  Repeated `chart_id`s are expected only in this mode; each entry is
+  distinguished by `scope.profile_year`. Every entry has the exact payload the
+  existing single-year request returns for that chart and year: status, clipped
+  `date_start`/`date_end`, groups, rows, segment order, annotations, profile
+  scatter points/centres and `metric_coverage`, including empty/absent years,
+  rows-with-zero-rendered-segments years, G05 duration-family behaviour and G11
+  per-year scatter/coverage parity. No new `ChartResult` shape is introduced.
+- **Response totals and global coverage.** `total_returned_rows` is the sum over
+  all entries; `output_limit_reached` is true when any entry is `output_limit`;
+  response-level `coverage` is computed once by the existing
+  `_coverage`/`observed_range` and remains audience/global-range evidence, not
+  per-year evidence. `generation`, `context` and `entity_scope` are unchanged.
+- **Single-pass execution and budget.** The service resolves available years
+  once, resolves the per-year scopes from the existing clipping rule, and
+  executes each existing reduction once with year-partitioned SQL plus one
+  per-year rank statement (`market_entity_rank_by_year`) and the unchanged
+  `observed_range`. Statement count is constant in the number of available
+  years (no per-year loop or fallback statement). Budget accounting processes
+  entries chart order × year ascending with the existing
+  `min(max_rows_per_graph, remaining_budget)` rule; a refused entry carries its
+  exact `true_row_count`/`output_limit`, consumes no returned-row budget, and
+  carries the same `metric_coverage` presence or absence as its single-year
+  branch. Years are never silently truncated.
+- **Unchanged boundaries.** Single-year `profile_year` and V1 paths keep their
+  exact semantics and payloads; options-only requests (`chart_ids: []`) keep
+  their existing shape/behaviour and never support `all_profile_years`;
+  `all_profile_years` is refused with 422 (`VALIDATION_ERROR`) for
+  `profile_year` non-null, options-only, absent `entity_scope`, any non-structure
+  requested chart, `chart_ids: null` when the binding includes non-structure
+  charts, or non-empty `options`. Missing/unknown chart IDs, control errors,
+  duplicate mappings and malformed requests retain their existing 422 cases;
+  generation conflicts remain 409 and authorization/snapshot isolation remain
+  unchanged.
+- **Client response-echo rules.** A client validating an all-years response
+  requires `profile_years` to be present, an array of finite integers, sorted
+  ascending and distinct (empty permitted). For non-empty `profile_years`, the
+  chart sequence must be the requested `chart_ids` repeated per year block in
+  chart order × year ascending, with each entry's `scope.profile_year` equal to
+  its block year and each per-chart year block ascending. For `profile_years: []`,
+  there must be exactly one entry per requested chart id in requested order with
+  `scope.profile_year === null` — never zero charts. The existing
+  authority/generation/entity-scope/options echo checks apply to both branches,
+  and non-all-years requests keep the exact `chart_ids` sequence equality.
 
 **Per-chart metric coverage (`ChartResult.metric_coverage`):**
 
@@ -460,13 +524,15 @@ not establish complete source ingestion.
 
 ## Interaction and computation contract
 
-This section is an **approved requirement**, shipped by tasks 369–374 and
-benchmarked by task 378, but **not yet verified compliant**. It records the
-maintainer ruling of 2026-12-11, kept as
+This section is an **approved requirement**, shipped by tasks 369–374 and plan
+105 (profile-year read/presentation), and benchmarked by task 378, but **not yet
+verified compliant**. It records the maintainer rulings of 2026-12-11 and
+2026-12-15, kept as
 [`DIA-1`](../00-overview/decision-register.md#dashboard-interaction-and-rendering),
 [`DIA-2`](../00-overview/decision-register.md#dashboard-interaction-and-rendering),
-[`DIA-3`](../00-overview/decision-register.md#dashboard-interaction-and-rendering) and
-[`DIA-4`](../00-overview/decision-register.md#dashboard-interaction-and-rendering) in
+[`DIA-3`](../00-overview/decision-register.md#dashboard-interaction-and-rendering),
+[`DIA-4`](../00-overview/decision-register.md#dashboard-interaction-and-rendering) and
+[`DIA-5`](../00-overview/decision-register.md#dashboard-interaction-and-rendering) in
 the decision register. The remediation is milestone
 [`DAI-01`](../roadmap/r-05-dashboard-interaction-architecture.md#dai-01) (tasks
 369–382); the frontend half of the standard is
@@ -672,6 +738,46 @@ and reports before/after evidence; until it does, the 200 ms p95 is an approved
 target and the measured miss is the shipped behaviour. The pointer and its numbers
 live only while the committed benchmark record lives; if that record is retired,
 this envelope retires with it.
+
+### Profile-year structure read and client-side switch (`DIA-5`)
+
+**Approved requirement.** The profile-year commit remains the one declared chart
+lifecycle event that promotes its own applied slot immediately without Apply and
+built from `applied`. A V2 structure chart read MUST request every available
+structure year once (`all_profile_years: true`, no `profile_year`) under a
+structure query key that excludes the year; after that payload is loaded a year
+change MUST select the selected year's structure slice from the cached response
+with zero HTTP and database reads while production `context_slots` declarations
+exclude `profile_year`. The `DIA-2` fail-safe for absent/unsupported declarations
+may dispatch an options-only read on a year change but MUST never dispatch a
+chart read. The year control state MUST paint before the structure chart
+presentation swap, which runs behind a real after-paint boundary and redraws only
+the structure charts; market charts and unchanged cards stay untouched. The raw
+all-years response remains the retention/query-identity object while every
+chart-facing consumer (`results`, `segments`/paired geometry, export capture and
+year evidence) reads the memoized presented-year projection. Export capture
+identity keys on capture content rather than `applied`, and PDF snapshot/planner
+work runs on press, not render.
+
+**Shipped (plan 105).** `managedDashboardApi.ts` emits the all-years structure
+body and validates the response echo; `managedDashboardStructureYear.ts` owns
+year availability, active-year resolution and the memoized projection;
+`ManagedDashboardView.tsx` derives chart request identities from the main-filter
+projection and reserves the raw response for retention/generation/context/options/
+coverage/query identity; `usePostPaintYearReveal.ts` implements the double-frame
+after-paint reveal with coalescing, cancellation, sync precedence and hidden-tab
+waiting; `managedDashboardExportSnapshot.ts` exposes the shared cheap inspection
+used by `captureManagedExportSnapshot` and the lazy PDF action; and
+`ManagedChartCard`/`useManagedChartPngAction` use the stable
+`readExportCapture`/`exportCaptureReady` seam. Single-year `profile_year`, V1 and
+options-only semantics are unchanged.
+
+**Qualification and verification.** Zero requests on a year switch holds under
+the production declarations (every shipped V2 control excludes `profile_year`
+from `context_slots`); the fail-safe missing-declaration case is documented in
+`DIA-5` and covered by the interaction contract suite. Task 382 owns the
+compliance verdict; this subsection records shipped behaviour and approved
+requirements, not verified compliance.
 
 ---
 

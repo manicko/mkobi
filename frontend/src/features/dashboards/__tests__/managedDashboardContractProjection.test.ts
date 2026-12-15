@@ -135,6 +135,23 @@ describe('generated wire shape parity', () => {
     expectTypeOf<DashboardPackageQueryResponse>().toMatchTypeOf<ManagedQueryWireResponse>()
   })
 
+  it('publishes the all-years request flag and year list as optional fields', () => {
+    const document = readOpenApiDocument()
+    const request = document.components.schemas.DashboardPackageQueryRequest
+    const response = document.components.schemas.DashboardPackageQueryResponse
+
+    expect(request.required ?? []).not.toContain('all_profile_years')
+    expect(request.properties?.all_profile_years).toBeDefined()
+    expect(request.properties?.all_profile_years?.default).toBe(false)
+    expect(response.required ?? []).not.toContain('profile_years')
+    expect(response.properties?.profile_years).toBeDefined()
+
+    expectTypeOf<DashboardPackageQueryRequest['all_profile_years']>().toEqualTypeOf<boolean | undefined>()
+    expectTypeOf<ManagedQueryWireRequest['all_profile_years']>().toEqualTypeOf<boolean | undefined>()
+    expectTypeOf<DashboardPackageQueryResponse['profile_years']>().toEqualTypeOf<number[] | null | undefined>()
+    expectTypeOf<ManagedQueryWireResponse['profile_years']>().toEqualTypeOf<number[] | null | undefined>()
+  })
+
   it('publishes the option-context slot declaration on every control (task 374)', () => {
     const document = readOpenApiDocument()
     const slots = document.components.schemas.OptionContextSlot

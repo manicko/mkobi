@@ -300,18 +300,24 @@ the draft only, so a sequence of edits dispatches no chart request at all.
 
 One **Apply** action commits the whole draft for the top panel and a chart
 section's main filters; **Discard** returns the draft to the applied selection.
-The **profile year** is the one exception: selecting it commits its own applied
-slot immediately, without an Apply click. Only the year slot moves, built from
-the applied selection, so one structure read is issued with the last applied
-main filters while any dirty main-filter edit stays in the draft. Deselecting
-the pressed year commits "no explicit year": the structure key omits
-`profile_year` and the server resolves the default. Apply is disabled only while
-the required audience's validity under the current context is not `true`, while
-a known-invalid value would be dispatched, or while a control with a
-non-empty selection whose declared option context moved has no fresh evidence; a
-pending read for an unaffected control does not disable it. A refusal is surfaced
-next to the control instead of being silently ignored. This is current behaviour:
-the approved rule is `DIA-3`, stated normatively in
+The **profile year** is the one exception ([`DIA-5`](../00-overview/decision-register.md#dashboard-interaction-and-rendering)):
+selecting it commits its own applied slot immediately, without an Apply click,
+and built from the applied selection while any dirty main-filter edit stays in
+the draft. The V2 structure chart request carries `all_profile_years: true`
+(and no `profile_year`) once for the loaded context; a later year selection
+switches the presented slice entirely client-side from that cached response with
+**zero** HTTP and database reads. The year control state commits and paints
+first; the chart presentation swap (structure charts only, market untouched)
+runs after an after-paint boundary. Deselecting the pressed year commits "no
+explicit year": the presented slice resolves to the latest available year (or no
+year when the response has none). A saved selection restores the saved year slice
+from the same loaded payload without a separate year request. Apply is disabled
+only while the required audience's validity under the current context is not
+`true`, while a known-invalid value would be dispatched, or while a control with
+a non-empty selection whose declared option context moved has no fresh evidence;
+a pending read for an unaffected control does not disable it. A refusal is
+surfaced next to the control instead of being silently ignored. This is current
+behaviour: the approved rules are `DIA-3` and `DIA-5`, stated normatively in
 [Frontend Architecture → Dashboard interaction standard](architecture.md#dashboard-interaction-standard-normative),
 and compliance is unverified until task 382 reports.
 Applying an unchanged draft sends no request and writes no storage record. An
@@ -319,8 +325,8 @@ accepted change re-reads only the scopes whose request actually changed:
 
 | Applied change | Scopes re-read |
 | --- | --- |
-| profile year only (committed immediately) | structure |
-| measure, date interval, audience, category or entity selection (Apply) | market and structure |
+| profile year only (committed immediately) | none — cached all-years structure projection |
+| measure, date interval, audience, category or entity selection (Apply) | market and structure (structure request asks for all available years once) |
 | unchanged draft | none |
 
 **Current behaviour (tasks 373 and 374).** The gate above is the evidence-based
@@ -400,11 +406,12 @@ screen, captioned with that *applied* selection, until a replacement pair is
 accepted. While a replacement loads, an updating indicator names the selection
 being produced. A failed Apply keeps the retained charts and the draft edits, and
 shows the chart error with a **Retry** that re-runs exactly the scopes that
-failed — a year-only failure retries the structure scope only. Superseded
-responses, a lost session authority, a reset and a replacement publication are
-still refused by the existing fences, so a retained chart never outlives the
-generation it was accepted for. The summary and the exports follow the visible
-accepted pair, not the draft.
+failed — a structure-only failure retries the structure scope only. A year
+switch issues no read and has no request failure to retry. Superseded responses,
+a lost session authority, a reset and a replacement publication are still refused
+by the existing fences, so a retained chart never outlives the generation it was
+accepted for. The summary and the exports follow the visible accepted pair and
+the presented structure year, not the draft.
 
 **Option panel.** The category and entity multiselects open as one checkbox list
 that stays open while values are checked; selecting a value neither closes the

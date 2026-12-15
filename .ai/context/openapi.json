@@ -2492,6 +2492,11 @@
             "title": "Advertisers",
             "type": "array"
           },
+          "all_profile_years": {
+            "default": false,
+            "title": "All Profile Years",
+            "type": "boolean"
+          },
           "audience": {
             "anyOf": [
               {
@@ -2652,6 +2657,20 @@
             "default": false,
             "title": "Output Limit Reached",
             "type": "boolean"
+          },
+          "profile_years": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "integer"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Profile Years"
           },
           "total_returned_rows": {
             "default": 0,

@@ -61,6 +61,28 @@ function binding(): DashboardPackageBinding {
   }
 }
 
+/** The same V2 fixture with one declared structure chart, so a structure request has a chart set. */
+function structureBinding(): DashboardPackageBinding {
+  const b = binding()
+  b.snapshot.charts.push({
+    id: 'channels', code: 'G06', title: 'Channel mix', kind: 'share_bar',
+    orientation: 'v', period: 'profile_year', dimensions: ['group', 'channel'],
+    measure_ids: ['rating'], denominator: 'display_group', segment_labels: 'percent',
+    segment_field: 'channel',
+  })
+  b.snapshot.filters = b.snapshot.filters.map((filter) => filter.id === 'profile'
+    ? { ...filter, chart_ids: ['channels'] } : filter)
+  b.snapshot.layout = {
+    top_filter_ids: ['audience'],
+    stack_on_narrow_screens: true,
+    sections: [
+      { id: 'overview', chart_ids: ['annual'], filter_ids: [] },
+      { id: 'structure', chart_ids: ['channels'], filter_ids: ['profile'] },
+    ],
+  }
+  return b
+}
+
 const dataState: DashboardPackageDataState = { published_revision: 3, reset_epoch: 2, status: 'compatible' }
 
 /** An in-memory storage port that also counts the commits it accepted. */
@@ -291,7 +313,7 @@ describe('managed v2 draft and applied selections', () => {
 describe('managed v2 profile-year commit', () => {
   /** A binding with a date-interval control so the applied interval can be asserted. */
   function requestBinding(): DashboardPackageBinding {
-    const base = binding()
+    const base = structureBinding()
     base.snapshot.filters.push({
       id: 'period', label: 'Period', kind: 'date_interval', binding: 'row', field: 'date',
       scope: 'global', chart_ids: [],
@@ -319,7 +341,7 @@ describe('managed v2 profile-year commit', () => {
   }
 
   it('commits only the applied profile year, copying applied and leaving the dirty draft edit', () => {
-    const b = binding()
+    const b = structureBinding()
     const { storage, writes } = memoryStorage()
     const { result } = mountWithAudience(b, storage)
     // A main-filter edit stays in the draft and never reaches `applied`.
@@ -336,11 +358,13 @@ describe('managed v2 profile-year commit', () => {
     expect(result.current.draft.profile).toBe(2025)
     expect(result.current.draft.category).toEqual(['Retail'])
     expect(result.current.dirty).toBe(true)
-    // The structure body carries the applied category ids and the new year.
+    // The structure body carries the applied category ids and asks for every
+    // available year in one request, never the local year.
     const structure = buildManagedV2ChartRequest({
       binding: b, selections: result.current.applied, scope: 'structure', expectedGeneration,
     })
-    expect(structure.profile_year).toBe(2025)
+    expect(structure).not.toHaveProperty('profile_year')
+    expect(structure.all_profile_years).toBe(true)
     expect(structure.entity_scope.category_ids).toEqual([])
     expect(writes).toHaveLength(writesBefore + 1)
     expect(savedSelections(storage)).toMatchObject({ audience: 'Adults 18+', category: [], profile: 2025 })
@@ -393,7 +417,7 @@ describe('managed v2 profile-year commit', () => {
   })
 
   it('commits a null deselect as no explicit year and refreshes the record', () => {
-    const b = binding()
+    const b = structureBinding()
     const { storage, writes } = memoryStorage()
     const { result } = mountWithAudience(b, storage)
     act(() => { result.current.commitProfileYear(2025) })
@@ -409,31 +433,38 @@ describe('managed v2 profile-year commit', () => {
     const structure = buildManagedV2ChartRequest({
       binding: b, selections: result.current.applied, scope: 'structure', expectedGeneration,
     })
-    // No explicit year: the structure key omits it and the server resolves the default.
+    // No explicit year: the structure chart read carries no local year and asks
+    // for every available year instead.
     expect(structure).not.toHaveProperty('profile_year')
+    expect(structure.all_profile_years).toBe(true)
   })
 
-  it('moves only the structure request per new year and reuses the applied state on a repeat', () => {
-    const b = binding()
+  it('keeps both chart requests identical per new year and reuses the applied state on a repeat', () => {
+    const b = structureBinding()
     const { storage } = memoryStorage()
     const { result } = mountWithAudience(b, storage)
     const marketBefore = buildManagedV2ChartRequest({
       binding: b, selections: result.current.applied, scope: 'market', expectedGeneration,
     })
+    const structureBefore = buildManagedV2ChartRequest({
+      binding: b, selections: result.current.applied, scope: 'structure', expectedGeneration,
+    })
     expect(marketBefore).not.toHaveProperty('profile_year')
+    expect(structureBefore).not.toHaveProperty('profile_year')
+    expect(structureBefore.all_profile_years).toBe(true)
 
     act(() => { result.current.commitProfileYear(2025) })
     const appliedYear = result.current.applied
     const marketAfter = buildManagedV2ChartRequest({
       binding: b, selections: result.current.applied, scope: 'market', expectedGeneration,
     })
-    // The market body is byte-identical across the year, so no market read is due:
-    // only the structure key carries the year and moves (a single structure read).
-    expect(marketAfter).toEqual(marketBefore)
-    const structure = buildManagedV2ChartRequest({
+    const structureAfter = buildManagedV2ChartRequest({
       binding: b, selections: result.current.applied, scope: 'structure', expectedGeneration,
     })
-    expect(structure.profile_year).toBe(2025)
+    // Neither body moves with the year: the structure read already holds every
+    // available year, so no chart read is due for a year change.
+    expect(marketAfter).toEqual(marketBefore)
+    expect(structureAfter).toEqual(structureBefore)
 
     // A repeat of the already applied year is a no-op, so the same key is reused.
     act(() => { result.current.commitProfileYear(2025) })
@@ -455,7 +486,8 @@ describe('managed v2 profile-year commit', () => {
     const structure = buildManagedV2ChartRequest({
       binding: b, selections: result.current.applied, scope: 'structure', expectedGeneration,
     })
-    expect(structure.profile_year).toBe(2025)
+    expect(structure).not.toHaveProperty('profile_year')
+    expect(structure.all_profile_years).toBe(true)
     expect(structure.date_interval).toEqual(interval)
   })
 })

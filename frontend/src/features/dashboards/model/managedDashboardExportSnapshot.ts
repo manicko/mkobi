@@ -748,21 +748,39 @@ function positionFor(
   })
 }
 
+interface ManagedExportDeclaredPosition {
+  chart: PackageChartDefinition
+  section: PackageLayoutSection
+}
+
+/** The raw, unfrozen evidence a valid capture inspection carries forward. */
+export interface ManagedExportInspectionSuccess {
+  ok: true
+  marketResponse: DashboardPackageQueryResponse
+  structureResponse: DashboardPackageQueryResponse
+  included: readonly ManagedExportDeclaredPosition[]
+  resultById: ReadonlyMap<string, ChartResult>
+  resolvedYear: number | null
+  needsYear: boolean
+}
+
+/** The cheap pre-flight inspection outcome: raw evidence or a typed refusal. */
+export type ManagedExportInspection = ManagedExportInspectionSuccess | ManagedExportRefusal
+
 /**
- * Capture one coherent export snapshot, or a typed refusal.
+ * Cheap, side-effect-free pre-flight inspection of an export capture.
  *
- * Synchronous and side-effect free: it reads only the supplied accepted state
- * and returns frozen copies, so later mutation of the caller's objects (or a
- * palette change) cannot alter a snapshot already handed to an encoder.
- *
- * A whole-dashboard document requires the exact distinct declared chart set with
- * no `OUTPUT_LIMIT` anywhere. A single-chart image requires only the target's own
- * accepted result and drawability; an unrelated chart's limit does not block it.
+ * Uses only accepted object references and counts: it validates authority,
+ * generation, scope echo, the requested chart sets and the resolved structure
+ * year, and returns the same refusal vocabulary the frozen projection reports.
+ * It performs no deep copy, no freezing, no JSON serialization and no page plan,
+ * so a render path or a capture can call it without paying projection cost.
+ * `captureManagedExportSnapshot` and the PDF action both read this one source.
  */
-export function captureManagedExportSnapshot(
+export function inspectManagedExportCapture(
   capture: ManagedExportCaptureInput,
   target: ManagedExportCaptureTarget,
-): ManagedExportCaptureResult {
+): ManagedExportInspection {
   const identityFailure = validateIdentity(capture)
   if (identityFailure) return identityFailure
   const marketResponse = capture.marketResponse
@@ -829,6 +847,43 @@ export function captureManagedExportSnapshot(
   if (needsYear && resolvedYear === null) {
     return refuse('year_unresolved', target.kind === 'png' ? [target.chartId] : [])
   }
+
+  return {
+    ok: true,
+    marketResponse,
+    structureResponse,
+    included,
+    resultById,
+    resolvedYear,
+    needsYear,
+  }
+}
+
+/**
+ * Capture one coherent export snapshot, or a typed refusal.
+ *
+ * Synchronous and side-effect free: it reads only the supplied accepted state
+ * and returns frozen copies, so later mutation of the caller's objects (or a
+ * palette change) cannot alter a snapshot already handed to an encoder.
+ *
+ * A whole-dashboard document requires the exact distinct declared chart set with
+ * no `OUTPUT_LIMIT` anywhere. A single-chart image requires only the target's own
+ * accepted result and drawability; an unrelated chart's limit does not block it.
+ */
+export function captureManagedExportSnapshot(
+  capture: ManagedExportCaptureInput,
+  target: ManagedExportCaptureTarget,
+): ManagedExportCaptureResult {
+  const inspection = inspectManagedExportCapture(capture, target)
+  if (!inspection.ok) return inspection
+  const {
+    marketResponse,
+    structureResponse,
+    included,
+    resultById,
+    resolvedYear,
+    needsYear,
+  } = inspection
 
   const paletteId = resolveManagedChartPalette(capture.paletteId)
   const frozenPositions = included.map(({ chart, section }) =>
