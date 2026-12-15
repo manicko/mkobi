@@ -448,9 +448,7 @@ async def test_all_profile_years_model_validation_is_422(
     }
     if extra.get("chart_ids") == []:
         body.pop("audience", None)
-    response = await client.post(
-        f"/dashboards/{uuid4()}/package-query", json=body
-    )
+    response = await client.post(f"/dashboards/{uuid4()}/package-query", json=body)
     message = _validation_error(response, ["body"], "value_error")
     assert phrase in message
     query.assert_not_called()
@@ -499,6 +497,4 @@ async def test_all_profile_years_generation_conflict_is_409(api_env):
         f"/dashboards/{result.dashboard_id}/package-query", json=body
     )
     assert response.status_code == 409
-    assert response.json()["code"] == (
-        ErrorCode.DASHBOARD_PACKAGE_GENERATION_CONFLICT
-    )
+    assert response.json()["code"] == (ErrorCode.DASHBOARD_PACKAGE_GENERATION_CONFLICT)

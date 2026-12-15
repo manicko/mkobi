@@ -221,9 +221,7 @@ class DashboardPackageQueryRequest(QueryContract):
                     "all_profile_years requires at least one structure chart"
                 )
             if self.options:
-                raise ValueError(
-                    "all_profile_years cannot be combined with options"
-                )
+                raise ValueError("all_profile_years cannot be combined with options")
         charts_requested = self.chart_ids is None or bool(self.chart_ids)
         if charts_requested and self.audience is None:
             raise ValueError("audience is required for any chart query")

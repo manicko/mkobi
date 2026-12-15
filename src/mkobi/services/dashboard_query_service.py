@@ -830,25 +830,26 @@ class DashboardQueryService:
         profile_years: list[int] | None = None
         if request.entity_scope is not None:
             if any(
-                selected_measure not in chart.measure_ids
-                for chart in requested_charts
+                selected_measure not in chart.measure_ids for chart in requested_charts
             ):
                 raise AppException(
                     ErrorCode.VALIDATION_ERROR,
                     detail="Selected measure is not bound to every chart",
                 )
         if request.all_profile_years:
-            results, output_limit, profile_years = (
-                await self._all_profile_years_results(
-                    definition,
-                    charts,
-                    graph_by_chart,
-                    dashboard_id,
-                    scope_base,
-                    requested_chart_ids,
-                    selected_measure,
-                    db,
-                )
+            (
+                results,
+                output_limit,
+                profile_years,
+            ) = await self._all_profile_years_results(
+                definition,
+                charts,
+                graph_by_chart,
+                dashboard_id,
+                scope_base,
+                requested_chart_ids,
+                selected_measure,
+                db,
             )
         else:
             market_rank: dict[str, int] | None = None
@@ -2325,36 +2326,40 @@ class DashboardQueryService:
                     ErrorCode.GRAPH_NOT_FOUND, detail="Chart graph not found"
                 )
             if chart.is_observed_scatter:
-                chart_results, remaining_budget, chart_limit = (
-                    await self._all_profile_scatter_years(
-                        chart,
-                        graph_id,
-                        dashboard_id,
-                        base_scope,
-                        per_year_scopes,
-                        rank_by_year,
-                        available_years,
-                        remaining_budget,
-                        db,
-                        graph_covered,
-                    )
+                (
+                    chart_results,
+                    remaining_budget,
+                    chart_limit,
+                ) = await self._all_profile_scatter_years(
+                    chart,
+                    graph_id,
+                    dashboard_id,
+                    base_scope,
+                    per_year_scopes,
+                    rank_by_year,
+                    available_years,
+                    remaining_budget,
+                    db,
+                    graph_covered,
                 )
             else:
-                chart_results, remaining_budget, chart_limit = (
-                    await self._all_profile_chart_years(
-                        definition,
-                        chart,
-                        graph_id,
-                        dashboard_id,
-                        base_scope,
-                        per_year_scopes,
-                        rank_by_year,
-                        available_years,
-                        selected_measure,
-                        remaining_budget,
-                        db,
-                        graph_covered,
-                    )
+                (
+                    chart_results,
+                    remaining_budget,
+                    chart_limit,
+                ) = await self._all_profile_chart_years(
+                    definition,
+                    chart,
+                    graph_id,
+                    dashboard_id,
+                    base_scope,
+                    per_year_scopes,
+                    rank_by_year,
+                    available_years,
+                    selected_measure,
+                    remaining_budget,
+                    db,
+                    graph_covered,
                 )
             if chart_limit:
                 output_limit = True
@@ -2491,9 +2496,7 @@ class DashboardQueryService:
                         observed=0,
                     )
                 else:
-                    facts_y, covered_facts_y, store_covered_y, observed_y = (
-                        census_entry
-                    )
+                    facts_y, covered_facts_y, store_covered_y, observed_y = census_entry
                     census = _ScopeCensus(
                         facts=facts_y,
                         covered_facts=covered_facts_y,

@@ -772,7 +772,8 @@ class DashboardQueryRepository:
             grouped.c.year,
             grouped.c.group_value,
             func.count().over(partition_by=grouped.c.year).label(_TOTAL_ROWS),
-            func.row_number()
+            func
+            .row_number()
             .over(
                 partition_by=grouped.c.year,
                 order_by=[
@@ -1220,9 +1221,9 @@ class DashboardQueryRepository:
                 ),
                 scope_partition,
             ).label("scope_covering_facts"),
-            _window_over(
-                func.bool_or(grouped.c.covered), scope_partition
-            ).label("scope_covered"),
+            _window_over(func.bool_or(grouped.c.covered), scope_partition).label(
+                "scope_covered"
+            ),
         ])
         flagged = select(*flagged_columns).subquery()
         # Second pass: the null facts of a group that placed nothing are the
@@ -1397,11 +1398,13 @@ class DashboardQueryRepository:
             ])
         ranked = select(
             source_rows,
-            func.count()
+            func
+            .count()
             .filter(source_rows.c.segment.is_not(None))
             .over(partition_by=source_rows.c.year)
             .label("year_rendered_count"),
-            func.row_number()
+            func
+            .row_number()
             .over(partition_by=source_rows.c.year, order_by=order_keys)
             .label("page_rank"),
         ).subquery()
@@ -1418,9 +1421,7 @@ class DashboardQueryRepository:
         )
         rows = (
             await db.execute(
-                select(ranked)
-                .where(keep)
-                .order_by(ranked.c.year, ranked.c.page_rank)
+                select(ranked).where(keep).order_by(ranked.c.year, ranked.c.page_rank)
             )
         ).all()
         grouped_rows: dict[int, list[Any]] = {}
@@ -1540,9 +1541,9 @@ class DashboardQueryRepository:
         for r in rows:
             missing = int(r.missing_facts or 0)
             if missing > 0 and int(r.rendered_segments) == 0:
-                result.setdefault(int(r.year), {})[
-                    (r.group_kind, r.group_value)
-                ] = missing
+                result.setdefault(int(r.year), {})[(r.group_kind, r.group_value)] = (
+                    missing
+                )
         return result
 
     def _duration_family_relation(
@@ -1661,9 +1662,7 @@ class DashboardQueryRepository:
                 )
             )
         ).all()
-        return {
-            (r.group_kind, r.group_value): _family_ratio(r) for r in rows
-        }
+        return {(r.group_kind, r.group_value): _family_ratio(r) for r in rows}
 
     async def duration_family_totals_by_year(
         self,
@@ -1693,9 +1692,7 @@ class DashboardQueryRepository:
         grouped = self._duration_family_group_query(typed, by_year=True).subquery()
         ranked = select(
             grouped,
-            func.row_number()
-            .over(partition_by=grouped.c.year)
-            .label("page_rank"),
+            func.row_number().over(partition_by=grouped.c.year).label("page_rank"),
         ).subquery()
         budget_case = (
             case(
@@ -1717,9 +1714,9 @@ class DashboardQueryRepository:
         ).all()
         result: dict[int, dict[tuple[str, str | None], FamilyRatio]] = {}
         for r in rows:
-            result.setdefault(int(r.year), {})[
-                (r.group_kind, r.group_value)
-            ] = _family_ratio(r)
+            result.setdefault(int(r.year), {})[(r.group_kind, r.group_value)] = (
+                _family_ratio(r)
+            )
         return result
 
     async def latest_profile_year(
@@ -2349,7 +2346,9 @@ class DashboardQueryRepository:
             raise ValueError("Profile scatter requires an entity scope")
         day = self._typed_date()
         _value, observed = self._measure_observation(scope.measure)
-        fact_columns: list[Any] = [self._entity_value(scope.entity_scope).label("entity")]
+        fact_columns: list[Any] = [
+            self._entity_value(scope.entity_scope).label("entity")
+        ]
         if by_year:
             fact_columns.append(self._calendar_year(day).label("year"))
         fact_columns.extend([
@@ -2638,7 +2637,8 @@ class DashboardQueryRepository:
         ]
         ranked = select(
             windowed,
-            func.row_number()
+            func
+            .row_number()
             .over(partition_by=windowed.c.year, order_by=order_keys)
             .label("page_rank"),
         ).subquery()
@@ -2648,9 +2648,7 @@ class DashboardQueryRepository:
         )
         rows = (
             await db.execute(
-                select(ranked)
-                .where(keep)
-                .order_by(ranked.c.year, ranked.c.page_rank)
+                select(ranked).where(keep).order_by(ranked.c.year, ranked.c.page_rank)
             )
         ).all()
         grouped_rows: dict[int, list[Any]] = {}

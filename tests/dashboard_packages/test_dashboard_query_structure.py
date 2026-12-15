@@ -355,12 +355,8 @@ def _multi_year_rows() -> tuple[fx.SourceRow, ...]:
             position="P3",
             ratings=(4, 2, 8, 3),
         ),
-        _multi_row(
-            "2027-02-01", "A", channel="Ch-A", ratings=(99, 99, 99, 99)
-        ),
-        _multi_row(
-            "2024-01-01", "Out", channel="Ch-A", ratings=(99, 99, 99, 99)
-        ),
+        _multi_row("2027-02-01", "A", channel="Ch-A", ratings=(99, 99, 99, 99)),
+        _multi_row("2024-01-01", "Out", channel="Ch-A", ratings=(99, 99, 99, 99)),
     )
 
 
@@ -1065,7 +1061,9 @@ async def test_scatter_empty_and_overflow_leave_the_later_chart_budget(
 
 def _ordered_structure_ids(env: _QueryEnv, codes: tuple[str, ...]) -> list[str]:
     definition = env.result.binding.snapshot
-    layout = [cid for section in definition.layout.sections for cid in section.chart_ids]
+    layout = [
+        cid for section in definition.layout.sections for cid in section.chart_ids
+    ]
     requested = {env.chart(code) for code in codes}
     ordered = [cid for cid in layout if cid in requested]
     ordered += sorted(requested.difference(layout))
@@ -1089,9 +1087,7 @@ async def test_all_profile_years_parity_with_single_year(
     spy = AsyncMock(wraps=raw_env.query_service.repo.profile_years)
     monkeypatch.setattr(raw_env.query_service.repo, "profile_years", spy)
     reversed_codes = tuple(reversed(_STRUCTURE_CODES))
-    request = _structure_request(
-        raw_env, *reversed_codes, all_profile_years=True
-    )
+    request = _structure_request(raw_env, *reversed_codes, all_profile_years=True)
     response = await raw_env.client.post(raw_env.url, json=request)
     assert response.status_code == 200, response.text
     payload = response.json()
@@ -1127,9 +1123,7 @@ async def test_all_profile_years_parity_with_single_year(
     for code in _STRUCTURE_CODES:
         chart_id = raw_env.chart(code)
         for year in (2024, 2025, 2026):
-            lone_request = _structure_request(
-                raw_env, code, profile_year=year
-            )
+            lone_request = _structure_request(raw_env, code, profile_year=year)
             lone = await raw_env.client.post(raw_env.url, json=lone_request)
             assert lone.status_code == 200, lone.text
             lone_payload = lone.json()
@@ -1166,9 +1160,7 @@ async def test_all_profile_years_empty_dataset_returns_empty_unbounded_entries(
     raw_env: _QueryEnv,
 ) -> None:
     """No available years yields profile_years [] and one EMPTY entry per chart."""
-    request = _structure_request(
-        raw_env, "G05", "G07", "G11", all_profile_years=True
-    )
+    request = _structure_request(raw_env, "G05", "G07", "G11", all_profile_years=True)
     response = await raw_env.client.post(raw_env.url, json=request)
     assert response.status_code == 200, response.text
     payload = response.json()
@@ -1285,9 +1277,7 @@ async def test_all_profile_years_zero_rendered_segment_year_parity(
     assert response.status_code == 200, response.text
     payload = response.json()
     assert payload["profile_years"] == [2025, 2026]
-    by_year = {
-        chart["scope"]["profile_year"]: chart for chart in payload["charts"]
-    }
+    by_year = {chart["scope"]["profile_year"]: chart for chart in payload["charts"]}
     assert by_year[2025]["status"] == "empty"
     assert by_year[2026]["status"] == "complete"
     lone = await raw_env.client.post(
@@ -1351,9 +1341,7 @@ async def test_all_profile_years_chart_graph_missing_year_probes_once(
     assert response.status_code == 200, response.text
     payload = response.json()
     assert payload["profile_years"] == [2024, 2025, 2026]
-    by_year = {
-        chart["scope"]["profile_year"]: chart for chart in payload["charts"]
-    }
+    by_year = {chart["scope"]["profile_year"]: chart for chart in payload["charts"]}
     for year in (2024, 2025, 2026):
         lone = await raw_env.client.post(
             raw_env.url,
@@ -1394,9 +1382,9 @@ async def test_all_profile_years_g05_duration_parity_per_year(
         _multi_row("2026-01-05", "A", ratings=(8, 4, 16, 6)),
         _multi_row("2026-01-06", "B", category="C2", ratings=(4, 2, 8, 3)),
     )
-    payload = [
-        fx.observed_row(row, blank=True) for row in rows_2025
-    ] + [fx.observed_row(row) for row in rows_2026]
+    payload = [fx.observed_row(row, blank=True) for row in rows_2025] + [
+        fx.observed_row(row) for row in rows_2026
+    ]
     await _seed_all_graphs_equivalent(raw_env.maker, raw_env.result, payload)
     request = _structure_request(raw_env, "G05", all_profile_years=True)
     with fx.capture_query_reads(raw_env.maker) as reads:
@@ -1404,8 +1392,7 @@ async def test_all_profile_years_g05_duration_parity_per_year(
     assert response.status_code == 200, response.text
     payload_json = response.json()
     by_year = {
-        chart["scope"]["profile_year"]: chart
-        for chart in payload_json["charts"]
+        chart["scope"]["profile_year"]: chart for chart in payload_json["charts"]
     }
     for year in (2025, 2026):
         lone = await raw_env.client.post(
@@ -1443,9 +1430,7 @@ async def test_all_profile_years_refusal_coverage_branch_parity(
     )
     raw_env.query_service.max_rows_per_graph = 1
     raw_env.query_service.max_rows_total = 1_000
-    request = _structure_request(
-        raw_env, *_STRUCTURE_CODES, all_profile_years=True
-    )
+    request = _structure_request(raw_env, *_STRUCTURE_CODES, all_profile_years=True)
     response = await raw_env.client.post(raw_env.url, json=request)
     assert response.status_code == 200, response.text
     payload = response.json()
@@ -1558,8 +1543,7 @@ async def test_all_profile_years_budget_accounting_is_per_entry(
         (entry["chart_id"], entry["scope"]["profile_year"]) for entry in entries
     ] == [(chart_id, year) for chart_id in ordered for year in (2025, 2026)]
     by_key = {
-        (entry["chart_id"], entry["scope"]["profile_year"]): entry
-        for entry in entries
+        (entry["chart_id"], entry["scope"]["profile_year"]): entry for entry in entries
     }
     assert by_key[g07, 2025]["status"] == "output_limit"
     assert by_key[g07, 2025]["true_row_count"] == 3
@@ -1588,9 +1572,7 @@ async def test_all_profile_years_rank_by_year_matches_single_year(
         _multi_row("2025-04-01", "B", ratings=(9, 4, 18, 7)),
         _multi_row("2026-01-05", "A", ratings=(7, 3, 14, 5)),
         _multi_row("2026-01-06", "B", ratings=(4, 2, 8, 3)),
-        _multi_row(
-            "2026-01-07", "C", category="C2", ratings=(7, 3, 14, 5)
-        ),
+        _multi_row("2026-01-07", "C", category="C2", ratings=(7, 3, 14, 5)),
     )
     await fx.seed_observed(
         raw_env.maker, raw_env.result, [fx.observed_row(row) for row in rows]
@@ -1723,9 +1705,7 @@ async def test_all_profile_years_statement_count_is_constant_across_year_counts(
     await fx.seed_observed(
         raw_env.maker, raw_env.result, [fx.observed_row(row) for row in rows]
     )
-    request = _structure_request(
-        raw_env, *_STRUCTURE_CODES, all_profile_years=True
-    )
+    request = _structure_request(raw_env, *_STRUCTURE_CODES, all_profile_years=True)
     with (
         _capture_select_statements(raw_env.maker) as selects_three,
         fx.capture_query_reads(raw_env.maker) as reads_three,
@@ -1908,9 +1888,7 @@ async def test_all_profile_years_refused_for_v1_package_without_entity_scope(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     maker, actor, package_service = package_env
-    v1 = frozen_v1_definition(
-        Path(__file__).parent / "fixtures" / "theiss_frozen_v1"
-    )
+    v1 = frozen_v1_definition(Path(__file__).parent / "fixtures" / "theiss_frozen_v1")
     monkeypatch.setattr(package_service, "_load_definition", lambda _: v1)
     async with maker() as db:
         result = await package_service.apply(
@@ -1918,9 +1896,7 @@ async def test_all_profile_years_refused_for_v1_package_without_entity_scope(
         )
         await db.commit()
     service = fx.build_service(maker, actor)
-    request = DashboardPackageQueryRequest(
-        audience="A1", all_profile_years=True
-    )
+    request = DashboardPackageQueryRequest(audience="A1", all_profile_years=True)
     with pytest.raises(AppException) as failure:
         await service.query(result.dashboard_id, request)
     assert failure.value.code == ErrorCode.VALIDATION_ERROR
@@ -1975,9 +1951,7 @@ async def test_all_profile_years_scatter_missing_year_parity_and_single_probe(
     assert response.status_code == 200, response.text
     payload = response.json()
     assert payload["profile_years"] == [2024, 2025, 2026]
-    by_year = {
-        chart["scope"]["profile_year"]: chart for chart in payload["charts"]
-    }
+    by_year = {chart["scope"]["profile_year"]: chart for chart in payload["charts"]}
     for year in (2024, 2025, 2026):
         lone = await raw_env.client.post(
             raw_env.url,
