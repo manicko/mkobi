@@ -384,8 +384,8 @@ supplies numeric axis ticks (explicit `tickvals`/`ticktext`, never Plotly's `~s`
 abbreviation or a bare `%` suffix), data labels and hover tooltips, so tick,
 label and tooltip agree for one unit. Calendar labels (`DD/MM/YYYY`, year categories) and identity
 labels keep their own formats. Only display text is formatted: plotted
-coordinates, aggregates, shares and analytical customdata keep raw precision,
-and no database-side rounding is applied. Hidden value axes stay hidden. The
+coordinates, aggregates and shares keep raw precision, and no database-side
+rounding is applied. Hidden value axes stay hidden. The
 legacy unmanaged renderer (`ChartRenderer.tsx`/`chartConversion.ts`) is outside
 this managed presentation policy and remains unchanged.
 
@@ -396,11 +396,12 @@ range whose `observed_end` belongs to the latest displayed year formats through
 `formatYearCutoff`/`chartCutoffLabel` in `managedChartPlotValues.ts` as the exact
 literal `YYYY (по DD.MM)` (Cyrillic `по`, ASCII spaces, zero-padded inclusive day
 and month) for an incomplete year, or plain `YYYY` for a complete civil year
-(December 31). A missing, `uncomputed`, bound-less (`null` bounds), malformed,
-year-mismatched or non-drawable (empty, output-limit, unavailable,
-`profile_centres_only`) state produces no cutoff at all; `chartCutoffLabel`
-reads the range directly and gates it through `coverageIsComputed`. Placement
-follows the chart family: year-label charts
+(December 31). A missing, `uncomputed`, bound-less (`null` bounds), malformed or
+year-mismatched range produces no cutoff at all, and an empty, output-limit,
+unavailable or `profile_centres_only` chart state shows none either.
+`chartCutoffLabel` gates the range on the `observed_only` discriminator (the same
+check as `coverageIsComputed`). Placement follows the chart family: year-label
+charts
 (managed V1 annual stacks/shares/grouped, V2 annual market stack, V2 comparable
 bars) replace only the latest shown year label inside the plot (`ticktext` or
 trace `name`); families without an in-plot year label (weekly comparison,

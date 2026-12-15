@@ -374,15 +374,17 @@ The bounds are inclusive and computed per chart graph and full applied row scope
 on `COMPLETE`, `EMPTY` and `OUTPUT_LIMIT` results the chart attaches the computed
 range (an empty or refused chart still states explicit coverage facts; a chart
 that observed no date has both bounds `null`, never a zero or invented date).
-`observed_start` and `observed_end` are always both present or both absent, and
-`observed_start` never follows `observed_end`. `UNCOMPUTED` carries no bounds and
-a legacy payload omits the field entirely (never `null`). Chart families derive
-the bounds inside their own reduction so the chart read stays one statement:
-annual totals/shares, comparable YTD totals, weekly current, profile segments
-and the legacy weekly scatter's group count carry their scope-wide min/max as
-window columns; the profile and entity-scatter empty/refused paths and G11 use
-the census bounds read by the same statement. Only the unbounded profile
-structure scope with no resolved year or date bounds (including the all-years
+Within a computed range the two bounds are always both set or both `null`
+(serialized with `null` values when no date was observed), and `observed_start`
+never follows `observed_end`. `UNCOMPUTED` carries no bounds — both values are
+`null` when the object is present — and a legacy payload omits the
+`observed_range` field entirely (never `null`). Chart families derive the bounds
+inside their own reduction so the chart read stays one statement: annual
+totals/shares, comparable YTD totals, weekly current, profile segments and the
+legacy weekly scatter's group count carry their scope-wide min/max as window
+columns; the profile and entity-scatter empty/refused paths and G11 use the
+census bounds read by the same statement. Only the unbounded profile structure
+scope with no resolved year or date bounds (including the all-years
 no-available-years entry) uses the index-supported bounded row-scope aggregate.
 The query-level `CoverageMetadata` contract, counters and options-only
 `uncomputed` behaviour are unchanged.

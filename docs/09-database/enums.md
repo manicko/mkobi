@@ -496,7 +496,9 @@ class DashboardQueryCoverage(StrEnum):
 The member is required in `CoverageMetadata` (`src/mkobi/models/dashboard_query.py`),
 so a response cannot inherit a state it was not given; an omitted block serialises
 as `uncomputed`, never as `observed_only` with zeroed counters. A computed
-response keeps `observed_only` and its exact counters.
+response keeps `observed_only` and its exact counters. The same discriminator is
+required on `ChartObservedRange.coverage`: `observed_only` states that chart's
+computed inclusive bounds, and `uncomputed` carries no bounds.
 
 **Not a PostgreSQL ENUM** — used in the managed package-query response (`src/mkobi/models/dashboard_query.py`). The frontend mirrors it in
 `frontend/src/shared/types/enums.ts` as `DashboardQueryCoverage`.
