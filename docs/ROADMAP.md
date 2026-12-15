@@ -74,7 +74,7 @@ credential. The registry wins on any disagreement, and prose outside the markers
 | [EB-01](roadmap/r-07-execution-batch.md#eb-01) | in-progress | tech-lead | 2 | 414 blocked - prerequisite 413 is blocked: external blocker: Owner `maintainer`. The blocker is the integration of this branch into `feat/react` at a recorded revision, not a missing ruling and not a missing `PERF` record: `feat/react` at `00d79b5c` carries the `PERF-01` (accepted), `PERF-02` (accepted) and `MAINT-01` (in-progress) rows and the upstream live todo tasks `383`-`396`, and this branch carries those live tasks renumbered `443`-`453` (the mapping is recorded in plan 97's header) with the PWF-01 receipt collision resolved. The migration still cannot run against an un-integrated tree: its record must be read on the recorded integrated revision, and `finish` (the D-17-1 gate: `check` and the full test suite on the rebased tip before `feat/react` moves) must land this branch there. `PERF-01`'s accepted upstream records include no live task files on this tree - only the accepted milestone row and archive row exist - so the original twelve-record negative control cannot be dispatched here; that fact is recorded in this task and the migration plan rather than filled in. Until the integration lands this task and task `414` stay blocked and are reported as blocked with owner `maintainer`, never as passed by omission. |
 | [PA-ING-07](roadmap/r-01-pa-ingestion.md#pa-ing-07) | blocked | tech-lead | 5 | DAI-02 batch 467 must record integrated acceptance before the Tech Lead dispatches batch 471. Both batches update the managed upload documentation. |
 | [M03](roadmap/r-02-m03-release.md#m03) | blocked | maintainer | 2 | Maintainer publishes the PR workflow, runs the hosted pilot, and supplies the registry and rollback inputs |
-| [DAI-02](roadmap/r-05-dashboard-interaction-architecture.md#dai-02) | planned | tech-lead | 9 | 461 blocked - member 463: is declared blocked but records no blocker and no unmet prerequisite |
+| [DAI-02](roadmap/r-05-dashboard-interaction-architecture.md#dai-02) | planned | tech-lead | 8 | 461 blocked - member 463: is declared blocked but records no blocker and no unmet prerequisite |
 | [MNT-01](roadmap/r-08-maintenance.md#mnt-01) | planned | tech-lead | 0 | No open task names this milestone; owner must plan work or record the decision |
 | [MNT-02](roadmap/r-08-maintenance.md#mnt-02) | planned | maintainer | 1 | 435 blocked - The maintainer's push of the integrated `feat/react` branch. Nothing is pushed now, so no hosted CI run exists at an integrated revision; readiness clears only when that run exists, not when a workflow file is re-read. |
 <!-- END:now -->
@@ -94,7 +94,7 @@ credential. The registry wins on any disagreement, and prose outside the markers
 | [TRR-01](roadmap/r-04-theiss-row-reduction.md#trr-01) | in-progress | tech-lead | active 3, rejected 1 | 3 / 2 / 1 | 448 - Make a corpus-scale APPEND startable: the append-overlap pass must not outlive the execution lease |
 | [TRR-02](roadmap/r-04-theiss-row-reduction.md#trr-02) | in-progress | tech-lead | active 3 | 11 / 7 / 4 | 309 - Verify Theiss aggregate optimization parity and performance |
 | [DAI-01](roadmap/r-05-dashboard-interaction-architecture.md#dai-01) | in-progress | tech-lead | active 1 | 1 / 1 / 0 | 382 - Verify integrated interaction and performance |
-| [DAI-02](roadmap/r-05-dashboard-interaction-architecture.md#dai-02) | planned | tech-lead | active 2 | 9 / 0 / 0 | 461 blocked - member 463: is declared blocked but records no blocker and no unmet prerequisite |
+| [DAI-02](roadmap/r-05-dashboard-interaction-architecture.md#dai-02) | planned | tech-lead | active 2 | 8 / 0 / 0 | 461 blocked - member 463: is declared blocked but records no blocker and no unmet prerequisite |
 | [MAINT-01](roadmap/r-06-maintenance-quality.md#maint-01) | in-progress | tech-lead | none | 4 / 3 / 0 | 443 - Diagnose and fix the mixed-session defect that hangs `test-fresh` |
 | [EB-01](roadmap/r-07-execution-batch.md#eb-01) | in-progress | tech-lead | active 1 | 2 / 0 / 2 | 414 blocked - prerequisite 413 is blocked: external blocker: Owner `maintainer`. The blocker is the integration of this branch into `feat/react` at a recorded revision, not a missing ruling and not a missing `PERF` record: `feat/react` at `00d79b5c` carries the `PERF-01` (accepted), `PERF-02` (accepted) and `MAINT-01` (in-progress) rows and the upstream live todo tasks `383`-`396`, and this branch carries those live tasks renumbered `443`-`453` (the mapping is recorded in plan 97's header) with the PWF-01 receipt collision resolved. The migration still cannot run against an un-integrated tree: its record must be read on the recorded integrated revision, and `finish` (the D-17-1 gate: `check` and the full test suite on the rebased tip before `feat/react` moves) must land this branch there. `PERF-01`'s accepted upstream records include no live task files on this tree - only the accepted milestone row and archive row exist - so the original twelve-record negative control cannot be dispatched here; that fact is recorded in this task and the migration plan rather than filled in. Until the integration lands this task and task `414` stay blocked and are reported as blocked with owner `maintainer`, never as passed by omission. |
 | [MNT-01](roadmap/r-08-maintenance.md#mnt-01) | planned | tech-lead | active 1 | 0 / 0 / 0 | No open task names this milestone; owner must plan work or record the decision |
@@ -638,7 +638,7 @@ flowchart TD
     t_464["464 · pending · implementation"]
     t_465["465 · pending · implementation"]
     t_466["466 · pending · verification"]
-    t_468["468 · pending · research"]
+    t_468["468 · done · research"]
     t_469["469 · pending · implementation"]
     t_470["470 · pending · verification"]
     b_461 ==> t_462
@@ -659,10 +659,10 @@ flowchart TD
     classDef objective fill:#fef3c7,stroke:#d97706,color:#000000
     classDef task fill:#cfe8ff,stroke:#2f6f9f,color:#000000
     class b_461,b_467 batch
-    class t_462 done
+    class t_462,t_468 done
     class m_DAI_02 milestone
     class o_OBJ_023,o_OBJ_024 objective
-    class t_463,t_464,t_465,t_466,t_468,t_469,t_470 task
+    class t_463,t_464,t_465,t_466,t_469,t_470 task
 ```
 
 #### Batch 461 internal order
@@ -690,13 +690,15 @@ flowchart LR
 
 ```mermaid
 flowchart LR
-    t_468["468 · pending · research"]
+    t_468["468 · done · research"]
     t_469["469 · pending · implementation"]
     t_470["470 · pending · verification"]
     t_468 --> t_469
     t_469 --> t_470
+    classDef done fill:#e8f5e9,stroke:#2e7d32,color:#1b5e20
     classDef task fill:#cfe8ff,stroke:#2f6f9f,color:#000000
-    class t_468,t_469,t_470 task
+    class t_468 done
+    class t_469,t_470 task
 ```
 
 ### MAINT-01 · Test environment and queue hygiene
@@ -1004,7 +1006,7 @@ flowchart LR
     t_465["465 · pending · implementation"]
     t_466["466 · pending · verification"]
     t_467["467 · in_progress · batch"]
-    t_468["468 · pending · research"]
+    t_468["468 · done · research"]
     t_469["469 · pending · implementation"]
     t_470["470 · pending · verification"]
     t_471["471 · blocked · batch"]
@@ -1257,8 +1259,8 @@ flowchart LR
     classDef done fill:#e8f5e9,stroke:#2e7d32,color:#1b5e20
     classDef task fill:#cfe8ff,stroke:#2f6f9f,color:#000000
     class g_external_282_0,g_external_413_0,g_external_435_0,g_external_458_0,g_milestone_M03,g_milestone_PA_ING_07,g_unresolved_028_0,g_unresolved_106_0,g_unresolved_154_0,g_unresolved_187_0,g_unresolved_210_1,g_unresolved_216_0,g_unresolved_216_1 blocker
-    class t_028,t_106,t_154,t_187,t_208,t_209,t_248,t_251,t_259,t_260,t_262,t_263,t_264,t_265,t_267,t_268,t_269,t_270,t_271,t_273,t_274,t_275,t_276,t_277,t_278,t_279,t_280,t_281,t_282,t_283,t_284,t_289,t_290,t_293,t_294,t_295,t_296,t_301,t_302,t_306,t_307,t_308,t_310,t_311,t_312,t_313,t_318,t_319,t_320,t_321,t_322,t_323,t_324,t_325,t_326,t_327,t_328,t_329,t_330,t_331,t_332,t_333,t_334,t_335,t_336,t_337,t_340,t_341,t_342,t_343,t_344,t_345,t_346,t_347,t_348,t_349,t_350,t_351,t_352,t_353,t_354,t_355,t_356,t_357,t_363,t_364,t_366,t_367,t_368,t_369,t_370,t_371,t_372,t_373,t_374,t_375,t_376,t_377,t_378,t_379,t_380,t_381,t_405,t_406,t_407,t_408,t_409,t_410,t_411,t_412,t_434,t_436,t_456,t_457,t_458,t_460,t_462 done
-    class t_210,t_216,t_252,t_309,t_314,t_315,t_316,t_338,t_358,t_359,t_360,t_361,t_362,t_365,t_382,t_413,t_414,t_435,t_443,t_446,t_447,t_448,t_449,t_450,t_463,t_464,t_465,t_466,t_467,t_468,t_469,t_470,t_471,t_472,t_473,t_474,t_475 task
+    class t_028,t_106,t_154,t_187,t_208,t_209,t_248,t_251,t_259,t_260,t_262,t_263,t_264,t_265,t_267,t_268,t_269,t_270,t_271,t_273,t_274,t_275,t_276,t_277,t_278,t_279,t_280,t_281,t_282,t_283,t_284,t_289,t_290,t_293,t_294,t_295,t_296,t_301,t_302,t_306,t_307,t_308,t_310,t_311,t_312,t_313,t_318,t_319,t_320,t_321,t_322,t_323,t_324,t_325,t_326,t_327,t_328,t_329,t_330,t_331,t_332,t_333,t_334,t_335,t_336,t_337,t_340,t_341,t_342,t_343,t_344,t_345,t_346,t_347,t_348,t_349,t_350,t_351,t_352,t_353,t_354,t_355,t_356,t_357,t_363,t_364,t_366,t_367,t_368,t_369,t_370,t_371,t_372,t_373,t_374,t_375,t_376,t_377,t_378,t_379,t_380,t_381,t_405,t_406,t_407,t_408,t_409,t_410,t_411,t_412,t_434,t_436,t_456,t_457,t_458,t_460,t_462,t_468 done
+    class t_210,t_216,t_252,t_309,t_314,t_315,t_316,t_338,t_358,t_359,t_360,t_361,t_362,t_365,t_382,t_413,t_414,t_435,t_443,t_446,t_447,t_448,t_449,t_450,t_463,t_464,t_465,t_466,t_467,t_469,t_470,t_471,t_472,t_473,t_474,t_475 task
 ```
 
 ## Legend

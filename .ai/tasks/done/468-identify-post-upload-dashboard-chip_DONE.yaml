@@ -1,0 +1,72 @@
+id: "468"
+title: "Identify the reported post-upload chip"
+roadmap_milestone: DAI-02
+objective: OBJ-024
+type: research
+status: done
+priority: normal
+risk: low
+executor: researcher
+batch_parent: "467"
+depends_on: []
+source_reference: .ai/problems/05_dashboard_chart_presentation_problems.md
+source_section: "Remove the post-upload chip from the dashboard"
+source_findings:
+  - "DCP-06"
+
+description: "Match the screenshot or an equivalent reproduction to the mounted element. The persisted success line introduced by task 368 is the code candidate, and the screenshot was unavailable during planning."
+
+files:
+  - path: frontend/src/features/dashboards/ui/managed/ManagedDashboardActions.tsx
+    targets:
+      - type: symbol
+        name: ManagedDashboardActions
+  - path: frontend/src/features/dashboards/ui/managed/managedDataActionsState.ts
+    targets:
+      - type: symbol
+        name: UPLOAD_PUBLISHED_MESSAGE
+
+acceptance_criteria:
+  - "Record the rendered text and component on an isolated successful upload. Distinguish the reported success UI from failed refresh, data coverage and reset outcomes."
+  - "Trace new and restored outcomes and identify the smallest rendering change plus any affected contract."
+  - "Record a verdict and a DCP-06 disposition with the identified target or the evidence needed to resolve it."
+acceptance_evidence:
+  - "Pinned source and rendered evidence that match the reported element."
+tests_to_run:
+  - ".\\Makefile.ps1 fe-test-fast managedDashboardActions.test.tsx"
+
+documentation_impact:
+  no_impact_reason: "Task 469 owns the documentation change after the component is confirmed."
+
+research_verdict: go-with-changes
+
+residual_items:
+  - id: "DCP-06"
+    disposition: "new task"
+    owner: "frontend-implementor"
+    detail: "Target task 469 (batch 467, OBJ-024): remove the confirmed ManagedDashboardActions published-success transcript Alert (managed-data-action-transcript; UPLOAD_PUBLISHED_MESSAGE) and its lifecycle, apply the §6.3 scope/seam amendment before dispatch, preserve failed-refresh guidance as a distinct non-success outcome with exact text 'The dashboard could not be re-read yet; refresh the page to load it.', keep failed upload and reset recovery unchanged, and append the scoped THF-14 successor row to docs/00-overview/decision-register.md plus update docs/07-frontend/upload-ui.md. Screenshot assets remain unavailable; rendered evidence was taken on the source-identical served frontend revision 4c85cb7d (worktree HEAD 1c3e7b74 differs only in task/docs/pin files) and literal screenshot matching was not performed."
+
+amendments:
+  - actor: tech-lead
+    date: 2026-12-15
+    field: files
+    superseded:
+      - path: frontend/src/features/dashboards/ui/managed/ManagedDashboardActions.tsx
+        targets:
+          - type: symbol
+            name: ManagedDashboardActions
+      - path: frontend/src/features/dashboards/ui/managed/managedDataActionsState.ts
+        targets:
+          - type: symbol
+            name: UPLOAD_PUBLISHED_MESSAGE
+    rationale: "REPLAN after 468 go-with-changes at 1c3e7b74252e357a63b456e85cbe797550e02f81 (report .ai/tmp/468/report.md section 6.3): the identification trace inspected seams beyond the authored target list — managedDataActionsState.ts symbols (DataActionOutcome, StoredOutcome, isOutcome, normalizeOutcome, parseRecord, DataActionView, dataActionView, UPLOAD_PUBLISHED_UNSETTLED_READ_MESSAGE), further ManagedDashboardActions.tsx seams (fencePublication, dismissLine, transcript render, announcement plumbing and role=status), ManagedBatchUploadModal.tsx onExitComplete, frontend/src/features/dashboards/__tests__/managedDashboardActions.test.tsx, docs/07-frontend/upload-ui.md and docs/00-overview/decision-register.md. The original target list stays above; the report is the evidence for the research acceptance criteria and no criterion changed."
+
+closure:
+  state: done
+  closed_by: implementor
+  closed_at: 2026-12-15
+  revision: 1c3e74252e357a63b456e85cbe797550e02f81
+  evidence:
+    - "Durable research report `.ai/research/468-identify-post-upload-dashboard-chip.md` is a byte-identical copy of `.ai/tmp/468/report.md`; verdict go-with-changes with DCP-06 disposition new task targeting task 469."
+    - "Baseline `fe-test-fast managedDashboardActions.test.tsx` at 1c3e74252e357a63b456e85cbe797550e02f81: 1 test file passed, 43 tests passed, 0 failed (Vitest 4.1.7; log .ai/tmp/468/fe-test-fast.log)."
+    - "Rendered and source evidence record `.ai/tmp/468/evidence.json` plus `.ai/tmp/468/report.md`: screenshot assets absent; served frontend source identical to worktree HEAD; literal screenshot match not performed."
