@@ -3,7 +3,7 @@ title: "Remove the confirmed success chip from the dashboard"
 roadmap_milestone: DAI-02
 objective: OBJ-024
 type: implementation
-status: blocked
+status: done
 priority: normal
 risk: medium
 executor: frontend-implementor
@@ -123,3 +123,19 @@ amendments:
         - path: docs/00-overview/decision-register.md
           action: "Record the owner decision superseding the visible success-chip obligation if THF-06 governs the confirmed element."
     rationale: "468 go-with-changes sections 6.1 to 6.3 and the accepted THF-14 decision: both document updates are now unconditional, with the register row appended as `THF-14` and `THF-06` never rewritten or deleted. The original actions stay verbatim in superseded."
+
+closure:
+  state: done
+  closed_by: implementor
+  closed_at: 2026-12-15
+  revision: be2413c65b201dfb4096729f4cb39b61c91832da
+  evidence:
+    - "feat(469, DAI-02): remove the dashboard post-upload success chip (be2413c65b201dfb4096729f4cb39b61c91832da)"
+    - "Failing-before: .ai/tmp/469/failing-before.log - .\\Makefile.ps1 fe-test-fast managedDashboardActions.test.tsx before production edits: 10 failed, 33 passed; failures covered the removed success line, legacy stored published records, the action-surface announcement region and the missing failed-refresh warning"
+    - "Post-fix .\\Makefile.ps1 fe-test-fast managedDashboardActions.test.tsx: 1 test file passed, 43 tests passed"
+    - "npm --prefix frontend run build: clean (tsc -b && vite build)"
+    - ".\\Makefile.ps1 fe-lint: clean (eslint .)"
+    - ".\\Makefile.ps1 fe-test-fast managedDashboardActions.test.tsx ManagedDashboardView.test.tsx ManagedBatchUploadModal.test.tsx: 4 test files passed, 218 tests passed"
+    - "Docs updated: appended scoped THF-14 row to docs/00-overview/decision-register.md without editing, rewriting or deleting THF-06; updated docs/07-frontend/upload-ui.md for the no-success-line contract, exact failed-refresh warning, legacy published suppression, unchanged failed upload and reset outcomes, P1 separation and THF-14 reference"
+    - "Rendered evidence: typed capability-unavailable verdict at .ai/tmp/469/rendered-evidence.md - isolated worktree dev stack frontend container OOMKilled during Vite dependency optimization (OOMKilled=true, ExitCode=1); no unobserved rendered behavior claimed; task 470 carries independent rendered verification"
+    - "Research: .ai/research/468-identify-post-upload-dashboard-chip.md (go-with-changes; sections 2, 4, 5 and 6)"
