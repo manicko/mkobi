@@ -1,0 +1,123 @@
+id: '481'
+title: Independently verify bounded Docker storage and worktree lifecycle
+type: verification
+status: pending
+priority: high
+risk: high
+roadmap_milestone: MAINT-02
+objective: OBJ-026
+executor: independent-validator
+verification_owner: validator
+depends_on:
+  - '477'
+  - '478'
+  - '479'
+  - '480'
+  - '482'
+batch_parent: '476'
+verifies:
+  - '478'
+  - '479'
+  - '480'
+  - '482'
+source_reference: .ai/plans/108-development-docker-resource-lifecycle.md
+source_section: Acceptance and execution
+source_findings:
+  - DR-01
+  - DR-02
+  - DR-03
+  - DR-04
+  - DR-05
+  - DR-06
+  - DR-07
+  - DR-08
+  - DR-09
+  - DR-10
+  - DR-11
+  - DR-12
+description: >-
+  Independently verify the complete integrated batch at one pinned revision. Run repeated worktree
+  development and test sessions proving bounded Docker storage growth and retained build efficiency;
+  prove scoped owned removal and that no global prune runs on every finish; exercise legacy cleanup
+  twice to prove safe idempotency; exercise failed, cancelled and interrupted finish semantics and
+  the resume-only cleanup path; exercise concurrent worktree sessions and deletion races; prove
+  persistent application data and Qdrant are untouched and that Qdrant is not investigated or
+  deleted; prove VM and physical Windows disk pressure checks behave with declared budgets and host
+  VHDX maintenance remains a separate host-level operation; verify the documentation and declarative
+  configuration contract against the shipped behavior. Verify the unified read-only working-
+  environment audit reports all five surfaces (branches, worktrees, agent sessions, Docker resources
+  and temporary artifacts including `.ai/tmp` and declared ephemeral paths) grouped by
+  owner/worktree/session, consumes native facts and never reports only Docker or only Git; verify
+  whole-environment batch cleanup is explicit operator-authorised with preflight, confirmation,
+  active-session/persistent-data protection and idempotency, removes each confirmed orphan across
+  every surface, leaves active/reuse environments untouched and reports incomplete cleanup non-zero.
+  Verify the transformed `audit-worktrees` skill exists, the old `audit-git-stale` path is removed,
+  live references including the `plan-tasks` link are updated, and the existing conservatism,
+  confidence threshold and Phase 2 retention remain. Record one durable independent report under
+  `.ai/tasks/validation/` mapped by stable position to parent 476 AC1-AC11 and OBJ-026 C1-C11. This
+  lane implements nothing and accepts nothing for itself.
+acceptance_criteria:
+  - 'One independent report at the tested pinned revision maps parent AC1-AC11 and OBJ-026 C1-C11 to commands, exit codes, fixtures and observed evidence; any unrun or blocked item is reported with owner and re-entry, never passed by omission.'
+  - 'Repeated worktree development/test sessions show measured Docker storage (images, build cache, WSL2 VHD and free space inside VM and on the Windows host) remains within declared budgets with retained cache reuse efficiency; before/after layer and cache measurements from 480 are independently checked under identical inputs and reported as bounded growth, not absolute cache invariance.'
+  - 'Owned removal uses only native mechanisms and explicit ownership; command traces prove no global prune on finish, fullclean or lifecycle paths; parallel worktree sessions remain isolated; legacy cleanup is safe, allowlisted and idempotent on a second run; persistent application data and Qdrant are unchanged and Qdrant is never deleted.'
+  - 'Failed check/test/push and interrupted runs leave images/cache/terminal environments untouched; cleanup is authorized only by recorded mandatory success or explicit cancellation; resume-only cleanup completes without rerunning mandatory stages; concurrent deletion is protected by existing mechanisms or a 477/478-justified primitive.'
+  - 'VM and host disk-pressure checks refuse/fail safely at declared bounds; VHDX maintenance is verified as a separate host-level operation and not part of finish; documentation, decision-register citations and declarative configuration are consistent with the shipped implementation and pass repository checks.'
+  - 'The unified audit is read-only/report-only and accounts for every surface (branch, worktree, agent session, Docker resources and temporary artifacts) per environment, grouped by owner/worktree/session, with native facts and ambiguous items retained for Phase 2.'
+  - 'Whole-environment batch cleanup is independently exercised for a confirmed orphan: preflight and confirmation are required, active-session/persistent data are protected, every surface is verified removed, a reused/active environment is untouched, and an intentionally incomplete removal reports non-zero with the residual surface named rather than success.'
+  - 'The transformed `.agents/skills/audit-worktrees/SKILL.md` exists with the renamed id/name/title/content, `.agents/skills/audit-git-stale/` is gone, live references including `.agents/skills/plan-tasks/SKILL.md` resolve, and skill-link/check surfaces pass; read-only safety, tech-lead orchestration, independent validator check, confidence thresholds and Phase 2 retention are preserved.'
+acceptance_evidence:
+  - Independent durable validation report under .ai/tasks/validation/108-development-docker-resource-lifecycle.md pinned to the tested revision with the complete AC1-AC11/objective C1-C11 mapping, measured storage and cache data, command logs, concurrency/race evidence, failure/cancellation/interruption and resume-only traces, legacy idempotency runs, unified five-surface audit and whole-environment cleanup completeness/non-zero incomplete evidence, persistent-data/Qdrant preservation proof, disk-pressure observations, no-global-prune traces, transformed skill/link check results and documentation check results.
+tests_to_run:
+  - .\Makefile.ps1 test-select tests/test_docker_resource_lifecycle.py tests/test_docker_build_efficiency.py tests/test_makefile_worktree_finish_gate.py tests/test_makefile_cleanup_isolation.py tests/test_makefile_worktree_isolation.py tests/test_makefile_worktree_provisioning.py tests/test_planning_docs.py tests/test_planning_acceptance.py tests/test_roadmap_render.py
+  - .\Makefile.ps1 test-all
+  - .\Makefile.ps1 check
+out_of_scope:
+  - Implementation, architecture-record edits, documentation and skill edits, product code/schema, Qdrant investigation or deletion, and accepting its own result or the parent.
+documentation_impact:
+  no_impact_reason: The independent verification report is evidence under .ai/tasks/validation/ and task 482 owns the documentation and skill paths; this task edits no documentation.
+failure_action: Return the failing lifecycle, build, documentation, skill or configuration seam to its owning member for rework and rerun the integrated verification at a new pinned revision.
+files:
+  - path: .ai/tasks/validation/
+    targets:
+      - type: report
+        name: 108-development-docker-resource-lifecycle.md
+  - path: Makefile.ps1
+    targets:
+      - type: function
+        name: Invoke-WorktreeFinish
+      - type: function
+        name: Invoke-FullClean
+      - type: function
+        name: Invoke-Clean
+      - type: function
+        name: Invoke-ProjectCleanup
+      - type: function
+        name: Invoke-CleanupCompose
+      - type: function
+        name: Get-StackIdentity
+      - type: function
+        name: Get-ComposeProjectResourceState
+      - type: function
+        name: Assert-WorktreeCleanupAllowed
+  - path: .ai/tools/docker_resource_lifecycle.ps1
+    targets:
+      - type: module
+        name: docker_resource_lifecycle
+  - path: docker/resource-lifecycle.json
+    targets:
+      - type: configuration
+        name: resource_lifecycle_declarations
+  - path: docker/Dockerfile
+  - path: docker/docker-compose.yml
+  - path: docker/docker-compose.override.yml
+  - path: docker/docker-compose.test.yml
+  - path: docs/11-guides/worktree-development.md
+  - path: docs/11-guides/docker.md
+  - path: docs/11-guides/docker-capacity.md
+  - path: docs/00-overview/development-process.md
+  - path: .opencode/commands/finish.md
+  - path: .ai/context/commands.md
+  - path: .kilo/rules/commands.md
+  - path: .agents/skills/audit-worktrees/SKILL.md
+  - path: .agents/skills/audit-git-stale/SKILL.md
+  - path: .agents/skills/plan-tasks/SKILL.md

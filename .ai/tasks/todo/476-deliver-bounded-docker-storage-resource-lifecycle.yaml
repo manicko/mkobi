@@ -1,0 +1,136 @@
+id: '476'
+title: Bounded Docker storage and worktree resource lifecycle
+type: batch
+status: pending
+priority: high
+risk: high
+roadmap_milestone: MAINT-02
+objective: OBJ-026
+executor: tech-lead
+depends_on: []
+source_reference: .ai/plans/108-development-docker-resource-lifecycle.md
+source_section: Batch design and split rationale
+source_findings:
+  - DR-01
+  - DR-02
+  - DR-03
+  - DR-04
+  - DR-05
+  - DR-06
+  - DR-07
+  - DR-08
+  - DR-09
+  - DR-10
+  - DR-11
+  - DR-12
+description: >-
+  One coordinated execution batch for the bounded Docker storage and working-environment resource
+  lifecycle: research 477, architecture decision 478, implementation 479, build optimisation 480,
+  documentation 482 and independent verification 481. Baseline evidence was observed at revision
+  1d0d7a0c. The integrated outcome is a reusable development-process lifecycle mechanism driven by
+  declarative MKOBI-specific resource and retention declarations, native Docker Compose, BuildKit,
+  Git and Worktrunk mechanisms, strict separation of task completion from cleanup completion,
+  safe scoped removal and one-time legacy cleanup, bounded build-layer growth, VM and host disk
+  pressure monitoring, unified read-only five-surface working-environment audit (`audit-worktrees`,
+  transformed from `audit-git-stale`), explicit operator-authorised whole-environment batch cleanup
+  with completeness verification, preserved persistent application data, and documentation as a
+  mandatory engineering rule for future projects. It changes no product behaviour, application code,
+  database schema or Qdrant storage.
+acceptance_criteria:
+  - 'AC1: A pinned baseline at the recorded revision accounts Docker images, build cache and WSL2 VHD storage by owner and records the actual BuildKit builders/drivers, feasibility of `docker compose down --rmi local` and safe explicit tagged-image removal, existing worktree/session/label ownership and concurrency mechanisms, and whether any new lease, heartbeat or state registry is necessary.'
+  - 'AC2: A generic reusable development-process lifecycle mechanism consumes MKOBI-specific resource declarations and retention policies from declarative configuration, maximizes native Docker Compose/BuildKit/Git/Worktrunk behaviour, and keeps project-specific declarations out of common logic.'
+  - 'AC3: Task completion and cleanup completion are strictly separate: successful mandatory finish stages or explicit task cancellation authorize cleanup, a failed check/test/push never authorizes terminal environment deletion, resume-only cleanup works after success or cancellation, existing worktree/session mechanisms are used, concurrent operations and deletion races are protected, and any new lease/heartbeat/state registry exists only where research proves necessity.'
+  - 'AC4: Owned per-worktree images, build cache and development stacks are removed through native Compose and BuildKit mechanisms with configurable budgets and explicit ownership; no global prune runs on every finish; legacy unlabeled resources are cleaned once by a safe idempotent procedure; persistent application data including Qdrant is preserved and Qdrant is neither investigated nor deleted.'
+  - 'AC5: Unique-layer growth of hundreds of megabytes per build is separately investigated and reduced through Dockerfile, dependency and shared-image reuse without breaking isolation or reproducibility, with measured before/after cache reuse efficiency and acceptance stated as bounded growth and retained efficiency rather than absolute cache invariance.'
+  - 'AC6: Free space is monitored and controlled inside the Docker VM and on the physical Windows disk with declared pressure bounds, and VHDX maintenance is a separate host-level operation rather than finish cleanup.'
+  - 'AC7: Independent verification at a pinned revision proves bounded Docker storage growth and retained build efficiency across repeated worktree development/test sessions, safe idempotent legacy cleanup, failed/cancelled/interrupted finish semantics, concurrent-session protection, persistent-data/Qdrant preservation, disk-pressure checks and no global prune, together with the unified five-surface working-environment audit across branches, worktrees, agent sessions, Docker resources and temporary artifacts, the transformed `audit-worktrees` skill and live-reference/check updates, and whole-environment batch-cleanup completeness with non-zero incomplete outcomes; the durable validation report maps every parent criterion and OBJ-026 criterion to callable or rendered evidence.'
+  - 'AC8: The resulting architecture, declarative configuration contract and lifecycle boundary are documented as mandatory engineering rules for future projects, with updated worktree/Docker/process guidance and command references; decision register rows are appended without rewriting existing rulings; no product behaviour, application code, database schema or unrelated documentation changes.'
+  - 'AC9: The orphan audit of Docker resources is unified with branch, worktree, agent-session and temporary-artifact audit in the transformed read-only report-only skill `.agents/skills/audit-worktrees/` renamed from `.agents/skills/audit-git-stale/`; the old path is removed, every live reference including the `plan-tasks` link and skill-link/check surfaces is updated, native facts are consumed rather than duplicated, and the existing read-only boundary, tech-lead orchestration, independent validator for destructive recommendations, confidence threshold and Phase 2 retention are preserved.'
+  - 'AC10: Branch, worktree, agent session, Docker resources and temporary artifacts (including `.ai/tmp` and project-declared ephemeral paths) are treated as one working environment with a shared lifecycle; the unified audit reports per-environment inventory and orphan classification across all five surfaces grouped by owner/worktree/session; batch cleanup is explicit operator-authorised with preflight, confirmation, active-session/persistent-data protection, idempotency and complete whole-environment removal verification reporting incomplete cleanup non-zero and never leaving a surface behind while claiming success.'
+  - 'AC11: Documentation records `audit-worktrees`, the single working-environment lifecycle model, the native-coordination boundary and the whole-environment cleanup completeness contract, with updated skill links and check surfaces and any needed decision-register rows before acceptance; no stale live reference to `audit-git-stale` remains.'
+acceptance_evidence:
+  - Pinned research report from 477 with per-owner baseline, builder/driver matrix, feasibility verdicts, concurrency determination, legacy inventory, unified five-surface environment inventory, skill baseline and layer-growth measurements.
+  - Decision register rows from 478, implementation and declarative policy evidence from 479 (including unified audit and whole-environment cleanup completeness), measured before/after build-cache efficiency evidence from 480, documentation and transformed-skill/link evidence from 482, and one independent validation report under .ai/tasks/validation/ from 481 at the tested revision.
+tests_to_run:
+  - .\Makefile.ps1 test-select tests/test_docker_resource_lifecycle.py tests/test_makefile_worktree_finish_gate.py tests/test_makefile_cleanup_isolation.py tests/test_makefile_worktree_isolation.py tests/test_makefile_worktree_provisioning.py tests/test_planning_docs.py
+  - .\Makefile.ps1 test-all
+  - .\Makefile.ps1 check
+documentation_impact:
+  affected:
+    - path: docs/11-guides/worktree-development.md
+      action: Update resource lifecycle, completion-vs-cleanup, resume-only cleanup, legacy cleanup and host VHDX boundary guidance.
+    - path: docs/11-guides/docker.md
+      action: Document native Compose/BuildKit mechanisms, ownership, budgets, protected data and declarative configuration contract.
+    - path: docs/11-guides/docker-capacity.md
+      action: Document VM and host free-space budgets and disk-pressure behavior.
+    - path: docs/00-overview/development-process.md
+      action: Record the mandatory engineering rule for future projects and cite the decision register.
+    - path: docs/00-overview/decision-register.md
+      action: Append active ruling rows for the lifecycle contract, declarative policy, completion-vs-cleanup boundary, legacy cleanup, host VHDX boundary and native-mechanism preference.
+    - path: .opencode/commands/finish.md
+      action: Update the finish/cleanup/resume command contract.
+    - path: .ai/context/commands.md
+      action: Update command references for the resulting cleanup, budget and inspection commands.
+    - path: .kilo/rules/commands.md
+      action: Keep the SSOT command reference aligned with the mirror and record any drift.
+    - path: .agents/skills/audit-worktrees/SKILL.md
+      action: Move and transform the read-only working-environment audit skill here, covering branches, worktrees, sessions, Docker resources and temporary artifacts.
+    - path: .agents/skills/audit-git-stale/SKILL.md
+      action: Remove the old skill path after the move and leave no stale live reference.
+    - path: .agents/skills/plan-tasks/SKILL.md
+      action: Update the live audit-skill link from audit-git-stale to audit-worktrees.
+batch_context:
+  objectives:
+    - OBJ-026
+  acceptance_criteria:
+    - Bounded, owner-scoped and declaratively budgeted Docker storage lifecycle is delivered and independently verified at a pinned revision.
+    - Task completion and cleanup completion are separate, legacy resources are safely cleaned once, persistent data and Qdrant are preserved, and no per-finish global prune runs.
+    - Build-layer growth is measured and reduced without losing isolation or reproducibility, and VM/host disk pressure is checked with host VHDX maintenance kept separate.
+    - The unified read-only working-environment audit across branch, worktree, agent-session, Docker-resource and temporary-artifact surfaces is delivered, and explicit operator-authorised whole-environment batch cleanup proves complete removal across every surface with non-zero incomplete outcomes.
+  constraints:
+    - Maximize native Docker Compose, BuildKit, Git and Worktrunk mechanisms; do not create a custom implementation where a reliable native mechanism exists.
+    - Check feasibility of `docker compose down --rmi local` and separate safe removal of explicitly tagged owned images.
+    - Determine the actually used BuildKit builders and their drivers; delegate shared cache management to native BuildKit GC with configurable budgets; never run a global prune on every finish.
+    - Strictly separate task completion from cleanup completion; a failed check/test/push does not authorize terminal environment deletion; resume-only cleanup is permitted after mandatory stages recorded success or after explicit task cancellation.
+    - Use existing worktree and session management mechanisms; introduce new leases, heartbeats or state registries only where research proves necessity; protect concurrent operations and races during deletion.
+    - Separately investigate the cause of hundreds of megabytes of unique layers per build; optimize Dockerfile, dependency reuse and shared images without breaking isolation and reproducibility; measure cache reuse efficiency.
+    - Provide safe one-time cleanup of previously accumulated resources that lack owner labels; do not leave the legacy image problem unresolved.
+    - Monitor/control free space both inside the Docker VM and on the physical Windows disk; move VHDX maintenance to a separate host-level operation.
+    - Put common mechanisms in reusable development-process infrastructure; keep MKOBI-specific resource declarations and retention policies in declarative configuration.
+    - Qdrant is excluded from scope; do not investigate or delete it; preserve persistent application data generally.
+    - Unify the orphan audit of Docker resources with abandoned Git branches and worktrees; transform `.agents/skills/audit-git-stale/` into `.agents/skills/audit-worktrees/` (rename id/name/title/content, move/delete old path, update every live reference including `.agents/skills/plan-tasks/SKILL.md` and any skill-link/check surface), with the transformed skill authored as a batch deliverable.
+    - Treat branch, worktree, agent session, Docker resources and temporary artifacts as one working environment with a shared lifecycle; the unified audit reports per-environment inventory and orphan classification across all five surfaces grouped by owner/worktree/session, never only Docker or only Git.
+    - Keep audit read-only/report-only; batch cleanup is explicit operator-authorised with preflight, confirmation, active-session and persistent-data protection, idempotency and complete whole-environment removal verification across branch, worktree registration/directory, session ownership evidence, Docker containers/networks/volumes/images/build cache and temporary artifacts; incomplete cleanup is reported non-zero and never leaves a surface behind while claiming success.
+    - Do not duplicate native OpenCode, Worktrunk, Git, Docker Compose or BuildKit functionality; coordinate their commands/state and consume native facts; preserve the skill's read-only safety boundaries, tech-lead orchestration, independent validator check for every destructive recommendation, confidence threshold and Phase 2 retention; extend inventory/classification to Docker resources and temporary artifacts (including `.ai/tmp` and project-declared ephemeral paths) with the same conservatism.
+    - Verify whole-environment cleanup completeness, not only Docker, with evidence that reuse/active environments are untouched and incomplete cleanup is non-zero; update documentation and skill-link/check surfaces and needed decision-register rows before acceptance.
+    - Preserve idempotency, persistent-data protection, isolation of parallel sessions and measurable acceptance criteria; shared-cache acceptance is bounded growth and preserved build efficiency, not absolute cache invariance.
+    - No product behaviour, application code under src/ or frontend/, database schema, unrelated documentation or commits by the planning operation; the Tech Lead reviews and commits the authored plan and tasks.
+  findings:
+    - DR-01
+    - DR-02
+    - DR-03
+    - DR-04
+    - DR-05
+    - DR-06
+    - DR-07
+    - DR-08
+    - DR-09
+    - DR-10
+    - DR-11
+    - DR-12
+  decisions:
+    - Native Compose/BuildKit/Git/Worktrunk and OpenCode/Worktrunk/Git mechanisms are preferred and coordinated, never duplicated; custom implementations only where research proves a reliable native mechanism absent.
+    - "`docker compose down --rmi local` feasibility and explicitly tagged owned-image removal are research questions; no global prune on finish."
+    - Shared build cache uses native BuildKit GC with configurable budgets; acceptance is bounded growth and retained efficiency, not absolute cache invariance.
+    - Completion and cleanup are separate gates; only successful mandatory stages or explicit cancellation authorize cleanup, and resume-only cleanup exists.
+    - Existing worktree/session mechanisms and ownership labels are reused; a new lease/heartbeat/state registry is permitted only if research proves necessity.
+    - Build-layer growth is investigated separately and measured before/after with isolation and reproducibility preserved.
+    - Legacy unlabeled resources receive one safe idempotent cleanup; persistent application data and Qdrant are out of scope and untouched.
+    - Generic mechanisms live in reusable development-process infrastructure; MKOBI declarations and retention policies live in declarative configuration.
+    - VM and physical host free-space checks are distinct from host-level VHDX maintenance; documentation is a mandatory engineering rule for future projects.
+    - The unified working environment spans branch, worktree, agent session, Docker resources and temporary artifacts under one shared lifecycle; read-only audit and explicit operator-authorised batch cleanup are strictly separated, completeness spans every surface, and `audit-git-stale` is transformed to `audit-worktrees`.
+  expected_evidence:
+    - Pinned per-owner storage baseline, actual builders/drivers, native-mechanism feasibility, concurrency necessity ruling, legacy inventory, VM/host free-space observations, unified five-surface environment inventory and layer-growth measurements at the tested revision.
+    - Decision register rows, generic lifecycle mechanism and declarative project policy tests, scoped cleanup and legacy cleanup idempotency evidence, disk-pressure tests, no-global-prune proof, unified audit all-surface report evidence and whole-environment cleanup completeness/non-zero incomplete evidence.
+    - Measured before/after build-cache reuse and image/layer size evidence, updated guides/command references, transformed skill and link/check evidence, roadmap check result and one independent validation report under .ai/tasks/validation/ at the tested revision proving bounded growth, unified five-surface audit, transformed skill/live-reference checks and whole-environment cleanup completeness/non-zero incomplete outcomes.
+  updates: []

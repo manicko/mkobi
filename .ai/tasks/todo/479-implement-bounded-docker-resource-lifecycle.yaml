@@ -1,0 +1,129 @@
+id: '479'
+title: Implement shared Docker resource lifecycle mechanism and declarative policy
+type: implementation
+status: pending
+priority: high
+risk: high
+roadmap_milestone: MAINT-02
+objective: OBJ-026
+executor: implementor
+verification_owner: validator
+depends_on:
+  - '477'
+  - '478'
+batch_parent: '476'
+source_reference: .ai/plans/108-development-docker-resource-lifecycle.md
+source_section: Architecture at the planning revision
+source_findings:
+  - DR-01
+  - DR-02
+  - DR-04
+  - DR-06
+  - DR-09
+  - DR-10
+description: >-
+  Implement the architecture recorded by 478 as a reusable development-process lifecycle mechanism in
+  `.ai/tools/docker_resource_lifecycle.ps1` (dot-sourced or invoked by `Makefile.ps1`) with
+  MKOBI-specific resource declarations and retention policies in declarative configuration
+  `docker/resource-lifecycle.json`; the exact homes are fixed by 478 after research 477. Maximize
+  native Docker Compose, BuildKit, Git and Worktrunk mechanisms: use `docker compose down --rmi local`
+  only where 477 confirms feasibility, otherwise remove only explicitly owned and explicitly tagged
+  images, and give build-only services (`tools`, `frontend`, `test-migrate`, `test-app`) explicit
+  ownership/tags where needed. Configure native BuildKit GC with budgets per actual builder/driver;
+  never run a global prune on every finish. Separate task completion from cleanup completion: keep
+  the `worktree-finish` stage and exit-code contract, ensure failed check/test/push and interrupted
+  runs do not delete the terminal environment, permit cleanup only after recorded mandatory success
+  or explicit task cancellation, and provide a resume-only cleanup entry path that never re-runs or
+  bypasses mandatory stages. Use existing worktree/session mechanisms and integration evidence;
+  add a lease, heartbeat or state registry only if 477 proves necessity and 478 records it; protect
+  concurrent operations and deletion races. Provide an inventory-driven, allowlisted, idempotent
+  one-time cleanup for previously accumulated unlabeled resources without global prune, preserving
+  persistent application data including Qdrant (which is not investigated or deleted). Monitor and
+  control free space inside the Docker VM and on the physical Windows disk with declared budgets;
+  keep VHDX maintenance as a separate host-level operation. Implement the unified working-environment
+  audit and explicit operator-authorised batch cleanup: consume native Git/Worktrunk/OpenCode/Docker
+  facts across branches, worktrees, agent sessions, Docker resources and temporary artifacts
+  (including `.ai/tmp` and project-declared ephemeral paths); produce a read-only report-only
+  per-environment inventory and orphan classification grouped by owner/worktree/session across all
+  five surfaces; keep batch cleanup strictly separate with preflight, confirmation, active-session
+  and persistent-data protection and idempotency; verify whole-environment removal completeness
+  across branch, worktree registration/directory, session ownership evidence, Docker
+  containers/networks/volumes/images/build cache and temporary artifacts, reporting incomplete
+  cleanup non-zero. Do not change product behaviour, application code or database schema.
+acceptance_criteria:
+  - 'The generic lifecycle mechanism contains no MKOBI-specific literals; compose projects, image/tag ownership patterns, image classes, build-cache budgets, protected persistent volumes/data, disk budgets, temporary-artifact roots and legacy allowlists are read from declarative configuration; schema validation rejects malformed or missing declarations with a named refusal.'
+  - 'Native mechanism use is recorded against the 477 verdict: `docker compose down --rmi local` is used when feasible or the recorded fallback removes only explicitly owned and explicitly tagged images; build-only services have explicit ownership where required; native BuildKit GC uses the declared budgets for the actual builder/driver; no global system/builder prune is invoked by finish, fullclean or the lifecycle path.'
+  - 'Completion and cleanup are separated: failed check/test/push exits 10-14 and interrupted runs leave images, cache and volumes untouched; cleanup runs only after mandatory success evidence or explicit cancellation; resume-only cleanup succeeds without rerunning mandatory stages; existing integration evidence/Worktrunk/OpenCode mechanisms are used; any new primitive is required by 477/478 and concurrency/race protection is proven.'
+  - 'Scoped removal deletes only resources proven owned by the checkout/project/tag declaration; clean/fullclean/dev/test/acceptance behavior and parallel worktree isolation remain compatible; persistent application data and Qdrant are never targeted, and Qdrant is not investigated or deleted.'
+  - 'A one-time legacy cleanup procedure executes from the 477 inventory with an explicit allowlist, is safe and idempotent (second run is a no-op), avoids global prune, and preserves persistent data.'
+  - 'VM and physical Windows disk free-space checks use declared pressure budgets and fail/refuse with an explicit named outcome when below budget; VHDX maintenance is a separate host-level operation, not part of finish cleanup.'
+  - 'The unified working-environment audit is read-only/report-only and reports per-environment inventory and orphan classification across all five surfaces (branch, worktree, agent session, Docker resources, temporary artifacts including `.ai/tmp` and declared ephemeral paths), grouped by owner/worktree/session, consuming native facts; it never reports only Docker or only Git and retains no ambiguous item as confirmed.'
+  - 'Whole-environment batch cleanup is a separate explicit operator-authorised action with fresh preflight, confirmation, active-session and persistent-data protection, idempotency and completeness verification across every surface; a confirmed orphan removal is verified complete or reported with the residual surface and non-zero outcome, active/reuse environments stay untouched, and no success is reported while any surface remains.'
+  - 'Tests cover ownership pre-flight, scoped image/build-cache removal, stage/exit-code separation, resume-only cleanup, cancellation, concurrency/race protection, legacy idempotency, disk-pressure refusal, unified all-surface audit classification/grouping, whole-environment cleanup completeness and incomplete non-zero outcomes, placeholders for persistent data/Qdrant and absence of global prune; existing finish/cleanup/isolation tests stay green and roadmap check passes.'
+acceptance_evidence:
+  - Implemented generic module and declarative MKOBI configuration with schema validation tests, fake-Docker/Git/Worktrunk/OpenCode command traces proving exact scoped commands and no global prune, worktree-finish/exit-code and resume-only cleanup tests, legacy first/second-run evidence, unified five-surface audit report tests, whole-environment cleanup completeness and incomplete non-zero tests, disk-pressure probe tests and free-space outputs, and a regression run of existing Makefile cleanup, finish-gate and worktree-isolation tests at the tested revision.
+tests_to_run:
+  - .\Makefile.ps1 test-select tests/test_docker_resource_lifecycle.py tests/test_makefile_worktree_finish_gate.py tests/test_makefile_cleanup_isolation.py tests/test_makefile_worktree_isolation.py tests/test_makefile_worktree_provisioning.py
+  - .\Makefile.ps1 test-fast
+  - .\Makefile.ps1 check
+out_of_scope:
+  - Product behaviour, application code under src/ or frontend/, database schema, Qdrant investigation or deletion, unrelated docs and documentation files owned by 482.
+  - Transformed `audit-worktrees` skill content owned by 482; build-layer optimisation owned by 480; this task provides the mechanism and its command/callable surface.
+documentation_impact:
+  no_impact_reason: Task 478 records the binding rulings and task 482 updates the normative guides, command references and declarative configuration contract; this implementation task changes no documentation path.
+files:
+  - path: Makefile.ps1
+    targets:
+      - type: function
+        name: Invoke-WorktreeFinish
+      - type: function
+        name: Invoke-FullClean
+      - type: function
+        name: Invoke-Clean
+      - type: function
+        name: Invoke-ProjectCleanup
+      - type: function
+        name: Invoke-CleanupCompose
+      - type: function
+        name: Get-StackIdentity
+      - type: function
+        name: Get-ComposeProjectResourceState
+      - type: function
+        name: Assert-WorktreeCleanupAllowed
+      - type: function
+        name: Write-WorktreeIntegrationEvidence
+  - path: .ai/tools/docker_resource_lifecycle.ps1
+    targets:
+      - type: module
+        name: docker_resource_lifecycle
+  - path: docker/resource-lifecycle.json
+    targets:
+      - type: configuration
+        name: resource_lifecycle_declarations
+  - path: docker/docker-compose.yml
+    targets:
+      - type: configuration_key
+        name: services.app.build
+      - type: configuration_key
+        name: services.migrate.image
+      - type: configuration_key
+        name: services.rq-worker.build
+  - path: docker/docker-compose.override.yml
+    targets:
+      - type: configuration_key
+        name: services.frontend.build
+      - type: configuration_key
+        name: services.tools.build
+  - path: docker/docker-compose.test.yml
+    targets:
+      - type: configuration_key
+        name: services.test-app.build
+      - type: configuration_key
+        name: services.test-migrate.build
+  - path: tests/test_docker_resource_lifecycle.py
+    targets:
+      - type: module
+        name: docker_resource_lifecycle_tests
+  - path: tests/test_makefile_worktree_finish_gate.py
+  - path: tests/test_makefile_cleanup_isolation.py
+  - path: tests/test_makefile_worktree_isolation.py

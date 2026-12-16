@@ -95,6 +95,16 @@ lives in the test stack, never becomes a product envelope and closes no performa
 performance reading, [`PERF-R5`](../00-overview/decision-register.md#performance-and-single-pass-processing)
 records the gate-completion carve-out, and both are linked rather than restated.
 
+## MAINT-02
+
+`MAINT-02` is the development-infrastructure resource lifecycle milestone on the `MAINT` track. This section is navigation only; milestone state, owner, review date, acceptance conditions, objective criteria and execution order are read at their sources:
+
+- [`.ai/roadmap.yaml`](../../.ai/roadmap.yaml) - the `MAINT-02` row: identity, state, owner, review date, plan and acceptance claims.
+- [`.ai/objectives.yaml`](../../.ai/objectives.yaml) - objective `OBJ-026`, its scope and criteria.
+- [Plan 108 - Development Docker resource lifecycle](../../.ai/plans/108-development-docker-resource-lifecycle.md) - the execution order, decisions, constraints, evidence and acceptance design.
+- [The generated roadmap](../ROADMAP.md) - the milestone hierarchy, open tasks and dependency graph.
+- [Worktree development](../11-guides/worktree-development.md), [Docker guide](../11-guides/docker.md) and [Import capacity and container resources](../11-guides/docker-capacity.md) - the operational guidance and declarative configuration contract the work updates.
+
 ## Navigation
 
 - [Roadmap entry point](../ROADMAP.md) - the generated view for every current milestone.

@@ -12,7 +12,7 @@
 # Accepted history is frozen in `docs/roadmap/archive/<year>.md`; it is never re-edited, only appended.
 
 version: 1
-updated: 2026-12-15
+updated: 2026-12-16
 
 # Track to document mapping. `render` builds the milestone link as `<doc>#<milestone id, lowercased>`.
 tracks:
@@ -210,6 +210,26 @@ milestones:
       - The `commands.md` documentation defect is verified against the source of truth and corrected, or closed with the stated reason it is not a defect
       - The necessity of `_ScopeCensus.covered_facts` is decided from its actual consumers and the decision is applied, not left as a dead field with no ruling
       - Every delivered task is backed by evidence at a pinned revision, and no limit, cap or timeout is raised as a substitute for a fix
+
+  - id: MAINT-02
+    track: maint
+    title: Bounded Docker storage and worktree resource lifecycle
+    status: planned
+    owner: tech-lead
+    plan: .ai/plans/108-development-docker-resource-lifecycle.md
+    review_by: 2027-01-15
+    accepts_when:
+      - "C1 · OBJ-026/C1 - baseline accounting and native feasibility"
+      - "C2 · OBJ-026/C2 - generic engine and declared policy"
+      - "C3 · OBJ-026/C3 - completion gated before cleanup"
+      - "C4 · OBJ-026/C4 - owned removal and one legacy sweep"
+      - "C5 · OBJ-026/C5 - unique-layer growth and cache reuse"
+      - "C6 · OBJ-026/C6 - VM and host pressure bounds"
+      - "C7 · OBJ-026/C7 - pinned whole-surface proof"
+      - "C8 · OBJ-026/C8 - normative guidance and config contract"
+      - "C9 · OBJ-026/C9 - unified five-surface audit"
+      - "C10 · OBJ-026/C10 - whole-environment audit and complete cleanup"
+      - "C11 · OBJ-026/C11 - transformed skill and complete guidance"
 
   - id: PWF-01
     track: pwf
