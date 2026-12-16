@@ -2012,7 +2012,7 @@ def test_live_now_block_is_the_generated_document(
     planning_graph: types.ModuleType,
     roadmap: types.ModuleType,
 ) -> None:
-    """With no batch, the live Now block is exactly the committed region."""
+    """The live Now block is exactly the committed region, batches included."""
     registry = roadmap.load_registry(_REPO_ROOT)
     corpus = planning_state.load_corpus(_REPO_ROOT)
     graph = planning_graph.build_graph(corpus)
@@ -2030,8 +2030,23 @@ def test_live_now_block_is_the_generated_document(
         assert cell.rsplit(" | ", 1)[-1].rstrip(" |") == (
             planning_graph.milestone_continuation(graph, milestone.identifier).text
         )
-    assert [task for task in corpus.tasks if task.batch_parent is not None] == []
-    assert dict(graph.batch_children) == {}
+    # The live corpus now admits execution batches, so membership is derived
+    # from the records and no member is ever offered as a global entry. The
+    # expectation is derived from the corpus rather than pinned to a snapshot.
+    parents = {
+        task.batch_parent for task in corpus.tasks if task.batch_parent is not None
+    }
+    assert parents, "the live corpus exercises batch membership"
+    expected = {
+        parent_id: tuple(
+            task.id for task in corpus.tasks if task.batch_parent == parent_id
+        )
+        for parent_id in parents
+    }
+    assert dict(graph.batch_children) == expected
+    assert all(
+        record.batch_parent is None for record in planning_graph.ready_tasks(graph)
+    )
 
 
 #: The integrity findings the live corpus published before the execution-batch

@@ -72,9 +72,9 @@ milestones:
     plan: .ai/plans/107-managed-import-monitor.md
     review_by: 2027-01-15
     accepts_when:
-      - "C1 → OBJ-025/C1 - one accessible managed import surface"
-      - "C2 → OBJ-025/C2 - snapshot-backed progress and settled diagnostics"
-      - "C3 → OBJ-025/C3 - command parity and bounded observation"
+      - "C1 · OBJ-025/C1 - one accessible managed import surface"
+      - "C2 · OBJ-025/C2 - snapshot-backed progress and settled diagnostics"
+      - "C3 · OBJ-025/C3 - command parity and bounded observation"
 
   - id: IA-01
     track: ia
@@ -163,7 +163,7 @@ milestones:
       - "C1 · OBJ-023/C1 - consistent numeric display"
       - "C2 · OBJ-023/C2 - visible weekly comparison"
       - "C3 · OBJ-023/C3 - accurate incomplete-year cutoff"
-      - "C4 · OBJ-024/C1 - remove the post-upload chip"
+      - "C1 · OBJ-024/C1 - remove the post-upload chip"
 
   - id: PERF-01
     track: perf
