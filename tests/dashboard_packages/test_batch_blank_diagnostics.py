@@ -507,6 +507,9 @@ async def test_serialized_route_response_matches_the_frontend_diagnostics_shape(
         # (optional on the wire; required here as serialised keys).
         "preparing_started_at",
         "prepared_at",
+        # The measured stored bytes are part of the published member contract
+        # (optional and nullable on the wire; required here as a serialised key).
+        "compressed_bytes",
     }
     diagnostics = _BlankNumericCellDiagnostics.model_validate(
         member["blank_numeric_cells"]
