@@ -280,7 +280,7 @@ function StageStep({ step, index }: { step: ImportMonitorStageStep; index: numbe
           {'\u2014'}
         </Typography>
       )}
-      {step.userWait && (
+      {step.userWait && step.state !== 'skipped' && step.state !== 'pending' && (
         <Typography variant="caption" color="warning.main" component="p">
           User wait (separate from service time)
         </Typography>

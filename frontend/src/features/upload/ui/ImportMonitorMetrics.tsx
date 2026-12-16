@@ -21,9 +21,7 @@ function PerformanceBreakdown({ projection }: { projection: ImportMonitorProject
   const measured = performance.measured
   const maxDuration = measured.reduce((max, entry) => Math.max(max, entry.durationMs), 0)
   const slowest = performance.slowest
-  const hasUserWait = projection.actionRequired.active ||
-    performance.userWaitMs !== null ||
-    projection.stages.steps.some((step) => step.userWait)
+  const waitingForConfirmation = projection.actionRequired.active
 
   return (
     <Box component="section" aria-label="Performance breakdown">
@@ -90,7 +88,7 @@ function PerformanceBreakdown({ projection }: { projection: ImportMonitorProject
       <Typography variant="body2" component="p" sx={{ mt: 1, fontVariantNumeric: 'tabular-nums' }}>
         {`Measured service time ${formatOptionalDuration(performance.serviceMeasuredMs)} (excludes user wait).`}
       </Typography>
-      {(hasUserWait || projection.actionRequired.active) && (
+      {waitingForConfirmation && (
         <Typography variant="body2" color="warning.main" component="p" sx={{ mt: 0.5 }}>
           {`Action required: waiting for your confirmation. User wait ${formatOptionalDuration(performance.userWaitMs)} (separate from service time).`}
         </Typography>

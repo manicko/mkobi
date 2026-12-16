@@ -66,10 +66,10 @@ credential. The registry wins on any disagreement, and prose outside the markers
 | --- | --- | --- | --- | --- |
 | [PA-ING-05](roadmap/r-01-pa-ingestion.md#pa-ing-05) | in-progress | implementor | 0 | Acceptance gate: no open task; 17 delivered task(s) await acceptance |
 | [PA-ING-06](roadmap/r-01-pa-ingestion.md#pa-ing-06) | in-progress | implementor | 0 | Acceptance gate: no open task; 21 delivered task(s) await acceptance |
-| [PA-ING-07](roadmap/r-01-pa-ingestion.md#pa-ing-07) | in-progress | tech-lead | 4 | 471 in progress; next member 476 - Rework terminal monitor action-required truthfulness |
+| [PA-ING-07](roadmap/r-01-pa-ingestion.md#pa-ing-07) | in-progress | tech-lead | 3 | 471 in progress; next member 476 - Reset the managed weekly zoom when the accepted week domain changes |
 | [IA-01](roadmap/r-03-identity-access.md#ia-01) | in-progress | tech-lead | 0 | Acceptance gate: no open task; 4 delivered task(s) await acceptance |
 | [TRR-01](roadmap/r-04-theiss-row-reduction.md#trr-01) | in-progress | tech-lead | 2 | 448 - Make a corpus-scale APPEND startable: the append-overlap pass must not outlive the execution lease |
-| [TRR-02](roadmap/r-04-theiss-row-reduction.md#trr-02) | in-progress | tech-lead | 4 | 365 blocked - prerequisite 375 is a research task whose research_verdict is not recorded, so its dependent is not released |
+| [TRR-02](roadmap/r-04-theiss-row-reduction.md#trr-02) | in-progress | tech-lead | 4 | 476 - Reset the managed weekly zoom when the accepted week domain changes |
 | [DAI-01](roadmap/r-05-dashboard-interaction-architecture.md#dai-01) | in-progress | tech-lead | 1 | 382 - Verify integrated interaction and performance |
 | [DAI-02](roadmap/r-05-dashboard-interaction-architecture.md#dai-02) | in-progress | tech-lead | 0 | Acceptance gate: no open task; 10 delivered task(s) await acceptance |
 | [MAINT-01](roadmap/r-06-maintenance-quality.md#maint-01) | in-progress | tech-lead | 3 | 443 - Diagnose and fix the mixed-session defect that hangs `test-fresh` |
@@ -88,11 +88,11 @@ credential. The registry wins on any disagreement, and prose outside the markers
 | --- | --- | --- | --- | --- | --- |
 | [PA-ING-05](roadmap/r-01-pa-ingestion.md#pa-ing-05) | in-progress | implementor | active 1 | 0 / 0 / 0 | Acceptance gate: no open task; 17 delivered task(s) await acceptance |
 | [PA-ING-06](roadmap/r-01-pa-ingestion.md#pa-ing-06) | in-progress | implementor | active 1 | 0 / 0 / 0 | Acceptance gate: no open task; 21 delivered task(s) await acceptance |
-| [PA-ING-07](roadmap/r-01-pa-ingestion.md#pa-ing-07) | in-progress | tech-lead | active 1 | 4 / 0 / 0 | 471 in progress; next member 476 - Rework terminal monitor action-required truthfulness |
+| [PA-ING-07](roadmap/r-01-pa-ingestion.md#pa-ing-07) | in-progress | tech-lead | active 1 | 3 / 0 / 0 | 471 in progress; next member 476 - Reset the managed weekly zoom when the accepted week domain changes |
 | [IA-01](roadmap/r-03-identity-access.md#ia-01) | in-progress | tech-lead | active 1 | 0 / 0 / 0 | Acceptance gate: no open task; 4 delivered task(s) await acceptance |
 | [M03](roadmap/r-02-m03-release.md#m03) | blocked | maintainer | active 1 | 2 / 0 / 2 | Maintainer publishes the PR workflow, runs the hosted pilot, and supplies the registry and rollback inputs |
 | [TRR-01](roadmap/r-04-theiss-row-reduction.md#trr-01) | in-progress | tech-lead | active 3, rejected 1 | 2 / 1 / 1 | 448 - Make a corpus-scale APPEND startable: the append-overlap pass must not outlive the execution lease |
-| [TRR-02](roadmap/r-04-theiss-row-reduction.md#trr-02) | in-progress | tech-lead | active 3 | 3 / 0 / 2 | 365 blocked - prerequisite 375 is a research task whose research_verdict is not recorded, so its dependent is not released |
+| [TRR-02](roadmap/r-04-theiss-row-reduction.md#trr-02) | in-progress | tech-lead | active 3 | 4 / 1 / 2 | 476 - Reset the managed weekly zoom when the accepted week domain changes |
 | [DAI-01](roadmap/r-05-dashboard-interaction-architecture.md#dai-01) | in-progress | tech-lead | active 1 | 1 / 1 / 0 | 382 - Verify integrated interaction and performance |
 | [DAI-02](roadmap/r-05-dashboard-interaction-architecture.md#dai-02) | in-progress | tech-lead | active 2 | 0 / 0 / 0 | Acceptance gate: no open task; 10 delivered task(s) await acceptance |
 | [MAINT-01](roadmap/r-06-maintenance-quality.md#maint-01) | in-progress | tech-lead | none | 3 / 2 / 0 | 443 - Diagnose and fix the mixed-session defect that hangs `test-fresh` |
@@ -300,13 +300,11 @@ flowchart TD
     t_473["473 · done · implementation"]
     t_474["474 · done · implementation"]
     t_475["475 · pending · verification"]
-    t_476["476 · pending · implementation"]
     t_477["477 · pending · implementation"]
     b_471 ==> t_472
     b_471 ==> t_473
     b_471 ==> t_474
     b_471 ==> t_475
-    b_471 ==> t_476
     b_471 ==> t_477
     g_stage_OBJ_025 -.-> o_OBJ_025
     m_PA_ING_07 --> o_OBJ_025
@@ -322,7 +320,7 @@ flowchart TD
     class g_stage_OBJ_025 gate
     class m_PA_ING_07 milestone
     class o_OBJ_025 objective
-    class t_475,t_476,t_477 task
+    class t_475,t_477 task
 ```
 
 #### Batch 471 internal order
@@ -333,19 +331,15 @@ flowchart LR
     t_473["473 · done · implementation"]
     t_474["474 · done · implementation"]
     t_475["475 · pending · verification"]
-    t_476["476 · pending · implementation"]
     t_477["477 · pending · implementation"]
     t_472 --> t_473
     t_473 --> t_474
     t_474 --> t_475
-    t_474 --> t_476
-    t_476 --> t_475
-    t_476 --> t_477
     t_477 --> t_475
     classDef done fill:#e8f5e9,stroke:#2e7d32,color:#1b5e20
     classDef task fill:#cfe8ff,stroke:#2f6f9f,color:#000000
     class t_472,t_473,t_474 done
-    class t_475,t_476,t_477 task
+    class t_475,t_477 task
 ```
 
 ### IA-01 · Identity and access remediation
@@ -536,6 +530,7 @@ flowchart TD
     t_363["363 · done · implementation"]
     t_365["365 · blocked · implementation"]
     t_368["368 · done · implementation"]
+    t_476["476 · ready · bugfix"]
     d_OBJ_011 -.-> o_OBJ_011
     d_OBJ_012 -.-> o_OBJ_012
     g_blocker_362 -.-> t_362
@@ -574,6 +569,7 @@ flowchart TD
     o_OBJ_007 --> t_363
     o_OBJ_007 --> t_365
     o_OBJ_007 --> t_368
+    o_OBJ_007 --> t_476
     o_OBJ_011 --> t_365
     classDef blocker fill:#fdecea,stroke:#c0392b,color:#7b241c
     classDef cancelled fill:#eeeeee,stroke:#9e9e9e,color:#424242
@@ -588,7 +584,7 @@ flowchart TD
     class t_315,t_340,t_341,t_342,t_343,t_344,t_345,t_346,t_347,t_348,t_349,t_350,t_351,t_352,t_353,t_354,t_355,t_356,t_357,t_358,t_361,t_363,t_368 done
     class m_TRR_02 milestone
     class o_OBJ_007,o_OBJ_011,o_OBJ_012 objective
-    class t_316,t_362,t_365 task
+    class t_316,t_362,t_365,t_476 task
 ```
 
 ### DAI-01 · Dashboard interaction architecture and filter performance
@@ -1021,7 +1017,7 @@ flowchart LR
     t_473["473 · done · implementation"]
     t_474["474 · done · implementation"]
     t_475["475 · pending · verification"]
-    t_476["476 · pending · implementation"]
+    t_476["476 · ready · bugfix"]
     t_477["477 · pending · implementation"]
     g_external_282_0 -.-> t_282
     g_external_413_0 -.-> t_413
@@ -1163,6 +1159,7 @@ flowchart LR
     t_355 --> t_316
     t_355 --> t_356
     t_356 --> t_316
+    t_356 --> t_476
     t_357 --> t_360
     t_364 --> t_366
     t_365 --> t_362
@@ -1259,7 +1256,6 @@ flowchart LR
     t_472 --> t_473
     t_473 --> t_474
     t_474 --> t_475
-    t_474 --> t_476
     t_476 --> t_316
     t_476 --> t_475
     t_476 --> t_477
@@ -1299,13 +1295,14 @@ Colour is an entity cue; the label carries the state.
 ## Integrity findings
 
 - **continuity** · `OBJ-006` — is active with no continuation: no ready task serves it and it records no planned stage, decision, gate or owned blocker. Owner `tech-lead`: supply a ready task, a planned stage with a trigger, a pending decision, an owned blocker or a ready acceptance gate.
-- **continuity** · `OBJ-007` — is active with no continuation: no ready task serves it and it records no planned stage, decision, gate or owned blocker. Owner `tech-lead`: supply a ready task, a planned stage with a trigger, a pending decision, an owned blocker or a ready acceptance gate.
 - **continuity** · `OBJ-023` — is active with no continuation: no ready task serves it and it records no planned stage, decision, gate or owned blocker. Owner `tech-lead`: supply a ready task, a planned stage with a trigger, a pending decision, an owned blocker or a ready acceptance gate.
 - **continuity** · `OBJ-024` — is active with no continuation: no ready task serves it and it records no planned stage, decision, gate or owned blocker. Owner `tech-lead`: supply a ready task, a planned stage with a trigger, a pending decision, an owned blocker or a ready acceptance gate.
 - **dependency** · `028` prerequisite `098` — is neither a task in either queue nor a retired id with an archive receipt. Owner `maintainer`: resolve the reference as a durable receipt, repair it with its reason, or record the missing prerequisite as a visible blocker.
 - **dependency** · `106` prerequisite `105` — is neither a task in either queue nor a retired id with an archive receipt. Owner `maintainer`: resolve the reference as a durable receipt, repair it with its reason, or record the missing prerequisite as a visible blocker.
 - **dependency** · `154` prerequisite `153` — is neither a task in either queue nor a retired id with an archive receipt. Owner `maintainer`: resolve the reference as a durable receipt, repair it with its reason, or record the missing prerequisite as a visible blocker.
 - **dependency** · `187` prerequisite `186` — is neither a task in either queue nor a retired id with an archive receipt. Owner `maintainer`: resolve the reference as a durable receipt, repair it with its reason, or record the missing prerequisite as a visible blocker.
+- **dependency** · `475` prerequisite `476` — is outside batch '471'; an external dependency attaches to the parent, which gates the whole batch. Owner `maintainer`: move the dependency onto the batch parent, which gates the whole batch, or point the member at a sibling.
+- **dependency** · `477` prerequisite `476` — is outside batch '471'; an external dependency attaches to the parent, which gates the whole batch. Owner `maintainer`: move the dependency onto the batch parent, which gates the whole batch, or point the member at a sibling.
 - **milestone-continuation** · `DAI-02` — is in-progress with no open task, so nothing distinguishes acceptance from abandonment. Owner `tech-lead`: accept the milestone or record the next stage.
 - **milestone-continuation** · `IA-01` — is in-progress with no open task, so nothing distinguishes acceptance from abandonment. Owner `tech-lead`: accept the milestone or record the next stage.
 - **milestone-continuation** · `PA-ING-05` — is in-progress with no open task, so nothing distinguishes acceptance from abandonment. Owner `implementor`: accept the milestone or record the next stage.

@@ -1690,7 +1690,10 @@ export interface ImportMonitorStageStep {
   readonly durationMs: number | null
   /** Frozen duration or anchored active elapsed, or `null` when unmeasured. */
   readonly elapsedMs: number | null
-  /** True for the user-confirmation wait: never part of service-time comparison. */
+  /**
+   * True only for an observed or active user-confirmation wait: never part of
+   * service-time comparison and never set on a skipped or pending step.
+   */
   readonly userWait: boolean
   /** True when local transfer and server admission were active together. */
   readonly overlapsTransfer: boolean
@@ -2069,7 +2072,7 @@ function monitorUntimedStep(
     endedAt: null,
     durationMs: null,
     elapsedMs: null,
-    userWait: stage === 'awaiting_confirmation',
+    userWait: false,
     overlapsTransfer: false,
   })
 }
@@ -2192,6 +2195,7 @@ function monitorPerformance(
   let userWaitMs: number | null = null
   for (const step of stages.steps) {
     if (!step.userWait || step.elapsedMs === null) continue
+    if (step.state === 'pending' || step.state === 'skipped') continue
     userWaitMs = (userWaitMs ?? 0) + step.elapsedMs
   }
   return Object.freeze({

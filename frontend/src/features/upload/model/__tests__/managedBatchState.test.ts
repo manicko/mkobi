@@ -2060,6 +2060,43 @@ describe('import monitor projection', () => {
     expect(projection.performance.userWaitMs).toBe(60_000)
   })
 
+  it('keeps skipped confirmation steps free of user wait on terminal views without a confirmation pause', () => {
+    const terminalStatuses = [
+      IngestionBatchStatus.COMPLETED,
+      IngestionBatchStatus.FAILED,
+      IngestionBatchStatus.CANCELLED,
+      IngestionBatchStatus.EXPIRED,
+    ] as const
+    for (const terminalStatus of terminalStatuses) {
+      const batch = status({
+        status: terminalStatus,
+        server_time: '2026-01-01T00:00:50.000Z',
+        created_at: '2026-01-01T00:00:00.000Z',
+        finished_at: '2026-01-01T00:00:50.000Z',
+        stage: null,
+        stage_started_at: null,
+        stages: [
+          { stage: 'admitting', started_at: '2026-01-01T00:00:00.000Z', ended_at: '2026-01-01T00:00:10.000Z' },
+          { stage: 'queued', started_at: '2026-01-01T00:00:10.000Z', ended_at: '2026-01-01T00:00:15.000Z' },
+          { stage: 'preparing', started_at: '2026-01-01T00:00:15.000Z', ended_at: '2026-01-01T00:00:40.000Z' },
+          { stage: 'finalizing', started_at: '2026-01-01T00:00:40.000Z', ended_at: '2026-01-01T00:00:50.000Z' },
+        ],
+      })
+      const projection = projected(batch, {}, OBSERVED_AT + 300_000)
+
+      const confirmation = projection.stages.steps.find((step) => step.stage === 'awaiting_confirmation')
+      expect(confirmation).toMatchObject({ state: 'skipped', userWait: false })
+      expect(projection.stages.steps.some((step) => step.userWait)).toBe(false)
+      expect(projection.actionRequired).toEqual({
+        active: false,
+        confirmation: false,
+        startedAt: null,
+        elapsedMs: null,
+      })
+      expect(projection.performance.userWaitMs).toBeNull()
+    }
+  })
+
   it('labels a failed stage and future pending or skipped stages only from supported evidence', () => {
     const failed = projected(status({
       status: IngestionBatchStatus.FAILED,

@@ -3,7 +3,7 @@ title: Rework terminal monitor action-required truthfulness
 roadmap_milestone: PA-ING-07
 objective: OBJ-025
 type: implementation
-status: pending
+status: done
 priority: high
 risk: medium
 executor: frontend-implementor
@@ -98,3 +98,39 @@ files:
         name: ImportMonitorOverview
   - path: frontend/src/features/upload/model/__tests__/managedBatchState.test.ts
   - path: frontend/src/features/upload/__tests__/ImportMonitor.test.tsx
+closure:
+  state: done
+  closed_by: implementor
+  closed_at: '2026-12-16'
+  revision: 316e1e8a623672cc5f883e11029749c06772ec52
+  evidence:
+    - >-
+      Failing-before evidence at the pre-fix working tree based on revision
+      316e1e8a623672cc5f883e11029749c06772ec52: new regression tests executed before
+      production edits failed 2 of 113 focused tests (.ai/tmp/476/failing-before.log) -
+      managedBatchState.test.ts skipped confirmation step carried userWait true and
+      ImportMonitor.test.tsx terminal view rendered the skipped User wait label.
+    - >-
+      Passing focused tests after the minimal projection/UI change: ".\Makefile.ps1
+      fe-test-fast managedBatchState.test.ts ImportMonitor.test.tsx BatchProgress.test.tsx"
+      -> 3 test files, 152 tests passed (.ai/tmp/476/focused-tests.log), covering terminal
+      completed, failed, cancelled and expired views without confirmation wait (skipped
+      confirmation userWait false, actionRequired.active false, userWaitMs null, no
+      Action required/User wait text) and active awaiting_confirmation with measured user
+      wait separate from service time.
+    - >-
+      Frontend build and lint: "npm --prefix frontend run build" -> clean exit 0
+      (.ai/tmp/476/frontend-build.log); ".\Makefile.ps1 fe-lint" -> clean exit 0
+      (.ai/tmp/476/fe-lint.log).
+    - >-
+      Terminal views without confirmation wait now report no action-required or user-wait
+      claim, while an observed confirmation wait interval still contributes measured user
+      wait and an active awaiting_confirmation projection still renders Action required with
+      measured user wait distinct from measured service time (both asserted by focused model
+      and component tests).
+    - >-
+      Diff confined to frontend/src/features/upload/model/managedBatchState.ts,
+      frontend/src/features/upload/ui/ImportMonitorMetrics.tsx,
+      frontend/src/features/upload/ui/ImportMonitorOverview.tsx and the two regression test
+      files; no API, DTO, controller, observation policy, request, SQL read, source scan,
+      storage, migration, dependency, documentation or legacy path diff.

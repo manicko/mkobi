@@ -483,6 +483,48 @@ describe('shared Import Monitor surface', { timeout: 10_000 }, () => {
     expect(within(performance).getByText(/slowest measured stage/i)).toHaveTextContent('admitting')
   })
 
+  it('renders no action-required or user-wait text on terminal views without a confirmation pause', () => {
+    const terminalCases = [
+      { status: IngestionBatchStatus.COMPLETED, title: 'Batch completed' },
+      { status: IngestionBatchStatus.FAILED, title: 'Import failed' },
+      { status: IngestionBatchStatus.CANCELLED, title: 'Import cancelled' },
+      { status: IngestionBatchStatus.EXPIRED, title: 'Import expired' },
+    ] as const
+    for (const terminalCase of terminalCases) {
+      const view = project(status({
+        status: terminalCase.status,
+        members: [memberStatus({
+          status: IngestionMemberStatus.PREPARED,
+          compressed_bytes: 100,
+        })],
+        uploaded_members: 1,
+        prepared_members: 1,
+        created_at: '2026-01-01T00:00:00.000Z',
+        finished_at: '2026-01-01T00:00:20.000Z',
+        attempts: 1,
+        stages: [
+          { stage: 'admitting', started_at: '2026-01-01T00:00:00.000Z', ended_at: '2026-01-01T00:00:04.000Z' },
+          { stage: 'queued', started_at: '2026-01-01T00:00:04.000Z', ended_at: '2026-01-01T00:00:05.000Z' },
+          { stage: 'preparing', started_at: '2026-01-01T00:00:05.000Z', ended_at: '2026-01-01T00:00:12.000Z' },
+          { stage: 'finalizing', started_at: '2026-01-01T00:00:12.000Z', ended_at: '2026-01-01T00:00:20.000Z' },
+        ],
+      }))
+      const rendered = renderMonitor(snapshot({ phase: 'idle', view }))
+      expect(screen.getByRole('heading', { name: terminalCase.title })).toBeInTheDocument()
+      const stages = screen.getByRole('list', { name: /processing stages/i })
+      expect(stages).toHaveTextContent('Confirmation wait')
+      expect(stages).toHaveTextContent('Skipped')
+      expect(stages).not.toHaveTextContent(/action required/i)
+      expect(stages).not.toHaveTextContent(/user wait/i)
+      const performance = screen.getByRole('region', { name: /performance breakdown/i })
+      expect(performance).not.toHaveTextContent(/action required/i)
+      expect(performance).not.toHaveTextContent(/waiting for your confirmation/i)
+      expect(performance).not.toHaveTextContent(/user wait \(separate from service time\)/i)
+      expect(screen.queryByText(/action required/i)).toBeNull()
+      rendered.unmount()
+    }
+  })
+
   it('shows publication indeterminate with activity and elapsed, without a server ratio or ETA', () => {
     const preparing = project(status({
       status: IngestionBatchStatus.PREPARING,
