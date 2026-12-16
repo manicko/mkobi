@@ -1,7 +1,7 @@
 id: '481'
 title: Independently verify bounded Docker storage and worktree lifecycle
 type: verification
-status: pending
+status: done
 priority: high
 risk: high
 roadmap_milestone: MAINT-02
@@ -157,4 +157,43 @@ amendments:
       matching with absent-as-success idempotency, existing resume/cancellation entry paths, staged
       evidence checkpoints and the confirmed `.ai/tools/docker_resource_lifecycle.ps1` home. The
       original acceptance criteria above stay unchanged.
+
+closure:
+  state: done
+  closed_by: validator
+  closed_at: 2026-12-17
+  revision: a6be791a7045c54b9b4801e7ae8b0154e648b7f1
+  evidence:
+    - >-
+      Independent durable validation report: .ai/tasks/validation/108-development-docker-resource-lifecycle.md,
+      pinned to tested revision a6be791a7045c54b9b4801e7ae8b0154e648b7f1; verdict ACCEPTED WITH
+      ADVISORIES; prior blocking findings F-1-F-5 resolved, advisories F-6-F-8 resolved or documented;
+      task 481 AC1-AC8 and parent 476 AC1-AC11 / OBJ-026 C1-C11 mapped one-to-one by stable position
+      to commands, exit codes, fixtures and observed evidence.
+    - >-
+      Executed checks at tested revision a6be791a7045c54b9b4801e7ae8b0154e648b7f1: 254 host selected
+      tests passed (57 lifecycle/build-efficiency/finish-gate, 136 planning/roadmap, 61 makefile
+      cleanup/isolation/provisioning); `.\Makefile.ps1 check` passed (lint, typecheck, fe-lint,
+      fe-test, fe-build, migration-check); `roadmap.py check` 0 fail / 52 warn (exit 0); independent
+      fixture harness seven scenarios passed; docs/skill/config/code cross-check 0 failures; 480
+      metric re-verification 0 failures; live read-only audit (five surfaces, 125 environments,
+      ReadOnly=true, Confirmed=0); legacy-cleanup preflight (7 would-remove, 0 mutations);
+      disk-budget (Ok=true; Docker VM 869.78 GiB, host C 244.18 GiB, D 230.43 GiB; VHDX reported
+      separately as separate-host-operation); builder/cache observation (buildx du 4.697 GB under
+      the 30 GiB declared budget).
+    - >-
+      Honest unrun or residual items with owner and re-entry: `test-select` container target not run
+      (host equivalents of every listed file ran, 254 passed; owner Tech Lead; re-entry if
+      container-specific evidence is demanded); `test-all` not run (owner Tech Lead; re-entry if
+      full-suite container evidence is required); cold before/after rebuild and repeated live
+      worktree build session not re-executed (480 raw metrics and invariants recomputed; owner
+      480/Tech Lead); signal-level interrupted worktree-finish not simulated (failed-stage exit
+      10-14 gates covered by passing tests; owner 479/Tech Lead); operator-authorised live
+      `legacy-cleanup --yes` intentionally pending after acceptance (owner operator/Tech Lead;
+      re-entry after explicit authorisation).
+    - >-
+      Qdrant untouched and not probed: no Qdrant investigation, target, probe or deletion; protected
+      persistent volumes preserved and the live volume set unchanged (15 volumes); active stacks
+      untouched. This lane accepts neither its own verification result nor parent batch 476; Tech
+      Lead retains integrated acceptance.
 
