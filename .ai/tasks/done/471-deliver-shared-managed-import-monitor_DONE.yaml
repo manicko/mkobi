@@ -1,0 +1,159 @@
+id: '471'
+title: Deliver the shared managed Import Monitor
+roadmap_milestone: PA-ING-07
+objective: OBJ-025
+type: batch
+status: done
+priority: normal
+risk: medium
+executor: tech-lead
+depends_on:
+  - '467'
+source_reference: .ai/plans/107-managed-import-monitor.md
+source_section: Archive requirements and findings
+source_findings:
+  - IM-01
+  - IM-02
+  - IM-03
+  - IM-04
+  - IM-05
+  - IM-06
+description: Deliver the monitor as one integrated acceptance cycle across dashboard packages, with a read-only
+  evidence gate before implementation and a separate independent acceptance.
+acceptance_criteria:
+  - The normal managed action mounts one package-independent, accessible import surface with one table and one
+    stage timeline across the operator journey.
+  - The rendered result and safe diagnostics agree with the accepted API and local observations during active,
+    stale, and terminal flows, including after supported restoration.
+  - The monitor preserves publication and recovery authority, keeping equivalent command and status traffic,
+    database reads, source scans, and chart refresh behavior within the existing contract.
+acceptance_evidence:
+  - Independent validation report under .ai/tasks/validation/ at a pinned revision, mapping AC1 through AC3
+    and OBJ-025/C1 through C3 to callable and rendered observations.
+tests_to_run:
+  - .\Makefile.ps1 test-select tests/dashboard_packages/test_batch_api.py tests/dashboard_packages/test_batch_runtime_verification.py
+  - .\Makefile.ps1 fe-test-fast ManagedBatchUploadModal.test.tsx BatchProgress.test.tsx managedBatchState.test.ts
+  - npm --prefix frontend run build
+  - .\Makefile.ps1 config-check --contracts
+documentation_impact:
+  affected:
+    - path: docs/07-frontend/upload-ui.md
+      action: Replace the managed dialog presentation contract and document the shared surface, supported states,
+        diagnostics, and recovery.
+    - path: docs/00-overview/decision-register.md
+      action: Record the scoped presentation successor to THF-07 for managed uploads before acceptance.
+batch_context:
+  objectives:
+    - OBJ-025
+  acceptance_criteria:
+    - One monitor with evidence-backed active and settled presentation plus command and read-budget parity.
+  constraints:
+    - Use the existing controller, dialog entry, capability read, writes, and observation lifecycle. Keep alerts
+      and recovery reachable.
+  findings:
+    - IM-01
+    - IM-02
+    - IM-03
+    - IM-04
+    - IM-05
+    - IM-06
+  decisions:
+    - Adapt the archive using current MUI tokens and real observations. Preserve APPEND confirmation authority,
+      idempotency, atomic publication, and DIA-1 through DIA-4.
+  expected_evidence:
+    - Pinned before/after request and database-read counts, callable contracts, and desktop/mobile captures.
+  updates: []
+closure:
+  state: done
+  closed_by: validator
+  closed_at: '2026-12-16'
+  revision: ddd3a3754353c481157ffb83159c605e04db047e
+  evidence:
+    - >-
+      AC1: accepted at 4422bc1dd457bfe9668a9305fe100ee4c4d11175: durable validation report
+      .ai/tasks/validation/471-shared-managed-import-monitor.md (task 475, ACCEPTED WITH
+      ADVISORIES; byte-identical to .ai/tmp/475/rerun-report.md, SHA-256
+      2b3a74f02c005a051b0f801482545c7e2c0e5b720660c3b26e71398f0123b683) maps AC1-AC3 and
+      OBJ-025 C1-C3. Rendered at 1440x900 and 390x844: one dialog, one
+      table[aria-label="Import files"], one stage timeline and one summary across empty,
+      11-file/long-name/duplicate draft, active early, awaiting confirmation, cancelled,
+      failed and completed states; fresh axe-core 4.12.1 runs show no definition-list and
+      no scrollable-region-focusable violation, labelled focusable scroll region with
+      visible 2px focus ring and keyboard horizontal scroll at 390px; derived theiss-small
+      real-service fixture and frontend package_key fixtures prove package independence.
+    - >-
+      AC2: accepted at 4422bc1dd457bfe9668a9305fe100ee4c4d11175: durable validation report
+      .ai/tasks/validation/471-shared-managed-import-monitor.md maps rendered and callable
+      evidence: terminal completed/failed without a confirmation pause show no Action
+      required or User wait claim (F-475-01 resolved by 476 at
+      3ca303696e3104ee4222f25e181cb506f5629ee4), active awaiting_confirmation measures user
+      wait 1m07s distinct from 3s service time, cancelled after observed wait shows only the
+      real 1m42s interval; terminal closed spans survive stage=null (probe 4 closed spans);
+      stale freeze at view.at and attempts/mixed-confirmation-span caveat pinned by
+      model/component tests; fixed-allowlist diagnostics payload excludes
+      filename/draftId/actor/digest and renders date-overlap notice; restoration boundary
+      rendered (mounted lane hide/reopen retains with 0 requests, full page reload yields a
+      new empty lane with 1 capability GET).
+    - >-
+      AC3: accepted at 4422bc1dd457bfe9668a9305fe100ee4c4d11175: durable validation report
+      .ai/tasks/validation/471-shared-managed-import-monitor.md parity tables at the tested
+      pin: status seam 6 SELECT admin / 7 non-admin, capability 9 / 10, zero forbidden
+      source or retained-aggregate scans (probe forbidden scans [] and 2 retained-scan
+      guard tests passed); rendered network capability GET 1 on cache miss then 0 on
+      hide/reopen and terminal reopen, create 1, sequential member PUT 1 per 1-file run,
+      finalize 1, status GETs only by the observation schedule with no /members/* GET,
+      Cancel 1, no write replay, one dashboard metadata GET and one package-query per
+      published revision (0 for non-publishing runs); 97 backend tests, 295 managed
+      frontend tests, 32 extra contract/monitor tests, 171 legacy tests, frontend build,
+      config-check --contracts and fe-lint passed; controller/API/observation/persistence
+      and legacy UploadModal/uploadApi/UnmanagedDashboardView have no diff from
+      9c01174a736bbec6c627702ba48a8ea27a85113e.
+    - >-
+      Batch membership and terminals: members 472, 473, 474, 475, 476 and 477 all carry
+      batch_parent '471', objective OBJ-025, milestone PA-ING-07, sit in .ai/tasks/done/
+      with terminal status done and complete closure blocks; no member is open; no member
+      is cancelled; external prerequisite 467 is done. Current base
+      ddd3a3754353c481157ffb83159c605e04db047e differs from the tested pin
+      4422bc1dd457bfe9668a9305fe100ee4c4d11175 only in .ai task/report files,
+      docs/ROADMAP.md and the tests/test_roadmap_render.py pin (no source or test
+      behaviour change).
+    - >-
+      Research disposition: member 472 (researcher) records research_verdict
+      go-with-changes with residual items disposing source findings IM-02, IM-03, IM-04,
+      IM-06 and F-472-01 through F-472-05 to tasks 473, 474 and 475; durable research
+      report .ai/research/472-verify-import-monitor-observation-sources.md is
+      byte-identical to the signed .ai/tmp/472/report.md (SHA-256
+      fc60ec294380f8591b5a09e9b6d15924e3ea25d2eca64af7cf640f6f05816872).
+    - >-
+      Acceptance independence: member 475 (executor independent-validator) verifies
+      members 473, 474, 476 and 477 (executor frontend-implementor), so every verifier
+      differs from the verified executor; parent 471 closed_by validator differs from its
+      batch executor tech-lead.
+    - >-
+      Documentation and decisions: docs/07-frontend/upload-ui.md matches the implemented
+      shared monitor, supported states, diagnostics and mounted-lane/hide-reopen versus
+      full-page-reload restoration boundary; THF-15 appended append-only to
+      docs/00-overview/decision-register.md citing finding THF-07 with existing THF-06/THF-14
+      and all other rows byte-identical (numstat 1 insertion, 0 deletions);
+      docs/03-processing/processing-api.md matches compressed_bytes
+      provenance/unavailable semantics and attempts/stages wording; legacy UploadModal.tsx,
+      uploadApi.ts and UnmanagedDashboardView.tsx are untouched since cycle baseline
+      9c01174a736bbec6c627702ba48a8ea27a85113e.
+    - >-
+      Advisories carried and bounds: F-475-03 publication-indeterminate wording/gating
+      during early or awaiting states remains a recorded non-blocking advisory with owner
+      tech-lead and no task authored; prior blocking findings F-475-01 and F-475-02 are
+      resolved by 476 and 477; pre-existing axe color-contrast (header Admin button) and
+      heading-order (dropzone h6) violations are unchanged baseline; bounds recorded in the
+      durable report include no second registered production package (TRUSTED_PACKAGES
+      holds only theiss), no live transfer/publication fault injection, 11-file upload not
+      rerun end-to-end in the rerun, no live expired/cancelled-without-wait view, clipboard
+      success unproven in headless browser, and focused test selections only. Findings hold
+      only at their observed revision.
+    - >-
+      Integrated acceptance report: .ai/tasks/validation/471-batch-acceptance.md
+      (independent Validator, ACCEPTED WITH ADVISORIES, base
+      ddd3a3754353c481157ffb83159c605e04db047e, tested pin
+      4422bc1dd457bfe9668a9305fe100ee4c4d11175, authorizing parent closure with closed_by
+      validator; byte-identical to .ai/tmp/acceptance-471.md, SHA-256
+      c5674408bb56bf0d1810b7e73257ce6c2c91efb0c5bfd253e17b583da90d6fde).
