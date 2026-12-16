@@ -1,0 +1,376 @@
+{
+  "schema_version": 1,
+  "compose": {
+    "env_file": ".env.example",
+    "files": {
+      "dev": [
+        "docker/docker-compose.yml",
+        "docker/docker-compose.override.yml"
+      ],
+      "test": [
+        "docker/docker-compose.test.yml"
+      ],
+      "acceptance": [
+        "docker/docker-compose.yml",
+        "docker/docker-compose.acceptance.yml"
+      ],
+      "production": [
+        "docker/docker-compose.yml"
+      ]
+    },
+    "cleanup_profiles": {
+      "dev": [
+        "ci"
+      ],
+      "test": [],
+      "acceptance": [
+        "production",
+        "acceptance"
+      ],
+      "production": [
+        "production"
+      ]
+    },
+    "cleanup_services": {
+      "dev": [
+        "app",
+        "migrate",
+        "rq-worker",
+        "frontend",
+        "db",
+        "redis",
+        "tools"
+      ],
+      "test": [
+        "test-app",
+        "test-migrate",
+        "test-db",
+        "test-redis"
+      ],
+      "acceptance": [
+        "app",
+        "migrate",
+        "rq-worker",
+        "queue-metrics",
+        "nginx",
+        "acceptance-runner",
+        "db",
+        "redis"
+      ],
+      "production": [
+        "app",
+        "migrate",
+        "rq-worker",
+        "queue-metrics",
+        "nginx",
+        "db",
+        "redis"
+      ]
+    },
+    "build_only_services": {
+      "dev": [
+        "frontend",
+        "tools"
+      ],
+      "test": [
+        "test-migrate",
+        "test-app"
+      ],
+      "acceptance": []
+    },
+    "image_tag_patterns": [
+      "local-*",
+      "acceptance-*"
+    ],
+    "project_name_templates": [
+      {
+        "kind": "dev",
+        "scope": "primary",
+        "template": "mkobi"
+      },
+      {
+        "kind": "test",
+        "scope": "primary",
+        "template": "mkobi-test"
+      },
+      {
+        "kind": "acceptance",
+        "scope": "primary",
+        "template": "mkobi-acceptance"
+      },
+      {
+        "kind": "dev",
+        "scope": "isolated",
+        "template": "mkobi-{leaf_slug}-{path_hash8}"
+      },
+      {
+        "kind": "test",
+        "scope": "isolated",
+        "template": "mkobi-test-{leaf_slug}-{path_hash8}"
+      },
+      {
+        "kind": "acceptance",
+        "scope": "isolated",
+        "template": "mkobi-acceptance-{leaf_slug}-{path_hash8}"
+      }
+    ]
+  },
+  "ownership": {
+    "project_label": "com.docker.compose.project",
+    "working_dir_label": "com.docker.compose.project.working_dir",
+    "service_label": "com.docker.compose.service",
+    "integration_ref_prefix": "refs/mkobi/integrated/",
+    "integration_evidence_dir": ".ai/tmp/worktree-integration",
+    "integration_target_branch": "feat/react",
+    "protected_branches": [
+      "feat/react",
+      "main",
+      "codex/*"
+    ]
+  },
+  "native_tools": {
+    "git": "git",
+    "docker": "docker",
+    "python": "python",
+    "worktrunk": [
+      "wt",
+      "list",
+      "--format",
+      "json"
+    ]
+  },
+  "opencode": {
+    "database_path": "C:\\Users\\Om\\.local\\share\\opencode\\opencode.db",
+    "sessions_query": "SELECT id, directory, title, CASE WHEN time_busy IS NOT NULL AND time_idle IS NULL THEN 'busy' WHEN time_suspended IS NOT NULL THEN 'suspended' ELSE 'idle' END AS state, time_created, time_updated FROM session_v2",
+    "delete_command": [
+      "opencode",
+      "session",
+      "delete"
+    ]
+  },
+  "image_classes": [
+    {
+      "name": "base_and_builder",
+      "disposition": "protected",
+      "patterns": [
+        "moby/buildkit:*",
+        "postgres:*",
+        "redis:*",
+        "nginx:*",
+        "node:*",
+        "python:*",
+        "uv:*",
+        "trivy:*",
+        "actionlint:*",
+        "alpine:*"
+      ]
+    },
+    {
+      "name": "renovate",
+      "disposition": "protected",
+      "patterns": [
+        "renovate/*"
+      ]
+    },
+    {
+      "name": "legacy_build",
+      "disposition": "legacy",
+      "patterns": [
+        "mkobi-frontend:node24-q",
+        "mkobi-frontend-dev:node24-q",
+        "mkobi/codex-gate:6728938",
+        "mkobi/nginx:plotly4-q",
+        "mkobi/nginx:node24-q"
+      ]
+    }
+  ],
+  "buildkit": {
+    "builder": {
+      "name": "mkobi-lifecycle",
+      "driver": "docker-container",
+      "config_path": ".ai/tmp/buildkit/mkobi-buildkitd.toml",
+      "use": false
+    },
+    "budgets": {
+      "worker": "oci",
+      "gc": true,
+      "reserved_space": "10GiB",
+      "max_used_space": "30GiB",
+      "min_free_space": "5GiB",
+      "keep_duration": "1440h",
+      "policy": [
+        {
+          "all": false,
+          "filters": [
+            "type==source.local",
+            "type==exec.cachemount",
+            "type==source.git.checkout"
+          ],
+          "keep_duration": "48h",
+          "max_used_space": "1GiB"
+        },
+        {
+          "all": false,
+          "keep_duration": "1440h",
+          "reserved_space": "10GiB"
+        },
+        {
+          "all": true,
+          "reserved_space": "10GiB",
+          "max_used_space": "30GiB",
+          "min_free_space": "5GiB"
+        }
+      ]
+    }
+  },
+  "disk": {
+    "docker_vm": {
+      "minimum_free": {
+        "value": 10,
+        "unit": "GiB"
+      },
+      "probe_image": "alpine:3.20",
+      "probe_command": [
+        "/bin/df",
+        "-Pk",
+        "/"
+      ]
+    },
+    "host": {
+      "minimum_free": {
+        "value": 20,
+        "unit": "GiB"
+      },
+      "drives": [
+        "C",
+        "D"
+      ]
+    },
+    "vhdx": {
+      "path": "D:\\00-Docker\\DockerDesktopWSL\\disk\\docker_data.vhdx",
+      "maintenance": "separate-host-operation"
+    },
+    "observations": {
+      "revision": "c237c2b0025794e19b4a829c29d50108f65c7ed8",
+      "docker_vm_free_gib": 879.0,
+      "host_c_free_gib": 246.37,
+      "host_d_free_gib": 230.43,
+      "docker_data_vhdx_bytes": 159784108032
+    }
+  },
+  "persistent_data": {
+    "protected_volume_patterns": [
+      "*_postgres*_data",
+      "*postgres*",
+      "*_app_data",
+      "*_redis*_data",
+      "buildx_buildkit_*_state"
+    ],
+    "disposable_volume_patterns": [
+      "*_vite_cache",
+      "*_acceptance_live_staging"
+    ],
+    "protected_paths": [
+      "backups",
+      "data/tmp_uploads",
+      "docker/secrets"
+    ]
+  },
+  "temporary_artifacts": {
+    "roots": [
+      ".ai/tmp"
+    ],
+    "ephemeral_paths": [
+      {
+        "path": ".venv",
+        "disposition": "rebuildable"
+      },
+      {
+        "path": "frontend/node_modules",
+        "disposition": "rebuildable"
+      },
+      {
+        "path": "frontend/dist",
+        "disposition": "rebuildable"
+      },
+      {
+        "path": ".env",
+        "disposition": "protected"
+      },
+      {
+        "path": ".opencode/plugins/worktrunk.ts",
+        "disposition": "protected"
+      },
+      {
+        "path": "docker/secrets",
+        "disposition": "protected"
+      }
+    ],
+    "protected_patterns": [
+      ".ai/tmp/worktree-integration/**",
+      ".ai/tmp/audit-*",
+      ".ai/tmp/validator-*",
+      ".ai/tmp/research-*",
+      ".ai/tmp/*-amendments*",
+      ".ai/tmp/*-evidence/**",
+      ".ai/tmp/*/report.md",
+      ".ai/tmp/*/evidence/**",
+      ".ai/tmp/[0-9][0-9][0-9]/**",
+      ".ai/tmp/[0-9][0-9][0-9]-*"
+    ]
+  },
+  "concurrency": {
+    "lock_directory": ".ai/tmp/init",
+    "lock_timeout_seconds": 600
+  },
+  "legacy_cleanup": {
+    "images": [
+      {
+        "ref": "mkobi-frontend:node24-q",
+        "image_id": "sha256:1e580c2825c27b06c5bbc13db7d03bacffd9ca9b224a54c3d108575ded24c2c6",
+        "labels": {},
+        "label_match": "keys"
+      },
+      {
+        "ref": "mkobi-frontend-dev:node24-q",
+        "image_id": "sha256:cb79b98beae30797f94d9c6d9f7c9e9acbd7ceebafd8aa9310b372aab105f801",
+        "labels": {},
+        "label_match": "keys"
+      },
+      {
+        "ref": "mkobi/codex-gate:6728938",
+        "image_id": "sha256:1e841f582e159b0c77ed08bbfc0ffff52264a8b66ec86438ef2cdc4a6302d9fe",
+        "labels": {
+          "mkobi.revision": "6728938"
+        },
+        "label_match": "prefix"
+      },
+      {
+        "ref": "mkobi/nginx:plotly4-q",
+        "image_id": "sha256:b6033dbcb0420db42632bd0617b6e73da59fcb1a2c0ff7730d95c1563c3bec73",
+        "labels": {
+          "maintainer": ""
+        },
+        "label_match": "keys"
+      },
+      {
+        "ref": "mkobi/nginx:node24-q",
+        "image_id": "sha256:35098460f032e12b46c53ee2672761404bb4f6a6733e7f8cf66e5497000d86cd",
+        "labels": {
+          "maintainer": ""
+        },
+        "label_match": "keys"
+      }
+    ],
+    "networks": [
+      {
+        "name": "mkobi-b07-d28dc1a3_default",
+        "labels": {}
+      },
+      {
+        "name": "mkobi-b07-d28dc1a3-parity_default",
+        "labels": {}
+      }
+    ]
+  }
+}

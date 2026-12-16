@@ -105,6 +105,18 @@ def _git(path: Path, *args: str) -> subprocess.CompletedProcess[str]:
 def _copy_makefile(path: Path) -> None:
     path.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(_MAKEFILE, path / "Makefile.ps1")
+    engine_dir = path / ".ai" / "tools"
+    engine_dir.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(
+        _REPO_ROOT / ".ai" / "tools" / "docker_resource_lifecycle.ps1",
+        engine_dir / "docker_resource_lifecycle.ps1",
+    )
+    docker_dir = path / "docker"
+    docker_dir.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(
+        _REPO_ROOT / "docker" / "resource-lifecycle.json",
+        docker_dir / "resource-lifecycle.json",
+    )
 
 
 def _init_repo(path: Path, *, commit: bool = True, copy: bool = True) -> None:

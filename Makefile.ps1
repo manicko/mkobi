@@ -339,6 +339,49 @@ $TestDbName  = 'bidb_test'
 # evidence exists: a clean branch already contained here needs no separate proof.
 $IntegrationBranch = 'feat/react'
 
+# Generic Docker resource lifecycle engine. The mechanism is project-agnostic;
+# this checkout's declarations and budgets live in docker/resource-lifecycle.json.
+# Scratch checkouts created by host-contract tests copy the engine alongside this
+# script; the lifecycle-dependent targets load their configuration lazily and
+# fail with a named refusal if either file is missing.
+$LifecycleEnginePath = Join-Path $CheckoutRoot '.ai/tools/docker_resource_lifecycle.ps1'
+if (Test-Path -LiteralPath $LifecycleEnginePath -PathType Leaf) {
+    . $LifecycleEnginePath
+}
+
+function Get-DockerLifecycleConfig {
+    param([switch] $Optional)
+    $configPath = Join-Path $CheckoutRoot 'docker/resource-lifecycle.json'
+    if (-not (Get-Command Read-DockerResourceLifecycleConfig -ErrorAction SilentlyContinue)) {
+        if ($Optional) { return $null }
+        throw "refusal: lifecycle-engine-missing: '$LifecycleEnginePath'"
+    }
+    if (-not (Test-Path -LiteralPath $configPath -PathType Leaf)) {
+        if ($Optional) { return $null }
+        throw "refusal: config-missing: '$configPath'"
+    }
+    return Read-DockerResourceLifecycleConfig -Path $configPath
+}
+
+function Enable-DockerLifecycleBuildKitBuilder {
+    $config = Get-DockerLifecycleConfig -Optional
+    if ($null -eq $config) { return $true }
+    try {
+        $builder = Initialize-BuildKitBuilder -Config $config -CheckoutRoot $CheckoutRoot
+    }
+    catch {
+        Write-Host "Docker lifecycle refused: $($_.Exception.Message)" -ForegroundColor Red
+        return $false
+    }
+    if (-not $builder.Ok) {
+        Write-Host "BuildKit builder refused: $($builder.Refusal)" -ForegroundColor Red
+        if ($builder.Detail) { Write-Host "  $($builder.Detail)" -ForegroundColor Red }
+        return $false
+    }
+    if ($builder.BuilderName) { $env:BUILDX_BUILDER = [string]$builder.BuilderName }
+    return $true
+}
+
 # In an isolated checkout, inject the derived host ports and image tag into the
 # child process environment. Compose gives the shell environment precedence over
 # `--env-file`, so an inherited main checkout `.env` or exported variable cannot
@@ -1439,10 +1482,12 @@ function Invoke-Build {
     # coordinate its compose file declares (mkobi/<service>:${IMAGE_TAG:-local}).
     # The build and the compose tag therefore produce the identical string, and
     # a rollback can select a previously built tag without any registry push.
+    if (-not (Enable-DockerLifecycleBuildKitBuilder)) { $global:LASTEXITCODE = 1; return }
     docker compose @DevCompose build
 }
 
 function Invoke-Rebuild {
+    if (-not (Enable-DockerLifecycleBuildKitBuilder)) { $global:LASTEXITCODE = 1; return }
     docker compose @DevCompose build --no-cache
     Invoke-Up
 }
@@ -3998,7 +4043,8 @@ function Invoke-CleanupCompose {
 function Get-ComposeProjectResourceState {
     # Read-only, label-based resource probe for one Compose project. Returns
     # 'found', 'absent' or 'probe-failed'. A non-zero Docker exit or error is
-    # never treated as 'absent'.
+    # never treated as 'absent'. Owned images count as resources so a checkout
+    # whose containers were already torn down still gets scoped image cleanup.
     param([string] $Project)
     try {
         $containers = @(& docker ps -aq --filter "label=com.docker.compose.project=$Project" 2>$null | Where-Object { $_ })
@@ -4007,11 +4053,13 @@ function Get-ComposeProjectResourceState {
         if ($LASTEXITCODE -ne 0) { return 'probe-failed' }
         $volumes = @(& docker volume ls -q --filter "label=com.docker.compose.project=$Project" 2>$null | Where-Object { $_ })
         if ($LASTEXITCODE -ne 0) { return 'probe-failed' }
+        $images = @(& docker image ls -q --filter "label=com.docker.compose.project=$Project" 2>$null | Where-Object { $_ })
+        if ($LASTEXITCODE -ne 0) { return 'probe-failed' }
     }
     catch {
         return 'probe-failed'
     }
-    if ($containers.Count -gt 0 -or $networks.Count -gt 0 -or $volumes.Count -gt 0) { return 'found' }
+    if ($containers.Count -gt 0 -or $networks.Count -gt 0 -or $volumes.Count -gt 0 -or $images.Count -gt 0) { return 'found' }
     return 'absent'
 }
 
@@ -4032,18 +4080,25 @@ function Get-AcceptanceStagingVolumeState {
 }
 
 function Invoke-ProjectCleanup {
-    # Teardown one checkout-owned project. `clean` passes no `-v` and never
-    # removes the external staging volume; `fullclean` passes `-v` and removes
-    # the staging volume through the label-guarded helper when present. A project
-    # with no resources is skipped and reported, never failed.
+    # Teardown one checkout-owned project. `clean` removes containers and
+    # networks through the scoped Compose down plan and never removes volumes;
+    # `fullclean` uses the declarative scoped plan (down --rmi local without
+    # `-v`), removes explicit owned tagged images through the fallback, removes
+    # only declaratively disposable volumes, and keeps protected persistent
+    # volumes and the label-guarded external staging volume contract intact. A
+    # project with no resources is skipped and reported, never failed.
     param(
         [string] $Name,
         [string] $Project,
         [string[]] $Compose = @(),
         [string[]] $DownArguments = @('--remove-orphans'),
+        [string[]] $ProfileArguments = @(),
+        [string] $ProjectKind = '',
         [string] $RequiredEnvFile = '',
         [switch] $Acceptance,
-        [switch] $RemoveExternalStaging
+        [switch] $RemoveExternalStaging,
+        [switch] $RemoveImages,
+        [switch] $RemoveDisposableVolumes
     )
     $result = [ordered]@{ Name = $Name; Result = 'nothing to remove'; Failed = $false }
     $state = Get-ComposeProjectResourceState -Project $Project
@@ -4077,7 +4132,9 @@ function Invoke-ProjectCleanup {
             $exitCode = Invoke-AcceptanceComposeTeardown -DownArguments $DownArguments
         }
         else {
-            $composeResult = Invoke-CleanupCompose -Compose $Compose -Arguments (@('down') + @($DownArguments))
+            $composeWithProfiles = @($Compose)
+            $composeWithProfiles += @($ProfileArguments)
+            $composeResult = Invoke-CleanupCompose -Compose $composeWithProfiles -Arguments (@('down') + @($DownArguments))
             $composeResult.Output | ForEach-Object { Write-Host "  $_" }
             $exitCode = $composeResult.ExitCode
         }
@@ -4096,6 +4153,32 @@ function Invoke-ProjectCleanup {
             return $result
         }
         $didWork = $true
+    }
+    if ($didWork -and $RemoveImages -and -not $Acceptance) {
+        $config = Get-DockerLifecycleConfig
+        $allowedServices = @()
+        if ($ProjectKind -and $config['compose']['cleanup_services'].Contains($ProjectKind)) {
+            $allowedServices = @($config['compose']['cleanup_services'][$ProjectKind] | ForEach-Object { [string]$_ })
+        }
+        $fallback = Invoke-OwnedImageFallbackCleanup -Config $config -Project $Project -Compose $Compose -ProfileArguments $ProfileArguments -AllowedServices $allowedServices
+        if (-not $fallback.Ok) {
+            Write-Host "  $Name`: explicit owned-tag image cleanup failed." -ForegroundColor Red
+            $result.Result = 'failed (owned image cleanup)'
+            $result.Failed = $true
+            return $result
+        }
+        if (@($fallback.Removed).Count -gt 0) { $didWork = $true }
+    }
+    if ($didWork -and $RemoveDisposableVolumes) {
+        $config = Get-DockerLifecycleConfig
+        $volumeResult = Remove-DisposableProjectVolumes -Config $config -Project $Project
+        if (-not $volumeResult.Ok) {
+            Write-Host "  $Name`: disposable volume cleanup failed." -ForegroundColor Red
+            $result.Result = 'failed (volume cleanup)'
+            $result.Failed = $true
+            return $result
+        }
+        if (@($volumeResult.Removed).Count -gt 0) { $didWork = $true }
     }
     if ($didWork) { $result.Result = 'removed' }
     return $result
@@ -4121,10 +4204,18 @@ function Write-CleanupResults {
 }
 
 function Invoke-Clean {
-    $results = @()
-    $results += Invoke-ProjectCleanup -Name 'dev' -Project $DevProject -Compose $DevCleanupCompose -DownArguments @('--remove-orphans') -RequiredEnvFile $DevExampleEnvFile
-    $results += Invoke-ProjectCleanup -Name 'test' -Project $TestProject -Compose $TestCleanupCompose -DownArguments @('--remove-orphans') -RequiredEnvFile $DevExampleEnvFile
-    $results += Invoke-ProjectCleanup -Name 'acceptance' -Project $AcceptanceProject -DownArguments @('--remove-orphans') -Acceptance
+    $config = Get-DockerLifecycleConfig
+    $devPlan = Get-ScopedCleanupPlan -Config $config -ProjectKind 'dev'
+    $testPlan = Get-ScopedCleanupPlan -Config $config -ProjectKind 'test'
+    $acceptancePlan = Get-ScopedCleanupPlan -Config $config -ProjectKind 'acceptance'
+    $run = {
+        $localResults = @()
+        $localResults += Invoke-ProjectCleanup -Name 'dev' -Project $DevProject -Compose $DevCleanupCompose -DownArguments $devPlan.DownArguments -ProfileArguments $devPlan.ProfileArguments -ProjectKind 'dev' -RequiredEnvFile $DevExampleEnvFile
+        $localResults += Invoke-ProjectCleanup -Name 'test' -Project $TestProject -Compose $TestCleanupCompose -DownArguments $testPlan.DownArguments -ProfileArguments $testPlan.ProfileArguments -ProjectKind 'test' -RequiredEnvFile $DevExampleEnvFile
+        $localResults += Invoke-ProjectCleanup -Name 'acceptance' -Project $AcceptanceProject -DownArguments $acceptancePlan.DownArguments -ProfileArguments $acceptancePlan.ProfileArguments -ProjectKind 'acceptance' -Acceptance
+        return $localResults
+    }
+    $results = @(Invoke-WithLifecycleLock -Config $config -CheckoutRoot $CheckoutRoot -Name 'docker-cleanup' -Action $run)
     $null = Write-CleanupResults -Results $results
 }
 
@@ -4295,7 +4386,18 @@ function Invoke-FullClean {
         $global:LASTEXITCODE = 0
         return
     }
-    Write-Host "This removes containers, networks and volumes for the '$DevProject', '$TestProject' and '$AcceptanceProject' projects only." -ForegroundColor Yellow
+    try {
+        $config = Get-DockerLifecycleConfig
+    }
+    catch {
+        Write-Host $_.Exception.Message -ForegroundColor Red
+        $global:LASTEXITCODE = 1
+        return
+    }
+    $devPlan = Get-ScopedCleanupPlan -Config $config -ProjectKind 'dev' -RemoveImages
+    $testPlan = Get-ScopedCleanupPlan -Config $config -ProjectKind 'test' -RemoveImages
+    $acceptancePlan = Get-ScopedCleanupPlan -Config $config -ProjectKind 'acceptance' -RemoveImages
+    Write-Host "This removes containers, networks, owned images and disposable volumes for the '$DevProject', '$TestProject' and '$AcceptanceProject' projects only; declared protected volumes are preserved." -ForegroundColor Yellow
     if (-not $assumeYes) {
         $answer = Read-Host "Type 'yes' to continue"
         if ($answer -ne 'yes') {
@@ -4303,12 +4405,16 @@ function Invoke-FullClean {
             return
         }
     }
-    $results = @()
-    $results += Invoke-ProjectCleanup -Name 'dev' -Project $DevProject -Compose $DevCleanupCompose -DownArguments @('-v', '--remove-orphans') -RequiredEnvFile $DevExampleEnvFile
-    $results += Invoke-ProjectCleanup -Name 'test' -Project $TestProject -Compose $TestCleanupCompose -DownArguments @('-v', '--remove-orphans') -RequiredEnvFile $DevExampleEnvFile
-    $results += Invoke-ProjectCleanup -Name 'acceptance' -Project $AcceptanceProject -DownArguments @('-v', '--remove-orphans') -Acceptance -RemoveExternalStaging
+    $run = {
+        $localResults = @()
+        $localResults += Invoke-ProjectCleanup -Name 'dev' -Project $DevProject -Compose $DevCleanupCompose -DownArguments $devPlan.DownArguments -ProfileArguments $devPlan.ProfileArguments -ProjectKind 'dev' -RequiredEnvFile $DevExampleEnvFile -RemoveImages -RemoveDisposableVolumes
+        $localResults += Invoke-ProjectCleanup -Name 'test' -Project $TestProject -Compose $TestCleanupCompose -DownArguments $testPlan.DownArguments -ProfileArguments $testPlan.ProfileArguments -ProjectKind 'test' -RequiredEnvFile $DevExampleEnvFile -RemoveImages -RemoveDisposableVolumes
+        $localResults += Invoke-ProjectCleanup -Name 'acceptance' -Project $AcceptanceProject -DownArguments $acceptancePlan.DownArguments -ProfileArguments $acceptancePlan.ProfileArguments -ProjectKind 'acceptance' -Acceptance -RemoveExternalStaging -RemoveImages -RemoveDisposableVolumes
+        return $localResults
+    }
+    $results = @(Invoke-WithLifecycleLock -Config $config -CheckoutRoot $CheckoutRoot -Name 'docker-cleanup' -Action $run)
     if (Write-CleanupResults -Results $results) {
-        Write-Host "Containers, networks and volumes for '$DevProject', '$TestProject' and '$AcceptanceProject' removed." -ForegroundColor Green
+        Write-Host "Containers, networks, owned images and disposable volumes for '$DevProject', '$TestProject' and '$AcceptanceProject' removed." -ForegroundColor Green
     }
 }
 
@@ -5101,6 +5207,7 @@ function Invoke-AcceptanceBuild {
     # Build BEFORE the stack starts: the prod build (apt-get, uv sync, npm ci,
     # vite build) and the running stack cannot share the remaining headroom of a
     # small Docker VM.
+    if (-not (Enable-DockerLifecycleBuildKitBuilder)) { return $false }
     Write-Host ""
     Write-Host "Building the acceptance images from the production Dockerfile targets ..." -ForegroundColor Cyan
     docker compose @AcceptanceCompose --profile acceptance build app migrate rq-worker nginx acceptance-runner 2>&1 |
@@ -5804,6 +5911,200 @@ function Invoke-TestAcceptance {
     }
 }
 
+function Show-DockerLifecycleHelp {
+    Write-Host 'Usage: .\Makefile.ps1 docker-lifecycle <subcommand> [options]'
+    Write-Host ''
+    Write-Host '  audit [--json]'
+    Write-Host '      Read-only five-surface working-environment inventory and classification'
+    Write-Host '      (branch, worktree, agent session, Docker resources, temporary artifacts).'
+    Write-Host '  cleanup-environments --environment <key> [...] --yes [--preflight] [--json]'
+    Write-Host '      Explicit operator-authorised whole-environment cleanup with completeness'
+    Write-Host '      verification; incomplete removal is reported non-zero.'
+    Write-Host '  legacy-cleanup [--preflight] [--yes] [--json]'
+    Write-Host '      Allowlisted, idempotent one-time cleanup of the declared legacy resources.'
+    Write-Host '  buildkit-bootstrap'
+    Write-Host '      Materialise the declared BuildKit GC policy and create/verify the'
+    Write-Host '      declared configurable builder.'
+    Write-Host '  disk-budget [--json]'
+    Write-Host '      Check the declared Docker VM and host free-space budgets and report VHDX size separately.'
+}
+
+function Invoke-DockerLifecycle {
+    param([string[]] $Argv)
+    $subcommand = if ($Argv.Count -gt 0 -and $Argv[0]) { ([string]$Argv[0]).ToLowerInvariant() } else { 'help' }
+    $arguments = @(if ($Argv.Count -gt 1) { $Argv[1..($Argv.Count - 1)] } else { })
+    if ($subcommand -eq 'help' -or $subcommand -eq '--help' -or $subcommand -eq '-h') {
+        Show-DockerLifecycleHelp
+        $global:LASTEXITCODE = 0
+        return
+    }
+    try {
+        $config = Get-DockerLifecycleConfig
+    }
+    catch {
+        Write-Host $_.Exception.Message -ForegroundColor Red
+        $global:LASTEXITCODE = 1
+        return
+    }
+    switch ($subcommand) {
+        'audit' {
+            $json = $arguments -contains '--json'
+            try {
+                $audit = Get-WorkingEnvironmentAudit -Config $config -CheckoutRoot $CheckoutRoot
+            }
+            catch {
+                Write-Host $_.Exception.Message -ForegroundColor Red
+                $global:LASTEXITCODE = 1
+                return
+            }
+            if ($json) {
+                Write-Output (ConvertTo-DockerLifecycleJson -Value $audit)
+            }
+            else {
+                Write-Host "Working-environment audit (read-only): $($audit.Environments.Count) environments, $($audit.Summary.KeepActive) active, $($audit.Summary.Candidates) candidates, $($audit.Summary.Retained) retained" -ForegroundColor Cyan
+                foreach ($environment in @($audit.Environments)) {
+                    $surfaces = @($audit.Surfaces | ForEach-Object { $_ }) -join ','
+                    Write-Host "  $($environment.Key) [$($environment.Classification)] owner=$($environment.Owner.Kind) reasons=$($environment.Reasons -join ',') surfaces=$surfaces"
+                }
+            }
+            $global:LASTEXITCODE = 0
+            return
+        }
+        'cleanup-environments' {
+            $keys = @()
+            $confirmed = $false
+            $preflight = $false
+            $json = $false
+            for ($index = 0; $index -lt $arguments.Count; $index++) {
+                $argument = [string]$arguments[$index]
+                if ($argument -eq '--yes' -or $argument -eq '-y') { $confirmed = $true; continue }
+                if ($argument -eq '--preflight') { $preflight = $true; continue }
+                if ($argument -eq '--json') { $json = $true; continue }
+                if ($argument -eq '--environment') {
+                    if ($index + 1 -ge $arguments.Count) {
+                        Write-Host 'Usage: --environment requires a key' -ForegroundColor Red
+                        $global:LASTEXITCODE = 2
+                        return
+                    }
+                    $index++
+                    $keys += [string]$arguments[$index]
+                    continue
+                }
+                if ($argument -like '--environment=*') {
+                    $keys += $argument.Substring('--environment='.Length)
+                    continue
+                }
+                Write-Host "Unknown cleanup-environments argument: $argument" -ForegroundColor Red
+                $global:LASTEXITCODE = 2
+                return
+            }
+            try {
+                $outcome = Invoke-WorkingEnvironmentBatchCleanup -Config $config -CheckoutRoot $CheckoutRoot -EnvironmentKeys $keys -Confirmed:$confirmed -PreflightOnly:$preflight
+            }
+            catch {
+                Write-Host $_.Exception.Message -ForegroundColor Red
+                $global:LASTEXITCODE = 1
+                return
+            }
+            if ($json) {
+                Write-Output (ConvertTo-DockerLifecycleJson -Value $outcome)
+            }
+            else {
+                foreach ($result in @($outcome.Results)) {
+                    if ($result.Refused) {
+                        Write-Host "$($result.Key): refused ($($result.Refusal))" -ForegroundColor Red
+                    }
+                    elseif ($result.PreflightOnly) {
+                        Write-Host "$($result.Key): preflight ok (classification $($result.Classification))" -ForegroundColor Cyan
+                    }
+                    else {
+                        Write-Host "$($result.Key): complete=$($result.Complete) mutations=$(@($result.Mutations).Count) residuals=$(@($result.Residuals).Count)"
+                        foreach ($residual in @($result.Residuals)) {
+                            Write-Host "  residual $($residual.Surface) $($residual.Item): $($residual.Reason)" -ForegroundColor Red
+                        }
+                    }
+                }
+                if ($outcome.Refusal) { Write-Host $outcome.Refusal -ForegroundColor Red }
+            }
+            $global:LASTEXITCODE = [int]$outcome.ExitCode
+            return
+        }
+        'legacy-cleanup' {
+            $confirmed = $false
+            $preflight = $false
+            $json = $false
+            foreach ($argument in $arguments) {
+                if ($argument -eq '--yes' -or $argument -eq '-y') { $confirmed = $true }
+                elseif ($argument -eq '--preflight') { $preflight = $true }
+                elseif ($argument -eq '--json') { $json = $true }
+                else {
+                    Write-Host "Unknown legacy-cleanup argument: $argument" -ForegroundColor Red
+                    $global:LASTEXITCODE = 2
+                    return
+                }
+            }
+            if (-not $confirmed -and -not $preflight) {
+                Write-Host 'refusal: confirmation-required: pass --yes to authorise legacy cleanup (or --preflight for a read-only plan)' -ForegroundColor Red
+                $global:LASTEXITCODE = 2
+                return
+            }
+            $outcome = Invoke-LegacyResourceCleanup -Config $config -Authorized:$confirmed -PreflightOnly:($preflight -and -not $confirmed)
+            if ($json) {
+                Write-Output (ConvertTo-DockerLifecycleJson -Value $outcome)
+            }
+            else {
+                foreach ($entry in @($outcome.Entries)) {
+                    Write-Host "$($entry.Type) $($entry.Ref): $($entry.Outcome)$(if ($entry.Detail) { ' (' + $entry.Detail + ')' })"
+                }
+                foreach ($mutation in @($outcome.Mutations)) { Write-Host "mutation: $mutation" }
+            }
+            $global:LASTEXITCODE = [int]$outcome.ExitCode
+            return
+        }
+        'buildkit-bootstrap' {
+            try {
+                $result = Initialize-BuildKitBuilder -Config $config -CheckoutRoot $CheckoutRoot
+            }
+            catch {
+                Write-Host $_.Exception.Message -ForegroundColor Red
+                $global:LASTEXITCODE = 1
+                return
+            }
+            if ($result.Ok) {
+                Write-Host "BuildKit builder ready: $($result.BuilderName) driver=$($result.Driver) policy=$($result.ConfigPath)" -ForegroundColor Green
+                $global:LASTEXITCODE = 0
+            }
+            else {
+                Write-Host "$($result.Refusal) $($result.Detail)" -ForegroundColor Red
+                $global:LASTEXITCODE = 1
+            }
+            return
+        }
+        'disk-budget' {
+            $json = $arguments -contains '--json'
+            $report = Get-DiskBudgetReport -Config $config
+            if ($json) {
+                Write-Output (ConvertTo-DockerLifecycleJson -Value $report)
+            }
+            else {
+                foreach ($check in @($report.Checks)) {
+                    Write-Host "$($check.Scope): free=$($check.FreeBytes) minimum=$($check.MinimumFreeBytes) ok=$($check.Ok)$(if ($check.Error) { ' error=' + $check.Error })"
+                }
+                Write-Host "VHDX: $($report.Vhdx.Path) exists=$($report.Vhdx.Exists) size=$($report.Vhdx.SizeBytes) maintenance=$($report.Vhdx.Maintenance)"
+                if ($report.Refusal) { Write-Host $report.Refusal -ForegroundColor Red }
+            }
+            $global:LASTEXITCODE = [int]$report.ExitCode
+            return
+        }
+        default {
+            Write-Host "Unknown docker-lifecycle subcommand: $subcommand" -ForegroundColor Red
+            Show-DockerLifecycleHelp
+            $global:LASTEXITCODE = 2
+            return
+        }
+    }
+}
+
 # ---------------------------------------------------------------------------
 # Dispatch
 # ---------------------------------------------------------------------------
@@ -5995,6 +6296,7 @@ switch ($TargetKey) {
     'doctor'           { Invoke-Doctor }
     'clean'            { Invoke-Clean }
     'fullclean'        { Invoke-FullClean -Argv $Rest }
+    'docker-lifecycle' { Invoke-DockerLifecycle -Argv $Rest }
     default {
         Write-Host "Unknown target: $Target" -ForegroundColor Red
         Show-Help
