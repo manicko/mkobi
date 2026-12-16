@@ -1,45 +1,39 @@
 /**
- * The managed batch progress and recovery region (021).
+ * The managed Import Monitor and recovery region (021/474).
  *
- * PURE presentation over one controller snapshot, built into the 020 dialog's
- * component tree rather than a second dialog. Every value rendered here is read
- * from the snapshot verbatim:
+ * PURE presentation over one controller snapshot and the 473 typed projection
+ * (`resolveImportMonitor`). It replaces the old duplicate draft/member lists
+ * and dual progress bars with one shared surface:
  *
- * - the transfer channel and the server channel stay separate, and the single
- *   progress line is the model's own presentation (`view.progressLabel`, or the
- *   finalization projection once every member is prepared) — no percentage is
- *   computed locally, and byte 100 is never shown as completion;
- * - an all-prepared batch that is still preparing/publishing is presented as an
- *   indeterminate finalization: the transfer channel keeps its measured value,
- *   the notice states only the observed evidence, and the server bar carries no
- *   numeric claim;
- * - the server phase comes from the derived `BatchViewSuccess` the controller
- *   published (`resolveBatchView`), never from a status decoded here;
- * - the publication counts are the committed `result.counts`, so a zero-eligible
- *   publication shows zero instead of a locally summed total;
- * - recovery states are distinguishable: a lost read is transport-unknown, a
- *   server `FAILED` is that batch's reviewed failure, an unknown write is
- *   neither, and a cleanup failure is its own warning beside a completion;
- * - the offered commands are exactly the controller's own enabling state, and
- *   the region never replays a write.
+ * - summary (state, elapsed/settled duration, selected vs stored bytes, attempts);
+ * - responsive server-stage timeline with terminal closed spans, separate
+ *   action-required user wait, one measured local transfer indicator and
+ *   indeterminate publication activity (no server ratio or ETA);
+ * - ONE semantic files table from local draft selection through outcome, with
+ *   per-row transfer/preparation states, in-row file errors, stored/observed
+ *   bytes and a callable Errors filter;
+ * - measured performance comparison and committed data-quality counts;
+ * - expandable diagnostics whose payload comes only from the fixed allowlist
+ *   serializer (`resolveImportMonitorDiagnostics`).
  *
- * The controller is injected, never created here, so the same commands back
- * this surface and any programmatic caller (Agent-First parity).
+ * Every existing recovery path is preserved: capability limits/retry live in
+ * the dialog, while this region keeps TransportUnknown, unknown-write
+ * recovery, overlap Load/Cancel/Refresh, cleanup warnings, blank-cell
+ * diagnostics and every existing notice and alert. It issues no request of its
+ * own and sends exactly the controller commands its state permits.
  */
 
 import { useCallback, useEffect, useState, useSyncExternalStore } from 'react'
-import { Alert, Box, Button, Chip, List, ListItem, ListItemText, LinearProgress, Stack, Typography } from '@mui/material'
+import { Alert, Box, Button, List, ListItem, ListItemText, Stack, Typography } from '@mui/material'
 import { IngestionBatchStatus, IngestionCleanupStatus } from '../../../shared/types/enums'
 import {
-  formatDuration,
   isBatchTerminal,
   resolveFinalizationPresentation,
-  resolveStagePresentation,
+  resolveImportMonitor,
   type BatchNotice,
   type BatchNoticeKind,
-  type BatchStageDuration,
-  type BatchStagePresentation,
   type BatchViewSuccess,
+  type ImportMonitorProjection,
 } from '../model/managedBatchState'
 import type { BatchWriteIntentResolution } from '../model/managedBatchPersistence'
 import type {
@@ -47,6 +41,11 @@ import type {
   ManagedBatchObservationSnapshot,
   ManagedBatchSnapshot,
 } from '../model/useManagedBatchController'
+import { ImportFilesTable } from './ImportFilesTable'
+import { ImportMonitorDiagnostics } from './ImportMonitorDiagnostics'
+import { ImportMonitorMetrics } from './ImportMonitorMetrics'
+import { ImportMonitorOverview } from './ImportMonitorOverview'
+import { importMonitorStatusTitle, isManagedDraftFrozen } from './importMonitorFormat'
 
 export interface BatchProgressProps {
   /** The host-owned lane. Injected, never created here. */
@@ -67,19 +66,6 @@ export interface BatchProgressProps {
   now?: () => number
 }
 
-/** The server phases whose human label names what the producer is doing. */
-const PHASE_LABELS: Readonly<Partial<Record<IngestionBatchStatus, string>>> = Object.freeze({
-  [IngestionBatchStatus.ADMITTING]: 'Server: admitting the batch',
-  [IngestionBatchStatus.QUEUED]: 'Server: queued',
-  [IngestionBatchStatus.PREPARING]: 'Server: preparing',
-  [IngestionBatchStatus.AWAITING_CONFIRMATION]: 'Server: awaiting your confirmation',
-  [IngestionBatchStatus.PUBLISHING]: 'Server: publishing',
-  [IngestionBatchStatus.COMPLETED]: 'Server: completed',
-  [IngestionBatchStatus.FAILED]: 'Server: failed',
-  [IngestionBatchStatus.CANCELLED]: 'Server: cancelled',
-  [IngestionBatchStatus.EXPIRED]: 'Server: expired',
-})
-
 /** The messages no longer running may need, by the reason observation stopped. */
 const PAUSED_LABELS: Readonly<Partial<Record<NonNullable<ManagedBatchObservationSnapshot['stop']>, string>>> = Object.freeze({
   transient_exhausted: 'Status updates paused after repeated network problems.',
@@ -88,107 +74,7 @@ const PAUSED_LABELS: Readonly<Partial<Record<NonNullable<ManagedBatchObservation
   forbidden: 'You can no longer read this batch in this session.',
 })
 
-/**
- * The aggregate transfer count, exactly as the producer reported it.
- *
- * `uploaded_members` counts a member the server received even when that member
- * then failed, so this aggregate is read from the view counts rather than
- * re-derived from per-member `transferred` flags: a batch that stopped on an
- * invalid row still holds one file. The per-member held-by-server label below
- * stays member-derived, because it describes that one member's own state.
- */
-function TransferredMilestone({ view }: { view: BatchViewSuccess }) {
-  return (
-    <>
-      <Typography variant="body2" color="textSecondary" component="p">
-        {`${view.counts.uploaded} of ${view.counts.total} files transferred to the server.`}
-      </Typography>
-      {/* The aggregate counts every member that left DECLARED, so it is never
-          paired with an all-clear: a failed member is still counted here. */}
-      <Typography variant="caption" color="textSecondary" component="p">
-        This count includes files the server received even if they later failed.
-      </Typography>
-    </>
-  )
-}
-
-/** A member's frozen preparation duration, or `null` when the server omitted it. */
-function memberPreparedDuration(member: BatchViewSuccess['members'][number]): string | null {
-  if (member.preparingStartedAt === null || member.preparedAt === null) return null
-  const started = Date.parse(member.preparingStartedAt)
-  const prepared = Date.parse(member.preparedAt)
-  if (!Number.isFinite(started) || !Number.isFinite(prepared) || prepared < started) return null
-  return formatDuration(prepared - started)
-}
-
-function MemberStatusList({ view }: { view: BatchViewSuccess }) {
-  return (
-    <List aria-label="Batch members" dense>
-      {view.members.map((member) => {
-        const duration = memberPreparedDuration(member)
-        const state = member.transferred ? `${member.status} (held by the server)` : member.status
-        return (
-          <ListItem key={member.memberId} sx={{ px: 0 }}>
-            <ListItemText
-              primary={`${member.ordinal + 1}. ${member.filename}`}
-              secondary={duration === null ? state : `${state} · prepared in ${duration}`}
-            />
-            {member.failure !== null && (
-              <Typography variant="body2" color="error">
-                {member.failure.detail}
-              </Typography>
-            )}
-          </ListItem>
-        )
-      })}
-    </List>
-  )
-}
-
-function PublicationCounts({ view }: { view: BatchViewSuccess }) {
-  const result = view.result
-  if (result === null) return null
-  // The committed counts exactly as the producer reported them. Nothing here
-  // sums, subtracts or re-derives a total.
-  const rows: ReadonlyArray<readonly [string, number]> = [
-    ['Source rows', result.counts.source_rows],
-    ['Eligible rows', result.counts.eligible_rows],
-    ['Excluded rows', result.counts.excluded_rows],
-    ['Aggregate rows', result.counts.aggregate_rows],
-  ]
-  const zeroEligible = result.counts.eligible_rows === 0
-  return (
-    <>
-      <List aria-label="Publication counts" dense>
-        {rows.map(([label, value]) => (
-          <ListItem key={label} sx={{ px: 0, py: 0 }}>
-            <ListItemText primary={label} secondary={String(value)} />
-          </ListItem>
-        ))}
-      </List>
-      {zeroEligible
-        ? (
-          <Typography variant="body2" component="p">
-            No data was published: the batch produced no eligible rows.
-          </Typography>
-        )
-        : (
-          <Typography variant="body2" component="p">
-            {`Publication revision ${String(result.published_revision)}`}
-          </Typography>
-        )}
-    </>
-  )
-}
-
-/**
- * One notice row, keyed by its own evidence.
- *
- * A member-scoped notice is keyed by its member: two members can carry the
- * same kind, so the kind alone would collapse them into one React key. The one
- * labelled kind exposes which evidence the row is, without a reader parsing
- * the sentence; every other kind keeps its wording only.
- */
+/** One notice row, keyed by its own evidence. */
 const NOTICE_LABELS: Readonly<Partial<Record<BatchNoticeKind, string>>> = Object.freeze({
   blank_cells: 'Blank numeric cells',
 })
@@ -212,16 +98,8 @@ function NoticeList({ notices }: { notices: readonly BatchNotice[] }) {
 
 /**
  * The bounded blank-cell evidence the producer counted while preparing a
- * member.
- *
- * A member that already carries its `blank_cells` notice is described there:
- * the notice owns the sentence, the exact totals and the omission line, so
- * rendering this block again would say the same thing twice. The block is the
- * surface for the served diagnostics themselves — each header with its own
- * count, and the affected records by position — which the notice sentence
- * deliberately abbreviates. Nothing here is a cell value or a file location,
- * and nothing here blocks the batch: the controls and progress above keep
- * their own state.
+ * member. A member that already carries its `blank_cells` notice is described
+ * there; this block is the surface for served diagnostics that carry no notice.
  */
 function BlankCellDetails({ view }: { view: BatchViewSuccess }) {
   const memberIdsWithNotice = new Set(
@@ -261,7 +139,6 @@ function BlankCellDetails({ view }: { view: BatchViewSuccess }) {
                 {`Records: ${details.samples.map((sample) => `record ${String(sample.record_ordinal)}`).join(', ')}`}
               </Typography>
             )}
-            {/* The exact totals above stay exact; only the details were bounded. */}
             {details.details_truncated && (
               <Typography variant="body2" color="textSecondary" component="p">
                 Further details (more columns or records are not shown) were omitted; the totals are exact.
@@ -284,117 +161,20 @@ function CleanupWarning({ view }: { view: BatchViewSuccess }) {
   )
 }
 
-function CompletedResult({ view }: { view: BatchViewSuccess }) {
-  // A publication that was committed is shown whatever terminal state the batch
-  // settled in: an expired-after-publication batch still committed this result.
-  if (view.result === null) return null
-  return (
-    <Box>
-      <Typography variant="subtitle2" component="p">
-        {view.completed === true ? 'Batch completed' : 'Publication result'}
-      </Typography>
-      <PublicationCounts view={view} />
-    </Box>
-  )
-}
-
-/** One completed stage with its frozen measured duration. */
-function CompletedStage({ span }: { span: BatchStageDuration }) {
-  const duration = span.durationMs === null ? 'duration unavailable' : formatDuration(span.durationMs)
-  return (
-    <ListItem sx={{ px: 0, py: 0 }}>
-      <ListItemText primary={span.label} secondary={`completed in ${duration}`} />
-    </ListItem>
-  )
-}
-
-/**
- * The measured stage timeline: what the server is doing now, how long it has
- * run, and the frozen durations of the stages it already completed.
- *
- * Only rendered when the server published a stage. The elapsed values come from
- * `resolveStagePresentation` (server instants plus the local tick), so nothing
- * here is a percentage, an estimate or a remaining time.
- */
-function StageTimeline({ presentation }: { presentation: BatchStagePresentation }) {
-  if (!presentation.hasStage) return null
-  return (
-    <Box component="section" aria-label="Server stage timing">
-      {presentation.currentElapsedMs !== null && (
-        <Typography variant="body2" component="p">
-          {`Current stage elapsed ${formatDuration(presentation.currentElapsedMs)}`}
-        </Typography>
-      )}
-      {presentation.overallElapsedMs !== null && (
-        <Typography variant="body2" color="textSecondary" component="p">
-          {`Total elapsed ${formatDuration(presentation.overallElapsedMs)}`}
-        </Typography>
-      )}
-      {presentation.completed.length > 0 && (
-        <List aria-label="Completed stages" dense>
-          {presentation.completed.map((span) => (
-            <CompletedStage key={`${span.stage}:${span.startedAt}`} span={span} />
-          ))}
-        </List>
-      )}
-    </Box>
-  )
-}
-
-/**
- * What a present but non-terminal server view says about the phase.
- *
- * When the server published a stage, the chip names that stage, so publication
- * and overlap-detection work is shown as finalization instead of being misreported
- * as preparation. Without a stage the pre-existing phase label is the 178
- * fallback, unchanged.
- */
-function ActivePhase({
-  view,
-  presentation,
-}: {
-  view: BatchViewSuccess
-  presentation: BatchStagePresentation
-}) {
-  if (view.terminal) return null
-  const label = presentation.hasStage
-    ? presentation.label
-    : (PHASE_LABELS[view.status] ?? view.status)
-  return (
-    <Box>
-      <Chip size="small" label={label} />
-      {!presentation.hasStage && view.status === IngestionBatchStatus.PREPARING && (
-        <Typography variant="body2" component="p">
-          Waiting for the server to finish preparing.
-        </Typography>
-      )}
-      {view.attempts !== null && view.attempts > 1 && (
-        <Typography variant="caption" color="textSecondary" component="p">
-          {`Attempt ${String(view.attempts)}`}
-        </Typography>
-      )}
-    </Box>
-  )
-}
-
 /** The server refused the batch: a definite, authoritative failure. */
 function ServerFailed({ view }: { view: BatchViewSuccess }) {
   if (view.status !== IngestionBatchStatus.FAILED) return null
+  // A batch-level failure carries its reviewed detail here once; a member
+  // failure keeps its detail in that file's row instead of duplicating it.
   return (
     <Alert severity="error">
       The server reported this batch as failed.
-      {view.failure.detail !== null && ` ${view.failure.detail}`}
+      {view.failureSource === 'batch' && view.failure.detail !== null && ` ${view.failure.detail}`}
     </Alert>
   )
 }
 
-/**
- * The batch ended without publishing on the user's or the server's initiative.
- *
- * A cancelled batch is not a failure: nothing was published, the result is
- * `null`, and the recorded member transfer count above stays the truthful
- * evidence of what the server holds.
- */
+/** The batch ended without publishing on the user's or server's initiative. */
 function Cancelled({ view }: { view: BatchViewSuccess }) {
   if (view.status !== IngestionBatchStatus.CANCELLED) return null
   return (
@@ -404,12 +184,7 @@ function Cancelled({ view }: { view: BatchViewSuccess }) {
   )
 }
 
-/**
- * The batch ran out of time before it could be published.
- *
- * An expired batch that had already committed a publication (the backend can
- * expire a completed row) says so instead of claiming nothing happened.
- */
+/** The batch ran out of time before it could be published. */
 function Expired({ view }: { view: BatchViewSuccess }) {
   if (view.status !== IngestionBatchStatus.EXPIRED) return null
   return (
@@ -421,12 +196,7 @@ function Expired({ view }: { view: BatchViewSuccess }) {
   )
 }
 
-/**
- * The read channel could not be reconciled with the server.
- *
- * A lost read keeps the last published view in place and says only that the
- * status is unknown: it is never rendered as a server failure.
- */
+/** The read channel could not be reconciled with the server. */
 function TransportUnknown({ observation }: { observation: ManagedBatchObservationSnapshot }) {
   if (observation.signal !== 'transport_unknown') return null
   return (
@@ -437,14 +207,7 @@ function TransportUnknown({ observation }: { observation: ManagedBatchObservatio
   )
 }
 
-/**
- * A dispatched write whose outcome was never observed.
- *
- * An unacknowledged create has no batch id at all, so the region says exactly
- * that instead of naming a batch, and never offers a replay. An owned batch
- * whose id is known can still be read, so the message says whether one
- * read-only status read is available right now or why it is not.
- */
+/** A dispatched write whose outcome was never observed. */
 function UnknownWrite({
   snapshot,
   intent,
@@ -504,13 +267,12 @@ function Paused({ snapshot }: { snapshot: ManagedBatchSnapshot }) {
 
 /**
  * The current reading of the injected clock, refreshed locally once per second
- * while a measured stage is running.
+ * while an accepted observation is healthy and non-terminal.
  *
- * The rendered value is read from `now` during render; the timer owns no value
- * of its own and only forces a re-render, so no state is written synchronously
- * from the effect body. The timer reads no server, dispatches no request and
- * starts no observation. When no stage is being measured the interval is not
- * created at all.
+ * A stale observation freezes active elapsed at `view.at`, so the timer is not
+ * armed then: the rendered value changes only when a new accepted snapshot
+ * arrives. The interval reads no server, dispatches no request and issues no
+ * announcement; it only re-renders this region.
  */
 function useElapsedNow(active: boolean, now: () => number): number {
   const [, setTick] = useState(0)
@@ -522,6 +284,31 @@ function useElapsedNow(active: boolean, now: () => number): number {
   return now()
 }
 
+/** The one live status sentence: state only, never an every-tick elapsed value. */
+function monitorStateAnnouncement(
+  snapshot: ManagedBatchSnapshot,
+  projection: ImportMonitorProjection,
+  view: BatchViewSuccess | null,
+): string {
+  if (snapshot.phase === 'starting') return 'Starting the batch\u2026'
+  if (view === null) return ''
+  if (projection.actionRequired.active) {
+    return 'Action required: awaiting your confirmation.'
+  }
+  switch (projection.status) {
+    case IngestionBatchStatus.COMPLETED:
+      return 'Import finished successfully.'
+    case IngestionBatchStatus.FAILED:
+      return 'Import failed.'
+    case IngestionBatchStatus.CANCELLED:
+      return 'Import cancelled.'
+    case IngestionBatchStatus.EXPIRED:
+      return 'Import expired.'
+    default:
+      return importMonitorStatusTitle(projection)
+  }
+}
+
 export function BatchProgress({ controller, readWriteIntent, now = Date.now }: BatchProgressProps) {
   const subscribe = useCallback(
     (listener: () => void) => controller.subscribe(listener),
@@ -531,29 +318,35 @@ export function BatchProgress({ controller, readWriteIntent, now = Date.now }: B
   const snapshot = useSyncExternalStore(subscribe, getSnapshot, getSnapshot)
 
   const view = snapshot.view !== null && snapshot.view.ok === true ? snapshot.view : null
+  const monitorActive = view !== null &&
+    !view.terminal &&
+    snapshot.observation.signal === 'healthy'
+  const currentNow = useElapsedNow(monitorActive, now)
+  const projection = resolveImportMonitor(snapshot, currentNow)
+  const finalization = view === null ? null : resolveFinalizationPresentation(view)
   const intent = snapshot.uncertain && readWriteIntent !== undefined ? readWriteIntent() : null
-  // Only a genuine local byte ledger is a transfer measurement; the server's own
-  // recorded ratio is never presented under a `Transfer` bar or label.
-  const transferPercent = view === null || view.transfer.mode !== 'local'
-    ? null
-    : view.transfer.percent
-  // The elapsed ticker runs only while the server published a measured stage.
-  const stageActive = view !== null && view.stage !== null && !view.terminal
-  const currentNow = useElapsedNow(stageActive, now)
-  const stagePresentation = view === null ? null : resolveStagePresentation(view, currentNow)
-  // Only the terminal outcomes that genuinely have no authoritative progress
-  // (a cancelled batch, or an expired batch that never published) suppress the
-  // server bar. A failed, completed or published-then-expired batch keeps the
-  // producer's own percentage.
-  const serverProgressKnown = view !== null &&
-    !(view.transfer.mode === 'unestablished' && view.result === null)
-  const serverPercent = serverProgressKnown ? view.server.percent : null
-  // The presentation is a pure projection of the published view: an all-prepared
-  // batch that is still preparing/publishing has no measured server percentage.
-  const presentation = view === null ? null : resolveFinalizationPresentation(view)
-  // A read-only Refresh is offered whenever the controller says one is
-  // admissible. While a write is unresolved that is the recovery action; every
-  // mutation (Load, Cancel, a start) stays frozen by the same state.
+  const frozen = isManagedDraftFrozen(snapshot)
+
+  // Diagnostics copy feedback shares the region's single live status node, so
+  // there is never a second competing live region. The message is tagged with
+  // the state phrase it belongs to, so a later state transition replaces it
+  // without a setState-in-effect cascade.
+  const [announcement, setAnnouncement] = useState<{ text: string; state: string } | null>(null)
+  const stateAnnouncement = monitorStateAnnouncement(snapshot, projection, view)
+  const statusText = announcement !== null && announcement.state === stateAnnouncement
+    ? announcement.text
+    : stateAnnouncement
+  const announce = (message: string): void => {
+    setAnnouncement({ text: message, state: stateAnnouncement })
+  }
+
+  const removeFile = useCallback((draftId: string) => {
+    controller.removeDraftMember(draftId)
+  }, [controller])
+  const moveFile = useCallback((from: number, to: number) => {
+    controller.reorderDraftMembers(from, to)
+  }, [controller])
+
   const canRefresh = snapshot.readReconciliationAvailable &&
     (snapshot.uncertain || (
       view !== null &&
@@ -566,8 +359,6 @@ export function BatchProgress({ controller, readWriteIntent, now = Date.now }: B
     !snapshot.revoked &&
     !snapshot.uncertain
   const canLoad = view !== null && view.loadEnabled && !snapshot.uncertain && !snapshot.revoked
-  // A Level 3 warning is a pending confirmation: its Cancel is the server
-  // cancel (it moves the batch to terminal `CANCELLED` and writes nothing).
   const overlapWarning = snapshot.overlap !== null &&
     snapshot.overlap.confirmationRequired
 
@@ -577,74 +368,51 @@ export function BatchProgress({ controller, readWriteIntent, now = Date.now }: B
   const load = useCallback(() => { void controller.loadObservedWarning(rev) }, [controller, rev])
 
   return (
-    <Box component="section" aria-label="Batch progress" sx={{ mt: 2 }}>
+    <Box
+      component="section"
+      aria-label="Import monitor batch progress"
+      sx={{ mt: 2, maxWidth: '100%', minWidth: 0 }}
+    >
       <Stack spacing={1.5}>
-        {view === null || presentation === null
-          ? (
-            <Typography variant="body2" color="textSecondary" component="p">
-              Waiting for the first server status.
-            </Typography>
-          )
-          : (
-            <>
-              <Typography variant="body2" component="p">
-                {presentation.progressLine}
-              </Typography>
-              {presentation.finalizing && (
-                <Typography variant="body2" color="textSecondary" component="p">
-                  {presentation.notice}
-                </Typography>
-              )}
-              {transferPercent !== null && (
-                <LinearProgress
-                  variant="determinate"
-                  value={transferPercent}
-                  aria-label="Transfer progress"
-                  aria-valuemin={0}
-                  aria-valuemax={100}
-                  aria-valuenow={transferPercent}
-                />
-              )}
-              {presentation.finalizing
-                ? (
-                  <LinearProgress
-                    variant="indeterminate"
-                    aria-label="Server finalization progress"
-                  />
-                )
-                : serverPercent !== null && (
-                  <LinearProgress
-                    variant="determinate"
-                    value={view.server.percent}
-                    aria-label="Server progress"
-                    aria-valuemin={0}
-                    aria-valuemax={100}
-                    aria-valuenow={view.server.percent}
-                  />
-                )}
-              <TransferredMilestone view={view} />
-              {stagePresentation !== null && (
-                <ActivePhase view={view} presentation={stagePresentation} />
-              )}
-              {stagePresentation !== null && <StageTimeline presentation={stagePresentation} />}
-              <WarningTuple view={view} />
-              <CompletedResult view={view} />
-              <ServerFailed view={view} />
-              <Cancelled view={view} />
-              <Expired view={view} />
-              <MemberStatusList view={view} />
-            </>
-          )}
-
         <TransportUnknown observation={snapshot.observation} />
         <UnknownWrite snapshot={snapshot} intent={intent} />
         <Paused snapshot={snapshot} />
+
+        <ImportMonitorOverview
+          projection={projection}
+          view={view}
+          finalization={finalization}
+        />
+
+        <ImportFilesTable
+          rows={projection.rows}
+          frozen={frozen}
+          onRemove={removeFile}
+          onMove={moveFile}
+        />
+
+        <Box
+          sx={{
+            display: 'grid',
+            gridTemplateColumns: { xs: '1fr', md: 'repeat(2, minmax(0, 1fr))' },
+            gap: 2,
+          }}
+        >
+          <ImportMonitorMetrics projection={projection} />
+        </Box>
+
+        <ImportMonitorDiagnostics view={snapshot.view} onAnnounce={announce} />
+
+        {view !== null && <WarningTuple view={view} />}
+        {view !== null && <ServerFailed view={view} />}
+        {view !== null && <Cancelled view={view} />}
+        {view !== null && <Expired view={view} />}
         {view !== null && <NoticeList notices={view.notices} />}
         {view !== null && <BlankCellDetails view={view} />}
         {view !== null && <CleanupWarning view={view} />}
 
         {(canRefresh || canCancel || canLoad) && (
-          <Stack direction="row" spacing={1}>
+          <Box sx={{ display: 'flex', flexDirection: 'row', gap: 1, flexWrap: 'wrap' }}>
             {canRefresh && <Button variant="outlined" onClick={refresh}>Refresh status</Button>}
             {canLoad && (
               <Button variant="contained" color="warning" onClick={load}>
@@ -652,8 +420,32 @@ export function BatchProgress({ controller, readWriteIntent, now = Date.now }: B
               </Button>
             )}
             {canCancel && <Button variant="contained" color="error" onClick={cancel}>Cancel</Button>}
-          </Stack>
+          </Box>
         )}
+
+        {/* Polite status: state transitions and copy feedback only, never the
+            every-tick elapsed timer. */}
+        <Typography
+          component="span"
+          role="status"
+          aria-live="polite"
+          sx={{
+            position: 'absolute',
+            left: 0,
+            top: 0,
+            width: '1px',
+            height: '1px',
+            overflow: 'hidden',
+            clip: 'rect(0 0 0 0)',
+            clipPath: 'inset(50%)',
+            whiteSpace: 'nowrap',
+            border: 0,
+            padding: 0,
+            margin: '-1px',
+          }}
+        >
+          {statusText}
+        </Typography>
       </Stack>
     </Box>
   )

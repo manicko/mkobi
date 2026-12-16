@@ -227,10 +227,101 @@ The backend independently enforces:
 ## Managed batch dialog
 
 A packaged (managed) dashboard uses the managed ingestion batch instead of the
-legacy upload loop. The dialog is `features/upload/ui/ManagedBatchUploadModal.tsx`,
-mounted by `features/dashboards/ui/managed/ManagedDashboardActions.tsx` in the V2
-host. It renders only the controller's snapshot; it creates no controller and
-issues no request of its own.
+legacy upload loop. The dialog is `features/upload/ui/ManagedBatchUploadModal.tsx`;
+`ManagedDashboardView` owns the lane from `useManagedBatchLane` and injects its
+controller into `ManagedDashboardActions.tsx`, which opens the dialog. The
+dialog is package-independent, creates no controller and issues no request of
+its own: every value comes from the controller snapshot and the typed
+presentation projection `resolveImportMonitor` in
+`src/features/upload/model/managedBatchState.ts`. The unmanaged legacy
+`UploadModal.tsx` path is separate and unchanged.
+
+### Shared Import Monitor surface
+
+The dialog hosts one accessible, responsive Import Monitor
+(`ui/BatchProgress.tsx`, region "Import monitor batch progress") built over the
+473 typed projection. It replaces the former duplicate draft/member lists and
+the dual global progress bars with:
+
+- **Summary.** The settled state title, server phase wording, elapsed or
+  settled duration from `createdAt`/`finishedAt` or the server-anchored active
+  tick, files received (or selected before admission), selected bytes versus
+  stored/observed compressed bytes, and the recorded attempt count. Selected
+  file sizes remain distinct from observed stored bytes: selected sizes exist
+  only while a local `File` is retained; absent or `null` stored bytes render
+  as unavailable (`—`), never `0`; and a stored-byte total is shown only when
+  every member has a non-null observed value. The selected total and stored
+  total are separate quantities, and neither partial sum is presented as a
+  complete total.
+- **Responsive stage timeline.** An ordered semantic list of server stages
+  (`admitting`, `queued`, `preparing`, `awaiting_confirmation`, `finalizing`)
+  with per-step state, frozen closed-span durations and active elapsed time.
+  Terminal closed spans come from `view.stages`/`createdAt`/`finishedAt`
+  independently of `view.stage`; a cleared terminal stage therefore still
+  shows the measured closed spans and frozen durations. A non-healthy
+  observation freezes active elapsed at `view.at` and stops the local ticker
+  until a new accepted snapshot arrives. The recorded `attempts` count
+  includes the current claim; past-attempt timings are unavailable and spans
+  are observed timing, not a complete per-attempt history (a preserved
+  confirmation pause can appear in the chain). Action-required confirmation
+  wait is marked as user wait and displayed separately from service time.
+  Server admission overlapping local transfer is stated qualitatively and the
+  two clocks are never added.
+- **Local transfer and publication activity.** One measured local transfer
+  indicator remains, rendered only from the retained client byte ledger's
+  actual percentage (`Transfer progress`); local transfer duration is
+  unavailable because the ledger carries no start/end timestamps. Publication
+  is shown as indeterminate activity with elapsed time until the server
+  commits a result: no server progress ratio, weighted percentage or ETA is
+  emitted, and no global byte-bar pair is reintroduced. Byte 100 of a local
+  transfer is never completion.
+- **One semantic files table.** ONE table (`Import files`, `Table` with a
+  sticky header inside its own scrolling container and contained horizontal
+  overflow at narrow widths) renders every row from local selection through
+  outcome, ordered by ordinal with stable keys. Duplicate basenames remain
+  independent rows; identity never comes from parsing a filename or draft id.
+  Complete filenames are rendered. The table has distinct **Selected size**
+  and **Stored size** columns plus separate **Transfer** and **Processing**
+  statuses, per-file preparation time and in-row file errors (code and reviewed
+  detail). One batch-level failure alert stays distinct from per-row errors.
+  The callable **Errors** filter (`All files` / `Errors (N)`, `aria-pressed`)
+  narrows the same table to failed/uncertain rows. Local remove and
+  move-up/move-down controls appear before start and are disabled while the
+  draft is frozen by admission or an unresolved write. Empty states are
+  explicit.
+- **Performance breakdown.** CSS bars proportional only to measured closed
+  service-stage durations, with the slowest measured stage named only from
+  measured intervals. Service measured time excludes user wait and action
+  time; unknown durations render `—`; attempts caveats stay visible.
+- **Data quality.** Committed publication counts only (`source`, `eligible`,
+  `excluded`, `aggregate` rows) from the server result; the eligible share
+  appears only for a confirmed nonzero source-row denominator, excluded rows
+  stay neutral (not errors), and aggregate rows stay separate from the share.
+  A zero-eligible publication is stated explicitly; unpublished or unavailable
+  results never invent zeros.
+- **Expandable copy-safe diagnostics.** A native expandable Diagnostics
+  section renders and copies only the payload produced by the 473 fixed
+  allowlist callable serializer `resolveImportMonitorDiagnostics`. The copy
+  action gives accessible success/failure feedback through the monitor's one
+  polite status region and offers the visible payload for manual selection on
+  failure. Raw notices, failure details, filenames, `draftId` (which embeds a
+  filename), local `File` objects and sizes, blank-cell column headers or
+  samples, overlap/load digests and tokens, business dates, and scope/auth
+  identifiers never enter the payload or clipboard.
+
+### Supported presentation states
+
+| State | Summary / timeline / table behavior |
+| --- | --- |
+| Draft selected | Summary "Ready to import", local selected sizes, stored `—`, local row actions and removable/reorderable rows; no server stage evidence. |
+| Admitting / uploading / queued / preparing | Server phase label, open stage elapsed, closed spans, measured local transfer indicator when the lane holds a byte ledger, indeterminate publication notice, per-row transfer and preparation states; Start and draft changes withheld while frozen. |
+| Awaiting confirmation | Action-required state, confirmation wait shown as user wait separate from measured service time, server warning tuple, **Append anyway**/**Load** and **Cancel** exactly under the controller's authority. |
+| Stale / paused read | Last accepted snapshot retained, elapsed frozen at `view.at`, explicit stale/pause or transport-unknown alert; no invented failure state. |
+| Unknown write | Unknown-create or unconfirmed-write warning, no replay, read-only **Refresh status** only when the controller permits reconciliation. |
+| Failed / cleanup warning | One batch-level failure alert with reviewed detail when batch-level, per-row file errors, cleanup warning kept separately; no Cancel/write after a terminal failure. |
+| Cancelled / expired | Terminal outcome named; cancelled or unpublished-expired batches claim no percentage; an expired-after-publication batch keeps its committed counts and revision. |
+| Completed / committed result | Settled counts, publication revision and frozen terminal spans remain visible while the dialog stays open; settled results are not replaced by a dashboard success chip. |
+| Restored lane with partial evidence | Present values render; absent selected/stored bytes, timings, counts, attempts or stage evidence render `—` or unavailable notes instead of being synthesized. |
 
 ### Effective upload policy
 
@@ -250,9 +341,9 @@ validated against the advertised member ceiling and accepted input kinds, and th
 advertised compressed bounds are shown beside the picker.
 
 When the read cannot answer, the dialog states that the server's upload limits
-could not be read, offers **Retry**, keeps the files already selected and
-withholds Start. A missing, invalid or unavailable capability is never replaced
-by a default policy.
+could not be read, offers **Retry**, keeps the files already selected (still
+visible in the files table) and withholds Start. A missing, invalid or
+unavailable capability is never replaced by a default policy.
 
 A create's local admission budget derives from the advertised
 `admission_timeout_seconds`. The server's `(server_time, admission_deadline)`
@@ -262,9 +353,9 @@ status that carries it; a later read never rebases it.
 ### Overlap warning and Load (three levels)
 
 The server's typed `BatchStatus.overlap` report is authoritative. The dialog does
-not infer an overlap from the incoming dates or the client's own inventory, and the
-client inventory **no longer suppresses Load**: a `key_overlap` report requires a
-decision even when the client sent every reported date.
+not infer an overlap from the incoming dates or the client's own inventory, and
+the client inventory **no longer suppresses Load**: a `key_overlap` report
+requires a decision even when the client sent every reported date.
 
 - **Level 1 — `none`.** Dates do not overlap; the batch publishes silently, with no
   notice and no decision.
@@ -301,13 +392,17 @@ again only when a key still matches. The canonical contract is
 The upload contract has no correction or rewrite step and does not route a user to
 Reset; `Reset data` is a separate operation.
 
+### Command and module seams
+
 | Module | Role |
 | --- | --- |
 | `api/ingestionBatchApi.ts` | Typed callable per route: create, upload member, finalize, status, load, cancel, clear (`DELETE /data`). Captures the session revision before dispatch; no retry, no replay. |
-| `model/managedBatchState.ts` | Pure draft and status rules. Member count is validated against the advertised capability ([Effective upload policy](#effective-upload-policy)), never a client constant; basenames 1–255 characters; extensions `.csv` and `.csv.gz`. `byte 100` of a local transfer is **not** completion. |
+| `model/managedBatchState.ts` | Pure draft, status and Import Monitor rules: `resolveBatchView`, `resolveImportMonitor` (473 typed projection over the accepted view plus retained draft/transfer ledger and observation snapshot), and the fixed-allowlist diagnostics serializer `resolveImportMonitorDiagnostics`. Member count is validated against the advertised capability, never a client constant; basenames 1–255 characters; extensions `.csv` and `.csv.gz`. `byte 100` of a local transfer is **not** completion. |
 | `model/managedBatchPersistence.ts` | Write-intent record in authenticated session storage, plus separate unknown-create and unknown-clear sentinels so a lost response is reconciled, never re-sent. |
 | `model/useManagedBatchController.ts` | `createManagedBatchController` — the single owner of one actor/dashboard/revision lane. Observation with bounded polling and backoff; admission, one create + sequential member uploads + one finalize; single-send Load and Cancel; confirmed clear. |
-| `ui/BatchProgress.tsx` | Progress and recovery region. Renders the model's progress presentation: `view.progressLabel` normally, the transfer-only finalization line once every member is prepared (`resolveFinalizationPresentation`), and — when the producer published a `stage` — the named stage, its locally ticking measured elapsed and the frozen completed-stage durations (`resolveStagePresentation`). A genuine local byte ledger is the only value called `Transfer`; the producer's recorded ratio is the server channel. Renders the aggregate transfer count from the server's own counts (`view.counts.uploaded` / `view.counts.total`), never by counting member rows. |
+| `ui/ManagedBatchUploadModal.tsx` | Dialog shell: capability states/retry, dropzone, Start/Hide, refusal note and the shared monitor. No controller creation and no direct API import. |
+| `ui/BatchProgress.tsx` | Shared Import Monitor and recovery region over the projection: summary, timeline, one files table, performance, quality, expandable diagnostics, preserved alerts/notices and controller-gated Load/Cancel/Refresh controls. |
+| `ui/ImportFilesTable.tsx`, `ui/ImportMonitorOverview.tsx`, `ui/ImportMonitorMetrics.tsx`, `ui/ImportMonitorDiagnostics.tsx`, `ui/importMonitorFormat.ts` | Presentation-only monitor parts: one semantic files table with Errors filter and local actions, summary/timeline, performance/quality, allowlist diagnostics with copy feedback, and unavailable-value/state formatting. |
 | `ui/BatchFileDropzone.tsx` | Managed file selector for the draft. |
 
 Behaviour that is deliberate and must not be "improved":
@@ -315,114 +410,64 @@ Behaviour that is deliberate and must not be "improved":
 - **Completion is server-only.** A local transfer at 100 % while the server is
   still preparing is shown as *"N of N files transferred"* and is not success.
   Completion comes only from the committed `BatchStatus`.
-- **Finalization is indeterminate, not a number.** Once the producer has prepared
-  every member (`counts.prepared === counts.total`) but still reports `preparing`
-  or `publishing`, `resolveFinalizationPresentation` in
-  `model/managedBatchState.ts` withholds the server percentage. The region then
-  shows a notice stating only the observed evidence — all files are prepared, the
-  server is still finishing publication, and this step's progress is not measured
-  — plus an indeterminate *Server finalization progress* bar carrying no
-  `aria-valuenow`; the progress line keeps the transfer channel alone, or states
-  that no transfer percentage is established when this client holds no byte
-  ledger. The notice
-  names no import step, claims no committed publication, and states no remaining
-  percentage or time. It is a presentation of the already-published view: no extra
-  read or write is introduced. A partly prepared batch, an
-  `awaiting_confirmation` batch and every terminal outcome keep their own
-  authoritative progress and controls.
-- **Measured stages replace the guess without replacing 178.** Once the producer
-  publishes `stage`/`stage_started_at`/`stages` (task 350), the region names the
-  server's current stage — including `finalizing publication`, which the committed
-  status cannot show — and renders the current stage's elapsed time, the total
-  elapsed time, and the frozen durations of completed stages. The finalization
-  notice described above stays visible **beside** a named `finalizing` stage: it
-  explains why the server percentage is withheld, so naming the stage does not
-  replace 178's presentation. Every duration is a measurement: the server's own
-  span instants plus the local tick since the observation anchor
-  (`view.server_time` paired with `view.at`, exactly the
-  `admission_deadline` pattern). The clock is a local `setInterval` that re-renders
-  the region only; it sends no request, starts no observation and adds no polling
-  slot. When `stage` is absent (a legacy row, a terminal batch or a stalled lease),
-  `resolveStagePresentation` returns the empty fallback and the region keeps the
-  pre-existing phase chip and the 178 indeterminate finalization unchanged.
-- **The transfer channel is the lane's own ledger.** `Transfer N%` is rendered only
-  from the per-member byte ledger the controller projects into `resolveBatchView`;
-  it is never the producer's recorded `progress`. When the client holds no ledger
-  (for example after a reload) the recorded ratio is shown as the server channel
-  alone, the transfer bar is not rendered, and no percentage is invented. During
-  `finalizing` the server bar is indeterminate and carries no `aria-valuenow`; a
-  measured local transfer may still show its own value, but the server ratio is
-  never relabelled as transfer progress.
-- **178 is superseded narrowly, and only here.** THF-07 supersedes task 178's
-  "no telemetry, no weighted percent, no ETA, no new table" **for the managed
-  upload path only**. 178's indeterminate presentation remains the required
-  fallback whenever `stage` is absent. The retained rules are unchanged: no ETA,
-  no locally invented or weighted percentage, no new table, and the existing
-  bounded polling loop. This document is the operator-facing statement of that
-  supersession; the publication atomicity fence is untouched.
+- **Publication is indeterminate, not a number.** Once every member is prepared
+  while the server still reports preparing or publishing, the monitor states
+  that publication is still running, shows activity and elapsed time, names no
+  import step, claims no committed publication and renders no server ratio,
+  weighted percentage or ETA. The old finalization notice stating only the
+  observed evidence (all files prepared, publication still finishing, progress
+  not measured) remains alongside the indeterminate activity. A partly prepared
+  batch, an `awaiting_confirmation` batch and every terminal outcome keep their
+  own authoritative progress and controls.
+- **Measured stages stay evidence-backed.** The timeline uses the producer's
+  stage spans and the server-anchored local tick; closed terminal spans remain
+  after `stage` clears. A stale observation freezes elapsed at `view.at`; only
+  a new accepted snapshot resumes the tick. Past-attempt timings are
+  unavailable; `attempts` counts recorded claims including the current one.
 - **The transferred count is the server's.** The aggregate is rendered from
   `BatchStatus.uploaded_members` (`view.counts.uploaded` of `view.counts.total`),
   not from counting member rows: a member the server received and then failed to
   prepare still counts as transferred, so a batch that stopped on an invalid row
-  still shows *1 of 1*. Do not re-derive this count from per-member state. Member
-  failure details and the per-member *"held by the server"* label remain
-  member-derived, because they describe that one member's own state.
+  still shows *1 of 1*. Do not re-derive this count from per-member state.
 - **Unknown outcome is surfaced, not hidden.** A create or clear whose response
   was lost shows an explicit "could not confirm" state with no retry and no
   second Cancel. When the controller reports that reconciliation is available
-  (`ManagedBatchSnapshot.readReconciliationAvailable` — an owned batch with a known
-  id, the surface visible, a non-terminal status, current authority, neither
-  revoked nor disposed, no write in flight and read budget remaining), the region
-  offers a read-only **Refresh status** action that performs a fresh status read
-  (`refreshStatus`). The action never replays the write. When there is no batch id
-  or no read budget left, the region says that no status read can reconcile it and
-  offers no Refresh. Load, Cancel and Start all stay unavailable while the write is
-  unresolved.
-  - **The warning clears when a status read settles it.** An alerted finalize is
-    settled only by an authority-current status for the exact owned batch, and only
-    when it proves the worker processed that batch: a worker-only batch state
-    (`preparing`, `awaiting_confirmation`, `publishing`, `completed`), preparation
-    evidence (`prepared_members` above zero, a member `preparing`/`prepared`/`completed`,
-    or a committed `result`), or `failed` carrying a processing error code other than
-    `INVALID_TRANSITION` (`provesWorkerProcessing`). Settlement clears the persisted
-    write-intent record first and releases the in-memory uncertainty only after that
-    write succeeded; if the storage write fails, both holds remain, so an uncertain
-    write is never forgotten. No status read settles the write while the batch is
-    `admitting` or `queued`, `cancelled`, `expired`, `failed` with no error at all
-    (the reaper's shape), or `failed` with `INVALID_TRANSITION` (a delivery identity
-    mismatch): the warning stays and the Refresh action is the only recourse.
+  (`ManagedBatchSnapshot.readReconciliationAvailable`), the region offers a
+  read-only **Refresh status** action that performs a fresh status read
+  (`refreshStatus`). The action never replays the write. When there is no batch
+  id or no read budget left, the region says that no status read can reconcile
+  it and offers no Refresh. Load, Cancel and Start all stay unavailable while
+  the write is unresolved. Settlement rules for an alerted finalize are
+  unchanged: only an authority-current status proving worker processing clears
+  the persisted intent first and releases uncertainty after that write; a
+  failed storage clear keeps both holds.
 - **A terminal outcome is always named.** A cancelled batch, and an expired
   batch that never published, show that outcome explicitly and keep the recorded
-  *"N of M files transferred"* count; the progress line states that no transfer
-  percentage is established instead of inventing `0 %`. An expired batch that
-  already committed its publication keeps its publication counts and the
-  producer's own recorded percentage on the server channel (the progress it was
-  expired at, not `0 %`); a local byte ledger, when this client still holds one,
-  is shown separately as the transfer channel. It is still not labelled
-  "completed". A completed batch is the only terminal state shown at 100 %
-  transfer.
+  *"N of M files transferred"* count without inventing `0 %`. An expired batch
+  that already committed its publication keeps its publication counts and
+  revision. It is still not labelled "completed". A completed batch is the only
+  terminal state shown as complete.
 - **A bounded server error is echoed verbatim.** A failed managed batch shows
   the server's reviewed detail, not a locally invented reason. An expanded-size
-  refusal names the effective byte limit — the per-file allowance or the remaining
-  batch-total allowance, whichever is smaller — as a fixed server construction.
-  The number is the configured limit, not a measurement of the file, and the text
-  never includes a path, filename or observed size. Other budget refusals
-  (compressed size, intermediate bytes, aggregate rows, member count, and an
-  exhausted batch total detected before a member is measured) keep the generic
-  *"Managed batch could not be processed"* text.
+  refusal names the effective byte limit — the per-file allowance or the
+  remaining batch-total allowance, whichever is smaller — as a fixed server
+  construction. The number is the configured limit, not a measurement of the
+  file, and the text never includes a path, filename or observed size. Other
+  budget refusals keep the generic *"Managed batch could not be processed"*
+  text.
 - **Blank numeric cells raise a data-quality notice, not a failure.** When a
-  member's status carries `blank_numeric_cells`, `ui/BatchProgress.tsx` renders one
+  member's status carries `blank_numeric_cells`, the monitor renders one
   non-blocking warning per affected member naming the member file, the exact
   affected-record and blank-cell totals, and (when present) the affected column
-  labels and a bounded list of one-based record ordinals. The text states that the
-  import continued and that blanks are counted as **missing observations, not
-  zero**. The same notice is published as a `blank_cells` entry in the controller's
-  `notices` through the shared projection, so a programmatic caller reads exactly
-  what the dialog shows. A member without the field, and a pre-125 response with a
-  bare-counts payload, render no notice and are otherwise unchanged. The server
-  bounds the details (50 columns, 3 records); the client echoes the server's own
-  bounded labels rather than re-cutting them, and the exact totals stay exact even
-  when the details are truncated. See
+  labels and a bounded list of one-based record ordinals. The text states that
+  the import continued and that blanks are counted as **missing observations,
+  not zero**. The same notice is published as a `blank_cells` entry in the
+  controller's `notices` through the shared projection, so a programmatic caller
+  reads exactly what the dialog shows. A member without the field, and a
+  pre-125 response with a bare-counts payload, render no notice and are
+  otherwise unchanged. The server bounds the details (50 columns, 3 records);
+  the client echoes the server's own bounded labels rather than re-cutting
+  them, and the exact totals stay exact even when the details are truncated. See
   [API capability inventory → Member blank-cell diagnostics](../99-reference/api-capability-inventory.md#ingestion-batches-managed-eight-operations).
 - **No implicit writes.** Hiding or navigating away never issues Load or Cancel.
   Clear requires an explicit confirmation in `ClearDashboardDataDialog.tsx` and
@@ -445,7 +490,7 @@ import never loses its only visible route back to its progress:
 | --- | --- | --- |
 | Settled lane, known data state | enabled | enabled |
 | Import in progress (`starting`/`uploading`/`finalizing`/`observing`) | **enabled** | Start and draft withheld; Reset withheld |
-| Unknown outcome (a dispatched write never confirmed) | **enabled** | Start, draft, Load, Cancel and Reset withheld; the progress region offers a read-only *Refresh status* |
+| Unknown outcome (a dispatched write never confirmed) | **enabled** | Start, draft, Load, Cancel and Reset withheld; the monitor offers a read-only *Refresh status* when permitted |
 | Data state not read (`dataStatus` null) | enabled | Start withheld, Reset withheld |
 | Authority expired (lane `revoked`) | withheld | withheld |
 | Lane disposed | withheld | withheld |
@@ -459,10 +504,10 @@ command and stays authoritative.
   (`setVisible(true)`) and reads the snapshot it already holds; it sends no
   create, PUT, finalize, Load, Cancel or clear. Only the controller's own
   eligible status reads resume.
-- **The draft stays frozen while a batch is admitted.** `isDraftFrozen` in
-  `ManagedBatchUploadModal.tsx` freezes the dropzone and the reorder/remove
-  controls for `starting`, `uploading`, `finalizing`, `observing` and any
-  uncertain lane, so a reopened dialog can never reshape an admitted inventory.
+- **The draft stays frozen while a batch is admitted.** `isManagedDraftFrozen`
+  freezes the dropzone and the table's remove/reorder controls for `starting`,
+  `uploading`, `finalizing`, `observing` and any uncertain lane, so a reopened
+  dialog can never reshape an admitted inventory.
 - **Reasons are stated, never internal identifiers.** A withheld action shows a
   short sentence: session expired, lane unavailable, data state unavailable,
   import in progress, unresolved previous import, or awaiting confirmation. The
@@ -493,8 +538,7 @@ command and stays authoritative.
   same holds for any non-terminal status, an unsettled or uncertain attempt, a
   revoked or disposed lane, and a lane whose intent persistence froze
   (`intentsFrozen`, permanent) — that last case refuses the transition truthfully
-  rather than proceeding. When any term fails, nothing is released and the
-  existing refusal path is unchanged.
+  rather than proceeding.
 - **Retirement preserves the lane's fences.** The monotonic epoch, operation id
   and observation sequence keep advancing. The lane's visibility, its spent clear
   tokens and its admission window belong to the lane, not to the attempt, and are
@@ -503,22 +547,38 @@ command and stays authoritative.
   retired before the new files replace the draft, so a finished batch's result,
   progress, fault and dates cannot keep rendering over the new selection.
 - **A reset does not itself end the attempt.** The **Reset data** action
-  (`DELETE …/data`) advances the generation and clears the retained data
-  (`runClear` resolves the intent sentinel and returns the lane to its idle phase
-  through `finishOperation`, which leaves `view` and `batchId` untouched), so the
+  (`DELETE …/data`) advances the generation and clears the retained data, so the
   attempt remains settled and terminal. The next draft or explicit Start then
-  retires it (`retireSettledAttempt` in `model/useManagedBatchController.ts`), so
-  a reset followed by a new upload starts a fresh attempt without remounting the
-  dashboard; an **unresolved** clear is the one case that keeps the previous
-  identity — retirement requires `admission.ambiguous === null`, so an uncertain
-  clear truthfully preserves the old intent and refuses the new admission rather
-  than silently starting it.
+  retires it (`retireSettledAttempt`), so a reset followed by a new upload starts
+  a fresh attempt without remounting the dashboard; an **unresolved** clear is
+  the one case that keeps the previous identity and refuses the new admission
+  rather than silently starting it.
 
 - **After a data write** the host calls `refreshAfterBatch` /
   `acceptClearResult` / `reconcileCurrentData`
   (`features/dashboards/api/managedDashboardApi.ts`) so the charts and the cached
   filter options never describe the previous data. See
   [Frontend Architecture → Cache fence](architecture.md#cache-fence-after-a-data-write).
+
+### Supported restoration boundary
+
+The controller lane is created per mounted dashboard actor/session scope. Within
+that mounted lane, hiding and reopening the dialog (`setVisible(false)` then
+`setVisible(true)`) exposes the same accepted snapshot: the summary, stage
+timeline, one files table, settled result and diagnostics remain available
+without replaying any write. The persisted write intent also holds only the
+actor/session/dashboard scope, known batch/member ids, optional Load tuple and
+stage sentinels; it intentionally stores no files, filenames, sizes, tokens or
+results.
+
+A **full page reload** (or any new mount that creates a new lane) starts with no
+batch id, no projected view, no draft `File` objects, no draft-to-member mapping
+and no transfer ledger. Session storage never restores that evidence and no
+mount path resumes observing a previous batch; the new lane can therefore show
+only a new selection or an unresolved-write warning if the current lane itself is
+uncertain. Terminal detail, timings and stored/selected bytes are shown only
+when the current lane exposes a snapshot; every absent restored value renders as
+unavailable (`—`) rather than being synthesized.
 
 ### Observation window
 
@@ -598,10 +658,10 @@ After a managed upload is published, the action row
 replacement badge, icon, toast or `Updated at` line. The maintainer instruction
 of 2026-12-15 retired the persisted publication success line; the scoped
 successor ruling `THF-14` ([decision
-register](../00-overview/decision-register.md)) supersedes the visible
-success-line and published-outcome lifecycle obligations of `THF-06`, while
-`THF-06`'s no-timer, failure-record-preservation and sign-out-retains rules
-continue for the remaining records.
+register](../00-overview/decision-register.md#presentation-and-frontend))
+supersedes the visible success-line and published-outcome lifecycle obligations
+of `THF-06`, while `THF-06`'s no-timer, failure-record-preservation and
+sign-out-retains rules continue for the remaining records.
 
 - **Publication refreshes data once per revision.** A newly published revision
   is handed once to the existing post-batch fence (`fencePublication` →
@@ -640,16 +700,29 @@ continue for the remaining records.
   announcement region.
 - **Failed upload feedback is unchanged.** Failures and recovery for an upload
   itself remain in `ManagedBatchUploadModal` (`managed-batch-start-failure`,
-  `managed-batch-capability-recovery`) and `BatchProgress`; no transcript
-  success line is involved. A reconciled unconfirmed write that later publishes
-  follows the same rule: no success line is written, and only a failed re-read
-  records the warning.
+  `managed-batch-capability-recovery`) and the shared Import Monitor; no
+  transcript success line is involved. A reconciled unconfirmed write that later
+  publishes follows the same rule: no success line is written, and only a failed
+  re-read records the warning.
 - **Scope of the indication.** No persisted publication-success indication
   remains on the managed path. The `P1` persistent `Updated at <time>` status
   line is a separate surface and is not part of this behaviour; it remains
   unscheduled and is not introduced here. The warning text states only the
   recovery action — no countdown, percentage, spinner or stage names — so it
   adds no invented progress.
+
+### Scoped presentation successor to THF-07
+
+`THF-07` is the stage-observability finding that superseded task 178's "no
+telemetry" rule for the managed upload path only. The shared Import Monitor's
+scoped presentation ruling is recorded as `THF-15` in the [decision
+register](../00-overview/decision-register.md#presentation-and-frontend): one
+accessible monitor surface in the existing dialog, one semantic files table from
+selection through outcome, stored versus selected bytes with unavailable
+fallbacks, terminal closed spans/frozen durations and stale freeze, separate
+user wait, allowlist-only diagnostics, and the supported restoration boundary
+above. The legacy unmanaged `UploadModal`, `uploadApi` and
+`UnmanagedDashboardView` path stays unchanged.
 
 ## Cross-References
 

@@ -3,7 +3,7 @@ title: Render the shared managed Import Monitor
 roadmap_milestone: PA-ING-07
 objective: OBJ-025
 type: implementation
-status: pending
+status: done
 priority: normal
 risk: medium
 executor: frontend-implementor
@@ -158,3 +158,65 @@ amendments:
       recovery and the supported restoration boundary; the decision-register row is appended new citing THF-07
       because THF-07 is a finding id and not an existing register row, with existing rows untouched. Original
       actions stay verbatim in superseded.
+closure:
+  state: done
+  closed_by: implementor
+  closed_at: '2026-12-16'
+  revision: 64fbf088f881a0c9be0850c4ea7fe0ab77940296
+  evidence:
+    - >-
+      Component and callable tests at the working tree based on revision
+      64fbf088f881a0c9be0850c4ea7fe0ab77940296: .\Makefile.ps1 fe-test-fast
+      ManagedBatchUploadModal.test.tsx BatchProgress.test.tsx
+      managedBatchOverlapAndStop.test.ts managedBatchAdmissionPolicy.test.ts ->
+      4 files, 100 tests passed (.ai/tmp/474/required-tests-final.log); the new
+      ImportMonitor.test.tsx plus managedDashboardActions.test.tsx ->
+      2 files, 54 tests passed (.ai/tmp/474/import-monitor-and-host-tests-final.log);
+      layering.test.ts -> 6 tests passed (.ai/tmp/474/layering-test.log). The cases
+      cover one semantic files table from selection through outcome, duplicate
+      basenames by ordinal, local remove/reorder and frozen controls, selected
+      versus stored bytes and unavailable fallbacks (never 0; complete-only
+      stored total), callable Errors filter and in-row errors with one batch-level
+      error, terminal closed spans independent of view.stage, stale freeze at
+      view.at, separate action-required user wait and measured-only performance
+      comparison, indeterminate publication without server ratio/ETA, allowlist
+      diagnostics with clipboard success/failure feedback, overlap Load/Cancel
+      parity, reduced-motion styling, no per-tick live announcements and
+      keyboard/focus/reopen behavior.
+    - >-
+      Failing-before evidence captured against the real pre-fix UI through a
+      path-scoped stash of the four tracked UI seam files and immediate pop:
+      ImportMonitor.test.tsx -> 11 of 11 tests failed (.ai/tmp/474/failing-before-clean.log);
+      restoration verified with identical file SHA-256 hashes, identical
+      git status --porcelain output (tree-before-stash.txt /
+      tree-after-stash.txt) and unchanged pre-existing stash list entries.
+    - >-
+      Frontend build and lint: npm --prefix frontend run build -> clean exit 0
+      (production build recorded in .ai/tmp/474/build-final.log);
+      .\Makefile.ps1 fe-lint -> clean exit 0 (.ai/tmp/474/lint-final.log).
+    - >-
+      Documentation updated: docs/07-frontend/upload-ui.md replaces the managed
+      dialog presentation contract with the shared Import Monitor surface,
+      supported states, selected versus stored bytes and unavailable fallback,
+      terminal closed spans/stale freeze/wait separation, allowlist-only
+      diagnostics, recovery, the mounted-lane/hide-reopen versus full-page-reload
+      restoration boundary and the scoped THF-07 successor reference while
+      preserving the THF-14 no-chip policy. docs/00-overview/decision-register.md
+      appends one new THF-15 row citing the THF-07 finding scope with all
+      existing rows byte-identical (git diff shows one insertion).
+    - >-
+      Legacy unmanaged path untouched: git diff --name-only --
+      frontend/src/features/upload/ui/UploadModal.tsx
+      frontend/src/features/upload/api/uploadApi.ts
+      frontend/src/features/dashboards/ui/UnmanagedDashboardView.tsx is empty;
+      no controller authority, write-intent, observation lifecycle, backend
+      read/request/scan or migration file changed.
+    - >-
+      Rendered browser evidence is not captured in this member lane:
+      agent-browser 0.45.0 and Playwright 1.66.0 are installed, but no dev Vite
+      server is listening on 127.0.0.1:5173 and the authenticated seeded managed
+      dashboard stack is not running; per `.ai/tmp/474/browser-evidence.md` the
+      independent desktop/narrow/keyboard/reduced-motion rendered verification
+      remains with task 475 as plan 107 assigns. Component tests cover keyboard,
+      focus/reopen, responsive table container attributes and reduced-motion
+      styling.

@@ -6,14 +6,15 @@
  * exactly one public controller command. The dialog:
  *
  * - never creates a controller and never imports the batch API layer;
- * - renders the draft inventory in the controller's exact order and never
- *   dedupes by name, so two rows with the same basename stay two rows with
- *   their own ordinals and their own remove/reorder controls;
+ * - renders the ONE shared Import Monitor surface (`BatchProgress`) from local
+ *   draft selection through outcome, in the controller's exact order and
+ *   without deduping by name, so two rows with the same basename stay two rows
+ *   with their own ordinals and their own remove/reorder controls;
  * - disables every draft change as soon as the controller leaves the draft
  *   phase, so an admitted inventory cannot be reshaped under the transfer;
  * - shows the batch's truthful transfer, worker and publication state through
- *   the 021 `BatchProgress` region as soon as the controller holds one, and
- *   offers Load/Cancel/Refresh there exactly while the controller permits them;
+ *   the shared Import Monitor, and offers Load/Cancel/Refresh there exactly
+ *   while the controller permits them;
  * - states a refused Start instead of discarding its outcome, and, when a spent
  *   admission window refused it, hands the accepted batch id to the controller's
  *   existing read-only observation so the region shows its real server state;
@@ -27,34 +28,15 @@
  */
 
 import { useCallback, useEffect, useId, useState, useSyncExternalStore } from 'react'
-import {
-  Alert,
-  Box,
-  Button,
-  Dialog,
-  DialogActions,
-  DialogContent,
-  DialogTitle,
-  IconButton,
-  List,
-  ListItem,
-  ListItemText,
-  Typography,
-} from '@mui/material'
-import ArrowDownwardIcon from '@mui/icons-material/ArrowDownward'
-import ArrowUpwardIcon from '@mui/icons-material/ArrowUpward'
-import DeleteIcon from '@mui/icons-material/Delete'
-import type { BatchDraftMember, ManagedBatchUploadPolicy } from '../model/managedBatchState'
+import { Alert, Box, Button, Dialog, DialogActions, DialogContent, DialogTitle, Typography } from '@mui/material'
+import type { ManagedBatchUploadPolicy } from '../model/managedBatchState'
 import { isDraftReadyToStart } from '../model/managedBatchState'
 import type { BatchWriteIntentResolution } from '../model/managedBatchPersistence'
-import type {
-  ManagedBatchController,
-  ManagedBatchPhase,
-  ManagedBatchSnapshot,
-} from '../model/useManagedBatchController'
+import type { ManagedBatchController } from '../model/useManagedBatchController'
 import type { DataActionReason } from '../../../shared/types/managedDashboard.types'
 import { BatchFileDropzone } from './BatchFileDropzone'
 import { BatchProgress } from './BatchProgress'
+import { isManagedDraftFrozen } from './importMonitorFormat'
 
 export interface ManagedBatchUploadModalProps {
   /**
@@ -134,69 +116,6 @@ function policySummary(policy: ManagedBatchUploadPolicy): string {
     `${sizeLabel(policy.maxTotalCompressedBytes)} compressed in total.`
 }
 
-/**
- * The phases in which the draft is frozen for the user.
- *
- * Mirrors the controller's own `frozen` refusal: a running admission or an
- * unresolved dispatched write may not be reshaped.
- */
-function isDraftFrozen(snapshot: ManagedBatchSnapshot): boolean {
-  const phase: ManagedBatchPhase = snapshot.phase
-  return phase === 'starting' ||
-    phase === 'uploading' ||
-    phase === 'finalizing' ||
-    // A batch being observed is admitted: a reopened dialog must not make its
-    // inventory editable under the retained draft.
-    phase === 'observing' ||
-    snapshot.uncertain
-}
-
-function TransferRowActions({
-  member,
-  total,
-  frozen,
-  onRemove,
-  onMove,
-}: {
-  member: BatchDraftMember
-  total: number
-  frozen: boolean
-  onRemove: (draftId: string) => void
-  onMove: (from: number, to: number) => void
-}) {
-  // Ordinals are one-based for people and zero-based for the controller.
-  const position = member.ordinal + 1
-  return (
-    <Box component="span" sx={{ display: 'inline-flex', alignItems: 'center' }}>
-      <IconButton
-        size="small"
-        aria-label={`Move file ${position} up`}
-        disabled={frozen || member.ordinal === 0}
-        onClick={() => onMove(member.ordinal, member.ordinal - 1)}
-      >
-        <ArrowUpwardIcon fontSize="small" />
-      </IconButton>
-      <IconButton
-        size="small"
-        aria-label={`Move file ${position} down`}
-        disabled={frozen || member.ordinal === total - 1}
-        onClick={() => onMove(member.ordinal, member.ordinal + 1)}
-      >
-        <ArrowDownwardIcon fontSize="small" />
-      </IconButton>
-      <IconButton
-        edge="end"
-        size="small"
-        aria-label={`Remove file ${position}: ${member.filename}`}
-        disabled={frozen}
-        onClick={() => onRemove(member.id)}
-      >
-        <DeleteIcon fontSize="small" />
-      </IconButton>
-    </Box>
-  )
-}
-
 export function ManagedBatchUploadModal({
   open,
   controller,
@@ -234,7 +153,7 @@ export function ManagedBatchUploadModal({
     return () => { controller.setVisible(false) }
   }, [open, controller])
 
-  const frozen = isDraftFrozen(snapshot)
+  const frozen = isManagedDraftFrozen(snapshot)
   const rev = snapshot.sessionRevision
   // The effective policy is the only inventory authority the dialog has: no
   // policy means Start is withheld outright, never defaulted.
@@ -264,22 +183,10 @@ export function ManagedBatchUploadModal({
       : dataKnown
         ? null
         : START_REASONS.data_state_unknown
-  // The batch's own commands (Load/Cancel/Refresh) belong to the progress
-  // region (021), which offers each exactly while the controller permits it.
-  const showProgress = snapshot.view !== null
-
   const total = snapshot.draft.length
 
   const selectFiles = useCallback((files: readonly File[]) => {
     controller.setFiles(files)
-  }, [controller])
-
-  const removeFile = useCallback((draftId: string) => {
-    controller.removeDraftMember(draftId)
-  }, [controller])
-
-  const moveFile = useCallback((from: number, to: number) => {
-    controller.reorderDraftMembers(from, to)
   }, [controller])
 
   const startBatch = useCallback(() => {
@@ -396,31 +303,6 @@ export function ManagedBatchUploadModal({
           </Typography>
         )}
 
-        {total > 0 && (
-          <List aria-label="Selected files" dense>
-            {snapshot.draft.map((member) => (
-              <ListItem
-                key={member.id}
-                secondaryAction={
-                  <TransferRowActions
-                    member={member}
-                    total={total}
-                    frozen={frozen}
-                    onRemove={removeFile}
-                    onMove={moveFile}
-                  />
-                }
-                sx={{ border: '1px solid', borderColor: 'divider', borderRadius: 1, mb: 1, pr: 18 }}
-              >
-                <ListItemText
-                  primary={`${member.ordinal + 1}. ${member.filename}`}
-                  secondary={`${member.extension} \u00b7 ${(member.file.size / 1024).toFixed(2)} KB`}
-                />
-              </ListItem>
-            ))}
-          </List>
-        )}
-
         {startFailure !== null && (
           <Alert
             severity="warning"
@@ -431,9 +313,7 @@ export function ManagedBatchUploadModal({
           </Alert>
         )}
 
-        {showProgress && (
-          <BatchProgress controller={controller} readWriteIntent={readWriteIntent} />
-        )}
+        <BatchProgress controller={controller} readWriteIntent={readWriteIntent} />
 
         {frozen && (
           <Typography variant="body2" color="textSecondary" sx={{ mt: 2 }} component="p">
@@ -467,28 +347,6 @@ export function ManagedBatchUploadModal({
           {startNote}
         </Typography>
       )}
-      {/* Polite status so a keyboard or screen-reader user hears the pending
-          state instead of seeing the button repurposed. */}
-      <Typography
-        component="span"
-        role="status"
-        sx={{
-          position: 'absolute',
-          left: 0,
-          top: 0,
-          width: '1px',
-          height: '1px',
-          overflow: 'hidden',
-          clip: 'rect(0 0 0 0)',
-          clipPath: 'inset(50%)',
-          whiteSpace: 'nowrap',
-          border: 0,
-          padding: 0,
-          margin: '-1px',
-        }}
-      >
-        {snapshot.phase === 'starting' ? 'Starting the batch\u2026' : ''}
-      </Typography>
     </Dialog>
   )
 }

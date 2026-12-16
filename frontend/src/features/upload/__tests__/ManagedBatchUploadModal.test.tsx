@@ -257,8 +257,8 @@ describe('draft inventory rendering', { timeout: SUITE_TIMEOUT_MS }, () => {
     }))
     renderModal(controller)
 
-    const list = screen.getByRole('list', { name: /selected files/i })
-    const rows = within(list).getAllByRole('listitem')
+    const table = screen.getByRole('table', { name: /import files/i })
+    const rows = within(table).getAllByRole('row').slice(1)
     expect(rows).toHaveLength(2)
     expect(rows[0].textContent).toContain('part.csv')
     expect(rows[1].textContent).toContain('part.csv')
@@ -277,11 +277,9 @@ describe('draft inventory rendering', { timeout: SUITE_TIMEOUT_MS }, () => {
     }))
     renderModal(controller)
 
-    const rows = within(screen.getByRole('list', { name: /selected files/i })).getAllByRole('listitem')
-    expect(rows.map((row) => row.textContent)).toEqual([
-      expect.stringContaining('first.csv'),
-      expect.stringContaining('second.csv.gz'),
-    ])
+    const rows = within(screen.getByRole('table', { name: /import files/i })).getAllByRole('row').slice(1)
+    expect(rows[0]).toHaveTextContent('first.csv')
+    expect(rows[1]).toHaveTextContent('second.csv.gz')
   })
 })
 
@@ -562,15 +560,15 @@ describe('dismiss and reopen', { timeout: SUITE_TIMEOUT_MS }, () => {
     const { controller, calls, spies } = createControllerDouble(initial)
     const { rerender, onClose } = renderModal(controller)
 
-    const rowsBefore = within(screen.getByRole('list', { name: /selected files/i }))
-      .getAllByRole('listitem').map((row) => row.textContent)
+    const rowsBefore = within(screen.getByRole('table', { name: /import files/i }))
+      .getAllByRole('row').slice(1).map((row) => row.textContent)
     expect(rowsBefore).toHaveLength(2)
 
     rerender(<ManagedBatchUploadModal open={false} controller={controller} onClose={onClose} />)
     rerender(<ManagedBatchUploadModal open controller={controller} onClose={onClose} />)
 
-    const rowsAfter = within(screen.getByRole('list', { name: /selected files/i }))
-      .getAllByRole('listitem').map((row) => row.textContent)
+    const rowsAfter = within(screen.getByRole('table', { name: /import files/i }))
+      .getAllByRole('row').slice(1).map((row) => row.textContent)
     expect(rowsAfter).toEqual(rowsBefore)
     // Reopening re-announces visibility and sends no Cancel and no write.
     expect(calls).toEqual(['setVisible(true)', 'setVisible(false)', 'setVisible(true)'])
@@ -790,12 +788,14 @@ describe('observable accessibility surface', { timeout: SUITE_TIMEOUT_MS }, () =
     expect(screen.getByRole('dialog', { name: /upload data/i })).toBeInTheDocument()
     expect(screen.getByLabelText(/file selection/i)).toBeInTheDocument()
     expect(screen.getByRole('button', { name: /choose files/i })).toBeInTheDocument()
-    expect(screen.getByRole('list', { name: /selected files/i })).toBeInTheDocument()
-    // The batch's truthful progress region (021) is mounted inside this dialog.
-    // This fixture view carries no local byte ledger, so the server channel is
-    // the only measured bar; a transfer bar is never fabricated from it.
+    expect(screen.getAllByRole('table')).toHaveLength(1)
+    expect(screen.getByRole('table', { name: /import files/i })).toBeInTheDocument()
+    expect(screen.queryByRole('list', { name: /selected files/i })).toBeNull()
+    // The batch's truthful progress region is mounted inside this dialog as
+    // the one shared Import Monitor; this fixture carries no local byte ledger,
+    // so no percentage bar is fabricated on either channel.
     const region = screen.getByRole('region', { name: /batch progress/i })
-    expect(within(region).getByRole('progressbar', { name: /server progress/i })).toBeInTheDocument()
+    expect(within(region).queryByRole('progressbar', { name: /server progress/i })).toBeNull()
     expect(within(region).queryByRole('progressbar', { name: /transfer progress/i })).toBeNull()
   })
 
@@ -1041,7 +1041,7 @@ describe('effective upload policy', { timeout: SUITE_TIMEOUT_MS }, () => {
     const recovery = screen.getByTestId('managed-batch-capability-recovery')
     expect(recovery.textContent).toContain('The upload policy could not be read.')
     // The draft is preserved, not discarded by the failed read.
-    expect(within(screen.getByRole('list', { name: /selected files/i })).getAllByRole('listitem')).toHaveLength(2)
+    expect(within(screen.getByRole('table', { name: /import files/i })).getAllByRole('row')).toHaveLength(3)
 
     await user.click(within(recovery).getByRole('button', { name: /retry/i }))
     expect(onReload).toHaveBeenCalledTimes(1)
@@ -1059,7 +1059,7 @@ describe('effective upload policy', { timeout: SUITE_TIMEOUT_MS }, () => {
     expect(screen.getByTestId('managed-batch-draft-over-limit').textContent).toContain(
       'This draft has 3 files, but the server accepts at most 2. Remove 1 file before starting.',
     )
-    expect(within(screen.getByRole('list', { name: /selected files/i })).getAllByRole('listitem')).toHaveLength(3)
+    expect(within(screen.getByRole('table', { name: /import files/i })).getAllByRole('row')).toHaveLength(4)
   })
 
   it('shows a reading state and withholds Start while the capability is loading', () => {

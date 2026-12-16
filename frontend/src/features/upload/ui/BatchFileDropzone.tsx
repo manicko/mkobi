@@ -120,8 +120,8 @@ export function BatchFileDropzone({
         </Typography>
         <Typography id={describedBy} variant="body2" color="textSecondary" sx={{ mt: 1 }}>
           {maxMembers === null
-            ? '.csv or .csv.gz files. Duplicate names are uploaded separately, in this order.'
-            : `One to ${maxMembers} .csv or .csv.gz files. Duplicate names are uploaded separately, in this order.`}
+            ? '.csv or .csv.gz files. Duplicate names are uploaded separately, in this order. Review, reorder or remove them in the file list before starting.'
+            : `One to ${maxMembers} .csv or .csv.gz files. Duplicate names are uploaded separately, in this order. Review, reorder or remove them in the file list before starting.`}
         </Typography>
       </Paper>
     </Box>
