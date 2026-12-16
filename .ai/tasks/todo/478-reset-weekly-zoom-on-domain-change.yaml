@@ -1,4 +1,5 @@
-id: '476'
+id: '478'
+former_id: '476'
 title: Reset the managed weekly zoom when the accepted week domain changes
 roadmap_milestone: TRR-02
 objective: OBJ-007
@@ -54,3 +55,17 @@ out_of_scope:
 documentation_impact:
   affected: []
   no_impact_reason: The bugfix restores the existing accepted-data and weekly viewport behavior.
+record_correction:
+  date: '2026-12-16'
+  attributed: Planner under Tech Lead delegation; integration reconciliation on the rebased branch
+  note: >-
+    Integration id reconciliation only. This TRR-02 task was created as task 476 and is
+    renumbered to 478 because id 476 is already held on the integrated branch by the closed
+    PA-ING-07 member 476 in batch 471
+    (.ai/tasks/done/476-rework-terminal-monitor-action-required_DONE.yaml). The closed PA-ING-07
+    records 471-477, their closure evidence and their commits keep id 476 and are not edited.
+    Every requirement, the dependency on 356, source finding VI-1d0d7a0-figures-01, milestone
+    TRR-02, objective OBJ-007, executor, verification owner, queue location and status are
+    unchanged. Task 316 now names 478 in depends_on; the validation report
+    1d0d7a0-implementation-validation.md names 478 and preserves its original 476 wording in an
+    appended reconciliation note. Mapping: 476 -> 478.

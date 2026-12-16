@@ -24,7 +24,7 @@ Historical references for 216, 309 and 314 are in [the December 9 report](codex-
 | Unit | Verdict | Finding and next action |
 | --- | --- | --- |
 | 210 | Blocked · maintainer | GitHub's read-only Actions request returned zero runs. Local workflow delivery is recorded. Passing and controlled failing pilot runs and required-check receipts remain needed. Task 252 follows 210 and the registry/rollback inputs. Task 435 owns evidence at the integrated branch revision. |
-| 316 | Requires rework · DeepSeek then Codex | **VI-1d0d7a0-figures-01**, quality, major, high confidence. On a three-week domain the production `weeklyLabelBudget` with retained zoom `100..110` emits `[2.5, 2.5]` and only the last tick. The mounted renderer retains the ordinal window by chart ID across Apply. Task 476 owns the correction. |
+| 316 | Requires rework · DeepSeek then Codex | **VI-1d0d7a0-figures-01**, quality, major, high confidence. On a three-week domain the production `weeklyLabelBudget` with retained zoom `100..110` emits `[2.5, 2.5]` and only the last tick. The mounted renderer retains the ordinal window by chart ID across Apply. Task 478 owns the correction. |
 | 338 | Blocked · Product Owner | ADR-007 remains proposed. Implementing generic additive APPEND needs approval of the per-function state contract. The existing managed behavior does not authorize it. |
 | 362 | Blocked · 365 and maintainer | Current exact counters and completeness/refusal cases passed. The earlier [365 campaign](../../research/365-managed-read-path-capacity.md) recorded three deadline failures at 10×. The extended-deadline best and median were 70.36 s and 90.76 s against the 30 s requirement. This remains a capacity decision or implementation gap. |
 | 382 | Current interaction behavior reviewed. Integrated timing evidence remains open · Codex and maintainer. | **VI-1d0d7a0-interaction-02**, evidence, major. Current tests check no draft chart work, declared dependencies, Apply evidence, and response fencing. Prior options-only p95 was 3,303.2 ms against 200 ms. The original timed rendered limits and matched comparison remain admitted. Use one attributed measurement only if settling those criteria still warrants it. A failed timing result cannot close the gate as passed. |
@@ -40,11 +40,11 @@ Active product and implementation queues outside this validation, including publ
 
 ## Planning handoff
 
-Operation `REPLAN`, target `TRR-02 / OBJ-007 / 316`. `changed_ids` has created `[476]`, amended `[316]`, reopened `[]` and cancelled `[]`. `dependency_edges` is `356 → 476` and `476 → 316`. `dispositions` maps `VI-1d0d7a0-figures-01` to new task `476`, DeepSeek. `316` independently checks the repaired zoom behavior.
+Operation `REPLAN`, target `TRR-02 / OBJ-007 / 316`. `changed_ids` has created `[478]`, amended `[316]`, reopened `[]` and cancelled `[]`. `dependency_edges` is `356 → 478` and `478 → 316`. `dispositions` maps `VI-1d0d7a0-figures-01` to new task `478`, DeepSeek. `316` independently checks the repaired zoom behavior.
 
 ```mermaid
 flowchart LR
-    A["476 · DeepSeek · ready"] --> B["316 · Codex · pending"]
+    A["478 · DeepSeek · ready"] --> B["316 · Codex · pending"]
     classDef task fill:#cfe8ff,stroke:#2f6f9f,stroke-width:1px,color:#000000
     class A,B task
 ```
@@ -61,3 +61,22 @@ flowchart LR
     T365 --> T362["362 · Codex · Blocked"]
     T382["382 · Codex · Timing evidence open"]
 ```
+
+## Reconciliation note (planner, 2026-12-16)
+
+Integration id reconciliation, not a re-reading of the verdict or the finding. On the rebased
+branch id `476` is held by the closed PA-ING-07 member `476` (batch `471`,
+`.ai/tasks/done/476-rework-terminal-monitor-action-required_DONE.yaml`), whose records, closure
+evidence and commits are untouched. The live TRR-02 task this review created for finding
+`VI-1d0d7a0-figures-01` is therefore task `478` (`.ai/tasks/todo/478-reset-weekly-zoom-on-domain-change.yaml`,
+`former_id: '476'`, `record_correction` naming the same mapping). The three live references above
+were corrected to `478`; the original wording, preserved verbatim, was:
+
+- Open gates row (316): "Task 476 owns the correction."
+- Planning handoff: "Operation `REPLAN`, target `TRR-02 / OBJ-007 / 316`. `changed_ids` has created `[476]`, amended `[316]`, reopened `[]` and cancelled `[]`. `dependency_edges` is `356 → 476` and `476 → 316`. `dispositions` maps `VI-1d0d7a0-figures-01` to new task `476`, DeepSeek. `316` independently checks the repaired zoom behavior."
+- Graph node: `A["476 · DeepSeek · ready"] --> B["316 · Codex · pending"]`
+
+Mapping: `476 → 478`. Finding `VI-1d0d7a0-figures-01`, its disposition to the DeepSeek task,
+the section verdict, the closure evidence and the checks above are unchanged. Task `316`
+names `478` in `depends_on`; the PA-ING-07 graph in plan 107 and the closed records 471-477
+keep their own `476` and are not edited.

@@ -7,7 +7,7 @@ type: verification
 status: pending
 validate_gate: pending
 priority: high
-depends_on: ['310', '355', '356', '476']
+depends_on: ['310', '355', '356', '478']
 verifies: ['310', '355', '356']
 source_reference: .ai/plans/93-theiss-dashboard-rework-and-ingestion-observability.md
 source_section: THF-11
@@ -99,3 +99,12 @@ amendments:
       VI-1d0d7a0-figures-01 reproduces a collapsed axis after applying a shorter
       weekly scope at 1d0d7a0cc089fc26751081dbc43975b4dffc1723. Task 476 owns the
       renderer correction and targeted regression before this independent gate.
+  - actor: planner
+    date: '2026-12-16'
+    field: depends_on
+    rationale: >-
+      Integration id reconciliation. The renderer correction task created for TRR-02 as 476
+      was renumbered to 478 because id 476 is held on the integrated branch by the closed
+      PA-ING-07 member 476 in batch 471. Live references name 478; the 476 in the preceding
+      amendment rationale and in the superseded depends_on above is task 478. The original
+      amendment text stays verbatim.
