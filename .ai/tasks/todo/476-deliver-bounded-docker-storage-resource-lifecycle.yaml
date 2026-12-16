@@ -1,7 +1,7 @@
 id: '476'
 title: Bounded Docker storage and worktree resource lifecycle
 type: batch
-status: pending
+status: in-progress
 priority: high
 risk: high
 roadmap_milestone: MAINT-02
