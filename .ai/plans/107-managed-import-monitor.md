@@ -54,10 +54,10 @@ Parent 467 is the external prerequisite for 471. Task 469 and task 474 both edit
 
 ```mermaid
 flowchart LR
-    Chip["467 · tech lead · pending"] --> Batch["471 · tech lead · pending"]
-    Research["472 · researcher · pending"] --> Projection["473 · implementor · pending"]
-    Projection --> Surface["474 · implementor · pending"]
-    Surface --> Verify["475 · validator · pending"]
+    Chip["467 · tech lead · done"] --> Batch["471 · tech lead · in-progress"]
+    Research["472 · researcher · pending"] --> Projection["473 · frontend-implementor · pending"]
+    Projection --> Surface["474 · frontend-implementor · pending"]
+    Surface --> Verify["475 · independent-validator · pending"]
     classDef task fill:#cfe8ff,stroke:#2f6f9f,stroke-width:1px,color:#000000
     class Chip,Batch,Research,Projection,Surface,Verify task
 ```
@@ -71,3 +71,25 @@ Update [Upload UI](../../docs/07-frontend/upload-ui.md) in 474, including the un
 After independent acceptance of parent 467, the Tech Lead clears the milestone blocker and dispatches 471, then its researcher runs 472. A favorable verdict and complete residual dispositions release 473 under the research gate rules. Task 474 follows 473, then the independent validator runs 475 and records one integrated report pinned to the tested revision. The report maps every parent and objective criterion to callable results, matched before/after HTTP and SQL counts, zero monitor-added source scans, and rendered checks. Compare the same fixture, accepted lane settings and deterministic snapshot and read schedule. Include command/filter parity without browser automation and use browser evidence for visual behavior.
 
 No product decision is pending at intake. Scope and the accepted archive support the planning operation. The telemetry availability verdict belongs to 472; release stays subject to that recorded result. A standalone implementation task for new publication instrumentation and direct dispatch of members were refused because they fall outside this design outcome and its integrated acceptance boundary.
+
+## Research gate 472 outcome and REPLAN adjustments
+
+REPLAN recorded 2026-12-16 after task 472 returned **`go-with-changes`** at revision `9c01174a736bbec6c627702ba48a8ea27a85113e` (code-identical to audit pin `1d0d7a0c...`). The signed report is `.ai/tmp/472/report.md` with fixtures under `.ai/tmp/472/`. The decisions and requirements above stand; the existing batch members were amended in place, no task id changed, and no new task was created.
+
+| Adjustment | Owner | Recorded decision |
+| --- | --- | --- |
+| Optional measured stored bytes | 473 | Add the one optional, additive, nullable `BatchMemberStatus.compressed_bytes: int \| None = Field(default=None, ge=0)` mapped from the member row `IngestionBatchService.status` already loads. It adds 0 SQL statements, reads, scans, requests, storage or migrations; Pydantic, hand TypeScript mirror, `.ai/context/openapi.json` and generated `frontend/src/shared/api/generated/api.ts` update together. Null or absent renders unavailable (`—`), never 0; a stored-byte total appears only when every member has an observed value and stays distinct from the selected total. |
+| Projection inputs and honest timing | 473 | Project over the accepted view plus retained draft/transfer ledger and observation snapshot; read terminal closed spans (`view.stages`, `createdAt`, `finishedAt`) independently of `view.stage`; freeze stale elapsed at `view.at`; treat `attempts` as the recorded claim count including the current claim and past-attempt timings as unavailable; preserved `confirmation_started_at` can merge a prior pause; no DB/client clock mixing; selected file sizes only while a `File` is retained. |
+| Safe diagnostics allowlist | 473 (serializer), 474 (presentation) | Fixed allowlist over batch id, state, confirmed timing/spans, confirmed counters/result and stable codes; exclude filenames, `draftId` (embeds filename), `File`/sizes, blank-cell headers/samples, raw details/messages, overlap/load digests and tokens, business dates and scope/auth ids. |
+| Render content and documented bounds | 474 | Stored versus selected bytes with `—` fallback and complete-only totals; terminal spans/frozen durations/stale freeze; action-required wait separate from service time; allowlist-only copy; document in `docs/07-frontend/upload-ui.md` that the mounted lane and dialog hide/reopen expose the snapshot while a full page reload creates a new lane with no prior batch/draft/transfer detail; append a new scoped THF-07 successor row to `docs/00-overview/decision-register.md` without editing existing rows (THF-07 is a finding id, not a register row); leave the unmanaged legacy modal untouched. |
+| Independent verification evidence | 475 | Pin the measured baselines and parity recipe: status SQL 6 SELECT admin (non-admin 7), capability SQL 9 SELECT admin (non-admin 10), zero added source/retained-aggregate scans, before/after request counts and a deterministic read/observation schedule, no write replay, one chart refresh per published revision; use the derived `theiss-small` fixture pattern (real `DashboardPackageService.apply`, monkeypatched `_load_definition`; managed create/upload/finalize proven) plus a package-independent frontend fixture, recording the absence of a second registered production package as a bound; cover terminal/stale/attempts/wait/restoration/diagnostics-exclusion and a separate legacy smoke including `managedDashboardFence.test.tsx`; the durable report under `.ai/tasks/validation/` maps parent 471 AC1–AC3 and OBJ-025/C1–C3. |
+| Documentation coordination | 473, 448 | `docs/03-processing/processing-api.md` "Managed batch stage and timing" is shared with open task 448: 473's conditional edit includes the `compressed_bytes` provenance/unavailable semantics and the `attempts`/`stages` wording correction (attempts counts the current claim too) only when the field ships, serialized with 448 without taking its scope. |
+| Host-path wording correction | plan and records | `ManagedDashboardView` owns `useManagedBatchLane` and injects the controller into `ManagedDashboardActions`, which opens `ManagedBatchUploadModal`; the entry remains package-independent. |
+
+### Objective documentation obligation (OBJ-025)
+
+- `docs/07-frontend/upload-ui.md` — replaced managed dialog presentation contract, states, diagnostics, recovery and the supported restoration boundary (task 474), preserving the THF-14 no-chip feedback policy.
+- `docs/00-overview/decision-register.md` — append the scoped THF-07 successor row for managed presentation before acceptance (task 474).
+- `docs/03-processing/processing-api.md` — optional `compressed_bytes` provenance/unavailable semantics and `attempts`/`stages` wording correction when the field ships (task 473, coordinated with open task 448).
+
+The batch graph and order are unchanged: `467 → 471`; `472 → 473 → 474 → 475`. Handoff: the researcher closure of 472 records `research_verdict: go-with-changes` with one `residual_items` entry per material finding (IM-02, IM-03, IM-04, IM-06 and F-472-01 through F-472-05), and the amended requirements of 473, 474 and 475 require independent review before 473 is dispatched under the research gate rules.

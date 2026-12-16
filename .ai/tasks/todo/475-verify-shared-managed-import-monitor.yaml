@@ -34,14 +34,43 @@ acceptance_criteria:
     its own behavior and the dashboard does not reintroduce the success chip.
   - Produce one independent pinned report that maps parent AC1 through AC3 and objective C1 through C3, and
     records the exact mismatch and return-to-rework action on any failure.
+  - >-
+    Pin the measured baselines and parity recipe at the tested revision with the same fixture, accepted lane
+    settings, deterministic accepted snapshots and read schedule: HTTP capability GET cache-miss once per session
+    then 0, create 1, sequential member PUT N, finalize 1, status GETs by the observation schedule, load/cancel/
+    clear 1 each; status seam 6 SELECT admin (2 set_config guards + 4 reads; non-admin 7), capability seam 9
+    SELECT admin (2 set_config guards + 7 reads; non-admin 10); zero monitor-added source/retained-aggregate
+    scans; no write replay after an ambiguous write; no per-file polling; and one chart refresh per published
+    revision (zero for repeated same-revision status observations), referencing `managedDashboardFence.test.tsx`
+    and `managedDashboardActions.test.tsx` semantics.
+  - Verify the alternate package path with the derived `theiss-small` definition fixture pattern (real
+    `DashboardPackageService.apply` with monkeypatched `_load_definition`; managed create/upload/finalize proven)
+    and a package-independent frontend fixture `package_key`; record the absence of a second registered production
+    package (`TRUSTED_PACKAGES` holds only `theiss`) as a bound and add no test-only registry entry.
+  - Verify terminal closed spans when `stage` is null, stale observation freeze at `view.at`, the attempts and
+    mixed-confirmation-span caveat, action-required wait separation, the full-page-reload restoration boundary
+    (a new lane cannot show the previous batch's terminal detail), fixed-allowlist diagnostics exclusions
+    (filenames, `draftId`, raw error text, digests/tokens, blank-cell samples), and a separate legacy
+    `UploadModal`/unmanaged smoke check untouched by this cycle; include `managedDashboardFence.test.tsx` and the
+    legacy smoke (or the recorded fallback for the absent direct `UploadModal` component test) in the evidence.
+  - Publish the durable independent validation report under `.ai/tasks/validation/` at the tested revision mapping
+    parent 471 AC1 through AC3 and OBJ-025/C1 through C3 to callable and rendered observations, with exact
+    mismatches and return-to-rework actions on any failure.
 acceptance_evidence:
   - Pinned independent report and rendered evidence, with a before/after request and SQL-read comparison and
     command parity matrix.
+  - Durable validation report under `.ai/tasks/validation/` mapped to parent 471 AC1 through AC3 and OBJ-025/C1
+    through C3; before/after request and SQL baseline tables (status 6 SELECT admin, capability 9 SELECT admin,
+    non-admin +1, zero added source scans), deterministic accepted snapshot/read schedule, one chart refresh per
+    published revision and no-write-replay evidence; derived `theiss-small` fixture plus package-independent
+    frontend fixture results; `managedDashboardFence.test.tsx` and separate legacy smoke results; recorded bounds
+    for the absent second registered production package and the full-page-reload restoration boundary.
 tests_to_run:
   - .\Makefile.ps1 test-select tests/dashboard_packages/test_batch_api.py tests/dashboard_packages/test_batch_runtime_verification.py
     tests/dashboard_packages/test_batch_stage_timing.py
   - .\Makefile.ps1 fe-test-fast ManagedBatchUploadModal.test.tsx BatchProgress.test.tsx managedBatchState.test.ts
-    managedDashboardActions.test.tsx
+    managedBatchObservation.test.ts managedDashboardActions.test.tsx managedDashboardFence.test.tsx
+  - .\Makefile.ps1 fe-test-fast UnmanagedDashboardView.test.tsx DashboardView.test.tsx
   - npm --prefix frontend run build
   - .\Makefile.ps1 config-check --contracts
 documentation_impact:
@@ -51,3 +80,54 @@ verifies:
   - '473'
   - '474'
 failure_action: Return the failing projection or UI seam to rework and rerun integrated verification.
+amendments:
+  - actor: tech-lead
+    date: 2026-12-16
+    field: acceptance_criteria
+    superseded:
+      - "Reconcile API and callable model/control results with the same rendered batch for draft/empty, 11 files
+        and long names, transfer failure, preparation failure, publication failure, overlap levels, reconnect,
+        restart and terminal success. Cover failed recovery, stale and unknown values, restored timing, and safe
+        diagnostics."
+      - "Compare equivalent before/after scenarios with the same fixture, deterministic accepted snapshot and read
+        schedule, and observation settings. Count HTTP capability/status and write operations, SQL reads at the
+        status seam, and source scans; prove no monitor-driven increase while preserving command idempotency and
+        one chart refresh per published revision."
+      - "Use rendered evidence for desktop and narrow layouts, keyboard/focus and reduced motion. Establish
+        command/filter observations through direct API, controller or pure model tests. Check that the unmanaged
+        route retains its own behavior and the dashboard does not reintroduce the success chip."
+      - "Produce one independent pinned report that maps parent AC1 through AC3 and objective C1 through C3, and
+        records the exact mismatch and return-to-rework action on any failure."
+    rationale: >-
+      472 go-with-changes (report .ai/tmp/472/report.md sections 2, 3.2, 4, 5.1, 5.2, 5.3, 7 and 8.3; residual
+      IM-06, F-472-04): append the pinned measured SQL/API/chart baselines and deterministic parity recipe, the
+      derived theiss-small alternate package fixture with the no-second-production-package bound, terminal/stale/
+      attempts/wait/restoration/diagnostics-exclusion/legacy verification obligations including
+      managedDashboardFence.test.tsx and legacy fallback, and the durable validation report under
+      .ai/tasks/validation/ mapped to parent 471 AC1 through AC3 and OBJ-025/C1 through C3. The original four
+      criteria remain first and unchanged in superseded.
+  - actor: tech-lead
+    date: 2026-12-16
+    field: acceptance_evidence
+    superseded:
+      - "Pinned independent report and rendered evidence, with a before/after request and SQL-read comparison and
+        command parity matrix."
+    rationale: >-
+      472 go-with-changes (report sections 4, 5.1, 5.3 and 8.3): name the durable validation report path, the
+      pinned baseline counts, the deterministic schedule/chart-refresh/no-replay evidence, the derived fixture and
+      frontend fixture results, and the recorded bounds. Original evidence line stays verbatim in superseded.
+  - actor: tech-lead
+    date: 2026-12-16
+    field: tests_to_run
+    superseded:
+      - .\Makefile.ps1 test-select tests/dashboard_packages/test_batch_api.py tests/dashboard_packages/test_batch_runtime_verification.py
+        tests/dashboard_packages/test_batch_stage_timing.py
+      - .\Makefile.ps1 fe-test-fast ManagedBatchUploadModal.test.tsx BatchProgress.test.tsx managedBatchState.test.ts
+        managedDashboardActions.test.tsx
+      - npm --prefix frontend run build
+      - .\Makefile.ps1 config-check --contracts
+    rationale: >-
+      472 go-with-changes (report sections 4, 5.1 and 8.3): add managedBatchObservation and managedDashboardFence
+      checks to the managed frontend run and add a separate legacy host smoke run (UnmanagedDashboardView.test.tsx
+      and DashboardView.test.tsx; no direct UploadModal component test exists at HEAD, with backend legacy cases
+      already in test_batch_api.py). Original command list stays verbatim in superseded.

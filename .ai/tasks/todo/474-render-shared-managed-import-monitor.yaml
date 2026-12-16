@@ -17,7 +17,10 @@ source_findings:
   - IM-05
 description: Adapt the supplied summary, timeline, one file table, and diagnostics layout in the shared managed
   dialog with existing MUI components and tokens. Replace duplicate lists and progress regions while preserving
-  their real controls, alerts and information.
+  their real controls, alerts and information. Render the 473 typed projection as one semantic table over selected
+  drafts and authoritative members, showing selected versus stored observed bytes with unavailable fallbacks,
+  terminal closed spans and frozen durations, honest attempts/span caveats, stale-observation freeze and separate
+  action-required wait, allowlist-only copyable diagnostics, and no change to the unmanaged legacy UploadModal path.
 acceptance_criteria:
   - Render one semantic files table from selection through outcome, with local remove/reorder affordances before
     start, complete filenames, separate transfer and preparation statuses, a callable Errors filter, in-row
@@ -34,9 +37,34 @@ acceptance_criteria:
     elapsed tick, honor reduced motion, and contain horizontal overflow in the table at narrow widths. Do not
     ship the demo selector, placeholder figures or prototype branding. Keep the table header sticky within its
     own scrolling region.
+  - Display selected file sizes and stored/observed per-file compressed bytes as distinct quantities from the 473
+    projection. Absent or null stored bytes render as unavailable (`—`), never `0`; a stored-byte total is shown
+    only when every member has an observed value. The one semantic files table covers selected drafts,
+    authoritative members, duplicate basenames and reorder by ordinal, with per-row transfer/preparation states and
+    row-level errors distinct from one batch-level error.
+  - Render terminal closed stage spans and frozen durations from `view.stages`/`createdAt`/`finishedAt`
+    independently of `view.stage`; freeze elapsed ticks on a stale observation at `view.at`; render past-attempt
+    timings and absent restored values as unavailable, label the slowest measured stage only from measured
+    intervals, keep action-required/user-wait time distinct from service time, and show publication indeterminate
+    until settled with no server ratio or ETA.
+  - Expose expandable copy-safe diagnostics whose payload comes only from the 473 fixed-allowlist callable
+    serializer, with accessible clipboard success/failure feedback; never copy raw notices, failure details,
+    filenames, `draftId`, file contents or local sizes, blank-cell headers/samples, digests/tokens or scope/auth
+    identifiers.
+  - >-
+    Document the supported restoration boundary in `docs/07-frontend/upload-ui.md`: the mounted lane and dialog
+    hide/reopen expose the snapshot, while a full page reload creates a new lane with no batch, draft or transfer
+    snapshot and therefore cannot show terminal detail unless the current lane exposes the snapshot. Append a new
+    scoped THF-07 successor row to `docs/00-overview/decision-register.md` (THF-07 is a finding id, not an existing
+    register row) without editing existing rows, and leave `UploadModal.tsx`, `uploadApi.ts` and
+    `UnmanagedDashboardView.tsx` untouched.
 acceptance_evidence:
   - Component and callable tests spanning exact state and control predicates, including keyboard and repeat/reopen
     behavior.
+  - Updated `docs/07-frontend/upload-ui.md` recording the stored-versus-selected bytes fallback, terminal/stale/wait
+    presentation, allowlist-only diagnostics, recovery and the supported restoration boundary; the appended scoped
+    THF-07 successor row in `docs/00-overview/decision-register.md` (existing rows untouched); and confirmation the
+    unmanaged legacy `UploadModal` path is untouched.
 tests_to_run:
   - .\Makefile.ps1 fe-test-fast ManagedBatchUploadModal.test.tsx BatchProgress.test.tsx managedBatchOverlapAndStop.test.ts
     managedBatchAdmissionPolicy.test.ts
@@ -45,9 +73,13 @@ documentation_impact:
   affected:
     - path: docs/07-frontend/upload-ui.md
       action: Replace the managed dialog presentation contract and document the shared surface, supported states,
-        diagnostics, and recovery.
+        stored versus selected bytes and unavailable fallback, terminal spans/stale freeze/wait separation,
+        allowlist-only diagnostics, recovery, the supported restoration boundary (mounted lane and dialog
+        hide/reopen expose the snapshot; a full page reload starts a new lane without previous batch detail), and
+        the THF-07 successor reference.
     - path: docs/00-overview/decision-register.md
-      action: Record the scoped presentation successor to THF-07 for managed uploads before acceptance.
+      action: Append a new scoped successor row citing THF-07 for managed uploads before acceptance (THF-07 is a
+        finding id, not an existing register row) without editing, rewriting or deleting existing rows.
 files:
   - path: frontend/src/features/upload/ui/ManagedBatchUploadModal.tsx
     targets:
@@ -61,3 +93,68 @@ files:
     targets:
       - type: symbol
         name: BatchFileDropzone
+amendments:
+  - actor: tech-lead
+    date: 2026-12-16
+    field: description
+    superseded: "Adapt the supplied summary, timeline, one file table, and diagnostics layout in the shared
+      managed dialog with existing MUI components and tokens. Replace duplicate lists and progress regions while
+      preserving their real controls, alerts and information."
+    rationale: >-
+      472 go-with-changes (report .ai/tmp/472/report.md sections 1, 2, 3.2, 4, 5.2 and 8.2; revision
+      9c01174a736bbec6c627702ba48a8ea27a85113e): pin the shared monitor rendering to the 473 typed projection —
+      stored versus selected bytes with unavailable fallback, terminal closed spans/frozen durations/stale
+      freeze, separate action-required wait, allowlist-only copyable diagnostics, and untouched legacy
+      UploadModal path. Original description stays verbatim in superseded.
+  - actor: tech-lead
+    date: 2026-12-16
+    field: acceptance_criteria
+    superseded:
+      - "Render one semantic files table from selection through outcome, with local remove/reorder affordances
+        before start, complete filenames, separate transfer and preparation statuses, a callable Errors filter,
+        in-row file errors, and one batch-level error."
+      - "Display responsive step layout, summary, existing notices, elapsed or settled duration, performance
+        comparison, data quality, and expandable copy-safe diagnostics. One measured local transfer indicator may
+        remain. Keep unmeasured publication to activity and elapsed, without server ratio or ETA. Label the
+        slowest measured stage and provide accessible clipboard success/failure feedback from the allowlisted
+        callable serializer."
+      - "Retain capability limits/retry, pause/resume, unknown-write recovery, refusal, Stop/Cancel, cleanup
+        warnings, blank-cell diagnostics and existing server-authorized overlap review and actions. Dialog closure
+        retains its existing meaning. Settled results remain visible while the dialog is open, with no replacement
+        dashboard chip."
+      - "Use keyboard-accessible controls, preserve dialog focus and live announcements without announcing every
+        elapsed tick, honor reduced motion, and contain horizontal overflow in the table at narrow widths. Do not
+        ship the demo selector, placeholder figures or prototype branding. Keep the table header sticky within
+        its own scrolling region."
+    rationale: >-
+      472 go-with-changes (report sections 1.2, 2.1, 3.1, 3.2, 4, 5.2 and 8.2; residual IM-01, IM-04, IM-05,
+      F-472-03): append the stored-versus-selected bytes complete-only fallback, terminal closed-span/stale
+      freeze/wait-separation rendering, allowlist-only copy behavior, the documented full-page-reload restoration
+      boundary, the append-only THF-07 successor register row, and the untouched legacy UploadModal boundary. The
+      original four criteria remain first and unchanged in superseded.
+  - actor: tech-lead
+    date: 2026-12-16
+    field: acceptance_evidence
+    superseded:
+      - "Component and callable tests spanning exact state and control predicates, including keyboard and
+        repeat/reopen behavior."
+    rationale: >-
+      472 go-with-changes (report sections 4 and 8.2; residual F-472-03): add evidence for the updated upload-ui
+      contract (including the restoration boundary), the appended THF-07 successor row without editing existing
+      rows, and confirmation the legacy UploadModal path is untouched. The original line stays in superseded.
+  - actor: tech-lead
+    date: 2026-12-16
+    field: documentation_impact
+    superseded:
+      affected:
+        - path: docs/07-frontend/upload-ui.md
+          action: Replace the managed dialog presentation contract and document the shared surface, supported
+            states, diagnostics, and recovery.
+        - path: docs/00-overview/decision-register.md
+          action: Record the scoped presentation successor to THF-07 for managed uploads before acceptance.
+    rationale: >-
+      472 go-with-changes (report sections 4 and 8.2; audit 471 advisory 2): both document actions are amended —
+      upload-ui documents stored-versus-selected bytes, terminal/stale/wait presentation, allowlist diagnostics,
+      recovery and the supported restoration boundary; the decision-register row is appended new citing THF-07
+      because THF-07 is a finding id and not an existing register row, with existing rows untouched. Original
+      actions stay verbatim in superseded.

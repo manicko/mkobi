@@ -16,10 +16,13 @@ source_findings:
   - IM-02
   - IM-03
   - IM-04
-description: Implement a pure typed presentation projection from accepted managed snapshots and local draft/transfer
-  state. Preserve existing authority, write intent and observation. Add nullable measured compressed bytes to
-  the existing typed member status only if the research gate proves the loaded member field is sufficient; otherwise
-  use the unavailable state.
+description: Implement a pure typed presentation projection from accepted managed snapshots and local retained
+  draft/transfer state. Preserve existing authority, write intent and observation. Add the optional nullable
+  BatchMemberStatus.compressed_bytes field (mapped from the already-loaded member row) as the sole contract addition,
+  with no new read, scan, request, storage or migration; absent or null renders unavailable and is never 0.
+  Read terminal closed spans independently of view.stage, freeze stale elapsed at view.at against the observation
+  signal, keep selected and stored byte totals distinct, label attempt and stage spans honestly, and build
+  copy-safe diagnostics only through a fixed allowlist.
 acceptance_criteria:
   - Project one stable row per selected or authoritative member, keeping transfer and preparation distinct across
     acceptance, errors, retries, restore and restart. Use server uploaded and prepared counts, valid timestamps,
@@ -37,17 +40,56 @@ acceptance_criteria:
   - If exposing compressed bytes, project only existing observed values, update the Pydantic and TypeScript/OpenAPI
     contracts compatibly, and prove no query-count change. Distinguish selected file sizes from measured received
     sizes; unavailable or partial data never appears as a complete sum.
+  - >-
+    Add the optional nullable `BatchMemberStatus.compressed_bytes: int | None = Field(default=None, ge=0)` mapped
+    from the already-loaded member row `m.compressed_bytes` in `IngestionBatchService.status`; update the Pydantic
+    model, hand TypeScript mirror (`ingestionBatch.types.ts`), `.ai/context/openapi.json` and generated
+    `frontend/src/shared/api/generated/api.ts` compatibly so legacy payloads without the field stay valid. Prove
+    status and capability SQL statement counts, reads, scans, requests, storage and migrations unchanged (admin
+    status 6 SELECT, capability 9 SELECT, non-admin adds one `DashboardAccess` SELECT). Absent or null bytes render
+    unavailable, never 0; a stored-byte total is shown only when every member has a non-null observed value and is
+    distinct from the selected-file total.
+  - Project over the accepted view plus the retained draft/transfer ledger and observation snapshot; read terminal
+    closed stage spans from `view.stages`/`createdAt`/`finishedAt` independently of `view.stage`; freeze active
+    elapsed at `view.at` whenever `observation.signal` is not healthy; report `attempts` as the recorded claim count
+    including the current claim, treat past-attempt timings as unavailable, and do not present spans as complete
+    per-attempt history because a preserved `confirmation_started_at` can place a prior-attempt pause in the chain;
+    render absent restored values and an unmeasured local transfer duration as unavailable without mixing DB and
+    client clock origins.
+  - Join retained draft/target files by ordinal/draftId/memberId to expose selected file sizes only while a `File`
+    is retained; never substitute selected sizes for stored observed bytes, and never derive row identity by parsing
+    `draftId` or basenames.
+  - Implement the fixed diagnostics allowlist serializer over the view and snapshot using only batch id, generation,
+    status/phase/code/terminal/attempts, confirmed timing and closed spans, confirmed counters/result, and stable
+    error/cleanup codes; explicitly exclude and test exclusion of filenames, `draftId` (which embeds the filename),
+    `File` objects and local sizes, `blank_numeric_cells` columns/samples, `failure.detail`/`fault.message`/
+    capability failure text, notice message text, overlap/load digests and tuples, business dates, and scope/auth
+    identifiers.
+  - When the optional field ships (as decided by 472), update `docs/03-processing/processing-api.md` "Managed batch
+    stage and timing" with field provenance and unavailable semantics and correct the `attempts`/`stages` wording
+    (attempts counts the current claim too; spans can merge a preserved confirmation pause), coordinating the shared
+    section with open task 448 without taking its scope.
 acceptance_evidence:
   - Focused view-model cases, optional member schema and service test plus contracts lane if the DTO changes,
     and before/after query evidence for any additive field.
+  - Pinned proof the additive field changes zero status/capability SQL statements (status 6 SELECT admin,
+    capability 9 SELECT admin, non-admin +1 `DashboardAccess`), OpenAPI/generated TypeScript drift clean via
+    `.\Makefile.ps1 config-check --contracts` and `npm --prefix frontend run build`, `apiDtoContract.test.ts`
+    parity assertions for the optional `BatchMemberStatus.compressed_bytes` field, allowlist exclusion tests
+    covering `draftId`/filename/raw-error/digest/sample carriers, terminal closed-span/stale-freeze/attempt-caveat
+    view-model cases, and the conditional `docs/03-processing/processing-api.md` change evidence.
 tests_to_run:
   - .\Makefile.ps1 fe-test-fast managedBatchState.test.ts managedBatchObservation.test.ts apiDtoContract.test.ts
-  - .\Makefile.ps1 test-select tests/dashboard_packages/test_batch_api.py tests/dashboard_packages/test_batch_runtime_verification.py
+  - .\Makefile.ps1 test-select tests/dashboard_packages/test_batch_api.py tests/dashboard_packages/test_batch_runtime_verification.py tests/dashboard_packages/test_batch_stage_timing.py
   - .\Makefile.ps1 config-check --contracts
+  - npm --prefix frontend run build
 documentation_impact:
   affected:
     - path: docs/03-processing/processing-api.md
-      action: If the optional member field ships, describe field provenance and unavailable semantics.
+      action: Describe the optional `BatchMemberStatus.compressed_bytes` field provenance and unavailable
+        semantics and correct the `attempts`/`stages` wording (attempts includes the current claim; spans can merge
+        a preserved confirmation pause) in the existing "Managed batch stage and timing" section when the optional
+        field ships (decided by 472); coordinate the shared section with open task 448 without taking its scope.
 files:
   - path: frontend/src/features/upload/model/managedBatchState.ts
     targets:
@@ -67,3 +109,119 @@ files:
     targets:
       - type: symbol
         name: IngestionBatchService.status
+  - path: frontend/src/features/upload/model/useManagedBatchController.ts
+    targets:
+      - type: symbol
+        name: createManagedBatchController
+      - type: symbol
+        name: ManagedBatchSnapshot
+  - path: .ai/context/openapi.json
+  - path: frontend/src/shared/api/generated/api.ts
+  - path: frontend/src/shared/types/__tests__/apiDtoContract.test.ts
+  - path: frontend/src/features/upload/model/__tests__/managedBatchState.test.ts
+  - path: tests/dashboard_packages/test_batch_api.py
+amendments:
+  - actor: tech-lead
+    date: 2026-12-16
+    field: description
+    superseded: "Implement a pure typed presentation projection from accepted managed snapshots and local
+      draft/transfer state. Preserve existing authority, write intent and observation. Add nullable measured
+      compressed bytes to the existing typed member status only if the research gate proves the loaded member field
+      is sufficient; otherwise use the unavailable state."
+    rationale: >-
+      472 go-with-changes (report .ai/tmp/472/report.md sections 1, 2, 3.2, 5.2 and 8.1; revision
+      9c01174a736bbec6c627702ba48a8ea27a85113e): replace the conditional member-field sentence with the research
+      decision — add the optional nullable BatchMemberStatus.compressed_bytes mapped from the already-loaded
+      member row with no new read/scan/storage/migration, and make the projection inputs, honest terminal/stale
+      timing, attempts caveat, selected-vs-stored distinction and fixed diagnostics allowlist explicit. The
+      original description stays verbatim in superseded.
+  - actor: tech-lead
+    date: 2026-12-16
+    field: acceptance_criteria
+    superseded:
+      - "Project one stable row per selected or authoritative member, keeping transfer and preparation distinct
+        across acceptance, errors, retries, restore and restart. Use server uploaded and prepared counts, valid
+        timestamps, and only actual publication results for committed row counts and revision."
+      - "Expose active, completed, failed, pending, skipped and action-required stages only when supported; show
+        overlapping admission and transfer as such. Freeze confirmed terminal spans and stale observation, anchor
+        active durations to the accepted snapshot, and keep user wait distinct from service time. Unknown and
+        unmeasured values remain unavailable."
+      - "Publication remains indeterminate until settled. Performance compares measured durations only. Quality
+        uses confirmed eligible/excluded with the source count as denominator and no proportion for zero or
+        unavailable source counts."
+      - "Build an allowlisted diagnostics payload from batch ID, state, confirmed timing, revision and stable error
+        codes. Exclude raw file contents, sample values, names and paths, credentials, tokens, digests and
+        unreviewed error strings."
+      - "If exposing compressed bytes, project only existing observed values, update the Pydantic and
+        TypeScript/OpenAPI contracts compatibly, and prove no query-count change. Distinguish selected file sizes
+        from measured received sizes; unavailable or partial data never appears as a complete sum."
+    rationale: >-
+      472 go-with-changes (report .ai/tmp/472/report.md sections 1.2, 2, 3.2, 5.1, 5.2, 7 and 8.1; residual
+      IM-02, IM-03, IM-04, F-472-01, F-472-02, F-472-05): append the concrete obligations for the additive
+      nullable compressed_bytes field with zero SQL/read/scan/request/storage/migration change and complete-only
+      totals, the projection over accepted view plus retained draft/transfer/observation state, terminal closed
+      spans independent of view.stage, stale freeze at view.at, honest attempts/mixed-confirmation-span wording,
+      the fixed diagnostics allowlist excluding draftId/filenames/details/digests/samples, and the conditional
+      processing-api wording correction coordinated with open task 448. The original five criteria remain first
+      and unchanged in superseded.
+  - actor: tech-lead
+    date: 2026-12-16
+    field: acceptance_evidence
+    superseded:
+      - "Focused view-model cases, optional member schema and service test plus contracts lane if the DTO
+        changes, and before/after query evidence for any additive field."
+    rationale: >-
+      472 go-with-changes (report sections 1.2, 5.1, 5.2 and 8.1): name the pinned zero-query-count proof,
+      OpenAPI/generated TypeScript lane, apiDtoContract.test.ts parity assertion, allowlist exclusion evidence,
+      terminal/stale/attempt view-model cases and the conditional processing-api evidence. The original evidence
+      line stays verbatim in superseded.
+  - actor: tech-lead
+    date: 2026-12-16
+    field: tests_to_run
+    superseded:
+      - .\Makefile.ps1 fe-test-fast managedBatchState.test.ts managedBatchObservation.test.ts apiDtoContract.test.ts
+      - .\Makefile.ps1 test-select tests/dashboard_packages/test_batch_api.py tests/dashboard_packages/test_batch_runtime_verification.py
+      - .\Makefile.ps1 config-check --contracts
+    rationale: >-
+      472 go-with-changes (report sections 1.2, 5.1, 5.3 item 7 and 8.1): add test_batch_stage_timing.py for the
+      stage-span/payload invariants and npm --prefix frontend run build to the contract lane; the original
+      commands stay in superseded.
+  - actor: tech-lead
+    date: 2026-12-16
+    field: documentation_impact
+    superseded:
+      affected:
+        - path: docs/03-processing/processing-api.md
+          action: If the optional member field ships, describe field provenance and unavailable semantics.
+    rationale: >-
+      472 go-with-changes (report sections 3.2, 8.1 and 8.4; residual F-472-01; audit advisory on open task 448):
+      make the conditional processing-api action explicit about field provenance/unavailable semantics and the
+      attempts/stages wording correction, and require coordination of the shared "Managed batch stage and timing"
+      section with open task 448 without taking its scope. The original action stays in superseded.
+  - actor: tech-lead
+    date: 2026-12-16
+    field: files
+    superseded:
+      - path: frontend/src/features/upload/model/managedBatchState.ts
+        targets:
+          - type: symbol
+            name: resolveBatchView
+          - type: symbol
+            name: resolveStagePresentation
+      - path: frontend/src/shared/types/ingestionBatch.types.ts
+        targets:
+          - type: symbol
+            name: BatchMemberStatus
+      - path: src/mkobi/models/ingestion_batch.py
+        targets:
+          - type: symbol
+            name: BatchMemberStatus
+      - path: src/mkobi/services/ingestion_batch_service.py
+        targets:
+          - type: symbol
+            name: IngestionBatchService.status
+    rationale: >-
+      472 go-with-changes (report sections 1.2, 3.1, 8.1; residual F-472-02; closure contract for 472's files
+      amendment): add the controller snapshot seam when the projection consumes retained draft/transfer/observation
+      state, plus the OpenAPI/generated TypeScript contract files and schema/contract/view-model test files that
+      implement the additive field and its proof. The original four target paths stay verbatim in superseded.

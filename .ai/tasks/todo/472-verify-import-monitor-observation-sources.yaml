@@ -60,3 +60,45 @@ files:
         name: BatchStatus
       - type: symbol
         name: BatchMemberStatus
+amendments:
+  - actor: tech-lead
+    date: 2026-12-16
+    field: files
+    superseded:
+      - path: frontend/src/features/upload/model/managedBatchState.ts
+        targets:
+          - type: symbol
+            name: resolveBatchView
+          - type: symbol
+            name: resolveStagePresentation
+      - path: frontend/src/features/upload/model/useManagedBatchController.ts
+        targets:
+          - type: symbol
+            name: createManagedBatchController
+      - path: src/mkobi/services/ingestion_batch_service.py
+        targets:
+          - type: symbol
+            name: IngestionBatchService.status
+      - path: src/mkobi/models/ingestion_batch.py
+        targets:
+          - type: symbol
+            name: BatchStatus
+          - type: symbol
+            name: BatchMemberStatus
+    rationale: >-
+      REPLAN after 472 go-with-changes (signed report .ai/tmp/472/report.md sections 1 to 8 and 472 fixtures;
+      revision 9c01174a736bbec6c627702ba48a8ea27a85113e, code-identical to audit pin 1d0d7a0c). The research
+      read evidence seams beyond the authored target list: frontend/src/shared/types/ingestionBatch.types.ts
+      BatchMemberStatus, .ai/context/openapi.json and frontend/src/shared/api/generated/api.ts,
+      frontend/src/features/upload/model/managedBatchPersistence.ts, useManagedBatchLane.ts, the
+      ManagedBatchSnapshot draft/transfer/observation fields, ManagedDashboardView.tsx, ManagedDashboardActions.tsx,
+      ManagedBatchUploadModal.tsx, BatchProgress.tsx, UploadModal.tsx, src/mkobi/db/models/ingestion_batch.py
+      compressed_bytes, src/mkobi/db/repositories/ingestion_batch_repo.py upload/retry writes,
+      src/mkobi/dashboard_packages/registry.py TRUSTED_PACKAGES,
+      tests/dashboard_packages/test_batch_runtime_verification.py _small_definition fixture,
+      tests/dashboard_packages/test_batch_stage_timing.py and test_batch_publication.py,
+      docs/03-processing/processing-api.md and docs/07-frontend/upload-ui.md. The original target list stays
+      above; the go-with-changes adjustments are recorded as attributed amendments on dependent 473
+      (description, acceptance_criteria, files, documentation_impact, acceptance_evidence, tests_to_run) and on
+      474 and 475, with 473 carrying the matching attributed files amendment required by the closure contract.
+      No acceptance criterion changed.
