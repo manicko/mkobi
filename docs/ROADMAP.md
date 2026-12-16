@@ -66,7 +66,7 @@ credential. The registry wins on any disagreement, and prose outside the markers
 | --- | --- | --- | --- | --- |
 | [PA-ING-05](roadmap/r-01-pa-ingestion.md#pa-ing-05) | in-progress | implementor | 0 | Acceptance gate: no open task; 17 delivered task(s) await acceptance |
 | [PA-ING-06](roadmap/r-01-pa-ingestion.md#pa-ing-06) | in-progress | implementor | 0 | Acceptance gate: no open task; 21 delivered task(s) await acceptance |
-| [PA-ING-07](roadmap/r-01-pa-ingestion.md#pa-ing-07) | in-progress | tech-lead | 5 | 471 - Deliver the shared managed Import Monitor |
+| [PA-ING-07](roadmap/r-01-pa-ingestion.md#pa-ing-07) | in-progress | tech-lead | 5 | 471 in progress; next member 472 - Verify import monitor observation sources |
 | [IA-01](roadmap/r-03-identity-access.md#ia-01) | in-progress | tech-lead | 0 | Acceptance gate: no open task; 4 delivered task(s) await acceptance |
 | [TRR-01](roadmap/r-04-theiss-row-reduction.md#trr-01) | in-progress | tech-lead | 2 | 448 - Make a corpus-scale APPEND startable: the append-overlap pass must not outlive the execution lease |
 | [TRR-02](roadmap/r-04-theiss-row-reduction.md#trr-02) | in-progress | tech-lead | 4 | 476 - Reset the managed weekly zoom when the accepted week domain changes |
@@ -88,7 +88,7 @@ credential. The registry wins on any disagreement, and prose outside the markers
 | --- | --- | --- | --- | --- | --- |
 | [PA-ING-05](roadmap/r-01-pa-ingestion.md#pa-ing-05) | in-progress | implementor | active 1 | 0 / 0 / 0 | Acceptance gate: no open task; 17 delivered task(s) await acceptance |
 | [PA-ING-06](roadmap/r-01-pa-ingestion.md#pa-ing-06) | in-progress | implementor | active 1 | 0 / 0 / 0 | Acceptance gate: no open task; 21 delivered task(s) await acceptance |
-| [PA-ING-07](roadmap/r-01-pa-ingestion.md#pa-ing-07) | in-progress | tech-lead | active 1 | 5 / 1 / 0 | 471 - Deliver the shared managed Import Monitor |
+| [PA-ING-07](roadmap/r-01-pa-ingestion.md#pa-ing-07) | in-progress | tech-lead | active 1 | 5 / 0 / 0 | 471 in progress; next member 472 - Verify import monitor observation sources |
 | [IA-01](roadmap/r-03-identity-access.md#ia-01) | in-progress | tech-lead | active 1 | 0 / 0 / 0 | Acceptance gate: no open task; 4 delivered task(s) await acceptance |
 | [M03](roadmap/r-02-m03-release.md#m03) | blocked | maintainer | active 1 | 2 / 0 / 2 | Maintainer publishes the PR workflow, runs the hosted pilot, and supplies the registry and rollback inputs |
 | [TRR-01](roadmap/r-04-theiss-row-reduction.md#trr-01) | in-progress | tech-lead | active 3, rejected 1 | 2 / 1 / 1 | 448 - Make a corpus-scale APPEND startable: the append-overlap pass must not outlive the execution lease |
@@ -292,7 +292,7 @@ flowchart TD
 
 ```mermaid
 flowchart TD
-    b_471["471 · batch · ready · tech-lead"]
+    b_471["471 · batch · in_progress · tech-lead"]
     g_stage_OBJ_025["planned · PLAN handoff for managed Import Monitor batch 471 (trigger: After independent acceptance of DAI-02 batch 467, dispatch PA-ING-07 batch 471 and run it…"]
     m_PA_ING_07["PA-ING-07 · Shared managed Import Monitor · in-progress"]
     o_OBJ_025["OBJ-025 · active"]
@@ -1004,7 +1004,7 @@ flowchart LR
     t_468["468 · done · research"]
     t_469["469 · done · implementation"]
     t_470["470 · done · verification"]
-    t_471["471 · ready · batch"]
+    t_471["471 · in_progress · batch"]
     t_472["472 · pending · research"]
     t_473["473 · pending · implementation"]
     t_474["474 · pending · implementation"]
