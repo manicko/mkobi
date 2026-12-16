@@ -109,3 +109,20 @@ files:
   - path: .opencode/commands/finish.md
   - path: .ai/context/commands.md
   - path: .kilo/rules/commands.md
+amendments:
+  - actor: tech-lead
+    date: 2026-12-16
+    field: acceptance_criteria
+    rationale: >-
+      Research 477 closed go-with-changes at revision c237c2b0025794e19b4a829c29d50108f65c7ed8
+      (report .ai/research/477-docker-resource-lifecycle.md; closure residual_items DR-07/DR-11).
+      Document the actual delivered contracts and constraints: the chosen BuildKit GC-budget
+      mechanism or the explicitly recorded docker-driver fixed-policy limitation, `down --rmi local`
+      profile/side-tag behavior and never `--rmi all`, persistent-volume protection from `-v`, the
+      exact legacy allowlist (`mkobi-frontend:node24-q`, `mkobi-frontend-dev:node24-q`,
+      `mkobi/codex-gate:6728938`, `mkobi/nginx:plotly4-q`, `mkobi/nginx:node24-q`; networks
+      `mkobi-b07-d28dc1a3_default`, `mkobi-b07-d28dc1a3-parity_default`), native OpenCode/Docker
+      facts and no new lease/heartbeat/state registry. Document the full `audit-git-stale` ->
+      `audit-worktrees` rename/move/delete/live-link update and the five-surface working-environment
+      completeness contract. The original acceptance criteria above stay unchanged.
+

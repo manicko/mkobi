@@ -63,3 +63,29 @@ files:
     semantic_anchors:
       preserve:
         - existing decision rows and their ids; append new rows only
+amendments:
+  - actor: tech-lead
+    date: 2026-12-16
+    field: acceptance_criteria
+    rationale: >-
+      Research 477 closed go-with-changes at revision c237c2b0025794e19b4a829c29d50108f65c7ed8
+      (report .ai/research/477-docker-resource-lifecycle.md; closure task 477 residual_items
+      DR-03/DR-06/DR-12). Record in the decision-register rulings the actual builders and drivers
+      observed at that revision: builders `default` and `desktop-linux`, both driver `docker`,
+      BuildKit v0.35.2, containerd executor and overlayfs snapshotter. Record the Docker-driver GC
+      policy limitation: the docker driver cannot accept BuildKit configuration, so configurable GC
+      budgets require a dedicated `docker-container` builder with a generated `buildkitd.toml` GC
+      policy (or an explicitly recorded engine-owned fixed-policy limitation and the decision);
+      do not add a custom cache manager. Record the scoped `docker compose down --rmi local`
+      ownership scope, profile-disabled services (`tools` profile `ci`; `nginx` and `queue-metrics`
+      profile `production`), side/custom-tag behavior and that `--rmi all` is never used. Record
+      the persistent-volume `-v` protection boundary and protect declared persistent application
+      data. Record that no new lease, heartbeat or state registry is necessary: existing Compose
+      labels, ownership pre-flight, Worktrunk and native OpenCode busy/idle facts suffice; the
+      existing per-checkout file-lock idiom may be reused only if cleanup serialisation needs it.
+      Record the unified working-environment contract and the `audit-git-stale` to `audit-worktrees`
+      transformation and live-link ruling, and reconcile the live baseline at c237c2b (205 images /
+      75.9 GB, 59.58 GB reclaimable; 21 build-cache records / 1.137 GB; docker_data.vhdx
+      159,784,108,032 B / 148.81 GiB) against the historical plan-108 snapshot rather than treating
+      historical counts as reproducible. The original acceptance criteria above stay unchanged.
+

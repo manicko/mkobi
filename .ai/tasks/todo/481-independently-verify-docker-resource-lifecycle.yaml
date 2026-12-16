@@ -121,3 +121,21 @@ files:
   - path: .agents/skills/audit-worktrees/SKILL.md
   - path: .agents/skills/audit-git-stale/SKILL.md
   - path: .agents/skills/plan-tasks/SKILL.md
+amendments:
+  - actor: tech-lead
+    date: 2026-12-16
+    field: acceptance_criteria
+    rationale: >-
+      Research 477 closed go-with-changes at revision c237c2b0025794e19b4a829c29d50108f65c7ed8
+      (report .ai/research/477-docker-resource-lifecycle.md; closure residual_item DR-08).
+      Independently verify all amended requirements at a pinned revision: live baseline
+      reconciliation at c237c2b (205 images / 75.9 GB, 59.58 GB reclaimable; 21 cache records /
+      1.137 GB; docker_data.vhdx 159,784,108,032 B), the chosen BuildKit GC-budget mechanism or
+      explicitly recorded docker-driver fixed-policy limitation, profile/side-tag scoped removal,
+      persistent-volume protection from `-v`, exact legacy allowlist cleanup with pre-flight and
+      no global prune, native OpenCode active-session detection and absence of any new lease or
+      state registry, source-ordering/cache-reuse measurements from 480, the unified five-surface
+      read-only audit, whole-environment cleanup completeness with non-zero incomplete outcomes,
+      and the transformed `audit-worktrees` skill and live-link/check updates. The original
+      acceptance criteria above stay unchanged.
+

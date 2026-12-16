@@ -88,3 +88,20 @@ files:
     targets:
       - type: module
         name: docker_build_efficiency_tests
+amendments:
+  - actor: tech-lead
+    date: 2026-12-16
+    field: acceptance_criteria
+    rationale: >-
+      Research 477 closed go-with-changes at revision c237c2b0025794e19b4a829c29d50108f65c7ed8
+      (report .ai/research/477-docker-resource-lifecycle.md section 6; closure residual_item
+      DR-05). Apply the measured layer-growth findings: order dependency installation and layers so
+      source changes do not invalidate dependency layers (`COPY src/` before `RUN uv sync --frozen`
+      is the dominant ~241-347 MB per-source-change cause), evaluate native cache mounts, shared
+      base reuse and frontend `npm ci` 915 MB layer cache churn, and address pinned base digest
+      rebuild churn while preserving per-worktree isolation and frozen-lock reproducibility.
+      Measure unique-layer growth and cache-reuse efficiency before and after under identical
+      pinned inputs and the actual builder/driver; shared-cache acceptance is bounded growth plus
+      retained efficiency, not absolute cache invariance. The original acceptance criteria above
+      stay unchanged.
+

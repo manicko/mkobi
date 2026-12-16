@@ -127,3 +127,28 @@ files:
   - path: tests/test_makefile_worktree_finish_gate.py
   - path: tests/test_makefile_cleanup_isolation.py
   - path: tests/test_makefile_worktree_isolation.py
+amendments:
+  - actor: tech-lead
+    date: 2026-12-16
+    field: acceptance_criteria
+    rationale: >-
+      Research 477 closed go-with-changes at revision c237c2b0025794e19b4a829c29d50108f65c7ed8
+      (report .ai/research/477-docker-resource-lifecycle.md; closure residual_items
+      DR-01/DR-02/DR-04/DR-06/DR-09/DR-10). Apply the research adjustments before dispatch: use
+      scoped `docker compose down --rmi local` only if decision 478 adopts it and never `--rmi all`;
+      use profile flags or explicit owned-tag removal for profile-disabled and build-only services
+      (`frontend`, `test-migrate`, `test-app` generated names; `tools` profile `ci`; `nginx` and
+      `queue-metrics` profile `production`), respecting side/custom-tag behavior; protect declared
+      persistent volumes from `-v` removal. Implement the exact research legacy allowlist with
+      pre-flight label/owner/in-use checks, no force and no global prune: images
+      `mkobi-frontend:node24-q`, `mkobi-frontend-dev:node24-q`, `mkobi/codex-gate:6728938`,
+      `mkobi/nginx:plotly4-q`, `mkobi/nginx:node24-q`; unlabeled zero-container networks
+      `mkobi-b07-d28dc1a3_default` and `mkobi-b07-d28dc1a3-parity_default` (exact strings verified
+      in report 7). Use native OpenCode session busy/idle facts for active-session protection and
+      introduce no new lease/heartbeat/state registry; reuse the existing per-checkout file-lock
+      idiom only if cleanup serialisation needs it. Apply the measured VM overlay 879.0 GiB free
+      and host C/D observations with the VHDX D: 148.81 GiB boundary as declarative budgets, and
+      keep VHDX maintenance a separate host-level operation. Deliver the unified five-surface audit
+      and whole-environment cleanup completeness with non-zero incomplete outcomes. The original
+      acceptance criteria above stay unchanged.
+
