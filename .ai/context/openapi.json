@@ -497,6 +497,18 @@
               }
             ]
           },
+          "compressed_bytes": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Compressed Bytes"
+          },
           "counts": {
             "anyOf": [
               {

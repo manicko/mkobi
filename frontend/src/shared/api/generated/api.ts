@@ -837,6 +837,8 @@ export interface components {
     /** BatchMemberStatus */
     BatchMemberStatus: {
       blank_numeric_cells?: components["schemas"]["BlankNumericCellDiagnostics"] | null;
+      /** Compressed Bytes */
+      compressed_bytes?: number | null;
       counts?: components["schemas"]["BatchCounts"] | null;
       error?: components["schemas"]["BatchFailure"] | null;
       extension: components["schemas"]["FileExtensionEnum"];

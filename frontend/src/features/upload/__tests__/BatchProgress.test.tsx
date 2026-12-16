@@ -264,6 +264,7 @@ function memberView(ordinal: number, filename: string): BatchViewSuccess['member
     blankNumericCells: null,
     preparingStartedAt: null,
     preparedAt: null,
+    compressedBytes: null,
     file: null,
   }
 }

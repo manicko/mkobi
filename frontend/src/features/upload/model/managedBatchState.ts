@@ -28,6 +28,7 @@ import {
   IngestionMemberStatus,
 } from '../../../shared/types/enums'
 import type {
+  BatchCounts,
   BatchFailure,
   BatchInput,
   BatchMemberStatus,
@@ -688,6 +689,12 @@ export interface BatchMemberView {
   preparingStartedAt: string | null
   /** When the producer finished preparing this member, on the DB clock. */
   preparedAt: string | null
+  /**
+   * The measured stored/uploaded compressed bytes the producer recorded for
+   * this member; `null` when not observed (declared, failed before storage,
+   * legacy row). Never `0` for an unobserved member.
+   */
+  compressedBytes: number | null
   /** The local file for this slot, when the caller still holds it. */
   file: File | null
 }
@@ -953,7 +960,12 @@ export interface BatchViewSuccess {
   createdAt: string | null
   /** When the batch reached a terminal state, on the producer's DB clock. */
   finishedAt: string | null
-  /** How many executions preceded the current attempt, when reported. */
+  /**
+   * How many execution claims the batch recorded, including the current claim;
+   * `null` when unknown. Past-attempt timings are not persisted and the span
+   * chain can include a preserved confirmation pause, so this is never a
+   * complete per-attempt history.
+   */
   attempts: number | null
   /**
    * The producer's observation instant for this view, ISO-8601. `at` is the
@@ -1213,10 +1225,18 @@ function instantMs(value: string | null | undefined): number | null {
  * local tick since the observation is exactly the `admission_deadline` pattern:
  * no host skew, no rebasing on a later read, no extra network work.
  */
-function measuredServerNow(view: BatchViewSuccess, now: number): number | null {
+function measuredServerNow(
+  view: BatchViewSuccess,
+  now: number,
+  frozen = false,
+): number | null {
   const serverMs = instantMs(view.serverTime)
   const anchorMs = instantMs(view.at)
-  if (serverMs === null || anchorMs === null || !Number.isFinite(now)) return null
+  if (serverMs === null || anchorMs === null) return null
+  // A non-healthy observation has no current server reading: the best
+  // supported value is the server instant already accepted at `view.at`.
+  if (frozen) return serverMs
+  if (!Number.isFinite(now)) return null
   return serverMs + Math.max(0, now - anchorMs)
 }
 
@@ -1247,36 +1267,48 @@ const NO_STAGE_PRESENTATION: BatchStagePresentation = Object.freeze({
 /**
  * Present one view's server stages with locally ticking measured durations.
  *
- * PURE. It reads only the view and the caller's injected clock, never the
- * network, a timer or a host clock. `now` is the current reading of the same
- * injected clock that produced `view.at`; the elapsed values are the server's
- * own span instants plus the local tick since this observation. When the server
- * published no `stage`, the result is the empty 178 fallback and the caller
- * keeps its existing presentation unchanged.
+ * PURE. It reads only the view, the caller's injected clock and the optional
+ * observation signal, never the network or a timer. `now` is the current
+ * reading of the same injected clock that produced `view.at`; the elapsed
+ * values are the server's own span instants plus the local tick since this
+ * observation while the signal is healthy. A non-healthy signal freezes active
+ * elapsed at `view.at`, and an omitted signal keeps the existing ticking
+ * behaviour for callers that own no observation state. Closed spans are read
+ * independently of `view.stage`, so a terminal batch whose current stage is
+ * gone still exposes its frozen durations. With neither a current stage nor a
+ * closed span the result remains the empty 178 fallback.
  */
 export function resolveStagePresentation(
   view: BatchViewSuccess,
   now: number,
+  observationSignal?: 'healthy' | 'transient' | 'transport_unknown' | null,
 ): BatchStagePresentation {
-  if (view.stage === null) return NO_STAGE_PRESENTATION
-  const tick = measuredServerNow(view, now)
-  const openSpan = view.stages.find((span) => span.ended_at == null && span.stage === view.stage)
-  const currentStartedMs = instantMs(view.stageStartedAt ?? openSpan?.started_at ?? null)
-  const currentElapsedMs = currentStartedMs !== null && tick !== null && tick >= currentStartedMs
+  const closed = view.stages.filter(
+    (span): span is BatchStageSpan & { ended_at: string } => span.ended_at != null,
+  )
+  if (view.stage === null && closed.length === 0) return NO_STAGE_PRESENTATION
+  const frozen = observationSignal !== undefined && observationSignal !== 'healthy'
+  const tick = measuredServerNow(view, now, frozen)
+  const openSpan = view.stage === null
+    ? undefined
+    : view.stages.find((span) => span.ended_at == null && span.stage === view.stage)
+  const currentStartedMs = view.stage === null
+    ? null
+    : instantMs(view.stageStartedAt ?? openSpan?.started_at ?? null)
+  const currentElapsedMs = view.stage !== null &&
+    currentStartedMs !== null && tick !== null && tick >= currentStartedMs
     ? tick - currentStartedMs
     : null
-  const completed = view.stages
-    .filter((span): span is BatchStageSpan & { ended_at: string } => span.ended_at != null)
-    .map((span) => completedStageSpan(span))
+  const completed = closed.map((span) => completedStageSpan(span))
   const overallStartMs = instantMs(view.createdAt ?? view.stages[0]?.started_at ?? null)
   const finishedMs = instantMs(view.finishedAt)
-  const overallEndMs = finishedMs ?? tick
+  const overallEndMs = finishedMs ?? (view.terminal ? null : tick)
   const overallElapsedMs = overallStartMs !== null && overallEndMs !== null && overallEndMs >= overallStartMs
     ? overallEndMs - overallStartMs
     : null
   return Object.freeze({
     hasStage: true,
-    label: `Server: ${STAGE_LABELS[view.stage]}`,
+    label: view.stage === null ? null : `Server: ${STAGE_LABELS[view.stage]}`,
     currentElapsedMs,
     completed: Object.freeze(completed),
     overallElapsedMs,
@@ -1301,6 +1333,7 @@ function memberView(
     blankNumericCells: entry.blank_numeric_cells ?? null,
     preparingStartedAt: entry.preparing_started_at ?? null,
     preparedAt: entry.prepared_at ?? null,
+    compressedBytes: entry.compressed_bytes ?? null,
     file,
   })
 }
@@ -1445,4 +1478,1008 @@ export function resolveBatchView(input: BatchViewInput): BatchViewResult {
     at,
   }
   return deepFreeze(view)
+}
+
+// ---------------------------------------------------------------------------
+// Import Monitor projection
+// ---------------------------------------------------------------------------
+
+/** The observation signal that decides whether active elapsed may still tick. */
+export type ImportMonitorObservationSignal =
+  | 'healthy'
+  | 'transient'
+  | 'transport_unknown'
+  | null
+
+/** Why the demand-driven read loop is not running. */
+export type ImportMonitorObservationStop =
+  | 'terminal'
+  | 'transient_exhausted'
+  | 'budget'
+  | 'not_found'
+  | 'forbidden'
+  | 'hidden'
+  | 'disposed'
+  | 'revoked'
+
+/** One retained local transfer ledger entry, by draft and accepted member. */
+export interface ImportMonitorTransferInput {
+  readonly ordinal: number
+  readonly draftId: string
+  readonly memberId: string | null
+  readonly state: 'not_sent' | 'uploading' | 'transferred' | 'failed' | 'uncertain'
+  readonly percent: number | null
+}
+
+/** The observation state the projection may read; it never reads a server. */
+export interface ImportMonitorObservationInput {
+  readonly signal: ImportMonitorObservationSignal
+  readonly stop: ImportMonitorObservationStop | null
+  readonly reads: number
+  readonly retries: number
+}
+
+/**
+ * The accepted controller snapshot fields the Import Monitor projection reads.
+ *
+ * A live `ManagedBatchSnapshot` is structurally assignable: its `view`,
+ * `draft`, `transfer` and `observation` carry every required field. The
+ * projection reads nothing else from the snapshot and creates no new source.
+ */
+export interface ImportMonitorSnapshotInput {
+  readonly view: BatchViewResult | null
+  readonly draft: readonly BatchDraftMember[]
+  readonly transfer: readonly ImportMonitorTransferInput[]
+  readonly observation: ImportMonitorObservationInput
+}
+
+export type ImportMonitorTransferState =
+  | 'pending'
+  | 'active'
+  | 'completed'
+  | 'failed'
+  | 'uncertain'
+  | 'unavailable'
+
+export interface ImportMonitorRowTransfer {
+  readonly state: ImportMonitorTransferState
+  /** Last local byte percentage, or `null` when none was reported. */
+  readonly percent: number | null
+  /** True when the state comes from the retained local ledger or File. */
+  readonly local: boolean
+  /** True when the authoritative member state proves the server holds bytes. */
+  readonly serverConfirmed: boolean
+}
+
+export type ImportMonitorPreparationState =
+  | 'pending'
+  | 'active'
+  | 'completed'
+  | 'failed'
+
+export interface ImportMonitorRowPreparation {
+  readonly state: ImportMonitorPreparationState
+  /** The server member status, or `null` for a draft not yet admitted. */
+  readonly status: IngestionMemberStatus | null
+  readonly transferred: boolean
+  readonly startedAt: string | null
+  readonly finishedAt: string | null
+  /** Frozen finished duration or anchored active elapsed; `null` when unmeasured. */
+  readonly elapsedMs: number | null
+}
+
+export interface ImportMonitorRow {
+  /** Stable row identity: `member:<id>` or `draft:<id>`, never a basename. */
+  readonly key: string
+  readonly draftId: string | null
+  readonly memberId: string | null
+  readonly ordinal: number
+  readonly filename: string
+  readonly extension: FileExtensionEnum
+  readonly transfer: ImportMonitorRowTransfer
+  readonly preparation: ImportMonitorRowPreparation
+  /** Selected local `File.size` while its File is retained; `null` otherwise. */
+  readonly selectedBytes: number | null
+  /** Observed stored/uploaded compressed bytes; `null` when unobserved, never 0. */
+  readonly storedBytes: number | null
+  readonly counts: BatchCounts | null
+  readonly failure: BatchFailure | null
+  readonly blankNumericCells: BlankNumericCellDiagnostics | null
+}
+
+export interface ImportMonitorCounts {
+  readonly total: number
+  readonly uploaded: number
+  readonly prepared: number
+  readonly completed: number
+  readonly failed: number
+}
+
+/** A complete-only byte total: never a partial sum presented as a total. */
+export interface ImportMonitorByteTotal {
+  readonly bytes: number | null
+  readonly complete: boolean
+  readonly observed: number
+  readonly total: number
+}
+
+export type ImportMonitorPublicationState =
+  | 'unavailable'
+  | 'indeterminate'
+  | 'committed'
+  | 'not_published'
+
+export interface ImportMonitorPublication {
+  readonly state: ImportMonitorPublicationState
+  readonly settled: boolean
+  readonly publishedRevision: number | null
+  readonly counts: BatchCounts | null
+}
+
+export interface ImportMonitorQuality {
+  readonly counts: BatchCounts | null
+  readonly eligibleProportion: number | null
+  readonly sourceRows: number | null
+  readonly eligibleRows: number | null
+  readonly excludedRows: number | null
+  readonly aggregateRows: number | null
+}
+
+export interface ImportMonitorStagePerformance {
+  readonly stage: BatchStage
+  readonly label: string
+  readonly durationMs: number
+}
+
+export interface ImportMonitorPerformance {
+  /** Closed measured service stages; user confirmation wait is excluded. */
+  readonly measured: readonly ImportMonitorStagePerformance[]
+  readonly slowest: ImportMonitorStagePerformance | null
+  readonly serviceMeasuredMs: number | null
+  /** Measured user action-required wait, kept apart from service time. */
+  readonly userWaitMs: number | null
+}
+
+export interface ImportMonitorAttempts {
+  /** Recorded claim count including the current claim; `null` when unknown. */
+  readonly recorded: number | null
+  readonly multipleClaims: boolean
+  /** Past-attempt timings are not persisted; always unavailable. */
+  readonly pastAttemptTimingsAvailable: false
+  /** Spans are observed timing, never a complete per-attempt history. */
+  readonly spansFormCompleteAttemptHistory: false
+  /** A preserved confirmation pause can precede a later attempt's spans. */
+  readonly confirmationPauseCaveat: 'preserved_confirmation_pause_possible'
+}
+
+export interface ImportMonitorTiming {
+  readonly createdAt: string | null
+  readonly finishedAt: string | null
+  readonly serverTime: string | null
+  readonly observedAt: string | null
+  readonly stage: BatchStage | null
+  readonly stageStartedAt: string | null
+  /** True when active elapsed is frozen at `observedAt` on a stale observation. */
+  readonly frozen: boolean
+  readonly overallElapsedMs: number | null
+  readonly currentStageElapsedMs: number | null
+}
+
+export interface ImportMonitorActionRequired {
+  readonly active: boolean
+  readonly confirmation: boolean
+  readonly startedAt: string | null
+  readonly elapsedMs: number | null
+}
+
+export type ImportMonitorStageState =
+  | 'active'
+  | 'completed'
+  | 'failed'
+  | 'pending'
+  | 'skipped'
+  | 'action_required'
+
+export interface ImportMonitorStageStep {
+  readonly stage: BatchStage
+  readonly label: string
+  readonly state: ImportMonitorStageState
+  readonly startedAt: string | null
+  readonly endedAt: string | null
+  /** Frozen closed-span duration, or `null` when unmeasured/absent. */
+  readonly durationMs: number | null
+  /** Frozen duration or anchored active elapsed, or `null` when unmeasured. */
+  readonly elapsedMs: number | null
+  /** True for the user-confirmation wait: never part of service-time comparison. */
+  readonly userWait: boolean
+  /** True when local transfer and server admission were active together. */
+  readonly overlapsTransfer: boolean
+}
+
+export interface ImportMonitorStages {
+  /** True when the server published stage evidence (a stage or spans). */
+  readonly supported: boolean
+  readonly steps: readonly ImportMonitorStageStep[]
+  readonly admissionTransferOverlap: boolean
+}
+
+/**
+ * The local transfer summary kept separate from server intervals.
+ *
+ * The retained ledger reports byte progress and states but stores no start or
+ * end timestamp, so a measured local duration is unavailable and is never
+ * synthesized by subtracting database-clock instants.
+ */
+export interface ImportMonitorLocalTransfer {
+  /** Local byte percentage when the accepted view carries a local ledger. */
+  readonly percent: number | null
+  readonly durationMs: null
+  readonly durationUnavailable: true
+  readonly durationUnavailableReason: 'no_local_timestamps'
+  /** True when server admission and local transfer were active together. */
+  readonly admissionOverlaps: boolean
+}
+
+export interface ImportMonitorProjection {
+  readonly batchId: string | null
+  readonly generation: number | null
+  readonly status: IngestionBatchStatus | null
+  readonly phase: BatchPhase | null
+  readonly code: BatchStatusCode | null
+  readonly terminal: boolean | null
+  readonly attempts: ImportMonitorAttempts
+  readonly timing: ImportMonitorTiming
+  readonly stages: ImportMonitorStages
+  readonly localTransfer: ImportMonitorLocalTransfer
+  readonly rows: readonly ImportMonitorRow[]
+  readonly counts: ImportMonitorCounts | null
+  readonly bytes: {
+    readonly selected: ImportMonitorByteTotal
+    readonly stored: ImportMonitorByteTotal
+  }
+  readonly publication: ImportMonitorPublication
+  readonly quality: ImportMonitorQuality
+  readonly performance: ImportMonitorPerformance
+  readonly actionRequired: ImportMonitorActionRequired
+}
+
+const MONITOR_STAGE_ORDER: readonly BatchStage[] = Object.freeze([
+  'admitting',
+  'queued',
+  'preparing',
+  'awaiting_confirmation',
+  'finalizing',
+])
+
+const MISSING_ELAPSED: ImportMonitorRowPreparation = Object.freeze({
+  state: 'pending',
+  status: null,
+  transferred: false,
+  startedAt: null,
+  finishedAt: null,
+  elapsedMs: null,
+})
+
+function monitorSpanDuration(
+  startedAt: string | null | undefined,
+  endedAt: string | null | undefined,
+): number | null {
+  const startedMs = instantMs(startedAt)
+  const endedMs = instantMs(endedAt)
+  if (startedMs === null || endedMs === null || endedMs < startedMs) return null
+  return endedMs - startedMs
+}
+
+function monitorActiveElapsed(
+  startedAt: string | null | undefined,
+  serverNow: number | null,
+): number | null {
+  const startedMs = instantMs(startedAt)
+  if (startedMs === null || serverNow === null || serverNow < startedMs) return null
+  return serverNow - startedMs
+}
+
+function monitorObservationFrozen(
+  observation: ImportMonitorObservationInput,
+): boolean {
+  return observation.signal !== 'healthy'
+}
+
+function monitorServerNow(
+  view: BatchViewSuccess | null,
+  observation: ImportMonitorObservationInput,
+  now: number,
+): number | null {
+  if (view === null) return null
+  return measuredServerNow(view, now, monitorObservationFrozen(observation))
+}
+
+function monitorPreparationState(
+  status: IngestionMemberStatus,
+): ImportMonitorPreparationState {
+  switch (status) {
+    case IngestionMemberStatus.DECLARED:
+    case IngestionMemberStatus.UPLOADED:
+      return 'pending'
+    case IngestionMemberStatus.PREPARING:
+      return 'active'
+    case IngestionMemberStatus.PREPARED:
+    case IngestionMemberStatus.COMPLETED:
+      return 'completed'
+    case IngestionMemberStatus.FAILED:
+      return 'failed'
+  }
+}
+
+function monitorTransferState(
+  state: ImportMonitorTransferInput['state'],
+): ImportMonitorTransferState {
+  switch (state) {
+    case 'not_sent':
+      return 'pending'
+    case 'uploading':
+      return 'active'
+    case 'transferred':
+      return 'completed'
+    case 'failed':
+      return 'failed'
+    case 'uncertain':
+      return 'uncertain'
+  }
+}
+
+function monitorPreparation(
+  member: BatchMemberView,
+  serverNow: number | null,
+): ImportMonitorRowPreparation {
+  const state = monitorPreparationState(member.status)
+  const elapsedMs = state === 'active'
+    ? monitorActiveElapsed(member.preparingStartedAt, serverNow)
+    : state === 'completed' || state === 'failed'
+      ? monitorSpanDuration(member.preparingStartedAt, member.preparedAt)
+      : null
+  return Object.freeze({
+    state,
+    status: member.status,
+    transferred: decodeMemberStatusCode(member.status).transferred,
+    startedAt: member.preparingStartedAt,
+    finishedAt: member.preparedAt,
+    elapsedMs,
+  })
+}
+
+function monitorTransferFromLedger(
+  transfer: ImportMonitorTransferInput,
+  serverConfirmed: boolean,
+): ImportMonitorRowTransfer {
+  return Object.freeze({
+    state: monitorTransferState(transfer.state),
+    percent: transfer.percent === null ? null : clampPercent(transfer.percent),
+    local: true,
+    serverConfirmed,
+  })
+}
+
+function monitorMemberRow(
+  member: BatchMemberView,
+  draft: BatchDraftMember | null,
+  transfer: ImportMonitorTransferInput | null,
+  serverNow: number | null,
+): ImportMonitorRow {
+  return Object.freeze({
+    key: `member:${member.memberId}`,
+    draftId: draft?.id ?? transfer?.draftId ?? null,
+    memberId: member.memberId,
+    ordinal: member.ordinal,
+    filename: member.filename,
+    extension: member.extension,
+    transfer: transfer === null
+      ? Object.freeze({
+        state: 'unavailable' as const,
+        percent: null,
+        local: false,
+        serverConfirmed: decodeMemberStatusCode(member.status).transferred,
+      })
+      : monitorTransferFromLedger(
+        transfer,
+        decodeMemberStatusCode(member.status).transferred,
+      ),
+    preparation: monitorPreparation(member, serverNow),
+    selectedBytes: draft === null ? null : draft.file.size,
+    storedBytes: member.compressedBytes,
+    counts: member.counts,
+    failure: member.failure,
+    blankNumericCells: member.blankNumericCells,
+  })
+}
+
+function monitorDraftRow(
+  draft: BatchDraftMember,
+  transfer: ImportMonitorTransferInput | null,
+): ImportMonitorRow {
+  return Object.freeze({
+    key: `draft:${draft.id}`,
+    draftId: draft.id,
+    memberId: transfer?.memberId ?? null,
+    ordinal: draft.ordinal,
+    filename: draft.filename,
+    extension: draft.extension,
+    transfer: transfer === null
+      ? Object.freeze({
+        state: 'pending' as const,
+        percent: null,
+        local: true,
+        serverConfirmed: false,
+      })
+      : monitorTransferFromLedger(transfer, false),
+    preparation: MISSING_ELAPSED,
+    selectedBytes: draft.file.size,
+    storedBytes: null,
+    counts: null,
+    failure: null,
+    blankNumericCells: null,
+  })
+}
+
+function monitorRows(
+  view: BatchViewSuccess | null,
+  draft: readonly BatchDraftMember[],
+  transfer: readonly ImportMonitorTransferInput[],
+  serverNow: number | null,
+): ImportMonitorRow[] {
+  const draftById = new Map(draft.map((entry) => [entry.id, entry]))
+  const draftByOrdinal = new Map(draft.map((entry) => [entry.ordinal, entry]))
+  const transferByMemberId = new Map<string, ImportMonitorTransferInput>()
+  const transferByDraftId = new Map<string, ImportMonitorTransferInput>()
+  const transferByOrdinal = new Map<number, ImportMonitorTransferInput>()
+  for (const entry of transfer) {
+    if (entry.memberId !== null) transferByMemberId.set(entry.memberId, entry)
+    transferByDraftId.set(entry.draftId, entry)
+    transferByOrdinal.set(entry.ordinal, entry)
+  }
+  const usedDraftIds = new Set<string>()
+  const rows: ImportMonitorRow[] = []
+  if (view !== null) {
+    for (const member of view.members) {
+      let matched = transferByMemberId.get(member.memberId) ?? null
+      if (matched === null) {
+        const byOrdinal = transferByOrdinal.get(member.ordinal) ?? null
+        if (byOrdinal !== null &&
+          (byOrdinal.memberId === null || byOrdinal.memberId === member.memberId)) {
+          matched = byOrdinal
+        }
+      }
+      let draftEntry = matched === null ? null : draftById.get(matched.draftId) ?? null
+      if (draftEntry === null && matched === null) {
+        const ordinalDraft = draftByOrdinal.get(member.ordinal) ?? null
+        if (ordinalDraft !== null && !usedDraftIds.has(ordinalDraft.id)) {
+          draftEntry = ordinalDraft
+        }
+      }
+      if (draftEntry !== null) usedDraftIds.add(draftEntry.id)
+      rows.push(monitorMemberRow(member, draftEntry, matched, serverNow))
+    }
+  }
+  for (const entry of draft) {
+    if (usedDraftIds.has(entry.id)) continue
+    const ledger = transferByDraftId.get(entry.id) ?? null
+    rows.push(monitorDraftRow(entry, ledger))
+  }
+  rows.sort((left, right) => {
+    if (left.ordinal !== right.ordinal) return left.ordinal - right.ordinal
+    return left.key < right.key ? -1 : left.key > right.key ? 1 : 0
+  })
+  return rows
+}
+
+function monitorByteTotal(values: readonly (number | null)[]): ImportMonitorByteTotal {
+  let observed = 0
+  let sum = 0
+  for (const value of values) {
+    if (value === null || !Number.isFinite(value)) continue
+    observed += 1
+    sum += value
+  }
+  const total = values.length
+  const complete = total > 0 && observed === total
+  return Object.freeze({
+    bytes: complete ? sum : null,
+    complete,
+    observed,
+    total,
+  })
+}
+
+function monitorPublication(view: BatchViewSuccess | null): ImportMonitorPublication {
+  if (view === null) {
+    return Object.freeze({
+      state: 'unavailable' as const,
+      settled: false,
+      publishedRevision: null,
+      counts: null,
+    })
+  }
+  if (!view.terminal) {
+    return Object.freeze({
+      state: 'indeterminate' as const,
+      settled: false,
+      publishedRevision: null,
+      counts: null,
+    })
+  }
+  if (view.result !== null) {
+    return Object.freeze({
+      state: 'committed' as const,
+      settled: true,
+      publishedRevision: view.result.published_revision,
+      counts: Object.freeze({ ...view.result.counts }),
+    })
+  }
+  if (view.status === IngestionBatchStatus.COMPLETED) {
+    return Object.freeze({
+      state: 'unavailable' as const,
+      settled: true,
+      publishedRevision: null,
+      counts: null,
+    })
+  }
+  return Object.freeze({
+    state: 'not_published' as const,
+    settled: true,
+    publishedRevision: null,
+    counts: null,
+  })
+}
+
+function monitorQuality(
+  publication: ImportMonitorPublication,
+): ImportMonitorQuality {
+  if (publication.state !== 'committed' || publication.counts === null) {
+    return Object.freeze({
+      counts: null,
+      eligibleProportion: null,
+      sourceRows: null,
+      eligibleRows: null,
+      excludedRows: null,
+      aggregateRows: null,
+    })
+  }
+  const counts = publication.counts
+  return Object.freeze({
+    counts,
+    eligibleProportion: counts.source_rows > 0
+      ? counts.eligible_rows / counts.source_rows
+      : null,
+    sourceRows: counts.source_rows,
+    eligibleRows: counts.eligible_rows,
+    excludedRows: counts.excluded_rows,
+    aggregateRows: counts.aggregate_rows,
+  })
+}
+
+function monitorUntimedStep(
+  stage: BatchStage,
+  state: ImportMonitorStageState,
+): ImportMonitorStageStep {
+  return Object.freeze({
+    stage,
+    label: STAGE_LABELS[stage],
+    state,
+    startedAt: null,
+    endedAt: null,
+    durationMs: null,
+    elapsedMs: null,
+    userWait: stage === 'awaiting_confirmation',
+    overlapsTransfer: false,
+  })
+}
+
+function monitorStages(
+  view: BatchViewSuccess | null,
+  rows: readonly ImportMonitorRow[],
+  serverNow: number | null,
+): ImportMonitorStages {
+  if (view === null || (view.stage === null && view.stages.length === 0)) {
+    return Object.freeze({
+      supported: false,
+      steps: Object.freeze([]),
+      admissionTransferOverlap: false,
+    })
+  }
+  const transferActive = rows.some((row) => row.transfer.state === 'active')
+  const admissionActive = !view.terminal &&
+    (view.status === IngestionBatchStatus.ADMITTING || view.stage === 'admitting')
+  const admissionTransferOverlap = admissionActive && transferActive
+  const steps: ImportMonitorStageStep[] = []
+  const observedStages = new Set<BatchStage>()
+  for (const span of view.stages) {
+    const endedAt = span.ended_at ?? null
+    const open = endedAt === null
+    const state: ImportMonitorStageState = open
+      ? (span.stage === 'awaiting_confirmation' ? 'action_required' : 'active')
+      : 'completed'
+    const durationMs = open
+      ? null
+      : monitorSpanDuration(span.started_at, endedAt)
+    steps.push(Object.freeze({
+      stage: span.stage,
+      label: STAGE_LABELS[span.stage],
+      state,
+      startedAt: span.started_at,
+      endedAt,
+      durationMs,
+      elapsedMs: open ? monitorActiveElapsed(span.started_at, serverNow) : durationMs,
+      userWait: span.stage === 'awaiting_confirmation',
+      overlapsTransfer: span.stage === 'admitting' && admissionTransferOverlap,
+    }))
+    observedStages.add(span.stage)
+  }
+  if (view.stage !== null &&
+    !steps.some((step) => step.stage === view.stage && step.endedAt === null)) {
+    const stage = view.stage
+    steps.push(Object.freeze({
+      stage,
+      label: STAGE_LABELS[stage],
+      state: stage === 'awaiting_confirmation' ? 'action_required' as const : 'active' as const,
+      startedAt: view.stageStartedAt,
+      endedAt: null,
+      durationMs: null,
+      elapsedMs: monitorActiveElapsed(view.stageStartedAt, serverNow),
+      userWait: stage === 'awaiting_confirmation',
+      overlapsTransfer: stage === 'admitting' && admissionTransferOverlap,
+    }))
+    observedStages.add(stage)
+  }
+  if (view.status === IngestionBatchStatus.FAILED && steps.length > 0) {
+    const last = steps[steps.length - 1]
+    if (last !== undefined) {
+      steps[steps.length - 1] = Object.freeze({ ...last, state: 'failed' as const })
+    }
+  }
+  const observedIndexes = [...observedStages]
+    .map((stage) => MONITOR_STAGE_ORDER.indexOf(stage))
+    .filter((index) => index >= 0)
+  const latestIndex = observedIndexes.length > 0 ? Math.max(...observedIndexes) : -1
+  if (view.terminal) {
+    for (const stage of MONITOR_STAGE_ORDER) {
+      if (observedStages.has(stage)) continue
+      const index = MONITOR_STAGE_ORDER.indexOf(stage)
+      const skipped = index > latestIndex || stage === 'awaiting_confirmation'
+      if (!skipped) continue
+      const step = monitorUntimedStep(stage, 'skipped')
+      if (stage === 'awaiting_confirmation') {
+        const finalizingIndex = steps.findIndex((entry) => entry.stage === 'finalizing')
+        if (finalizingIndex >= 0) steps.splice(finalizingIndex, 0, step)
+        else steps.push(step)
+      } else {
+        steps.push(step)
+      }
+    }
+  } else if (view.stage !== null) {
+    const currentIndex = MONITOR_STAGE_ORDER.indexOf(view.stage)
+    for (const stage of MONITOR_STAGE_ORDER) {
+      if (observedStages.has(stage) || stage === 'awaiting_confirmation') continue
+      const index = MONITOR_STAGE_ORDER.indexOf(stage)
+      if (index > currentIndex) steps.push(monitorUntimedStep(stage, 'pending'))
+    }
+  }
+  return Object.freeze({
+    supported: true,
+    steps: Object.freeze(steps),
+    admissionTransferOverlap,
+  })
+}
+
+function monitorPerformance(
+  stages: ImportMonitorStages,
+): ImportMonitorPerformance {
+  const measured: ImportMonitorStagePerformance[] = []
+  for (const step of stages.steps) {
+    if (step.userWait || step.durationMs === null) continue
+    if (step.state === 'pending' || step.state === 'skipped') continue
+    measured.push(Object.freeze({
+      stage: step.stage,
+      label: step.label,
+      durationMs: step.durationMs,
+    }))
+  }
+  let slowest: ImportMonitorStagePerformance | null = null
+  let serviceMeasuredMs: number | null = measured.length > 0 ? 0 : null
+  for (const entry of measured) {
+    if (slowest === null || entry.durationMs > slowest.durationMs) slowest = entry
+    serviceMeasuredMs = (serviceMeasuredMs ?? 0) + entry.durationMs
+  }
+  let userWaitMs: number | null = null
+  for (const step of stages.steps) {
+    if (!step.userWait || step.elapsedMs === null) continue
+    userWaitMs = (userWaitMs ?? 0) + step.elapsedMs
+  }
+  return Object.freeze({
+    measured: Object.freeze(measured),
+    slowest,
+    serviceMeasuredMs,
+    userWaitMs,
+  })
+}
+
+function monitorLocalTransfer(
+  view: BatchViewSuccess | null,
+  stages: ImportMonitorStages,
+): ImportMonitorLocalTransfer {
+  return Object.freeze({
+    percent: view !== null && view.transfer.mode === 'local'
+      ? view.transfer.percent
+      : null,
+    durationMs: null,
+    durationUnavailable: true,
+    durationUnavailableReason: 'no_local_timestamps',
+    admissionOverlaps: stages.admissionTransferOverlap,
+  })
+}
+
+function monitorTiming(
+  view: BatchViewSuccess | null,
+  observation: ImportMonitorObservationInput,
+  serverNow: number | null,
+): ImportMonitorTiming {
+  if (view === null) {
+    return Object.freeze({
+      createdAt: null,
+      finishedAt: null,
+      serverTime: null,
+      observedAt: null,
+      stage: null,
+      stageStartedAt: null,
+      frozen: false,
+      overallElapsedMs: null,
+      currentStageElapsedMs: null,
+    })
+  }
+  const createdMs = instantMs(view.createdAt ?? view.stages[0]?.started_at ?? null)
+  const finishedMs = instantMs(view.finishedAt)
+  const endMs = finishedMs ?? (view.terminal ? null : serverNow)
+  const overallElapsedMs = createdMs !== null && endMs !== null && endMs >= createdMs
+    ? endMs - createdMs
+    : null
+  const openSpan = view.stage === null
+    ? undefined
+    : view.stages.find((span) => span.ended_at == null && span.stage === view.stage)
+  const stageStartedAt = view.stage === null
+    ? null
+    : view.stageStartedAt ?? openSpan?.started_at ?? null
+  const currentStageElapsedMs = view.stage === null
+    ? null
+    : monitorActiveElapsed(stageStartedAt, serverNow)
+  return Object.freeze({
+    createdAt: view.createdAt,
+    finishedAt: view.finishedAt,
+    serverTime: view.serverTime,
+    observedAt: view.at,
+    stage: view.stage,
+    stageStartedAt,
+    frozen: monitorObservationFrozen(observation),
+    overallElapsedMs,
+    currentStageElapsedMs,
+  })
+}
+
+function monitorActionRequired(
+  view: BatchViewSuccess | null,
+  stages: ImportMonitorStages,
+): ImportMonitorActionRequired {
+  const confirmation = view !== null &&
+    view.status === IngestionBatchStatus.AWAITING_CONFIRMATION
+  if (!confirmation) {
+    return Object.freeze({
+      active: false,
+      confirmation: false,
+      startedAt: null,
+      elapsedMs: null,
+    })
+  }
+  const waiting = stages.steps.find((step) =>
+    step.stage === 'awaiting_confirmation' && step.endedAt === null)
+  return Object.freeze({
+    active: true,
+    confirmation: true,
+    startedAt: waiting?.startedAt ?? (view?.stage === 'awaiting_confirmation'
+      ? view.stageStartedAt
+      : null),
+    elapsedMs: waiting?.elapsedMs ?? null,
+  })
+}
+
+/**
+ * Project the accepted managed batch view and the retained lane state into the
+ * single typed Import Monitor presentation.
+ *
+ * PURE: it reads only its input and the injected `now`, sends nothing, starts
+ * no timer and creates no second data source. The accepted view remains the
+ * authority for server state, counters, publication and observations; the
+ * retained draft/transfer ledger supplies selected local files and transfer
+ * state while they exist. Unsupported or unmeasured values stay `null`.
+ */
+export function resolveImportMonitor(
+  snapshot: ImportMonitorSnapshotInput,
+  now: number,
+): ImportMonitorProjection {
+  const view = snapshot.view !== null && snapshot.view.ok === true
+    ? snapshot.view
+    : null
+  const serverNow = monitorServerNow(view, snapshot.observation, now)
+  const rows = monitorRows(view, snapshot.draft, snapshot.transfer, serverNow)
+  const stages = monitorStages(view, rows, serverNow)
+  const publication = monitorPublication(view)
+  const recordedAttempts = view?.attempts ?? null
+  const attempts: ImportMonitorAttempts = Object.freeze({
+    recorded: recordedAttempts,
+    multipleClaims: recordedAttempts !== null && recordedAttempts > 1,
+    pastAttemptTimingsAvailable: false,
+    spansFormCompleteAttemptHistory: false,
+    confirmationPauseCaveat: 'preserved_confirmation_pause_possible',
+  })
+  const counts = view === null
+    ? null
+    : Object.freeze({ ...view.counts })
+  return deepFreeze({
+    batchId: view?.batchId ?? null,
+    generation: view?.generation ?? null,
+    status: view?.status ?? null,
+    phase: view?.phase ?? null,
+    code: view?.code ?? null,
+    terminal: view === null ? null : view.terminal,
+    attempts,
+    timing: monitorTiming(view, snapshot.observation, serverNow),
+    stages,
+    localTransfer: monitorLocalTransfer(view, stages),
+    rows,
+    counts,
+    bytes: {
+      selected: monitorByteTotal(rows.map((row) => row.selectedBytes)),
+      stored: monitorByteTotal(rows.map((row) => row.storedBytes)),
+    },
+    publication,
+    quality: monitorQuality(publication),
+    performance: monitorPerformance(stages),
+    actionRequired: monitorActionRequired(view, stages),
+  })
+}
+
+// ---------------------------------------------------------------------------
+// Import Monitor diagnostics allowlist
+// ---------------------------------------------------------------------------
+
+/** One confirmed closed span in the copy-safe diagnostics payload. */
+export interface ImportMonitorDiagnosticsSpan {
+  readonly stage: BatchStage
+  readonly started_at: string
+  readonly ended_at: string
+  readonly duration_ms: number | null
+}
+
+/**
+ * The fixed copy-safe diagnostics payload.
+ *
+ * Every key is allowlisted: batch id, generation, lifecycle state, attempts,
+ * confirmed timing and closed spans, confirmed counters/result, and stable
+ * error/cleanup codes. Filenames, `draftId`, File objects and local sizes,
+ * blank-cell columns/samples, raw detail/message text, overlap/load digests and
+ * tuples, business dates and scope/auth identifiers have no path into it.
+ */
+export interface ImportMonitorDiagnosticsPayload {
+  readonly batch_id: string | null
+  readonly generation: number | null
+  readonly status: IngestionBatchStatus | null
+  readonly phase: BatchPhase | null
+  readonly code: BatchStatusCode | null
+  readonly terminal: boolean | null
+  readonly attempts: number | null
+  readonly timing: {
+    readonly created_at: string | null
+    readonly finished_at: string | null
+    readonly server_time: string | null
+    readonly observed_at: string | null
+    readonly stage: BatchStage | null
+    readonly stage_started_at: string | null
+    readonly closed_spans: readonly ImportMonitorDiagnosticsSpan[]
+  } | null
+  readonly counts: ImportMonitorCounts | null
+  readonly result: {
+    readonly published_revision: number | null
+    readonly counts: BatchCounts
+  } | null
+  readonly errors: {
+    readonly batch_code: BatchFailure['code'] | null
+    readonly cleanup_code: BatchFailure['code'] | null
+    readonly cleanup_status: IngestionCleanupStatus | null
+    readonly members: readonly {
+      readonly ordinal: number
+      readonly status: IngestionMemberStatus
+      readonly error_code: BatchFailure['code'] | null
+    }[]
+  }
+}
+
+/** The lane snapshot the serializer is handed; only the view is allowlisted. */
+export interface ImportMonitorDiagnosticsInput {
+  readonly view: BatchViewResult | null
+}
+
+function emptyMonitorDiagnostics(): ImportMonitorDiagnosticsPayload {
+  return deepFreeze({
+    batch_id: null,
+    generation: null,
+    status: null,
+    phase: null,
+    code: null,
+    terminal: null,
+    attempts: null,
+    timing: null,
+    counts: null,
+    result: null,
+    errors: {
+      batch_code: null,
+      cleanup_code: null,
+      cleanup_status: null,
+      members: [],
+    },
+  })
+}
+
+/**
+ * Serialize only the fixed diagnostics allowlist from the accepted view.
+ *
+ * PURE and deny-by-construction: it reads no filename, `draftId`, File, local
+ * size, blank-cell detail, notice/detail/message text, overlap/load digest,
+ * business date or scope/auth identifier, so none can be copied even when the
+ * passed snapshot carries them.
+ */
+export function resolveImportMonitorDiagnostics(
+  input: ImportMonitorDiagnosticsInput,
+): ImportMonitorDiagnosticsPayload {
+  const view = input.view !== null && input.view.ok === true ? input.view : null
+  if (view === null) return emptyMonitorDiagnostics()
+  const closedSpans = view.stages
+    .filter((span): span is BatchStageSpan & { ended_at: string } => span.ended_at != null)
+    .map((span) => Object.freeze({
+      stage: span.stage,
+      started_at: span.started_at,
+      ended_at: span.ended_at,
+      duration_ms: monitorSpanDuration(span.started_at, span.ended_at),
+    }))
+  return deepFreeze({
+    batch_id: view.batchId,
+    generation: view.generation,
+    status: view.status,
+    phase: view.phase,
+    code: view.code,
+    terminal: view.terminal,
+    attempts: view.attempts,
+    timing: {
+      created_at: view.createdAt,
+      finished_at: view.finishedAt,
+      server_time: view.serverTime,
+      observed_at: view.at,
+      stage: view.stage,
+      stage_started_at: view.stageStartedAt,
+      closed_spans: Object.freeze(closedSpans),
+    },
+    counts: Object.freeze({ ...view.counts }),
+    result: view.result === null
+      ? null
+      : Object.freeze({
+        published_revision: view.result.published_revision,
+        counts: Object.freeze({ ...view.result.counts }),
+      }),
+    errors: {
+      batch_code: view.failureSource === 'batch' ? view.failure.code : null,
+      cleanup_code: view.cleanup.failure?.code ?? null,
+      cleanup_status: view.cleanup.status,
+      members: Object.freeze(view.members.map((member) => Object.freeze({
+        ordinal: member.ordinal,
+        status: member.status,
+        error_code: member.failure?.code ?? null,
+      }))),
+    },
+  })
 }

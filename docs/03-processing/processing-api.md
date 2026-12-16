@@ -505,10 +505,11 @@ the managed status surfaces (create, member upload, finalize, cancel, Load and
 | --- | --- | --- |
 | `stage` | `BatchStage \| null` | What the server is doing now: `admitting`, `queued`, `preparing`, `finalizing` or `awaiting_confirmation`. `null` when the batch is terminal, the owning execution lease is dead, or an older row has no instants; the surface falls back to `status`. Owned-artifact cleanup is never a stage: it runs only after a terminal settlement. |
 | `stage_started_at` | `datetime \| null` | When the current stage began; present exactly when `stage` is present. |
-| `stages` | `BatchStageSpan[]` | The current attempt's ordered spans (`stage`, `started_at`, `ended_at`), at most 8 with at most one open. A retry starts a new chain; `attempts` states how many runs preceded it. |
+| `stages` | `BatchStageSpan[]` | The observed ordered spans (`stage`, `started_at`, `ended_at`), at most 8 with at most one open, ordered by start. A retry starts a new chain, but a preserved `confirmation_started_at` from an earlier attempt can remain in the chain and merge that pause into the span before it; the spans are observed timing, not a complete per-attempt history. A terminal batch retains its closed spans even when `stage` is `null`. |
 | `created_at` / `finished_at` | `datetime \| null` | The admission start and the terminal settlement instant, on the database clock. |
-| `attempts` | `int \| null` | How many execution attempts the batch has recorded. |
+| `attempts` | `int \| null` | How many execution claims the batch has recorded, including the current claim (`0` before the first claim; `null` when unknown or legacy). Past-attempt timings are not persisted. |
 | `BatchMemberStatus.preparing_started_at` / `prepared_at` | `datetime \| null` | When a file entered preparation and when it was prepared. |
+| `BatchMemberStatus.compressed_bytes` | `int \| null` | The stored/uploaded compressed bytes the producer observed for this member, read from the member row the status query already loads. Present from upload acknowledgement onward (`null` or absent when not observed: declared, failed before storage, legacy row; never `0`). It adds no SQL statement, read, scan, storage or migration; clients render absent or null as unavailable and show a stored-byte total only when every member has an observed value, kept distinct from selected local file sizes. |
 
 **This narrows one earlier decision and keeps the rest.** Task 178 (accepted
 2026-11-28) decided *no new telemetry table, no status polling loop, no weighted

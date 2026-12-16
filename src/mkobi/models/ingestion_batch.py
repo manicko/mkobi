@@ -1077,6 +1077,10 @@ class BatchMemberStatus(BatchContract):
     #: When this member became ``PREPARED``; ``None`` unless the member is
     #: ``PREPARED``/``COMPLETED``.
     prepared_at: datetime | None = None
+    #: The measured stored/uploaded compressed bytes the producer recorded for
+    #: this member; ``None`` when not observed (declared, failed before storage,
+    #: legacy row). Never ``0`` for an unobserved member.
+    compressed_bytes: int | None = Field(default=None, ge=0)
 
     @model_validator(mode="after")
     def prepared_instant_matches_status(self) -> "BatchMemberStatus":
@@ -1148,10 +1152,12 @@ class BatchStatus(BatchContract):
     stage: BatchStage | None = None
     #: Present exactly when :attr:`stage` is present: the instant that stage began.
     stage_started_at: datetime | None = None
-    #: The current attempt's ordered stage spans (at most one open), newest last.
+    #: The observed ordered stage spans (at most one open), newest last. The
+    #: chain is observed timing, not a complete per-attempt history: a preserved
+    #: confirmation pause can precede a later attempt's spans.
     stages: tuple[BatchStageSpan, ...] = ()
-    #: How many execution attempts the batch has recorded. ``None`` for a legacy
-    #: projection; states that earlier runs preceded the current span chain.
+    #: How many execution claims the batch has recorded, including the current
+    #: claim. ``None`` for a legacy projection.
     attempts: int | None = None
 
     @model_validator(mode="after")

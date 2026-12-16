@@ -667,6 +667,7 @@ class IngestionBatchService(IIngestionBatchService):
                     blank_numeric_cells=blank_diagnostics_of(m.counts),
                     preparing_started_at=m.preparing_started_at,
                     prepared_at=m.prepared_at,
+                    compressed_bytes=m.compressed_bytes,
                 )
                 for m in members
             ),

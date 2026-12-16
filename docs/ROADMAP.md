@@ -66,7 +66,7 @@ credential. The registry wins on any disagreement, and prose outside the markers
 | --- | --- | --- | --- | --- |
 | [PA-ING-05](roadmap/r-01-pa-ingestion.md#pa-ing-05) | in-progress | implementor | 0 | Acceptance gate: no open task; 17 delivered task(s) await acceptance |
 | [PA-ING-06](roadmap/r-01-pa-ingestion.md#pa-ing-06) | in-progress | implementor | 0 | Acceptance gate: no open task; 21 delivered task(s) await acceptance |
-| [PA-ING-07](roadmap/r-01-pa-ingestion.md#pa-ing-07) | in-progress | tech-lead | 4 | 471 in progress; next member 473 - Project evidenced import monitor state |
+| [PA-ING-07](roadmap/r-01-pa-ingestion.md#pa-ing-07) | in-progress | tech-lead | 3 | 471 in progress; next member 474 - Render the shared managed Import Monitor |
 | [IA-01](roadmap/r-03-identity-access.md#ia-01) | in-progress | tech-lead | 0 | Acceptance gate: no open task; 4 delivered task(s) await acceptance |
 | [TRR-01](roadmap/r-04-theiss-row-reduction.md#trr-01) | in-progress | tech-lead | 2 | 448 - Make a corpus-scale APPEND startable: the append-overlap pass must not outlive the execution lease |
 | [TRR-02](roadmap/r-04-theiss-row-reduction.md#trr-02) | in-progress | tech-lead | 4 | 476 - Reset the managed weekly zoom when the accepted week domain changes |
@@ -88,7 +88,7 @@ credential. The registry wins on any disagreement, and prose outside the markers
 | --- | --- | --- | --- | --- | --- |
 | [PA-ING-05](roadmap/r-01-pa-ingestion.md#pa-ing-05) | in-progress | implementor | active 1 | 0 / 0 / 0 | Acceptance gate: no open task; 17 delivered task(s) await acceptance |
 | [PA-ING-06](roadmap/r-01-pa-ingestion.md#pa-ing-06) | in-progress | implementor | active 1 | 0 / 0 / 0 | Acceptance gate: no open task; 21 delivered task(s) await acceptance |
-| [PA-ING-07](roadmap/r-01-pa-ingestion.md#pa-ing-07) | in-progress | tech-lead | active 1 | 4 / 0 / 0 | 471 in progress; next member 473 - Project evidenced import monitor state |
+| [PA-ING-07](roadmap/r-01-pa-ingestion.md#pa-ing-07) | in-progress | tech-lead | active 1 | 3 / 0 / 0 | 471 in progress; next member 474 - Render the shared managed Import Monitor |
 | [IA-01](roadmap/r-03-identity-access.md#ia-01) | in-progress | tech-lead | active 1 | 0 / 0 / 0 | Acceptance gate: no open task; 4 delivered task(s) await acceptance |
 | [M03](roadmap/r-02-m03-release.md#m03) | blocked | maintainer | active 1 | 2 / 0 / 2 | Maintainer publishes the PR workflow, runs the hosted pilot, and supplies the registry and rollback inputs |
 | [TRR-01](roadmap/r-04-theiss-row-reduction.md#trr-01) | in-progress | tech-lead | active 3, rejected 1 | 2 / 1 / 1 | 448 - Make a corpus-scale APPEND startable: the append-overlap pass must not outlive the execution lease |
@@ -297,7 +297,7 @@ flowchart TD
     m_PA_ING_07["PA-ING-07 · Shared managed Import Monitor · in-progress"]
     o_OBJ_025["OBJ-025 · active"]
     t_472["472 · done · research"]
-    t_473["473 · pending · implementation"]
+    t_473["473 · done · implementation"]
     t_474["474 · pending · implementation"]
     t_475["475 · pending · verification"]
     b_471 ==> t_472
@@ -314,11 +314,11 @@ flowchart TD
     classDef objective fill:#fef3c7,stroke:#d97706,color:#000000
     classDef task fill:#cfe8ff,stroke:#2f6f9f,color:#000000
     class b_471 batch
-    class t_472 done
+    class t_472,t_473 done
     class g_stage_OBJ_025 gate
     class m_PA_ING_07 milestone
     class o_OBJ_025 objective
-    class t_473,t_474,t_475 task
+    class t_474,t_475 task
 ```
 
 #### Batch 471 internal order
@@ -326,7 +326,7 @@ flowchart TD
 ```mermaid
 flowchart LR
     t_472["472 · done · research"]
-    t_473["473 · pending · implementation"]
+    t_473["473 · done · implementation"]
     t_474["474 · pending · implementation"]
     t_475["475 · pending · verification"]
     t_472 --> t_473
@@ -334,8 +334,8 @@ flowchart LR
     t_474 --> t_475
     classDef done fill:#e8f5e9,stroke:#2e7d32,color:#1b5e20
     classDef task fill:#cfe8ff,stroke:#2f6f9f,color:#000000
-    class t_472 done
-    class t_473,t_474,t_475 task
+    class t_472,t_473 done
+    class t_474,t_475 task
 ```
 
 ### IA-01 · Identity and access remediation
@@ -1010,7 +1010,7 @@ flowchart LR
     t_470["470 · done · verification"]
     t_471["471 · in_progress · batch"]
     t_472["472 · done · research"]
-    t_473["473 · pending · implementation"]
+    t_473["473 · done · implementation"]
     t_474["474 · pending · implementation"]
     t_475["475 · pending · verification"]
     t_476["476 · ready · bugfix"]
@@ -1259,9 +1259,9 @@ flowchart LR
     classDef task fill:#cfe8ff,stroke:#2f6f9f,color:#000000
     class g_external_282_0,g_external_413_0,g_external_435_0,g_external_458_0,g_milestone_M03,g_unresolved_028_0,g_unresolved_106_0,g_unresolved_154_0,g_unresolved_187_0 blocker
     class t_216,t_309,t_314,t_359,t_360 cancelled
-    class t_028,t_106,t_154,t_187,t_208,t_209,t_248,t_251,t_259,t_260,t_262,t_263,t_264,t_265,t_267,t_268,t_269,t_270,t_271,t_273,t_274,t_275,t_276,t_277,t_278,t_279,t_280,t_281,t_282,t_283,t_284,t_289,t_290,t_293,t_294,t_295,t_296,t_301,t_302,t_306,t_307,t_308,t_310,t_311,t_312,t_313,t_315,t_318,t_319,t_320,t_321,t_322,t_323,t_324,t_325,t_326,t_327,t_328,t_329,t_330,t_331,t_332,t_333,t_334,t_335,t_336,t_337,t_340,t_341,t_342,t_343,t_344,t_345,t_346,t_347,t_348,t_349,t_350,t_351,t_352,t_353,t_354,t_355,t_356,t_357,t_358,t_361,t_363,t_364,t_366,t_367,t_368,t_369,t_370,t_371,t_372,t_373,t_374,t_375,t_376,t_377,t_378,t_379,t_380,t_381,t_405,t_406,t_407,t_408,t_409,t_410,t_411,t_412,t_434,t_436,t_456,t_457,t_458,t_460,t_462,t_463,t_464,t_465,t_466,t_467,t_468,t_469,t_470,t_472 done
+    class t_028,t_106,t_154,t_187,t_208,t_209,t_248,t_251,t_259,t_260,t_262,t_263,t_264,t_265,t_267,t_268,t_269,t_270,t_271,t_273,t_274,t_275,t_276,t_277,t_278,t_279,t_280,t_281,t_282,t_283,t_284,t_289,t_290,t_293,t_294,t_295,t_296,t_301,t_302,t_306,t_307,t_308,t_310,t_311,t_312,t_313,t_315,t_318,t_319,t_320,t_321,t_322,t_323,t_324,t_325,t_326,t_327,t_328,t_329,t_330,t_331,t_332,t_333,t_334,t_335,t_336,t_337,t_340,t_341,t_342,t_343,t_344,t_345,t_346,t_347,t_348,t_349,t_350,t_351,t_352,t_353,t_354,t_355,t_356,t_357,t_358,t_361,t_363,t_364,t_366,t_367,t_368,t_369,t_370,t_371,t_372,t_373,t_374,t_375,t_376,t_377,t_378,t_379,t_380,t_381,t_405,t_406,t_407,t_408,t_409,t_410,t_411,t_412,t_434,t_436,t_456,t_457,t_458,t_460,t_462,t_463,t_464,t_465,t_466,t_467,t_468,t_469,t_470,t_472,t_473 done
     class g_receipt_210_1,g_receipt_216_0,g_receipt_216_1 gate
-    class t_210,t_252,t_316,t_338,t_362,t_365,t_382,t_413,t_414,t_435,t_443,t_446,t_447,t_448,t_449,t_450,t_471,t_473,t_474,t_475,t_476 task
+    class t_210,t_252,t_316,t_338,t_362,t_365,t_382,t_413,t_414,t_435,t_443,t_446,t_447,t_448,t_449,t_450,t_471,t_474,t_475,t_476 task
 ```
 
 ## Legend

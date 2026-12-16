@@ -30,6 +30,7 @@ import type { components } from '../api/generated/api'
  * the wire contract stays the single authority for their types.
  */
 type GeneratedBatchStatus = components['schemas']['BatchStatus']
+type GeneratedBatchMemberStatus = components['schemas']['BatchMemberStatus']
 
 /**
  * What the managed server is doing now (task 350).
@@ -168,6 +169,15 @@ export interface BatchMemberStatus {
    * clock. Present only for ``PREPARED``/``COMPLETED`` members.
    */
   prepared_at?: string | null
+  /**
+   * The measured stored/uploaded compressed bytes the producer recorded for
+   * this member; ``null`` or absent when not observed (declared, failed before
+   * storage, legacy row). Never ``0`` for an unobserved member.
+   *
+   * Derived from the generated contract, which declares the field optional and
+   * nullable so a legacy payload without it stays valid.
+   */
+  compressed_bytes?: GeneratedBatchMemberStatus['compressed_bytes']
 }
 
 /** The complete batch status returned by every batch operation. */
@@ -243,7 +253,10 @@ export interface BatchStatus {
   stage_started_at?: GeneratedBatchStatus['stage_started_at']
   /** The current attempt's observed stage boundaries, ordered by start. */
   stages?: BatchStageSpan[]
-  /** How many executions preceded the current attempt; ``null`` when unknown. */
+  /**
+   * How many execution claims the batch has recorded, including the current
+   * claim; ``null`` when unknown or legacy.
+   */
   attempts?: GeneratedBatchStatus['attempts']
 }
 

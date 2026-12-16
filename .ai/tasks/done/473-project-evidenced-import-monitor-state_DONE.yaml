@@ -3,7 +3,7 @@ title: Project evidenced import monitor state
 roadmap_milestone: PA-ING-07
 objective: OBJ-025
 type: implementation
-status: pending
+status: done
 priority: normal
 risk: medium
 executor: frontend-implementor
@@ -225,3 +225,61 @@ amendments:
       amendment): add the controller snapshot seam when the projection consumes retained draft/transfer/observation
       state, plus the OpenAPI/generated TypeScript contract files and schema/contract/view-model test files that
       implement the additive field and its proof. The original four target paths stay verbatim in superseded.
+closure:
+  state: done
+  closed_by: implementor
+  closed_at: '2026-12-16'
+  revision: f1faf7fbe6b861e9ddf1194d278229c76948788c
+  evidence:
+    - >-
+      Failing-before evidence recorded against the pre-fix tree: .ai/tmp/473/fe-failing-before.log
+      (.\Makefile.ps1 fe-test-fast managedBatchState.test.ts apiDtoContract.test.ts: 20 failed, 84
+      passed - missing resolveImportMonitor/resolveImportMonitorDiagnostics, terminal closed-span
+      fallback, stale freeze and missing OpenAPI compressed_bytes) and .ai/tmp/473/backend-failing-before.log
+      (KeyError compressed_bytes in BatchMemberStatus and the status response).
+    - >-
+      View-model and diagnostics proof: .\Makefile.ps1 fe-test-fast managedBatchState.test.ts
+      managedBatchObservation.test.ts apiDtoContract.test.ts -> 3 test files passed, 170 tests passed
+      (log .ai/tmp/473/fe-test-fast.log). Cases cover one stable row per selected/authoritative member
+      joined by ordinal/draftId/memberId without basename identity; transfer/preparation separation;
+      selected versus stored complete-only bytes with absent/null unavailable never 0; attempts as
+      recorded claim count including the current claim with past-attempt timings unavailable and the
+      preserved-confirmation-pause caveat; terminal closed spans independent of view.stage; active
+      timings anchored to the accepted snapshot and frozen at view.at on non-healthy observation
+      signals; action-required user wait kept distinct from measured service stages; publication
+      indeterminate until settled; confirmed result quality with zero/unavailable source no
+      proportion; fixed-allowlist diagnostics exclusions for filenames, draftId, File/local sizes,
+      blank-cell columns/samples, failure.detail, fault/capability text, notice text, digests/load
+      tuple, business dates and scope/auth identifiers; and structural assignability of the live
+      ManagedBatchSnapshot.
+    - >-
+      Backend schema/service/API and contract parity: .\Makefile.ps1 test-select
+      tests/dashboard_packages/test_batch_api.py tests/dashboard_packages/test_batch_runtime_verification.py
+      tests/dashboard_packages/test_batch_stage_timing.py -> 97 passed (log .ai/tmp/473/test-select.log),
+      including optional nullable non-negative BatchMemberStatus.compressed_bytes mapped from the
+      already-loaded member row, legacy payload validation, observed bytes after upload, OpenAPI
+      optional/nullable/minimum assertions and the 11-member payload growth budget.
+      .\Makefile.ps1 config-check --contracts -> clean exit 0 (log
+      .ai/tmp/473/config-check-contracts.log); npm --prefix frontend run build -> clean
+      (log .ai/tmp/473/frontend-build.log); targeted eslint on changed frontend files clean
+      (.ai/tmp/473/frontend-eslint.log).
+    - >-
+      Pinned SQL statement proof before (.ai/tmp/473/sql-before.log) and after
+      (.ai/tmp/473/sql-after.log) the mapping: admin status 6 SELECT, admin capability 9 SELECT;
+      non-admin status 7 SELECT, non-admin capability 10 SELECT (+1 DashboardAccess), unchanged in
+      both runs. The member SELECT already carried compressed_bytes; the projection adds zero SQL
+      statements, reads, scans, requests, storage or migrations. Contract artifacts regenerated
+      with the pinned test-app exporter and host generate script.
+    - >-
+      Documentation updated: docs/03-processing/processing-api.md "Managed batch stage and timing"
+      records BatchMemberStatus.compressed_bytes provenance and unavailable/complete-only semantics
+      and corrects attempts (recorded claims including the current one) and stages (preserved
+      confirmation_started_at can merge a prior pause; spans are not complete per-attempt history).
+      Open task 448 (.ai/tasks/todo/448-append-overlap-outlives-the-execution-lease.yaml) shares
+      that section and was inspected only: its record and its APPEND-overlap-lease paragraph were
+      not edited.
+    - >-
+      No rendered UI/layout change belongs to this task (pure projection, contract and query
+      proof); desktop/mobile captures belong to tasks 474 and 475. The additive required
+      BatchMemberView.compressedBytes field required a one-field update to the existing
+      BatchProgress.test.tsx member fixture so tsc -b stays clean.

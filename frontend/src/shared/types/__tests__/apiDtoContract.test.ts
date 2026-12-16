@@ -16,6 +16,7 @@ import type {
   UploadResponse,
   UserProfile,
 } from '../api.types'
+import type { BatchMemberStatus } from '../ingestionBatch.types'
 import { ProcessingStatus, UserRole } from '../enums'
 
 // ---------------------------------------------------------------------------
@@ -45,6 +46,9 @@ interface SchemaNode {
   enum?: string[]
   required?: string[]
   properties?: Record<string, SchemaNode>
+  anyOf?: SchemaNode[]
+  type?: string
+  minimum?: number
 }
 
 interface OpenApiDocument {
@@ -155,5 +159,22 @@ describe('generated wire DTO derivation', () => {
       .toEqual(Object.values(ProcessingStatus).slice().sort())
     expect([...(document.components.schemas.UserRole.enum ?? [])].sort())
       .toEqual(Object.values(UserRole).slice().sort())
+  })
+
+  it('pins the optional measured stored bytes on BatchMemberStatus', () => {
+    expectTypeOf<BatchMemberStatus['compressed_bytes']>()
+      .toEqualTypeOf<components['schemas']['BatchMemberStatus']['compressed_bytes']>()
+
+    const document = readOpenApiDocument()
+    const member = document.components.schemas.BatchMemberStatus
+    const field = member.properties?.compressed_bytes
+    expect(field).toBeDefined()
+    expect(member.required ?? []).not.toContain('compressed_bytes')
+    // Optional nullable integer, never negative: a legacy payload may omit it
+    // and an unobserved member may carry null, never a fabricated 0.
+    expect((field?.anyOf ?? []).map((variant) => variant.type).sort())
+      .toEqual(['integer', 'null'])
+    const integer = (field?.anyOf ?? []).find((variant) => variant.type === 'integer')
+    expect(integer?.minimum).toBe(0)
   })
 })

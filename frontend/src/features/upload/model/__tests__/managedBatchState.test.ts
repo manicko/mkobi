@@ -1,5 +1,6 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, expectTypeOf, it } from 'vitest'
 import {
+  ErrorCode,
   FileExtensionEnum,
   IngestionBatchStatus,
   IngestionCleanupStatus,
@@ -24,6 +25,8 @@ import {
   resolveBatchInventory,
   resolveBatchView,
   resolveFinalizationPresentation,
+  resolveImportMonitor,
+  resolveImportMonitorDiagnostics,
   resolveOverlapReport,
   resolveStagePresentation,
   UNESTABLISHED_TRANSFER_LABEL,
@@ -32,8 +35,10 @@ import {
   type BatchViewInput,
   type BatchViewResult,
   type BatchViewSuccess,
+  type ImportMonitorSnapshotInput,
   type ManagedBatchUploadPolicy,
 } from '../managedBatchState'
+import type { ManagedBatchSnapshot } from '../useManagedBatchController'
 
 // ---------------------------------------------------------------------------
 // The managed batch state model is the pure, deterministic core shared by the
@@ -1665,5 +1670,872 @@ describe('stage presentation', () => {
     expect(formatDuration(5_000)).toBe('5s')
     expect(formatDuration(65_000)).toBe('1m 05s')
     expect(formatDuration(3_725_000)).toBe('1h 02m')
+  })
+
+  it('keeps terminal closed spans when the server published no current stage', () => {
+    const batch = status({
+      status: IngestionBatchStatus.COMPLETED,
+      server_time: '2026-01-01T00:00:50.000Z',
+      created_at: '2026-01-01T00:00:00.000Z',
+      finished_at: '2026-01-01T00:00:50.000Z',
+      stage: null,
+      stage_started_at: null,
+      stages: [
+        { stage: 'admitting', started_at: '2026-01-01T00:00:00.000Z', ended_at: '2026-01-01T00:00:10.000Z' },
+        { stage: 'queued', started_at: '2026-01-01T00:00:10.000Z', ended_at: '2026-01-01T00:00:15.000Z' },
+        { stage: 'preparing', started_at: '2026-01-01T00:00:15.000Z', ended_at: '2026-01-01T00:00:40.000Z' },
+        { stage: 'finalizing', started_at: '2026-01-01T00:00:40.000Z', ended_at: '2026-01-01T00:00:50.000Z' },
+      ],
+      attempts: 1,
+    })
+    const value = shown(view({ batch }))
+    const presentation = resolveStagePresentation(value, OBSERVED_AT + 30_000)
+
+    expect(presentation.hasStage).toBe(true)
+    expect(presentation.label).toBeNull()
+    expect(presentation.currentElapsedMs).toBeNull()
+    expect(presentation.completed.map((stage) => [stage.stage, stage.durationMs])).toEqual([
+      ['admitting', 10_000],
+      ['queued', 5_000],
+      ['preparing', 25_000],
+      ['finalizing', 10_000],
+    ])
+    expect(presentation.overallElapsedMs).toBe(50_000)
+  })
+
+  it('freezes active stage elapsed at the observation anchor when the signal is not healthy', () => {
+    const value = staged()
+
+    expect(resolveStagePresentation(value, OBSERVED_AT + 30_000, 'healthy').currentElapsedMs)
+      .toBe(35_000)
+    const stale = resolveStagePresentation(value, OBSERVED_AT + 30_000, 'transient')
+    expect(stale.hasStage).toBe(true)
+    expect(stale.currentElapsedMs).toBe(5_000)
+    expect(stale.overallElapsedMs).toBe(25_000)
+    expect(resolveStagePresentation(value, OBSERVED_AT + 30_000, null).currentElapsedMs)
+      .toBe(5_000)
+  })
+})
+
+/**
+ * The typed Import Monitor projection consumes only the accepted view, the
+ * retained draft/transfer ledger and the observation snapshot. Every case is a
+ * pure function of those inputs and the injected clock.
+ */
+describe('import monitor projection', () => {
+  const OBSERVED_AT = Date.UTC(2026, 0, 1)
+  const SERVER_TIME = '2026-01-01T00:00:25.000Z'
+
+  function sizedFile(name: string, size: number): File {
+    return new File([new Uint8Array(size)], name, { type: 'text/csv' })
+  }
+
+  function admittedDraft(file: File, index: number): BatchDraftMember {
+    const admitted = draftFileMember(DASHBOARD_ID, file, index, { now: () => 0 }, policy())
+    if (!admitted.ok) throw new Error('expected the test file to be admitted')
+    return admitted.member
+  }
+
+  function monitorSnapshot(
+    overrides: Partial<ImportMonitorSnapshotInput> = {},
+  ): ImportMonitorSnapshotInput {
+    return {
+      view: null,
+      draft: [],
+      transfer: [],
+      observation: { signal: 'healthy', stop: null, reads: 1, retries: 0 },
+      ...overrides,
+    }
+  }
+
+  function projected(
+    batch: BatchStatus,
+    snapshotOverrides: Partial<ImportMonitorSnapshotInput> = {},
+    now = OBSERVED_AT,
+  ) {
+    const snapshot = monitorSnapshot({ view: shown(view({ batch })), ...snapshotOverrides })
+    return resolveImportMonitor(snapshot, now)
+  }
+
+  function stagedBatch(overrides: Partial<BatchStatus> = {}): BatchStatus {
+    return status({
+      status: IngestionBatchStatus.PREPARING,
+      server_time: SERVER_TIME,
+      stage: 'finalizing',
+      stage_started_at: '2026-01-01T00:00:20.000Z',
+      stages: [
+        { stage: 'admitting', started_at: '2026-01-01T00:00:00.000Z', ended_at: '2026-01-01T00:00:05.000Z' },
+        { stage: 'queued', started_at: '2026-01-01T00:00:05.000Z', ended_at: '2026-01-01T00:00:10.000Z' },
+        { stage: 'preparing', started_at: '2026-01-01T00:00:10.000Z', ended_at: '2026-01-01T00:00:20.000Z' },
+        { stage: 'finalizing', started_at: '2026-01-01T00:00:20.000Z', ended_at: null },
+      ],
+      created_at: '2026-01-01T00:00:00.000Z',
+      attempts: 1,
+      ...overrides,
+    })
+  }
+
+  it('projects one stable row per selected or authoritative member without basename identity', () => {
+    const first = admittedDraft(sizedFile('part.csv', 5), 0)
+    const second = admittedDraft(sizedFile('part.csv', 7), 1)
+    const batch = status({
+      status: IngestionBatchStatus.COMPLETED,
+      members: [
+        member({
+          id: 'm-0', ordinal: 0, filename: 'part.csv',
+          status: IngestionMemberStatus.COMPLETED, compressed_bytes: 4,
+        }),
+        member({
+          id: 'm-1', ordinal: 1, filename: 'part.csv',
+          status: IngestionMemberStatus.COMPLETED, compressed_bytes: 6,
+        }),
+      ],
+      uploaded_members: 2,
+      prepared_members: 2,
+    })
+    const projection = projected(batch, {
+      draft: [first, second],
+      transfer: [
+        { ordinal: 0, draftId: first.id, memberId: 'm-0', state: 'transferred', percent: 100 },
+        { ordinal: 1, draftId: second.id, memberId: 'm-1', state: 'transferred', percent: 100 },
+      ],
+    })
+
+    expect(projection.rows.map((row) => [
+      row.ordinal, row.memberId, row.filename, row.selectedBytes, row.storedBytes, row.draftId,
+    ])).toEqual([
+      [0, 'm-0', 'part.csv', 5, 4, first.id],
+      [1, 'm-1', 'part.csv', 7, 6, second.id],
+    ])
+    expect(new Set(projection.rows.map((row) => row.key)).size).toBe(2)
+    expect(projection.rows.map((row) => row.transfer.state)).toEqual(['completed', 'completed'])
+    expect(projection.rows.map((row) => row.preparation.state)).toEqual(['completed', 'completed'])
+    expect(projection.bytes.selected).toEqual({ bytes: 12, complete: true, observed: 2, total: 2 })
+    expect(projection.bytes.stored).toEqual({ bytes: 10, complete: true, observed: 2, total: 2 })
+  })
+
+  it('keeps selected and stored totals distinct and shows no partial stored total as complete', () => {
+    const draft = admittedDraft(sizedFile('partial.csv', 5), 0)
+    const batch = status({
+      status: IngestionBatchStatus.PREPARING,
+      members: [
+        member({ id: 'm-0', ordinal: 0, status: IngestionMemberStatus.UPLOADED, compressed_bytes: 4 }),
+        member({ id: 'm-1', ordinal: 1, status: IngestionMemberStatus.DECLARED }),
+      ],
+      uploaded_members: 1,
+      prepared_members: 0,
+    })
+    const projection = projected(batch, {
+      draft: [draft],
+      transfer: [
+        { ordinal: 0, draftId: draft.id, memberId: 'm-0', state: 'transferred', percent: 100 },
+      ],
+    })
+
+    expect(projection.rows).toHaveLength(2)
+    expect(projection.rows.map((row) => row.selectedBytes)).toEqual([5, null])
+    expect(projection.rows.map((row) => row.storedBytes)).toEqual([4, null])
+    expect(projection.bytes.selected).toEqual({ bytes: null, complete: false, observed: 1, total: 2 })
+    expect(projection.bytes.stored).toEqual({ bytes: null, complete: false, observed: 1, total: 2 })
+    expect(projection.rows[1].transfer).toMatchObject({ state: 'unavailable', local: false })
+  })
+
+  it('treats absent or null observed bytes as unavailable, never zero', () => {
+    const batch = status({
+      status: IngestionBatchStatus.COMPLETED,
+      members: [
+        member({ id: 'm-0', ordinal: 0, status: IngestionMemberStatus.COMPLETED, compressed_bytes: 333 }),
+        member({ id: 'm-1', ordinal: 1, status: IngestionMemberStatus.COMPLETED, compressed_bytes: null }),
+        member({ id: 'm-2', ordinal: 2, status: IngestionMemberStatus.COMPLETED }),
+      ],
+      uploaded_members: 3,
+      prepared_members: 3,
+    })
+    const projection = projected(batch)
+
+    expect(projection.rows.map((row) => row.storedBytes)).toEqual([333, null, null])
+    expect(projection.bytes.stored).toEqual({ bytes: null, complete: false, observed: 1, total: 3 })
+    expect(projection.bytes.selected).toEqual({ bytes: null, complete: false, observed: 0, total: 3 })
+  })
+
+  it('projects a selected draft without an authoritative member without inventing server state', () => {
+    const draft = admittedDraft(sizedFile('selected.csv', 9), 0)
+    const snapshot = monitorSnapshot({ draft: [draft] })
+    const projection = resolveImportMonitor(snapshot, OBSERVED_AT)
+
+    expect(projection.batchId).toBeNull()
+    expect(projection.status).toBeNull()
+    expect(projection.counts).toBeNull()
+    expect(projection.publication.state).toBe('unavailable')
+    expect(projection.rows).toHaveLength(1)
+    expect(projection.rows[0]).toMatchObject({
+      memberId: null,
+      draftId: draft.id,
+      ordinal: 0,
+      filename: 'selected.csv',
+      selectedBytes: 9,
+      storedBytes: null,
+      counts: null,
+      failure: null,
+    })
+    expect(projection.rows[0].transfer).toMatchObject({
+      state: 'pending', percent: null, local: true, serverConfirmed: false,
+    })
+    expect(projection.rows[0].preparation).toMatchObject({
+      state: 'pending', status: null, transferred: false, elapsedMs: null,
+    })
+    expect(projection.bytes.selected).toEqual({ bytes: 9, complete: true, observed: 1, total: 1 })
+    expect(projection.bytes.stored).toEqual({ bytes: null, complete: false, observed: 0, total: 1 })
+  })
+
+  it('keeps transfer and preparation distinct across active, failure and restored states', () => {
+    const draft = admittedDraft(sizedFile('one.csv', 5), 0)
+    const activeBatch = status({
+      status: IngestionBatchStatus.PREPARING,
+      members: [member({ id: 'm-0', ordinal: 0, status: IngestionMemberStatus.UPLOADED })],
+      uploaded_members: 1,
+      prepared_members: 0,
+    })
+    const active = projected(activeBatch, {
+      draft: [draft],
+      transfer: [
+        { ordinal: 0, draftId: draft.id, memberId: 'm-0', state: 'uploading', percent: 40 },
+      ],
+    })
+    expect(active.rows[0].transfer).toMatchObject({
+      state: 'active', percent: 40, local: true, serverConfirmed: true,
+    })
+    expect(active.rows[0].preparation).toMatchObject({
+      state: 'pending', status: IngestionMemberStatus.UPLOADED, transferred: true,
+    })
+
+    const failedBatch = status({
+      status: IngestionBatchStatus.FAILED,
+      members: [
+        member({
+          id: 'm-0', ordinal: 0, status: IngestionMemberStatus.FAILED,
+          error: { code: ErrorCode.PROCESSING_FAILED, detail: 'member refused' },
+          compressed_bytes: 4,
+        }),
+      ],
+      uploaded_members: 1,
+      prepared_members: 0,
+    })
+    const failed = projected(failedBatch, {
+      draft: [draft],
+      transfer: [
+        { ordinal: 0, draftId: draft.id, memberId: 'm-0', state: 'failed', percent: 30 },
+      ],
+    })
+    expect(failed.rows[0].transfer).toMatchObject({
+      state: 'failed', percent: 30, local: true, serverConfirmed: false,
+    })
+    expect(failed.rows[0].preparation.state).toBe('failed')
+    expect(failed.rows[0].storedBytes).toBe(4)
+    expect(failed.rows[0].failure).toEqual({
+      code: ErrorCode.PROCESSING_FAILED,
+      detail: 'member refused',
+    })
+
+    const restored = projected(activeBatch)
+    expect(restored.rows[0].transfer).toMatchObject({
+      state: 'unavailable', percent: null, local: false, serverConfirmed: true,
+    })
+    expect(restored.rows[0].selectedBytes).toBeNull()
+  })
+
+  it('reports attempts as the recorded claim count including the current claim with no per-attempt history', () => {
+    const batch = status({
+      status: IngestionBatchStatus.PREPARING,
+      attempts: 2,
+      stage: 'preparing',
+      stage_started_at: '2026-01-01T00:00:10.000Z',
+      stages: [
+        { stage: 'admitting', started_at: '2026-01-01T00:00:00.000Z', ended_at: '2026-01-01T00:00:05.000Z' },
+        { stage: 'preparing', started_at: '2026-01-01T00:00:10.000Z', ended_at: null },
+      ],
+      created_at: '2026-01-01T00:00:00.000Z',
+    })
+    const projection = projected(batch)
+
+    expect(projection.attempts).toEqual({
+      recorded: 2,
+      multipleClaims: true,
+      pastAttemptTimingsAvailable: false,
+      spansFormCompleteAttemptHistory: false,
+      confirmationPauseCaveat: 'preserved_confirmation_pause_possible',
+    })
+    const single = projected(status({ attempts: null }))
+    expect(single.attempts.recorded).toBeNull()
+    expect(single.attempts.multipleClaims).toBe(false)
+  })
+
+  it('reads terminal closed spans independently of the current stage and freezes their durations', () => {
+    const batch = status({
+      status: IngestionBatchStatus.COMPLETED,
+      server_time: '2026-01-01T00:00:50.000Z',
+      created_at: '2026-01-01T00:00:00.000Z',
+      finished_at: '2026-01-01T00:00:50.000Z',
+      stage: null,
+      stage_started_at: null,
+      stages: [
+        { stage: 'admitting', started_at: '2026-01-01T00:00:00.000Z', ended_at: '2026-01-01T00:00:10.000Z' },
+        { stage: 'queued', started_at: '2026-01-01T00:00:10.000Z', ended_at: '2026-01-01T00:00:15.000Z' },
+        { stage: 'preparing', started_at: '2026-01-01T00:00:15.000Z', ended_at: '2026-01-01T00:00:40.000Z' },
+        { stage: 'finalizing', started_at: '2026-01-01T00:00:40.000Z', ended_at: '2026-01-01T00:00:50.000Z' },
+      ],
+    })
+    const projection = projected(batch, {}, OBSERVED_AT + 300_000)
+
+    expect(projection.stages.supported).toBe(true)
+    expect(projection.stages.steps.map((step) => [step.stage, step.state, step.durationMs])).toEqual([
+      ['admitting', 'completed', 10_000],
+      ['queued', 'completed', 5_000],
+      ['preparing', 'completed', 25_000],
+      ['awaiting_confirmation', 'skipped', null],
+      ['finalizing', 'completed', 10_000],
+    ])
+    expect(projection.timing).toMatchObject({
+      createdAt: '2026-01-01T00:00:00.000Z',
+      finishedAt: '2026-01-01T00:00:50.000Z',
+      overallElapsedMs: 50_000,
+      frozen: false,
+    })
+  })
+
+  it('anchors active durations to the accepted snapshot and freezes them when the signal is not healthy', () => {
+    const batch = stagedBatch()
+    const healthy = projected(batch, {}, OBSERVED_AT + 30_000)
+    expect(healthy.timing.frozen).toBe(false)
+    expect(healthy.timing.currentStageElapsedMs).toBe(35_000)
+    expect(healthy.timing.overallElapsedMs).toBe(55_000)
+    const finalizing = healthy.stages.steps.find((step) => step.stage === 'finalizing')
+    expect(finalizing).toMatchObject({ state: 'active', startedAt: '2026-01-01T00:00:20.000Z' })
+    expect(finalizing?.elapsedMs).toBe(35_000)
+
+    for (const signal of ['transient', 'transport_unknown', null] as const) {
+      const stale = projected(
+        batch,
+        { observation: { signal, stop: 'hidden', reads: 2, retries: 1 } },
+        OBSERVED_AT + 30_000,
+      )
+      expect(stale.timing.frozen).toBe(true)
+      expect(stale.timing.currentStageElapsedMs).toBe(5_000)
+      expect(stale.timing.overallElapsedMs).toBe(25_000)
+      expect(stale.stages.steps.find((step) => step.stage === 'finalizing')?.elapsedMs)
+        .toBe(5_000)
+    }
+  })
+
+  it('marks the confirmation wait as action-required user wait distinct from service time', () => {
+    const batch = status({
+      status: IngestionBatchStatus.AWAITING_CONFIRMATION,
+      server_time: '2026-01-01T00:01:00.000Z',
+      stage: 'awaiting_confirmation',
+      stage_started_at: '2026-01-01T00:00:30.000Z',
+      stages: [
+        { stage: 'admitting', started_at: '2026-01-01T00:00:00.000Z', ended_at: '2026-01-01T00:00:10.000Z' },
+        { stage: 'queued', started_at: '2026-01-01T00:00:10.000Z', ended_at: '2026-01-01T00:00:15.000Z' },
+        { stage: 'preparing', started_at: '2026-01-01T00:00:15.000Z', ended_at: '2026-01-01T00:00:30.000Z' },
+        { stage: 'awaiting_confirmation', started_at: '2026-01-01T00:00:30.000Z', ended_at: null },
+      ],
+      created_at: '2026-01-01T00:00:00.000Z',
+    })
+    const projection = projected(batch, {}, OBSERVED_AT + 30_000)
+
+    const waiting = projection.stages.steps.find((step) => step.stage === 'awaiting_confirmation')
+    expect(waiting).toMatchObject({
+      state: 'action_required',
+      userWait: true,
+      elapsedMs: 60_000,
+    })
+    expect(projection.actionRequired).toMatchObject({
+      active: true,
+      confirmation: true,
+      startedAt: '2026-01-01T00:00:30.000Z',
+      elapsedMs: 60_000,
+    })
+    expect(projection.performance.measured.map((entry) => entry.stage))
+      .toEqual(['admitting', 'queued', 'preparing'])
+    expect(projection.performance.userWaitMs).toBe(60_000)
+  })
+
+  it('labels a failed stage and future pending or skipped stages only from supported evidence', () => {
+    const failed = projected(status({
+      status: IngestionBatchStatus.FAILED,
+      server_time: '2026-01-01T00:00:20.000Z',
+      created_at: '2026-01-01T00:00:00.000Z',
+      finished_at: '2026-01-01T00:00:20.000Z',
+      stages: [
+        { stage: 'admitting', started_at: '2026-01-01T00:00:00.000Z', ended_at: '2026-01-01T00:00:10.000Z' },
+        { stage: 'preparing', started_at: '2026-01-01T00:00:10.000Z', ended_at: '2026-01-01T00:00:20.000Z' },
+      ],
+    }))
+    expect(failed.stages.steps.map((step) => [step.stage, step.state])).toEqual([
+      ['admitting', 'completed'],
+      ['preparing', 'failed'],
+      ['awaiting_confirmation', 'skipped'],
+      ['finalizing', 'skipped'],
+    ])
+
+    const live = projected(status({
+      status: IngestionBatchStatus.PREPARING,
+      server_time: SERVER_TIME,
+      stage: 'preparing',
+      stage_started_at: '2026-01-01T00:00:10.000Z',
+      stages: [
+        { stage: 'admitting', started_at: '2026-01-01T00:00:00.000Z', ended_at: '2026-01-01T00:00:05.000Z' },
+        { stage: 'queued', started_at: '2026-01-01T00:00:05.000Z', ended_at: '2026-01-01T00:00:10.000Z' },
+        { stage: 'preparing', started_at: '2026-01-01T00:00:10.000Z', ended_at: null },
+      ],
+      created_at: '2026-01-01T00:00:00.000Z',
+    }))
+    expect(live.stages.steps.map((step) => [step.stage, step.state])).toEqual([
+      ['admitting', 'completed'],
+      ['queued', 'completed'],
+      ['preparing', 'active'],
+      ['finalizing', 'pending'],
+    ])
+
+    const unsupported = projected(status({ status: IngestionBatchStatus.PREPARING }))
+    expect(unsupported.stages).toMatchObject({
+      supported: false,
+      steps: [],
+      admissionTransferOverlap: false,
+    })
+  })
+
+  it('reads only the accepted snapshot fields and leaves the local transfer duration unavailable', () => {
+    expectTypeOf<ManagedBatchSnapshot>().toMatchTypeOf<ImportMonitorSnapshotInput>()
+    const draft = admittedDraft(sizedFile('overlap.csv', 6), 0)
+    const batch = status({
+      status: IngestionBatchStatus.ADMITTING,
+      stage: 'admitting',
+      stage_started_at: '2026-01-01T00:00:00.000Z',
+      stages: [
+        { stage: 'admitting', started_at: '2026-01-01T00:00:00.000Z', ended_at: null },
+      ],
+      created_at: '2026-01-01T00:00:00.000Z',
+    })
+    const projection = resolveImportMonitor(monitorSnapshot({
+      view: shown(view({ batch, transfer: { percent: 40 } })),
+      draft: [draft],
+      transfer: [
+        { ordinal: 0, draftId: draft.id, memberId: 'm-0', state: 'uploading', percent: 40 },
+      ],
+    }), OBSERVED_AT + 10_000)
+
+    expect(projection.localTransfer).toEqual({
+      percent: 40,
+      durationMs: null,
+      durationUnavailable: true,
+      durationUnavailableReason: 'no_local_timestamps',
+      admissionOverlaps: true,
+    })
+  })
+
+  it('shows overlapping admission and local transfer only while both are active', () => {
+    const draft = admittedDraft(sizedFile('overlap.csv', 6), 0)
+    const batch = status({
+      status: IngestionBatchStatus.ADMITTING,
+      stage: 'admitting',
+      stage_started_at: '2026-01-01T00:00:00.000Z',
+      stages: [
+        { stage: 'admitting', started_at: '2026-01-01T00:00:00.000Z', ended_at: null },
+      ],
+      created_at: '2026-01-01T00:00:00.000Z',
+    })
+    const overlapping = projected(batch, {
+      draft: [draft],
+      transfer: [
+        { ordinal: 0, draftId: draft.id, memberId: 'm-0', state: 'uploading', percent: 55 },
+      ],
+    })
+    expect(overlapping.stages.admissionTransferOverlap).toBe(true)
+    expect(overlapping.stages.steps.find((step) => step.stage === 'admitting')?.overlapsTransfer)
+      .toBe(true)
+
+    const notYet = projected(batch, {
+      draft: [draft],
+      transfer: [
+        { ordinal: 0, draftId: draft.id, memberId: 'm-0', state: 'not_sent', percent: null },
+      ],
+    })
+    expect(notYet.stages.admissionTransferOverlap).toBe(false)
+  })
+
+  it('keeps publication indeterminate until a settled result and compares measured service stages only', () => {
+    const committed = status({
+      status: IngestionBatchStatus.COMPLETED,
+      server_time: '2026-01-01T00:01:40.000Z',
+      created_at: '2026-01-01T00:00:00.000Z',
+      finished_at: '2026-01-01T00:01:40.000Z',
+      stages: [
+        { stage: 'admitting', started_at: '2026-01-01T00:00:00.000Z', ended_at: '2026-01-01T00:00:05.000Z' },
+        { stage: 'queued', started_at: '2026-01-01T00:00:05.000Z', ended_at: '2026-01-01T00:00:10.000Z' },
+        { stage: 'preparing', started_at: '2026-01-01T00:00:10.000Z', ended_at: '2026-01-01T00:00:30.000Z' },
+        { stage: 'awaiting_confirmation', started_at: '2026-01-01T00:00:30.000Z', ended_at: '2026-01-01T00:01:30.000Z' },
+        { stage: 'finalizing', started_at: '2026-01-01T00:01:30.000Z', ended_at: '2026-01-01T00:01:40.000Z' },
+      ],
+      members: [
+        member({
+          id: 'm-0', ordinal: 0, status: IngestionMemberStatus.COMPLETED,
+          counts: { source_rows: 10, eligible_rows: 8, excluded_rows: 2, aggregate_rows: 4 },
+        }),
+      ],
+      uploaded_members: 1,
+      prepared_members: 1,
+      result: {
+        counts: { source_rows: 10, eligible_rows: 8, excluded_rows: 2, aggregate_rows: 4 },
+        published_revision: 3,
+        incoming_dates: ['2001-02-03'],
+      },
+    })
+    const projection = projected(committed)
+
+    expect(projection.publication).toEqual({
+      state: 'committed',
+      settled: true,
+      publishedRevision: 3,
+      counts: { source_rows: 10, eligible_rows: 8, excluded_rows: 2, aggregate_rows: 4 },
+    })
+    expect(projection.quality).toEqual({
+      counts: { source_rows: 10, eligible_rows: 8, excluded_rows: 2, aggregate_rows: 4 },
+      eligibleProportion: 0.8,
+      sourceRows: 10,
+      eligibleRows: 8,
+      excludedRows: 2,
+      aggregateRows: 4,
+    })
+    expect(projection.performance.measured.map((entry) => [entry.stage, entry.durationMs])).toEqual([
+      ['admitting', 5_000],
+      ['queued', 5_000],
+      ['preparing', 20_000],
+      ['finalizing', 10_000],
+    ])
+    expect(projection.performance.slowest).toMatchObject({ stage: 'preparing', durationMs: 20_000 })
+    expect(projection.performance.serviceMeasuredMs).toBe(40_000)
+    expect(projection.performance.userWaitMs).toBe(60_000)
+
+    const preparing = projected(status({
+      status: IngestionBatchStatus.PREPARING,
+      members: [member({ id: 'm-0', ordinal: 0, status: IngestionMemberStatus.PREPARED })],
+      uploaded_members: 1,
+      prepared_members: 1,
+    }))
+    expect(preparing.publication).toEqual({
+      state: 'indeterminate', settled: false, publishedRevision: null, counts: null,
+    })
+    expect(preparing.quality).toMatchObject({
+      counts: null, eligibleProportion: null, sourceRows: null, eligibleRows: null,
+    })
+
+    const zeroSource = projected(status({
+      status: IngestionBatchStatus.COMPLETED,
+      result: {
+        counts: { source_rows: 0, eligible_rows: 0, excluded_rows: 0, aggregate_rows: 0 },
+        published_revision: 1,
+        incoming_dates: [],
+      },
+    }))
+    expect(zeroSource.quality).toMatchObject({
+      sourceRows: 0, eligibleRows: 0, excludedRows: 0, aggregateRows: 0,
+      eligibleProportion: null,
+    })
+
+    const cancelled = projected(status({ status: IngestionBatchStatus.CANCELLED }))
+    expect(cancelled.publication).toEqual({
+      state: 'not_published', settled: true, publishedRevision: null, counts: null,
+    })
+    expect(cancelled.quality.counts).toBeNull()
+  })
+
+  it('leaves unparseable timestamps and absent values unavailable', () => {
+    const batch = status({
+      status: IngestionBatchStatus.COMPLETED,
+      server_time: 'not-a-time',
+      created_at: 'not-a-time',
+      finished_at: 'not-a-time',
+      stages: [
+        { stage: 'preparing', started_at: 'not-a-time', ended_at: 'also-not-a-time' },
+      ],
+    })
+    const projection = projected(batch, {}, OBSERVED_AT + 10_000)
+
+    expect(projection.timing.overallElapsedMs).toBeNull()
+    expect(projection.timing.currentStageElapsedMs).toBeNull()
+    expect(projection.stages.steps.find((step) => step.stage === 'preparing')).toMatchObject({
+      state: 'completed',
+      durationMs: null,
+      elapsedMs: null,
+    })
+    expect(projection.performance.measured).toEqual([])
+    expect(projection.performance.slowest).toBeNull()
+    expect(projection.performance.serviceMeasuredMs).toBeNull()
+  })
+})
+
+/**
+ * The copied diagnostics payload is built only from the fixed allowlist. Every
+ * sensitive carrier present on the view or snapshot must stay out of it.
+ */
+describe('import monitor diagnostics allowlist', () => {
+  const SECRETS = {
+    filename: 'SECRET_FILENAME_473.csv',
+    fileContent: 'SECRET_FILE_CONTENT_473',
+    storageDetail: 'SECRET_STORAGE_DETAIL_473',
+    batchDetail: 'SECRET_BATCH_DETAIL_473',
+    cleanupDetail: 'SECRET_CLEANUP_DETAIL_473',
+    columnHeader: 'SECRET_COLUMN_473',
+    sampleHeader: 'SECRET_SAMPLE_473',
+    digest: 'SECRET_DIGEST_473',
+    faultMessage: 'SECRET_FAULT_473',
+    capabilityMessage: 'SECRET_CAPABILITY_473',
+    actorId: 'SECRET_ACTOR_473',
+    dashboardId: 'SECRET_DASHBOARD_473',
+    businessDate: '2001-02-03',
+  }
+
+  function diagnosticView() {
+    const file = new File(
+      [SECRETS.fileContent.padEnd(5419, 'x')],
+      SECRETS.filename,
+      { type: 'text/csv' },
+    )
+    const draft = draftFileMember(
+      DASHBOARD_ID,
+      file,
+      0,
+      { now: () => 0 },
+      policy(),
+    )
+    if (!draft.ok) throw new Error('expected the diagnostics file to be admitted')
+    const batch = status({
+      status: IngestionBatchStatus.COMPLETED,
+      dashboard_id: DASHBOARD_ID,
+      server_time: '2026-01-01T00:00:50.000Z',
+      created_at: '2026-01-01T00:00:00.000Z',
+      finished_at: '2026-01-01T00:00:50.000Z',
+      incoming_dates: [SECRETS.businessDate],
+      overlap: {
+        level: 'key_overlap',
+        confirmation_required: true,
+        digest: SECRETS.digest,
+        incoming_dates: [SECRETS.businessDate],
+        overlapping_dates: [SECRETS.businessDate],
+        aggregate_rows: {
+          incoming: 1, matching: 1, new: 0, identical: 0, per_graph: [],
+        },
+        excluded_chart_ids: [],
+      },
+      members: [
+        member({
+          id: 'm-0', ordinal: 0, filename: SECRETS.filename,
+          status: IngestionMemberStatus.COMPLETED,
+          compressed_bytes: 424242,
+          error: { code: ErrorCode.PROCESSING_FAILED, detail: SECRETS.batchDetail },
+          blank_numeric_cells: {
+            affected_rows: 3,
+            blank_cells: 4,
+            columns: [{ header: SECRETS.columnHeader, count: 3 }],
+            samples: [{ record_ordinal: 2, columns: [SECRETS.sampleHeader] }],
+            details_truncated: false,
+          },
+        }),
+      ],
+      uploaded_members: 1,
+      prepared_members: 1,
+      cleanup_status: IngestionCleanupStatus.FAILED,
+      cleanup_error: { code: ErrorCode.INTERNAL_ERROR, detail: SECRETS.cleanupDetail },
+      error: { code: ErrorCode.PROCESSING_FAILED, detail: SECRETS.batchDetail },
+      result: {
+        counts: { source_rows: 10, eligible_rows: 8, excluded_rows: 2, aggregate_rows: 4 },
+        published_revision: 3,
+        incoming_dates: [SECRETS.businessDate],
+      },
+      attempts: 2,
+      stages: [
+        { stage: 'admitting', started_at: '2026-01-01T00:00:00.000Z', ended_at: '2026-01-01T00:00:10.000Z' },
+        { stage: 'preparing', started_at: '2026-01-01T00:00:10.000Z', ended_at: '2026-01-01T00:00:50.000Z' },
+      ],
+    })
+    const viewResult = view({ batch })
+    return {
+      draft,
+      viewResult,
+      snapshot: {
+        view: viewResult,
+        draft: [draft.member],
+        transfer: [{
+          ordinal: 0,
+          draftId: draft.member.id,
+          memberId: 'm-0',
+          filename: SECRETS.filename,
+          state: 'transferred' as const,
+          percent: 100,
+        }],
+        observation: { signal: 'healthy' as const, stop: null, reads: 1, retries: 0 },
+        actorId: SECRETS.actorId,
+        dashboardId: SECRETS.dashboardId,
+        sessionRevision: 98765,
+        fault: { message: SECRETS.faultMessage },
+        capability: {
+          status: 'unavailable',
+          failure: { message: SECRETS.capabilityMessage },
+        },
+        overlap: { digest: SECRETS.digest },
+      },
+    }
+  }
+
+  it('serializes only the fixed allowlist fields', () => {
+    const { viewResult } = diagnosticView()
+    const payload = resolveImportMonitorDiagnostics({ view: viewResult })
+
+    expect(payload).toMatchObject({
+      batch_id: BATCH_ID,
+      generation: 1,
+      status: IngestionBatchStatus.COMPLETED,
+      phase: 'completed',
+      code: 'ok',
+      terminal: true,
+      attempts: 2,
+      timing: {
+        created_at: '2026-01-01T00:00:00.000Z',
+        finished_at: '2026-01-01T00:00:50.000Z',
+        server_time: '2026-01-01T00:00:50.000Z',
+        observed_at: '2026-01-01T00:00:00.000Z',
+        stage: null,
+        stage_started_at: null,
+        closed_spans: [
+          {
+            stage: 'admitting',
+            started_at: '2026-01-01T00:00:00.000Z',
+            ended_at: '2026-01-01T00:00:10.000Z',
+            duration_ms: 10_000,
+          },
+          {
+            stage: 'preparing',
+            started_at: '2026-01-01T00:00:10.000Z',
+            ended_at: '2026-01-01T00:00:50.000Z',
+            duration_ms: 40_000,
+          },
+        ],
+      },
+      counts: { total: 1, uploaded: 1, prepared: 1, completed: 1, failed: 0 },
+      result: {
+        published_revision: 3,
+        counts: { source_rows: 10, eligible_rows: 8, excluded_rows: 2, aggregate_rows: 4 },
+      },
+      errors: {
+        batch_code: ErrorCode.PROCESSING_FAILED,
+        cleanup_code: ErrorCode.INTERNAL_ERROR,
+        cleanup_status: IngestionCleanupStatus.FAILED,
+        members: [
+          {
+            ordinal: 0,
+            status: IngestionMemberStatus.COMPLETED,
+            error_code: ErrorCode.PROCESSING_FAILED,
+          },
+        ],
+      },
+    })
+    expect(Object.keys(payload).sort()).toEqual([
+      'attempts', 'batch_id', 'code', 'counts', 'errors', 'generation',
+      'phase', 'result', 'status', 'terminal', 'timing',
+    ])
+    expect(Object.keys(payload.errors).sort()).toEqual([
+      'batch_code', 'cleanup_code', 'cleanup_status', 'members',
+    ])
+    expect(Object.keys(payload.timing ?? {}).sort()).toEqual([
+      'closed_spans', 'created_at', 'finished_at', 'observed_at',
+      'server_time', 'stage', 'stage_started_at',
+    ])
+    expect(Object.keys(payload.result ?? {}).sort()).toEqual(['counts', 'published_revision'])
+  })
+
+  it('excludes filenames, draftId, files and sizes, raw details, notices, digests, dates and scope identifiers', () => {
+    const { snapshot, draft, viewResult } = diagnosticView()
+    const serialized = JSON.stringify(resolveImportMonitorDiagnostics(snapshot))
+
+    for (const secret of [
+      SECRETS.filename,
+      SECRETS.fileContent,
+      SECRETS.batchDetail,
+      SECRETS.cleanupDetail,
+      SECRETS.columnHeader,
+      SECRETS.sampleHeader,
+      SECRETS.digest,
+      SECRETS.businessDate,
+      SECRETS.actorId,
+      SECRETS.dashboardId,
+      draft.member.id,
+      '5419',
+    ]) {
+      expect(serialized).not.toContain(secret)
+    }
+    // The view's notice message embeds the filename/column header; neither the
+    // notice text nor its key may be copied.
+    const notice = viewResult.ok ? viewResult.notices[0]?.message ?? '' : ''
+    if (notice.length > 0) {
+      expect(serialized).not.toContain(notice.slice(0, 24))
+    }
+    for (const excludedKey of [
+      'filename', 'draftId', 'draft_id', 'blank_numeric_cells', 'columns',
+      'samples', 'detail', 'message', 'digest', 'incoming_dates', 'overlap',
+      'load', 'warning_revision', 'actorId', 'actor_id', 'dashboardId',
+      'dashboard_id', 'sessionRevision', 'session_revision', 'file', 'size',
+    ]) {
+      expect(serialized).not.toContain(`"${excludedKey}"`)
+    }
+  })
+
+  it('excludes the load confirmation tuple from an awaiting-confirmation view', () => {
+    const report = overlap('key_overlap', true)
+    const pending = awaitingStatus(report)
+    const awaiting = shown(view({ batch: pending, overlap: resolveOverlapReport({ batch: pending }) }))
+    expect(awaiting.loadEnabled).toBe(true)
+    const serialized = JSON.stringify(resolveImportMonitorDiagnostics({ view: awaiting }))
+
+    expect(serialized).not.toContain(report.digest)
+    expect(serialized).not.toContain('2026-01-05')
+    expect(serialized).not.toContain('warning_revision')
+    expect(serialized).not.toContain('"load"')
+  })
+
+  it('also excludes fault and capability failure text carried only by the snapshot', () => {
+    const { snapshot } = diagnosticView()
+    const snapshotCarriers = {
+      view: snapshot.view,
+      fault: snapshot.fault,
+      capability: snapshot.capability,
+      notice: snapshot.view.ok === true ? snapshot.view.notices : [],
+    }
+    const serialized = JSON.stringify(resolveImportMonitorDiagnostics(snapshotCarriers))
+
+    expect(serialized).not.toContain(SECRETS.faultMessage)
+    expect(serialized).not.toContain(SECRETS.capabilityMessage)
+  })
+
+  it('returns a null-shaped allowlist payload when no accepted view exists', () => {
+    const payload = resolveImportMonitorDiagnostics({ view: null })
+    expect(payload).toEqual({
+      batch_id: null,
+      generation: null,
+      status: null,
+      phase: null,
+      code: null,
+      terminal: null,
+      attempts: null,
+      timing: null,
+      counts: null,
+      result: null,
+      errors: {
+        batch_code: null,
+        cleanup_code: null,
+        cleanup_status: null,
+        members: [],
+      },
+    })
   })
 })

@@ -1221,11 +1221,78 @@ def test_openapi_exposes_the_observation_window_on_batch_status():
         assert optional not in required
     member_schema = schema["components"]["schemas"]["BatchMemberStatus"]
     member_required = member_schema.get("required", [])
-    for optional in ("preparing_started_at", "prepared_at"):
+    for optional in ("preparing_started_at", "prepared_at", "compressed_bytes"):
         assert optional in member_schema["properties"]
         assert optional not in member_required
+    compressed_bytes = member_schema["properties"]["compressed_bytes"]
+    compressed_variants = compressed_bytes.get("anyOf", [])
+    assert {"integer", "null"} <= {
+        variant.get("type") for variant in compressed_variants
+    }
+    integer_variant = next(
+        variant for variant in compressed_variants if variant.get("type") == "integer"
+    )
+    assert integer_variant.get("minimum") == 0
     stage_schema = schema["components"]["schemas"]["BatchStageSpan"]
     assert {"stage", "started_at", "ended_at"} <= set(stage_schema["properties"])
+
+
+async def test_status_projects_the_observed_member_compressed_bytes(api_case):
+    """Status yields each member's stored compressed bytes from the loaded row.
+
+    The value is unobserved (``null`` or absent) before the upload, equals the
+    received compressed bytes afterwards, and survives a status read.
+    """
+    client, base, case = api_case
+    maker, _, _, _ = case
+    created = await _create_one_member(client, base)
+    assert created["members"][0].get("compressed_bytes") is None
+    batch = base + "/ingestion-batches/" + created["id"]
+    member = batch + "/members/" + created["members"][0]["id"]
+    payload = input_bytes([source_row()])
+    uploaded = await client.put(
+        member,
+        files={"file": ("observed.csv", payload, "text/csv")},
+    )
+    assert uploaded.status_code == 200, uploaded.text
+    assert uploaded.json()["members"][0]["compressed_bytes"] == len(payload)
+
+    fetched = await client.get(batch)
+    assert fetched.status_code == 200, fetched.text
+    assert fetched.json()["members"][0]["compressed_bytes"] == len(payload)
+    async with maker() as db:
+        recorded = await db.scalar(
+            select(IngestionBatchMember.compressed_bytes).where(
+                IngestionBatchMember.batch_id == UUID(created["id"])
+            )
+        )
+    assert recorded == len(payload)
+
+
+def test_member_status_compressed_bytes_is_optional_nullable_and_non_negative():
+    """Legacy payloads stay valid; invalid negative observations are rejected."""
+    from pydantic import ValidationError
+
+    from mkobi.models.ingestion_batch import BatchMemberStatus
+
+    field = BatchMemberStatus.model_fields["compressed_bytes"]
+    assert not field.is_required() and field.default is None
+
+    legacy = {
+        "id": uuid4(),
+        "ordinal": 0,
+        "filename": "legacy.csv",
+        "extension": "csv",
+        "status": "declared",
+    }
+    assert BatchMemberStatus.model_validate(legacy).compressed_bytes is None
+    observed = BatchMemberStatus.model_validate({**legacy, "compressed_bytes": 333})
+    assert observed.compressed_bytes == 333
+    zero = BatchMemberStatus.model_validate({**legacy, "compressed_bytes": 0})
+    assert zero.compressed_bytes == 0
+    for rejected in (-1, "not-an-integer"):
+        with pytest.raises(ValidationError):
+            BatchMemberStatus.model_validate({**legacy, "compressed_bytes": rejected})
 
 
 async def _stored_policy(maker, batch_id):
