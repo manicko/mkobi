@@ -3,7 +3,7 @@ title: Verify import monitor observation sources
 roadmap_milestone: PA-ING-07
 objective: OBJ-025
 type: research
-status: pending
+status: done
 priority: normal
 risk: low
 executor: researcher
@@ -102,3 +102,99 @@ amendments:
       (description, acceptance_criteria, files, documentation_impact, acceptance_evidence, tests_to_run) and on
       474 and 475, with 473 carrying the matching attributed files amendment required by the closure contract.
       No acceptance criterion changed.
+research_verdict: go-with-changes
+residual_items:
+  - id: IM-02
+    disposition: reopen 473
+    owner: frontend-implementor
+    detail: >-
+      Terminal closed spans from view.stages/createdAt/finishedAt independently of current stage, stale
+      elapsed frozen at view.at, criteria in 473 amended (report sections 2, 2.1 and 8.1).
+  - id: IM-03
+    disposition: reopen 473
+    owner: frontend-implementor
+    detail: >-
+      Optional nullable BatchMemberStatus.compressed_bytes: int | None = Field(default=None, ge=0)
+      from the already-loaded member row, 0 added SQL/reads/scans/requests/storage/migrations,
+      unavailable fallback never 0, complete-only totals, contracts updated; 473 amended (report
+      sections 1.2, 5.1 and 8.1).
+  - id: IM-04
+    disposition: reopen 473
+    owner: frontend-implementor
+    detail: >-
+      Fixed allowlist diagnostics serializer and exclusion tests in 473, copy-safe presentation in 474;
+      both amended (report sections 5.2, 8.1 and 8.2).
+  - id: IM-06
+    disposition: reopen 475
+    owner: independent-validator
+    detail: >-
+      Pinned baselines/parity recipe, deterministic read schedule, derived theiss-small fixture and
+      frontend fixture bound, terminal/stale/diagnostics/legacy verification, durable report under
+      .ai/tasks/validation/ mapped to 471 AC1-AC3 and OBJ-025/C1-C3; 475 amended (report sections 4,
+      5.1, 5.3 and 8.3).
+  - id: F-472-01
+    disposition: reopen 473
+    owner: frontend-implementor
+    detail: >-
+      Honest attempts wording (counts current claim too), past-attempt timings unavailable, mixed
+      preserved-confirmation span caveat, conditional processing-api wording correction coordinated
+      with task 448 (report sections 3.2, 8.1 and 8.4).
+  - id: F-472-02
+    disposition: reopen 473
+    owner: frontend-implementor
+    detail: >-
+      Projection input over accepted view plus retained draft/transfer/observation snapshot, controller
+      snapshot seam added to files, selected sizes only while File retained, local transfer duration
+      unavailable without local-only measurement, no clock mixing (report sections 1.1, 3.1 and 8.1).
+  - id: F-472-03
+    disposition: reopen 474
+    owner: frontend-implementor
+    detail: >-
+      Supported restoration boundary documented in upload-ui.md (mounted lane/dialog hide-reopen
+      exposes snapshot; full page reload creates new lane with no prior batch/detail) and verified in
+      475 (report sections 1.1, 3.1, 4 and 8.2).
+  - id: F-472-04
+    disposition: reopen 475
+    owner: independent-validator
+    detail: >-
+      Derived theiss-small fixture pattern plus package-independent frontend fixture, absence of second
+      registered production package recorded as bound, no test-only TRUSTED_PACKAGES entry (report
+      sections 4 and 8.3).
+  - id: F-472-05
+    disposition: reopen 473
+    owner: frontend-implementor
+    detail: >-
+      Diagnostics allowlist explicitly excludes and tests exclusion of draftId (embeds filename),
+      filenames, File/sizes, blank-cell headers/samples, raw failure.detail/fault.message/capability
+      text, notice text, digests/tokens, business dates and scope/auth ids; 474 copies only allowlisted
+      payload (report sections 5.2 and 8.2).
+closure:
+  state: done
+  closed_by: implementor
+  closed_at: '2026-12-16'
+  revision: 9c01174a736bbec6c627702ba48a8ea27a85113e
+  evidence:
+    - >-
+      Durable report copy .ai/research/472-verify-import-monitor-observation-sources.md is byte-identical
+      to the signed .ai/tmp/472/report.md, SHA-256
+      fc60ec294380f8591b5a09e9b6d15924e3ea25d2eca64af7cf640f6f05816872.
+    - >-
+      Pinned source matrix, sampled status fixtures, SQL baseline fixtures and parity baseline recipe
+      under .ai/tmp/472/ (fixtures/status-sql-baseline.txt, fixtures/capability-sql-baseline.txt,
+      fixtures/completed-status.json, fixtures/awaiting-confirmation-status.json,
+      fixtures/admitting-status.json, fixtures/queued-status.json, fixtures/member-rows.json, probe/).
+    - >-
+      Baseline checks executed at 9c01174a736bbec6c627702ba48a8ea27a85113e: ".\Makefile.ps1 test-select
+      tests/dashboard_packages/test_batch_api.py
+      tests/dashboard_packages/test_batch_runtime_verification.py" -> 84 passed (log
+      .ai/tmp/472/test-select-baseline.log); ".\Makefile.ps1 fe-test-fast managedBatchState.test.ts
+      managedBatchObservation.test.ts" -> 2 test files passed, 143 tests passed (log
+      .ai/tmp/472/fe-test-fast-baseline.log).
+    - >-
+      Verdict go-with-changes returned with every material finding disposed in residual_items; the
+      attributed amendments to 473, 474 and 475 were applied by REPLAN commit
+      0d5993e70c2182442baf60fef12d800971873f48 (473 carries the attributed files amendment required
+      for the closure contract).
+    - >-
+      No new task was required: all residual dispositions map to existing open batch 471 members 473
+      (IM-02, IM-03, IM-04, F-472-01, F-472-02, F-472-05), 474 (F-472-03) and 475 (IM-06, F-472-04).
