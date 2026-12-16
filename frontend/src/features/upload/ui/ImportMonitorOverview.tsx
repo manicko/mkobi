@@ -121,18 +121,20 @@ function Metric({
       <Typography component="dt" variant="caption" color="textSecondary">
         {label}
       </Typography>
-      <Typography
-        component="dd"
-        variant="body1"
-        sx={{ m: 0, fontWeight: 600, fontVariantNumeric: 'tabular-nums', wordBreak: 'break-word' }}
-      >
-        {value}
-      </Typography>
-      {note !== undefined && (
-        <Typography variant="caption" color="textSecondary" component="span">
-          {note}
+      <Box component="dd" sx={{ m: 0 }}>
+        <Typography
+          component="span"
+          variant="body1"
+          sx={{ display: 'block', fontWeight: 600, fontVariantNumeric: 'tabular-nums', wordBreak: 'break-word' }}
+        >
+          {value}
         </Typography>
-      )}
+        {note !== undefined && (
+          <Typography variant="caption" color="textSecondary" component="span" sx={{ display: 'block' }}>
+            {note}
+          </Typography>
+        )}
+      </Box>
     </Box>
   )
 }

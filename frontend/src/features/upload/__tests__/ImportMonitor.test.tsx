@@ -196,7 +196,9 @@ function renderMonitor(
 
 function metricValue(metrics: HTMLElement, label: string): string {
   const term = within(metrics).getByText(label)
-  return term.nextElementSibling?.textContent ?? ''
+  const definition = term.nextElementSibling
+  if (definition === null) return ''
+  return definition.firstElementChild?.textContent ?? definition.textContent ?? ''
 }
 
 afterEach(() => {
@@ -274,6 +276,62 @@ describe('shared Import Monitor surface', { timeout: 10_000 }, () => {
     const completeMetrics = screen.getByLabelText('Import summary metrics')
     expect(metricValue(completeMetrics, 'Selected size')).toBe('360 bytes')
     expect(metricValue(completeMetrics, 'Stored size')).toBe('300 bytes')
+  })
+
+  it('keeps the Import summary metrics definition list structurally valid with labels, values and notes', () => {
+    renderMonitor(snapshot({
+      phase: 'draft',
+      batchId: null,
+      draft: [draftMember(0, 'a.csv', 120)],
+      view: null,
+    }))
+
+    const metrics = screen.getByLabelText('Import summary metrics')
+    expect(metrics.tagName).toBe('DL')
+    const groups = Array.from(metrics.children)
+    expect(groups).toHaveLength(5)
+    for (const group of groups) {
+      expect(group.tagName).toBe('DIV')
+      expect(Array.from(group.children).map((child) => child.tagName)).toEqual(['DT', 'DD'])
+    }
+
+    const labels = ['Files selected', 'Selected size', 'Stored size', 'Elapsed', 'Attempts recorded']
+    for (const label of labels) {
+      const term = within(metrics).getByText(label)
+      expect(term.tagName).toBe('DT')
+      const definition = term.nextElementSibling
+      expect(definition?.tagName).toBe('DD')
+      expect(metricValue(metrics, label)).not.toBe('')
+    }
+    expect(metricValue(metrics, 'Selected size')).toBe('120 bytes')
+    const selectedDefinition = within(metrics).getByText('Selected size').nextElementSibling
+    expect(selectedDefinition).toHaveTextContent('All selected files observed')
+    expect(metrics).toHaveTextContent('Local selection')
+  })
+
+  it('makes the files table scroll container a labelled keyboard-focusable region with a visible focus ring', () => {
+    renderMonitor(snapshot({ phase: 'draft', batchId: null, draft: [], view: null }))
+
+    const scroll = screen.getByRole('region', { name: 'Import files table scroll area' })
+    expect(scroll).toBe(screen.getByTestId('import-files-scroll'))
+    expect(scroll).toHaveAttribute('tabindex', '0')
+    scroll.focus()
+    expect(scroll).toHaveFocus()
+
+    const table = within(scroll).getByRole('table', { name: 'Import files' })
+    expect(table).toHaveClass('MuiTable-stickyHeader')
+    expect(screen.getAllByRole('table')).toHaveLength(1)
+    expect(scroll).toHaveTextContent('No files selected.')
+
+    const styles = Array.from(document.querySelectorAll('style'))
+      .map((node) => node.textContent ?? '')
+      .join('\n')
+    const focusRing = Array.from(scroll.classList).some((className) => {
+      const selector = `.${className}:focus-visible`
+      const rule = styles.match(new RegExp(`${selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*\\{[^}]*\\}`))
+      return rule !== null && /outline/.test(rule[0])
+    })
+    expect(focusRing).toBe(true)
   })
 
   it('renders absent restored evidence as unavailable instead of zero', () => {

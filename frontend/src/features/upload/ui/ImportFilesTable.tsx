@@ -176,6 +176,9 @@ export function ImportFilesTable({
 
       <TableContainer
         data-testid="import-files-scroll"
+        role="region"
+        aria-label="Import files table scroll area"
+        tabIndex={0}
         sx={{
           maxWidth: '100%',
           width: '100%',
@@ -184,6 +187,11 @@ export function ImportFilesTable({
           border: '1px solid',
           borderColor: 'divider',
           borderRadius: 1,
+          '&:focus-visible': {
+            outline: '2px solid',
+            outlineColor: 'primary.main',
+            outlineOffset: 2,
+          },
         }}
       >
         <Table

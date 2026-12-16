@@ -3,7 +3,7 @@ title: Rework Import Monitor accessibility markup and keyboard focus
 roadmap_milestone: PA-ING-07
 objective: OBJ-025
 type: implementation
-status: pending
+status: done
 priority: high
 risk: medium
 executor: frontend-implementor
@@ -91,3 +91,43 @@ files:
       - type: symbol
         name: ImportFilesTable
   - path: frontend/src/features/upload/__tests__/ImportMonitor.test.tsx
+closure:
+  state: done
+  closed_by: implementor
+  closed_at: '2026-12-16'
+  revision: 3ca303696e3104ee4222f25e181cb506f5629ee4
+  evidence:
+    - >-
+      Failing-before evidence at the pre-fix working tree based on revision
+      3ca303696e3104ee4222f25e181cb506f5629ee4: new markup and keyboard regression tests
+      executed before production edits failed 2 of 14 focused tests
+      (.ai/tmp/477/failing-before.log) - the summary <dl> wrapper admitted a direct SPAN note
+      (DT, DD, SPAN) and the files-table scroll container exposed no labelled focusable
+      region.
+    - >-
+      Passing focused tests after the minimal markup/focus change: ".\Makefile.ps1
+      fe-test-fast ImportMonitor.test.tsx ManagedBatchUploadModal.test.tsx
+      BatchProgress.test.tsx" -> 3 test files, 91 tests passed
+      (.ai/tmp/477/focused-tests.log); ImportMonitor.test.tsx alone -> 14 passed
+      (.ai/tmp/477/import-monitor-test.log), including the two new markup/keyboard assertions
+      and existing terminal/action-required truthfulness and table semantics cases.
+    - >-
+      Frontend build and lint: "npm --prefix frontend run build" -> clean exit 0
+      (.ai/tmp/477/frontend-build.log); ".\Makefile.ps1 fe-lint" -> clean exit 0
+      (.ai/tmp/477/fe-lint.log).
+    - >-
+      Import summary metrics <dl> carries aria-label "Import summary metrics" and only DIV
+      children containing a DT/DD pair, with labels, values and notes inside DD (no div > span
+      direct note); the files-table TableContainer data-testid="import-files-scroll" is a
+      labelled region "Import files table scroll area" with tabIndex 0 and a focus-visible
+      outline while preserving the single table aria-label "Import files", sticky header,
+      overflow container and horizontal containment.
+    - >-
+      Task 476 terminal action-required and user-wait truthfulness is preserved (terminal
+      views without confirmation wait still render no Action required or User wait text); the
+      diff is confined to frontend/src/features/upload/ui/ImportMonitorOverview.tsx,
+      frontend/src/features/upload/ui/ImportFilesTable.tsx and
+      frontend/src/features/upload/__tests__/ImportMonitor.test.tsx with no API, DTO,
+      controller, observation policy, request, SQL read, source scan, storage, migration,
+      dependency, documentation or legacy path change. Rendered browser/axe re-evidence and
+      the integrated report remain with task 475.
