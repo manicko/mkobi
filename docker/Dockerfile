@@ -11,7 +11,7 @@
 # downloaded to a file and checked against ``UV_INSTALLER_SHA256`` before it
 # runs. Neither is a floating input.
 #
-# What floats: the three ``apt-get install`` blocks resolve the Debian archive
+# What floats: the four ``apt-get install`` blocks resolve the Debian archive
 # as it exists at build time. The archive is signed and fetched over TLS, but
 # the package versions are not pinned, so two builds of the same commit can
 # carry different APT payload versions. Pinning them would require a maintained
@@ -39,24 +39,28 @@ FROM node:24-alpine@sha256:c20202e30389495313c0525dea9595a486ff2b09dda6bdf40bf95
 
 WORKDIR /app/frontend
 
-# Copy package files first for layer caching
+# Copy package files and source. node_modules is provided by a native BuildKit
+# cache mount during the build instead of an immutable ~915 MB intermediate
+# layer: a lockfile change updates the cache mount in place rather than
+# retaining another large never-used layer. The npm cache mount keeps the
+# download cache out of the image layer too.
 COPY frontend/package*.json ./
-
-# Install dependencies (no cache mount - must persist to image layer for npm run build)
-RUN npm ci
-
-# Copy frontend source and build
 COPY frontend/ ./
-RUN npm run build
+RUN --mount=type=cache,target=/root/.npm \
+    --mount=type=cache,target=/app/frontend/node_modules,sharing=locked \
+    npm ci && npm run build
 
 # -----------------------------------------------------------------------------
-# Stage: base - Stable Python 3.12 on Debian Bookworm (FAST mirrors)
-# Includes build tools for dev/test stages
+# Stage: python-common - Shared Python runtime base for dev/test/prod
 # -----------------------------------------------------------------------------
+# Both the development/test ``base`` and the minimal ``prod-base`` derive from
+# this stage so the pinned Python base, Debian mirror configuration, checksum
+# verified uv installation, non-root user and workdir are built once and shared
+# by the native BuildKit layer cache instead of being duplicated per image.
 # Pinned by digest (resolved from the registry on 2026-10-05 with
 # ``docker buildx imagetools inspect python:3.12-slim-bookworm --format '{{.Manifest.Digest}}'``).
 # The tag is retained for human readability; the digest is the build input.
-FROM python:3.12-slim-bookworm@sha256:54c85f3c47607a77f32adec749d3c81d1348bf25833671f512b26a9b6d778cb3 AS base
+FROM python:3.12-slim-bookworm@sha256:54c85f3c47607a77f32adec749d3c81d1348bf25833671f512b26a9b6d778cb3 AS python-common
 
 # Debian mirror policy (RULED: state it, do not invent it).
 # Default: ``deb.debian.org``, the upstream Debian archive, which is correct for
@@ -78,13 +82,12 @@ RUN rm -f /etc/apt/sources.list.d/*.sources && \
     echo "deb http://${DEBIAN_MIRROR}/debian-security bookworm-security main" >> /etc/apt/sources.list && \
     echo "deb http://${DEBIAN_MIRROR}/debian bookworm-updates main" >> /etc/apt/sources.list
 
-# Install system deps (build-essential and libpq-dev for compilation)
-RUN apt-get update && apt-get install -y --no-install-recommends \
-    build-essential \
-    libpq-dev \
-    libmagic1 \
-    curl \
-    && rm -rf /var/lib/apt/lists/*
+# Install only curl here: the checksum-verified uv installer below needs it,
+# and both base and prod-base inherit curl for their runtime healthchecks.
+RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
+    --mount=type=cache,target=/var/lib/apt/lists,sharing=locked \
+    apt-get update && apt-get install -y --no-install-recommends \
+    curl
 
 # Install uv via the official installer with an integrity check.
 # UV_VERSION pins the *path* of the installer (the version whose script runs),
@@ -107,48 +110,37 @@ WORKDIR /app
 RUN addgroup --system app && adduser --system --group app
 
 # -----------------------------------------------------------------------------
+# Stage: base - Stable Python 3.12 on Debian Bookworm (FAST mirrors)
+# Includes build tools for dev/test stages
+# -----------------------------------------------------------------------------
+FROM python-common AS base
+
+# Install system deps (build-essential and libpq-dev for compilation).
+# BuildKit cache mounts keep apt archives and package lists out of the image
+# layer and reusable across cache misses without a custom cache manager.
+# curl is inherited from python-common.
+RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
+    --mount=type=cache,target=/var/lib/apt/lists,sharing=locked \
+    apt-get update && apt-get install -y --no-install-recommends \
+    build-essential \
+    libpq-dev \
+    libmagic1
+
+# -----------------------------------------------------------------------------
 # Stage: prod-base - Minimal runtime base for production
 # Contains only runtime dependencies (no build tools)
 # -----------------------------------------------------------------------------
-# Pinned by digest (resolved from the registry on 2026-10-05, same command as base).
-FROM python:3.12-slim-bookworm@sha256:54c85f3c47607a77f32adec749d3c81d1348bf25833671f512b26a9b6d778cb3 AS prod-base
+# Same pinned Python base, mirror policy and uv installation as ``base`` via
+# ``python-common``; only the runtime package set differs.
+FROM python-common AS prod-base
 
-# Debian mirror policy: see the ``base`` stage above. Same default, same
-# operator-override contract; kept on both stages because they are independent
-# images and a mirror override must apply to each.
-ARG DEBIAN_MIRROR=deb.debian.org
-
-ENV PYTHONDONTWRITEBYTECODE=1 \
-    PYTHONUNBUFFERED=1
-
-# Configure Debian mirror
-RUN rm -f /etc/apt/sources.list.d/*.sources && \
-    echo "deb http://${DEBIAN_MIRROR}/debian bookworm main" > /etc/apt/sources.list && \
-    echo "deb http://${DEBIAN_MIRROR}/debian-security bookworm-security main" >> /etc/apt/sources.list && \
-    echo "deb http://${DEBIAN_MIRROR}/debian bookworm-updates main" >> /etc/apt/sources.list
-
-# Install only runtime dependencies (libpq5 for PostgreSQL, curl for healthcheck)
-RUN apt-get update && apt-get install -y --no-install-recommends \
+# Install only runtime dependencies (libpq5 and libmagic1 for the app,
+# curl inherited from python-common for the healthcheck)
+RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
+    --mount=type=cache,target=/var/lib/apt/lists,sharing=locked \
+    apt-get update && apt-get install -y --no-install-recommends \
     libpq5 \
-    libmagic1 \
-    curl \
-    && rm -rf /var/lib/apt/lists/*
-
-# Install uv via the official installer with an integrity check. See the base
-# stage for why the checksum check exists; the same version and checksum govern
-# both stages so dev/test and prod resolve to the same uv.
-ARG UV_VERSION=0.11.16
-ARG UV_INSTALLER_SHA256=b9f925505899533f36a3acfdf8684c661ff2d5c8735f759fca768367b5996123
-RUN curl -LsSf "https://astral.sh/uv/${UV_VERSION}/install.sh" -o /tmp/uv-install.sh && \
-    echo "${UV_INSTALLER_SHA256}  /tmp/uv-install.sh" | sha256sum -c - && \
-    sh /tmp/uv-install.sh && \
-    rm -f /tmp/uv-install.sh
-ENV PATH="/root/.local/bin:${PATH}"
-
-WORKDIR /app
-
-# Create non-root user
-RUN addgroup --system app && adduser --system --group app
+    libmagic1
 
 # Create data directories with proper permissions for non-root user
 RUN mkdir -p /app/data/uploads /app/data/logs /app/data/tmp_uploads && \
@@ -160,10 +152,17 @@ RUN mkdir -p /app/data/uploads /app/data/logs /app/data/tmp_uploads && \
 # -----------------------------------------------------------------------------
 FROM base AS dev
 
-# Copy dependency files FIRST for layer caching
+# Install locked dependencies before copying source: source edits never
+# invalidate the dependency layer, and the native BuildKit cache mount keeps
+# uv's package cache outside the image layer.
 COPY pyproject.toml uv.lock README.md ./
+RUN --mount=type=cache,target=/root/.cache/uv \
+    uv sync --frozen --no-install-project
+
+# Copy project source and install the project itself (editable).
 COPY src/ ./src/
-RUN uv sync --frozen
+RUN --mount=type=cache,target=/root/.cache/uv \
+    uv sync --frozen
 
 # Add venv to PATH so uvicorn/uvicorn are found
 ENV PATH="/app/.venv/bin:${PATH}"
@@ -198,22 +197,32 @@ FROM base AS test
 # and the production stage must stay Git-free, so the package is installed here
 # and nowhere else. Same apt pattern as the ``base`` stage.
 USER root
-RUN apt-get update && apt-get install -y --no-install-recommends \
-    git \
-    && rm -rf /var/lib/apt/lists/*
+RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
+    --mount=type=cache,target=/var/lib/apt/lists,sharing=locked \
+    apt-get update && apt-get install -y --no-install-recommends \
+    git
 
+# Install locked dependencies before source/tests for layer caching.
 COPY pyproject.toml uv.lock README.md ./
-COPY src/ ./src/
-RUN uv sync --frozen
+RUN --mount=type=cache,target=/root/.cache/uv \
+    uv sync --frozen --no-install-project
 ENV PATH="/app/.venv/bin:${PATH}"
+
+# Copy source and install the project itself (editable).
+COPY src/ ./src/
+RUN --mount=type=cache,target=/root/.cache/uv \
+    uv sync --frozen
 
 COPY tests/ ./tests/
 COPY alembic/ ./alembic/
 COPY alembic.ini ./
 
 # Compose files are asserted by tests/test_config.py (worker command and
-# healthcheck wiring), so the test image carries them for inspection.
+# healthcheck wiring), so the test image carries them for inspection. The
+# root-relative .dockerignore is carried for the build-efficiency regression
+# test's context-hygiene assertions.
 COPY docker/docker-compose.yml docker/docker-compose.override.yml ./docker/
+COPY .dockerignore ./
 
 RUN mkdir -p /app/data/uploads /app/data/logs /app/data/tmp_uploads && \
     chown -R app:app /app/data
@@ -252,12 +261,18 @@ RUN test -f /usr/share/nginx/html/index.html || \
 # -----------------------------------------------------------------------------
 FROM prod-base AS prod
 
+# Install only production dependencies before copying source: a source edit
+# reuses this dependency layer. The BuildKit cache mount keeps uv's package
+# cache outside the image layer.
 COPY pyproject.toml uv.lock README.md ./
-COPY src/ ./src/
-
-# Install only production dependencies
-RUN uv sync --frozen --no-dev
+RUN --mount=type=cache,target=/root/.cache/uv \
+    uv sync --frozen --no-dev --no-install-project
 ENV PATH="/app/.venv/bin:${PATH}"
+
+# Copy project source and install the project itself (editable).
+COPY src/ ./src/
+RUN --mount=type=cache,target=/root/.cache/uv \
+    uv sync --frozen --no-dev
 
 # Copy frontend build artifacts from frontend-builder stage
 COPY --from=frontend-builder /app/frontend/dist ./frontend/dist

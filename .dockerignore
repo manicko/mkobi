@@ -77,6 +77,18 @@ backups/
 # Internal audit and planning artefacts
 .ai/
 
+# Agent workflow, CI and internal editor metadata are mounted read-only by the
+# test stack where a test needs them; they are never copied into an image and
+# would otherwise inflate every build context and source.local cache record.
+.agents/
+.github/
+.opencode/
+.codex/
+
+# Local Docker secrets/TLS material must never enter a build context.
+docker/secrets/
+docker/nginx/tls/
+
 # Docker files (prevent recursive copy and reduce context)
 docker/Dockerfile
 # docker/docker-compose.yml and docker/docker-compose.override.yml are NOT

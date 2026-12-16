@@ -13,11 +13,13 @@ FROM node:24-alpine@sha256:c20202e30389495313c0525dea9595a486ff2b09dda6bdf40bf95
 
 WORKDIR /app
 
-# Copy package files first for layer caching
+# Copy package files first for layer caching; source changes never invalidate
+# the dependency install layer.
 COPY frontend/package*.json ./
 
-# Install dependencies in-container (avoids Windows gRPC FUSE issues)
-RUN npm ci
+# Install dependencies in-container (avoids Windows gRPC FUSE issues). The
+# BuildKit cache mount keeps the npm download cache out of the image layer.
+RUN --mount=type=cache,target=/root/.npm npm ci
 
 # Copy source code
 COPY frontend/ ./

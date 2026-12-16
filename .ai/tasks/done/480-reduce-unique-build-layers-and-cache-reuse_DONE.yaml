@@ -1,0 +1,241 @@
+id: '480'
+title: Reduce unique build layers and measure Docker cache reuse
+type: implementation
+status: done
+priority: high
+risk: medium
+roadmap_milestone: MAINT-02
+objective: OBJ-026
+executor: implementor
+verification_owner: validator
+depends_on:
+  - '477'
+  - '478'
+  - '479'
+batch_parent: '476'
+source_reference: .ai/plans/108-development-docker-resource-lifecycle.md
+source_section: Findings and baseline evidence
+source_findings:
+  - DR-05
+description: >-
+  Separately investigate and reduce the hundreds of megabytes of unique layers produced per build
+  using the measurements and attribution from research 477. Optimize Dockerfile stage/layer
+  ordering, dependency reuse and shared-image reuse while preserving isolation of parallel worktrees,
+  pinned base digests and integrity checks, the reproducibility recipe and every runtime/test/dev
+  image contract. Measure cache reuse and unique-layer bytes before and after under identical inputs
+  and record the result; do not claim absolute cache invariance. Serialized after 479 because both
+  touch Compose build/image declarations and shared Docker build inputs; use native BuildKit cache
+  behavior and the budgets configured by 479 rather than a custom cache manager or global prune. Do
+  not change product behaviour, application code, database schema, Qdrant or unrelated docs.
+acceptance_criteria:
+  - 'Before/after measurements at the same pinned revision, input set and build driver record per-build unique layer bytes, reused layer bytes, cache-hit/reuse efficiency, image sizes and build duration; the dominant unique-layer causes and the applied changes are quantified, with any unmeasured value reported as unmeasured rather than estimated as fact.'
+  - 'Changes are confined to Docker build inputs and preserve every stage contract (frontend-builder, base, prod-base, dev, test, prod, frontend-nginx and the frontend dev image), pinned digest/integrity checks, runtime contents, non-root user, healthcheck/build commands and worktree image-tag isolation; no product code or database schema changes.'
+  - 'Shared cache management uses native BuildKit GC and the declared budgets from 479; no per-finish or per-build global prune is added; a repeated build demonstrates bounded growth and retained build efficiency without losing reproducibility or isolation.'
+  - 'A focused regression test pins the measurable build/layer or cache-reuse contract and the existing config/build-related tests and roadmap check remain green; if the reduction cannot meet the declared bound the measured residual is reported with owner and re-entry condition.'
+acceptance_evidence:
+  - Pinned before/after measurement report with layer-size and cache-reuse data, Dockerfile/build-input diff, stage-contract checks, build/test output and regression test result at the tested revision.
+tests_to_run:
+  - .\Makefile.ps1 test-select tests/test_docker_build_efficiency.py tests/test_config.py tests/test_makefile_worktree_isolation.py
+  - .\Makefile.ps1 test-fast
+  - .\Makefile.ps1 check
+out_of_scope:
+  - Product code/behaviour, database schema, Qdrant, unrelated documentation, custom cache manager or global prune, and lifecycle cleanup semantics owned by 479.
+documentation_impact:
+  no_impact_reason: Task 482 documents the measured build-cache and layer-reuse contract; this task changes build inputs and evidence only.
+files:
+  - path: docker/Dockerfile
+    targets:
+      - type: stage
+        name: frontend-builder
+      - type: stage
+        name: base
+      - type: stage
+        name: prod-base
+      - type: stage
+        name: dev
+      - type: stage
+        name: test
+      - type: stage
+        name: prod
+      - type: stage
+        name: frontend-nginx
+  - path: docker/Dockerfile.frontend.dev
+  - path: .dockerignore
+  - path: docker/docker-compose.yml
+    targets:
+      - type: configuration_key
+        name: services.app.build
+      - type: configuration_key
+        name: services.migrate.build
+      - type: configuration_key
+        name: services.rq-worker.build
+  - path: docker/docker-compose.override.yml
+    targets:
+      - type: configuration_key
+        name: services.frontend.build
+      - type: configuration_key
+        name: services.tools.build
+  - path: docker/docker-compose.test.yml
+    targets:
+      - type: configuration_key
+        name: services.test-app.build
+      - type: configuration_key
+        name: services.test-migrate.build
+  - path: tests/test_docker_build_efficiency.py
+    targets:
+      - type: module
+        name: docker_build_efficiency_tests
+amendments:
+  - actor: tech-lead
+    date: 2026-12-16
+    field: acceptance_criteria
+    rationale: >-
+      Research 477 closed go-with-changes at revision c237c2b0025794e19b4a829c29d50108f65c7ed8
+      (report .ai/research/477-docker-resource-lifecycle.md section 6; closure residual_item
+      DR-05). Apply the measured layer-growth findings: order dependency installation and layers so
+      source changes do not invalidate dependency layers (`COPY src/` before `RUN uv sync --frozen`
+      is the dominant ~241-347 MB per-source-change cause), evaluate native cache mounts, shared
+      base reuse and frontend `npm ci` 915 MB layer cache churn, and address pinned base digest
+      rebuild churn while preserving per-worktree isolation and frozen-lock reproducibility.
+      Measure unique-layer growth and cache-reuse efficiency before and after under identical
+      pinned inputs and the actual builder/driver; shared-cache acceptance is bounded growth plus
+      retained efficiency, not absolute cache invariance. The original acceptance criteria above
+      stay unchanged.
+  - actor: tech-lead
+    date: 2026-12-16
+    field: acceptance_criteria
+    rationale: >-
+      REPLAN correction from independent validator review .ai/tmp/validator-plan-476.md at
+      observed revision 0a77325059426fce18ea9b61bf42f9f176f02f39 (F-02). `docker/Dockerfile.frontend.dev`
+      contains a single unnamed `FROM node:24-alpine@sha256:...` and no named `frontend-dev` stage;
+      the task file target is corrected to the file-level path and AC2's "frontend dev image"
+      naming is aligned to that real file-level build input, not an invented stage. Preserve every
+      real named stage contract in `docker/Dockerfile` and the file-level frontend dev image
+      contract while measuring unique-layer growth and cache reuse. The original acceptance
+      criteria above stay unchanged.
+
+closure:
+  state: done
+  closed_by: implementor
+  closed_at: 2026-12-16
+  revision: 0d87ef5b4b8a199a06c3136ef33112bd9dea24d3
+  evidence:
+    - >-
+      Before/after measurement at the same pinned source revision
+      0d87ef5b4b8a199a06c3136ef33112bd9dea24d3 (identical tracked input tree in
+      both contexts via git archive, UV_VERSION=0.11.16, same native
+      mkobi-lifecycle docker-container builder from task 479's declarative
+      policy; fresh empty builder state for each phase: before phase used
+      BuildKit v0.35.2, worker oci, overlayfs, GC policy reserved 10GiB /
+      maxUsedSpace 30GiB / minFreeSpace 5GiB / cache filter 48h and 1GiB; after
+      phase recreated the same builder and policy with an empty cache). Source
+      modification was identical in both phases: one comment line appended to
+      src/mkobi/main.py and frontend/src/main.tsx. Evidence files:
+      .ai/tmp/480/measure-before.json, measure-after.json,
+      buildx-du-before-final.jsonl, buildx-du-after-final.jsonl, logs/*.log,
+      measurement-summary.md; no values below are estimated.
+    - >-
+      Cold per-target results (Docker inspect exact bytes; durations from
+      buildx plain progress; BuildKit cache growth from docker buildx du).
+      Image sizes before -> after: dev 1,205,621,870 -> 1,195,168,776 B
+      (-10.45 MB); test 1,264,287,395 -> 1,253,847,776 B (-10.44 MB); prod
+      623,232,694 -> 614,757,231 B (-8.48 MB); frontend-nginx 118,375,654 ->
+      118,375,651 B; frontend-dev 1,397,844,639 -> 1,097,779,080 B (-300.07 MB,
+      -21.5%). Cold build durations before -> after: dev 945.96 -> 215.16 s;
+      test 400.20 -> 34.53 s; prod 279.81 -> 187.60 s; frontend-nginx 21.73 ->
+      26.75 s; frontend-dev 184.38 -> 71.46 s. Cold cache growth before ->
+      after: dev 1,210 -> 1,564 MB; test 525 -> 513 MB; prod 1,613 ->
+      1,514 MB; frontend-nginx 115 -> 115 MB; frontend-dev 1,154 -> 855 MB.
+      Network latency dominated cold durations and varied between phases; the
+      before dev cold build alone included ~432 s apt and ~418 s uv sync
+      package fetches, so layer-byte and reuse evidence is the primary
+      controlled measure, not wall-clock alone.
+    - >-
+      Source-only change results (new unique image layer bytes from baseline
+      layer digests, reuse share, BuildKit cache growth, build duration) before
+      -> after: dev new unique 353.4 -> 6.5 MB, reused share 0.6159 -> 0.9928,
+      cache growth 459 -> 11 MB, duration 216.90 -> 11.46 s; test new unique
+      359.3 -> 12.4 MB, reuse 0.6260 -> 0.9869, cache growth 472 -> 24 MB,
+      duration 220.44 -> 10.82 s; prod new unique 257.2 -> 16.3 MB, reuse
+      0.4596 -> 0.9653, cache growth 351 -> 44 MB, duration 168.23 -> 61.99 s;
+      frontend-dev new unique 6.03 -> 6.03 MB, reuse 0.9945 -> 0.9935, cache
+      growth 7 -> 8 MB, duration 9.47 -> 5.64 s; frontend-nginx new unique 0
+      -> 0 MB (100% reused layers; cache deltas -3/-4 MB are source.local
+      snapshot replacement/rounding). Before, dev/test invalidated 347 MB
+      uv sync + 3.11 MB COPY src + 3.16 MB chown + alembic, and prod
+      invalidated 241 MB uv sync + 3.11 MB COPY src + 12.9 MB dist copy;
+      after, the dependency and project layers are reused and only 3.11 MB
+      COPY src + 111 kB project-install sync + downstream copies/chown change.
+    - >-
+      BuildKit cache state at the end of each fresh-builder phase
+      (docker buildx du --format json): before 5,903.6 MB total = 5,890.4 MB
+      regular immutable layer records + 13.1 MB source.local (84 records);
+      after 4,643.9 MB total = 3,354.1 MB regular + 1,276.6 MB
+      exec.cachemount + 13.1 MB source.local (91 records). The after cache is
+      1,259.7 MB (-21.3%) smaller despite the new cache mounts, and immutable
+      regular layer bytes fell 43.1%. Cache-mount records are node_modules
+      735.0 MB, uv 343.3 MB, npm 178.4 MB, apt lists 19.9 MB, apt archive 0 MB;
+      they are mutable GC-managed native BuildKit records, not immutable
+      layers, and remain under the declared 30GiB total maxUsedSpace budget.
+      The 915.7 MB npm ci immutable layer of frontend-builder is eliminated
+      (node_modules stays in a sharing=locked cache mount during npm ci &&
+      npm run build), and frontend-dev's npm ci layer fell 916 -> 738 MB
+      because the 178.4 MB npm download cache left the layer.
+    - >-
+      Applied build-input changes are confined to docker/Dockerfile,
+      docker/Dockerfile.frontend.dev, .dockerignore and the new
+      tests/test_docker_build_efficiency.py. Dockerfile now shares one
+      python-common stage (pinned python digest, mirror configuration,
+      checksum-verified uv installer, non-root app user uid100/gid101, workdir)
+      by base and prod-base; apt installs use native BuildKit cache mounts for
+      archives and package lists; dev/test/prod copy pyproject.toml, uv.lock and
+      README.md then run uv sync --frozen [--no-dev] --no-install-project with
+      a /root/.cache/uv cache mount BEFORE COPY src/, then install the project
+      with a second frozen uv sync; frontend-builder runs npm ci && npm run
+      build with /root/.npm and sharing=locked /app/frontend/node_modules cache
+      mounts; Dockerfile.frontend.dev adds the /root/.npm cache mount; the test
+      stage carries .dockerignore for the regression test; .dockerignore
+      excludes .agents/.github/.opencode/.codex, docker/secrets and
+      docker/nginx/tls. Named stages frontend-builder, python-common, base,
+      prod-base, dev, test, prod and frontend-nginx are present with unchanged
+      external digest pins, uv checksum ordering, USER app, EXPOSE/HEALTHCHECK/
+      CMD, git-in-test-only, prod Git-free, frontend-nginx index check and
+      single unnamed frontend dev FROM. Runtime smoke checks in the built
+      images passed: import mkobi in dev/prod/test, uid/gid 100/101, curl 7.88,
+      alembic/uvicorn/venv/dist/compose/.dockerignore/node_modules present, no
+      /root/.cache/uv in prod, no npm cache in frontend-dev. No compose build
+      declarations, product code, schema, Qdrant or documentation were changed.
+    - >-
+      Regression and check results. .Makefile.ps1 test-select
+      tests/test_docker_build_efficiency.py tests/test_config.py
+      tests/test_makefile_worktree_isolation.py with BUILDX_BUILDER set to the
+      task-479 builder mkobi-lifecycle: 484 passed, 37 skipped, exit 0 (built
+      the real test image from the new Dockerfile and ran the new 24-test
+      contract module plus test_config inside the container; worktree-isolation
+      tests skip in-container because pwsh is absent). Host
+      tests/test_docker_build_efficiency.py: 24 passed; host
+      tests/test_makefile_worktree_isolation.py: 32 passed; host targeted
+      test_config BuildInputPinning/DeploymentProcessContract checks: 7 passed
+      (full host test_config additionally has 6 pre-existing libmagic host
+      environment failures; the same full module passed in the container under
+      test-select). .Makefile.ps1 test-fast: 143 passed, exit 0. Ruff check and
+      format check on the new test pass. .Makefile.ps1 check with
+      BUILDX_BUILDER=mkobi-lifecycle exited 1 solely on a pre-existing unrelated
+      lint finding F841 in tests/test_docker_resource_lifecycle.py:1084
+      (unused local `gib`, already present at base revision 0d87ef5b and in a
+      file task 480 did not modify; owner task 479, re-entry on its lint
+      remediation); typecheck (162 source files, no issues), fe-lint, fe-test
+      (2,397 tests passed), fe-build and migration-check (no new upgrade
+      operations detected) all passed, and the new module's lint/format pass.
+    - >-
+      Residuals and honesty notes: every requested before/after quantity was
+      measured for all five targets; no value is reported as measured when
+      unmeasured. Layer breakdown sizes are Docker history decimal-unit values
+      while image sizes are exact bytes and cache totals are buildx du values;
+      the native 48h/1GiB cache-mount GC filter observed 1.277 GB of cache
+      mount records before GC settles under the declared 30GiB engine budget;
+      frontend-dev's 738 MB node_modules layer remains required in that runtime
+      image; apt archive contents still float per the Dockerfile's stated
+      reproducibility recipe and rebuild on a pinned-digest refresh (owner:
+      maintainers; re-entry if apt churn returns); no absolute cache invariance
+      is claimed.
