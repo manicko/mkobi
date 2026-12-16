@@ -125,4 +125,21 @@ amendments:
       facts and no new lease/heartbeat/state registry. Document the full `audit-git-stale` ->
       `audit-worktrees` rename/move/delete/live-link update and the five-surface working-environment
       completeness contract. The original acceptance criteria above stay unchanged.
+  - actor: tech-lead
+    date: 2026-12-16
+    field: acceptance_criteria
+    rationale: >-
+      REPLAN correction from independent validator review .ai/tmp/validator-plan-476.md at
+      observed revision 0a77325059426fce18ea9b61bf42f9f176f02f39 (F-01, F-02, F-03, F-04, F-05,
+      F-06, F-07, F-08, F-09, F-10). Document the corrected contracts: configurable GC budgets
+      require the dedicated `docker-container` builder with generated `buildkitd.toml` policy; a
+      fixed-policy limitation is only an owner `pending_decision`, not an accepted substitute;
+      document the real file-level `docker/Dockerfile.frontend.dev` input (no invented
+      `frontend-dev` stage); document the intentional `fullclean` persistent-volume protection and
+      the updated `tests/test_makefile_cleanup_isolation.py` / guide behavior; separate observed
+      free-space/VHDX measurements from configurable threshold budgets and units; document
+      protected completion evidence and in-flight scratch; state that the `audit-worktrees` skill
+      consumes 479's single read-only audit mechanism; document legacy image-ID/label-set preflight
+      and absent-as-success idempotency; and record existing resume/cancellation entry paths and
+      the confirmed module/config home. The original acceptance criteria above stay unchanged.
 

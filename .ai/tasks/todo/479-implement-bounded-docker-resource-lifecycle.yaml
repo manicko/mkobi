@@ -151,4 +151,35 @@ amendments:
       keep VHDX maintenance a separate host-level operation. Deliver the unified five-surface audit
       and whole-environment cleanup completeness with non-zero incomplete outcomes. The original
       acceptance criteria above stay unchanged.
+  - actor: tech-lead
+    date: 2026-12-16
+    field: acceptance_criteria
+    rationale: >-
+      REPLAN correction from independent validator review .ai/tmp/validator-plan-476.md at
+      observed revision 0a77325059426fce18ea9b61bf42f9f176f02f39 (F-01, F-03, F-04, F-05, F-06,
+      F-07, F-08, F-09, F-10). Configurable BuildKit GC budgets must be satisfied by a dedicated
+      `docker-container` builder with a generated `buildkitd.toml` GC policy per actual
+      driver/builder; the fixed-policy limitation is not an accepted substitute. If that cannot be
+      done, task 479 must stop and record a `pending_decision` for the maintainer rather than claim
+      configurable budgets. The `fullclean` volume behavior is intentionally changed by declarative
+      protected/disposable classification: protected volumes remain untouched and the existing `-v`
+      assertion in `tests/test_makefile_cleanup_isolation.py` plus
+      `docs/11-guides/worktree-development.md` are updated consistently rather than merely kept
+      green. Measured free-space/VHDX figures are provenance, not thresholds: declare configurable
+      minimum-free/refusal budgets with units for the Docker VM and host C/D, keep VHDX host path
+      configurable and VHDX size reporting separate from the free-space threshold. Protect
+      completion evidence and in-flight scratch from temporary-artifact deletion:
+      `<primary>/.ai/tmp/worktree-integration/<key>.json`, `refs/mkobi/integrated/*`, active
+      task/session evidence and research/validation evidence under `.ai/tmp`. The read-only audit
+      command/callable implemented here is the single five-surface inventory/classification
+      implementation consumed by task 482's skill. Legacy cleanup pre-flight must verify recorded
+      image ID and expected legacy label-set match in addition to label/owner/in-use checks, use
+      the exact allowlist and treat absence as success on idempotent re-run. Existing
+      `fullclean --yes --worktree-only` and `fullclean --yes --worktree-only --allow-unmerged` are
+      the resume/cancellation entry paths unless a new command is proven necessary. Keep staged
+      evidence checkpoints for the lifecycle engine/declarative schema, Makefile finish/cleanup
+      integration, five-surface audit and whole-environment cleanup, legacy cleanup, and disk
+      budgets; no split. Confirm `.ai/tools/docker_resource_lifecycle.ps1` and
+      `docker/resource-lifecycle.json` as the single implementation homes for lifecycle, audit and
+      batch-cleanup coordination. The original acceptance criteria above stay unchanged.
 

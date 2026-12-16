@@ -60,9 +60,6 @@ files:
       - type: stage
         name: frontend-nginx
   - path: docker/Dockerfile.frontend.dev
-    targets:
-      - type: stage
-        name: frontend-dev
   - path: .dockerignore
   - path: docker/docker-compose.yml
     targets:
@@ -104,4 +101,16 @@ amendments:
       pinned inputs and the actual builder/driver; shared-cache acceptance is bounded growth plus
       retained efficiency, not absolute cache invariance. The original acceptance criteria above
       stay unchanged.
+  - actor: tech-lead
+    date: 2026-12-16
+    field: acceptance_criteria
+    rationale: >-
+      REPLAN correction from independent validator review .ai/tmp/validator-plan-476.md at
+      observed revision 0a77325059426fce18ea9b61bf42f9f176f02f39 (F-02). `docker/Dockerfile.frontend.dev`
+      contains a single unnamed `FROM node:24-alpine@sha256:...` and no named `frontend-dev` stage;
+      the task file target is corrected to the file-level path and AC2's "frontend dev image"
+      naming is aligned to that real file-level build input, not an invented stage. Preserve every
+      real named stage contract in `docker/Dockerfile` and the file-level frontend dev image
+      contract while measuring unique-layer growth and cache reuse. The original acceptance
+      criteria above stay unchanged.
 

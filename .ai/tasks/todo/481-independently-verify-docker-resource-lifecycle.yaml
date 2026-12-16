@@ -138,4 +138,23 @@ amendments:
       read-only audit, whole-environment cleanup completeness with non-zero incomplete outcomes,
       and the transformed `audit-worktrees` skill and live-link/check updates. The original
       acceptance criteria above stay unchanged.
+  - actor: tech-lead
+    date: 2026-12-16
+    field: acceptance_criteria
+    rationale: >-
+      REPLAN correction from independent validator review .ai/tmp/validator-plan-476.md at
+      observed revision 0a77325059426fce18ea9b61bf42f9f176f02f39 (F-01, F-02, F-03, F-04, F-05,
+      F-06, F-07, F-08, F-09, F-10). Verification must require configurable GC budgets via the
+      dedicated `docker-container` builder with generated `buildkitd.toml` GC policy per actual
+      driver/builder; a fixed-policy limitation is not accepted and a 479 stop with maintainer
+      `pending_decision` is reported BLOCKED, never passed. Verify 480's corrected file-level
+      `docker/Dockerfile.frontend.dev` target (no invented `frontend-dev` stage), the intentional
+      `fullclean` volume-behavior change and consistent `tests/test_makefile_cleanup_isolation.py`
+      / guide updates, configurable budget units/thresholds separate from measured observations and
+      VHDX size reporting, protected completion evidence (`<primary>/.ai/tmp/worktree-integration/<key>.json`,
+      `refs/mkobi/integrated/*`, active task/session and research/validation evidence), the single
+      479 audit implementation consumed by the 482 skill, legacy pre-flight image-ID/expected-label
+      matching with absent-as-success idempotency, existing resume/cancellation entry paths, staged
+      evidence checkpoints and the confirmed `.ai/tools/docker_resource_lifecycle.ps1` home. The
+      original acceptance criteria above stay unchanged.
 
