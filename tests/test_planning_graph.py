@@ -2050,19 +2050,14 @@ def test_live_now_block_is_the_generated_document(
 
 
 #: The integrity findings the live corpus published before the execution-batch
-#: and outcome-driven split: the seven invalid `dependency` edges and the two
-#: `milestone-continuation` rows for the milestones that already awaited
+#: and outcome-driven split that are not derived from the current corpus: the
+#: two `milestone-continuation` rows for the milestones that already awaited
 #: acceptance. They are the compatibility baseline the derivation below extends
 #: but never replaces, so a regression that drops one fails here even when the
-#: corpus would not derive it again.
+#: corpus would not derive it again. Invalid `dependency` edges are not pinned
+#: here: durable receipts and lawful acceptances retire them, so that class is
+#: derived from the loaded graph's unresolved prerequisite problems instead.
 PRE_SPLIT_FINDINGS: tuple[tuple[str, str, str], ...] = (
-    ("dependency", "028", "098"),
-    ("dependency", "106", "105"),
-    ("dependency", "154", "153"),
-    ("dependency", "187", "186"),
-    ("dependency", "210", "234"),
-    ("dependency", "216", "214"),
-    ("dependency", "216", "215"),
     ("milestone-continuation", "IA-01", ""),
     ("milestone-continuation", "PA-ING-05", ""),
 )
@@ -2092,6 +2087,10 @@ def _derived_findings(
     same reason. The expectation is therefore the named ``baseline`` plus one
     rule per class, applied to the corpus the engine just loaded:
 
+    * every unresolved prerequisite problem the loaded graph holds for a task
+      publishes exactly one ``dependency`` finding naming that reference, so a
+      durable archive receipt or a lawful cancellation that resolves a
+      historical edge is never pinned as a finding;
     * a milestone that is ``in-progress`` with no open task publishes exactly one
       ``milestone-continuation`` finding, because nothing distinguishes its
       acceptance from its abandonment;
@@ -2103,6 +2102,11 @@ def _derived_findings(
     comparison stays an equality, so no finding is tolerated silently.
     """
     expected = set(baseline)
+    for task_id in sorted(graph.tasks):
+        for resolution in graph.problems.get(task_id, ()):
+            expected.add(
+                (planning_graph.CHECK_DEPENDENCY, task_id, resolution.reference)
+            )
     for milestone_id in sorted(graph.milestones):
         if graph.milestones[milestone_id].status != "in-progress":
             continue
