@@ -1081,7 +1081,6 @@ def test_disk_budget_refuses_low_space_and_reports_vhdx_separately(tmp_path: Pat
     config_data["disk"]["docker_vm"]["minimum_free"] = {"value": 100, "unit": "GiB"}
     config_data["disk"]["host"]["minimum_free"] = {"value": 50, "unit": "GiB"}
     config_path = _write_config(tmp_path / "config.json", config_data)
-    gib = 1024**3
     body = r"""
 $highHost = { param($drive) return [long](500GB) }
 $highVm = { return [long](200GB) }
