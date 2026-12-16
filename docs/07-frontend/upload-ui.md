@@ -246,13 +246,14 @@ the dual global progress bars with:
 - **Summary.** The settled state title, server phase wording, elapsed or
   settled duration from `createdAt`/`finishedAt` or the server-anchored active
   tick, files received (or selected before admission), selected bytes versus
-  stored/observed compressed bytes, and the recorded attempt count. Selected
-  file sizes remain distinct from observed stored bytes: selected sizes exist
-  only while a local `File` is retained; absent or `null` stored bytes render
-  as unavailable (`—`), never `0`; and a stored-byte total is shown only when
-  every member has a non-null observed value. The selected total and stored
-  total are separate quantities, and neither partial sum is presented as a
-  complete total.
+  stored/observed compressed bytes, and the recorded attempt count. The metric
+  labels, values and notes form one labelled description list
+  (`Import summary metrics`). Selected file sizes remain distinct from observed
+  stored bytes: selected sizes exist only while a local `File` is retained;
+  absent or `null` stored bytes render as unavailable (`—`), never `0`; and a
+  stored-byte total is shown only when every member has a non-null observed
+  value. The selected total and stored total are separate quantities, and
+  neither partial sum is presented as a complete total.
 - **Responsive stage timeline.** An ordered semantic list of server stages
   (`admitting`, `queued`, `preparing`, `awaiting_confirmation`, `finalizing`)
   with per-step state, frozen closed-span durations and active elapsed time.
@@ -263,10 +264,12 @@ the dual global progress bars with:
   until a new accepted snapshot arrives. The recorded `attempts` count
   includes the current claim; past-attempt timings are unavailable and spans
   are observed timing, not a complete per-attempt history (a preserved
-  confirmation pause can appear in the chain). Action-required confirmation
-  wait is marked as user wait and displayed separately from service time.
-  Server admission overlapping local transfer is stated qualitatively and the
-  two clocks are never added.
+  confirmation pause can appear in the chain). An active action-required
+  confirmation wait, and a real observed confirmation-wait interval, are marked
+  as user wait and displayed separately from service time; a skipped or pending
+  confirmation step never carries the user-wait label, and a terminal outcome
+  never claims Action required. Server admission overlapping local transfer is
+  stated qualitatively and the two clocks are never added.
 - **Local transfer and publication activity.** One measured local transfer
   indicator remains, rendered only from the retained client byte ledger's
   actual percentage (`Transfer progress`); local transfer duration is
@@ -276,19 +279,23 @@ the dual global progress bars with:
   emitted, and no global byte-bar pair is reintroduced. Byte 100 of a local
   transfer is never completion.
 - **One semantic files table.** ONE table (`Import files`, `Table` with a
-  sticky header inside its own scrolling container and contained horizontal
-  overflow at narrow widths) renders every row from local selection through
-  outcome, ordered by ordinal with stable keys. Duplicate basenames remain
-  independent rows; identity never comes from parsing a filename or draft id.
-  Complete filenames are rendered. The table has distinct **Selected size**
-  and **Stored size** columns plus separate **Transfer** and **Processing**
-  statuses, per-file preparation time and in-row file errors (code and reviewed
-  detail). One batch-level failure alert stays distinct from per-row errors.
+  sticky header inside its own scrolling container) renders every row from
+  local selection through outcome, ordered by ordinal with stable keys. The
+  scroll container is a labelled, keyboard-focusable region
+  (`Import files table scroll area`) with a visible focus ring, and contains
+  horizontal overflow at narrow widths so keyboard scrolling works even when
+  the table is empty. Duplicate basenames remain independent rows; identity
+  never comes from parsing a filename or draft id. Complete filenames are
+  rendered. The table has distinct **Selected size** and **Stored size** columns
+  plus separate **Transfer** and **Processing** statuses, per-file preparation
+  time and in-row file errors (code and reviewed detail). One batch-level
+  failure alert stays distinct from per-row errors.
   The callable **Errors** filter (`All files` / `Errors (N)`, `aria-pressed`)
   narrows the same table to failed/uncertain rows. Local remove and
-  move-up/move-down controls appear before start and are disabled while the
-  draft is frozen by admission or an unresolved write. Empty states are
-  explicit.
+  move-up/move-down controls appear on every row that still holds a local draft
+  member and are disabled while the draft is frozen by admission or an
+  unresolved write; a row with no retained draft shows `—` in place of the
+  controls. Empty states are explicit.
 - **Performance breakdown.** CSS bars proportional only to measured closed
   service-stage durations, with the slowest measured stage named only from
   measured intervals. Service measured time excludes user wait and action
