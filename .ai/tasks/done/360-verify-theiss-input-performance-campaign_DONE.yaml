@@ -5,7 +5,7 @@ executor: Codex
 verification_owner: Codex
 validate_gate: pending
 type: verification
-status: pending
+status: cancelled
 priority: high
 
 depends_on:
@@ -41,3 +41,14 @@ failure_action: >-
   Return task 357 with the unmatched comparison, unproven claim or missing repeatability input.
 
 objective: OBJ-007
+
+closure:
+  state: cancelled
+  closed_by: validator
+  closed_at: '2026-12-16'
+  revision: 1d0d7a0cc089fc26751081dbc43975b4dffc1723
+  evidence:
+    - .ai/tasks/validation/1d0d7a0-implementation-validation.md
+    - >-
+      Retire the repeat timing campaign at the maintainer's instruction. Current file counts and compressed bytes reconciled with task 357. Its historical stage observations stand with the host-load and missing browser-render caveats in the report.
+    - Maintainer request of 2026-12-16 to retire obsolete verification.

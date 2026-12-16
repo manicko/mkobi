@@ -4,7 +4,7 @@ roadmap_milestone: TRR-02
 executor: Codex
 verification_owner: Codex
 type: verification
-status: pending
+status: cancelled
 validate_gate: pending
 priority: high
 depends_on: ['308']
@@ -138,3 +138,14 @@ prepared_evidence:
     - '.ai/tasks/validation/codex-verification-prep-2026-12-09.md'
 
 objective: OBJ-007
+
+closure:
+  state: cancelled
+  closed_by: validator
+  closed_at: '2026-12-16'
+  revision: 1d0d7a0cc089fc26751081dbc43975b4dffc1723
+  evidence:
+    - .ai/tasks/validation/1d0d7a0-implementation-validation.md
+    - >-
+      Retire the historical replay. The retained report has paired date-index timing and matching row counts and sums. Current focused migration checks cover downgrade and safe refusal. The original application rollback image and raw bundle were unavailable. Revisit on a change to aggregate grain or a release-specific rollback requirement.
+    - Maintainer request of 2026-12-16 to retire obsolete verification.

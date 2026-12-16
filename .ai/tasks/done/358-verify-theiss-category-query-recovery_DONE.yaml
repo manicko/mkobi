@@ -4,7 +4,7 @@ roadmap_milestone: TRR-02
 executor: Codex
 verification_owner: Codex
 type: verification
-status: pending
+status: accepted
 validate_gate: pending
 priority: high
 
@@ -44,3 +44,13 @@ failure_action: >-
   Return 341 or the cause evidence in 340 to rework with a minimal reproducer.
 
 objective: OBJ-007
+
+closure:
+  state: accepted
+  closed_by: validator
+  closed_at: '2026-12-16'
+  revision: 1d0d7a0cc089fc26751081dbc43975b4dffc1723
+  evidence:
+    - .ai/tasks/validation/1d0d7a0-implementation-validation.md
+    - >-
+      Current category options 401 recovery and genuine terminal 403 handling passed in the UI and PostgreSQL authorization checks passed. Task 358 permits closure with exact missing scope recorded. The original deployed session, category response and revision were never captured and the historical incident was not reconstructed.

@@ -1,0 +1,56 @@
+id: '476'
+title: Reset the managed weekly zoom when the accepted week domain changes
+roadmap_milestone: TRR-02
+objective: OBJ-007
+type: bugfix
+status: pending
+priority: high
+risk: medium
+executor: DeepSeek
+verification_owner: Codex
+depends_on: ['356']
+source_reference: .ai/tasks/todo/316-verify-theiss-week-start-date-labels.yaml
+source_section: Weekly label density and supported zoom behavior
+source_findings: [VI-1d0d7a0-figures-01]
+description: >-
+  On revision 1d0d7a0cc089fc26751081dbc43975b4dffc1723, a zoomed weekly plot retains
+  the old ordinal range when Apply replaces its accepted week domain. Applying a
+  three-week result with retained range 100..110 collapses the new axis to
+  [2.5, 2.5] and hides all but the last week label. Scope the visible window to
+  the accepted plotted week domain and fall back to its full range when it changes.
+files:
+  - path: frontend/src/features/dashboards/ui/charts/ManagedChartRenderer.tsx
+    targets:
+      - type: symbol
+        name: ManagedChartRenderer
+      - type: symbol
+        name: WeeklyWindowState
+  - path: frontend/src/features/dashboards/ui/charts/managedChartV2Figure.ts
+    targets:
+      - type: symbol
+        name: weeklyLabelBudget
+  - path: frontend/src/features/dashboards/ui/charts/ManagedChartRenderer.test.tsx
+    targets:
+      - type: symbol
+        name: ManagedChartRenderer
+acceptance_criteria:
+  - >-
+    In a renderer regression using the same mounted chart ID, deliver a relayout
+    with a valid 100..110 range for a long accepted result, then replace it with
+    a three-week accepted result at a fitting width. The new layout uses
+    [-0.5, 2.5] and shows all three Monday labels. Also verify a same-size
+    replacement with different week keys, since ordinal validity alone cannot
+    identify the same week domain.
+  - >-
+    Retain zoom on resize or an unrelated rerender with unchanged ordered week
+    keys. A subsequent zoom and reset work on the new domain. Keep the existing
+    same-range guard, applied-only chart inputs and full-range export figure.
+acceptance_evidence:
+  - A failing-before renderer regression and focused passing renderer and weekly figure tests.
+tests_to_run:
+  - '.\Makefile.ps1 fe-test-fast ManagedChartRenderer.test.tsx managedWeeklyDisplayLabels.test.ts'
+out_of_scope:
+  - Query shaping, chart refetch, calendar or label density policy, export layout and new browser automation.
+documentation_impact:
+  affected: []
+  no_impact_reason: The bugfix restores the existing accepted-data and weekly viewport behavior.

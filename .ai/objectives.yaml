@@ -1087,6 +1087,15 @@ objectives:
     findings:
     - OI-3
   amendments: []
+  continuation:
+    kind: pending_decision
+    title: Resolve the supported full-dashboard capacity after task 365's measured limit
+    owner: maintainer
+    decision_request: >-
+      Confirm whether 10x within 30 seconds remains the supported product requirement.
+      Task 365 measured 70.36 seconds at best and 90.76 seconds at the median with an
+      extended deadline. Keeping the requirement needs a new improvement hypothesis.
+      Changing it needs an approved amendment before verification records acceptance.
 - id: OBJ-012
   statement: 'A visible dimension notice is a separate decision (OI-5), not an accident of the coverage
     formatter. Under the shipped rule `missing_dimension_facts` disappears from the screen because its
