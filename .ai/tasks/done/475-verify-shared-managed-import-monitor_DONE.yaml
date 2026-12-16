@@ -3,7 +3,7 @@ title: Verify the shared managed Import Monitor
 roadmap_milestone: PA-ING-07
 objective: OBJ-025
 type: verification
-status: pending
+status: done
 priority: normal
 risk: low
 executor: independent-validator
@@ -168,3 +168,67 @@ amendments:
       .ai/tmp/475/report.md sections 2, 3, 5 and 9; findings F-475-01 and F-475-02): append the
       rerun obligation after rework tasks 476 and 477; the two existing evidence lines above stay
       unchanged. No acceptance criterion is weakened or rewritten.
+closure:
+  state: done
+  closed_by: validator
+  closed_at: '2026-12-16'
+  revision: '4422bc1dd457bfe9668a9305fe100ee4c4d11175'
+  evidence:
+    - >-
+      Independent rerun verdict ACCEPTED WITH ADVISORIES at pinned revision
+      4422bc1dd457bfe9668a9305fe100ee4c4d11175 (signed report .ai/tmp/475/rerun-report.md; prior
+      round report .ai/tmp/475/report.md untouched as earlier-round evidence). No blocking finding
+      remains; all amended 475 acceptance criteria are met and closure of 475 is authorized.
+    - >-
+      Durable validation report .ai/tasks/validation/471-shared-managed-import-monitor.md is a
+      byte-identical copy of .ai/tmp/475/rerun-report.md (SHA-256
+      2b3a74f02c005a051b0f801482545c7e2c0e5b720660c3b26e71398f0123b683, 46836 bytes each), mapping
+      parent 471 AC1 through AC3 and OBJ-025/C1 through C3.
+    - >-
+      Prior finding F-475-01 (terminal settled views falsely rendered Action required / user wait)
+      resolved by task 476 at commit 3ca303696e3104ee4222f25e181cb506f5629ee4; prior finding
+      F-475-02 (axe definition-list and scrollable-region-focusable violations on monitor markup)
+      resolved by task 477 at commit 4422bc1dd457bfe9668a9305fe100ee4c4d11175.
+    - >-
+      Advisory F-475-03 (publication-indeterminate wording/gating during early/awaiting states)
+      remains a recorded non-blocking advisory, owner tech-lead, no task authored and not absorbed
+      by 476/477; recorded rather than hidden.
+    - >-
+      Executed checks at the pin: backend selection 97 passed; managed fe-test-fast 6 files/295
+      passed; legacy fe-test-fast 3 files/171 passed; extra fe-test-fast 3 files/32 passed; build
+      clean; config-check --contracts clean; fe-lint clean; roadmap check 0 fail/51 pre-existing
+      warn; roadmap render tests 41 passed; retained-scan guards 2 passed; verification probe 4
+      passed (logs under .ai/tmp/475/rerun/).
+    - >-
+      Parity at the pin: admin/non-admin SQL status 6/7 SELECT and capability 9/10 SELECT
+      unchanged; zero forbidden source/retained scans; rendered network capability GET 1 then 0,
+      create 1, sequential PUT N, finalize 1, status GETs by the observation schedule only, load/
+      cancel/clear 1 each, Cancel 1, no /members/* polling, no write replay, and one dashboard
+      metadata GET plus one package-query per published revision (zero for repeated same-revision
+      observations and non-publishing runs).
+    - >-
+      Derived theiss-small fixture create/upload/finalize proven with real
+      DashboardPackageService.apply and monkeypatched _load_definition; recorded bound that
+      TRUSTED_PACKAGES holds only theiss (no second registered production package, no test-only
+      registry entry); package-independent frontend package_key fixture passed.
+    - >-
+      Rendered evidence at 1440x900 and 390x844 confirming terminal completed/failed/cancelled
+      views without a confirmation pause show no Action required or user wait claim, active
+      awaiting_confirmation measures user wait separate from service time, fresh axe-core 4.12.1
+      reports no definition-list or scrollable-region-focusable violation (only pre-existing
+      color-contrast on the header Admin button and heading-order on the dropzone h6), valid
+      summary list structure, labelled focusable scroll region with visible focus ring and
+      keyboard ArrowRight horizontal scroll for empty and 11-file tables, fixed-allowlist
+      diagnostics, restoration boundary (hide/reopen retains, full reload yields a new empty
+      lane), legacy unmanaged path unchanged, and no success chip.
+    - >-
+      Documentation verified: docs/07-frontend/upload-ui.md matches; THF-15 appended citing THF-07
+      with no edits to existing register rows; docs/03-processing/processing-api.md
+      compressed_bytes/attempts/stages matches; legacy UploadModal.tsx, uploadApi.ts and
+      UnmanagedDashboardView.tsx untouched.
+    - >-
+      Checks not run and bounds as recorded in the durable report: focused selections only, no
+      live transfer/publication fault injection, no live second-package dashboard, no direct
+      UploadModal component test at HEAD, clipboard success unproven, 11-file upload not rerun
+      end-to-end, expired and cancelled-without-wait covered by regression tests, reduced motion
+      unchanged from the prior round.
