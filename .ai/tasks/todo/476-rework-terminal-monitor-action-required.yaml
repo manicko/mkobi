@@ -1,0 +1,100 @@
+id: '476'
+title: Rework terminal monitor action-required truthfulness
+roadmap_milestone: PA-ING-07
+objective: OBJ-025
+type: implementation
+status: pending
+priority: high
+risk: medium
+executor: frontend-implementor
+depends_on:
+  - '474'
+batch_parent: '471'
+source_reference: .ai/tmp/475/report.md
+source_section: 2. Findings — F-475-01; 3. Mapping; 9. Final verdict
+source_findings:
+  - F-475-01
+description: >-
+  Rework the terminal action-required and user-wait presentation that closed tasks 473 (projection)
+  and 474 (rendering) left false. At pinned revision ea59a1df0a0f98626bf721a35c421a4c8eef3347 the
+  independent Validator observed terminal completed, failed, cancelled and expired views without
+  any real confirmation pause rendering "Action required: waiting for your confirmation. User wait
+  — (separate from service time)." and a skipped Confirmation wait step labelled "User wait
+  (separate from service time)", contradicting the accepted terminal API status (parent 471 AC2,
+  474 AC6, 473 AC3, OBJ-025/C2). In the 473 projection only an actual open or active
+  awaiting_confirmation step (or an observed confirmation wait span) may carry userWait; skipped or
+  pending future confirmation steps must not and must contribute no user wait. In the 474
+  rendering, Action required may render only from projection.actionRequired.active (or a genuinely
+  active waiting span with measured elapsed), never from any step.userWait on a skipped or pending
+  step, and user-wait text is suppressed on skipped steps. Add regression tests for terminal
+  completed, failed, cancelled and expired views without confirmation wait. ImportMonitorOverview.tsx
+  is shared with task 477, which depends on this task, so keep the edit on this task's seams before
+  the accessibility rework. No new read, request, storage, controller, observation or contract
+  change belongs to this task; rendered re-verification stays with task 475.
+acceptance_criteria:
+  - >-
+    In frontend/src/features/upload/model/managedBatchState.ts, only an observed open or active
+    awaiting_confirmation step (or an observed confirmation wait interval) carries userWait true;
+    skipped and pending awaiting_confirmation steps carry userWait false, and monitorPerformance
+    derives userWaitMs only from a real wait, so terminal completed, failed, cancelled and expired
+    views without confirmation wait report actionRequired.active false and userWaitMs null.
+  - >-
+    In ImportMonitorMetrics.tsx (PerformanceBreakdown) and ImportMonitorOverview.tsx (StageStep),
+    the Action required sentence renders only when projection.actionRequired.active is true (or a
+    genuinely active waiting span has measured elapsed), never from any step.userWait on a skipped
+    step, and the User wait label is suppressed on skipped and pending steps so settled terminal
+    views no longer claim action required or user wait.
+  - >-
+    Regression tests in managedBatchState.test.ts and ImportMonitor.test.tsx cover terminal
+    completed, failed, cancelled and expired views without confirmation wait (asserting no skipped
+    step userWait, actionRequired.active false, userWaitMs null and no Action required/user-wait
+    text) and keep an active awaiting_confirmation view showing Action required with measured user
+    wait distinct from measured service time.
+  - >-
+    Focused frontend tests, frontend build and lint pass; component tests pin the projection and
+    rendering behaviour without adding a dependency or changing API, controller, observation,
+    requests, SQL reads or source scans.
+acceptance_evidence:
+  - >-
+    Failing-before and passing logs for managedBatchState.test.ts and ImportMonitor.test.tsx
+    covering terminal completed, failed, cancelled and expired views and the active
+    awaiting_confirmation case, pinned to the implementation commit revision.
+  - >-
+    Logs for .\Makefile.ps1 fe-test-fast managedBatchState.test.ts ImportMonitor.test.tsx
+    BatchProgress.test.tsx, npm --prefix frontend run build and .\Makefile.ps1 fe-lint; no diff to
+    API, controller, observation lifecycle or backend query paths.
+tests_to_run:
+  - .\Makefile.ps1 fe-test-fast managedBatchState.test.ts ImportMonitor.test.tsx BatchProgress.test.tsx
+  - npm --prefix frontend run build
+  - .\Makefile.ps1 fe-lint
+documentation_impact:
+  no_impact_reason: >-
+    The managed presentation contract in docs/07-frontend/upload-ui.md already requires
+    action-required and user-wait time to stay separate from measured service time and requires
+    terminal settled evidence to be shown; this rework makes the projection and rendering agree
+    with that existing contract, so no document change is required.
+out_of_scope:
+  - F-475-02 accessible summary markup and keyboard-focusable files-table scroll region (task 477).
+  - Advisory F-475-03 publication-indeterminate wording/gating during early or awaiting states (no
+    owner decision; not authored).
+  - Rendered browser/axe re-evidence and the integrated independent re-verification report (task
+    475).
+  - API/DTO, controller, observation policy, requests, SQL reads, source scans, storage or
+    migration changes.
+files:
+  - path: frontend/src/features/upload/model/managedBatchState.ts
+    targets:
+      - type: symbol
+        name: resolveImportMonitor
+      - type: symbol
+        name: ImportMonitorStageStep
+  - path: frontend/src/features/upload/ui/ImportMonitorMetrics.tsx
+    targets:
+      - type: symbol
+        name: ImportMonitorMetrics
+  - path: frontend/src/features/upload/ui/ImportMonitorOverview.tsx
+    targets:
+      - type: symbol
+        name: ImportMonitorOverview
+  - path: frontend/src/features/upload/model/__tests__/managedBatchState.test.ts
+  - path: frontend/src/features/upload/__tests__/ImportMonitor.test.tsx

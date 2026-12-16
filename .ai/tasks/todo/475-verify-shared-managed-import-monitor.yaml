@@ -9,6 +9,8 @@ risk: low
 executor: independent-validator
 depends_on:
   - '474'
+  - '476'
+  - '477'
 batch_parent: '471'
 source_reference: .ai/plans/107-managed-import-monitor.md
 source_section: Archive requirements and findings
@@ -65,6 +67,10 @@ acceptance_evidence:
     published revision and no-write-replay evidence; derived `theiss-small` fixture plus package-independent
     frontend fixture results; `managedDashboardFence.test.tsx` and separate legacy smoke results; recorded bounds
     for the absent second registered production package and the full-page-reload restoration boundary.
+  - Rerun integrated verification at the resulting revision after rework tasks 476 (F-475-01) and 477 (F-475-02).
+    A fresh pinned report confirms terminal completed/failed/cancelled/expired views show no false action-required
+    or user-wait claim, and the monitor summary list markup plus keyboard-focusable files-table scroll region
+    produce no `definition-list` or `scrollable-region-focusable` violation at desktop and narrow widths.
 tests_to_run:
   - .\Makefile.ps1 test-select tests/dashboard_packages/test_batch_api.py tests/dashboard_packages/test_batch_runtime_verification.py
     tests/dashboard_packages/test_batch_stage_timing.py
@@ -79,6 +85,8 @@ documentation_impact:
 verifies:
   - '473'
   - '474'
+  - '476'
+  - '477'
 failure_action: Return the failing projection or UI seam to rework and rerun integrated verification.
 amendments:
   - actor: tech-lead
@@ -131,3 +139,32 @@ amendments:
       checks to the managed frontend run and add a separate legacy host smoke run (UnmanagedDashboardView.test.tsx
       and DashboardView.test.tsx; no direct UploadModal component test exists at HEAD, with backend legacy cases
       already in test_batch_api.py). Original command list stays verbatim in superseded.
+  - actor: tech-lead
+    date: 2026-12-16
+    field: depends_on
+    superseded:
+      - '474'
+    rationale: >-
+      REPLAN after 475 REQUIRES REWORK at ea59a1df0a0f98626bf721a35c421a4c8eef3347 (report
+      .ai/tmp/475/report.md sections 2, 3 and 9; findings F-475-01 and F-475-02): order integrated
+      re-verification after rework members 476 and 477. The original dependency stays verbatim in
+      superseded.
+  - actor: tech-lead
+    date: 2026-12-16
+    field: verifies
+    superseded:
+      - '473'
+      - '474'
+    rationale: >-
+      REPLAN after 475 REQUIRES REWORK at ea59a1df0a0f98626bf721a35c421a4c8eef3347 (report
+      .ai/tmp/475/report.md sections 2, 3 and 9; findings F-475-01 and F-475-02): add rework members
+      476 and 477 to the verified set. The original verifies entries stay verbatim in superseded.
+  - actor: tech-lead
+    date: 2026-12-16
+    field: acceptance_evidence
+    superseded: []
+    rationale: >-
+      REPLAN after 475 REQUIRES REWORK at ea59a1df0a0f98626bf721a35c421a4c8eef3347 (report
+      .ai/tmp/475/report.md sections 2, 3, 5 and 9; findings F-475-01 and F-475-02): append the
+      rerun obligation after rework tasks 476 and 477; the two existing evidence lines above stay
+      unchanged. No acceptance criterion is weakened or rewritten.

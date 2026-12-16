@@ -93,3 +93,51 @@ REPLAN recorded 2026-12-16 after task 472 returned **`go-with-changes`** at revi
 - `docs/03-processing/processing-api.md` — optional `compressed_bytes` provenance/unavailable semantics and `attempts`/`stages` wording correction when the field ships (task 473, coordinated with open task 448).
 
 The batch graph and order are unchanged: `467 → 471`; `472 → 473 → 474 → 475`. Handoff: the researcher closure of 472 records `research_verdict: go-with-changes` with one `residual_items` entry per material finding (IM-02, IM-03, IM-04, IM-06 and F-472-01 through F-472-05), and the amended requirements of 473, 474 and 475 require independent review before 473 is dispatched under the research gate rules.
+
+## Validation 475 outcome and REPLAN adjustments
+
+REPLAN recorded 2026-12-16 by the planner under Tech Lead delegation (`validate-implementation` / `implement-multiple-tasks`), carrying the signed independent verification report `.ai/tmp/475/report.md` and the batch audits under `.ai/tmp/audit-*.md`. The report is pinned to revision `ea59a1df0a0f98626bf721a35c421a4c8eef3347` and returns verdict **`REQUIRES REWORK`** on two blocking findings against the closed members 473 and 474. The accepted decisions above stand: adapt the archive with current MUI tokens and real observations; preserve APPEND confirmation authority, idempotency, atomic publication and DIA-1–DIA-4; keep the existing controller, dialog entry, capability read, writes and observation lifecycle; no new reads, scans, migrations or instrumentation; no requirement weakening. No task id is renumbered, no closed record (473, 474) is edited, and no parent field changes. The two findings are absorbed as new members inside batch 471 per the integrated-acceptance rule, and 475 remains the single independent verification.
+
+### Findings and dispositions
+
+| Finding | Severity | Source unit and observed seam | Disposition | Recorded decision |
+| --- | --- | --- | --- | --- |
+| F-475-01 | major (blocking) | 473 projection `frontend/src/features/upload/model/managedBatchState.ts` (`monitorUntimedStep`, terminal `awaiting_confirmation` insertion) and 474 rendering `ImportMonitorMetrics.tsx` / `ImportMonitorOverview.tsx` | New task 476, cited against closed 473 and 474 (their result is insufficient) | Only an actual open/active `awaiting_confirmation` step or observed confirmation wait span may carry `userWait`; skipped/pending steps must not. Action required renders only from `projection.actionRequired.active` (or a genuinely active wait with measured elapsed); user-wait text is suppressed on skipped steps. Terminal `completed`, `failed`, `cancelled` and `expired` views without confirmation wait become truthful and pinned by regression tests. |
+| F-475-02 | major (blocking) | 474 UI `ImportMonitorOverview.tsx` summary `<dl>` (`Metric` wrapper) and `ImportFilesTable.tsx` scroll container (`import-files-scroll`) | New task 477, cited against closed 474 (its result is insufficient), serialized after 476 because both edit `ImportMonitorOverview.tsx` | Valid summary list markup with no `definition-list` violation; the files-table scroll container becomes keyboard-focusable (`tabIndex={0}`, accessible role/name, visible focus ring) so horizontal scrolling works at narrow widths even when the table is empty; markup/keyboard regression assertions added. |
+| F-475-03 | advisory (non-blocking) | 474 rendering of the publication-indeterminate notice during `AWAITING_CONFIRMATION` and `Preparing files`; `docs/07-frontend/upload-ui.md` wording differs | Advisory only — no task and no requirement authored | Per the rule that an advisory never becomes a task without an owner decision. Any future alignment of wording/gating or the upload-ui wording needs an owner decision; it is not absorbed into 476 or 477. |
+
+### Rework ordering and split rationale
+
+- `474 → 476` (F-475-01): the projection and rendering truthfulness is a separate oracle from the accessibility markup; a reviewer can accept or reject each finding alone.
+- `476 → 477` (F-475-02): both tasks edit `frontend/src/features/upload/ui/ImportMonitorOverview.tsx`, so they are serialized by `depends_on` even though their logic is independent; the shared file is named in both task records so the order survives a later replan.
+- `474 → 475`, `476 → 475`, `477 → 475`: 475 stays open/pending and its `verifies` set is extended to `473, 474, 476, 477`, so integrated re-verification runs after both rework tasks and covers both findings. Its original acceptance criteria remain unchanged; an append-only amendment records the rerun obligation in `acceptance_evidence` and the edge changes in `depends_on`/`verifies`.
+- No new parent, no new objective, no objective amendment: every new member names `OBJ-025`, a subset of parent 471's objectives, and the members together still cover it. No documentation task is authored because both reworks make implementation match the existing `docs/07-frontend/upload-ui.md` contract.
+
+### Documentation obligations
+
+- F-475-01 (task 476): `no_impact_reason` — `docs/07-frontend/upload-ui.md` already requires action-required/user wait to stay separate from measured service time and terminal settled evidence to be shown; the rework restores that contract.
+- F-475-02 (task 477): `no_impact_reason` — `docs/07-frontend/upload-ui.md` already requires keyboard-accessible controls, accessible labelling and contained horizontal overflow at narrow widths; valid list markup and a focusable scroll region restore that contract.
+- F-475-03 (advisory, no task): no documentation change is required unless an owner decides to align the publication-indeterminate wording/gating or the `upload-ui.md` wording on a future touch.
+- The objective-level documentation obligations recorded above are unchanged (`docs/07-frontend/upload-ui.md`, `docs/00-overview/decision-register.md`, `docs/03-processing/processing-api.md`).
+
+### Updated batch graph
+
+```mermaid
+flowchart LR
+    Chip["467 · tech lead · done"] --> Batch["471 · tech lead · in-progress"]
+    Research["472 · researcher · done"] --> Projection["473 · frontend-implementor · done"]
+    Projection --> Surface["474 · frontend-implementor · done"]
+    Surface --> Truth["476 · frontend-implementor · pending"]
+    Truth --> A11y["477 · frontend-implementor · pending"]
+    Surface --> Verify["475 · independent-validator · pending"]
+    Truth --> Verify
+    A11y --> Verify
+    classDef task fill:#cfe8ff,stroke:#2f6f9f,stroke-width:1px,color:#000000
+    class Chip,Batch,Research,Projection,Surface,Truth,A11y,Verify task
+```
+
+Solid arrows are `depends_on` prerequisites, prerequisite to dependent. Membership comes from the task records (`batch_parent: '471'`). No status column is kept in the plan tables.
+
+### Next action
+
+Dispatch 476 to the frontend implementor (Rework terminal monitor action-required truthfulness, F-475-01); when it closes `done`, dispatch 477 (Rework Import Monitor accessibility markup and keyboard focus, F-475-02); when both close `done`, re-dispatch the independent Validator on 475 to rerun integrated verification at the resulting pinned revision and refresh the durable report.

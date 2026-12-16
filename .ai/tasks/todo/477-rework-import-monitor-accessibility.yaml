@@ -1,0 +1,93 @@
+id: '477'
+title: Rework Import Monitor accessibility markup and keyboard focus
+roadmap_milestone: PA-ING-07
+objective: OBJ-025
+type: implementation
+status: pending
+priority: high
+risk: medium
+executor: frontend-implementor
+depends_on:
+  - '476'
+batch_parent: '471'
+source_reference: .ai/tmp/475/report.md
+source_section: 2. Findings — F-475-02; 3. Mapping; 5. Rendered evidence; 9. Final verdict
+source_findings:
+  - F-475-02
+description: >-
+  Rework the two serious axe-core 4.12.1 violations on the managed Import Monitor markup that
+  closed task 474 introduced, observed by the independent Validator at pinned revision
+  ea59a1df0a0f98626bf721a35c421a4c8eef3347 (report .ai/tmp/475/report.md): (a) definition-list —
+  the Import summary metrics <dl> in ImportMonitorOverview.tsx has direct children that are not
+  allowed because the Metric wrapper renders a div containing <dt>, <dd> and a trailing <span>
+  note; (b) scrollable-region-focusable (WCAG 2.1.1) — the ImportFilesTable.tsx TableContainer
+  data-testid="import-files-scroll" with a minWidth 780 table has no tabIndex or focusable region
+  semantics at a 390px viewport (clientWidth 276, scrollWidth 780), and the empty-state table has
+  no focusable row controls. Make the summary metrics list markup valid (for example wrap only
+  <dt>/<dd> groups in direct div children and move the note inside <dd>, or use valid non-dl list
+  semantics with accessible labels) and make the files-table scroll container keyboard-focusable
+  (tabIndex={0}, an accessible role and name such as a labelled region, and a visible focus ring)
+  so horizontal scrolling works at narrow widths even when the table is empty. Add markup and
+  keyboard regression assertions. This task edits the same ImportMonitorOverview.tsx as task 476
+  and depends on it so the shared file is edited serially. No new read, request, storage,
+  controller, observation, dependency or contract change belongs to this task; rendered
+  narrow/keyboard/axe re-evidence stays with task 475.
+acceptance_criteria:
+  - >-
+    The Import summary metrics in ImportMonitorOverview.tsx expose valid list markup with no
+    axe-core definition-list violation: a <dl> carries only allowed direct children (dt/dd groups
+    wrapped so no div > span note is a disallowed child, with notes inside dd), or a valid
+    labelled non-dl list structure replaces it, while labels, values, notes and the accessible
+    name "Import summary metrics" remain available.
+  - >-
+    The files-table scroll container in ImportFilesTable.tsx (TableContainer
+    data-testid="import-files-scroll") is keyboard-focusable with tabIndex 0, an accessible role
+    and name (such as a labelled region), and a visible focus indicator, so a keyboard-only user
+    can scroll horizontally at narrow widths even when the table is empty; the table aria-label
+    "Import files", the sticky header inside the scroll region and horizontal overflow containment
+    are preserved.
+  - >-
+    Markup and keyboard regression assertions in ImportMonitor.test.tsx pin the valid list
+    structure and the scroll container's keyboard focusability, accessible name/role and visible
+    focus styling, failing against the pre-fix markup and passing after the fix.
+  - >-
+    Focused frontend tests, frontend build and lint pass with no new dependency and no change to
+    API, controller, observation, requests, SQL reads or source scans.
+acceptance_evidence:
+  - >-
+    Failing-before and passing logs for ImportMonitor.test.tsx markup and keyboard focus
+    assertions, pinned to the implementation commit revision.
+  - >-
+    Logs for .\Makefile.ps1 fe-test-fast ImportMonitor.test.tsx ManagedBatchUploadModal.test.tsx
+    BatchProgress.test.tsx, npm --prefix frontend run build and .\Makefile.ps1 fe-lint;
+    confirmation that rendered narrow/keyboard/axe evidence and the integrated report remain with
+    task 475.
+tests_to_run:
+  - .\Makefile.ps1 fe-test-fast ImportMonitor.test.tsx ManagedBatchUploadModal.test.tsx BatchProgress.test.tsx
+  - npm --prefix frontend run build
+  - .\Makefile.ps1 fe-lint
+documentation_impact:
+  no_impact_reason: >-
+    The managed surface contract in docs/07-frontend/upload-ui.md already requires
+    keyboard-accessible controls, accessible labelling and contained horizontal table overflow at
+    narrow widths; valid summary list markup and a focusable table scroll region make the
+    implementation match that existing contract, so no document change is required.
+out_of_scope:
+  - F-475-01 terminal action-required and user-wait truthfulness (task 476, which owns the shared
+    ImportMonitorOverview.tsx edit before this task).
+  - Advisory F-475-03 publication-indeterminate wording/gating during early or awaiting states (no
+    owner decision; not authored).
+  - Rendered browser/axe re-evidence and the integrated independent re-verification report (task
+    475).
+  - New accessibility dependencies, API/DTO, controller, observation policy, requests, SQL reads,
+    source scans, storage or migrations.
+files:
+  - path: frontend/src/features/upload/ui/ImportMonitorOverview.tsx
+    targets:
+      - type: symbol
+        name: ImportMonitorOverview
+  - path: frontend/src/features/upload/ui/ImportFilesTable.tsx
+    targets:
+      - type: symbol
+        name: ImportFilesTable
+  - path: frontend/src/features/upload/__tests__/ImportMonitor.test.tsx
