@@ -264,7 +264,8 @@ Compose project/service/working-directory labels, project and tag identity,
 `docker compose config --images` and `docker compose down --rmi local`; BuildKit
 builders and native GC; Git worktree/branch state and integration evidence;
 Worktrunk `wt list --format json`; and native OpenCode session records with
-busy/idle/suspended state. The mechanism adds no custom cache manager,
+`busy` and `suspended` active and `idle` inactive. The mechanism adds no custom
+cache manager,
 scheduler, lease, heartbeat, session tracker, environment registry or worktree
 manager. It never calls `docker system prune`, `docker builder prune`,
 `docker image prune` or `docker volume prune`, never uses `docker compose down
@@ -280,9 +281,16 @@ inventory and classification across branches, worktrees, agent sessions, Docker
 resources and temporary artifacts, grouped by owner/worktree/session. It never
 mutates. Whole-environment batch cleanup is a separate explicit
 operator-authorised action with preflight, confirmation, active-session and
-persistent-data protection, idempotency and whole-environment completeness
-verification; incomplete removal is reported non-zero (rulings `DRL-10`,
-`DRL-11`, `DRL-12`).
+persistent-data protection, idempotency and completeness verification across the
+environment-owned surfaces (branch, worktree, session ownership evidence, Docker
+containers/networks/volumes/images and temporary artifacts); incomplete removal
+is reported non-zero (rulings `DRL-10`, `DRL-11`, `DRL-12`). The shared BuildKit
+build cache is reported with its structured disposition (`Ownership: shared`,
+`Manager: native-buildkit-gc`, `Disposition: native-gc-managed-retained`,
+`Retained: true`, `Removed: false`, `GlobalPrune: false`), never removed or
+verified as removed by batch cleanup, and cleanup's `Completeness` declares
+`Scope: environment-owned-surfaces` with `SharedBuildCacheRetained: true` and
+`SharedBuildCacheDisposition: native-gc-managed-retained`.
 
 ### Declarative resource lifecycle configuration
 
@@ -308,7 +316,7 @@ and units; a future project supplies its own declaration with the same schema.
 | `ownership.protected_branches` | `[feat/react, main, codex/*]` | Branches never deleted by cleanup or purge |
 | `native_tools` | `git: git`; `docker: docker`; `python: python`; `worktrunk: [wt, list, --format, json]` | Native command bindings |
 | `opencode.database_path` | `C:\Users\Om\.local\share\opencode\opencode.db` | Native OpenCode session store read read-only |
-| `opencode.sessions_query` | read-only query over `session_v2` selecting id, directory, title, state, created and updated state; `state` is `busy` when `time_busy` is set and `time_idle` is null, `suspended` when `time_suspended` is set, else `idle` | Native session facts used for grouping and active-session protection; directory presence is not activity proof |
+| `opencode.sessions_query` | read-only query over `session_v2` selecting id, directory, title, state, created and updated state; `state` is `busy` when `time_busy` is set and `time_idle` is null, `suspended` when `time_suspended` is set, else `idle` | Native session facts used for grouping and active-session protection: `busy` and `suspended` are active, `idle` is inactive; directory presence is not activity proof |
 | `opencode.delete_command` | `[opencode, session, delete]` | Native delete command used only by an authorised whole-environment cleanup for a candidate environment |
 | `image_classes` | `base_and_builder` (`protected`: `moby/buildkit:*`, `postgres:*`, `redis:*`, `nginx:*`, `node:*`, `python:*`, `uv:*`, `trivy:*`, `actionlint:*`, `alpine:*`); `renovate` (`protected`: `renovate/*`); `legacy_build` (`legacy`: the five legacy image refs in the lifecycle policy) | First-match image disposition; `protected` never removed by scoped fallback; unclassified project images are project-owned ephemeral |
 | `concurrency.lock_directory` / `lock_timeout_seconds` | `.ai/tmp/init` / `600` | Existing per-checkout OS file-lock location and timeout for cleanup serialisation |
@@ -383,7 +391,11 @@ and would be a maintainer `pending_decision`, never a passing substitute
 (rulings `DRL-3` and `DRL-13`). `build`, `rebuild` and `test-acceptance` call
 `Enable-DockerLifecycleBuildKitBuilder`, materialise the policy and select the
 declared builder through `BUILDX_BUILDER`; `docker-lifecycle buildkit-bootstrap`
-does the same explicitly and refuses on driver mismatch. No custom cache manager
+does the same explicitly and refuses on driver mismatch. For an existing builder
+the engine writes the generated policy path and checks the driver only; it does
+not compare or recreate a running builder when configured budget policy changes,
+so a changed policy requires recreating the builder (a recorded limitation
+verified at the pinned revision). No custom cache manager
 is added, and no `docker builder prune`, `docker system prune` or build-cache
 removal runs on finish or on successful integration; `docker compose down --rmi`
 never removes build cache. Acceptance is bounded cache growth with retained
@@ -408,8 +420,15 @@ cache mount, then `COPY src`, then project sync), shared `python-common` stage,
 apt cache mounts, frontend npm/node_modules cache mounts and `.dockerignore`
 exclusions are the applied build-input changes; the remaining frontend-dev
 `node_modules` layer and floating apt archive recipe are recorded residuals, and
-no absolute cache invariance is claimed. BuildKit cache budgets are checked by
-native GC; the Docker VM/host disk budgets and VHDX boundary are documented in
+no absolute cache invariance is claimed. BuildKit cache budgets are enforced by
+native BuildKit GC under the generated policy; the audit reports only the
+structured shared-cache disposition (`Ownership: shared`, `Manager:
+native-buildkit-gc`, `Disposition: native-gc-managed-retained`, `Retained:
+true`, `Removed: false`, declared builder/driver, `GlobalPrune: false`), not
+observed cache usage, and no manual cache prune runs. Observed cache usage or
+policy state is an operator read-only check with native `docker buildx du` /
+`docker buildx inspect`. The Docker
+VM/host disk budgets and VHDX boundary are documented in
 [Import Capacity and Container Resources](docker-capacity.md#docker-vm-host-and-vhdx-disk-budgets).
 
 ### Cleanup and audit commands
@@ -448,16 +467,24 @@ active task/session evidence and research/validation evidence under `.ai/tmp`) i
 not removable temporary-artifact cleanup.
 
 Whole-environment batch cleanup requires explicit operator authorisation with
-preflight and confirmation, refuses current/primary environments, active
-sessions, running containers, non-candidate classifications and present
-protected persistent-data paths, protects reuse/active environments and
-persistent data, is idempotent (absent resources are success), and verifies
-complete removal across branch, worktree registration/directory, session
-ownership evidence, Docker containers/networks/volumes/images/build cache and
-temporary artifacts. Incomplete cleanup or any residual surface is reported
-non-zero, never as success. The audit remains strictly read-only and report-only;
-the `audit-worktrees` skill consumes this single audit mechanism and invokes no
-cleanup.
+preflight and confirmation, refuses current/primary environments, active sessions
+(native OpenCode `busy` or `suspended`), running containers, non-candidate
+classifications and present protected persistent-data paths, protects reuse/active
+environments and persistent data, is idempotent (absent resources are success),
+and verifies complete removal across the environment-owned surfaces: branch,
+worktree registration/directory, session ownership evidence, Docker
+containers/networks/volumes/images for the environment's declared projects and
+temporary artifacts. The shared BuildKit build cache is reported with its
+structured disposition (`Ownership: shared`, `Manager: native-buildkit-gc`,
+`Disposition: native-gc-managed-retained`, `Retained: true`, `Removed: false`,
+`GlobalPrune: false`) and cleanup `Completeness` (`Scope:
+environment-owned-surfaces`, `SharedBuildCacheRetained: true`,
+`SharedBuildCacheDisposition: native-gc-managed-retained`); batch cleanup neither
+removes it nor treats its retention as a residual or a false completeness claim,
+because it is not an environment-owned surface. Incomplete cleanup or any
+residual environment-owned surface is reported non-zero, never as success. The audit remains strictly
+read-only and report-only; the `audit-worktrees` skill consumes this single audit
+mechanism and invokes no cleanup.
 
 ### One-time legacy cleanup procedure
 
@@ -934,8 +961,9 @@ external acceptance staging volume); `fullclean` prompts, uses `down --rmi local
 declared disposable volumes, preserves declared protected persistent volumes, and
 removes the labelled acceptance staging volume under its
 `com.mkobi.acceptance.worktree` guard. Neither target runs a daemon-global
-prune, so images, volumes and build cache belonging to other Compose projects on
-the same daemon are left untouched, and neither removes build cache. Cleanup is
+prune, so images and volumes belonging to other Compose projects on
+the same daemon are left untouched, and neither removes build cache (the shared
+build cache is managed by native BuildKit GC). Cleanup is
 env-independent: it renders with the tracked `.env.example` (dev/test) and
 derived non-secret placeholders plus dummy credentials (acceptance), so a
 missing or corrupt `.env` / `docker/secrets/acceptance.env` never blocks

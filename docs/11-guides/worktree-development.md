@@ -421,16 +421,18 @@ Branch, worktree, agent session, Docker resources and temporary artifacts form
 one working environment with a shared lifecycle (rulings `DRL-10` and `DRL-11`).
 The working environment is reported per owner/worktree/session and spans the Git
 branch; worktree registration and directory; native OpenCode session state;
-Docker containers, networks, volumes, images and build-cache state; and temporary
-artifacts including `.ai/tmp` and declared ephemeral paths (`.venv`,
-`frontend/node_modules`, `frontend/dist` as declared rebuildable paths, with
-`.env`, `.opencode/plugins/worktrunk.ts`, `docker/secrets`, `backups/`,
-`data/tmp_uploads/` and the protected evidence patterns kept protected).
-Persistent data and Qdrant remain protected and excluded. The mechanism consumes
-native Git, Worktrunk, OpenCode, Docker and filesystem facts and adds no custom
-session tracker, heartbeats, lease or second environment registry; native OpenCode
-busy/idle state plus Docker running state determine active-session protection, and
-directory absence or session age is never proof of inactivity.
+Docker containers, networks, volumes and images for the environment's declared
+projects plus the shared build-cache disposition (native BuildKit GC; not
+environment-owned); and temporary artifacts including `.ai/tmp` and declared
+ephemeral paths (`.venv`, `frontend/node_modules`, `frontend/dist` as declared
+rebuildable paths, with `.env`, `.opencode/plugins/worktrunk.ts`,
+`docker/secrets`, `backups/`, `data/tmp_uploads/` and the protected evidence
+patterns kept protected). Persistent data and Qdrant remain protected and
+excluded. The mechanism consumes native Git, Worktrunk, OpenCode, Docker and
+filesystem facts and adds no custom session tracker, heartbeats, lease or second
+environment registry; native OpenCode `busy` and `suspended` states (both active;
+`idle` inactive) plus Docker running state determine active-session protection,
+and directory absence or session age is never proof of inactivity.
 
 The read-only working-environment audit is:
 
@@ -461,16 +463,24 @@ Whole-environment batch cleanup is a separate explicit operator-authorised actio
 ```
 
 It requires preflight and confirmation, refuses a current checkout, primary
-environment, active session (native OpenCode busy state), running container,
-non-`CANDIDATE_REVIEW` classification or present protected persistent-data path,
-protects reuse/active environments and persistent data, and is idempotent
-(absent resources are success). It verifies complete removal of the whole
-environment across every surface — branch, worktree registration and directory,
-session ownership evidence, Docker containers/networks/volumes/images/build cache
-and temporary artifacts — using the native Git/Worktrunk/OpenCode/Compose
-mechanisms. Incomplete cleanup, any residual surface or a refusal is reported
-non-zero, never as success while a surface remains; it never runs a global prune
-or `--rmi all`.
+environment, active session (native OpenCode `busy` or `suspended` state),
+running container, non-`CANDIDATE_REVIEW` classification or present protected
+persistent-data path, protects reuse/active environments and persistent data, and
+is idempotent (absent resources are success). It verifies complete removal of the
+whole environment across its environment-owned surfaces — branch, worktree
+registration and directory, session ownership evidence, Docker
+containers/networks/volumes/images for the environment's declared projects and
+temporary artifacts — using the native Git/Worktrunk/OpenCode/Compose mechanisms.
+The shared BuildKit build cache is reported with its structured disposition
+(`Ownership: shared`, `Manager: native-buildkit-gc`, `Disposition:
+native-gc-managed-retained`, `Retained: true`, `Removed: false`, `GlobalPrune:
+false`) and the cleanup result's `Completeness` names `Scope:
+environment-owned-surfaces`, `SharedBuildCacheRetained: true` and
+`SharedBuildCacheDisposition: native-gc-managed-retained`. Batch cleanup does not
+remove it, and its retention is neither a residual nor a false completeness
+claim, because it is not an environment-owned surface. Incomplete cleanup, any
+residual environment-owned surface or a refusal is reported non-zero, never as
+success while a surface remains; it never runs a global prune or `--rmi all`.
 
 ### Shared build-cache budgets
 
@@ -485,6 +495,11 @@ growth with retained build efficiency, not absolute cache invariance; the
 declared keys, defaults and units are in [Docker Guide](docker.md#declarative-resource-lifecycle-configuration)
 and the measured before/after layer and cache results are in
 [Docker Internals](docker.md#native-buildkit-cache-and-build-efficiency).
+The audit reports the shared cache with its structured disposition (`Ownership:
+shared`, `Manager: native-buildkit-gc`, `Disposition:
+native-gc-managed-retained`, `Retained: true`, `Removed: false`, declared
+builder/driver, `GlobalPrune: false`); it does not measure observed cache usage,
+and whole-environment completeness never claims its removal.
 
 ### One-time legacy cleanup
 
@@ -516,6 +531,9 @@ The declared Docker VM and physical host free-space minimum budgets, their units
 the read-only `docker-lifecycle disk-budget [--json]` report, measured provenance
 and named refusal outcomes are documented in
 [Import Capacity and Container Resources](docker-capacity.md#docker-vm-host-and-vhdx-disk-budgets).
+Only the explicit `docker-lifecycle disk-budget` command evaluates and refuses on
+those budgets; build, rebuild, `worktree-finish` and lifecycle cleanup targets do
+not invoke it automatically.
 The Docker WSL data VHDX host path is configurable and its file size is reported
 separately from the free-space thresholds. VHDX compaction or shrinking is a
 separate host-level operation with its own trigger, preflight and operator

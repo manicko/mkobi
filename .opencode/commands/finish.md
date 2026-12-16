@@ -131,12 +131,18 @@ Whole-environment batch cleanup is a separate explicit operator-authorised actio
 `pwsh -NoProfile -NonInteractive -File ./Makefile.ps1 docker-lifecycle cleanup-environments --environment <key> --preflight`
 is the read-only preflight and the same command with `--yes` is the confirmed
 action. It refuses a current
-checkout, primary environment, active session, running container, non-candidate
-classification or present protected persistent-data path; it protects reuse and
-active environments and is idempotent. It verifies removal across every surface
-(branch, worktree registration and directory, session ownership evidence, Docker
-containers/networks/volumes/images/build cache and temporary artifacts) and
-reports incomplete cleanup non-zero, never as success. Protected completion
+checkout, primary environment, active session (native OpenCode `busy` or
+`suspended` state), running container, non-candidate classification or present
+protected persistent-data path; it protects reuse and
+active environments and is idempotent. It verifies removal across the
+environment-owned surfaces (branch, worktree registration and directory, session
+ownership evidence, Docker containers/networks/volumes/images for the
+environment's declared projects and temporary artifacts) and reports incomplete
+cleanup non-zero, never as success. The shared BuildKit build cache is reported
+with `Disposition: native-gc-managed-retained`, `Ownership: shared`,
+`Retained: true`, `Removed: false` and cleanup `Completeness` `Scope:
+environment-owned-surfaces`; cleanup neither removes it nor treats its retention
+as an incomplete result. Protected completion
 evidence under `<primary-checkout>/.ai/tmp/worktree-integration/`, active
 task/session evidence and research/validation evidence under `.ai/tmp` stay
 protected. Never run cleanup without explicit operator authorisation, never use

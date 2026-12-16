@@ -31,9 +31,9 @@ only Docker or only Git.
 A working environment is the set of surfaces owned by one checkout/worktree and
 its sessions: the Git branch, the worktree registration and directory, native
 OpenCode agent sessions, Docker resources (containers, networks, volumes, images
-and build-cache state) and temporary artifacts (including `.ai/tmp` and
-project-declared ephemeral paths). Persistent application data and Qdrant remain
-protected and excluded from every target.
+and the shared build-cache disposition) and temporary artifacts (including
+`.ai/tmp` and project-declared ephemeral paths). Persistent application data and
+Qdrant remain protected and excluded from every target.
 
 This skill owns orchestration, safety boundaries, evidence judgement and report
 presentation. It consumes the single read-only inventory/classification
@@ -43,12 +43,15 @@ mechanism shipped in `.ai/tools/docker_resource_lifecycle.ps1` and invoked as
 in skill prose or ad-hoc scripts, and do not create a second audit of Docker or
 Git beside it. The mechanism reads native facts:
 
-- Git worktree list, branches, status and `refs/mkobi/integrated/*` integration
-  evidence;
+- Git worktree list, local branches, status and `refs/mkobi/integrated/*`
+  integration evidence (remote-tracking refs and actual remote heads are
+  supplemental read-only queries in §1, not mechanism output);
 - Worktrunk `wt list --format json` facts;
-- native OpenCode session records and their busy/idle/suspended state (read-only;
+- native OpenCode session records and their `busy`, `suspended` and `idle` state
+  (read-only; `busy` and `suspended` are active, `idle` is inactive, and
   directory presence or session age is never activity proof);
-- Docker containers, networks, volumes, images and build-cache ownership/labels;
+- Docker containers, networks, volumes and images ownership/labels, plus the
+  shared build-cache disposition (native BuildKit GC; not environment-owned);
 - declared temporary-artifact roots and ephemeral paths.
 
 The native tools remain authoritative: Compose labels and ownership pre-flight,
@@ -120,24 +123,33 @@ five surfaces. Record unavailable native facts, stale data, inaccessible paths,
 missing directories and other coverage gaps explicitly. Supply each environment
 surface:
 
-- **Branch:** all local branches, remote-tracking branches and accessible actual
-  remote heads, distinguished separately. A remote-tracking ref is not a live
-  remote branch. Include protected branches, release refs, stash references and
-  in-progress Git operations where relevant.
+- **Branch:** local branches reported by the mechanism, distinguished separately
+  from remote-tracking branches and accessible actual remote heads obtained with
+  the supplemental read-only Git queries below. A remote-tracking ref is not a
+  live remote branch. Include protected branches, release refs, stash references
+  and in-progress Git operations where relevant; record inaccessible or unqueried
+  remote facts as coverage gaps rather than inventing them.
 - **Worktree:** all registered worktrees, including the primary worktree, linked
   worktrees, detached HEADs, locked entries, prunable entries and missing paths,
   with exact absolute paths.
 - **Agent sessions:** native OpenCode session id, directory, title and browser
   state (`busy`/`suspended`/`idle`). Absence of a directory or old session age
-  does not prove inactivity; only native busy/idle state plus visible task
-  evidence supports activity conclusions. Record session ownership evidence.
-- **Docker resources:** containers, networks, volumes, images and the native
-  build-cache state associated with the environment's declared projects and
+  does not prove inactivity; only native `busy`/`suspended` state plus visible
+  task evidence supports activity conclusions. Record session ownership evidence.
+- **Docker resources:** containers, networks, volumes, images and the shared
+  build-cache disposition associated with the environment's declared projects and
   labels. Record project/service labels, `working_dir` ownership where present,
   running state, image class (protected, legacy, project-owned) and volume
   disposition (protected or disposable). Never infer ownership from a project
   name alone where a name could collide, and never treat the shared build cache
-  as an environment-owned disposable target.
+  as an environment-owned disposable target. The mechanism reports its structured
+  disposition — `Ownership: shared`, `Manager: native-buildkit-gc`,
+  `Disposition: native-gc-managed-retained`, `Retained: true`, `Removed: false`,
+  declared builder/driver, `GlobalPrune: false` — and does not measure cache
+  usage. Observed usage or policy state, when needed, comes from
+  supplemental read-only native queries (`docker buildx du`, `docker buildx
+  inspect`) and is reported as an observation, never as an environment-owned
+  removal target.
 - **Temporary artifacts:** entries under declared roots (including `.ai/tmp`) and
   declared ephemeral paths in the environment directory, with protected status.
   Protect completion evidence and in-flight scratch: the integration evidence
@@ -149,8 +161,11 @@ surface:
   paths. Rebuildable dependency trees (`.venv`, `frontend/node_modules`,
   `frontend/dist`) are ephemeral only where policy declares them so.
 
-Safe read-only Git queries may independently verify a single item, but they do
-not replace the mechanism's inventory:
+The mechanism's Git inventory covers local branches, worktrees, status and
+integration evidence; it does not include remote-tracking branches or actual
+remote heads. Safe read-only Git queries may independently verify a single item
+or gather those omitted remote facts, but they do not replace the mechanism's
+inventory:
 
 ```bash
 git for-each-ref --format='%(refname) %(objectname) %(committerdate:iso8601) %(upstream:short)' refs/heads refs/remotes
@@ -163,7 +178,8 @@ git ls-remote --heads <remote>
 
 Use remote queries only when access is available and permitted. Do not fetch or
 prune to refresh data. Identify symbolic remote HEAD aliases separately. Use exact
-full ref names and absolute worktree paths throughout the audit.
+full ref names and absolute worktree paths throughout the audit, and record any
+remote fact that could not be queried as a coverage gap rather than as absent.
 
 ## 2. Assess relative staleness and activity (mandatory for every branch and worktree)
 
@@ -207,10 +223,10 @@ For each item:
   reported SHA and mark dates unknown unless independently verifiable; do not
   fetch merely to calculate staleness.
 - For agent sessions, Docker resources and temporary artifacts, use native state
-  and the mechanism's facts, not directory presence or age alone: a busy session
-  or running container keeps the environment active; a missing directory does not
-  prove a session idle; old scratch inside a protected evidence pattern is not a
-  cleanup candidate.
+  and the mechanism's facts, not directory presence or age alone: a busy or
+  suspended session, or a running container, keeps the environment active; a
+  missing directory does not prove a session idle; old scratch inside a protected
+  evidence pattern is not a cleanup candidate.
 
 A stale flag raises investigation priority, not deletion confidence by itself.
 A branch or worktree more than one month older than the baseline can still hold
@@ -313,8 +329,15 @@ Use the mechanism's per-environment Docker facts and apply the same conservatism
   and networks without `working_dir` require project/owner pre-flight; never infer
   safe ownership from a path-derived name alone when a collision is possible.
 - The shared build cache is managed by native BuildKit GC with declarative
-  budgets. It is not an environment-owned cleanup target; a report may show its
-  budget state but must never recommend a manual global or builder prune.
+  budgets. It is not an environment-owned cleanup target: the mechanism reports
+  its structured disposition (`Ownership: shared`, `Manager: native-buildkit-gc`,
+  `Disposition: native-gc-managed-retained`, `Retained: true`, `Removed: false`,
+  declared builder/driver, `GlobalPrune: false`) as shared/native-BuildKit-GC-managed
+  and retained, not as a surface to remove. It does not report observed cache
+  usage; the audit orchestrator may inspect observed usage or policy state with
+  supplemental read-only `docker buildx du` / `docker buildx inspect` and must
+  record any unrun observation as a coverage gap. Never recommend a manual
+  global or builder prune.
 - Volumes are protected unless explicitly classified disposable by policy.
   Persistent application data volumes and paths (`backups/`, `data/tmp_uploads/`)
   stay protected; the label-guarded acceptance staging volume is not removed by
@@ -345,7 +368,8 @@ preflight). Map surface recommendations only onto that conservatism:
 `DELETE_BRANCH`, `REMOVE_WORKTREE`, `PRUNE_METADATA`, `REMOVE_DOCKER_RESOURCES`,
 `REMOVE_TEMPORARY_ARTIFACTS`, `DELETE_SESSION`, `KEEP_ACTIVE` and
 `RETAIN_FOR_PHASE_2`; a whole-environment candidate is `CLEAN_WHOLE_ENVIRONMENT`
-only when every surface is understood and all cleanup gates pass.
+only when every environment-owned surface is understood and all cleanup gates
+pass.
 
 For each recommendation assign confidence 0–100 in the proposed action, not in
 whether the underlying code is useful. The score is a judgment, not a calibrated
@@ -396,11 +420,19 @@ require preflight and confirmation, refuse a current checkout, primary
 environment, active session, running container, non-`CANDIDATE_REVIEW`
 classification or present protected persistent-data path, protect reuse/active
 environments and persistent data, and remain idempotent (absent resources are
-success and a second run is safe). It verifies complete removal of the whole
-environment across every surface — branch, worktree registration and directory,
-session ownership evidence, Docker containers/networks/volumes/images/build cache
-and temporary artifacts. Incomplete cleanup, any residual surface or a refused
-environment is reported non-zero, never as success. It uses the native
+success and a second run is safe). It refuses a busy or suspended active session
+and verifies complete removal of the whole environment across its
+environment-owned surfaces — branch, worktree registration and directory,
+session ownership evidence, Docker containers/networks/volumes/images for the
+environment's declared projects and temporary artifacts. The result reports its
+`Completeness` with `Scope: environment-owned-surfaces`, the checked surface list,
+`SharedBuildCacheRetained: true` and `SharedBuildCacheDisposition:
+native-gc-managed-retained`, plus the shared cache `BuildCache` disposition
+(`Ownership: shared`, `Retained: true`, `Removed: false`). The shared BuildKit
+build cache is not removed by batch cleanup and is not an environment-owned
+removal surface, so its retention neither counts as a residual nor permits a
+false completeness claim. Incomplete cleanup, any residual environment-owned
+surface or a refused environment is reported non-zero, never as success. It uses the native
 Git/Worktrunk/OpenCode/Compose mechanisms and never runs a global prune,
 `--rmi all`, `-v` against protected stacks or arbitrary deletion.
 
@@ -430,7 +462,8 @@ surfaces were inspected and state the per-environment totals for Docker resource
 and temporary artifacts; never present only a Docker or only a Git report.
 Include coverage gaps, unavailable native facts, coverage of sessions and any
 blockers. Report local branches, actual remote branches, and remote-tracking refs
-separately to avoid misleading totals.
+separately to avoid misleading totals; mark remote facts not gathered by the
+supplemental read-only queries as `UNKNOWN` coverage gaps.
 
 ### Environments grouped by owner/worktree/session
 
@@ -455,15 +488,18 @@ recommendations.
 ### Docker resources and temporary artifacts
 
 Report per environment the resource classes, ownership facts, volume
-disposition, build-cache/budget observation and temporary-artifact entries with
-protected/candidate status and reasons. Do not list Qdrant or protected secret
+disposition, shared build-cache disposition (native-GC-managed/retained; observed
+usage only if separately queried read-only, otherwise mark unobserved) and
+temporary-artifact entries with protected/candidate status and reasons. Do not
+list Qdrant or protected secret
 contents, and never propose an item outside the declarative ownership/allowlist
 policy as confirmed.
 
 ### Agent sessions
 
-Report per environment the native session ids/states, active/suspended status,
-directory ownership evidence and whether a session blocks environment cleanup.
+Report per environment the native session ids/states, active status (`busy` and
+`suspended` are active, `idle` is inactive), directory ownership evidence and
+whether a session blocks environment cleanup.
 
 ### Final tech-lead recommendation
 

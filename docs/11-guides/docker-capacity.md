@@ -495,7 +495,9 @@ The explicit read-only report is:
 It prints each scope's free bytes, minimum-free bytes and `ok` state, then the
 VHDX path, existence, size and maintenance disposition; any pressure or probe
 failure sets the named refusal and exit code `1`, otherwise exit `0`. No command
-in this report mutates Docker, host disks or the VHDX.
+in this report mutates Docker, host disks or the VHDX. This explicit command is
+the only check that evaluates the declared budgets: build, rebuild,
+`worktree-finish` and lifecycle cleanup targets do not invoke it automatically.
 
 **Measured provenance, not thresholds.** The `disk.observations` block records
 the research baseline from revision `c237c2b0025794e19b4a829c29d50108f65c7ed8`:
@@ -512,9 +514,11 @@ preflight, free-space check and operator authorisation, outside
 `worktree-finish`, `fullclean`, `docker-lifecycle audit` and `disk-budget`. The
 host path is configuration (`disk.vhdx.path`), so another host supplies its own
 path; VHDX size reporting stays separate from the free-space threshold budgets
-and is never compared as a minimum-free rule. The lifecycle checks and build
-targets fail closed with a named refusal on pressure or probe failure, and no
-step silently prunes Docker resources to recover space.
+and is never compared as a minimum-free rule. The explicit
+`docker-lifecycle disk-budget` check fails closed with a named refusal on pressure
+or probe failure; build and cleanup targets do not call it automatically, so run
+it explicitly before disk-heavy work. No step silently prunes Docker resources to
+recover space.
 
 ## Free-Space Preflight
 

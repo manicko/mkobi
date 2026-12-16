@@ -214,7 +214,14 @@ preserves declared protected persistent volumes and Qdrant, never passes `-v` or
 `docker/resource-lifecycle.json`; `audit` is read-only/report-only across all five
 surfaces and is consumed by the `audit-worktrees` skill, and whole-environment
 cleanup is separate, explicit operator-authorised, preflight/confirmation
-protected and reports incomplete removal non-zero. `worktree-finish` stages and
+protected, verifies removal of environment-owned surfaces (branch, worktree,
+session ownership evidence, Docker containers/networks/volumes/images and
+temporary artifacts) and reports incomplete removal non-zero. The shared BuildKit
+build cache is reported with `Disposition: native-gc-managed-retained`,
+`Ownership: shared`, `Retained: true`, `Removed: false` and cleanup `Completeness`
+`Scope: environment-owned-surfaces`; cleanup does not remove it.
+`docker-lifecycle disk-budget` is the explicit free-space check; build, finish
+and cleanup targets do not call it automatically. `worktree-finish` stages and
 the resume/cancellation paths never re-run or bypass mandatory stages. See
 `docs/11-guides/worktree-development.md`, `docs/11-guides/docker.md` and
 `docs/11-guides/docker-capacity.md`.
