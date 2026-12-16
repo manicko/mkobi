@@ -58,7 +58,9 @@ def _write_config(path: Path, config: dict[str, Any]) -> Path:
     return path
 
 
-def _test_config(tmp_path: Path, overrides: dict[str, Any] | None = None) -> dict[str, Any]:
+def _test_config(
+    tmp_path: Path, overrides: dict[str, Any] | None = None
+) -> dict[str, Any]:
     config = _load_config()
     config["native_tools"]["python"] = sys.executable
     config["native_tools"]["worktrunk"] = [sys.executable, "-c", "print('[]')"]
@@ -72,9 +74,10 @@ def _test_config(tmp_path: Path, overrides: dict[str, Any] | None = None) -> dic
 
 
 def _fake_docker_script() -> str:
-    return r'''import json
+    return r"""import json
 import os
 import re
+import subprocess
 import sys
 
 
@@ -249,6 +252,9 @@ if args and args[0] == "container" and len(args) > 1 and args[1] == "rm":
         state["containers"].remove(match)
         print(identifier)
     _save(state)
+    hook = state.get("container_rm_hook")
+    if hook:
+        subprocess.run(hook, check=False)
     raise SystemExit(0)
 
 if args[:2] == ["volume", "ls"]:
@@ -436,10 +442,10 @@ if args and args[0] == "run":
     raise SystemExit(0)
 
 raise SystemExit(0)
-'''
+"""
 
 
-_FAKE_OPENCODE_SCRIPT = r'''import json
+_FAKE_OPENCODE_SCRIPT = r"""import json
 import os
 import sqlite3
 import sys
@@ -463,7 +469,7 @@ if args[:2] == ["session", "delete"] and len(args) >= 3:
     raise SystemExit(0)
 
 raise SystemExit(0)
-'''
+"""
 
 
 def _write_fake_wrappers(tmp_path: Path) -> tuple[Path, Path, Path, Path]:
@@ -640,16 +646,14 @@ def _write_integration_evidence(
     directory.mkdir(parents=True, exist_ok=True)
     path = directory / f"{key}.json"
     path.write_text(
-        json.dumps(
-            {
-                "branch": branch,
-                "source_tip": tip,
-                "target": target,
-                "target_before": tip,
-                "target_after": tip,
-                "recorded_at": "2026-01-01T00:00:00Z",
-            }
-        ),
+        json.dumps({
+            "branch": branch,
+            "source_tip": tip,
+            "target": target,
+            "target_before": tip,
+            "target_after": tip,
+            "recorded_at": "2026-01-01T00:00:00Z",
+        }),
         encoding="utf-8",
     )
     return path
@@ -707,7 +711,9 @@ def _copy_makefile_checkout(path: Path, *, linked: bool = False) -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_config_schema_rejects_missing_and_malformed_declarations(tmp_path: Path) -> None:
+def test_config_schema_rejects_missing_and_malformed_declarations(
+    tmp_path: Path,
+) -> None:
     missing = tmp_path / "absent.json"
     result = _run_engine(tmp_path, "Write-Output 'unexpected'\n", missing)
     assert result.returncode != 0
@@ -721,8 +727,14 @@ def test_config_schema_rejects_missing_and_malformed_declarations(tmp_path: Path
 
     cases = [
         ("buildkit", "refusal: config-schema: buildkit: missing declaration"),
-        ("legacy_cleanup", "refusal: config-schema: legacy_cleanup: missing declaration"),
-        ("temporary_artifacts", "refusal: config-schema: temporary_artifacts: missing declaration"),
+        (
+            "legacy_cleanup",
+            "refusal: config-schema: legacy_cleanup: missing declaration",
+        ),
+        (
+            "temporary_artifacts",
+            "refusal: config-schema: temporary_artifacts: missing declaration",
+        ),
     ]
     for section, expected in cases:
         config = _test_config(tmp_path)
@@ -774,7 +786,9 @@ def test_generic_engine_contains_no_project_specific_literals() -> None:
         "domestic",
     ]
     for literal in forbidden:
-        assert literal not in source, f"generic engine contains project literal {literal!r}"
+        assert literal not in source, (
+            f"generic engine contains project literal {literal!r}"
+        )
     config = _load_config()
     assert config["schema_version"] == 1
     assert config["buildkit"]["builder"]["driver"] == "docker-container"
@@ -783,7 +797,10 @@ def test_generic_engine_contains_no_project_specific_literals() -> None:
     assert config["disk"]["host"]["minimum_free"]["unit"] == "GiB"
     assert config["disk"]["vhdx"]["maintenance"] == "separate-host-operation"
     assert config["temporary_artifacts"]["roots"] == [".ai/tmp"]
-    assert ".ai/tmp/worktree-integration/**" in config["temporary_artifacts"]["protected_patterns"]
+    assert (
+        ".ai/tmp/worktree-integration/**"
+        in config["temporary_artifacts"]["protected_patterns"]
+    )
     legacy_images = {entry["ref"] for entry in config["legacy_cleanup"]["images"]}
     assert legacy_images == {
         "mkobi-frontend:node24-q",
@@ -876,14 +893,20 @@ Write-Output ("PRESERVED=" + (@($result.Preserved | ForEach-Object {{ $_.Name }}
     assert result.returncode == 0, output
     assert "OK=True" in output
     assert "REMOVED=mkobi_frontend_vite_cache" in output
-    preserved = [line for line in output.splitlines() if line.startswith("PRESERVED=")][0]
+    preserved = [line for line in output.splitlines() if line.startswith("PRESERVED=")][
+        0
+    ]
     assert "mkobi_postgres19_data" in preserved
     assert "mkobi_app_data" in preserved
     assert "mkobi_qdrant_storage" in preserved
     events = _events(log_path)
-    removals = [event["argv"] for event in events if event["argv"][:2] == ["volume", "rm"]]
+    removals = [
+        event["argv"] for event in events if event["argv"][:2] == ["volume", "rm"]
+    ]
     assert removals == [["volume", "rm", "mkobi_frontend_vite_cache"]]
-    remaining = {volume["Name"] for volume in json.loads(state_path.read_text())["volumes"]}
+    remaining = {
+        volume["Name"] for volume in json.loads(state_path.read_text())["volumes"]
+    }
     assert remaining == {
         "mkobi_postgres19_data",
         "mkobi_app_data",
@@ -901,22 +924,18 @@ Write-Output ("PRESERVED=" + (@($result.Preserved | ForEach-Object {{ $_.Name }}
 def _legacy_state(config: dict[str, Any]) -> dict[str, Any]:
     images = []
     for entry in config["legacy_cleanup"]["images"]:
-        images.append(
-            {
-                "ID": entry["image_id"],
-                "Refs": [entry["ref"]],
-                "Labels": dict(entry["labels"]),
-                "Config": {"Labels": dict(entry["labels"])},
-            }
-        )
-    images.append(
-        {
-            "ID": "sha256:" + "a" * 64,
-            "Refs": ["postgres:19-bookworm"],
-            "Labels": {},
-            "Config": {"Labels": {}},
-        }
-    )
+        images.append({
+            "ID": entry["image_id"],
+            "Refs": [entry["ref"]],
+            "Labels": dict(entry["labels"]),
+            "Config": {"Labels": dict(entry["labels"])},
+        })
+    images.append({
+        "ID": "sha256:" + "a" * 64,
+        "Refs": ["postgres:19-bookworm"],
+        "Labels": {},
+        "Config": {"Labels": {}},
+    })
     networks = [
         {
             "ID": "net-" + str(index),
@@ -929,7 +948,9 @@ def _legacy_state(config: dict[str, Any]) -> dict[str, Any]:
     return {"images": images, "networks": networks, "containers": []}
 
 
-def test_legacy_cleanup_removes_exact_allowlist_and_is_idempotent(tmp_path: Path) -> None:
+def test_legacy_cleanup_removes_exact_allowlist_and_is_idempotent(
+    tmp_path: Path,
+) -> None:
     config_data = _test_config(tmp_path)
     config_path = _write_config(tmp_path / "config.json", config_data)
     state = _legacy_state(config_data)
@@ -950,10 +971,14 @@ foreach ($entry in @($result.Entries)) { Write-Output ("ENTRY=" + $entry.Type + 
     image_rms = [e["argv"] for e in events if e["argv"][:2] == ["image", "rm"]]
     network_rms = [e["argv"] for e in events if e["argv"][:2] == ["network", "rm"]]
     expected_image_rms = [
-        ["image", "rm", entry["ref"]] for entry in config_data["legacy_cleanup"]["images"]
+        ["image", "rm", entry["ref"]]
+        for entry in config_data["legacy_cleanup"]["images"]
     ]
     assert image_rms == expected_image_rms
-    assert all(len(argv) == 3 and "-f" not in argv and "--force" not in argv for argv in image_rms)
+    assert all(
+        len(argv) == 3 and "-f" not in argv and "--force" not in argv
+        for argv in image_rms
+    )
     expected_network_rms = [
         ["network", "rm", entry["name"]]
         for entry in config_data["legacy_cleanup"]["networks"]
@@ -963,7 +988,9 @@ foreach ($entry in @($result.Entries)) { Write-Output ("ENTRY=" + $entry.Type + 
         assert "prune" not in argv
         assert "all" not in argv
     remaining = json.loads(state_path.read_text(encoding="utf-8"))
-    assert [image["Refs"] for image in remaining["images"]] == [["postgres:19-bookworm"]]
+    assert [image["Refs"] for image in remaining["images"]] == [
+        ["postgres:19-bookworm"]
+    ]
     assert remaining["networks"] == []
 
     second_log = tmp_path / "docker-log-second.jsonl"
@@ -984,7 +1011,11 @@ Write-Output ("EXIT=" + $result.ExitCode)
     assert "ALREADY=7" in output2
     assert "EXIT=0" in output2
     second_events = _events(second_log)
-    assert not [e for e in second_events if e["argv"][:2] in (["image", "rm"], ["network", "rm"])]
+    assert not [
+        e
+        for e in second_events
+        if e["argv"][:2] in (["image", "rm"], ["network", "rm"])
+    ]
 
 
 def test_legacy_preflight_blocks_id_label_and_in_use_mismatches(tmp_path: Path) -> None:
@@ -996,14 +1027,12 @@ def test_legacy_preflight_blocks_id_label_and_in_use_mismatches(tmp_path: Path) 
     # Change the labels of the second entry.
     state["images"][1]["Labels"] = {"unexpected": "label"}
     # Reference the third image from a stopped container.
-    state["containers"].append(
-        {
-            "ID": "container-in-use",
-            "Image": state["images"][2]["Refs"][0],
-            "State": "exited",
-            "Labels": {},
-        }
-    )
+    state["containers"].append({
+        "ID": "container-in-use",
+        "Image": state["images"][2]["Refs"][0],
+        "State": "exited",
+        "Labels": {},
+    })
     # Attach a container to the first legacy network.
     state["networks"][0]["Containers"] = {"container-attached": {}}
     env, _state_path, log_path, _opencode_log, _bin = _fake_env(tmp_path, state)
@@ -1064,7 +1093,11 @@ def test_makefile_legacy_cleanup_requires_explicit_confirmation(tmp_path: Path) 
     output = proc.stdout + proc.stderr
     assert proc.returncode == 2, output
     assert "refusal: confirmation-required" in output
-    assert not [e for e in _events(log_path) if e["argv"][:2] in (["image", "rm"], ["network", "rm"])]
+    assert not [
+        e
+        for e in _events(log_path)
+        if e["argv"][:2] in (["image", "rm"], ["network", "rm"])
+    ]
     assert json.loads(state_path.read_text(encoding="utf-8")) == head_before
 
 
@@ -1073,7 +1106,9 @@ def test_makefile_legacy_cleanup_requires_explicit_confirmation(tmp_path: Path) 
 # ---------------------------------------------------------------------------
 
 
-def test_disk_budget_refuses_low_space_and_reports_vhdx_separately(tmp_path: Path) -> None:
+def test_disk_budget_refuses_low_space_and_reports_vhdx_separately(
+    tmp_path: Path,
+) -> None:
     config_data = _test_config(tmp_path)
     vhdx = tmp_path / "docker_data.vhdx"
     vhdx.write_bytes(b"0" * 4096)
@@ -1148,7 +1183,9 @@ def test_buildkit_policy_is_configurable_and_builder_uses_declared_driver(
     config_data["buildkit"]["budgets"]["max_used_space"] = "21GiB"
     config_data["buildkit"]["budgets"]["min_free_space"] = "3GiB"
     config_data["buildkit"]["budgets"]["policy"][-1]["max_used_space"] = "19GiB"
-    config_data["buildkit"]["builder"]["config_path"] = str(tmp_path / "policy" / "buildkitd.toml")
+    config_data["buildkit"]["builder"]["config_path"] = str(
+        tmp_path / "policy" / "buildkitd.toml"
+    )
     config_path = _write_config(tmp_path / "config.json", config_data)
     state: dict[str, Any] = {"builders": {}}
     env, state_path, log_path, _opencode_log, _bin = _fake_env(tmp_path, state)
@@ -1198,7 +1235,11 @@ Write-Output ("BUILDER_NAME=" + $result.BuilderName)
     result_mismatch = _run_engine(tmp_path, body, config_path, env=env)
     mismatch_output = result_mismatch.stdout + result_mismatch.stderr
     assert result_mismatch.returncode == 0, mismatch_output
-    assert "BUILDER_OK=False" in mismatch_output or "refusal: buildkit-driver-mismatch" in mismatch_output
+    assert (
+        "BUILDER_OK=False" in mismatch_output
+        or "refusal: buildkit-driver-mismatch" in mismatch_output
+    )
+
 
 # ---------------------------------------------------------------------------
 # Makefile finish/cleanup integration
@@ -1360,8 +1401,15 @@ def test_fullclean_resume_and_cancellation_paths_never_rerun_mandatory_stages(
     env, _state_path, log_path, _opencode_log, _bin = _fake_env(tmp_path, state)
     refused = subprocess.run(
         [
-            "pwsh", "-NoLogo", "-NoProfile", "-NonInteractive", "-File",
-            str(linked / "Makefile.ps1"), "fullclean", "--yes", "--worktree-only",
+            "pwsh",
+            "-NoLogo",
+            "-NoProfile",
+            "-NonInteractive",
+            "-File",
+            str(linked / "Makefile.ps1"),
+            "fullclean",
+            "--yes",
+            "--worktree-only",
         ],
         capture_output=True,
         text=True,
@@ -1376,8 +1424,15 @@ def test_fullclean_resume_and_cancellation_paths_never_rerun_mandatory_stages(
 
     cancelled = subprocess.run(
         [
-            "pwsh", "-NoLogo", "-NoProfile", "-NonInteractive", "-File",
-            str(linked / "Makefile.ps1"), "fullclean", "--yes", "--worktree-only",
+            "pwsh",
+            "-NoLogo",
+            "-NoProfile",
+            "-NonInteractive",
+            "-File",
+            str(linked / "Makefile.ps1"),
+            "fullclean",
+            "--yes",
+            "--worktree-only",
             "--allow-unmerged",
         ],
         capture_output=True,
@@ -1390,8 +1445,15 @@ def test_fullclean_resume_and_cancellation_paths_never_rerun_mandatory_stages(
     assert cancelled.returncode == 0, cancelled_output
     assert "worktree-finish stage=" not in cancelled_output
     events = _events(log_path)
-    assert not [e for e in events if e["argv"][:2] in (["image", "rm"], ["volume", "rm"], ["network", "rm"], ["container", "rm"])]
-    assert not [e for e in events if e["argv"][:1] == ["compose"] and "down" in e["argv"]]
+    assert not [
+        e
+        for e in events
+        if e["argv"][:2]
+        in (["image", "rm"], ["volume", "rm"], ["network", "rm"], ["container", "rm"])
+    ]
+    assert not [
+        e for e in events if e["argv"][:1] == ["compose"] and "down" in e["argv"]
+    ]
 
     # Resume-only cleanup after recorded integration success.
     repo2, linked2 = _makefile_checkout(tmp_path, "repo-resume")
@@ -1401,8 +1463,15 @@ def test_fullclean_resume_and_cancellation_paths_never_rerun_mandatory_stages(
     env2, _state2, log2, _opencode2, _bin2 = _fake_env(tmp_path, state2)
     resumed = subprocess.run(
         [
-            "pwsh", "-NoLogo", "-NoProfile", "-NonInteractive", "-File",
-            str(linked2 / "Makefile.ps1"), "fullclean", "--yes", "--worktree-only",
+            "pwsh",
+            "-NoLogo",
+            "-NoProfile",
+            "-NonInteractive",
+            "-File",
+            str(linked2 / "Makefile.ps1"),
+            "fullclean",
+            "--yes",
+            "--worktree-only",
         ],
         capture_output=True,
         text=True,
@@ -1414,7 +1483,9 @@ def test_fullclean_resume_and_cancellation_paths_never_rerun_mandatory_stages(
     assert resumed.returncode == 0, resumed_output
     assert "worktree-finish stage=" not in resumed_output
     assert "dev: nothing to remove" in resumed_output
-    assert not [e for e in _events(log2) if e["argv"][:1] == ["compose"] and "down" in e["argv"]]
+    assert not [
+        e for e in _events(log2) if e["argv"][:1] == ["compose"] and "down" in e["argv"]
+    ]
 
 
 # ---------------------------------------------------------------------------
@@ -1422,7 +1493,9 @@ def test_fullclean_resume_and_cancellation_paths_never_rerun_mandatory_stages(
 # ---------------------------------------------------------------------------
 
 
-def _make_docker_image(image_id: str, refs: list[str], labels: dict[str, str]) -> dict[str, Any]:
+def _make_docker_image(
+    image_id: str, refs: list[str], labels: dict[str, str]
+) -> dict[str, Any]:
     return {
         "ID": "sha256:" + image_id * 64,
         "Refs": refs,
@@ -1438,8 +1511,10 @@ def test_unified_five_surface_audit_groups_native_facts_and_is_read_only(
     _init_git_repo(repo)
     orphan = tmp_path / "orphan-wt"
     active = tmp_path / "active-wt"
+    suspended = tmp_path / "suspended-wt"
     _git(repo, "worktree", "add", "-q", "-b", "feature-orphan", str(orphan))
     _git(repo, "worktree", "add", "-q", "-b", "feature-active", str(active))
+    _git(repo, "worktree", "add", "-q", "-b", "feature-suspended", str(suspended))
     orphan_tip = _commit_file(orphan, "orphan.txt", "orphan work")
     _commit_file(active, "active.txt", "active work")
     _write_integration_evidence(repo, "feature-orphan", orphan_tip)
@@ -1448,6 +1523,7 @@ def test_unified_five_surface_audit_groups_native_facts_and_is_read_only(
         tmp_path / "opencode.db",
         [
             {"id": "ses_active", "directory": str(active), "active": True},
+            {"id": "ses_suspended", "directory": str(suspended), "time_suspended": 123},
             {"id": "ses_missing", "directory": str(missing), "active": False},
         ],
     )
@@ -1554,7 +1630,9 @@ Write-Output (ConvertTo-DockerLifecycleJson -Value $audit)
     result = _run_engine(tmp_path, body, config_path, env=env)
     output = result.stdout + result.stderr
     assert result.returncode == 0, output
-    audit = json.loads(next(line for line in output.splitlines() if line.startswith("{")))
+    audit = json.loads(
+        next(line for line in output.splitlines() if line.startswith("{"))
+    )
 
     assert audit["ReadOnly"] is True
     assert set(audit["Surfaces"]) == {
@@ -1568,7 +1646,9 @@ Write-Output (ConvertTo-DockerLifecycleJson -Value $audit)
     assert audit["NativeFacts"]["SessionsAvailable"] is True
     assert audit["NativeFacts"]["DockerAvailable"] is True
     assert audit["CompletionEvidence"]["IntegrationRefs"]
-    environments = {environment["Key"]: environment for environment in audit["Environments"]}
+    environments = {
+        environment["Key"]: environment for environment in audit["Environments"]
+    }
     for environment in environments.values():
         assert set(environment["Surfaces"]) == set(audit["Surfaces"])
         assert environment["Confirmed"] is False
@@ -1589,15 +1669,28 @@ Write-Output (ConvertTo-DockerLifecycleJson -Value $audit)
     assert len(orphan_env["Surfaces"]["branch"]["IntegrationRefs"]) == 1
     docker_surface = orphan_env["Surfaces"]["docker_resources"]
     assert docker_surface["Available"] is True
-    assert any(project["Name"] == orphan_project for project in docker_surface["Projects"])
+    assert any(
+        project["Name"] == orphan_project for project in docker_surface["Projects"]
+    )
     assert [c["Id"] for c in docker_surface["Containers"]] == ["orphan-container"]
-    assert [n["Name"] for n in docker_surface["Networks"]] == [f"{orphan_project}_default"]
+    assert [n["Name"] for n in docker_surface["Networks"]] == [
+        f"{orphan_project}_default"
+    ]
     assert {v["Name"] for v in docker_surface["Volumes"]} == {
         "orphan_postgres_data",
         "orphan_frontend_vite_cache",
         "orphan_qdrant_storage",
     }
     assert any("mkobi/app:local" in image["Refs"] for image in docker_surface["Images"])
+    build_cache = docker_surface["BuildCache"]
+    assert build_cache["Ownership"] == "shared"
+    assert build_cache["Manager"] == "native-buildkit-gc"
+    assert build_cache["Disposition"] == "native-gc-managed-retained"
+    assert build_cache["Retained"] is True
+    assert build_cache["Removed"] is False
+    assert build_cache["GlobalPrune"] is False
+    assert build_cache["Builder"]
+    assert build_cache["Driver"]
     temp_entries = {
         entry["Path"]: entry
         for entry in orphan_env["Surfaces"]["temporary_artifacts"]["Entries"]
@@ -1608,7 +1701,9 @@ Write-Output (ConvertTo-DockerLifecycleJson -Value $audit)
         for entry in orphan_env["Surfaces"]["temporary_artifacts"]["Entries"]
         if entry["Path"].startswith(".ai/tmp/worktree-integration")
     ]
-    assert protected_temp and all(entry["Protected"] is True for entry in protected_temp)
+    assert protected_temp and all(
+        entry["Protected"] is True for entry in protected_temp
+    )
     ephemeral = {
         entry["Path"]: entry
         for entry in orphan_env["Surfaces"]["temporary_artifacts"]["Ephemeral"]
@@ -1621,12 +1716,22 @@ Write-Output (ConvertTo-DockerLifecycleJson -Value $audit)
     assert active_env["Surfaces"]["agent_sessions"]["ActiveCount"] == 1
     assert active_env["Surfaces"]["temporary_artifacts"]["Entries"]
     assert all(
-        entry["Protected"] is True
-        and entry["Reason"] == "active-session"
+        entry["Protected"] is True and entry["Reason"] == "active-session"
         for entry in active_env["Surfaces"]["temporary_artifacts"]["Entries"]
     )
     active_containers = active_env["Surfaces"]["docker_resources"]["Containers"]
-    assert any(container["Project"] == active_project for container in active_containers)
+    assert any(
+        container["Project"] == active_project for container in active_containers
+    )
+
+    suspended_env = environments[_normalized_path(suspended)]
+    assert suspended_env["Surfaces"]["worktree"]["Clean"] is True
+    assert suspended_env["Surfaces"]["worktree"]["Integrated"] is True
+    assert suspended_env["Classification"] == "KEEP_ACTIVE"
+    assert "active-session" in suspended_env["Reasons"]
+    assert suspended_env["Surfaces"]["agent_sessions"]["ActiveCount"] == 1
+    suspended_sessions = suspended_env["Surfaces"]["agent_sessions"]["Sessions"]
+    assert [session["State"] for session in suspended_sessions] == ["suspended"]
 
     missing_env = environments[_normalized_path(missing)]
     assert missing_env["Owner"]["Kind"] == "session-owner"
@@ -1639,7 +1744,10 @@ Write-Output (ConvertTo-DockerLifecycleJson -Value $audit)
     unowned = environments["docker-unowned"]
     assert unowned["Classification"] == "RETAIN_FOR_PHASE_2"
     assert unowned["Ambiguous"] is True
-    assert any("postgres:19-bookworm" in image["Refs"] for image in unowned["Surfaces"]["docker_resources"]["Images"])
+    assert any(
+        "postgres:19-bookworm" in image["Refs"]
+        for image in unowned["Surfaces"]["docker_resources"]["Images"]
+    )
 
     branch_protected = environments.get("branch:feat/react")
     assert branch_protected is not None
@@ -1667,6 +1775,44 @@ Write-Output (ConvertTo-DockerLifecycleJson -Value $audit)
     assert _git(repo, "status", "--porcelain").stdout == repo_status_before
     assert _git(repo, "worktree", "list", "--porcelain").stdout == worktrees_before
     assert _git(repo, "for-each-ref").stdout == refs_before
+
+
+def test_read_only_audit_preserves_git_index_when_tracked_mtime_changes(
+    tmp_path: Path,
+) -> None:
+    repo = tmp_path / "primary"
+    _init_git_repo(repo)
+    sessions = _create_session_db(tmp_path / "opencode.db", [])
+    state = {"containers": [], "networks": [], "images": [], "volumes": []}
+    env, _state_path, _log_path, _opencode_log, _bin = _fake_env(
+        tmp_path, state, session_db=sessions
+    )
+    config_data = _test_config(
+        tmp_path,
+        {
+            "opencode": {
+                "database_path": str(sessions),
+                "sessions_query": _load_config()["opencode"]["sessions_query"],
+                "delete_command": ["opencode", "session", "delete"],
+            }
+        },
+    )
+    config_path = _write_config(tmp_path / "config.json", config_data)
+
+    marker = repo / "marker.txt"
+    time.sleep(0.01)
+    marker.write_text("base\n", encoding="utf-8")
+    index_path = repo / ".git" / "index"
+    index_before = index_path.read_bytes()
+    body = r"""
+$audit = Get-WorkingEnvironmentAudit -Config $config -CheckoutRoot REPO_ROOT
+Write-Output ("READONLY=" + $audit.ReadOnly)
+""".replace("REPO_ROOT", _ps_quote(str(repo)))
+    result = _run_engine(tmp_path, body, config_path, env=env)
+    output = result.stdout + result.stderr
+    assert result.returncode == 0, output
+    assert "READONLY=True" in output
+    assert index_path.read_bytes() == index_before
 
 
 # ---------------------------------------------------------------------------
@@ -1700,12 +1846,10 @@ def _batch_scenario(
         }
     ]
     if protected_volume:
-        volumes.append(
-            {
-                "Name": "orphan_postgres_data",
-                "Labels": {"com.docker.compose.project": project},
-            }
-        )
+        volumes.append({
+            "Name": "orphan_postgres_data",
+            "Labels": {"com.docker.compose.project": project},
+        })
     state: dict[str, Any] = {
         "containers": [
             {
@@ -1784,12 +1928,12 @@ def _run_batch(
         f"-EnvironmentKeys @({_ps_quote(str(scenario['key']))}){switches}\n"
         "Write-Output (ConvertTo-DockerLifecycleJson -Value $result)\n"
     )
-    result = _run_engine(
-        tmp_path, body, scenario["config_path"], env=scenario["env"]
-    )
+    result = _run_engine(tmp_path, body, scenario["config_path"], env=scenario["env"])
     output = result.stdout + result.stderr
     assert result.returncode == 0, output
-    payload = json.loads(next(line for line in output.splitlines() if line.startswith("{")))
+    payload = json.loads(
+        next(line for line in output.splitlines() if line.startswith("{"))
+    )
     return result, payload
 
 
@@ -1828,9 +1972,13 @@ def test_batch_cleanup_complete_removal_is_verified_and_idempotent(
     all_argv = [event["argv"] for event in events]
     assert all("prune" not in argv for argv in all_argv)
     assert all("--rmi" not in argv or "all" not in argv for argv in all_argv)
-    container_rms = [argv for argv in all_argv if argv[:3] == ["container", "rm", "orphan-container"]]
+    container_rms = [
+        argv for argv in all_argv if argv[:3] == ["container", "rm", "orphan-container"]
+    ]
     assert len(container_rms) == 1
-    network_rms = [argv for argv in all_argv if argv[:3] == ["network", "rm", "net-orphan"]]
+    network_rms = [
+        argv for argv in all_argv if argv[:3] == ["network", "rm", "net-orphan"]
+    ]
     assert len(network_rms) == 1
     image_rms = [argv for argv in all_argv if argv[:2] == ["image", "rm"]]
     assert image_rms == [["image", "rm", "mkobi/app:local"]]
@@ -1838,7 +1986,9 @@ def test_batch_cleanup_complete_removal_is_verified_and_idempotent(
     volume_rms = [argv for argv in all_argv if argv[:2] == ["volume", "rm"]]
     assert volume_rms == [["volume", "rm", "orphan_frontend_vite_cache"]]
     opencode_events = _events(scenario["opencode_log"])
-    assert ["session", "delete", "ses_orphan"] in [entry["argv"] for entry in opencode_events]
+    assert ["session", "delete", "ses_orphan"] in [
+        entry["argv"] for entry in opencode_events
+    ]
 
     # Second run is mutation-free and still verifies complete absence.
     events_before = len(events)
@@ -1851,7 +2001,8 @@ def test_batch_cleanup_complete_removal_is_verified_and_idempotent(
     mutating = [
         event["argv"]
         for event in new_events
-        if event["argv"][:2] in (
+        if event["argv"][:2]
+        in (
             ["image", "rm"],
             ["volume", "rm"],
             ["network", "rm"],
@@ -1862,6 +2013,34 @@ def test_batch_cleanup_complete_removal_is_verified_and_idempotent(
     ]
     assert mutating == []
     assert len(_events(scenario["opencode_log"])) == opencode_before
+
+
+def test_batch_cleanup_reports_shared_build_cache_retained_not_removed(
+    tmp_path: Path,
+) -> None:
+    scenario = _batch_scenario(tmp_path, protected_volume=False)
+    _result, outcome = _run_batch(tmp_path, scenario, confirmed=True)
+    assert outcome["Complete"] is True, outcome
+    assert outcome["ExitCode"] == 0
+    build_cache = outcome["BuildCache"]
+    assert build_cache["Ownership"] == "shared"
+    assert build_cache["Manager"] == "native-buildkit-gc"
+    assert build_cache["Disposition"] == "native-gc-managed-retained"
+    assert build_cache["Retained"] is True
+    assert build_cache["Removed"] is False
+    assert build_cache["GlobalPrune"] is False
+    assert build_cache["Builder"]
+    assert build_cache["Driver"]
+    completeness = outcome["Completeness"]
+    assert completeness["Scope"] == "environment-owned-surfaces"
+    assert completeness["SharedBuildCacheRetained"] is True
+    assert completeness["SharedBuildCacheDisposition"] == "native-gc-managed-retained"
+    assert not any(
+        residual["Surface"] == "docker.build_cache" for residual in outcome["Residuals"]
+    )
+    events = _events(scenario["log_path"])
+    assert all("prune" not in event["argv"] for event in events)
+    assert all(event["argv"][:2] != ["buildx", "prune"] for event in events)
 
 
 def test_batch_cleanup_reports_protected_volume_residual_nonzero(
@@ -1882,10 +2061,14 @@ def test_batch_cleanup_reports_protected_volume_residual_nonzero(
     state = json.loads(scenario["state_path"].read_text(encoding="utf-8"))
     assert [volume["Name"] for volume in state["volumes"]] == ["orphan_postgres_data"]
     events = _events(scenario["log_path"])
-    volume_rms = [event["argv"] for event in events if event["argv"][:2] == ["volume", "rm"]]
+    volume_rms = [
+        event["argv"] for event in events if event["argv"][:2] == ["volume", "rm"]
+    ]
     assert volume_rms == [["volume", "rm", "orphan_frontend_vite_cache"]]
     assert not scenario["orphan"].exists()
-    branch_refs = _git(scenario["repo"], "for-each-ref", "--format=%(refname)", "refs/heads").stdout
+    branch_refs = _git(
+        scenario["repo"], "for-each-ref", "--format=%(refname)", "refs/heads"
+    ).stdout
     assert "refs/heads/feature-orphan" not in branch_refs
 
 
@@ -1914,9 +2097,7 @@ def test_batch_cleanup_requires_confirmation_and_refuses_active_sessions(
     active_tmp.mkdir()
     active = _batch_scenario(active_tmp, protected_volume=False, active_session=True)
     active_state_before = active["state_path"].read_text(encoding="utf-8")
-    _result_active, active_outcome = _run_batch(
-        active_tmp, active, confirmed=True
-    )
+    _result_active, active_outcome = _run_batch(active_tmp, active, confirmed=True)
     assert active_outcome["ExitCode"] == 1
     assert active_outcome["Complete"] is False
     assert active_outcome["Results"][0]["Refused"] is True
@@ -1924,9 +2105,12 @@ def test_batch_cleanup_requires_confirmation_and_refuses_active_sessions(
     assert active_outcome["Mutations"] == []
     assert active["state_path"].read_text(encoding="utf-8") == active_state_before
     assert active["orphan"].exists()
-    assert "refs/heads/feature-orphan" in _git(
-        active["repo"], "for-each-ref", "--format=%(refname)", "refs/heads"
-    ).stdout
+    assert (
+        "refs/heads/feature-orphan"
+        in _git(
+            active["repo"], "for-each-ref", "--format=%(refname)", "refs/heads"
+        ).stdout
+    )
     assert not [
         event
         for event in _events(active["log_path"])
@@ -1959,14 +2143,18 @@ def test_batch_cleanup_leaves_active_reuse_environment_untouched(
     _result, outcome = _run_batch(tmp_path, scenario, confirmed=True)
     assert outcome["Complete"] is True, outcome
     assert reuse.exists()
-    assert "refs/heads/feature-reuse" in _git(
-        repo, "for-each-ref", "--format=%(refname)", "refs/heads"
-    ).stdout
-    assert str(reuse).replace("\\", "/") in _git(
-        repo, "worktree", "list", "--porcelain"
-    ).stdout
+    assert (
+        "refs/heads/feature-reuse"
+        in _git(repo, "for-each-ref", "--format=%(refname)", "refs/heads").stdout
+    )
+    assert (
+        str(reuse).replace("\\", "/")
+        in _git(repo, "worktree", "list", "--porcelain").stdout
+    )
     assert _git(reuse, "rev-parse", "HEAD").stdout.strip() == reuse_tip
-    assert (reuse / ".ai" / "tmp" / "scratch.txt").read_text(encoding="utf-8") == "reuse"
+    assert (reuse / ".ai" / "tmp" / "scratch.txt").read_text(
+        encoding="utf-8"
+    ) == "reuse"
     connection = sqlite3.connect(scenario["session_db"])
     try:
         remaining = connection.execute(
@@ -1975,6 +2163,103 @@ def test_batch_cleanup_leaves_active_reuse_environment_untouched(
     finally:
         connection.close()
     assert remaining == 1
+
+
+def test_batch_cleanup_rechecks_branch_tip_before_force_delete(
+    tmp_path: Path,
+) -> None:
+    scenario = _batch_scenario(tmp_path, protected_volume=False)
+    orphan = scenario["orphan"]
+    hook = tmp_path / "advance-branch-hook.py"
+    hook.write_text(
+        "import pathlib\n"
+        "import subprocess\n"
+        f"worktree = pathlib.Path({str(orphan)!r})\n"
+        "(worktree / 'race.txt').write_text('race\\n', encoding='utf-8')\n"
+        "subprocess.run(['git', '-C', str(worktree), 'add', '-A'], check=True)\n"
+        "subprocess.run(\n"
+        "    ['git', '-C', str(worktree), '-c', 'user.email=race@example.invalid',\n"
+        "     '-c', 'user.name=race', 'commit', '-q', '-m', 'race'],\n"
+        "    check=True,\n"
+        ")\n",
+        encoding="utf-8",
+    )
+    state = json.loads(scenario["state_path"].read_text(encoding="utf-8"))
+    state["container_rm_hook"] = [sys.executable, str(hook)]
+    scenario["state_path"].write_text(json.dumps(state), encoding="utf-8")
+
+    _result, outcome = _run_batch(tmp_path, scenario, confirmed=True)
+    assert outcome["ExitCode"] == 1, outcome
+    assert outcome["Complete"] is False
+    assert not any("branch -D" in mutation for mutation in outcome["Mutations"]), (
+        outcome
+    )
+    assert any(
+        residual["Surface"] == "branch" and residual["Item"] == "feature-orphan"
+        for residual in outcome["Residuals"]
+    ), outcome
+    branch_refs = _git(
+        scenario["repo"], "for-each-ref", "--format=%(refname)", "refs/heads"
+    ).stdout
+    assert "refs/heads/feature-orphan" in branch_refs
+
+
+def test_batch_cleanup_refuses_when_lifecycle_lock_is_held(tmp_path: Path) -> None:
+    scenario = _batch_scenario(tmp_path, protected_volume=False)
+    config = json.loads(scenario["config_path"].read_text(encoding="utf-8"))
+    config["concurrency"]["lock_timeout_seconds"] = 1
+    scenario["config_path"].write_text(json.dumps(config, indent=2), encoding="utf-8")
+    state_before = scenario["state_path"].read_text(encoding="utf-8")
+
+    marker = tmp_path / "holder.txt"
+    hold_body = f"""
+$action = {{
+    Add-Content -LiteralPath {_ps_quote(str(marker))} -Value 'held'
+    Start-Sleep -Milliseconds 3000
+}}
+Invoke-WithLifecycleLock -Config $config -CheckoutRoot {_ps_quote(str(scenario["repo"]))} -Name 'docker-cleanup' -Action $action | Out-Null
+"""
+    hold_script = _engine_script(tmp_path, hold_body, scenario["config_path"])
+    holder = subprocess.Popen(
+        [
+            "pwsh",
+            "-NoLogo",
+            "-NoProfile",
+            "-NonInteractive",
+            "-File",
+            str(hold_script),
+        ],
+        cwd=tmp_path,
+        env=_clean_env(),
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    try:
+        deadline = time.time() + 10
+        while not marker.exists() and time.time() < deadline:
+            time.sleep(0.05)
+        assert marker.exists()
+        body = (
+            "$result = Invoke-WorkingEnvironmentBatchCleanup -Config $config "
+            f"-CheckoutRoot {_ps_quote(str(scenario['repo']))} "
+            f"-EnvironmentKeys @({_ps_quote(str(scenario['key']))}) -Confirmed\n"
+            "Write-Output (ConvertTo-DockerLifecycleJson -Value $result)\n"
+        )
+        result = _run_engine(
+            tmp_path, body, scenario["config_path"], env=scenario["env"]
+        )
+        output = result.stdout + result.stderr
+        assert result.returncode != 0
+        assert "cleanup-lock-timeout" in output
+        assert scenario["state_path"].read_text(encoding="utf-8") == state_before
+        assert scenario["orphan"].exists()
+        branch_refs = _git(
+            scenario["repo"], "for-each-ref", "--format=%(refname)", "refs/heads"
+        ).stdout
+        assert "refs/heads/feature-orphan" in branch_refs
+    finally:
+        holder.communicate(timeout=30)
 
 
 # ---------------------------------------------------------------------------

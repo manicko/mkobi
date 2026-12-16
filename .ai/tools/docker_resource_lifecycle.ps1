@@ -344,14 +344,23 @@ function Invoke-LifecycleProcess {
     param(
         [string]$FilePath,
         [string[]]$Arguments = @(),
-        [string]$WorkingDirectory = $null
+        [string]$WorkingDirectory = $null,
+        [hashtable]$EnvironmentVariables = $null
     )
     $pushed = $false
+    $savedEnvironment = @{}
     if ($WorkingDirectory) {
         Push-Location -LiteralPath $WorkingDirectory
         $pushed = $true
     }
     try {
+        if ($EnvironmentVariables) {
+            foreach ($name in @($EnvironmentVariables.Keys)) {
+                $key = [string]$name
+                $savedEnvironment[$key] = [System.Environment]::GetEnvironmentVariable($key, 'Process')
+                [System.Environment]::SetEnvironmentVariable($key, [string]$EnvironmentVariables[$name], 'Process')
+            }
+        }
         $global:LASTEXITCODE = 0
         $lines = @(& $FilePath @Arguments 2>&1 | ForEach-Object { [string]$_ })
         $code = $LASTEXITCODE
@@ -364,6 +373,10 @@ function Invoke-LifecycleProcess {
         }
     }
     finally {
+        foreach ($name in @($savedEnvironment.Keys)) {
+            $key = [string]$name
+            [System.Environment]::SetEnvironmentVariable($key, $savedEnvironment[$key], 'Process')
+        }
         if ($pushed) { Pop-Location }
     }
     if ($null -eq $code) { $code = 0 }
@@ -372,6 +385,16 @@ function Invoke-LifecycleProcess {
         Lines    = @($lines)
         Output   = ($lines -join "`n")
     }
+}
+
+function Invoke-LifecycleReadOnlyGit {
+    param(
+        [hashtable]$Config,
+        [string[]]$Arguments = @(),
+        [string]$WorkingDirectory = $null
+    )
+    $git = [string]$Config['native_tools']['git']
+    return Invoke-LifecycleProcess -FilePath $git -Arguments $Arguments -WorkingDirectory $WorkingDirectory -EnvironmentVariables @{ GIT_OPTIONAL_LOCKS = '0' }
 }
 
 function Invoke-ConfigToolCommand {
@@ -1400,7 +1423,6 @@ function Test-LifecycleBranchProtected {
 
 function Get-GitNativeInventory {
     param([hashtable]$Config, [Parameter(Mandatory = $true)][string]$CheckoutRoot)
-    $git = [string]$Config['native_tools']['git']
     $result = [ordered]@{
         Ok                 = $false
         Error              = $null
@@ -1410,7 +1432,7 @@ function Get-GitNativeInventory {
         IntegrationRefs    = @()
         IntegrationRecords = @()
     }
-    $worktreeResult = Invoke-LifecycleProcess -FilePath $git -Arguments @('-C', $CheckoutRoot, 'worktree', 'list', '--porcelain')
+    $worktreeResult = Invoke-LifecycleReadOnlyGit -Config $Config -Arguments @('-C', $CheckoutRoot, 'worktree', 'list', '--porcelain')
     if ($worktreeResult.ExitCode -ne 0) {
         $result.Error = $worktreeResult.Output
         return $result
@@ -1469,7 +1491,7 @@ function Get-GitNativeInventory {
     $result.PrimaryRoot = $primaryPath
     $primaryNormalized = Get-NormalizedLifecyclePath -Path $primaryPath
 
-    $branchResult = Invoke-LifecycleProcess -FilePath $git -Arguments @(
+    $branchResult = Invoke-LifecycleReadOnlyGit -Config $Config -Arguments @(
         '-C', $CheckoutRoot, 'for-each-ref', '--format=%(refname)%09%(objectname)', 'refs/heads'
     )
     $branches = @()
@@ -1495,7 +1517,7 @@ function Get-GitNativeInventory {
 
     $prefix = [string]$Config['ownership']['integration_ref_prefix']
     $integrationRefs = @()
-    $refsResult = Invoke-LifecycleProcess -FilePath $git -Arguments @(
+    $refsResult = Invoke-LifecycleReadOnlyGit -Config $Config -Arguments @(
         '-C', $CheckoutRoot, 'for-each-ref', '--format=%(refname)%09%(objectname)', $prefix
     )
     if ($refsResult.ExitCode -eq 0) {
@@ -1560,7 +1582,7 @@ function Get-GitNativeInventory {
         $worktree.ProtectedBranch = Test-LifecycleBranchProtected -Config $Config -Branch ([string]$worktree.Branch)
         if ($worktree.Branch) { $checkedOut[[string]$worktree.Branch] = $worktree.PathNormalized }
         if ($worktree.DirectoryExists) {
-            $status = Invoke-LifecycleProcess -FilePath $git -Arguments @('-C', $rawPath, 'status', '--porcelain', '--untracked-files=normal')
+            $status = Invoke-LifecycleReadOnlyGit -Config $Config -Arguments @('-C', $rawPath, 'status', '--porcelain', '--untracked-files=normal')
             if ($status.ExitCode -eq 0) {
                 $worktree.Clean = (@($status.Lines | Where-Object { ([string]$_).Trim() }).Count -eq 0)
             }
@@ -1581,7 +1603,7 @@ function Get-GitNativeInventory {
                 $integrated = $true
             }
             if (-not $integrated) {
-                $ancestor = Invoke-LifecycleProcess -FilePath $git -Arguments @(
+                $ancestor = Invoke-LifecycleReadOnlyGit -Config $Config -Arguments @(
                     '-C', $CheckoutRoot, 'merge-base', '--is-ancestor', [string]$worktree.Head, "refs/heads/$targetBranch"
                 )
                 if ($ancestor.ExitCode -eq 0) { $integrated = $true }
@@ -1603,7 +1625,7 @@ function Get-GitNativeInventory {
             $branch.EvidenceRecorded = ($recordKeyMap[$key].SourceTip -eq [string]$branch.Tip)
         }
         if (-not $branch.Integrated) {
-            $ancestor = Invoke-LifecycleProcess -FilePath $git -Arguments @(
+            $ancestor = Invoke-LifecycleReadOnlyGit -Config $Config -Arguments @(
                 '-C', $CheckoutRoot, 'merge-base', '--is-ancestor', [string]$branch.Tip, "refs/heads/$targetBranch"
             )
             if ($ancestor.ExitCode -eq 0) { $branch.Integrated = $true }
@@ -1642,6 +1664,11 @@ function Get-WorktrunkNativeFacts {
     }
 }
 
+function Test-LifecycleSessionStateActive {
+    param([string]$State)
+    return ($State -in @('busy', 'suspended'))
+}
+
 function ConvertTo-OpencodeSessionRecords {
     param($Rows)
     $records = @()
@@ -1653,7 +1680,10 @@ function ConvertTo-OpencodeSessionRecords {
         if (-not $state) {
             $timeBusy = Get-LifecycleRecordValue -Record $row -Name 'time_busy'
             $timeIdle = Get-LifecycleRecordValue -Record $row -Name 'time_idle'
-            if ($null -ne $timeBusy -and $null -eq $timeIdle) { $state = 'busy' } else { $state = 'idle' }
+            $timeSuspended = Get-LifecycleRecordValue -Record $row -Name 'time_suspended'
+            if ($null -ne $timeBusy -and $null -eq $timeIdle) { $state = 'busy' }
+            elseif ($null -ne $timeSuspended) { $state = 'suspended' }
+            else { $state = 'idle' }
         }
         $state = $state.ToLowerInvariant()
         $directoryNormalized = if ($directory) { Get-NormalizedLifecyclePath -Path $directory } else { '' }
@@ -1663,7 +1693,7 @@ function ConvertTo-OpencodeSessionRecords {
             DirectoryNormalized = $directoryNormalized
             Title               = $title
             State               = $state
-            Active              = ($state -eq 'busy')
+            Active              = (Test-LifecycleSessionStateActive -State $state)
         }
     }
     return @($records)
@@ -1734,6 +1764,21 @@ print(json.dumps({"sessions": rows}))
     }
 }
 
+function Get-SharedBuildCacheDisposition {
+    param([hashtable]$Config)
+    return [ordered]@{
+        Ownership   = 'shared'
+        Manager     = 'native-buildkit-gc'
+        Disposition = 'native-gc-managed-retained'
+        Retained    = $true
+        Removed     = $false
+        Builder     = [string]$Config['buildkit']['builder']['name']
+        Driver      = [string]$Config['buildkit']['builder']['driver']
+        GlobalPrune = $false
+        Reason      = 'shared-build-cache-not-environment-owned'
+    }
+}
+
 function Get-DockerNativeInventory {
     param([hashtable]$Config)
     $docker = [string]$Config['native_tools']['docker']
@@ -1747,12 +1792,7 @@ function Get-DockerNativeInventory {
         Networks   = @()
         Volumes    = @()
         Images     = @()
-        BuildCache = [ordered]@{
-            Manager    = 'native-buildkit-gc'
-            Builder    = [string]$Config['buildkit']['builder']['name']
-            Driver     = [string]$Config['buildkit']['builder']['driver']
-            GlobalPrune = $false
-        }
+        BuildCache = (Get-SharedBuildCacheDisposition -Config $Config)
     }
     $containersResult = Invoke-LifecycleProcess -FilePath $docker -Arguments @('ps', '-a', '--format', '{{json .}}')
     if ($containersResult.ExitCode -ne 0) {
@@ -2551,10 +2591,11 @@ function Test-WorkingEnvironmentRemoved {
 
     $complete = ($residuals.Count -eq 0)
     return [ordered]@{
-        Key       = $Key
-        Complete  = $complete
-        Residuals = @($residuals)
-        ExitCode  = $(if ($complete) { 0 } else { 1 })
+        Key        = $Key
+        Complete   = $complete
+        Residuals  = @($residuals)
+        BuildCache = (Get-SharedBuildCacheDisposition -Config $Config)
+        ExitCode   = $(if ($complete) { 0 } else { 1 })
     }
 }
 
@@ -2567,11 +2608,13 @@ function Invoke-WorkingEnvironmentBatchCleanup {
         [switch]$PreflightOnly,
         [scriptblock]$SessionProvider = $null
     )
+    $sharedBuildCache = Get-SharedBuildCacheDisposition -Config $Config
     if ($EnvironmentKeys.Count -eq 0) {
         return [ordered]@{
             Ok = $false; Complete = $false; Confirmed = [bool]$Confirmed; PreflightOnly = [bool]$PreflightOnly
             Refusal = 'refusal: environment-selection-required: pass --environment <key>'
             Results = @(); Mutations = @(); Residuals = @(); ExitCode = 2
+            BuildCache = $sharedBuildCache
         }
     }
     if (-not $PreflightOnly -and -not $Confirmed) {
@@ -2579,185 +2622,220 @@ function Invoke-WorkingEnvironmentBatchCleanup {
             Ok = $false; Complete = $false; Confirmed = $false; PreflightOnly = $false
             Refusal = 'refusal: confirmation-required: pass --yes to authorise whole-environment cleanup'
             Results = @(); Mutations = @(); Residuals = @(); ExitCode = 2
+            BuildCache = $sharedBuildCache
         }
     }
-    $audit = Get-WorkingEnvironmentAudit -Config $Config -CheckoutRoot $CheckoutRoot -SessionProvider $SessionProvider
-    $normalizedCheckout = Get-NormalizedLifecyclePath -Path $CheckoutRoot
-    $results = @()
-    $allMutations = @()
-    $allResiduals = @()
-    $overallComplete = $true
-    $overallOk = $true
-    $overallRefusal = $null
-    $exitCode = 0
+    $executeBatch = {
+        param(
+            [hashtable]$Config,
+            [string]$CheckoutRoot,
+            [string[]]$EnvironmentKeys,
+            [bool]$Confirmed,
+            [bool]$PreflightOnly,
+            [scriptblock]$SessionProvider
+        )
+        $audit = Get-WorkingEnvironmentAudit -Config $Config -CheckoutRoot $CheckoutRoot -SessionProvider $SessionProvider
+        $normalizedCheckout = Get-NormalizedLifecyclePath -Path $CheckoutRoot
+        $sharedBuildCache = Get-SharedBuildCacheDisposition -Config $Config
+        $results = @()
+        $allMutations = @()
+        $allResiduals = @()
+        $overallComplete = $true
+        $overallOk = $true
+        $overallRefusal = $null
+        $exitCode = 0
 
-    foreach ($rawKey in $EnvironmentKeys) {
-        $requestedKey = [string]$rawKey
-        $lookupKey = $requestedKey
-        $environment = @($audit.Environments | Where-Object { [string]$_.Key -eq $lookupKey }) | Select-Object -First 1
-        if ($null -eq $environment -and ($requestedKey -match '^[A-Za-z]:[\\/]' -or $requestedKey.StartsWith('/'))) {
-            $lookupKey = Get-NormalizedLifecyclePath -Path $requestedKey
+        foreach ($rawKey in $EnvironmentKeys) {
+            $requestedKey = [string]$rawKey
+            $lookupKey = $requestedKey
             $environment = @($audit.Environments | Where-Object { [string]$_.Key -eq $lookupKey }) | Select-Object -First 1
-        }
-        $key = if ($null -ne $environment) { [string]$environment.Key } else { $lookupKey.ToLowerInvariant() }
-        $keyMutations = @()
-        $keyResiduals = @()
-        $keyRefusal = $null
+            if ($null -eq $environment -and ($requestedKey -match '^[A-Za-z]:[\\/]' -or $requestedKey.StartsWith('/'))) {
+                $lookupKey = Get-NormalizedLifecyclePath -Path $requestedKey
+                $environment = @($audit.Environments | Where-Object { [string]$_.Key -eq $lookupKey }) | Select-Object -First 1
+            }
+            $key = if ($null -ne $environment) { [string]$environment.Key } else { $lookupKey.ToLowerInvariant() }
+            $keyMutations = @()
+            $keyResiduals = @()
+            $keyRefusal = $null
 
-        if ($null -ne $environment) {
-            $ownerPath = if ($environment.Owner.Path) { [string]$environment.Owner.Path } else { $null }
-            if ($ownerPath) {
-                $normalizedOwner = Get-NormalizedLifecyclePath -Path $ownerPath
-                if ($normalizedOwner -eq $normalizedCheckout) { $keyRefusal = 'refusal: protected-current-checkout' }
-                if ([bool]$environment.Surfaces.worktree.Primary) { $keyRefusal = 'refusal: protected-primary-environment' }
-            }
-            if (-not $keyRefusal) {
-                $activeSessions = @($environment.Surfaces.agent_sessions.Sessions | Where-Object { $_.Active })
-                if ($activeSessions.Count -gt 0) { $keyRefusal = 'refusal: active-session' }
-            }
-            if (-not $keyRefusal) {
-                $runningContainers = @($environment.Surfaces.docker_resources.Containers | Where-Object { $_.Running })
-                if ($runningContainers.Count -gt 0) { $keyRefusal = 'refusal: active-container' }
-            }
-            if (-not $keyRefusal -and [string]$environment.Classification -ne 'CANDIDATE_REVIEW') {
-                $keyRefusal = "refusal: environment-not-confirmed-orphan: classification is $($environment.Classification)"
-            }
-            if (-not $keyRefusal -and $ownerPath) {
-                foreach ($protectedRelative in @($Config['persistent_data']['protected_paths'])) {
-                    $protectedPath = Join-Path $ownerPath ([string]$protectedRelative)
-                    if (Test-Path -LiteralPath $protectedPath) {
-                        $keyRefusal = "refusal: persistent-data-protected: $protectedRelative"
-                        break
+            if ($null -ne $environment) {
+                $ownerPath = if ($environment.Owner.Path) { [string]$environment.Owner.Path } else { $null }
+                if ($ownerPath) {
+                    $normalizedOwner = Get-NormalizedLifecyclePath -Path $ownerPath
+                    if ($normalizedOwner -eq $normalizedCheckout) { $keyRefusal = 'refusal: protected-current-checkout' }
+                    if ([bool]$environment.Surfaces.worktree.Primary) { $keyRefusal = 'refusal: protected-primary-environment' }
+                }
+                if (-not $keyRefusal) {
+                    $activeSessions = @($environment.Surfaces.agent_sessions.Sessions | Where-Object { $_.Active })
+                    if ($activeSessions.Count -gt 0) { $keyRefusal = 'refusal: active-session' }
+                }
+                if (-not $keyRefusal) {
+                    $runningContainers = @($environment.Surfaces.docker_resources.Containers | Where-Object { $_.Running })
+                    if ($runningContainers.Count -gt 0) { $keyRefusal = 'refusal: active-container' }
+                }
+                if (-not $keyRefusal -and [string]$environment.Classification -ne 'CANDIDATE_REVIEW') {
+                    $keyRefusal = "refusal: environment-not-confirmed-orphan: classification is $($environment.Classification)"
+                }
+                if (-not $keyRefusal -and $ownerPath) {
+                    foreach ($protectedRelative in @($Config['persistent_data']['protected_paths'])) {
+                        $protectedPath = Join-Path $ownerPath ([string]$protectedRelative)
+                        if (Test-Path -LiteralPath $protectedPath) {
+                            $keyRefusal = "refusal: persistent-data-protected: $protectedRelative"
+                            break
+                        }
+                    }
+                }
+                if ($keyRefusal) {
+                    $overallOk = $false
+                    $overallComplete = $false
+                    if (-not $overallRefusal) { $overallRefusal = $keyRefusal }
+                    if ($exitCode -eq 0) { $exitCode = 1 }
+                    $results += [ordered]@{
+                        Key = $key; Found = $true; PreflightOnly = [bool]$PreflightOnly; Complete = $false; Ok = $false
+                        Refused = $true; Refusal = $keyRefusal; Mutations = @(); Residuals = @()
+                        Classification = [string]$environment.Classification
+                    }
+                    continue
+                }
+                if ($PreflightOnly) {
+                    $results += [ordered]@{
+                        Key = $key; Found = $true; PreflightOnly = $true; Complete = $false; Ok = $true
+                        Refused = $false; Refusal = $null; Mutations = @(); Residuals = @()
+                        Classification = [string]$environment.Classification
+                    }
+                    continue
+                }
+
+                $ownerKind = [string]$environment.Owner.Kind
+                $branchName = $null
+                $isWorktreeRemoval = $false
+                $expectedBranchTip = $null
+                if ($ownerKind -eq 'worktree') {
+                    $isWorktreeRemoval = [bool]$environment.Surfaces.worktree.Registered -and (-not [bool]$environment.Surfaces.worktree.Primary)
+                    $branchName = [string]$environment.Surfaces.worktree.Branch
+                    $expectedBranchTip = [string]$environment.Surfaces.worktree.Head
+                }
+                elseif ($ownerKind -eq 'branch') {
+                    $branchName = [string]$environment.Owner.Name
+                }
+                if (-not $expectedBranchTip) {
+                    $branchRecords = @($environment.Surfaces.branch.Branches)
+                    if ($branchRecords.Count -gt 0) { $expectedBranchTip = [string]$branchRecords[0].Tip }
+                }
+
+                $projectMap = @{}
+                foreach ($project in @($environment.Surfaces.docker_resources.Projects)) {
+                    if ($project.Name) {
+                        $projectMap[[string]$project.Name] = if ($project.Kind) { [string]$project.Kind } else { $null }
+                    }
+                }
+                if ($ownerPath) {
+                    $isPrimary = [bool]$environment.Surfaces.worktree.Primary
+                    foreach ($candidate in @(Get-CandidateComposeProjects -Config $Config -Path $ownerPath -IsPrimary $isPrimary)) {
+                        if (-not $projectMap.ContainsKey([string]$candidate.Name)) {
+                            $projectMap[[string]$candidate.Name] = [string]$candidate.Kind
+                        }
+                    }
+                }
+                if ($ownerKind -eq 'docker-project' -and $environment.Owner.Name) {
+                    $projectMap[[string]$environment.Owner.Name] = $null
+                }
+                foreach ($projectName in @($projectMap.Keys | Sort-Object)) {
+                    $kind = $projectMap[$projectName]
+                    $outcome = Invoke-BatchProjectDockerCleanup -Config $Config -Project ([string]$projectName) -ProjectKind $kind -EnvironmentPath $ownerPath
+                    $keyMutations += @($outcome.Mutations)
+                }
+
+                foreach ($session in @($environment.Surfaces.agent_sessions.Sessions)) {
+                    $sessionId = [string]$session.Id
+                    if (-not $sessionId) { continue }
+                    $deleteCommand = @($Config['opencode']['delete_command'])
+                    $executable = [string]$deleteCommand[0]
+                    $arguments = @($deleteCommand | Select-Object -Skip 1) + @($sessionId)
+                    $deleted = Invoke-LifecycleProcess -FilePath $executable -Arguments $arguments
+                    if ($deleted.ExitCode -eq 0) { $keyMutations += "session delete $sessionId" }
+                }
+
+                if ($ownerPath -and (Test-Path -LiteralPath $ownerPath -PathType Container)) {
+                    $sessionActive = ([int]$environment.Surfaces.agent_sessions.ActiveCount -gt 0)
+                    $tempOutcome = Remove-DeclaredTemporaryArtifacts -Config $Config -RootPath $ownerPath -SessionActive $sessionActive
+                    foreach ($removedPath in @($tempOutcome.Removed)) {
+                        $keyMutations += "temporary artifact remove $removedPath"
+                    }
+                }
+
+                if ($isWorktreeRemoval -and $ownerPath) {
+                    $removeWorktree = Invoke-ConfigToolCommand -Config $Config -Tool 'git' -Arguments @('-C', $CheckoutRoot, 'worktree', 'remove', $ownerPath)
+                    if ($removeWorktree.ExitCode -eq 0) { $keyMutations += "git worktree remove $ownerPath" }
+                }
+                if ($branchName -and -not (Test-LifecycleBranchProtected -Config $Config -Branch $branchName)) {
+                    $branchExists = Invoke-LifecycleReadOnlyGit -Config $Config -Arguments @('-C', $CheckoutRoot, 'show-ref', '--verify', '--quiet', "refs/heads/$branchName")
+                    if ($branchExists.ExitCode -eq 0) {
+                        $safeDelete = Invoke-ConfigToolCommand -Config $Config -Tool 'git' -Arguments @('-C', $CheckoutRoot, 'branch', '-d', $branchName)
+                        if ($safeDelete.ExitCode -eq 0) {
+                            $keyMutations += "git branch -d $branchName"
+                        }
+                        else {
+                            $currentTip = Invoke-LifecycleReadOnlyGit -Config $Config -Arguments @('-C', $CheckoutRoot, 'rev-parse', '--verify', "refs/heads/$branchName")
+                            $currentTipText = if ($currentTip.ExitCode -eq 0) { ([string]$currentTip.Output).Trim() } else { '' }
+                            if ($expectedBranchTip -and $currentTipText -eq $expectedBranchTip) {
+                                $proofDelete = Invoke-ConfigToolCommand -Config $Config -Tool 'git' -Arguments @('-C', $CheckoutRoot, 'branch', '-D', $branchName)
+                                if ($proofDelete.ExitCode -eq 0) { $keyMutations += "git branch -D $branchName" }
+                            }
+                        }
                     }
                 }
             }
-            if ($keyRefusal) {
-                $overallOk = $false
+            elseif ($PreflightOnly) {
+                $results += [ordered]@{
+                    Key = $key; Found = $false; PreflightOnly = $true; Complete = $false; Ok = $true
+                    Refused = $false; Refusal = $null; Mutations = @(); Residuals = @(); Classification = $null
+                }
+                continue
+            }
+
+            $check = Test-WorkingEnvironmentRemoved -Config $Config -CheckoutRoot $CheckoutRoot -Key $key -Environment $environment -SessionProvider $SessionProvider
+            $keyResiduals = @($check.Residuals)
+            $complete = [bool]$check.Complete
+            $allMutations += @($keyMutations)
+            if (-not $complete) {
                 $overallComplete = $false
-                if (-not $overallRefusal) { $overallRefusal = $keyRefusal }
+                $overallOk = $false
                 if ($exitCode -eq 0) { $exitCode = 1 }
-                $results += [ordered]@{
-                    Key = $key; Found = $true; PreflightOnly = [bool]$PreflightOnly; Complete = $false; Ok = $false
-                    Refused = $true; Refusal = $keyRefusal; Mutations = @(); Residuals = @()
-                    Classification = [string]$environment.Classification
-                }
-                continue
+                $allResiduals += @($keyResiduals)
             }
-            if ($PreflightOnly) {
-                $results += [ordered]@{
-                    Key = $key; Found = $true; PreflightOnly = $true; Complete = $false; Ok = $true
-                    Refused = $false; Refusal = $null; Mutations = @(); Residuals = @()
-                    Classification = [string]$environment.Classification
-                }
-                continue
-            }
-
-            $ownerKind = [string]$environment.Owner.Kind
-            $branchName = $null
-            $isWorktreeRemoval = $false
-            if ($ownerKind -eq 'worktree') {
-                $isWorktreeRemoval = [bool]$environment.Surfaces.worktree.Registered -and (-not [bool]$environment.Surfaces.worktree.Primary)
-                $branchName = [string]$environment.Surfaces.worktree.Branch
-            }
-            elseif ($ownerKind -eq 'branch') {
-                $branchName = [string]$environment.Owner.Name
-            }
-
-            $projectMap = @{}
-            foreach ($project in @($environment.Surfaces.docker_resources.Projects)) {
-                if ($project.Name) {
-                    $projectMap[[string]$project.Name] = if ($project.Kind) { [string]$project.Kind } else { $null }
-                }
-            }
-            if ($ownerPath) {
-                $isPrimary = [bool]$environment.Surfaces.worktree.Primary
-                foreach ($candidate in @(Get-CandidateComposeProjects -Config $Config -Path $ownerPath -IsPrimary $isPrimary)) {
-                    if (-not $projectMap.ContainsKey([string]$candidate.Name)) {
-                        $projectMap[[string]$candidate.Name] = [string]$candidate.Kind
-                    }
-                }
-            }
-            if ($ownerKind -eq 'docker-project' -and $environment.Owner.Name) {
-                $projectMap[[string]$environment.Owner.Name] = $null
-            }
-            foreach ($projectName in @($projectMap.Keys | Sort-Object)) {
-                $kind = $projectMap[$projectName]
-                $outcome = Invoke-BatchProjectDockerCleanup -Config $Config -Project ([string]$projectName) -ProjectKind $kind -EnvironmentPath $ownerPath
-                $keyMutations += @($outcome.Mutations)
-            }
-
-            foreach ($session in @($environment.Surfaces.agent_sessions.Sessions)) {
-                $sessionId = [string]$session.Id
-                if (-not $sessionId) { continue }
-                $deleteCommand = @($Config['opencode']['delete_command'])
-                $executable = [string]$deleteCommand[0]
-                $arguments = @($deleteCommand | Select-Object -Skip 1) + @($sessionId)
-                $deleted = Invoke-LifecycleProcess -FilePath $executable -Arguments $arguments
-                if ($deleted.ExitCode -eq 0) { $keyMutations += "session delete $sessionId" }
-            }
-
-            if ($ownerPath -and (Test-Path -LiteralPath $ownerPath -PathType Container)) {
-                $sessionActive = ([int]$environment.Surfaces.agent_sessions.ActiveCount -gt 0)
-                $tempOutcome = Remove-DeclaredTemporaryArtifacts -Config $Config -RootPath $ownerPath -SessionActive $sessionActive
-                foreach ($removedPath in @($tempOutcome.Removed)) {
-                    $keyMutations += "temporary artifact remove $removedPath"
-                }
-            }
-
-            if ($isWorktreeRemoval -and $ownerPath) {
-                $removeWorktree = Invoke-ConfigToolCommand -Config $Config -Tool 'git' -Arguments @('-C', $CheckoutRoot, 'worktree', 'remove', $ownerPath)
-                if ($removeWorktree.ExitCode -eq 0) { $keyMutations += "git worktree remove $ownerPath" }
-            }
-            if ($branchName -and -not (Test-LifecycleBranchProtected -Config $Config -Branch $branchName)) {
-                $branchExists = Invoke-ConfigToolCommand -Config $Config -Tool 'git' -Arguments @('-C', $CheckoutRoot, 'show-ref', '--verify', '--quiet', "refs/heads/$branchName")
-                if ($branchExists.ExitCode -eq 0) {
-                    $safeDelete = Invoke-ConfigToolCommand -Config $Config -Tool 'git' -Arguments @('-C', $CheckoutRoot, 'branch', '-d', $branchName)
-                    if ($safeDelete.ExitCode -eq 0) {
-                        $keyMutations += "git branch -d $branchName"
-                    }
-                    else {
-                        $proofDelete = Invoke-ConfigToolCommand -Config $Config -Tool 'git' -Arguments @('-C', $CheckoutRoot, 'branch', '-D', $branchName)
-                        if ($proofDelete.ExitCode -eq 0) { $keyMutations += "git branch -D $branchName" }
-                    }
-                }
-            }
-        }
-        elseif ($PreflightOnly) {
             $results += [ordered]@{
-                Key = $key; Found = $false; PreflightOnly = $true; Complete = $false; Ok = $true
-                Refused = $false; Refusal = $null; Mutations = @(); Residuals = @(); Classification = $null
+                Key = $key; Found = ($null -ne $environment); PreflightOnly = $false; Complete = $complete; Ok = $complete
+                Refused = $false; Refusal = $null; Mutations = @($keyMutations); Residuals = $keyResiduals
+                Classification = if ($environment) { [string]$environment.Classification } else { $null }
             }
-            continue
         }
 
-        $check = Test-WorkingEnvironmentRemoved -Config $Config -CheckoutRoot $CheckoutRoot -Key $key -Environment $environment -SessionProvider $SessionProvider
-        $keyResiduals = @($check.Residuals)
-        $complete = [bool]$check.Complete
-        $allMutations += @($keyMutations)
-        if (-not $complete) {
-            $overallComplete = $false
-            $overallOk = $false
-            if ($exitCode -eq 0) { $exitCode = 1 }
-            $allResiduals += @($keyResiduals)
-        }
-        $results += [ordered]@{
-            Key = $key; Found = ($null -ne $environment); PreflightOnly = $false; Complete = $complete; Ok = $complete
-            Refused = $false; Refusal = $null; Mutations = @($keyMutations); Residuals = $keyResiduals
-            Classification = if ($environment) { [string]$environment.Classification } else { $null }
+        return [ordered]@{
+            Ok = $overallOk
+            Complete = $overallComplete
+            Completeness = [ordered]@{
+                Scope = 'environment-owned-surfaces'
+                Surfaces = @('branch', 'worktree', 'agent_session', 'docker.container', 'docker.network', 'docker.volume', 'docker.image', 'temporary_artifacts')
+                SharedBuildCacheRetained = [bool]$sharedBuildCache.Retained
+                SharedBuildCacheDisposition = [string]$sharedBuildCache.Disposition
+            }
+            BuildCache = $sharedBuildCache
+            Confirmed = $Confirmed
+            PreflightOnly = $PreflightOnly
+            Refusal = $overallRefusal
+            Results = @($results)
+            Mutations = @($allMutations)
+            Residuals = @($allResiduals)
+            ExitCode = $exitCode
         }
     }
-
-    return [ordered]@{
-        Ok = $overallOk
-        Complete = $overallComplete
-        Confirmed = [bool]$Confirmed
-        PreflightOnly = [bool]$PreflightOnly
-        Refusal = $overallRefusal
-        Results = @($results)
-        Mutations = @($allMutations)
-        Residuals = @($allResiduals)
-        ExitCode = $exitCode
+    if ($PreflightOnly) {
+        return (& $executeBatch $Config $CheckoutRoot $EnvironmentKeys ([bool]$Confirmed) $true $SessionProvider)
     }
+    return (Invoke-WithLifecycleLock -Config $Config -CheckoutRoot $CheckoutRoot -Name 'docker-cleanup' -Action {
+        return (& $executeBatch $Config $CheckoutRoot $EnvironmentKeys $Confirmed $false $SessionProvider)
+    })
 }
 
 function ConvertTo-DockerLifecycleJson {
