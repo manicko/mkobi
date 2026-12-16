@@ -873,7 +873,7 @@ def test_live_check_reports_no_tree_failure(
 #: helper refuses a stale pin with ``RENDER-PIN-STALE``. The rule is stated once
 #: in the ``Closure`` clause of ``docs/00-overview/development-process.md``; this
 #: constant carries the value, not the contract.
-LIVE_REGION_SHA256 = "2135e90337a75f4851a81fc3b3c75ee8f7d4fa95bfb2c2b74c242120f855ede2"
+LIVE_REGION_SHA256 = "d48f19c7d8a634fab7d24ba6b33efed960dffa437b90dd8dd3478a5f48740684"
 
 
 def _batch_parent(**overrides: Any) -> dict[str, Any]:

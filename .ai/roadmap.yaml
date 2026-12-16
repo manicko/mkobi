@@ -66,8 +66,7 @@ milestones:
   - id: PA-ING-07
     track: pa-ing
     title: Shared managed Import Monitor
-    status: blocked
-    blocked_by: "DAI-02 batch 467 must record integrated acceptance before the Tech Lead dispatches batch 471. Both batches update the managed upload documentation."
+    status: in-progress
     owner: tech-lead
     plan: .ai/plans/107-managed-import-monitor.md
     review_by: 2027-01-15
