@@ -2104,9 +2104,11 @@ def _derived_findings(
     expected = set(baseline)
     for task_id in sorted(graph.tasks):
         for resolution in graph.problems.get(task_id, ()):
-            expected.add(
-                (planning_graph.CHECK_DEPENDENCY, task_id, resolution.reference)
-            )
+            expected.add((
+                planning_graph.CHECK_DEPENDENCY,
+                task_id,
+                resolution.reference,
+            ))
     for milestone_id in sorted(graph.milestones):
         if graph.milestones[milestone_id].status != "in-progress":
             continue
